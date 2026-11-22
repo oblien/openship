@@ -8,7 +8,7 @@ vi.mock("@repo/platform/engine/lib/cloud/transport", async original => ({
   cloudFetchAsOrgOwner: h.fetch,
   resolveOrgCloudUserId: async (org: string) => h.linked.has(org) ? "linked-owner" : null,
 }));
-import { repos, seedOwner, seedServer, type SeededOwner } from "../modules/jobs/_harness";
+import { db, repos, schema, seedOwner, seedServer, type SeededOwner } from "../modules/jobs/_harness";
 import { handleApiError } from "../../src/middleware/error-handler";
 import { secureRouter } from "../../src/lib/secure-router";
 import { serviceRoutes } from "../../src/modules/services/service.routes";
@@ -30,8 +30,20 @@ const app = new Hono().onError(handleApiError)
   .route("/api/system", synthetic.hono)
   .route("/api/projects/:id/services", serviceRoutes);
 let owner: SeededOwner;
-const headers = () => ({ ...owner.auth, "X-Organization-Id": owner.orgId, "content-type": "application/json" });
-const request = (path: string, method = "GET", body?: unknown) => app.request(path, { method, headers: headers(), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const headers = (actor = owner) => ({ ...actor.auth, "X-Organization-Id": owner.orgId, "content-type": "application/json" });
+const request = (path: string, method = "GET", body?: unknown, actor = owner) => app.request(path, { method, headers: headers(actor), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+async function seedCollaborator(role: "member" | "admin") {
+  const actor = await seedOwner({ bound: false });
+  await db.insert(schema.member).values({
+    id: `membership_${actor.userId}_${owner.orgId}`,
+    organizationId: owner.orgId,
+    userId: actor.userId,
+    role,
+    createdAt: new Date(),
+  });
+  return actor;
+}
 
 beforeEach(async () => {
   vi.stubEnv("OPENSHIP_RATE_LIMIT_STORE", "memory");
@@ -89,6 +101,27 @@ describe("shared Cloud resource gateway", () => {
     const response = await request("/api/domains/preview", "POST", { hostname: "api.example.test", serverId });
     expect(response.status).toBe(404);
     expect(h.fetch).not.toHaveBeenCalled();
+  });
+
+  it("requires the local caller to administer the linked organization before applying Cloud DNS", async () => {
+    const member = await seedCollaborator("member");
+    const result = await request("/api/domains/cloud-domain/dns/apply", "POST", undefined, member);
+    expect(result.status).toBe(403);
+    expect(await result.json()).toMatchObject({ code: "INSUFFICIENT_ROLE" });
+    expect(h.fetch).not.toHaveBeenCalled();
+
+    const plan = await request("/api/domains/cloud-domain/dns/plan", "GET", undefined, member);
+    expect(plan.status).toBe(200);
+    expect(h.fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each(["owner", "admin"] as const)("lets an organization %s apply Cloud DNS", async (role) => {
+    const actor = role === "owner" ? owner : await seedCollaborator(role);
+    const path = "/api/domains/cloud-domain/dns/apply";
+    const result = await request(path, "POST", undefined, actor);
+    expect(result.status).toBe(200);
+    expect(h.fetch).toHaveBeenCalledOnce();
+    expect(h.fetch.mock.calls[0].slice(0, 2)).toEqual([owner.orgId, path]);
   });
 
   it("lets Cloud validate a remote parent/child mismatch without trying to read the local child", async () => {

@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { resolveResourceAuthority, type CloudResourceType } from "@repo/platform/engine/lib/cloud/resource-authority";
 import { assertCloudProxyScope } from "@repo/platform/engine/lib/cloud/scope";
+import { requireOrganizationAdmin } from "@repo/platform/engine/lib/organization-authorization";
 import { permission } from "../permission";
 import { getRequestContext } from "../request-context";
 import { readOptionalJsonBody } from "../request-body";
@@ -33,8 +34,10 @@ export function cloudResourceRouter(path: string, spec: PermissionSpec): Middlew
     // Some routes delegate authorization to their application operation. The
     // gateway replaces that operation, so it must apply the same resource gate.
     await permission.assert(ctx, { resourceType: type, resourceId: id, action: tag.action === "list" ? "read" : tag.action });
+    const authorized = getRequestContext(c);
+    if (spec.cloudProxyRequiresOrganizationAdmin) await requireOrganizationAdmin(authorized);
     c.set("operationContextApplied", true);
     c.set("routeResourceId", id);
-    return proxyToSaaS(c, getRequestContext(c).organizationId);
+    return proxyToSaaS(c, authorized.organizationId);
   };
 }
