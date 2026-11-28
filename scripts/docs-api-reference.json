@@ -5327,6 +5327,11 @@
       "section": "Worker administration",
       "description": "Issue scoped worker access for a shared mailbox service."
     },
+    "POST /api/mail/admin/:serverId/tenant-access/:mailTenant/:serviceId/domains": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Create a provider-verified inbox domain for an enrolled tenant with the enrolling operator credential."
+    },
     "GET /api/mail/admin/:serverId/webmail/login-route": {
       "page": "mail",
       "section": "Worker administration",

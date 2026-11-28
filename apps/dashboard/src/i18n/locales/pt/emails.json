@@ -118,6 +118,7 @@
       "ownership": "Verificação de DNS",
       "verify": "Verificar propriedade",
       "verifyHint": "Adicione um registro TXT ao DNS de {domain} para confirmar que o domínio é seu.",
+      "combinedHint": "Adicione este registro TXT para verificar {domain} para recebimento e envio de e-mails.",
       "cutover": "Publique o MX depois de criar as caixas que vão receber e-mails aqui.",
       "senderNext": "Verifique o TXT de envio para obter os registros de assinatura e, se aplicável, os do domínio de devoluções.",
       "prepareSending": "Ao revisar o DNS, os registros de verificação de envio serão solicitados.",

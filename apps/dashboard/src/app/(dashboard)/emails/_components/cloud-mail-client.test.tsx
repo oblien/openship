@@ -443,7 +443,7 @@ it.each([true, false])("sets up a mailbox and sender from one hostname, sender a
   await submitDomainStep();
   if (available) {
     expect(domainDialog().textContent).toContain("verify=provider");
-    expect(domainDialog().textContent).toContain("_openship-mail.studio.test");
+    expect(domainDialog().textContent).not.toContain("_openship-mail");
     expect(domainDialog().textContent).toContain("mx.pool.test");
     await act(async () => domainDialog().querySelector<HTMLElement>('[role="tab"][id$="provider"]')!.click());
     expect(h.inboxDnsPlan).toHaveBeenCalledWith(serviceId, { domain: "studio.test", stage: "ownership", senderId: "studio" });
@@ -456,7 +456,8 @@ it.each([true, false])("sets up a mailbox and sender from one hostname, sender a
   await submitDomainStep();
   expect(h.addMailboxDomain).toHaveBeenCalledExactlyOnceWith(serviceId, expect.objectContaining({ domain: "studio.test" }));
   expect(h.connectDomain).toHaveBeenCalledExactlyOnceWith("studio.test");
-  if (available) expect(h.verifySender).toHaveBeenCalledExactlyOnceWith("studio");
+  expect(h.verifySender).not.toHaveBeenCalled();
+  if (available) expect(h.addMailboxDomain).toHaveBeenCalledWith(serviceId, expect.objectContaining({ senderId: "studio" }));
   expect(h.navigate).toHaveBeenCalledWith(available
     ? "/emails?tab=sending&serviceId=" + serviceId + "&senderId=studio"
     : "?tab=domains&serviceId=" + serviceId, { scroll: false });
@@ -513,7 +514,8 @@ it("adds inboxes to an existing sender and links to the same domain’s receivin
   h.addMailboxDomain.mockResolvedValue({ domain: { domain } });
   await renderView("tab=sending&serviceId=" + serviceId + "&senderId=studio");
   await act(async () => buttonNamed("Add inboxes for this domain").click());
-  expect(domainDialog().textContent).toContain("Verify ownership");
+  expect(domainDialog().textContent).toContain("Ownership verified");
+  expect(domainDialog().textContent).not.toContain("_openship-mail");
   await act(async () => [...domainDialog().querySelectorAll("button")].find(b => b.textContent?.trim() === "Back")!.click());
   const input = document.querySelector<HTMLInputElement>('form input[placeholder="acme.com"]')!;
   expect(input.readOnly).toBe(true);
@@ -521,7 +523,7 @@ it("adds inboxes to an existing sender and links to the same domain’s receivin
   h.mailboxDomains.mockResolvedValue({ domains: [{ domain, active: true }] });
   await submitDomainStep();
   await submitDomainStep();
-  expect(h.addMailboxDomain).toHaveBeenCalledExactlyOnceWith(serviceId, expect.objectContaining({ domain }));
+  expect(h.addMailboxDomain).toHaveBeenCalledExactlyOnceWith(serviceId, expect.objectContaining({ domain, senderId: "studio" }));
   expect(h.connectDomain).not.toHaveBeenCalled();
   expect(container.querySelector('a[href="?tab=dns&serviceId=' + serviceId + '&domain=studio.test"]')?.textContent).toBe("Inbox DNS records");
 });

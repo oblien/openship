@@ -7,6 +7,8 @@ import {
 import { managedInboxMx } from "@repo/contracts/managed-mail";
 import { planMailDomainDns, applyMailDomainDns } from "../mail/admin/domain-dns-provider.service";
 import { checkMx } from "../mail/admin/dns-scan.service";
+import { verifySenderOwnership } from "@repo/platform/engine/modules/managed-mail/sending";
+import { permission } from "../../lib/permission";
 import { verifyMailDomainOwnership } from "../mail/domain-proof";
 import { AppError, PRICING } from "@repo/core";
 import {
@@ -142,10 +144,22 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
       }
       if (creatingDomain) {
         validateMailDomain(domain);
-        if ((await domains()).length >= (grant.allowance?.domains ?? plan.domains))
+        const currentDomains = await domains();
+        const owned = currentDomains.find(item => item.domain === domain);
+        if (!owned && currentDomains.length >= (grant.allowance?.domains ?? plan.domains))
           limit("Your plan’s domain allowance is full.");
-        await verifyMailDomainOwnership(serverId, domain);
-        return engineRequest(engine, path, method, { ...body, domain, createPostmaster: false });
+        const { senderId, ...settings } = body ?? {};
+        const input = { ...settings, domain, createPostmaster: false };
+        if (senderId !== undefined) {
+          if (typeof senderId !== "string") throw new AppError("Invalid sender domain.", 400);
+          await permission.assert(ctx, { resourceType: "billing", resourceId: "*", action: "admin" });
+          await verifySenderOwnership(ctx.organizationId, senderId, domain);
+          if (owned) return { domain: owned };
+          if (engine.tenant) return engine.createVerifiedDomain(input);
+        } else {
+          await verifyMailDomainOwnership(serverId, domain);
+        }
+        return engineRequest(engine, path, method, input);
       }
       if (
         path === root + "/mailboxes" ||

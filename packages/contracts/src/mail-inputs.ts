@@ -1,6 +1,7 @@
 /** Shared inputs for mail administration and the resumable setup wizard. */
 import { Type } from "@sinclair/typebox";
 import { RELAY_PROVIDER_IDS } from "@repo/core";
+import { mailSenderId } from "./managed-mail";
 import { ResourceIdSchema } from "./deployment-resources";
 import { CreateBackupPolicySchema } from "./backups";
 import { Fail2banIpSchema, Fail2banJailSchema } from "./mail-security";
@@ -76,7 +77,7 @@ export const MailRequestSchemas = {
   certificate: Type.Object({ autoRenew: Type.Boolean() }, { additionalProperties: false }),
   domainFilter: Type.Object({ domain: optionalText }),
   logs: Type.Object({ lines: Type.Optional(Type.Integer({ minimum: 1 })) }),
-  createDomain: Type.Object({ createPostmaster: Type.Optional(Type.Boolean()), domain: Type.String({ minLength: 1 }), ...domainFields }),
+  createDomain: Type.Object({ senderId: Type.Optional(mailSenderId), createPostmaster: Type.Optional(Type.Boolean()), domain: Type.String({ minLength: 1 }), ...domainFields }),
   updateDomain: Type.Object({ ...domainFields, active: Type.Optional(Type.Boolean()) }),
   deleteDomain: Type.Object({ cascade: Type.Optional(Type.Boolean({ default: false })) }),
   createMailbox: Type.Object({

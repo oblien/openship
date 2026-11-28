@@ -23,6 +23,7 @@ interface FormModalContentProps {
   title: string;
   className?: string;
   description?: string;
+  scrollBody?: boolean;
   submitLabel: string;
   submittingLabel?: string;
   /** Style of the submit button. `danger` → red, default `primary` → theme. */
@@ -44,6 +45,7 @@ export function FormModalContent({
   title,
   className,
   description,
+  scrollBody,
   submitLabel,
   submittingLabel,
   submitVariant = "primary",
@@ -98,7 +100,7 @@ export function FormModalContent({
         )}
       </div>
 
-      <div className="space-y-4">{children}</div>
+      <div className={cn("space-y-4", scrollBody && "min-h-0 overflow-y-auto overscroll-contain p-1 -m-1")}>{children}</div>
 
       {error && (
         <div role="alert" className="rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-sm text-danger">

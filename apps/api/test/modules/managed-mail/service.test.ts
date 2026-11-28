@@ -797,6 +797,13 @@ it("routes two Cloud organizations to one shared worker with different sending a
         expect(tenants).toContain(namespace);
         return Response.json({ token: "opsh_mail_" + serviceId });
       }
+      if (url.pathname.includes("/tenant-access/")) {
+        expect(new Headers(init.headers).get("authorization")).toBe("Bearer worker");
+        expect(url.pathname).toMatch("/admin/shared/tenant-access/" + tenants[0] + "/managed-mail-");
+        const body = JSON.parse(String(init.body));
+        expect(body).toEqual({ domain: "second-domain.test", createPostmaster: false });
+        return Response.json({ domain: body });
+      }
       const headers = new Headers(init.headers);
       expect(headers.get("authorization")).toBe("Bearer opsh_mail_" + headers.get("x-openship-mail-service"));
       const i = tenants.indexOf(url.pathname.split("/")[4]!);
@@ -852,10 +859,27 @@ it("routes two Cloud organizations to one shared worker with different sending a
   expect((await call(owners[0], proofPath + "plan", combined)).status).toBe(200);
   expect(h.mail.domains.get).toHaveBeenCalledWith(tenants[0], sender.id);
   expect(h.dnsPlan).toHaveBeenLastCalledWith(owners[0].orgId, proofRequest.domain,
-    [...proofRecords, { type: "TXT", name: sender.records[0].name, content: "verify=fixture", append: true }]);
+    [{ type: "TXT", name: sender.records[0].name, content: "verify=fixture", append: true }]);
   h.mail.domains.get.mockResolvedValueOnce({ ...sender, domain: "other.test" });
   expect((await call(owners[0], proofPath + "apply", combined)).status).toBe(404);
   expect(h.dnsApply).toHaveBeenCalledTimes(1);
+  const addInbox = "/admin/" + services[0].id + "/domains";
+  const input = { domain: "second-domain.test", senderId: sender.id };
+  const claim = { domain: input.domain, id: sender.id, disabled: false, ownership: "pending" };
+  const claims = (item: typeof claim) => ({ data: [item], nextCursor: null });
+  h.mail.domains.list.mockResolvedValue(claims(claim));
+  expect((await call(owners[0], addInbox, input)).status).toBe(409);
+  expect(h.mail.domains.verify).toHaveBeenCalledWith(tenants[0], sender.id);
+  h.mail.domains.list.mockResolvedValueOnce(claims({ ...claim, domain: "different.test", ownership: "verified" }));
+  expect((await call(owners[0], addInbox, input)).status).toBe(404);
+  h.mail.domains.list.mockResolvedValueOnce(claims({ ...claim, disabled: true, ownership: "verified" }));
+  expect((await call(owners[0], addInbox, input)).status).toBe(404);
+  h.mail.domains.list.mockResolvedValueOnce(claims(claim)).mockResolvedValueOnce(claims({ ...claim, ownership: "verified" }));
+  expect((await call(owners[0], addInbox, input)).status).toBe(201);
+  expect(h.proof).not.toHaveBeenCalled();
+  h.mail.domains.list.mockResolvedValueOnce(claims({ ...claim, domain: proofRequest.domain, ownership: "verified" }));
+  expect(await (await call(owners[0], addInbox, { ...input, domain: proofRequest.domain })).json())
+    .toMatchObject({ domain: { domain: proofRequest.domain } });
   for (const [i, owner] of owners.entries()) {
     const savedDns = `/admin/${services[i].id}/domains/tenant-${i}.test/dns/records`;
     const domain = `tenant-${i}.test`;

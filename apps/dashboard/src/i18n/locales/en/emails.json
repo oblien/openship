@@ -118,6 +118,7 @@
       "ownership": "DNS verification",
       "verify": "Verify ownership",
       "verifyHint": "Add a TXT record to the DNS for {domain} to confirm you own it.",
+      "combinedHint": "Add this TXT record to verify {domain} for inboxes and sending.",
       "cutover": "Publish the MX after you create the mailboxes that should receive mail here.",
       "senderNext": "Verify the sending TXT to get your signing records and any bounce-domain records from the provider.",
       "prepareSending": "Reviewing DNS requests your sending verification records.",
