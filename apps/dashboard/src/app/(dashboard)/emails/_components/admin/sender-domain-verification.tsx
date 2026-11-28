@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
+import { senderMxValue, type SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { displayDnsName, DnsRecordCard, DnsRecordFields } from "@/components/shared/DnsRecordsView";
@@ -26,9 +26,14 @@ const recordTone: Record<SendingDomainStatus["records"][number]["status"], PillT
   lookup_error: "danger",
 };
 
-export function SenderDomainVerification({ sender, disabled = false, onVerified, limit, children, view = "sending" }: {
+function displaySenderRecord(record: SendingDomainStatus["records"][number]) {
+  return record.type === "MX" ? { ...record, ...senderMxValue(record.value) } : record;
+}
+
+export function SenderDomainVerification({ sender, disabled = false, onVerified, limit, children, title, view = "sending" }: {
   sender: SendingDomainStatus;
   view?: "sending" | "dns";
+  title?: string;
   disabled?: boolean;
   onVerified(sender: SendingDomainStatus): void;
   limit?: ReactNode;
@@ -49,7 +54,7 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   const pending = sender.state === "pending_dns" || sender.state === "verifying";
   const awaitingActivation = sender.state === "verifying" && confirmed > 0 && confirmed === sender.records.length;
   const dnsHint = awaitingActivation ? t.emails.cloudClient.testDelivery.activating
-    : sender.state === "pending_dns" ? copy.ownershipHint : copy.propagationHint;
+    : sender.state === "pending_dns" ? t.emails.cloudClient.domainWizard.senderNext : copy.propagationHint;
 
   async function verify() {
     const result = await execute(() => managedMailApi.verify(sender.id));
@@ -67,7 +72,7 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
     </Button>
   );
 
-  const records = !dns && sender.records.map(record => <DnsRecordCard key={record.type + record.name + record.value} rec={record}
+  const records = !dns && sender.records.map(record => <DnsRecordCard key={record.type + record.name + record.value} rec={displaySenderRecord(record)}
     status={<StatusPill tone={recordTone[record.status]}>{copy.records[record.status]}</StatusPill>} />);
 
   const manual = dns ? <DomainDnsRecords sender={sender} /> : records;
@@ -83,7 +88,7 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   return (
     <section className={dns ? "space-y-4" : "mt-4 space-y-4"}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="min-w-0 break-words text-lg font-medium">{dns ? t.emailsAdmin.dns.heading : sender.state === "pending_dns"
+        <h2 className="min-w-0 break-words text-lg font-medium">{dns ? title ?? t.emailsAdmin.dns.heading : sender.state === "pending_dns"
           ? interpolate(t.emailsAdmin.domains.pendingTitle, { domain: sender.domain })
           : sender.domain}</h2>
         <StatusPill tone={stateTone[sender.state]}>{stateLabel}</StatusPill>
@@ -94,7 +99,7 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
         {children}
       </fieldset>}
       {pending && !checkedAt && <p className="text-sm text-muted-foreground">
-        {dns || awaitingActivation ? dnsHint : t.emails.cloudClient.testDelivery.verifyFirst}
+        {dns || awaitingActivation || sender.state === "pending_dns" ? dnsHint : t.emails.cloudClient.testDelivery.verifyFirst}
       </p>}
       <div role="status" aria-atomic="true" className={busy || error || !checkedAt ? "sr-only" : "text-sm"}>
         {busy ? copy.checking : !error && checkedAt && <>
@@ -121,7 +126,7 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   );
 }
 
-function DomainDnsRecords({ sender }: { sender: SendingDomainStatus }) {
+export function DomainDnsRecords({ sender }: { sender: SendingDomainStatus }) {
   const { t } = useI18n();
   if (!sender.records.length) return <p className="text-sm text-muted-foreground">
     {interpolate(t.emailsAdmin.dns.noRecordsFor, { domain: sender.domain })}
@@ -137,7 +142,9 @@ function DomainDnsRecords({ sender }: { sender: SendingDomainStatus }) {
             <StatusPill tone={recordTone[record.status]}>{t.emails.cloudClient.verification.records[record.status]}</StatusPill>
             <Icon name="chevron-down" className="size-4 shrink-0 text-muted-foreground group-open/record:rotate-180" />
           </summary>
-          <div className="pb-4"><DnsRecordFields rec={record} /></div>
+          <div className="pb-4">{record.type === "MX"
+            ? <DnsRecordCard rec={displaySenderRecord(record)} />
+            : <DnsRecordFields rec={record} />}</div>
         </details>
       ))}
     </div>

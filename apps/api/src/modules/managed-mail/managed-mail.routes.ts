@@ -136,7 +136,15 @@ const inboxDnsSpec = { tag: "mail_server:admin", ids: { mail_server: "serverId" 
 const resolveInboxRecords = async (org: string, c: Context) => {
   const input = await c.req.json<Static<typeof InboxDnsInput>>();
   const records = await inboxDnsRecords(org, c.req.param("serverId")!, input);
-  return { domain: input.domain.trim().toLowerCase(), records };
+  const domain = input.domain.trim().toLowerCase();
+  if (input.senderId) {
+    if (input.stage !== "ownership") throw new AppError("Sender records belong to domain verification.", 400);
+    await permission.assert(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
+    const sender = await cloudSender(org, input.senderId);
+    if (sender.domain !== domain || sender.id !== input.senderId) throw new AppError("Sender domain not found.", 404);
+    records.push(...senderDnsRecords(sender));
+  }
+  return { domain, records };
 };
 cloudRoute("post", inboxDnsPath + "/records", { ...inboxDnsSpec, readOnly: true }, resolveInboxRecords);
 async function readInboxRecords(org: string, c: Context) {
@@ -280,9 +288,12 @@ cloudRoute(
   },
 );
 const senderRoute = "/sending/domains/:id";
+function cloudSender(org: string, id: string) {
+  return getOblienClient().mail.domains.get(sendingNamespace(org), id);
+}
 async function readSender(org: string, c: Context): Promise<SendingDomainStatus> {
   const id = providerId(c);
-  if (env.CLOUD_MODE) return getOblienClient().mail.domains.get(sendingNamespace(org), id);
+  if (env.CLOUD_MODE) return cloudSender(org, id);
   const request = await linkedMailRequest(getRequestContext(c));
   return request<SendingDomainStatus>(mailRoutePath(senderRoute, { id }));
 }

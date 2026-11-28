@@ -302,7 +302,7 @@ async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck
   }
 }
 
-async function checkMx(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | null> {
+export async function checkMx(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | null> {
   if (!exp?.value) return null;
   try {
     const mxs = await resolveMx(domain);

@@ -118,6 +118,9 @@
       "ownership": "DNS 验证",
       "verify": "验证域名所有权",
       "verifyHint": "在 {domain} 的 DNS 中添加一条 TXT 记录，以确认你拥有该域名。",
+      "cutover": "创建用于接收邮件的邮箱后，再发布 MX 记录。",
+      "senderNext": "验证发信用 TXT 记录后，服务商将提供签名记录及适用的退信域名记录。",
+      "prepareSending": "查看 DNS 时将请求发信验证记录。",
       "verifyAndAdd": "验证并添加域名"
     },
     "domainDnsGuide": {

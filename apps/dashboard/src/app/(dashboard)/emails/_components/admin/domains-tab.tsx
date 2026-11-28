@@ -23,7 +23,7 @@ import {
   type AdditionalDomainDnsState,
   getApiErrorMessage,
 } from "@/lib/api";
-import { MailboxQuotaField, MailboxStorageLimit, mailboxQuotaMB } from "./mailbox-quota-field";
+import { MailboxQuotaField, HostedMailboxContext, mailboxQuotaMB } from "./mailbox-quota-field";
 import { useModal } from "@/context/ModalContext";
 import {
   DataTable,
@@ -43,7 +43,6 @@ import { useRouter } from "next/navigation";
 import type { MailTabKey } from "@/lib/mail-tabs";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { useMailRailOwnsTabs } from "../../_lib/mail-section";
-import type { DnsRecords } from "@/lib/api";
 import { DnsHoldBanner } from "../dns-hold-banner";
 import {
   ReputationBanner,
@@ -75,7 +74,7 @@ export function DomainsTab({
   onDomainDeleted,
 }: DomainsTabProps) {
   const router = useRouter();
-  const storageLimitMB = useContext(MailboxStorageLimit);
+  const { storageMB: storageLimitMB } = useContext(HostedMailboxContext);
   const { showModal, hideModal } = useModal();
   const { showToast } = useToast();
   const { t } = useI18n();
@@ -362,10 +361,10 @@ export function DomainsTab({
           {pendingDns.map((p) => (
             <DnsHoldBanner
               key={p.domain}
-              records={p.records as unknown as DnsRecords}
+              records={p.records}
               domain={p.domain}
               title={interpolate(t.emailsAdmin.domains.pendingTitle, { domain: p.domain })}
-              description={
+              description={managed ? t.emails.cloudClient.domainWizard.cutover :
                 <>
                   {t.emailsAdmin.domains.pendingDescBefore}
                   <strong>{p.domain}</strong>

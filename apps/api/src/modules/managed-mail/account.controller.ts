@@ -4,6 +4,9 @@ import {
   engineRequest,
   type MailTarget,
 } from "@repo/platform/engine/modules/managed-mail/engine-client";
+import { managedInboxMx } from "@repo/contracts/managed-mail";
+import { planMailDomainDns, applyMailDomainDns } from "../mail/admin/domain-dns-provider.service";
+import { checkMx } from "../mail/admin/dns-scan.service";
 import { verifyMailDomainOwnership } from "../mail/domain-proof";
 import { AppError, PRICING } from "@repo/core";
 import {
@@ -19,10 +22,6 @@ import { getRequestContext } from "../../lib/request-context";
 import type { Static } from "@sinclair/typebox";
 type DomainDns = Static<typeof MailDomainDnsSchema>;
 
-function publicDns({ domain, records, acknowledgedAt, createdAt }: DomainDns): DomainDns {
-  return { domain, records, acknowledgedAt, createdAt };
-}
-
 function notFound(): never {
   throw new AppError("Mail resource not found.", 404, "MAIL_NOT_FOUND");
 }
@@ -37,6 +36,12 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
 
   const path = mailRoutePath(pattern, { ...c.req.param(), serverId: engine.serverId });
   const root = "/admin/" + encodeURIComponent(engine.serverId);
+  const inboxMx = (domain: string) => managedInboxMx(domain, engine.publicHostname ?? engine.hostname);
+  // Hosted outbound mail is authenticated by the workspace's sending provider.
+  // Existing workers also store records for sending directly from the mailbox host.
+  const publicDns = ({ domain, acknowledgedAt, createdAt }: DomainDns): DomainDns => ({
+    domain, records: { mx: inboxMx(domain) }, acknowledgedAt, createdAt,
+  });
   const primary = engine.hostname.toLowerCase().replace(/^mail\./, "");
   const query = new URLSearchParams();
   for (const key of ["domain", "hard", "cascade"]) {
@@ -52,6 +57,11 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
   const ownsPrimary = !engine.tenant && engine.customerDomain === primary;
   if ((!ownsPrimary && requestedDomains.includes(primary)) || new Set(requestedDomains).size > 1) notFound();
   const domain = requestedDomains[0] ?? "";
+  async function readDomainDns() {
+    const row = await engineRequest<DomainDns>(engine, root + "/domains/" + encodeURIComponent(domain) + "/dns");
+    if (row.domain !== domain) notFound();
+    return publicDns(row);
+  }
 
   const reservedAddress = (address: string) =>
     address === `postmaster@${primary}` || address === `${PLATFORM_LOCAL_PART}@${primary}`;
@@ -84,25 +94,28 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
       return c.json({ mailboxes: mailboxes.filter(box => !reservedAddress(box.username)) });
     }
     if (pattern.endsWith("/domains/:domain/dns"))
-      return c.json(publicDns(await engineRequest<DomainDns>(engine, path)));
+      return c.json(await readDomainDns());
     if (path === root + "/domains-dns/pending") {
       const { pending } = await engineRequest<{ pending: DomainDns[] }>(engine, path);
       return c.json({ pending: pending.filter((row) => row.domain !== primary).map(publicDns) });
     }
     if (!domain && ["/dns-scan", "/mailboxes", "/aliases"].some((s) => path === root + s))
       throw new AppError("Select a customer domain first.", 400);
+    if (path === root + "/dns-scan") {
+      if (!(await domains()).some(item => item.domain === domain)) notFound();
+      const check = await checkMx(domain, inboxMx(domain));
+      return c.json({ domain, scannedAt: Date.now(), checks: check ? [check] : [] });
+    }
   }
 
   const execute = async () => {
     if (pattern.endsWith("/dns/plan") || pattern.endsWith("/dns/apply")) {
       if (method !== "GET") await requireMailEntitlement(ctx.organizationId, serverId);
-      const { planMailDomainDns, applyMailDomainDns } =
-        await import("../mail/admin/domain-dns-provider.service");
       const dnsPath = root + "/domains/" + encodeURIComponent(domain) + "/dns";
       const action = method === "GET" ? planMailDomainDns : applyMailDomainDns;
       return {
         data: await action(ctx.organizationId, serverId, domain, {
-          read: () => engineRequest(engine, dnsPath),
+          read: readDomainDns,
           acknowledge: () => engineRequest(engine, dnsPath + "/acknowledge", "POST"),
         }),
       };

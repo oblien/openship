@@ -303,9 +303,10 @@ export const MailDomainDnsSchema = Type.Object({
   domain: text,
   records: Type.Object({
     mx: MailDnsRecordSchema,
-    spf: MailDnsRecordSchema,
-    dkim: MailDnsRecordSchema,
-    dmarc: MailDnsRecordSchema,
+    spf: Type.Optional(MailDnsRecordSchema),
+    dkim: Type.Optional(MailDnsRecordSchema),
+    dmarc: Type.Optional(MailDnsRecordSchema),
+    extraRecords: Type.Optional(Type.Array(MailDnsRecordSchema)),
   }),
   acknowledgedAt: nullableText,
   createdAt: text,

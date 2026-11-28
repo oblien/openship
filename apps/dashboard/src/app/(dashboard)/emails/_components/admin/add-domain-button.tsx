@@ -1,11 +1,12 @@
 import { type ComponentProps, useContext, useEffect, useRef, useState } from "react";
 import { isValidCustomHostname } from "@repo/core";
-import { isManagedMailId, managedMailDomainProof } from "@repo/contracts/managed-mail";
+import { isManagedMailId, managedMailDomainProof, managedInboxMx, type SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { InboxDnsSetup } from "../inbox-dns-setup";
-import { DnsRecordFields } from "@/components/shared/DnsRecordsView";
+import { DomainDnsRecords } from "./sender-domain-verification";
+import { DnsRecordCard, DnsRecordFields } from "@/components/shared/DnsRecordsView";
 import { Button } from "@/components/ui/button";
 import { useRouter } from "next/navigation";
 import { Switch } from "@/components/ui/Switch";
@@ -15,7 +16,7 @@ import { managedMailApi } from "@/lib/api/managed-mail";
 import { useSenderHref } from "./sender-domain-form";
 import { Input } from "@/components/ui/input";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
-import { MailboxQuotaField, MailboxStorageLimit, mailboxQuotaMB } from "./mailbox-quota-field";
+import { MailboxQuotaField, HostedMailboxContext, mailboxQuotaMB } from "./mailbox-quota-field";
 import { useModal } from "@/context/ModalContext";
 import { useToast } from "@/context/ToastContext";
 import { mailAdminApi } from "@/lib/api";
@@ -37,18 +38,20 @@ export function AddDomainButton({
   const { t } = useI18n();
   const router = useRouter();
   const senderHref = useSenderHref();
-  const storageLimitMB = useContext(MailboxStorageLimit);
+  const { storageMB: storageLimitMB, hostname: mailHost } = useContext(HostedMailboxContext);
   const { showModal, hideModal } = useModal();
   function open() {
     const id = showModal({
       width: isManagedMailId(serverId) ? "min(52rem, 100%)" : "min(28rem, 100%)",
       maxWidth: "100%",
+      overflow: "auto",
       closable: false,
       showCloseButton: false,
       customContent: (
         <CreateDomainForm
           serverId={serverId}
           storageLimitMB={storageLimitMB}
+          mailHost={mailHost}
           initialDomain={initialDomain}
           onCancel={() => hideModal(id)}
           onCreated={(senderId) => {
@@ -71,12 +74,14 @@ export function AddDomainButton({
 function CreateDomainForm({
   serverId,
   storageLimitMB,
+  mailHost,
   onCancel,
   initialDomain,
   onCreated,
 }: {
   serverId: string;
   storageLimitMB?: number;
+  mailHost?: string;
   onCancel: () => void;
   initialDomain?: string;
   onCreated: (senderId?: string) => void;
@@ -85,6 +90,8 @@ function CreateDomainForm({
   const { t } = useI18n();
   const [domain, setDomain] = useState(initialDomain ?? "");
   const [withSending, setWithSending] = useState(!initialDomain);
+  const [sender, setSender] = useState<SendingDomainStatus>();
+  const organization = useRef(getActiveOrganizationId()).current;
   const [description, setDescription] = useState("");
   const [defaultQuotaGB, setDefaultQuotaGB] = useState("");
   const hostname = domain.trim().toLowerCase();
@@ -101,7 +108,7 @@ function CreateDomainForm({
   const copy = t.emails.cloudClient.domainWizard;
   const create = t.emailsAdmin.domains.create;
   const title = review
-    ? copy.verify
+    ? t.emailsAdmin.overview.reviewDns
     : initialDomain
       ? t.emails.cloudClient.addInboxDomain
       : create.title;
@@ -111,7 +118,7 @@ function CreateDomainForm({
   }, [review, initialDomain]);
 
   const submit = async () => {
-    const organization = getActiveOrganizationId();
+    if (organization !== getActiveOrganizationId()) return onCancel();
     const res = await mailAdminApi.domains.create(serverId, {
       domain: hostname,
       description: description.trim() || undefined,
@@ -127,27 +134,17 @@ function CreateDomainForm({
       // appear and what to fix.
       showToast(res.dnsWarning, "error");
     }
-    if (managed && withSending) {
+    if (managed && withSending && sender?.state === "pending_dns") {
+      // Advance the provider to its signing records if both ownership TXT records are live.
+      // The inbox already exists, so a provider failure must not resubmit mailbox creation.
       try {
-        const sender = await managedMailApi.domain(hostname);
-        if (getActiveOrganizationId() !== organization) {
-          onCancel();
-          return;
-        }
-        onCreated(sender.id);
-        return;
+        await managedMailApi.verify(sender.id);
       } catch (error) {
-        if (getActiveOrganizationId() !== organization) {
-          onCancel();
-          return;
-        }
-        showToast(
-          t.emails.cloudClient.inboxAddedSendingFailed + " " + getApiErrorMessage(error),
-          "error",
-        );
+        if (organization === getActiveOrganizationId()) showToast(getApiErrorMessage(error), "error");
       }
+      if (organization !== getActiveOrganizationId()) return onCancel();
     }
-    onCreated();
+    onCreated(managed && withSending ? sender?.id : undefined);
   };
 
   return (
@@ -231,13 +228,19 @@ function CreateDomainForm({
                 : create.submitting
           }
           onSubmit={async () => {
-            if (managed && !review) {
-              setReview(true);
-              return;
-            }
+            if (organization !== getActiveOrganizationId()) return onCancel();
             submitting.current = true;
             try {
-              await submit();
+              if (managed && !review) {
+                if (withSending) {
+                  const result = await managedMailApi.domain(hostname);
+                  if (organization !== getActiveOrganizationId()) return onCancel();
+                  setSender(result);
+                }
+                setReview(true);
+              } else {
+                await submit();
+              }
             } finally {
               submitting.current = false;
             }
@@ -249,17 +252,35 @@ function CreateDomainForm({
           cancelDisabled={applyingDns}
         >
           {review ? (
-            <InboxDnsSetup
-              serviceId={serverId}
-              domain={hostname}
-              stage="ownership"
-              onApplyingChange={setApplyingDns}
-            >
-              <DnsRecordFields
-                stacked
-                rec={{ type: "TXT", ...managedMailDomainProof(serverId, hostname) }}
-              />
-            </InboxDnsSetup>
+            <>
+              <InboxDnsSetup
+                serviceId={serverId}
+                domain={hostname}
+                stage="ownership"
+                senderId={withSending ? sender?.id : undefined}
+                onApplyingChange={setApplyingDns}
+              >
+                <h4 className="mb-2 text-sm font-medium">{copy.verify}</h4>
+                <DnsRecordFields
+                  stacked
+                  rec={{ type: "TXT", ...managedMailDomainProof(serverId, hostname) }}
+                />
+                {withSending && sender && (
+                  <section className="mt-5 space-y-2">
+                    <h4 className="text-sm font-medium">{t.emails.cloudClient.apiTitle}</h4>
+                    {sender.state === "pending_dns" && <p className="text-sm text-muted-foreground">{copy.senderNext}</p>}
+                    <DomainDnsRecords sender={sender} />
+                  </section>
+                )}
+              </InboxDnsSetup>
+              {mailHost && (
+                <section className="space-y-2 border-t border-border/60 pt-4">
+                  <h4 className="text-sm font-medium">{t.emails.cloudClient.inboxDnsRecords}</h4>
+                  <p className="text-sm text-muted-foreground">{copy.cutover}</p>
+                  <DnsRecordCard rec={managedInboxMx(hostname, mailHost)} domain={hostname} />
+                </section>
+              )}
+            </>
           ) : (
             <>
               <Field label={t.emailsAdmin.domains.create.domainLabel}>
@@ -280,10 +301,12 @@ function CreateDomainForm({
               </Field>
               {managed && !initialDomain && (
                 <div className="flex items-center justify-between gap-4 border-b border-border/60 pb-4">
-                  <span className="flex items-center gap-2 text-sm">
+                  <div><span className="flex items-center gap-2 text-sm">
                     <Icon name="send" className="size-4 text-muted-foreground" />
                     {t.emails.cloudClient.setupReplies}
                   </span>
+                  {withSending && <p className="mt-1 text-xs text-muted-foreground">{copy.prepareSending}</p>}
+                  </div>
                   <Switch
                     checked={withSending}
                     onChange={setWithSending}

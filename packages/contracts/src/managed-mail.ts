@@ -60,12 +60,16 @@ export function isValidInboxDomain(domain: string) {
   return !domain.startsWith("*.") && isValidCustomHostname(domain) && mailHostname(domain).length <= 253;
 }
 
+export function managedInboxMx(domain: string, hostname: string) {
+  return { type: "MX" as const, name: domain, value: hostname, priority: 10 };
+}
+
 export function dedicatedInboxRecords(serviceId: string, domain: string, ipv6: string) {
   const name = mailHostname(domain);
   return {
     ownership: { type: "TXT" as const, ...managedMailDomainProof(serviceId, domain) },
     aaaa: { type: "AAAA" as const, name, value: ipv6 },
-    mx: { type: "MX" as const, name: domain, value: name, priority: 10 },
+    mx: managedInboxMx(domain, name),
   };
 }
 
@@ -149,6 +153,7 @@ export const SendingDomainInput = Type.Object(
 );
 export const InboxDnsInput = Type.Object({
   ...SendingDomainInput.properties,
+  senderId: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" })),
   stage: Type.Union([Type.Literal("ownership"), Type.Literal("setup"), Type.Literal("receiving")]),
 }, { additionalProperties: false });
 export type InboxDnsRequest = Static<typeof InboxDnsInput>;
@@ -222,6 +227,16 @@ export interface SendingDomainStatus {
   checkedAt: string;
   reason: string | null;
   records: Array<{ type: string; name: string; value: string; status: "pending" | "verified" | "lookup_error" }>;
+}
+
+/** The sending API encodes MX preference and exchange in one DNS value. */
+export function senderMxValue(value: string) {
+  const match = /^(?:(\d{1,5})\s+)?([^\s]+)$/.exec(value.trim());
+  if (!match) return null;
+  const priority = Number(match[1] ?? 10);
+  const exchange = match[2]!.toLowerCase().replace(/\.$/, "");
+  return priority <= 65535 && !exchange.startsWith("*") && isValidCustomHostname(exchange)
+    ? { value: exchange, priority } : null;
 }
 
 export const MailChangePreviewInput = Type.Object(

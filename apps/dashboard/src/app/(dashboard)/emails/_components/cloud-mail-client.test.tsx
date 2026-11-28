@@ -34,6 +34,7 @@ const h = vi.hoisted(() => ({
   stats: vi.fn(),
   mailboxDomains: vi.fn(),
   addMailboxDomain: vi.fn(),
+  mailboxDns: vi.fn(),
   mailboxes: vi.fn(),
   updateMailbox: vi.fn(),
   removeMailbox: vi.fn(),
@@ -65,7 +66,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   mailAdminApi: {
     relay: { get: h.relay },
-    stats: { get: h.stats }, domains: { list: h.mailboxDomains, create: h.addMailboxDomain, pendingDns: async () => ({ pending: [] }) },
+    stats: { get: h.stats }, domains: { list: h.mailboxDomains, create: h.addMailboxDomain, getDns: h.mailboxDns, pendingDns: async () => ({ pending: [] }) },
     mailboxes: { list: h.mailboxes, update: h.updateMailbox, softDelete: h.removeMailbox, hardDelete: h.purgeMailbox },
   },
   mailApi: {
@@ -425,10 +426,11 @@ it("keeps the inbox preview through activation and opens the first mailbox domai
 
 it.each([true, false])("sets up a mailbox and sender from one hostname, sender available: %s", async (available) => {
   const serviceId = "managed-mail-shared";
-  h.summary.mockResolvedValue({ plan: "included", service: { id: serviceId, placement: "standard" } });
+  h.summary.mockResolvedValue({ plan: "included", service: { id: serviceId, placement: "standard", hostname: "mx.pool.test" } });
   h.mailboxDomains.mockResolvedValue({ domains: [] });
   h.addMailboxDomain.mockResolvedValue({ domain: { domain: "studio.test" } });
-  if (available) h.connectDomain.mockResolvedValue({ id: "studio", domain: "studio.test" });
+  if (available) h.connectDomain.mockResolvedValue({ id: "studio", domain: "studio.test", state: "pending_dns",
+    records: [{ type: "TXT", name: "_oblien-mail.studio.test", value: "verify=provider", status: "pending" }] });
   else h.connectDomain.mockRejectedValueOnce(new Error("Sender unavailable"));
   await renderView("tab=mailboxes&serviceId=" + serviceId);
   await act(async () => buttonNamed("Add domain").click());
@@ -439,12 +441,52 @@ it.each([true, false])("sets up a mailbox and sender from one hostname, sender a
   });
   expect(input.form!.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
   await submitDomainStep();
+  if (available) {
+    expect(domainDialog().textContent).toContain("verify=provider");
+    expect(domainDialog().textContent).toContain("_openship-mail.studio.test");
+    expect(domainDialog().textContent).toContain("mx.pool.test");
+    await act(async () => domainDialog().querySelector<HTMLElement>('[role="tab"][id$="provider"]')!.click());
+    expect(h.inboxDnsPlan).toHaveBeenCalledWith(serviceId, { domain: "studio.test", stage: "ownership", senderId: "studio" });
+  } else {
+    expect(domainDialog().textContent).toContain("Sender unavailable");
+    expect(h.addMailboxDomain).not.toHaveBeenCalled();
+    await act(async () => domainDialog().querySelector<HTMLElement>('[role="switch"]')!.click());
+    await submitDomainStep();
+  }
   await submitDomainStep();
   expect(h.addMailboxDomain).toHaveBeenCalledExactlyOnceWith(serviceId, expect.objectContaining({ domain: "studio.test" }));
   expect(h.connectDomain).toHaveBeenCalledExactlyOnceWith("studio.test");
+  if (available) expect(h.verifySender).toHaveBeenCalledExactlyOnceWith("studio");
   expect(h.navigate).toHaveBeenCalledWith(available
     ? "/emails?tab=sending&serviceId=" + serviceId + "&senderId=studio"
     : "?tab=domains&serviceId=" + serviceId, { scroll: false });
+});
+
+it("shows the receiving MX and advances an existing hosted sender to its provider-issued signing and bounce records", async () => {
+  const serviceId = "managed-mail-shared";
+  const domain = "studio.test";
+  const sender = { id: "studio", domain, state: "pending_dns", records: [
+    { type: "TXT", name: "_oblien-mail." + domain, value: "verify=workspace", status: "pending" },
+  ] };
+  h.summary.mockResolvedValue({ plan: "included", sendingConfigured: true,
+    service: { id: serviceId, placement: "standard", hostname: "mail.pool.test" } });
+  h.mailboxDomains.mockResolvedValue({ domains: [{ domain, active: true }] });
+  h.mailboxDns.mockResolvedValue({ records: { mx: { type: "MX", name: domain, value: "mail.pool.test", priority: 10 } } });
+  h.sendingDomains.mockResolvedValue({ data: [sender] });
+  h.sender.mockResolvedValue(sender);
+  h.verifySender.mockResolvedValue({ ...sender, state: "verifying", checkedAt: new Date().toISOString(), records: [
+    { type: "CNAME", name: "key._domainkey." + domain, value: "key.dkim.provider.test", status: "pending" },
+    { type: "MX", name: "bounce." + domain, value: "20 feedback.provider.test", status: "pending" },
+  ] });
+  await renderView("tab=dns&serviceId=" + serviceId + "&domain=" + domain);
+  expect(container.textContent).toContain("mail.pool.test");
+  const section = [...container.querySelectorAll("section")].find(el => el.querySelector("h2")?.textContent === "Email API")!;
+  expect(section.textContent).toContain("verify=workspace");
+  await act(async () => section.querySelector<HTMLButtonElement>("button")!.click());
+  expect(section.textContent).toContain("key.dkim.provider.test");
+  expect(section.textContent).toContain("feedback.provider.test");
+  expect(section.textContent).toContain("priority 20");
+  expect(h.connectDomain).not.toHaveBeenCalled();
 });
 
 it("uses an existing mailbox hostname from Domains and Sending without re-entering it", async () => {

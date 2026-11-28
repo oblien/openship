@@ -51,11 +51,11 @@ function account(
       method === "get" ? "read" : method === "delete" ? "admin" : "write",
     );
     if (target.kind === "instance") return local(c, next);
-    if (target.kind === "linked") {
-      if (name === "planDomainDnsHandler" || name === "applyDomainDnsHandler") {
-        const ctx = getRequestContext(c);
-        const applying = name === "applyDomainDnsHandler";
-        await permission.assert(ctx, { resourceType: "settings", resourceId: "*", action: applying ? "admin" : "read" });
+    if (name === "planDomainDnsHandler" || name === "applyDomainDnsHandler") {
+      const ctx = getRequestContext(c);
+      const applying = name === "applyDomainDnsHandler";
+      await permission.assert(ctx, { resourceType: "settings", resourceId: "*", action: applying ? "admin" : "read" });
+      if (target.kind === "linked") {
         const dnsPath = mailRoutePath(accountDnsPath, c.req.param());
         const configure = applying ? applyMailDomainDns : planMailDomainDns;
         c.header("Cache-Control", "no-store");
@@ -64,6 +64,8 @@ function account(
           acknowledge: () => target.request(dnsPath + "/acknowledge", { method: "POST" }),
         }) });
       }
+    }
+    if (target.kind === "linked") {
       const pathOnCloud = mailRoutePath(path, c.req.param());
       const body = method === "post" || method === "patch" ? await c.req.text() : undefined;
       const result = await target.request(pathOnCloud + new URL(c.req.url).search, {

@@ -1,5 +1,5 @@
 import { AppError, isValidCustomHostname } from "@repo/core";
-import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
+import { senderMxValue, type SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { normalizeName } from "@repo/platform/engine/modules/dns/names";
 import { mailTxtPolicy, type DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
 
@@ -18,11 +18,8 @@ export function senderDnsRecords(sender: SendingDomainStatus): DnsRecordInput[] 
     }
     if (record.type === "CNAME") return { type: "CNAME", name, content, proxied: false };
     if (record.type === "MX" && name !== domain) {
-      const match = /^(?:(\d{1,5})\s+)?([^\s]+)$/.exec(content);
-      const target = match && normalizeName(match[2]);
-      const priority = Number(match?.[1] ?? 10);
-      if (target && isValidCustomHostname(target) && !target.startsWith("*") && priority <= 65535)
-        return { type: "MX", name, content: target, priority };
+      const mx = senderMxValue(content);
+      if (mx) return { type: "MX", name, content: mx.value, priority: mx.priority };
     }
     throw new AppError("Review this sender DNS record manually.", 409);
   });

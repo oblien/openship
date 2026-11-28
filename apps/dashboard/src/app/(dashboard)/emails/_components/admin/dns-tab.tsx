@@ -28,6 +28,9 @@ import {
   type MailSetupStatus,
 } from "@/lib/api";
 import { isManagedMailId } from "@repo/contracts/managed-mail";
+import { MailboxSendingButton, useSenderDomain, useSenderDomains } from "./sender-domain-form";
+import { SenderDomainVerification } from "./sender-domain-verification";
+import { SenderDomainDetailSkeleton } from "./sender-domain-skeleton";
 import { InboxDnsSetup } from "../inbox-dns-setup";
 import { DnsRecordsView } from "@/components/shared/DnsRecordsView";
 import { DnsSetup } from "@/components/shared/DnsSetup";
@@ -104,11 +107,12 @@ export function DnsTab({
       setRecords((status.dnsRecords as unknown as DnsRecords) ?? null);
       return;
     }
+    setRecords(null);
     setRecordsLoading(true);
     mailAdminApi.domains
       .getDns(serverId, activeDomain)
       .then((res) => {
-        if (!cancelled) setRecords(res.records as unknown as DnsRecords);
+        if (!cancelled) setRecords(res.records);
       })
       .catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/dns-tab");
@@ -174,8 +178,8 @@ export function DnsTab({
 
       {/* Records for publishing */}
       <SectionCard
-        title={t.emailsAdmin.dns.recordsTitle}
-        description={interpolate(t.emailsAdmin.dns.recordsDesc, { domain: activeDomain })}
+        title={isManagedMailId(serverId) ? t.emails.cloudClient.inboxDnsRecords : t.emailsAdmin.dns.recordsTitle}
+        description={isManagedMailId(serverId) ? t.emails.cloudClient.domainWizard.cutover : interpolate(t.emailsAdmin.dns.recordsDesc, { domain: activeDomain })}
         icon={"file-text"}
         density="split"
       >
@@ -209,6 +213,8 @@ export function DnsTab({
           reloadKey={serverId + ":" + activeDomain}
         />
       ) : null}
+
+      {isManagedMailId(serverId) && activeDomain && <HostedSenderDns key={activeDomain} domain={activeDomain} />}
 
       {/* Published-records verification */}
       <SectionCard
@@ -261,6 +267,23 @@ export function DnsTab({
           </div>
         )}
       </SectionCard>
+    </div>
+  );
+}
+
+function HostedSenderDns({ domain }: { domain: string }) {
+  const { t } = useI18n();
+  const domains = useSenderDomains(true);
+  const id = domains.data?.find(item => item.domain === domain)?.id;
+  const sender = useSenderDomain(id);
+  const error = domains.error ?? sender.error;
+  return (
+    <div className="rounded-2xl bg-card p-5">
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p>
+        : domains.loading || (id && sender.loading) ? <SenderDomainDetailSkeleton dns />
+        : sender.data ? <SenderDomainVerification sender={sender.data} onVerified={sender.update}
+            view="dns" title={t.emails.cloudClient.apiTitle} />
+        : <MailboxSendingButton domain={domain} />}
     </div>
   );
 }

@@ -118,6 +118,9 @@
       "ownership": "Verificación DNS",
       "verify": "Verificar la propiedad",
       "verifyHint": "Añade un registro TXT al DNS de {domain} para confirmar que es tuyo.",
+      "cutover": "Publica el MX después de crear los buzones que recibirán correo aquí.",
+      "senderNext": "Verifica el TXT de envío para obtener los registros de firma y, si corresponde, los del dominio de rebotes.",
+      "prepareSending": "Al revisar el DNS se solicitan los registros de verificación de envío.",
       "verifyAndAdd": "Verificar y añadir dominio"
     },
     "domainDnsGuide": {
