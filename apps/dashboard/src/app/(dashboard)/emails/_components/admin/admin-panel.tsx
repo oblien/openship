@@ -180,7 +180,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
           )}
           {tab === "mailboxes" && (
             <MailboxesTab
-              domainsHref={sectionHref("domains", null)}
+              onOpenDomains={() => go("domains", null)}
               serverId={serverId}
               primaryDomain={primaryDomain}
               selectedDomain={selectedDomain}

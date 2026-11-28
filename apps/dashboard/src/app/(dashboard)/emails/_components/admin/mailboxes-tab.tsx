@@ -33,14 +33,15 @@ import {
   inputClassName,
 } from "./_shared/form-modal-content";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import Link from "next/link";
+import { MailWelcomeCard } from "../cloud-mail-access";
+import { AddDomainButton } from "./add-domain-button";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { useMailRailOwnsTabs } from "../../_lib/mail-section";
 
 interface MailboxesTabProps {
-  domainsHref?: string;
+  onOpenDomains?: () => void;
   serverId: string;
   primaryDomain: string;
   selectedDomain: string;
@@ -48,7 +49,7 @@ interface MailboxesTabProps {
 }
 
 export function MailboxesTab({
-  domainsHref,
+  onOpenDomains,
   serverId,
   primaryDomain,
   selectedDomain,
@@ -250,6 +251,16 @@ export function MailboxesTab({
     },
   ];
 
+  if (isManagedMailId(serverId) && onOpenDomains && !loadingDomains && !error && !activeDomain) {
+    return (
+      <MailWelcomeCard title={t.emails.cloudClient.inboxOfferTitle} description={t.emailsAdmin.domains.create.description}>
+        <div className="mt-6">
+          <AddDomainButton serverId={serverId} onCreated={onOpenDomains} />
+        </div>
+      </MailWelcomeCard>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div
@@ -343,8 +354,8 @@ export function MailboxesTab({
           icon: "user",
           title: activeDomain ? t.emailsAdmin.mailboxes.emptyTitle : t.emailsAdmin.domains.emptyTitle,
           description: activeDomain ? interpolate(t.emailsAdmin.mailboxes.emptyDesc, { domain: activeDomain }) : t.emailsAdmin.domains.emptyDesc,
-          action: !activeDomain && domainsHref ? (
-            <Button asChild size="sm" variant="secondary"><Link href={domainsHref} scroll={false}>{t.emailsAdmin.domains.heading}</Link></Button>
+          action: !error && !activeDomain && onOpenDomains ? (
+            <Button size="sm" variant="secondary" onClick={onOpenDomains}>{t.emailsAdmin.domains.heading}</Button>
           ) : undefined,
         }}
       />

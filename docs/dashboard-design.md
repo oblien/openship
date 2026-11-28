@@ -1207,6 +1207,8 @@ A ready sending domain offers **Send test email** above its DNS records. Place *
 The test uses the workspace allowance and shows the provider receipt with a delivery status refresh.
 Before a mailbox host is assigned, the Mailboxes tab shows a webmail preview that opens at full size.
 Customers with mailbox coverage can activate an available shared or reserved host here.
+After activation, keep the preview until the first mailbox domain is added. **Add domain** opens the
+same form as the Domains tab and takes the customer there to continue DNS setup.
 If capacity is unavailable, show the hosting status with **Check availability** and a link to Sending.
 Keep the same availability and activation actions compact in Overview. Sending-only subscribers
 land on Sending. Their Mailboxes tab shows a webmail preview and a link to mailbox pricing.
