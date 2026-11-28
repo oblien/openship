@@ -1,9 +1,8 @@
 "use client";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { isManagedMailId, managedMailDomainProof } from "@repo/contracts/managed-mail";
-import { isValidCustomHostname } from "@repo/core";
-import { DnsRecordCard } from "@/components/shared/DnsRecordsView";
+import { isManagedMailId } from "@repo/contracts/managed-mail";
+import { AddDomainButton } from "./add-domain-button";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 /**
@@ -37,7 +36,6 @@ import {
 import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
 import type { MailTabKey } from "@/lib/mail-tabs";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { useMailRailOwnsTabs } from "../../_lib/mail-section";
@@ -187,23 +185,6 @@ export function DomainsTab({
     void reload();
   }, [reload]);
 
-  const openCreate = () => {
-    const id = showModal({
-      maxWidth: "520px",
-      showCloseButton: false,
-      customContent: (
-        <CreateDomainForm
-          onCancel={() => hideModal(id)}
-          onCreated={() => {
-            hideModal(id);
-            void reload();
-          }}
-          serverId={serverId}
-        />
-      ),
-    });
-  };
-
   const openEdit = (row: AdminDomain) => {
     const id = showModal({
       maxWidth: "520px",
@@ -337,9 +318,7 @@ export function DomainsTab({
             <p className="mt-1 text-sm text-muted-foreground">{t.emailsAdmin.domains.description}</p>
           </div>
         )}
-        <Button size="sm" onClick={openCreate}>
-          <UiIcon name="plus" />{t.emailsAdmin.domains.addDomain}
-        </Button>
+        <AddDomainButton serverId={serverId} onCreated={reload} size="sm" />
       </div>
 
       {error && (
@@ -429,98 +408,6 @@ export function DomainsTab({
         />
       )}
     </div>
-  );
-}
-
-// ─── Create form ─────────────────────────────────────────────────────────────
-
-function CreateDomainForm({
-  serverId,
-  onCancel,
-  onCreated,
-}: {
-  serverId: string;
-  onCancel: () => void;
-  onCreated: () => void;
-}) {
-  const { showToast } = useToast();
-  const { t } = useI18n();
-  const [domain, setDomain] = useState("");
-  const [description, setDescription] = useState("");
-  const [defaultQuotaGB, setDefaultQuotaGB] = useState("");
-  const hostname = domain.trim().toLowerCase();
-  const managed = isManagedMailId(serverId);
-  const proof = managed && !hostname.startsWith("*") && isValidCustomHostname(hostname)
-    ? managedMailDomainProof(serverId, hostname)
-    : null;
-
-  const submit = async () => {
-    const res = await mailAdminApi.domains.create(serverId, {
-      domain: hostname,
-      description: description.trim() || undefined,
-      defaultQuotaMB: defaultQuotaGB
-        ? Math.round(Number(defaultQuotaGB) * 1024)
-        : undefined,
-    });
-    if (res.dnsWarning) {
-      // The domain row was created but DKIM/DNS provisioning failed -
-      // surface the reason so the operator knows why no banner will
-      // appear and what to fix.
-      showToast(res.dnsWarning, "error");
-    }
-    onCreated();
-  };
-
-  return (
-    <FormModalContent
-      title={t.emailsAdmin.domains.create.title}
-      description={t.emailsAdmin.domains.create.description}
-      submitLabel={t.emailsAdmin.domains.create.submit}
-      submittingLabel={t.emailsAdmin.domains.create.submitting}
-      onSubmit={submit}
-      onCancel={onCancel}
-      disabled={managed ? !proof : !hostname}
-    >
-      <Field label={t.emailsAdmin.domains.create.domainLabel} hint={t.emailsAdmin.domains.create.domainHint}>
-        <input
-          type="text"
-          autoFocus
-          value={domain}
-          onChange={(e) => setDomain(e.target.value)}
-          placeholder="acme.com"
-          className={inputClassName}
-        />
-      </Field>
-      {proof && (
-        <div className="space-y-2">
-          <p className="text-sm text-muted-foreground">{t.deploy.dns.addRecordsFor} <bdi>{hostname}</bdi></p>
-          <DnsRecordCard rec={{ type: "TXT", ...proof }} />
-        </div>
-      )}
-      <Field label={t.emailsAdmin.domains.create.descLabel} hint={t.emailsAdmin.domains.create.descHint}>
-        <input
-          type="text"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder={t.emailsAdmin.domains.create.descPlaceholder}
-          className={inputClassName}
-        />
-      </Field>
-      <Field
-        label={t.emailsAdmin.domains.create.quotaLabel}
-        hint={managed ? undefined : t.emailsAdmin.domains.create.quotaHint}
-      >
-        <input
-          type="number"
-          min={0}
-          step={0.5}
-          value={defaultQuotaGB}
-          onChange={(e) => setDefaultQuotaGB(e.target.value)}
-          placeholder="5"
-          className={inputClassName}
-        />
-      </Field>
-    </FormModalContent>
   );
 }
 

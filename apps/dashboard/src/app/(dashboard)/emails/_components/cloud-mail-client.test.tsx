@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
   replace: vi.fn(),
   stats: vi.fn(),
   mailboxDomains: vi.fn(),
+  addMailboxDomain: vi.fn(),
   mailboxes: vi.fn(),
   updateMailbox: vi.fn(),
   removeMailbox: vi.fn(),
@@ -62,7 +63,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   mailAdminApi: {
     relay: { get: h.relay },
-    stats: { get: h.stats }, domains: { list: h.mailboxDomains },
+    stats: { get: h.stats }, domains: { list: h.mailboxDomains, create: h.addMailboxDomain },
     mailboxes: { list: h.mailboxes, update: h.updateMailbox, softDelete: h.removeMailbox, hardDelete: h.purgeMailbox },
   },
   mailApi: {
@@ -338,6 +339,32 @@ function buttonNamed(label: string) {
   expect(button).toBeDefined();
   return button!;
 }
+
+it("keeps the inbox preview through activation and opens the first mailbox domain setup", async () => {
+  const id = "managed-mail-test";
+  h.summary.mockResolvedValue({ plan: "included", service: { id, placement: "standard" } });
+  let finishLoading!: (value: { domains: [] }) => void;
+  h.mailboxDomains.mockImplementationOnce(() => new Promise(resolve => { finishLoading = resolve; }));
+  h.addMailboxDomain.mockResolvedValue({ domain: { domain: "team.test" } });
+  await renderView("tab=mailboxes&serviceId=" + id);
+  const preview = () => container.querySelector('a[href="/mail/inbox-preview.webp"] img');
+  expect(preview()).toBeNull();
+  await act(async () => finishLoading({ domains: [] }));
+  expect(preview()).not.toBeNull();
+  expect(h.mailboxes).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain("Activate mailboxes");
+
+  await act(async () => buttonNamed("Add domain").click());
+  const input = document.querySelector<HTMLInputElement>('form input[placeholder="acme.com"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "team.test");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(input.form?.textContent).toContain("openship-mail=" + id);
+  await act(async () => input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(h.addMailboxDomain).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({ domain: "team.test" }));
+  expect(h.navigate).toHaveBeenCalledWith("?tab=domains&serviceId=" + id, { scroll: false });
+});
 
 it("manages a Cloud mailbox on the selected service, with a password-only update and confirmed deletion", async () => {
   const id = "managed-mail-test";
