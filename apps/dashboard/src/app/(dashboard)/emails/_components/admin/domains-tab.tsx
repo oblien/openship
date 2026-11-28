@@ -2,6 +2,9 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { isManagedMailId } from "@repo/contracts/managed-mail";
+import { MailboxSendingButton, useSenderDomains } from "./sender-domain-form";
+import { DomainSetupCard } from "./domain-setup-card";
+import { Button } from "@/components/ui/button";
 import { AddDomainButton } from "./add-domain-button";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -13,13 +16,14 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * Status · actions. Skeleton placeholders cover loading.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useContext, useState } from "react";
 import {
   mailAdminApi,
   type AdminDomain,
   type AdditionalDomainDnsState,
   getApiErrorMessage,
 } from "@/lib/api";
+import { MailboxQuotaField, MailboxStorageLimit, mailboxQuotaMB } from "./mailbox-quota-field";
 import { useModal } from "@/context/ModalContext";
 import {
   DataTable,
@@ -50,6 +54,7 @@ import { WelcomeModal } from "./welcome-modal";
 
 interface DomainsTabProps {
   managed?: boolean;
+  sendingConfigured?: boolean;
   sectionHref?: (tab: MailTabKey, domain?: string | null) => string;
   serverId: string;
   primaryDomain: string;
@@ -63,12 +68,14 @@ interface DomainsTabProps {
 
 export function DomainsTab({
   managed = false,
+  sendingConfigured,
   sectionHref,
   serverId,
   primaryDomain,
   onDomainDeleted,
 }: DomainsTabProps) {
   const router = useRouter();
+  const storageLimitMB = useContext(MailboxStorageLimit);
   const { showModal, hideModal } = useModal();
   const { showToast } = useToast();
   const { t } = useI18n();
@@ -77,6 +84,7 @@ export function DomainsTab({
   // twice down the page. See ../../_lib/mail-section.
   const hoisted = useMailRailOwnsTabs(serverId);
   const [rows, setRows] = useState<AdminDomain[]>([]);
+  const senders = useSenderDomains(managed && !!sendingConfigured && rows.length > 0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingDns, setPendingDns] = useState<AdditionalDomainDnsState[]>([]);
@@ -191,6 +199,7 @@ export function DomainsTab({
       showCloseButton: false,
       customContent: (
         <EditDomainForm
+          storageLimitMB={storageLimitMB}
           serverId={serverId}
           row={row}
           onCancel={() => hideModal(id)}
@@ -256,6 +265,12 @@ export function DomainsTab({
         </span>
       ),
     },
+    ...(managed ? [{
+      key: "sending",
+      header: t.emailsAdmin.panel.tabs.sending,
+      width: "minmax(145px, 1fr)",
+      cell: (row: AdminDomain) => <MailboxSendingButton domain={row.domain} senderId={senders.data?.find(sender => sender.domain === row.domain)?.id} />,
+    }] : []),
     ...(!managed ? [{
       key: "aliases",
       header: t.emailsAdmin.domains.colAliases,
@@ -304,6 +319,21 @@ export function DomainsTab({
       ),
     },
   ];
+
+  if (!loading && !rows.length && !pendingDns.length) {
+    if (error) return (
+      <div role="alert" className="flex items-center gap-3 rounded-xl bg-danger-bg p-4 text-sm text-danger">
+        {error}<Button variant="ghost" size="sm" onClick={reload}>{t.actions.retry}</Button>
+      </div>
+    );
+    return (
+      <DomainSetupCard mode={managed ? "hosted" : "self-hosted"} description={t.emailsAdmin.domains.description}>
+        <div className="mt-5">
+          <AddDomainButton serverId={serverId} onCreated={reload} />
+        </div>
+      </DomainSetupCard>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -414,12 +444,14 @@ export function DomainsTab({
 // ─── Edit form ───────────────────────────────────────────────────────────────
 
 function EditDomainForm({
+  storageLimitMB,
   serverId,
   row,
   onCancel,
   onSaved,
 }: {
   serverId: string;
+  storageLimitMB?: number;
   row: AdminDomain;
   onCancel: () => void;
   onSaved: () => void;
@@ -434,7 +466,7 @@ function EditDomainForm({
   const submit = async () => {
     await mailAdminApi.domains.update(serverId, row.domain, {
       description,
-      defaultQuotaMB: defaultQuotaGB ? Math.round(Number(defaultQuotaGB) * 1024) : 0,
+      defaultQuotaMB: mailboxQuotaMB(defaultQuotaGB),
       active,
     });
     onSaved();
@@ -456,19 +488,9 @@ function EditDomainForm({
           className={inputClassName}
         />
       </Field>
-      <Field
-        label={t.emailsAdmin.domains.editForm.quotaLabel}
-        hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.domains.editForm.quotaHint}
-      >
-        <input
-          type="number"
-          min={0}
-          step={0.5}
-          value={defaultQuotaGB}
-          onChange={(e) => setDefaultQuotaGB(e.target.value)}
-          className={inputClassName}
-        />
-      </Field>
+      <MailboxQuotaField label={t.emailsAdmin.domains.editForm.quotaLabel}
+        hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.domains.editForm.quotaHint} limitMB={storageLimitMB}
+        value={defaultQuotaGB} onChange={setDefaultQuotaGB} />
       <button type="button" onClick={() => setActive(!active)} aria-pressed={active} className="flex w-full items-start gap-3 cursor-pointer p-3 -mx-1 rounded-xl text-start hover:bg-muted/30 transition-colors">
         <Checkbox checked={active} className="pointer-events-none mt-0.5" />
         <span>

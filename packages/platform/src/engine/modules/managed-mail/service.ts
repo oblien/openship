@@ -4,6 +4,7 @@ import { pooledSendingAllowance } from "./sending";
 import { customerWebmailStatus } from "./customer-webmail";
 import { enrolledMailEngine } from "./dedicated-fleet";
 import { dedicatedCoverage } from "./dedicated";
+import { customerOwnsWebmail } from "./dedicated-contract";
 import { z } from "zod";
 import { MAIL_PLACEMENTS } from "@repo/core/managed-mail";
 import { AppError, PRICING } from "@repo/core";
@@ -46,7 +47,12 @@ const engineSchema = z
     mailboxStorageMB: z.number().int().positive().optional(),
   })
   .strict();
-export type MailEngine = z.infer<typeof engineSchema> & { customerProjectId?: string; customerDomain?: string };
+type ConfiguredEngine = z.infer<typeof engineSchema>;
+export type MailEngine = Omit<ConfiguredEngine, "webmailUrl"> & {
+  webmailUrl: string | null;
+  customerProjectId?: string;
+  customerDomain?: string;
+};
 function configError() {
   return new AppError(
     "Managed mail capacity is misconfigured. Contact the operator.",
@@ -75,7 +81,7 @@ export function engineIdentity(engine: MailEngine) {
     .digest("hex");
 }
 export function mailEngines() {
-  let rows: MailEngine[];
+  let rows: ConfiguredEngine[];
   try {
     rows = z.array(engineSchema).parse(JSON.parse(env.OPENSHIP_MAIL_ENGINES ?? "[]"));
   } catch {
@@ -153,6 +159,7 @@ async function boundEngine(org: string, row: Binding) {
     : target;
 }
 async function webmailLoginOrigin(engine: MailEngine): Promise<string | null> {
+  if (!engine.webmailUrl) return null;
   const configured = new URL(engine.webmailUrl).origin;
   if (engine.placement !== "dedicated") return configured;
   try {
@@ -186,7 +193,7 @@ export async function hostedMailboxOrigin(selector: { id: string } | { hostname:
     const result = z.object({ domain: z.object({ domain: z.string(), active: z.boolean() }) }).safeParse(await response.json());
     if (!result.success) throw new AppError("The mail worker returned an invalid domain.", 502);
     if (result.data.domain.domain === domain && result.data.domain.active)
-      return row.order?.webmailProjectId
+      return customerOwnsWebmail(row.order)
         ? await customerWebmailStatus(row).then(app => (app?.installed && app.verifiedUrl) || null)
         : await webmailLoginOrigin(engine);
     return null;
@@ -230,11 +237,11 @@ async function summary(
     hostname: target.publicHostname ?? target.hostname,
     ...(row.order?.worker?.customerDns && { customerDns: row.order.worker.customerDns }),
     // The already-provisioned fleet address also works when the worker's control API is offline.
-    webmailUrl: row.order?.webmailProjectId
+    webmailUrl: customerOwnsWebmail(row.order)
       ? (customerApp?.installed && customerApp.verifiedUrl) || null
       : await webmailLoginOrigin(target).catch(() => {
           diagnostics.warn("managed-mail", "Could not read the worker's Webmail route. Using its configured origin.", { serviceId: row.id });
-          return new URL(target.webmailUrl).origin;
+          return target.webmailUrl ? new URL(target.webmailUrl).origin : null;
         }),
   };
 }

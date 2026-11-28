@@ -24,6 +24,7 @@ vi.mock("@repo/platform/engine/lib/provision-lock", () => ({
 const app = new Hono();
 for (const path of [
   "/admin/:serverId/domains",
+  "/admin/:serverId/domains/:domain",
   "/admin/:serverId/mailboxes",
   "/admin/:serverId/mailboxes/:email",
 ]) {
@@ -54,6 +55,43 @@ it("routes to the bound upstream, and never lists the engine's bootstrap domain"
   state.engine.mockClear();
   expect((await app.request("/admin/other/domains")).status).toBe(404);
   expect(state.engine).not.toHaveBeenCalled();
+});
+
+it.each(["POST", "PATCH"])("rejects oversized domain defaults for the selected tenant on %s", async method => {
+  state.account.mockResolvedValue({ hostname: "mail.host.test", serverId: "real", placement: "shared", mailboxStorageMB: 100_000 });
+  const path = method === "POST" ? "/admin/mine/domains" : "/admin/mine/domains/customer.test";
+  const result = await app.request(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ domain: "customer.test", defaultQuotaMB: 1025 }),
+  });
+  expect(result.status).toBe(409);
+  expect(await result.json()).toMatchObject({ error: expect.stringContaining("storage allowance") });
+  expect(state.plan).toHaveBeenCalledWith("org-a", "mine");
+  expect(state.engine).not.toHaveBeenCalled();
+});
+
+it.each([0, 1024])("accepts a domain default of %i MB on the included plan", async defaultQuotaMB => {
+  state.engine.mockResolvedValueOnce({ domains: [{ domain: "customer.test" }] }).mockResolvedValueOnce({});
+  const response = await app.request("/admin/mine/domains/customer.test", {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ defaultQuotaMB }),
+  });
+  expect(response.status).toBe(200);
+  expect(state.engine.mock.calls.at(-1)?.[3]).toEqual({ defaultQuotaMB });
+});
+
+it.each([[256, 256], [2048, 1024]])("allocates a domain default of %i MB within the tenant's remaining storage", async (defaultQuotaMB, quotaMB) => {
+  state.engine.mockResolvedValueOnce({ domains: [{ domain: "customer.test", defaultQuotaMB }] })
+    .mockResolvedValueOnce({ mailboxes: [] }).mockResolvedValueOnce({});
+  const response = await app.request("/admin/mine/mailboxes", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ domain: "customer.test", localPart: "new", password: "test-mail-password" }),
+  });
+  expect(response.status).toBe(201);
+  expect(state.engine.mock.calls.at(-1)?.[3]).toMatchObject({ quotaMB });
 });
 
 it("enforces seats and pooled quota before reaching mailbox creation", async () => {

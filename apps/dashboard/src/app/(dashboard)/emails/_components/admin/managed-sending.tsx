@@ -1,9 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@repo/ui/icons";
+import { isManagedMailId } from "@repo/contracts/managed-mail";
+import { mailAdminApi } from "@/lib/api";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import { AddDomainButton } from "./add-domain-button";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { useResourceScope, useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
@@ -14,7 +18,7 @@ import { MailApiKeys, MailApiQuickstart } from "./mail-api-keys";
 import { SenderDomainVerification } from "./sender-domain-verification";
 import { SenderDomainDetailSkeleton } from "./sender-domain-skeleton";
 import { Skeleton } from "./_shared/skeleton";
-import { SenderDomainForm, useSenderDomain, useSenderDomains } from "./sender-domain-form";
+import { MailboxSendingButton, SenderDomainForm, useSenderDomain, useSenderDomains, useSenderHref } from "./sender-domain-form";
 import { SendTestMailModal } from "./SendTestMailModal";
 
 interface SendingProps {
@@ -24,6 +28,7 @@ interface SendingProps {
   canAddDomain?: boolean;
   configured?: boolean;
   allowance?: number;
+  inboxDnsHref?(domain: string): string;
   onConfigured?(): void;
 }
 
@@ -36,9 +41,8 @@ export function ManagedSending(props: SendingProps) {
     {...props} senderId={senderId} list={list} />;
 }
 
-function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailReady, canAddDomain = true, configured, allowance, onConfigured }: SendingProps & { senderId?: string; list: boolean }) {
-  const path = usePathname();
-  const params = useSearchParams();
+function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailReady, canAddDomain = true, configured, allowance, inboxDnsHref, onConfigured }: SendingProps & { senderId?: string; list: boolean }) {
+  const senderHref = useSenderHref();
   const router = useRouter();
   const { t } = useI18n();
   const c = t.emails.cloudClient;
@@ -50,6 +54,13 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
   const selectedId = senderId ?? (list ? undefined : singleDomain?.id);
   const sender = useSenderDomain(selectedId);
   const status = sender.data;
+  const notifiedSender = useRef<string | null>(null);
+  useEffect(() => {
+    if (status && configured === false && notifiedSender.current !== status.id) {
+      notifiedSender.current = status.id;
+      onConfigured?.();
+    }
+  }, [status, configured, onConfigured]);
   const keys = useScopedResource(useCallback(() => enabled ? managedMailApi.keys() : Promise.resolve(null), [enabled]));
   const mailboxDomain = status?.state === "ready" && webmailReady ? status.domain : undefined;
   const installed = useScopedResource(useCallback(() => serviceId && mailboxDomain
@@ -75,17 +86,16 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
       if (hostedId) hosted.refresh();
     }
   }
-  function senderHref(id?: string) {
-    const next = new URLSearchParams(params.toString());
-    if (id) {
-      next.delete("senderView");
-      next.set("senderId", id);
-    } else {
-      next.delete("senderId");
-      next.set("senderView", "list");
-    }
-    return path + "?" + next.toString();
-  }
+  const mailboxService = serviceId && isManagedMailId(serviceId) ? serviceId : undefined;
+  const inboxes = useScopedResource(useCallback(() => mailboxService && canAddDomain
+    ? mailAdminApi.domains.list(mailboxService) : Promise.resolve(null), [mailboxService, canAddDomain]));
+  const currentInbox = inboxes.data?.domains.find(row => row.domain === status?.domain);
+  const availableInboxes = inboxes.data?.domains.filter(row =>
+    row.active && !domains.data?.some(sender => sender.domain === row.domain));
+  const addSender = <SenderDomainForm initialDomain={initialDomain} disabled={busy} onConnected={result => {
+    if (!configured) onConfigured?.();
+    router.push(senderHref(result.id), { scroll: false });
+  }} />;
   const readError = domains.error || keys.error || usage.error || caps.error || hosted.error;
   return (
     <div className="@container/sending space-y-4">
@@ -104,7 +114,13 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
                 {canAddDomain && <Button size="sm" disabled={busy || status.state === "disabled" || status.state === "verification_failed"} onClick={() => setTestOpen(true)}>
                   <Icon name="send" />{t.emailsAdmin.test.sendButton}
                 </Button>}
-                {canAddDomain && status.state === "ready" && serviceId && (webmailReady === false ? (
+                {mailboxService && inboxes.data && !currentInbox && (
+                  <AddDomainButton serverId={mailboxService} initialDomain={status.domain} onCreated={inboxes.refresh} size="sm" variant="secondary" />
+                )}
+                {currentInbox && inboxDnsHref && <Button asChild size="sm" variant="secondary">
+                  <Link href={inboxDnsHref(currentInbox.domain)}>{c.inboxDnsRecords}</Link>
+                </Button>}
+                {canAddDomain && status.state === "ready" && serviceId && (!mailboxService || currentInbox?.active) && (webmailReady === false ? (
                   <Button size="sm" variant="secondary" asChild><Link href={`/deploy/mail?serverId=${encodeURIComponent(serviceId)}`}>{t.emailsAdmin.overview.deployWebmail}</Link></Button>
                 ) : (
                   <Button size="sm" variant="secondary" disabled={busy || activeKey || (webmailReady ? installed.loading || keys.loading : hosted.loading)} onClick={() => void execute(async () => {
@@ -133,13 +149,27 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
               </div>
             ) : <>
               <div className="flex items-center gap-2.5"><Icon name="globe" className="size-5 text-muted-foreground" /><h2 className="text-lg font-medium">{c.senderDomains}</h2></div>
-              {canAddDomain && <>
+              {canAddDomain && (mailboxService ? <>
+                {inboxes.loading && <Skeleton className="mt-4 h-8 w-48" />}
+                {!!availableInboxes?.length && (
+                  <ul className="mt-3 divide-y divide-border/60">
+                    {availableInboxes.map(row => <li key={row.domain} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <bdi className="text-sm font-medium">{row.domain}</bdi>
+                      <MailboxSendingButton domain={row.domain} />
+                    </li>)}
+                  </ul>
+                )}
+                {inboxes.data?.domains.length === 0 && <div className="mt-4">
+                  <AddDomainButton serverId={mailboxService} onCreated={inboxes.refresh} />
+                </div>}
+                <details className="mt-4">
+                  <DisclosureSummary className="text-sm text-muted-foreground">{c.addSenderOnly}</DisclosureSummary>
+                  {addSender}
+                </details>
+              </> : <>
                 <p className="mt-2 text-sm text-muted-foreground">{c.verifySender}</p>
-                <SenderDomainForm initialDomain={initialDomain} disabled={busy} onConnected={result => {
-                  if (!configured) onConfigured?.();
-                  router.push(senderHref(result.id), { scroll: false });
-                }} />
-              </>}
+                {addSender}
+              </>)}
               {enabled && domains.loading && <div role="status" aria-label={t.emailsAdmin.dns.loading}
                 className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 py-2">
                 <Skeleton className="h-3 w-40 max-w-full" />
@@ -185,6 +215,9 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
         <SendTestMailModal key={status.id} open onClose={() => setTestOpen(false)} managedDomain={status} onStatus={sender.update}
           onSubmitted={() => { usage.refresh(); caps.refresh(); }} />
       )}
+      {inboxes.error && <p role="alert" className="text-sm text-danger">
+        {inboxes.error} <Button size="sm" variant="ghost" onClick={inboxes.refresh}>{t.actions.retry}</Button>
+      </p>}
       {(error || readError) && <p role="alert" className="rounded-xl bg-danger-bg px-4 py-3 text-sm text-danger">{error || readError}</p>}
       {installed.error && <p role="alert" className="text-sm text-danger">{installed.error} <Button size="sm" variant="ghost" onClick={installed.refresh}>{t.actions.retry}</Button></p>}
     </div>

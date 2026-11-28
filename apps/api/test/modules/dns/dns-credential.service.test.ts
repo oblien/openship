@@ -319,6 +319,18 @@ describe("planRecords", () => {
     expect(provider.upsertRecord).not.toHaveBeenCalled();
   });
 
+  it("adds sender verification and SPF at the zone apex without repointing other TXT records", async () => {
+    const domain = "example.com";
+    const proof = { type: "TXT", name: domain, content: "verification=ours", append: true } as const;
+    const spf = { type: "TXT", name: domain, content: "v=spf1 include:sender.test ~all" } as const;
+    const unrelated = rec({ type: "TXT", name: domain, content: "verification=another-service" });
+    provider.listRecords.mockResolvedValue([unrelated]);
+    expect((await planRecords("org_1", domain, [proof, spf])).records.map(r => r.action)).toEqual(["create", "create"]);
+    provider.listRecords.mockResolvedValue([unrelated, rec({ type: "TXT", name: domain, content: '"v=spf1 mx -all"', comment: null })]);
+    expect((await provisionRecords("org_1", domain, [spf])).records).toMatchObject([{ action: "conflict" }]);
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
+  });
+
   it("classifies an empty zone as create — nothing is there yet", async () => {
     provider.listRecords.mockResolvedValue([]);
     const out = await plan1();

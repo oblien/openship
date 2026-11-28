@@ -4,40 +4,13 @@ import { useState } from "react";
 import {
   dedicatedInboxRecords,
   isValidInboxDomain,
-  type InboxDnsRequest,
 } from "@repo/contracts/managed-mail";
 import { DnsRecordCard } from "@/components/shared/DnsRecordsView";
-import { AutoDnsPanel } from "@/components/shared/AutoDnsPanel";
-import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import { InboxDnsSetup } from "./inbox-dns-setup";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { Field, inputClassName } from "./admin/_shared/form-modal-content";
-
-export function InboxDnsProvider({
-  serviceId,
-  domain,
-  stage,
-}: InboxDnsRequest & { serviceId: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <details className="text-sm" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <DisclosureSummary className="cursor-pointer py-2 font-medium">
-        Configure with a DNS provider
-      </DisclosureSummary>
-      {open && (
-        <AutoDnsPanel
-          hostname={domain}
-          reloadKey={serviceId + ":" + domain + ":" + stage}
-          plan={() => managedMailApi.inboxDnsPlan(serviceId, { domain, stage }).then((r) => r.data)}
-          apply={() =>
-            managedMailApi.inboxDnsApply(serviceId, { domain, stage }).then((r) => r.data)
-          }
-        />
-      )}
-    </details>
-  );
-}
 
 export function DedicatedInboxSetup({
   serviceId,
@@ -105,13 +78,13 @@ export function DedicatedInboxSetup({
           />
         </Field>
         {valid && (
-          <>
+          <InboxDnsSetup key={domain} serviceId={serviceId} domain={domain} stage="setup">
             <p className="text-sm text-muted-foreground">
               Add these records at your DNS provider. Set the AAAA record to DNS only.
             </p>
             <DnsRecordCard rec={records.ownership} />
             <DnsRecordCard rec={records.aaaa} />
-          </>
+          </InboxDnsSetup>
         )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
@@ -122,9 +95,6 @@ export function DedicatedInboxSetup({
           {busy ? "Checking DNS…" : "Verify and set up mail"}
         </Button>
       </form>
-      {valid && (
-        <InboxDnsProvider key={domain} serviceId={serviceId} domain={domain} stage="setup" />
-      )}
     </section>
   );
 }

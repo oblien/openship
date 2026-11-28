@@ -15,11 +15,13 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * the call is in flight.
  */
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/i18n-provider";
 
 interface FormModalContentProps {
   title: string;
+  className?: string;
   description?: string;
   submitLabel: string;
   submittingLabel?: string;
@@ -27,6 +29,8 @@ interface FormModalContentProps {
   submitVariant?: "primary" | "danger";
   onSubmit: () => Promise<void> | void;
   onCancel: () => void;
+  onDismiss?: () => void;
+  cancelDisabled?: boolean;
   children: ReactNode;
   /** Initial error to surface (e.g. from a parent precheck). */
   initialError?: string;
@@ -38,12 +42,15 @@ interface FormModalContentProps {
 
 export function FormModalContent({
   title,
+  className,
   description,
   submitLabel,
   submittingLabel,
   submitVariant = "primary",
   onSubmit,
   onCancel,
+  onDismiss,
+  cancelDisabled,
   children,
   initialError,
   disabled,
@@ -51,11 +58,13 @@ export function FormModalContent({
 }: FormModalContentProps) {
   const { t } = useI18n();
   const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(initialError ?? null);
 
   const handle = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting || disabled) return;
+    if (inFlight.current || disabled) return;
+    inFlight.current = true;
     setError(null);
     setSubmitting(true);
     try {
@@ -64,6 +73,7 @@ export function FormModalContent({
       observeCaughtError(err, "dashboard/app/(dashboard)/emails/_components/admin/_shared/form-modal-content");
       setError(err instanceof Error ? err.message : t.emailsAdmin.shared.actionFailed);
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   };
@@ -74,8 +84,12 @@ export function FormModalContent({
       : "bg-primary text-primary-foreground hover:bg-primary/90";
 
   return (
-    <form onSubmit={handle} className="p-6 space-y-5">
-      <div>
+    <form onSubmit={handle} aria-busy={submitting} className={cn("p-6 space-y-5", className)}>
+      <div className={onDismiss ? "relative pe-9" : undefined}>
+        {onDismiss && <button type="button" onClick={onDismiss} disabled={submitting || cancelDisabled}
+          aria-label={t.chrome.window.close} className="absolute -top-1 end-0 grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
+          <UiIcon name="close" className="size-4" />
+        </button>}
         <h3 className="text-xl font-bold text-foreground mb-1">{title}</h3>
         {description && (
           <p className="text-sm text-muted-foreground leading-relaxed">
@@ -87,7 +101,7 @@ export function FormModalContent({
       <div className="space-y-4">{children}</div>
 
       {error && (
-        <div className="rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-sm text-danger">
+        <div role="alert" className="rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-sm text-danger">
           {error}
         </div>
       )}
@@ -96,7 +110,7 @@ export function FormModalContent({
         <button
           type="button"
           onClick={onCancel}
-          disabled={submitting}
+          disabled={submitting || cancelDisabled}
           className="px-4 py-2.5 text-sm font-semibold rounded-xl bg-muted text-foreground hover:bg-muted/80 border border-border transition-colors disabled:opacity-50"
         >
           {cancelLabel ?? t.emailsAdmin.shared.cancel}

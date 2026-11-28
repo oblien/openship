@@ -119,7 +119,7 @@ export function DnsRecordCard({
   );
 }
 
-export function DnsRecordFields({ rec, domain }: { rec: DnsRecord; domain?: string }) {
+export function DnsRecordFields({ rec, domain, stacked = false }: { rec: DnsRecord; domain?: string; stacked?: boolean }) {
   const { t } = useI18n();
   const w = t.widgets.shared.dnsRecords;
   const [copied, setCopied] = useState<"name" | "value" | null>(null);
@@ -137,14 +137,16 @@ export function DnsRecordFields({ rec, domain }: { rec: DnsRecord; domain?: stri
   };
 
   return (
-    <div className="space-y-2 font-mono text-[12px]">
+    <div className={stacked ? "divide-y divide-border/60 rounded-xl border border-border/60 bg-background/40" : "space-y-2 font-mono text-[12px]"}>
       <DnsRecordField
+        stacked={stacked}
         fieldLabel={w.name}
         value={displayedName}
         copied={copied === "name"}
         onCopy={() => copy("name", displayedName)}
       />
       <DnsRecordField
+        stacked={stacked}
         fieldLabel={w.value}
         value={rec.value}
         copied={copied === "value"}
@@ -159,24 +161,28 @@ function DnsRecordField({
   value,
   copied,
   onCopy,
+  stacked,
 }: {
   fieldLabel: string;
   value: string;
   copied: boolean;
   onCopy: () => void;
+  stacked: boolean;
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex items-start gap-2">
-      <span className="text-xs text-muted-foreground/70 font-sans w-10 shrink-0 mt-0.5">
+    <div className={stacked ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3" : "flex items-start gap-2"}>
+      <span className={stacked ? "text-xs text-muted-foreground" : "text-xs text-muted-foreground/70 font-sans w-10 shrink-0 mt-0.5"}>
         {fieldLabel}
       </span>
-      <div className="flex-1 min-w-0 bg-muted/40 rounded-md px-2 py-1.5 text-foreground/90 break-all">
+      <div dir="ltr" className={stacked ? "col-start-1 break-all text-start font-mono text-[13px] leading-relaxed text-foreground" : "flex-1 min-w-0 bg-muted/40 rounded-md px-2 py-1.5 text-foreground/90 break-all"}>
         {value}
       </div>
       <button
+        type="button"
         onClick={onCopy}
-        className="text-muted-foreground/70 hover:text-foreground transition-colors p-1.5"
+        aria-label={`${t.widgets.shared.dnsRecords.copy} · ${fieldLabel}`}
+        className="col-start-2 row-start-1 row-span-2 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors p-1.5"
         title={t.widgets.shared.dnsRecords.copy}
       >
         {copied ? (

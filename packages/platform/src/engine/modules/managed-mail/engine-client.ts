@@ -115,7 +115,7 @@ export async function bindReadyMailEngine(engine: MailEngine, namespace: string,
   } else if (
     !worker.webmail?.projectId || worker.webmail.routingUnknown || !worker.webmail.installed ||
     (engine.placement === "dedicated" && !isWebmailOnMailServer(worker.webmail, engine.serverId)) ||
-    !URL.canParse(worker.webmail.url) ||
+    !engine.webmailUrl || !URL.canParse(worker.webmail.url) ||
     new URL(worker.webmail.url).origin !== new URL(engine.webmailUrl).origin
   ) return false;
   if (!engine.shared) {

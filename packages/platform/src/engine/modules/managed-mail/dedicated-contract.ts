@@ -22,6 +22,10 @@ export type Order = Binding & {
   order: NonNullable<Binding["order"]>;
 };
 
+export function customerOwnsWebmail(order: Binding["order"]) {
+  return order?.webmailOwner === "customer" || !!order?.webmailProjectId;
+}
+
 export function dedicated(row: Binding | null): asserts row is Order {
   if (!row?.order || !row.organizationId || !row.billingNamespace || row.orderState === "closed")
     throw new AppError("Dedicated mail service not found.", 404);

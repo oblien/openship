@@ -164,6 +164,66 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+it.each([true, false])("uses the workspace DNS provider for authoritative sender records, cloud=%s", async cloud => {
+  h.cloud = cloud;
+  const owner = await seedOwner({ instanceAdmin: true });
+  const path = "/sending/domains/sender/dns";
+  const domain = "sender.test";
+  const sender = { id: "sender", domain, state: "pending_dns", records: [
+    { type: "TXT", name: domain, value: "verify=sending" },
+    { type: "CNAME", name: "key._domainkey." + domain, value: "dkim.provider.test" },
+    { type: "MX", name: "bounce." + domain, value: "15 feedback.provider.test." },
+  ] };
+  const source = cloud ? h.mail.domains.get : h.forward;
+  source.mockResolvedValue(sender);
+  h.dnsPlan.mockResolvedValue({ status: "matched", records: [] });
+  h.dnsApply.mockResolvedValue({ provisioned: true, records: [] });
+  const records = [
+    { type: "TXT", name: domain, content: "verify=sending", append: true },
+    { type: "CNAME", name: "key._domainkey." + domain, content: "dkim.provider.test", proxied: false },
+    { type: "MX", name: "bounce." + domain, content: "feedback.provider.test", priority: 15 },
+  ];
+  expect((await call(owner, path + "/plan", undefined, "POST")).status).toBe(200);
+  if (cloud) expect(source).toHaveBeenCalledWith(sendingNamespace(owner.orgId), "sender");
+  else expect(source).toHaveBeenCalledWith(owner.orgId, "/api/mail/sending/domains/sender", undefined, { organizationId: owner.orgId });
+  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(owner.orgId, domain, records);
+  expect(h.dnsApply).not.toHaveBeenCalled();
+  expect((await call(owner, path + "/apply", undefined, "POST")).status).toBe(200);
+  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owner.orgId, domain, records);
+
+  for (const [record, status] of [
+    [{ type: "MX", name: domain, value: "10 other.test" }, 409],
+    [{ type: "TXT", name: "other.test", value: "outside" }, 502],
+  ] as const) {
+    source.mockResolvedValue({ ...sender, records: [record] });
+    expect((await call(owner, path + "/apply", undefined, "POST")).status).toBe(status);
+  }
+  expect(h.dnsApply).toHaveBeenCalledTimes(1);
+});
+
+it("applies a saved mailbox domain through the linked console's DNS provider after Cloud authorizes the records", async () => {
+  h.cloud = false;
+  const owner = await seedOwner({ instanceAdmin: true });
+  await repos.settings.setCloudSession(owner.userId, "linked-session-fixture");
+  const dns = "/admin/managed-mail-linked/domains/example.test/dns";
+  const record = { type: "MX", name: "example.test", value: "mx.example.test", priority: 10 };
+  const inputs = [{ type: "MX", name: record.name, content: record.value, priority: 10 }];
+  h.forward.mockResolvedValue({ records: { mx: record } });
+  h.dnsApply.mockResolvedValue({ provisioned: true, records: [] });
+  h.dnsPlan.mockResolvedValue({ status: "matched", records: [] });
+  expect((await call(owner, dns + "/plan")).status).toBe(200);
+  expect(h.forward.mock.calls[0]?.[1]).toBe("/api/mail" + dns);
+  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(owner.orgId, record.name, inputs);
+  expect(h.dnsApply).not.toHaveBeenCalled();
+  h.forward.mockRejectedValueOnce(new Error("Cloud denied the record source"));
+  expect((await call(owner, dns + "/apply", undefined, "POST")).ok).toBe(false);
+  expect(h.forward.mock.calls[1]?.[1]).toBe("/api/mail" + dns + "/records");
+  expect(h.dnsApply).not.toHaveBeenCalled();
+  expect((await call(owner, dns + "/apply", undefined, "POST")).status).toBe(200);
+  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owner.orgId, record.name, inputs);
+  expect(h.forward.mock.calls.at(-1)?.slice(1, 3)).toEqual(["/api/mail" + dns + "/acknowledge", { method: "POST" }]);
+});
+
 it("forwards only declared Cloud operations from an unrestricted linked instance", async () => {
   h.cloud = false;
   const owner = await seedOwner({ instanceAdmin: true });
@@ -742,6 +802,9 @@ it("routes two Cloud organizations to one shared worker with different sending a
       const i = tenants.indexOf(url.pathname.split("/")[4]!);
       expect(i).toBeGreaterThanOrEqual(0);
       const root = `/api/mail/tenants/${tenants[i]}/admin/shared`;
+      if (url.pathname === root + `/domains/tenant-${i}.test/dns`) {
+        return Response.json({ domain: `tenant-${i}.test`, records: {}, createdAt: 1, acknowledgedAt: null });
+      }
       if (url.pathname === root + `/mailboxes/sam%40tenant-${i}.test`) {
         if (init.method === "PATCH") {
           expect(JSON.parse(String(init.body))).toEqual({ password: "replacement-password" });
@@ -768,7 +831,21 @@ it("routes two Cloud organizations to one shared worker with different sending a
   expect(results.map((r) => r.status)).toEqual([200, 200]);
   const services = await Promise.all(results.map((r) => r.json()));
   expect(services[0].id).not.toBe(services[1].id);
+  const proofPath = "/managed/services/" + services[0].id + "/inbox-domain/dns/";
+  const proofRequest = { domain: "tenant-0.test", stage: "ownership" };
+  const proofRecords = [{ type: "TXT", name: "_openship-mail.tenant-0.test", content: "openship-mail=" + services[0].id, append: true }];
+  h.dnsPlan.mockResolvedValue({ status: "none", records: [] });
+  h.dnsApply.mockResolvedValue({ provisioned: true, records: [] });
+  expect((await call(owners[1], proofPath + "apply", proofRequest)).status).toBe(404);
+  expect((await call(owners[0], proofPath + "plan", proofRequest)).status).toBe(200);
+  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(owners[0].orgId, proofRequest.domain, proofRecords);
+  expect(h.dnsApply).not.toHaveBeenCalled();
+  expect((await call(owners[0], proofPath + "apply", proofRequest)).status).toBe(200);
+  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owners[0].orgId, proofRequest.domain, proofRecords);
   for (const [i, owner] of owners.entries()) {
+    const savedDns = `/admin/${services[i].id}/domains/tenant-${i}.test/dns/records`;
+    expect((await call(owner, savedDns)).status).toBe(200);
+    expect([403, 404]).toContain((await call(owners[1 - i]!, savedDns)).status);
     expect(await (await call(owner, "/admin/" + services[i].id + "/domains")).json()).toEqual({
       domains: [{ domain: `tenant-${i}.test` }],
     });
@@ -1432,7 +1509,7 @@ it.each(["legacy-config", "worker-only"])("requires customer DNS for new dedicat
   });
 });
 
-it("keeps a dedicated-only workspace's inbox reachable when billing is unavailable", async () => {
+it("keeps a dedicated service reachable during a billing outage and only offers its own Webmail route", async () => {
   const owner = await seedOwner();
   h.provider.createCheckout.mockResolvedValue({ checkoutId: "session", url: "https://checkout.example.test" });
   expect((await call(owner, "/managed/checkout", {
@@ -1457,8 +1534,26 @@ it("keeps a dedicated-only workspace's inbox reachable when billing is unavailab
   });
   const selected = "/managed/services/" + order!.id;
   expect(await (await call(owner, selected)).json()).toMatchObject({
+    billingUnavailable: true, service: { id: order!.id, webmailUrl: null },
+  });
+  const inboxDomain = "inbox.example.test";
+  h.discoveryTxt.mockResolvedValue([["openship-mail=", order!.id]]);
+  h.discoveryMx.mockResolvedValue([]);
+  const worker = vi.fn(async (url: URL) => url.pathname.endsWith("/domains/" + inboxDomain)
+    ? Response.json({ domain: { domain: inboxDomain, active: true } })
+    : Response.json({ url: engine.webmailUrl, verifiedUrl: null }));
+  vi.stubGlobal("fetch", worker);
+  const lookup = () => app.request("/api/mail/discovery?domain=" + inboxDomain);
+  expect((await lookup()).status).toBe(404);
+  expect(worker).toHaveBeenCalledTimes(1);
+  // Older worker-owned installations keep the operator-configured address during an outage.
+  await repos.managedMail.updateOrder(owner.orgId, order!.id, {
+    order: { ...order!.order!, webmailOwner: undefined },
+  });
+  expect(await (await call(owner, selected)).json()).toMatchObject({
     billingUnavailable: true, service: { id: order!.id, webmailUrl: engine.webmailUrl },
   });
+  expect(await (await lookup()).json()).toEqual({ webmailUrl: engine.webmailUrl });
   expect((await call(await seedOwner(), selected)).status).toBe(404);
 });
 

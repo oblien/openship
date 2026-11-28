@@ -16,6 +16,8 @@ import type {
 import type { DnsPlanResult, DnsProvisionResult } from "./dns";
 import { api } from "./client";
 
+const senderPath = (id: string) => "mail/sending/domains/" + encodeURIComponent(id);
+
 const changePath = (target: string) =>
   "mail/managed/plans/" + encodeURIComponent(target) + "/change";
 
@@ -43,7 +45,7 @@ export const managedMailApi = {
     api.get<{ data: Array<{ domain: string; id: string; ownership: string; disabled: boolean }> }>(
       "mail/sending/domains",
     ),
-  release: (id: string) => api.delete("mail/sending/domains/" + encodeURIComponent(id)),
+  release: (id: string) => api.delete(senderPath(id)),
   summary: (serviceId?: string | null) =>
     api.get<ManagedMailSummary>(serviceId ? "mail/managed/services/" + encodeURIComponent(serviceId) : "mail/managed"),
   configureInboxDomain: (id: string, domain: string) =>
@@ -65,12 +67,14 @@ export const managedMailApi = {
     api.delete("mail/managed/" + encodeURIComponent(id) + "/reservation"),
   domain: (domain: string) => api.post<SendingDomainStatus>("mail/sending/domains", { domain }),
   sender: (id: string) =>
-    api.get<SendingDomainStatus>("mail/sending/domains/" + encodeURIComponent(id)),
+    api.get<SendingDomainStatus>(senderPath(id)),
+  senderDnsPlan: (id: string) => api.post<{ data: DnsPlanResult }>(senderPath(id) + "/dns/plan"),
+  senderDnsApply: (id: string) => api.post<{ data: DnsProvisionResult }>(senderPath(id) + "/dns/apply"),
   verify: (id: string) =>
-    api.post<SendingDomainStatus>(`mail/sending/domains/${encodeURIComponent(id)}/verify`),
+    api.post<SendingDomainStatus>(senderPath(id) + "/verify"),
   testEmail: (id: string, input: ManagedTestEmailRequest) =>
     api.post<{ from: string; to: string; receipt: ManagedMailReceipt }>(
-      `mail/sending/domains/${encodeURIComponent(id)}/test-email`, input),
+      senderPath(id) + "/test-email", input),
   message: (id: string) => api.get<ManagedMailReceipt>("mail/sending/messages/" + encodeURIComponent(id)),
   webmailKey: (serverId: string, domain: string) =>
     api.get<{ sending: { apiOrigin?: string; keyId: string } | null }>(
@@ -91,7 +95,7 @@ export const managedMailApi = {
     api.post<{ configured: true }>(`mail/managed/${encodeURIComponent(serverId)}/sending/${encodeURIComponent(id)}/smtp`),
   issueKey: (id: string) =>
     api.post<{ id: string; key: string }>(
-      `mail/sending/domains/${encodeURIComponent(id)}/key`,
+      senderPath(id) + "/key",
     ),
   keys: () =>
     api.get<{ data: Array<{ id: string; domainId: string | null; name: string; prefix: string; createdAt: string; lastUsedAt: string | null; legacy?: boolean; smtp?: boolean }> }>("mail/sending/keys"),

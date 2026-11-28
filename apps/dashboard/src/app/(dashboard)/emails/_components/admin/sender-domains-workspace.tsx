@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Icon } from "@repo/ui/icons";
-import { FeatureIllustration } from "@repo/ui/illustrations";
+import { DomainSetupCard } from "./domain-setup-card";
 import { Button } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/Drawer";
 import { interpolate, useI18n } from "@/components/i18n-provider";
@@ -151,12 +151,9 @@ export function SenderDomainsWorkspace({ configured, sendingHref, onDomainConnec
         {domains.error} <Button size="sm" variant="ghost" onClick={domains.refresh}>{t.actions.retry}</Button>
       </p>}
       {domains.data?.length === 0 && !domains.error && (
-        <div className="max-w-2xl rounded-2xl bg-card p-6 sm:p-8">
-          <FeatureIllustration name="domains-ssl" className="illustration-color mb-4 h-auto w-16" />
-          <h3 className="text-xl font-medium">{copy.connectYourDomain}</h3>
-          <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">{copy.domainSetupHint}</p>
+        <DomainSetupCard mode="sending" description={copy.domainSetupHint}>
           <SenderDomainForm onConnected={connected} />
-        </div>
+        </DomainSetupCard>
       )}
       {showInventory && <DataTable columns={columns} rows={rows} rowKey={row => row.id}
         loading={domains.loading} skeletonRows={2}

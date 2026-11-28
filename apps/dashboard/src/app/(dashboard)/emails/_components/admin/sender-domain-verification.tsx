@@ -5,6 +5,7 @@ import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { displayDnsName, DnsRecordCard, DnsRecordFields } from "@/components/shared/DnsRecordsView";
+import { DnsSetup } from "@/components/shared/DnsSetup";
 import { Button } from "@/components/ui/button";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
@@ -69,6 +70,16 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   const records = !dns && sender.records.map(record => <DnsRecordCard key={record.type + record.name + record.value} rec={record}
     status={<StatusPill tone={recordTone[record.status]}>{copy.records[record.status]}</StatusPill>} />);
 
+  const manual = dns ? <DomainDnsRecords sender={sender} /> : records;
+  const setup = sender.records.length > 0 && sender.state !== "disabled" ? (
+    <DnsSetup key={sender.id} layout="manual-first" hostname={sender.domain} reloadKey={sender.id}
+      refreshKey={Date.parse(sender.checkedAt) || 0}
+      plan={() => managedMailApi.senderDnsPlan(sender.id).then(r => r.data)}
+      apply={() => managedMailApi.senderDnsApply(sender.id).then(r => r.data)}>
+      {manual}
+    </DnsSetup>
+  ) : manual;
+
   return (
     <section className={dns ? "space-y-4" : "mt-4 space-y-4"}>
       <div className="flex flex-wrap items-center gap-2">
@@ -100,14 +111,12 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
       </div>
       {sender.reason && !busy && !error && <p className="text-sm text-muted-foreground">{sender.reason}</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      {dns ? (
-        <DomainDnsRecords sender={sender} />
-      ) : sender.state === "ready" ? (
+      {!dns && sender.state === "ready" ? (
         <details>
           <DisclosureSummary className="text-sm text-muted-foreground">{t.emailsAdmin.dns.heading}</DisclosureSummary>
-          <div className="mt-3 space-y-3">{verifyAction}{records}</div>
+          <div className="mt-3 space-y-3">{verifyAction}{setup}</div>
         </details>
-      ) : records}
+      ) : setup}
     </section>
   );
 }

@@ -149,7 +149,7 @@ export const SendingDomainInput = Type.Object(
 );
 export const InboxDnsInput = Type.Object({
   ...SendingDomainInput.properties,
-  stage: Type.Union([Type.Literal("setup"), Type.Literal("receiving")]),
+  stage: Type.Union([Type.Literal("ownership"), Type.Literal("setup"), Type.Literal("receiving")]),
 }, { additionalProperties: false });
 export type InboxDnsRequest = Static<typeof InboxDnsInput>;
 
