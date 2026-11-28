@@ -867,6 +867,9 @@ it("routes two Cloud organizations to one shared worker with different sending a
     h.discoveryMx.mockResolvedValue([{ exchange: mx.value, priority: 10 }]);
     const scan = await call(owner, `/admin/${services[i].id}/dns-scan?domain=${domain}`);
     expect((await scan.json()).checks).toMatchObject([{ key: "mx", status: "pass" }]);
+    h.discoveryMx.mockResolvedValue([{ exchange: mx.value, priority: 20 }, { exchange: "old.test", priority: 10 }]);
+    const backup = await call(owner, `/admin/${services[i].id}/dns-scan?domain=${domain}`);
+    expect((await backup.json()).checks).toMatchObject([{ key: "mx", status: "warn" }]);
     expect([403, 404]).toContain((await call(owners[1 - i]!, savedDns)).status);
     expect(await (await call(owner, "/admin/" + services[i].id + "/domains")).json()).toEqual({
       domains: [{ domain: `tenant-${i}.test` }],

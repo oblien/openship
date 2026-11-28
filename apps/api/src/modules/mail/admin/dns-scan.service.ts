@@ -19,7 +19,7 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { createPublicDnsResolver } from "@repo/platform/engine/lib/public-dns";
+import { createNetworkDnsResolver, createPublicDnsResolver, primaryMxHosts } from "@repo/platform/engine/lib/public-dns";
 
 /**
  * PUBLIC resolvers, not the system stub.
@@ -302,10 +302,11 @@ async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck
   }
 }
 
-export async function checkMx(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | null> {
+export async function checkMx(domain: string, exp?: ExpectedRecord, scope: "worker" | "hosted" = "worker"): Promise<DnsCheck | null> {
   if (!exp?.value) return null;
   try {
-    const mxs = await resolveMx(domain);
+    const resolver = scope === "hosted" ? createNetworkDnsResolver() : publicResolver;
+    const mxs = await resolver.resolveMx(domain);
     if (mxs.length === 0) {
       return {
         key: "mx",
@@ -319,8 +320,10 @@ export async function checkMx(domain: string, exp?: ExpectedRecord): Promise<Dns
         message: "No MX record found. Mail can't be delivered to this domain.",
       };
     }
-    const wanted = trimDot(exp.value);
-    const match = mxs.some((m) => trimDot(m.exchange) === wanted);
+    const wanted = trimDot(exp.value).toLowerCase();
+    const preferred = primaryMxHosts(mxs);
+    const match = scope === "hosted" ? preferred.size === 1 && preferred.has(wanted)
+      : mxs.some(record => trimDot(record.exchange).toLowerCase() === wanted);
     return {
       key: "mx",
       label: "MX record",
@@ -332,7 +335,7 @@ export async function checkMx(domain: string, exp?: ExpectedRecord): Promise<Dns
       actual: mxs.map((m) => `${trimDot(m.exchange)} (priority ${m.priority})`).join(", "),
       message: match
         ? "MX record points at the mail server."
-        : `MX records exist but none point at ${wanted}. Mail will be delivered elsewhere.`,
+        : `Set ${wanted} as the preferred MX to route incoming mail here.`,
     };
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
