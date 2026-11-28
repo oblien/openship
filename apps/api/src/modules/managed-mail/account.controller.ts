@@ -103,7 +103,7 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
       throw new AppError("Select a customer domain first.", 400);
     if (path === root + "/dns-scan") {
       if (!(await domains()).some(item => item.domain === domain)) notFound();
-      const check = await checkMx(domain, inboxMx(domain));
+      const check = await checkMx(domain, inboxMx(domain), "hosted");
       return c.json({ domain, scannedAt: Date.now(), checks: check ? [check] : [] });
     }
   }
