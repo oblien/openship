@@ -11,6 +11,8 @@ import { repos } from "@repo/db";
 import { dedicatedCoverage, orderLock } from "@repo/platform/engine/modules/managed-mail/dedicated";
 import { enrolledMailEngine } from "@repo/platform/engine/modules/managed-mail/dedicated-fleet";
 import { customerEngine, engineIdentity, requireMailEntitlement } from "@repo/platform/engine/modules/managed-mail/service";
+import { getSendingDomain } from "@repo/platform/engine/modules/managed-mail/sending";
+import { senderDnsRecords } from "./sender-dns";
 import { verifyMailDomainOwnership } from "../mail/domain-proof";
 
 async function inboxSetup(org: string, serviceId: string, input: string) {
@@ -37,11 +39,18 @@ async function inboxSetup(org: string, serviceId: string, input: string) {
 export async function inboxDnsRecords(org: string, serviceId: string, input: InboxDnsRequest): Promise<DnsRecordInput[]> {
   const domain = input.domain.trim().toLowerCase();
   if (input.stage === "ownership") {
-    const proof = managedMailDomainProof(serviceId, domain);
-    if (domain.startsWith("*") || !isValidCustomHostname(domain) || proof.name.length > 253)
+    if (domain.startsWith("*") || !isValidCustomHostname(domain))
       throw new AppError("Enter a valid mailbox domain.", 400);
     await requireMailEntitlement(org, serviceId);
     await customerEngine(org, serviceId);
+    if (input.senderId) {
+      const sender = await getSendingDomain(org, input.senderId);
+      if (sender.id !== input.senderId || sender.domain !== domain)
+        throw new AppError("Sender domain not found.", 404);
+      return senderDnsRecords(sender);
+    }
+    const proof = managedMailDomainProof(serviceId, domain);
+    if (proof.name.length > 253) throw new AppError("Enter a valid mailbox domain.", 400);
     return [{ type: "TXT", name: proof.name, content: proof.value, append: true }];
   }
 

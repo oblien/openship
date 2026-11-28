@@ -168,6 +168,9 @@ export function listSendingDomains(namespace: string) {
     getOblienClient().mail.domains.list(namespace, { limit: 100, cursor }),
   );
 }
+export function getSendingDomain(org: string, id: string) {
+  return getOblienClient().mail.domains.get(sendingNamespace(org), id);
+}
 export function listSendingKeys(namespace: string) {
   return allMailPages((cursor) =>
     getOblienClient().mail.keys.list(namespace, { limit: 100, cursor }),
@@ -184,6 +187,21 @@ export async function prepareSendingDomain(org: string, domain: string) {
     ? mail.domains.get(namespace, existing.id)
     : mail.domains.add(namespace, { domain });
 }
+/** The provider tracks ownership independently of DKIM and bounce-domain readiness. */
+export async function verifySenderOwnership(org: string, id: string, domain: string) {
+  const namespace = sendingNamespace(org);
+  async function ownership() {
+    const { data } = await listSendingDomains(namespace);
+    const claim = data.find(item => item.id === id && item.domain === domain && !item.disabled);
+    if (!claim) throw new AppError("Sender domain not found.", 404);
+    return claim.ownership;
+  }
+  if (await ownership() === "verified") return;
+  await getOblienClient().mail.domains.verify(namespace, id);
+  if (await ownership() !== "verified")
+    throw new AppError("Publish the sender ownership TXT record, then verify again.", 409, "MAIL_DNS_PROOF_REQUIRED");
+}
+
 async function readyDomain(namespace: string, id: string) {
   const mail = getOblienClient().mail;
   const domain = await mail.domains.get(namespace, id);

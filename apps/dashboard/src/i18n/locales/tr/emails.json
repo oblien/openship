@@ -118,6 +118,7 @@
       "ownership": "DNS doğrulaması",
       "verify": "Sahipliği doğrula",
       "verifyHint": "{domain} alan adının size ait olduğunu doğrulamak için DNS ayarlarına bir TXT kaydı ekleyin.",
+      "combinedHint": "Gelen kutuları ve e-posta gönderimi için {domain} alan adını bu TXT kaydıyla doğrulayın.",
       "cutover": "MX kaydını burada posta alacak posta kutularını oluşturduktan sonra yayımlayın.",
       "senderNext": "Sağlayıcıdan imza kayıtlarını ve varsa geri dönüş alan adı kayıtlarını almak için gönderim TXT kaydını doğrulayın.",
       "prepareSending": "DNS incelemesi, gönderim doğrulama kayıtlarınızı ister.",

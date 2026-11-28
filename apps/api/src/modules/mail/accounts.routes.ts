@@ -20,6 +20,11 @@ r.post("/admin/:serverId/tenant-access", {
   tag: "mail_server:admin", localOnly: true, mcpExcluded: "Operator enrollment for shared mail.",
 }, async c => (await import("./tenant-access")).issueTenantAccess(c));
 
+r.post("/admin/:serverId/tenant-access/:mailTenant/:serviceId/domains", {
+  tag: "mail_server:admin", localOnly: true, body: MailRequestSchemas.createDomain,
+  mcpExcluded: "Operator attestation of a hosted tenant’s verified sender domain.",
+}, async c => (await import("./tenant-access")).createVerifiedTenantDomain(c));
+
 type AdminController = typeof import("./admin/admin.controller");
 const accountDnsPath = "/admin/:serverId/domains/:domain/dns";
 

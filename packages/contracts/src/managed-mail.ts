@@ -151,9 +151,10 @@ export const SendingDomainInput = Type.Object(
   },
   { additionalProperties: false },
 );
+export const mailSenderId = Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" });
 export const InboxDnsInput = Type.Object({
   ...SendingDomainInput.properties,
-  senderId: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" })),
+  senderId: Type.Optional(mailSenderId),
   stage: Type.Union([Type.Literal("ownership"), Type.Literal("setup"), Type.Literal("receiving")]),
 }, { additionalProperties: false });
 export type InboxDnsRequest = Static<typeof InboxDnsInput>;

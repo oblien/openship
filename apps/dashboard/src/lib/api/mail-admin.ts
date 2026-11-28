@@ -75,6 +75,7 @@ export type AdminDomain = Static<typeof MailDomainSchema>;
 
 export interface CreateDomainPayload {
   domain: string;
+  senderId?: string;
   description?: string;
   maxMailboxes?: number;
   maxAliases?: number;

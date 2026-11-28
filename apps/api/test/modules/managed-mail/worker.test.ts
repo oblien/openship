@@ -248,6 +248,17 @@ it("scopes lists, stats, address operations and ID-only alias mutations inside o
   const workerFailure = await call(b, "mailboxes/postmaster%40new.test", "PATCH", replacement);
   expect(workerFailure.status).toBe(500);
   expect(await workerFailure.json()).toEqual({ error: "The mail server could not complete this operation." });
+  const attest = (ns: string, serviceId: string, domain: string, token = operator.token) =>
+    app.request(`/api/mail/admin/${server}/tenant-access/${ns}/${serviceId}/domains`, {
+      method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ domain }),
+    });
+  expect((await attest(a, services[a]!, "verified.test", tokens[a])).status).toBe(401);
+  expect((await attest(a, services[b]!, "verified.test")).status).toBe(404);
+  expect((await attest(a, services[a]!, "other.test")).status).toBe(409);
+  expect((await attest(a, services[a]!, "verified.test")).status).toBe(201);
+  expect((await call(a, "domains/verified.test")).status).toBe(200);
+  expect((await call(b, "domains/verified.test")).status).toBe(404);
   const parent = await repos.personalAccessToken.findActiveByHash(hashPatToken(operator.token));
   await repos.personalAccessToken.revoke(parent!.id, owner.userId);
   expect((await call(a, "domains")).status).toBe(401);

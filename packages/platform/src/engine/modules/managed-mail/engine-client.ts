@@ -8,7 +8,7 @@ import type { Static } from "@sinclair/typebox";
 import type { MailEngine } from "./service";
 
 export type MailTarget = MailEngine &
-  ({ tenant?: undefined; serviceId?: undefined } | { tenant: string; serviceId: string });
+  ({ tenant?: undefined; serviceId?: undefined } | { tenant: string; serviceId: string; createVerifiedDomain(input: object): Promise<object> });
 const credentials = new TtlCache<string>();
 
 export async function sharedMailTarget(
@@ -32,7 +32,12 @@ export async function sharedMailTarget(
     token = access.token;
     credentials.set(key, token, 300);
   }
-  return { ...engine, token, tenant, serviceId };
+  // Only the Cloud operator can attest an externally verified claim. Every ordinary
+  // account operation continues to use the narrower tenant credential.
+  return { ...engine, token, tenant, serviceId, createVerifiedDomain: input =>
+    engineRequest(engine, "/admin/" + encodeURIComponent(engine.serverId) + "/tenant-access/" +
+      encodeURIComponent(tenant) + "/" + encodeURIComponent(serviceId) + "/domains", "POST", input),
+  };
 }
 
 export async function engineResponse(
