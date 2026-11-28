@@ -19,7 +19,7 @@ import {
   type AdminDomain,
   type AdminMailbox,
 } from "@/lib/api";
-import { MailboxQuotaField, MailboxStorageLimit, mailboxQuotaMB } from "./mailbox-quota-field";
+import { MailboxQuotaField, HostedMailboxContext, mailboxQuotaMB } from "./mailbox-quota-field";
 import { useModal } from "@/context/ModalContext";
 import {
   DataTable,
@@ -56,7 +56,7 @@ export function MailboxesTab({
   selectedDomain,
   onSelectDomain,
 }: MailboxesTabProps) {
-  const storageLimitMB = useContext(MailboxStorageLimit);
+  const { storageMB: storageLimitMB } = useContext(HostedMailboxContext);
   const { showModal, hideModal } = useModal();
   const { t } = useI18n();
   // Heading lives in the page header in mail view — see ../../_lib/mail-section.

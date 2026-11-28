@@ -118,6 +118,9 @@
       "ownership": "Vérification DNS",
       "verify": "Vérifier la propriété",
       "verifyHint": "Ajoutez un enregistrement TXT au DNS de {domain} pour confirmer que ce domaine vous appartient.",
+      "cutover": "Publiez le MX après avoir créé les boîtes qui recevront les messages ici.",
+      "senderNext": "Vérifiez le TXT d’envoi pour obtenir les enregistrements de signature et, le cas échéant, ceux du domaine de rebond.",
+      "prepareSending": "La consultation du DNS demande les enregistrements de vérification d’envoi.",
       "verifyAndAdd": "Vérifier et ajouter le domaine"
     },
     "domainDnsGuide": {

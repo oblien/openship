@@ -121,7 +121,7 @@ vi.mock("node:dns/promises", async (original) => ({
   ...(await original<typeof import("node:dns/promises")>()),
   resolveTxt: h.proof,
   resolve6: h.ipv6,
-  Resolver: class {
+  Resolver: class extends (await original<typeof import("node:dns/promises")>()).Resolver {
     resolveTxt = h.discoveryTxt;
     resolveMx = h.discoveryMx;
   },
@@ -803,7 +803,10 @@ it("routes two Cloud organizations to one shared worker with different sending a
       expect(i).toBeGreaterThanOrEqual(0);
       const root = `/api/mail/tenants/${tenants[i]}/admin/shared`;
       if (url.pathname === root + `/domains/tenant-${i}.test/dns`) {
-        return Response.json({ domain: `tenant-${i}.test`, records: {}, createdAt: 1, acknowledgedAt: null });
+        return Response.json({ domain: `tenant-${i}.test`, records: {
+          spf: { type: "TXT", name: `tenant-${i}.test`, value: "v=spf1 mx -all" },
+          dkim: { type: "TXT", name: `dkim._domainkey.tenant-${i}.test`, value: "worker-key" },
+        }, createdAt: 1, acknowledgedAt: null });
       }
       if (url.pathname === root + `/mailboxes/sam%40tenant-${i}.test`) {
         if (init.method === "PATCH") {
@@ -842,9 +845,28 @@ it("routes two Cloud organizations to one shared worker with different sending a
   expect(h.dnsApply).not.toHaveBeenCalled();
   expect((await call(owners[0], proofPath + "apply", proofRequest)).status).toBe(200);
   expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owners[0].orgId, proofRequest.domain, proofRecords);
+  const sender = { id: "sender", domain: proofRequest.domain, state: "pending_dns",
+    records: [{ type: "TXT", name: "_oblien-mail." + proofRequest.domain, value: "verify=fixture" }] };
+  h.mail.domains.get.mockResolvedValue(sender);
+  const combined = { ...proofRequest, senderId: sender.id };
+  expect((await call(owners[0], proofPath + "plan", combined)).status).toBe(200);
+  expect(h.mail.domains.get).toHaveBeenCalledWith(tenants[0], sender.id);
+  expect(h.dnsPlan).toHaveBeenLastCalledWith(owners[0].orgId, proofRequest.domain,
+    [...proofRecords, { type: "TXT", name: sender.records[0].name, content: "verify=fixture", append: true }]);
+  h.mail.domains.get.mockResolvedValueOnce({ ...sender, domain: "other.test" });
+  expect((await call(owners[0], proofPath + "apply", combined)).status).toBe(404);
+  expect(h.dnsApply).toHaveBeenCalledTimes(1);
   for (const [i, owner] of owners.entries()) {
     const savedDns = `/admin/${services[i].id}/domains/tenant-${i}.test/dns/records`;
-    expect((await call(owner, savedDns)).status).toBe(200);
+    const domain = `tenant-${i}.test`;
+    const mx = { type: "MX", name: domain, value: engine.hostname, priority: 10 };
+    expect((await (await call(owner, savedDns)).json()).records).toEqual({ mx });
+    expect((await call(owner, savedDns.replace("/records", "/plan"))).status).toBe(200);
+    expect(h.dnsPlan).toHaveBeenLastCalledWith(owner.orgId, domain,
+      [{ type: "MX", name: domain, content: mx.value, priority: 10 }]);
+    h.discoveryMx.mockResolvedValue([{ exchange: mx.value, priority: 10 }]);
+    const scan = await call(owner, `/admin/${services[i].id}/dns-scan?domain=${domain}`);
+    expect((await scan.json()).checks).toMatchObject([{ key: "mx", status: "pass" }]);
     expect([403, 404]).toContain((await call(owners[1 - i]!, savedDns)).status);
     expect(await (await call(owner, "/admin/" + services[i].id + "/domains")).json()).toEqual({
       domains: [{ domain: `tenant-${i}.test` }],

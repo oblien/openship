@@ -118,6 +118,9 @@
       "ownership": "DNS-Verifizierung",
       "verify": "Inhaberschaft bestätigen",
       "verifyHint": "Füge für {domain} einen TXT-Eintrag im DNS hinzu, um die Inhaberschaft zu bestätigen.",
+      "cutover": "Veröffentliche den MX-Eintrag, sobald die empfangenden Postfächer angelegt sind.",
+      "senderNext": "Bestätige den TXT-Eintrag für den Versand, um die Signatur- und gegebenenfalls Bounce-Domain-Einträge vom Anbieter zu erhalten.",
+      "prepareSending": "Beim Prüfen der DNS-Einträge werden die Einträge zur Versandverifizierung angefordert.",
       "verifyAndAdd": "Prüfen und Domain hinzufügen"
     },
     "domainDnsGuide": {

@@ -10,7 +10,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { useMailRailOwnsTabs } from "../../_lib/mail-section";
 import { canonicalMailTab, MAIL_TAB_KEYS, type MailTabKey } from "@/lib/mail-tabs";
 import { OverviewTab, type MailSetupPanels } from "./overview-tab";
-import { MailboxStorageLimit } from "./mailbox-quota-field";
+import { HostedMailboxContext } from "./mailbox-quota-field";
 import { DomainsTab } from "./domains-tab";
 import { SenderDomainsWorkspace } from "./sender-domains-workspace";
 import { MailboxesTab } from "./mailboxes-tab";
@@ -150,7 +150,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
       )}
 
       <div>
-        <MailboxStorageLimit.Provider value={managed ? limits?.storageMB : undefined}>
+        <HostedMailboxContext.Provider value={{ storageMB: managed ? limits?.storageMB : undefined, hostname: mailHost }}>
         {tab === "overview" && !sendingOnly && (
           <OverviewTab managed={managed} setup={setup} sendingConfigured={sendingConfigured} onSendingActivated={onRefresh} limits={limits} status={status} serverId={serverId} mailHost={mailHost} sectionHref={sectionHref} onOpenDomains={openDomains} />
         )}
@@ -222,7 +222,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
             />
           )}
         </>}
-        </MailboxStorageLimit.Provider>
+        </HostedMailboxContext.Provider>
       </div>
 
       {serverId && showWelcome && primaryDomain && (
