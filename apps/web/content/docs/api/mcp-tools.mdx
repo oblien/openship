@@ -948,6 +948,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `GET /api/health/env` | Public discovery or callback with its own HTTP authentication/transport. |
 | `GET /api/images` | Image upload/download uses binary HTTP transport. |
 | `GET /api/jobs/runs/:runId/stream` | Live SSE output can remain open. Poll GET /api/jobs/runs/:runId for captured output and completion over MCP. |
+| `GET /api/mail/admin/:serverId/domains/:domain/dns/records` | Record source for linked DNS setup. |
 | `POST /api/mail/admin/:serverId/platform-mailbox/rotate` | Rotates the platform’s private mail-delivery credential. Use the mail-server settings; this is not a user mailbox. |
 | `DELETE /api/mail/admin/:serverId/relay` | Changes server-wide delivery from relay to direct SMTP. Manage relay identity and removal together in the mail-server settings. |
 | `POST /api/mail/admin/:serverId/relay` | Configures outbound delivery credentials and provider identity in the mail-server settings; MCP can inspect the resulting relay state. |
@@ -980,6 +981,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `PUT /api/mail/managed/services/:serverId/inbox-domain` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/apply` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/managed/services/:serverId/inbox-domain/dns/records` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/services/:serverId/portal` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/services/:serverId/resume` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/send` | Manage hosted mail and its credentials in the Emails dashboard. |
@@ -989,6 +991,8 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/mail/sending/domains` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `DELETE /api/mail/sending/domains/:id` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/sending/domains/:id` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/sending/domains/:id/dns/apply` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/sending/domains/:id/dns/plan` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/sending/domains/:id/key` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/sending/domains/:id/smtp-key` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/sending/domains/:id/test-email` | Manage hosted mail and its credentials in the Emails dashboard. |

@@ -8,6 +8,7 @@ import {
   publishDedicatedDkim,
 } from "./dedicated-fleet";
 import { prepareCustomerWebmail } from "./customer-webmail";
+import { customerOwnsWebmail } from "./dedicated-contract";
 import { provisionDedicatedOrder } from "./dedicated";
 import { sendingNamespace } from "./billing";
 import { repos } from "@repo/db";
@@ -34,6 +35,7 @@ export async function prepareMailEngine(engine: MailEngine, customerOwnsApp = fa
   if (status.finishedAt) {
     if (
       !customerOwnsApp &&
+      engine.webmailUrl &&
       !status.webmail?.projectId &&
       !status.webmail?.installed &&
       !status.webmail?.routingUnknown
@@ -102,7 +104,7 @@ export async function warmMailFleet() {
       });
     }
   }
-  const inventory = mailEngines();
+  const inventory: MailEngine[] = mailEngines();
   const profile = dedicatedFleet();
   if (profile) {
     for (const row of await repos.managedMail.preparingOrders()) {
@@ -157,7 +159,7 @@ export async function warmMailFleet() {
           const observed = (engine.prepare || pending.order) ? await prepareMailEngine(engine, !!pending.order) : undefined;
           const ready = await bindReadyMailEngine(engine, sendingNamespace(pending.organizationId), {
             observed,
-            requireCustomerApp: pending.order?.webmailOwner === "customer" || !!pending.order?.webmailProjectId,
+            requireCustomerApp: customerOwnsWebmail(pending.order),
             prepareCustomerApp: pending.order
               ? () => prepareCustomerWebmail({ ...pending, hostname: engine.hostname })
               : undefined,

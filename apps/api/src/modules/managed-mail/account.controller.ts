@@ -64,7 +64,7 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
   }
 
   async function domains() {
-    const { domains } = await engineRequest<{ domains: Array<{ domain: string }> }>(
+    const { domains } = await engineRequest<{ domains: Array<{ domain: string; defaultQuotaMB?: number }> }>(
       engine,
       root + "/domains",
     );
@@ -114,27 +114,33 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
       );
       if (aliases.some((alias) => alias.id === Number(c.req.param("id")) && (!ownsPrimary || reservedAddress(alias.address)))) notFound();
     }
-    if (path === root + "/domains" && method === "POST") {
-      const { plan, allowance } = await requireMailEntitlement(ctx.organizationId, serverId);
-      validateMailDomain(domain);
-      if ((await domains()).length >= (allowance?.domains ?? PRICING.mail.plans[plan].domains))
-        limit("Your plan’s domain allowance is full.");
-      await verifyMailDomainOwnership(serverId, domain);
-      return engineRequest(engine, path, method, { ...body, domain, createPostmaster: false });
-    }
     if (method !== "GET" && method !== "DELETE") {
       const grant = await requireMailEntitlement(ctx.organizationId, serverId);
+      const plan = PRICING.mail.plans[grant.plan];
+      const limits = managedMailboxCapacity(plan, grant.dedicated, engine);
+      const creatingDomain = method === "POST" && path === root + "/domains";
+      if (creatingDomain || (method === "PATCH" && pattern.endsWith("/domains/:domain"))) {
+        const quota = body?.defaultQuotaMB;
+        if (quota !== undefined && (
+          typeof quota !== "number" || !Number.isSafeInteger(quota) || quota < 0 || quota > limits.storageMB
+        )) {
+          limit("The default mailbox quota must fit within your plan’s storage allowance.");
+        }
+      }
+      if (creatingDomain) {
+        validateMailDomain(domain);
+        if ((await domains()).length >= (grant.allowance?.domains ?? plan.domains))
+          limit("Your plan’s domain allowance is full.");
+        await verifyMailDomainOwnership(serverId, domain);
+        return engineRequest(engine, path, method, { ...body, domain, createPostmaster: false });
+      }
       if (
         path === root + "/mailboxes" ||
         (pattern.endsWith("/mailboxes/:email") && body?.quotaMB !== undefined)
       ) {
-        const limits = managedMailboxCapacity(
-          PRICING.mail.plans[grant.plan],
-          grant.dedicated,
-          engine,
-        );
         const all = await domains();
-        if (!all.some((item) => item.domain === domain)) notFound();
+        const mailboxDomain = all.find((item) => item.domain === domain);
+        if (!mailboxDomain) notFound();
         const boxes = (
           await Promise.all(
             all.map((item) =>
@@ -153,7 +159,8 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
           others.reduce((sum, box) => sum + (box.quotaMB || limits.storageMB), 0);
         const defaultQuota =
           limits.mailboxes === null ? 1024 : Math.floor(limits.storageMB / limits.mailboxes);
-        const quota = Number(body?.quotaMB) || Math.min(available, defaultQuota);
+        const automaticQuota = (method === "POST" && mailboxDomain.defaultQuotaMB) || defaultQuota;
+        const quota = Number(body?.quotaMB) || Math.min(available, automaticQuota);
         if (!Number.isSafeInteger(quota) || quota <= 0 || quota > available)
           limit("The mailbox quota exceeds your plan’s remaining storage.");
         return engineRequest(engine, path, method, { ...body, quotaMB: quota });

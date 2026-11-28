@@ -10,6 +10,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { useMailRailOwnsTabs } from "../../_lib/mail-section";
 import { canonicalMailTab, MAIL_TAB_KEYS, type MailTabKey } from "@/lib/mail-tabs";
 import { OverviewTab, type MailSetupPanels } from "./overview-tab";
+import { MailboxStorageLimit } from "./mailbox-quota-field";
 import { DomainsTab } from "./domains-tab";
 import { SenderDomainsWorkspace } from "./sender-domains-workspace";
 import { MailboxesTab } from "./mailboxes-tab";
@@ -121,6 +122,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
   function go(section: MailTabKey, domain?: string | null) {
     router.push(sectionHref(section, domain), { scroll: false });
   }
+  const openDomains = () => go("domains", null);
   const selectDomain = useCallback((domain: string) => {
     router.replace(sectionHref(tab, domain || null), { scroll: false });
   }, [router, sectionHref, tab]);
@@ -148,14 +150,16 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
       )}
 
       <div>
+        <MailboxStorageLimit.Provider value={managed ? limits?.storageMB : undefined}>
         {tab === "overview" && !sendingOnly && (
-          <OverviewTab managed={managed} setup={setup} sendingConfigured={sendingConfigured} onSendingActivated={onRefresh} limits={limits} status={status} serverId={serverId} mailHost={mailHost} sectionHref={sectionHref} />
+          <OverviewTab managed={managed} setup={setup} sendingConfigured={sendingConfigured} onSendingActivated={onRefresh} limits={limits} status={status} serverId={serverId} mailHost={mailHost} sectionHref={sectionHref} onOpenDomains={openDomains} />
         )}
         {tab === "sending" && <div className="space-y-5">
           {!managed && serverId
             ? <InstanceSending serverId={serverId} primaryDomain={primaryDomain}
                 webmailReady={!!(status?.webmail?.projectId && status.webmail.installed && status.webmail.url)} />
             : <ManagedSending initialDomain={primaryDomain} serviceId={serverId}
+                inboxDnsHref={domain => sectionHref("dns", domain)}
                 configured={sendingConfigured} allowance={limits?.recipients} onConfigured={onRefresh} />}
         </div>}
         {setup && tab === "mailboxes" && setup.mailboxes}
@@ -165,7 +169,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
         )}
         {status && <>
           {tab === "domains" && (
-            <DomainsTab managed={managed} sectionHref={sectionHref}
+            <DomainsTab managed={managed} sendingConfigured={sendingConfigured} sectionHref={sectionHref}
               serverId={serverId}
               primaryDomain={inboxDomain}
               onDomainDeleted={(deleted) => {
@@ -180,7 +184,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
           )}
           {tab === "mailboxes" && (
             <MailboxesTab
-              onOpenDomains={() => go("domains", null)}
+              onOpenDomains={openDomains}
               serverId={serverId}
               primaryDomain={primaryDomain}
               selectedDomain={selectedDomain}
@@ -218,6 +222,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
             />
           )}
         </>}
+        </MailboxStorageLimit.Provider>
       </div>
 
       {serverId && showWelcome && primaryDomain && (

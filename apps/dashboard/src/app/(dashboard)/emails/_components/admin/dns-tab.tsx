@@ -28,9 +28,9 @@ import {
   type MailSetupStatus,
 } from "@/lib/api";
 import { isManagedMailId } from "@repo/contracts/managed-mail";
-import { InboxDnsProvider } from "../dedicated-inbox-setup";
+import { InboxDnsSetup } from "../inbox-dns-setup";
 import { DnsRecordsView } from "@/components/shared/DnsRecordsView";
-import { AutoDnsPanel } from "@/components/shared/AutoDnsPanel";
+import { DnsSetup } from "@/components/shared/DnsSetup";
 import { SectionCard } from "./_shared/section-card";
 import { DomainPicker } from "./_shared/domain-picker";
 import { useI18n, interpolate } from "@/components/i18n-provider";
@@ -201,12 +201,12 @@ export function DnsTab({
 
       {/* On-demand auto-configure via a connected DNS provider (Settings→DNS). */}
       {activeDomain && isPrimary && isManagedMailId(serverId) ? (
-        <InboxDnsProvider serviceId={serverId} domain={activeDomain} stage="receiving" />
+        <InboxDnsSetup serviceId={serverId} domain={activeDomain} stage="receiving" />
       ) : activeDomain ? (
-        <AutoDnsPanel
+        <DnsSetup layout="manual-first" hostname={activeDomain} key={serverId + ":" + activeDomain}
           plan={() => mailAdminApi.domains.dnsPlan(serverId, activeDomain).then((r) => r.data)}
           apply={() => mailAdminApi.domains.dnsApply(serverId, activeDomain).then((r) => r.data)}
-          reloadKey={activeDomain}
+          reloadKey={serverId + ":" + activeDomain}
         />
       ) : null}
 

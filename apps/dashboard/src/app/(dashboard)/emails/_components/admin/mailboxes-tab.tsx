@@ -12,13 +12,14 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * domain mirrors to the URL (`?domain=…`).
  */
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useContext, useState } from "react";
 import {
   getApiErrorMessage,
   mailAdminApi,
   type AdminDomain,
   type AdminMailbox,
 } from "@/lib/api";
+import { MailboxQuotaField, MailboxStorageLimit, mailboxQuotaMB } from "./mailbox-quota-field";
 import { useModal } from "@/context/ModalContext";
 import {
   DataTable,
@@ -55,6 +56,7 @@ export function MailboxesTab({
   selectedDomain,
   onSelectDomain,
 }: MailboxesTabProps) {
+  const storageLimitMB = useContext(MailboxStorageLimit);
   const { showModal, hideModal } = useModal();
   const { t } = useI18n();
   // Heading lives in the page header in mail view — see ../../_lib/mail-section.
@@ -128,6 +130,7 @@ export function MailboxesTab({
       showCloseButton: false,
       customContent: (
         <CreateMailboxForm
+          storageLimitMB={storageLimitMB}
           serverId={serverId}
           domain={activeDomain}
           defaultQuotaMB={activeDomainRow?.defaultQuotaMB ?? 0}
@@ -167,7 +170,7 @@ export function MailboxesTab({
             onSaved={saved}
           />
         ) : (
-          <EditMailboxForm serverId={serverId} row={row} onCancel={cancel} onSaved={saved} />
+          <EditMailboxForm storageLimitMB={storageLimitMB} serverId={serverId} row={row} onCancel={cancel} onSaved={saved} />
         ),
     });
   };
@@ -409,12 +412,14 @@ function formatQuota(mb: number): string {
 // ─── Create form ─────────────────────────────────────────────────────────────
 
 function CreateMailboxForm({
+  storageLimitMB,
   serverId,
   domain,
   defaultQuotaMB,
   onCancel,
   onCreated,
 }: {
+  storageLimitMB?: number;
   serverId: string;
   domain: string;
   defaultQuotaMB: number;
@@ -426,7 +431,7 @@ function CreateMailboxForm({
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [quotaGB, setQuotaGB] = useState(
-    defaultQuotaMB > 0 ? String(defaultQuotaMB / 1024) : "",
+    !isManagedMailId(serverId) && defaultQuotaMB > 0 ? String(defaultQuotaMB / 1024) : "",
   );
 
   const submit = async () => {
@@ -435,7 +440,7 @@ function CreateMailboxForm({
       domain,
       password,
       name: name.trim() || undefined,
-      quotaMB: quotaGB ? Math.round(Number(quotaGB) * 1024) : 0,
+      quotaMB: mailboxQuotaMB(quotaGB),
     });
     onCreated();
   };
@@ -475,17 +480,10 @@ function CreateMailboxForm({
         />
       </Field>
       <MailboxPasswordField value={password} setPassword={setPassword} label={t.emailsAdmin.mailboxes.create.passwordLabel} />
-      <Field label={t.emailsAdmin.mailboxes.create.quotaLabel} hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.mailboxes.create.quotaHint}>
-        <input
-          type="number"
-          min={0}
-          step={0.5}
-          value={quotaGB}
-          onChange={(e) => setQuotaGB(e.target.value)}
-          placeholder="5"
-          className={inputClassName}
-        />
-      </Field>
+      <MailboxQuotaField label={t.emailsAdmin.mailboxes.create.quotaLabel}
+        hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.mailboxes.create.quotaHint} limitMB={storageLimitMB}
+        value={quotaGB} onChange={setQuotaGB}
+        placeholder={defaultQuotaMB > 0 ? String(Math.min(defaultQuotaMB, storageLimitMB ?? defaultQuotaMB) / 1024) : undefined} />
     </FormModalContent>
   );
 }
@@ -626,11 +624,13 @@ function ChangeMailboxPassword({
 // ─── Edit form ───────────────────────────────────────────────────────────────
 
 function EditMailboxForm({
+  storageLimitMB,
   serverId,
   row,
   onCancel,
   onSaved,
 }: {
+  storageLimitMB?: number;
   serverId: string;
   row: AdminMailbox;
   onCancel: () => void;
@@ -643,7 +643,7 @@ function EditMailboxForm({
   );
   const [active, setActive] = useState(row.active);
 
-  const quotaMB = quotaGB ? Math.round(Number(quotaGB) * 1024) : 0;
+  const quotaMB = mailboxQuotaMB(quotaGB);
   const patch = {
     ...(name !== row.name && { name }),
     ...(quotaMB !== row.quotaMB && { quotaMB }),
@@ -671,16 +671,9 @@ function EditMailboxForm({
           className={inputClassName}
         />
       </Field>
-      <Field label={t.emailsAdmin.mailboxes.editForm.quotaLabel} hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.mailboxes.editForm.quotaHint}>
-        <input
-          type="number"
-          min={0}
-          step={0.5}
-          value={quotaGB}
-          onChange={(e) => setQuotaGB(e.target.value)}
-          className={inputClassName}
-        />
-      </Field>
+      <MailboxQuotaField label={t.emailsAdmin.mailboxes.editForm.quotaLabel}
+        hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.mailboxes.editForm.quotaHint} limitMB={storageLimitMB}
+        value={quotaGB} onChange={setQuotaGB} />
       <button type="button" onClick={() => setActive(!active)} aria-pressed={active} className="flex w-full items-start gap-3 cursor-pointer p-3 -mx-1 rounded-xl text-start hover:bg-muted/30 transition-colors">
         <Checkbox checked={active} className="pointer-events-none mt-0.5" />
         <span>

@@ -19,6 +19,7 @@ import { MailStatsCard } from "./mail-stats-card";
 import { useSendingLimits } from "./sending-limits";
 import { useResourceScope } from "@/hooks/use-scoped-resource";
 import { SendingQuotaCard, useSendingUsage } from "./sending-usage";
+import { AddDomainButton } from "./add-domain-button";
 import { MailboxActivity, type MailActivitySidebar } from "./mailbox-activity";
 import type { MailTabKey } from "@/lib/mail-tabs";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
@@ -34,6 +35,7 @@ interface OverviewTabProps {
   sendingConfigured?: boolean;
   onSendingActivated?: () => void;
   limits?: ManagedMailSummary["limits"];
+  onOpenDomains: () => void;
   sectionHref: (tab: MailTabKey, domain?: string | null) => string;
   status?: MailSetupStatus;
   serverId?: string;
@@ -58,20 +60,21 @@ export function OverviewTab(props: OverviewTabProps) {
 
 type SectionHref = OverviewTabProps["sectionHref"];
 
-function LiveMailActivity({ managed, serverId, mailHost, status, limits, sendingConfigured, onSendingActivated, sectionHref, setup }: OverviewTabProps) {
+function LiveMailActivity({ managed, serverId, mailHost, status, limits, sendingConfigured, onSendingActivated, sectionHref, onOpenDomains, setup }: OverviewTabProps) {
   const { stats, loading, blocked, error, refresh } = useOverviewStats(serverId);
   const { t } = useI18n();
   const caps = useSendingLimits("senders", !!managed && !!serverId, limits?.recipients, onSendingActivated);
   const configured = !!sendingConfigured || caps.configured;
   const usage = useSendingUsage(!!managed && configured);
   const showServer = serverId && (!managed || (stats?.mailboxes.active ?? 0) > 0);
+  const addDomain = serverId && <AddDomainButton serverId={serverId} onCreated={onOpenDomains} size="sm" variant="secondary" />;
   const renderSidebar: MailActivitySidebar = domainSwitch => {
     if (managed && !showServer && !setup && !domainSwitch) return null;
     return (
       <aside className={`flex min-w-0 flex-col gap-4 @min-[44rem]/mail-overview:col-start-2 @min-[44rem]/mail-overview:row-start-2 ${managed ? "row-start-2" : ""}`}>
         {showServer && <MailServerCard managed={managed} mailHost={mailHost ?? (status?.domain ? mailHostname(status.domain) : "")} serverId={serverId} webmail={status?.webmail} />}
         {setup && <SenderDomainsSummary {...setup.senderDomains} />}
-        {!managed && <QuickActionsCard sectionHref={sectionHref} />}
+        {!managed && <QuickActionsCard sectionHref={sectionHref} addDomain={stats?.inbox?.domains.length === 0 ? null : addDomain} />}
         {domainSwitch}
       </aside>
     );
@@ -87,7 +90,7 @@ function LiveMailActivity({ managed, serverId, mailHost, status, limits, sending
         loading={configured && usage.loading} onRetry={usage.error ? usage.refresh : undefined} />} />
     <MailboxActivity renderSidebar={renderSidebar} setup={setup?.hostingStatus} inbox={stats?.inbox} loading={loading} refresh={reload}
       sending={managed ? caps.limits : undefined}
-      mailboxHref={domain => sectionHref("mailboxes", domain)} domainsHref={sectionHref("domains", null)}
+      mailboxHref={domain => sectionHref("mailboxes", domain)} addDomain={addDomain}
       error={blocked ? t.emailsAdmin.engine.cardBlocked : error || caps.error} />
     {caps.editor}
   </>;
@@ -397,7 +400,7 @@ function useOverviewStats(serverId?: string) {
   return { stats, loading: !!serverId && loading, error, blocked, refresh: () => setRevision(n => n + 1) };
 }
 
-function QuickActionsCard({ sectionHref }: { sectionHref: SectionHref }) {
+function QuickActionsCard({ sectionHref, addDomain }: { sectionHref: SectionHref; addDomain: ReactNode }) {
   const { t } = useI18n();
   return (
     <div className="bg-card rounded-2xl border border-border/50 p-5">
@@ -411,11 +414,7 @@ function QuickActionsCard({ sectionHref }: { sectionHref: SectionHref }) {
           icon={"user-plus"}
           label={t.emailsAdmin.overview.addMailbox}
         />
-        <QuickActionLink
-          href={sectionHref("domains")}
-          icon={"globe"}
-          label={t.emailsAdmin.overview.addDomain}
-        />
+        {addDomain}
         <QuickActionLink
           href={sectionHref("dns")}
           icon={"mail"}

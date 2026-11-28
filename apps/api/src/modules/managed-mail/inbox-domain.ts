@@ -1,18 +1,16 @@
 import { resolve6 } from "node:dns/promises";
 import {
   dedicatedInboxRecords,
+  managedMailDomainProof,
   isValidInboxDomain,
   type InboxDnsRequest,
 } from "@repo/contracts/managed-mail";
-import {
-  planRecords,
-  provisionRecords,
-} from "@repo/platform/engine/modules/dns/dns-credential.service";
-import { AppError, mailHostname } from "@repo/core";
+import type { DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
+import { AppError, isValidCustomHostname, mailHostname } from "@repo/core";
 import { repos } from "@repo/db";
 import { dedicatedCoverage, orderLock } from "@repo/platform/engine/modules/managed-mail/dedicated";
 import { enrolledMailEngine } from "@repo/platform/engine/modules/managed-mail/dedicated-fleet";
-import { engineIdentity } from "@repo/platform/engine/modules/managed-mail/service";
+import { customerEngine, engineIdentity, requireMailEntitlement } from "@repo/platform/engine/modules/managed-mail/service";
 import { verifyMailDomainOwnership } from "../mail/domain-proof";
 
 async function inboxSetup(org: string, serviceId: string, input: string) {
@@ -35,14 +33,19 @@ async function inboxSetup(org: string, serviceId: string, input: string) {
   return { row, order: row.order, worker, dns, domain, hostname };
 }
 
-/** Only the paid VM supplies record values. The customer explicitly chooses when to switch MX. */
-export async function dedicatedInboxProviderDns(
-  org: string,
-  serviceId: string,
-  input: InboxDnsRequest,
-  apply: boolean,
-) {
-  const { row, dns, domain } = await inboxSetup(org, serviceId, input.domain);
+/** Resolve only records authorized for the current setup step. MX is a separate cutover. */
+export async function inboxDnsRecords(org: string, serviceId: string, input: InboxDnsRequest): Promise<DnsRecordInput[]> {
+  const domain = input.domain.trim().toLowerCase();
+  if (input.stage === "ownership") {
+    const proof = managedMailDomainProof(serviceId, domain);
+    if (domain.startsWith("*") || !isValidCustomHostname(domain) || proof.name.length > 253)
+      throw new AppError("Enter a valid mailbox domain.", 400);
+    await requireMailEntitlement(org, serviceId);
+    await customerEngine(org, serviceId);
+    return [{ type: "TXT", name: proof.name, content: proof.value, append: true }];
+  }
+
+  const { row, dns } = await inboxSetup(org, serviceId, domain);
   if (
     input.stage === "setup"
       ? !row.provisioning || dns.domain
@@ -51,19 +54,11 @@ export async function dedicatedInboxProviderDns(
     throw new AppError("Mail setup has changed. Refresh to see the current records.", 409);
   const { ownership, aaaa, mx } = dedicatedInboxRecords(serviceId, domain, dns.ipv6);
   const records = input.stage === "setup" ? [ownership, aaaa] : [aaaa, mx];
-  const action = apply ? provisionRecords : planRecords;
-  return {
-    data: await action(
-      org,
-      domain,
-      records.map(({ value, ...record }) => ({
-        ...record,
-        content: value,
-        ...(record.type === "TXT" && { append: true }),
-        ...(record.type === "AAAA" && { proxied: false }),
-      })),
-    ),
-  };
+  return records.map(({ value, ...record }) => ({
+    ...record, content: value,
+    ...(record.type === "TXT" && { append: true }),
+    ...(record.type === "AAAA" && { proxied: false }),
+  }));
 }
 
 export async function configureInboxDomain(org: string, serviceId: string, input: string) {

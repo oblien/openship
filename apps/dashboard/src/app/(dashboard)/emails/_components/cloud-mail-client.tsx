@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { dedicatedInboxRecords, type ManagedMailSummary, type MailPlacement } from "@repo/contracts/managed-mail";
 import { getActiveOrganizationId, subscribeActiveOrganization } from "@/lib/api/client";
 import { managedMailApi } from "@/lib/api/managed-mail";
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { getApiErrorMessage } from "@/lib/api";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { mailPlanLabel, mailServiceLabel } from "@/components/billing/plan-presentation";
@@ -161,6 +162,7 @@ function CloudMailService({
   );
   const existingMailHost = data?.services?.find(item => !item.pendingCheckout) ?? data?.services?.[0];
   const service = data?.service;
+  const webmailProject = service?.webmailProjectId && encodeURIComponent(service.webmailProjectId);
   const webmail = service && !service.provisioning && service.webmailUrl ? new URL(service.webmailUrl) : null;
   const checkoutError = service?.provisioning === "payment" ? checkout.error : null;
   const capacity = data?.limits;
@@ -189,7 +191,10 @@ function CloudMailService({
   const go = (target: string) => router.push(target, { scroll: false });
   const markSendingConfigured = () => setData(current => current && { ...current, sendingConfigured: true });
   const provisioning = service?.provisioning && (service.customerDns ? (
-    <DedicatedInboxSetup serviceId={service.id} dns={service.customerDns} onVerified={() => setAttempt(n => n + 1)} />
+    <div className="space-y-3">
+      <DedicatedInboxSetup serviceId={service.id} dns={service.customerDns} onVerified={() => setAttempt(n => n + 1)} />
+      {!webmailProject && <p className="text-sm text-muted-foreground">{copy.dedicatedWebmailHint}</p>}
+    </div>
   ) : (
     <div className="space-y-3 rounded-2xl bg-card p-5 text-sm">
       <p role="status">
@@ -272,9 +277,9 @@ function CloudMailService({
                 </a>
               </Button>
             )}
-            {service?.webmailProjectId && (
+            {webmailProject && (
               <Button asChild variant="secondary" size="sm">
-                <Link href={`/projects/${encodeURIComponent(service.webmailProjectId)}`}>{t.importProject.deploymentProcessing.openProject}</Link>
+                <Link href={projectEnvironmentHref(webmailProject, "domains")}>{copy.manageWebmailAddress}</Link>
               </Button>
             )}
             {data.subscriptionTarget && (
@@ -304,9 +309,9 @@ function CloudMailService({
                 },
                 {
                   id: "apps",
-                  label: copy.manageAction,
+                  label: webmailProject ? t.importProject.deploymentProcessing.openProject : copy.manageAction,
                   icon: <Icon name="mail" />,
-                  onClick: () => go("/apps"),
+                  onClick: () => go(webmailProject ? projectEnvironmentHref(webmailProject, "overview") : "/apps"),
                 },
               ]}
             />

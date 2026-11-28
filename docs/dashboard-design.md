@@ -1208,7 +1208,12 @@ The test uses the workspace allowance and shows the provider receipt with a deli
 Before a mailbox host is assigned, the Mailboxes tab shows a webmail preview that opens at full size.
 Customers with mailbox coverage can activate an available shared or reserved host here.
 After activation, keep the preview until the first mailbox domain is added. **Add domain** opens the
-same form as the Domains tab and takes the customer there to continue DNS setup.
+same form used by Overview and Domains. In hosted Mail, use a wide dialog with a two-step progress rail that becomes a horizontal header on phones. Collect the domain and sending choice first, with description and quota under Advanced. **Review DNS records** opens ownership verification. Back preserves the draft. When adding inboxes to an existing sender, open verification directly.
+Show the selected mailbox plan’s storage limit beside its quota fields. A domain default applies to new mailboxes, which share the tenant’s storage allowance.
+Hosted customers can use one hostname for an inbox and outbound sending. Open the sender's verification records when they choose both.
+For receive-only domains, offer sending setup beside the saved hostname. Sending-only plans retain the sender form.
+On an empty Domains tab, place a short DNS guide beside the setup action, stacking it below on narrow screens. Describe the records relevant to that mail service and show their actual values during setup.
+Mail and deployment screens share the DNS provider connection, change preview and apply controls. Manual records appear first in Mail. The ownership dialog offers manual entry and provider setup as tabs. Opening provider setup previews the records for the current step. The customer applies those changes explicitly.
 If capacity is unavailable, show the hosting status with **Check availability** and a link to Sending.
 Keep the same availability and activation actions compact in Overview. Sending-only subscribers
 land on Sending. Their Mailboxes tab shows a webmail preview and a link to mailbox pricing.
@@ -1246,6 +1251,8 @@ mail servers and the Sending API use the compute pricing-card layout and the cat
 Keep the pricing catalog focused on product selection and tier cards. Show the current tier on its card and keep dashboard and billing management actions in the plan detail view.
 Dedicated checkout reviews one monthly total, itemizing the new VM, usable mailbox storage and
 sending allowance. Each dedicated purchase opens an independent service in the same Emails panel.
+Dedicated Webmail gets a managed App address. Once the project exists, **Manage webmail address**
+opens its standard Domains tab, where customers can connect a custom hostname and verify DNS.
 For an existing paid subscription, **Change plan** in Emails and Billing opens the plan cards
 for that subscription. Use the shared billing review to show changed allowances, the prorated
 amount due and the next invoice before confirmation. A larger dedicated disk stays on the

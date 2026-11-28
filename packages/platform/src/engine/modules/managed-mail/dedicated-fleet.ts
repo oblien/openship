@@ -7,6 +7,7 @@ import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
 import { resolveDnsProvider } from "../dns/registry";
 import { dedicatedCoverage, orderLock } from "./dedicated";
+import { customerOwnsWebmail } from "./dedicated-contract";
 import type { MailEngine } from "./service";
 import {
   listDedicatedWorkerServers,
@@ -75,7 +76,8 @@ export function enrolledMailEngine(row: Service, fleet = dedicatedFleet()): Mail
     token: fleet.token,
     serverId: row.order.worker.id,
     hostname,
-    webmailUrl: "https://webmail." + domain,
+    // Existing worker-owned installations keep their original login address.
+    webmailUrl: customerOwnsWebmail(row.order) ? null : "https://webmail." + domain,
     customerDomain: customerDns?.domain,
     placement: "dedicated",
     prepare: true,

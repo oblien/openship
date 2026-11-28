@@ -1,7 +1,12 @@
 import { Hono, type Handler } from "hono";
 import { MailRequestSchemas } from "@repo/contracts";
+import { AppError } from "@repo/core";
+import { requireMailEntitlement } from "@repo/platform/engine/modules/managed-mail/service";
 import { resolveMailAccountTarget } from "./account-target";
 import { managedAccount } from "../managed-mail/account.controller";
+import { planMailDomainDns, applyMailDomainDns } from "./admin/domain-dns-provider.service";
+import { getRequestContext } from "../../lib/request-context";
+import { permission } from "../../lib/permission";
 import { mailRoutePath, mailAccountStatus } from "./account-path";
 import type { PermissionSpec } from "../../lib/route-permission";
 import { secureRouter } from "../../lib/secure-router";
@@ -16,6 +21,20 @@ r.post("/admin/:serverId/tenant-access", {
 }, async c => (await import("./tenant-access")).issueTenantAccess(c));
 
 type AdminController = typeof import("./admin/admin.controller");
+const accountDnsPath = "/admin/:serverId/domains/:domain/dns";
+
+// A linked console needs the tenant's current records and write entitlement
+// before applying them with its own workspace's DNS connection.
+r.get(accountDnsPath + "/records", {
+  tag: "mail_server:write", readOnly: true, mcpExcluded: "Record source for linked DNS setup.",
+}, async c => {
+  const target = await resolveMailAccountTarget(c, "write");
+  if (target.kind !== "hosted") throw new AppError("Hosted mail service not found.", 404);
+  await requireMailEntitlement(getRequestContext(c).organizationId, c.req.param("serverId")!);
+  c.header("Cache-Control", "no-store");
+  return managedAccount(c, accountDnsPath, target.engine);
+});
+
 function account(
   method: "get" | "post" | "patch" | "delete",
   path: string,
@@ -33,6 +52,18 @@ function account(
     );
     if (target.kind === "instance") return local(c, next);
     if (target.kind === "linked") {
+      if (name === "planDomainDnsHandler" || name === "applyDomainDnsHandler") {
+        const ctx = getRequestContext(c);
+        const applying = name === "applyDomainDnsHandler";
+        await permission.assert(ctx, { resourceType: "settings", resourceId: "*", action: applying ? "admin" : "read" });
+        const dnsPath = mailRoutePath(accountDnsPath, c.req.param());
+        const configure = applying ? applyMailDomainDns : planMailDomainDns;
+        c.header("Cache-Control", "no-store");
+        return c.json({ data: await configure(ctx.organizationId, c.req.param("serverId")!, c.req.param("domain")!, {
+          read: () => target.request(applying ? dnsPath + "/records" : dnsPath),
+          acknowledge: () => target.request(dnsPath + "/acknowledge", { method: "POST" }),
+        }) });
+      }
       const pathOnCloud = mailRoutePath(path, c.req.param());
       const body = method === "post" || method === "patch" ? await c.req.text() : undefined;
       const result = await target.request(pathOnCloud + new URL(c.req.url).search, {
@@ -44,7 +75,7 @@ function account(
     }
     return managedAccount(c, path, target.engine);
   });
-  // DNS provider writes use the customer's Cloud connection. Only record inspection
+  // DNS provider writes use the workspace's connection. Only record inspection
   // and acknowledgment are delegated to the shared mail worker.
   if (path.endsWith("/dns/plan") || path.endsWith("/dns/apply")) return;
   const { mcp: _mcp, ...workerSpec } = spec;
@@ -131,7 +162,7 @@ account(
 );
 account(
   "get",
-  "/admin/:serverId/domains/:domain/dns",
+  accountDnsPath,
   {
     tag: "mail_server:read",
     mcp: {
@@ -143,7 +174,7 @@ account(
 );
 account(
   "post",
-  "/admin/:serverId/domains/:domain/dns/acknowledge",
+  accountDnsPath + "/acknowledge",
   {
     tag: "mail_server:write",
     mcp: {
@@ -155,7 +186,7 @@ account(
 );
 account(
   "get",
-  "/admin/:serverId/domains/:domain/dns/plan",
+  accountDnsPath + "/plan",
   {
     tag: "mail_server:read",
     mcp: {
@@ -167,7 +198,7 @@ account(
 );
 account(
   "post",
-  "/admin/:serverId/domains/:domain/dns/apply",
+  accountDnsPath + "/apply",
   {
     tag: "mail_server:write",
     mcp: {

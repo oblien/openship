@@ -2,6 +2,7 @@
 
 import { useCallback, useState, type FormEvent } from "react";
 import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Icon } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,44 @@ export function useSenderDomain(id?: string) {
     if (resource.data?.id === result.id) setChecked({ source: resource.data, result });
   };
   return { ...resource, data: checked && checked.source === resource.data ? checked.result : resource.data, update };
+}
+
+export function useSenderHref() {
+  const path = usePathname();
+  const params = useSearchParams();
+  return (id?: string) => {
+    const next = new URLSearchParams(params.toString());
+    next.set("tab", "sending");
+    next.delete("domain");
+    if (id) {
+      next.delete("senderView");
+      next.set("senderId", id);
+    } else {
+      next.delete("senderId");
+      next.set("senderView", "list");
+    }
+    return path + "?" + next.toString();
+  };
+}
+
+export function MailboxSendingButton({ domain, senderId }: { domain: string; senderId?: string }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const senderHref = useSenderHref();
+  const { busy, error, execute } = useScopedMutation();
+  async function open() {
+    const id = senderId ?? (await execute(() => managedMailApi.domain(domain)))?.id;
+    if (id) router.push(senderHref(id), { scroll: false });
+  }
+  return (
+    <div>
+      <Button type="button" size="sm" variant="secondary" onClick={open} disabled={busy}>
+        <Icon name={busy ? "spinner" : "send"} className={busy ? "animate-spin" : undefined} />
+        {senderId ? t.emails.cloudClient.manageSending : t.emails.cloudClient.setupSending}
+      </Button>
+      {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
+    </div>
+  );
 }
 
 export function SenderDomainForm({ initialDomain = "", disabled, onConnected }: {

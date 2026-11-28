@@ -21,7 +21,7 @@ export function MailboxActivity({
   error,
   refresh,
   mailboxHref,
-  domainsHref,
+  addDomain,
   renderSidebar,
   sending,
   setup,
@@ -31,7 +31,7 @@ export function MailboxActivity({
   error?: string | null;
   refresh: () => void;
   mailboxHref: (domain: string) => string;
-  domainsHref: string;
+  addDomain: ReactNode;
   renderSidebar: MailActivitySidebar;
   sending?: SendingLimits;
   setup?: ReactNode;
@@ -52,7 +52,6 @@ export function MailboxActivity({
   const messages = selected ? selected.messages : inbox?.total;
   const number = (value?: number | null) => value?.toLocaleString(locale) ?? "—";
   const emptyDomain = selected ?? domains?.[0];
-  const emptyHref = emptyDomain ? mailboxHref(emptyDomain.domain) : domainsHref;
   const notice = error || ((!inbox && !loading) || messages === null ? c.inboxUnavailable : null);
   const domainSwitch = domains && domains.length > 1 && (
     <CustomSelect
@@ -196,13 +195,11 @@ export function MailboxActivity({
                   ? t.emailsAdmin.mailboxes.emptyTitle
                   : t.emailsAdmin.domains.emptyTitle}
               </p>
-              <Button variant="secondary" size="sm" asChild>
-                <Link href={emptyHref} scroll={false}>
-                  {emptyDomain
-                    ? t.emailsAdmin.panel.tabs.mailboxes
-                    : t.emailsAdmin.overview.addDomain}
-                </Link>
-              </Button>
+              {emptyDomain ? (
+                <Button variant="secondary" size="sm" asChild>
+                  <Link href={mailboxHref(emptyDomain.domain)} scroll={false}>{t.emailsAdmin.panel.tabs.mailboxes}</Link>
+                </Button>
+              ) : addDomain}
             </div>
           )
         ))}
