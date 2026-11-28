@@ -469,6 +469,8 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Release a sender domain from the workspace. | HTTP only | `DELETE /api/mail/sending/domains/:id`<br />`billing:admin` |
 | Read a sending domain and its DNS verification state. | HTTP only | `GET /api/mail/sending/domains/:id`<br />`billing:admin` |
 | Issue a send-only OpenShip API key for a verified domain. | HTTP only | `POST /api/mail/sending/domains/:id/key`<br />`billing:admin` |
+| Preview the sender domain’s DNS records against the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/plan`<br />`billing:admin` |
+| Apply the sender domain’s DNS records using the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/apply`<br />`billing:admin` |
 | Issue an SMTP relay credential for the linked installation. | HTTP only | `POST /api/mail/sending/domains/:id/smtp-key`<br />`billing:admin` |
 | Submit a test message from a verified sender domain. | HTTP only | `POST /api/mail/sending/domains/:id/test-email`<br />`billing:admin` |
 | Recheck the domain’s DNS verification records. | HTTP only | `POST /api/mail/sending/domains/:id/verify`<br />`billing:admin` |
@@ -499,8 +501,10 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Cancel an unused VM mail reservation. | HTTP only | `DELETE /api/mail/managed/:serverId/reservation`<br />`billing:admin` |
 | Read the selected mail service and its provisioning state. | HTTP only | `GET /api/mail/managed/services/:serverId`<br />`mail_server:list` |
 | Verify the customer’s ownership TXT and dedicated mail host AAAA, then bind the domain to the paid VM. | HTTP only | `PUT /api/mail/managed/services/:serverId/inbox-domain`<br />`mail_server:admin` |
-| Preview the setup or receiving records using the workspace’s connected DNS provider. | HTTP only | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan`<br />`mail_server:admin` |
-| Apply the selected DNS stage. Setup publishes the proof and VM address. Receiving publishes the mail host and MX after installation. | HTTP only | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/apply`<br />`mail_server:admin` |
+| Preview ownership, dedicated setup, or receiving records using the workspace’s connected DNS provider. | HTTP only | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan`<br />`mail_server:admin` |
+| Read a hosted domain’s DNS records for provider setup on a linked instance. Requires an active mailbox entitlement. | HTTP only | `GET /api/mail/admin/:serverId/domains/:domain/dns/records`<br />`mail_server:write` |
+| Read the records for the specified inbox domain and setup stage. | HTTP only | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/records`<br />`mail_server:admin` |
+| Publish the ownership proof, dedicated VM setup records, or receiving records for the selected stage. | HTTP only | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/apply`<br />`mail_server:admin` |
 | Start checkout for a shared mailbox plan, sending allowance, or dedicated mail server. | HTTP only | `POST /api/mail/managed/checkout`<br />`billing:admin` |
 | Cancel a pending email checkout. | HTTP only | `POST /api/mail/managed/checkout/cancel`<br />`billing:admin` |
 | Read the current plan change. | HTTP only | `GET /api/mail/managed/plans/:id/change`<br />`billing:read` |

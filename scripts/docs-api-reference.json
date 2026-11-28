@@ -5380,12 +5380,22 @@
     "POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan": {
       "page": "mail",
       "section": "Hosted mail",
-      "description": "Preview the setup or receiving records using the workspace’s connected DNS provider."
+      "description": "Preview ownership, dedicated setup, or receiving records using the workspace’s connected DNS provider."
+    },
+    "GET /api/mail/admin/:serverId/domains/:domain/dns/records": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read a hosted domain’s DNS records for provider setup on a linked instance. Requires an active mailbox entitlement."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/records": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the records for the specified inbox domain and setup stage."
     },
     "POST /api/mail/managed/services/:serverId/inbox-domain/dns/apply": {
       "page": "mail",
       "section": "Hosted mail",
-      "description": "Apply the selected DNS stage. Setup publishes the proof and VM address. Receiving publishes the mail host and MX after installation."
+      "description": "Publish the ownership proof, dedicated VM setup records, or receiving records for the selected stage."
     },
     "POST /api/mail/managed/checkout": {
       "page": "mail",
@@ -5506,6 +5516,16 @@
       "page": "mail",
       "section": "Managed sending",
       "description": "Issue a send-only OpenShip API key for a verified domain."
+    },
+    "POST /api/mail/sending/domains/:id/dns/plan": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Preview the sender domain’s DNS records against the workspace’s connected provider."
+    },
+    "POST /api/mail/sending/domains/:id/dns/apply": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Apply the sender domain’s DNS records using the workspace’s connected provider."
     },
     "POST /api/mail/sending/domains/:id/smtp-key": {
       "page": "mail",
