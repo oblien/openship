@@ -214,6 +214,19 @@ describe("Better Auth 1.7 MCP compatibility and grant boundaries", () => {
       expect((await exchange(flow, authorizationCode)).status).toBe(200);
     },
   );
+  it("redirects browser navigation to the consent page instead of returning JSON", async () => {
+    const flow = await prepare();
+    const response = await app.request(`${ORIGIN}/api/auth/oauth2/authorize?${flow.query}`, {
+      redirect: "manual",
+      headers: {
+        cookie: flow.cookie,
+        accept: "text/html,application/xhtml+xml",
+        "sec-fetch-mode": "navigate",
+      },
+    });
+    expect(response.status, await response.clone().text()).toBe(302);
+    expect(new URL(response.headers.get("location")!).pathname).toBe("/mcp/authorize");
+  });
 
   it.each(["GET", "POST"])(
     "lets the provider return %s prompt=none errors without opening an interaction page",

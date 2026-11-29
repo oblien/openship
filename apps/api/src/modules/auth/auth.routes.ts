@@ -94,7 +94,19 @@ const handleProviderRequest: Handler = async (c) =>
     if (c.req.method === "POST" && url.pathname.endsWith("/oauth2/token")) {
       return handleMcpTokenRequest(request);
     }
-    return auth.handler(request);
+    const response = await auth.handler(request);
+    const accept = c.req.header("accept") ?? "";
+    const isBrowserNavigation =
+      c.req.method === "GET" &&
+      c.req.header("sec-fetch-mode") === "navigate" &&
+      (accept.includes("text/html") || accept.includes("application/xhtml+xml"));
+    if (isBrowserNavigation && response.headers.get("content-type")?.includes("application/json")) {
+      const body = (await response.clone().json().catch(() => undefined)) as
+        | { redirect?: boolean; url?: string }
+        | undefined;
+      if (body?.redirect === true && body.url) return c.redirect(body.url, 302);
+    }
+    return response;
   });
 
 // Keep these documented compatibility routes explicit in the HTTP inventory.
