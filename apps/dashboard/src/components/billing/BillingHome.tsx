@@ -294,7 +294,9 @@ export function BillingPlanCards({
           href={mailDashboardHref(mail.reservedGrant.serviceId, organizationId, "dedicated")}
           illustration="mail" kind={t.emails.cloudClient.dedicatedTitle}
           title={mailPlanLabel(mail.reservedGrant.plan, t.emails.cloudClient.included)}
-          footer={t.emails.cloudClient.openDashboard} status={t.billing.hub.active}
+          footer={mail.reservedGrant.serviceId ? t.emails.cloudClient.openDashboard
+            : mail.reservedHostingAvailable ? t.dashboard.nav.mailSetup : t.billing.hub.viewPlan}
+          status={mail.reservedGrant.serviceId ? t.billing.hub.active : undefined}
         >
           <p className="text-sm">{mail.reservedGrant.serviceId || mail.reservedHostingAvailable
             ? t.emails.cloudClient.reservedDescription : t.emails.cloudClient.reservedUnavailable}</p>

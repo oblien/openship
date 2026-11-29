@@ -6,6 +6,7 @@ import { PageContainer } from "@/components/ui/PageContainer";
 import { PlanCard } from "@/components/billing/PlanCard";
 import { mailPlanLabel } from "@/components/billing/plan-presentation";
 import { useI18n } from "@/components/i18n-provider";
+import { MailboxCardUsage, SendingCardUsage } from "./cloud-mail-plan-usage";
 
 export type MailPlanChoice = {
   product: MailProduct;
@@ -13,6 +14,7 @@ export type MailPlanChoice = {
   serviceId?: string;
   hostname?: string;
   storageGB?: number;
+  limits?: ManagedMailSummary["limits"];
   state: "dashboard" | "setup" | "capacity" | "provisioning" | "payment";
 };
 
@@ -36,12 +38,15 @@ export function mailPlanChoices(data: ManagedMailSummary): MailPlanChoice[] {
     serviceId: item.id,
     hostname: item.hostname,
     storageGB: item.storageGB,
+    // The plans response carries the account's limits. Private orders have their own capacity.
+    limits: item.placement === "standard" && item.id === account.mailboxServiceId &&
+      (!data.service || data.service.id === item.id) ? data.limits : undefined,
     state: item.pendingCheckout ? "payment" : item.provisioning ? "provisioning" : "dashboard",
   }));
   if (account.mailboxes && !account.mailboxServiceId)
     choices.unshift({ product: "mailboxes", tier: account.mailboxes, state: "setup" });
   if (account.sending)
-    choices.push({ product: "sending", tier: account.sending, state: "dashboard" });
+    choices.push({ product: "sending", tier: account.sending, state: "dashboard", limits: data.limits });
   if (data.reservedGrant && !data.reservedGrant.serviceId)
     choices.push({ product: "dedicated", tier: data.reservedGrant.plan, state: data.reservedHostingAvailable ? "setup" : "capacity" });
   const pendingProduct = data.pendingProduct ?? "mailboxes";
@@ -50,11 +55,12 @@ export function mailPlanChoices(data: ManagedMailSummary): MailPlanChoice[] {
   return choices;
 }
 
-export function CloudMailPlans({ choices, href, browseHref, instanceHref, billingUnavailable }: {
+export function CloudMailPlans({ choices, href, browseHref, instanceHref, billingUnavailable, sendingConfigured }: {
   choices: MailPlanChoice[];
   browseHref: string;
   instanceHref?: string;
   billingUnavailable?: boolean;
+  sendingConfigured?: boolean;
   href: (choice: MailPlanChoice) => string;
 }) {
   const { t } = useI18n();
@@ -81,6 +87,8 @@ export function CloudMailPlans({ choices, href, browseHref, instanceHref, billin
           const title = choice.product === "dedicated" ? copy.dedicatedTitle : choice.product === "sending" ? copy.apiTitle : copy.sharedTitle;
           const tier = mailPlanLabel(choice.tier, copy.included);
           const host = choice.hostname ?? (duplicate ? choice.serviceId : undefined);
+          const active = choice.state === "dashboard";
+          const details = [host, !active && choice.storageGB && choice.storageGB + " GB"].filter(Boolean).join(" · ");
           return (
             <PlanCard key={link} href={link}
               illustration={choice.product === "dedicated" ? "server-management" : "mail"}
@@ -89,13 +97,13 @@ export function CloudMailPlans({ choices, href, browseHref, instanceHref, billin
               status={choice.state === "payment" ? t.billing.hub.paymentPending :
                 choice.state === "provisioning" ? t.billing.workspaces.states.provisioning : undefined}
               footer={choice.state === "payment" ? copy.resumeCheckout :
-                choice.state === "setup" || choice.state === "capacity" || choice.state === "provisioning" ? t.dashboard.nav.mailSetup : copy.openDashboard}
+                choice.state === "capacity" ? t.billing.hub.viewPlan :
+                choice.state === "setup" || choice.state === "provisioning" ? t.dashboard.nav.mailSetup : copy.openDashboard}
             >
-              {choice.state === "capacity" ? <p className="text-sm text-muted-foreground">{copy.reservedUnavailable}</p> : (host || choice.storageGB) && (
-                <p className="break-words text-sm text-muted-foreground">
-                  {[host, choice.storageGB && choice.storageGB + " GB"].filter(Boolean).join(" · ")}
-                </p>
-              )}
+              {details && <p className="break-words text-sm text-muted-foreground">{details}</p>}
+              {choice.state === "capacity" && <p className="text-sm text-muted-foreground">{copy.reservedUnavailable}</p>}
+              {active && choice.serviceId && <MailboxCardUsage serviceId={choice.serviceId} limits={choice.limits} storageGB={choice.storageGB} />}
+              {active && choice.product === "sending" && <SendingCardUsage configured={sendingConfigured} allowance={choice.limits?.recipients} />}
             </PlanCard>
           );
         })}

@@ -1290,7 +1290,9 @@ it("retains activation for an explicitly reserved mailbox host", async () => {
 
 it("opens dedicated setup alongside an active shared mailbox and navigates to the new service ID", async () => {
   const shared = { id: "shared-mail", placement: "standard", hostname: "mail.pool.test", webmailUrl: "https://mail.pool.test" };
-  const summary = { plan: "included", defaultProduct: "mailboxes", service: shared, services: [shared], reservedGrant: { plan: "business" } };
+  const summary = { plan: "included", defaultProduct: "mailboxes", service: shared, services: [shared], reservedGrant: { plan: "business" },
+    limits: { mailboxes: 1, domains: 1, storageMB: 1024, recipients: 500 } };
+  h.stats.mockResolvedValue({ domains: { total: 1 }, mailboxes: { total: 1 }, storageBytes: 14745 });
   h.summary.mockResolvedValue(summary);
   await renderView("hosting=cloud");
   const cards = container.querySelectorAll<HTMLAnchorElement>('section[aria-label="Email plans"] a');
@@ -1299,13 +1301,16 @@ it("opens dedicated setup alongside an active shared mailbox and navigates to th
   ]);
   expect(cards[0]!.textContent).toContain("Included with compute");
   expect(cards[1]!.textContent).toContain("Business");
-  expect(h.stats).not.toHaveBeenCalled();
+  expect(h.stats.mock.calls).toEqual([[shared.id]]);
+  expect(cards[0]!.querySelector("dl")?.textContent).toContain("Storage14.4 KB / 1 GB");
+  expect(cards[1]!.querySelector("dl")).toBeNull();
   expect(h.mailboxDomains).not.toHaveBeenCalled();
   await renderView(cards[1]!.search.slice(1));
   expect(container.querySelector('a[href="/emails?hosting=cloud"]')?.textContent).toBe("Emails");
-  expect(container.textContent).toContain("Your dedicated plan is active");
+  expect(container.textContent).toContain("Your workspace needs a private server");
+  expect(container.querySelector('a[href="/support?new=1&topic=billing"]')?.textContent).toBe("Contact support");
   expect(container.textContent).not.toContain("mail.pool.test");
-  expect(h.stats).not.toHaveBeenCalled();
+  expect(h.stats.mock.calls).toEqual([[shared.id]]);
   h.summary.mockResolvedValue({ ...summary, reservedHostingAvailable: true });
   await act(async () => buttonNamed("Check availability").click());
   h.activate.mockResolvedValue({ id: "private-mail", placement: "dedicated" });
@@ -1342,12 +1347,17 @@ it("opens a single dedicated service directly and counts its assigned grant once
 it("opens a separately purchased Sending API without loading the compute mailbox", async () => {
   const shared = { id: "shared-send", placement: "standard", hostname: "mail.pool.test", webmailUrl: "https://mail.pool.test" };
   h.summary.mockResolvedValue({ plan: "team", product: "sending", mailboxPlan: "included", service: shared, services: [shared],
-    accountPlans: { sending: "team", mailboxes: "included", mailboxServiceId: shared.id } });
+    accountPlans: { sending: "team", mailboxes: "included", mailboxServiceId: shared.id }, sendingConfigured: true });
+  h.sendingDomains.mockResolvedValue({ data: [{ domain: "sent.test", disabled: false }, { domain: "old.test", disabled: true }] });
   await renderView("hosting=cloud");
   const cards = container.querySelectorAll<HTMLAnchorElement>('section[aria-label="Email plans"] a');
   expect(Array.from(cards, card => card.getAttribute("href"))).toEqual([
     "/emails?hosting=cloud&serviceId=shared-send", "/emails?hosting=cloud&mailProduct=sending",
   ]);
+  expect(cards[1]!.querySelector("dl")?.textContent).toBe("Sender domains1Monthly sending4/ 500");
+  expect(cards[1]!.textContent).toContain("Shared workspace allowance");
+  expect(cards[0]!.textContent).not.toContain("Monthly sending");
+  h.stats.mockClear();
   await renderView(cards[1]!.search.slice(1));
   expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Sending");
   expect(container.querySelector('a[href="https://mail.pool.test/"]')).toBeNull();
@@ -1365,7 +1375,31 @@ it("gives two dedicated orders on the same tier separate links and checkout stat
   expect(Array.from(cards, card => card.search)).toEqual(["?hosting=cloud&serviceId=first", "?hosting=cloud&serviceId=second"]);
   expect(cards[0]!.textContent).toContain("mail.first.test");
   expect(cards[1]!.textContent).toContain("Resume checkout");
+  expect(h.stats.mock.calls).toEqual([["first"]]);
+  expect(cards[1]!.querySelector("dl")).toBeNull();
   expect(h.replace).not.toHaveBeenCalled();
+});
+
+it("keeps usage on its own service card when another mail worker is unavailable", async () => {
+  h.summary.mockResolvedValue({
+    plan: "included", service: null, accountPlans: { mailboxes: "included", mailboxServiceId: "shared" },
+    limits: { mailboxes: 1, domains: 1, storageMB: 1024, recipients: 500 },
+    services: [
+      { id: "shared", placement: "standard" },
+      { id: "private", placement: "dedicated", storageGB: 50 },
+      { id: "installing", placement: "dedicated", provisioning: true },
+    ],
+  });
+  h.stats.mockImplementation(async id => {
+    if (id === "shared") throw new Error("Worker unavailable");
+    return { domains: { total: 2 }, mailboxes: { total: 0 }, storageBytes: 0 };
+  });
+  await renderView("hosting=cloud");
+  const cards = container.querySelectorAll<HTMLAnchorElement>('section[aria-label="Email plans"] a');
+  expect(cards[0]!.textContent).toContain("Usage unavailable");
+  expect(cards[1]!.querySelector("dl")?.textContent).toBe("Domains2Mailboxes0Storage0 B / 50 GB");
+  expect(cards[2]!.querySelector("dl")).toBeNull();
+  expect(h.stats.mock.calls).toEqual([["shared"], ["private"]]);
 });
 
 it("takes the legacy dedicated entry to dedicated mail pricing without loading customer VMs", async () => {

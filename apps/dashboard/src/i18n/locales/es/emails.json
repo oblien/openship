@@ -60,7 +60,7 @@
     "sharedUnavailable": "El alojamiento compartido no está disponible en este momento.",
     "dedicatedTitle": "Servidor de correo dedicado",
     "dedicatedDescription": "Una nueva VM privada para tus buzones, con envío gestionado incluido.",
-    "reservedUnavailable": "Tu plan dedicado está activo. Podrás continuar cuando haya un servidor de correo privado disponible.",
+    "reservedUnavailable": "Tu espacio de trabajo necesita un servidor privado para configurar el correo dedicado. Contacta con el soporte de OpenShip para solicitar uno.",
     "reservedTitle": "Máquina virtual reservada",
     "reservedDescription": "Usa el servidor dedicado incluido en tu acuerdo.",
     "activating": "Activando…",
