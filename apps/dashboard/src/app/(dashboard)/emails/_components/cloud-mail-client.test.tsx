@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/client";
 import { I18nProvider } from "@/components/i18n-provider";
 import * as clipboard from "@/lib/clipboard";
 import { PlatformProvider } from "@/context/PlatformContext";
@@ -461,6 +462,24 @@ it.each([true, false])("sets up a mailbox and sender from one hostname, sender a
   expect(h.navigate).toHaveBeenCalledWith(available
     ? "/emails?tab=sending&serviceId=" + serviceId + "&senderId=studio"
     : "?tab=domains&serviceId=" + serviceId, { scroll: false });
+});
+
+it("keeps the DNS review open and shows the provider’s explanation when ownership is pending", async () => {
+  const serviceId = "managed-mail-shared";
+  const domain = "studio.test";
+  const message = "The sending provider has not confirmed domain ownership yet.";
+  h.summary.mockResolvedValue({ plan: "team", sendingConfigured: true, service: { id: serviceId, placement: "standard" } });
+  h.sender.mockResolvedValue({ id: "studio", domain, state: "pending_dns", records: [
+    { type: "TXT", name: "_oblien-mail." + domain, value: "verify=workspace", status: "pending" },
+  ] });
+  h.mailboxDomains.mockResolvedValue({ domains: [] });
+  h.addMailboxDomain.mockRejectedValueOnce(new ApiError(409, "", { code: "MAIL_DNS_PROOF_REQUIRED", error: message }));
+  await renderView("tab=sending&serviceId=" + serviceId + "&senderId=studio");
+  await act(async () => buttonNamed("Add inboxes for this domain").click());
+  await submitDomainStep();
+  expect(domainDialog().querySelector('[role="alert"]')?.textContent).toBe(message);
+  expect(domainDialog().textContent).toContain("verify=workspace");
+  expect(domainDialog().querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
 });
 
 it("shows the receiving MX and advances an existing hosted sender to its provider-issued signing and bounce records", async () => {
