@@ -464,11 +464,12 @@ it.each([true, false])("sets up a mailbox and sender from one hostname, sender a
     : "?tab=domains&serviceId=" + serviceId, { scroll: false });
 });
 
-it("keeps the DNS review open and shows the provider’s explanation when ownership is pending", async () => {
+it("keeps pending ownership retryable and shows the signing records after the retry succeeds", async () => {
   const serviceId = "managed-mail-shared";
   const domain = "studio.test";
   const message = "The sending provider has not confirmed domain ownership yet.";
   h.summary.mockResolvedValue({ plan: "team", sendingConfigured: true, service: { id: serviceId, placement: "standard" } });
+  h.sendingDomains.mockResolvedValue({ data: [{ id: "studio", domain }] });
   h.sender.mockResolvedValue({ id: "studio", domain, state: "pending_dns", records: [
     { type: "TXT", name: "_oblien-mail." + domain, value: "verify=workspace", status: "pending" },
   ] });
@@ -480,6 +481,17 @@ it("keeps the DNS review open and shows the provider’s explanation when owners
   expect(domainDialog().querySelector('[role="alert"]')?.textContent).toBe(message);
   expect(domainDialog().textContent).toContain("verify=workspace");
   expect(domainDialog().querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
+
+  const records = ["first", "second", "third"].map(key => ({
+    type: "CNAME", name: key + "._domainkey." + domain, value: key + ".dkim.provider.test", status: "pending",
+  }));
+  h.sender.mockResolvedValue({ id: "studio", domain, state: "verifying", records });
+  h.addMailboxDomain.mockResolvedValue({ domain: { domain, active: true } });
+  h.mailboxDomains.mockResolvedValue({ domains: [{ domain, active: true }] });
+  await submitDomainStep();
+  expect(container.textContent).not.toContain("verify=workspace");
+  for (const record of records) expect(container.textContent).toContain(record.value);
+  expect(h.verifySender).not.toHaveBeenCalled();
 });
 
 it("shows the receiving MX and advances an existing hosted sender to its provider-issued signing and bounce records", async () => {
