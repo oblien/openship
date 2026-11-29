@@ -4,12 +4,13 @@ import { useState, type ReactNode } from "react";
 import { senderMxValue, type SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
-import { displayDnsName, DnsRecordCard, DnsRecordFields } from "@/components/shared/DnsRecordsView";
+import { DnsRecordsView, type DisplayDnsRecord } from "@/components/shared/DnsRecordsView";
 import { DnsSetup } from "@/components/shared/DnsSetup";
 import { Button } from "@/components/ui/button";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
+import { DnsRecordsPanel } from "./_shared/dns-records-panel";
 import { StatusPill, type PillTone } from "./_shared/status-pill";
 
 const stateTone: Record<SendingDomainStatus["state"], PillTone> = {
@@ -72,18 +73,7 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
     </Button>
   );
 
-  const records = !dns && sender.records.map(record => <DnsRecordCard key={record.type + record.name + record.value} rec={displaySenderRecord(record)}
-    status={<StatusPill tone={recordTone[record.status]}>{copy.records[record.status]}</StatusPill>} />);
-
-  const manual = dns ? <DomainDnsRecords sender={sender} /> : records;
-  const setup = sender.records.length > 0 && sender.state !== "disabled" ? (
-    <DnsSetup key={sender.id} layout="manual-first" hostname={sender.domain} reloadKey={sender.id}
-      refreshKey={Date.parse(sender.checkedAt) || 0}
-      plan={() => managedMailApi.senderDnsPlan(sender.id).then(r => r.data)}
-      apply={() => managedMailApi.senderDnsApply(sender.id).then(r => r.data)}>
-      {manual}
-    </DnsSetup>
-  ) : manual;
+  const setup = <SenderDnsSetup sender={sender} view={view} />;
 
   return (
     <section className={dns ? "space-y-4" : "mt-4 space-y-4"}>
@@ -116,37 +106,43 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
       </div>
       {sender.reason && !busy && !error && <p className="text-sm text-muted-foreground">{sender.reason}</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      {!dns && sender.state === "ready" ? (
+      {sender.state === "ready" ? (
         <details>
           <DisclosureSummary className="text-sm text-muted-foreground">{t.emailsAdmin.dns.heading}</DisclosureSummary>
-          <div className="mt-3 space-y-3">{verifyAction}{setup}</div>
+          <div className="mt-3 space-y-3">{!dns && verifyAction}{setup}</div>
         </details>
       ) : setup}
     </section>
   );
 }
 
-export function DomainDnsRecords({ sender }: { sender: SendingDomainStatus }) {
+export function senderRecordRows(sender: SendingDomainStatus, labels: Record<keyof typeof recordTone, string>): DisplayDnsRecord[] {
+  return sender.records.map(record => ({
+    ...displaySenderRecord(record),
+    badge: <StatusPill tone={recordTone[record.status]}>{labels[record.status]}</StatusPill>,
+  }));
+}
+
+export function senderDnsProvider(sender: SendingDomainStatus) {
+  return {
+    reloadKey: sender.id,
+    refreshKey: Date.parse(sender.checkedAt) || 0,
+    plan: () => managedMailApi.senderDnsPlan(sender.id).then(r => r.data),
+    apply: () => managedMailApi.senderDnsApply(sender.id).then(r => r.data),
+  };
+}
+
+function SenderDnsSetup({ sender, view }: { sender: SendingDomainStatus; view: "sending" | "dns" }) {
   const { t } = useI18n();
   if (!sender.records.length) return <p className="text-sm text-muted-foreground">
     {interpolate(t.emailsAdmin.dns.noRecordsFor, { domain: sender.domain })}
   </p>;
 
-  return (
-    <div className="divide-y divide-border/60 border-y border-border/60">
-      {sender.records.map(record => (
-        <details className="group/record" key={record.type + record.name + record.value} open={record.status !== "verified"}>
-          <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-sm py-3.5 text-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{record.type}</span>
-            <bdi className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" dir="ltr" title={record.name}>{displayDnsName(record.name, sender.domain)}</bdi>
-            <StatusPill tone={recordTone[record.status]}>{t.emails.cloudClient.verification.records[record.status]}</StatusPill>
-            <Icon name="chevron-down" className="size-4 shrink-0 text-muted-foreground group-open/record:rotate-180" />
-          </summary>
-          <div className="pb-4">{record.type === "MX"
-            ? <DnsRecordCard rec={displaySenderRecord(record)} />
-            : <DnsRecordFields rec={record} />}</div>
-        </details>
-      ))}
-    </div>
+  const records = senderRecordRows(sender, t.emails.cloudClient.verification.records);
+  const manual = view === "dns"
+    ? <DnsRecordsPanel records={records} domain={sender.domain} />
+    : <DnsRecordsView records={records} columns={1} />;
+  return sender.state === "disabled" ? manual : (
+    <DnsSetup layout="manual-first" hostname={sender.domain} {...senderDnsProvider(sender)}>{manual}</DnsSetup>
   );
 }
