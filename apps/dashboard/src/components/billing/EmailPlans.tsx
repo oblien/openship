@@ -11,6 +11,7 @@ import {
 import { Icon } from "@repo/ui/icons";
 import { PricingCard, PricingCardGrid } from "./PricingCard";
 import { useSidebarCollapseRequest } from "@/context/SidebarLayoutContext";
+import { getActiveOrganizationId } from "@/lib/api/client";
 import { mailDashboardHref } from "@/lib/billing-links";
 import { mailAccountProduct, mailPlanFacts, mailPlanLabel } from "./plan-presentation";
 import { useOptionalCloudPurchase } from "./CloudPurchaseContext";
@@ -158,7 +159,7 @@ function EmailPlanCatalog({
       {changeTarget && (
         <header className="space-y-3">
           <Link
-            href={mailDashboardHref(changeTarget === "account" ? undefined : changeTarget)}
+            href={mailDashboardHref(changeTarget === "account" ? undefined : changeTarget, getActiveOrganizationId(), subscriptionProduct)}
             className="inline-flex items-center gap-2 text-sm text-muted-foreground"
           >
             <Icon name="arrow-left" className="size-4 rtl:rotate-180" />

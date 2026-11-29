@@ -67,11 +67,11 @@ export function createManagedMailRepo(db: Database) {
         .from(accounts)
         .where(eq(accounts.sendingEnabled, true));
     },
-    async forOrganization(organizationId: string) {
+    async forOrganization(organizationId: string, placement: typeof services.$inferSelect.placement = "standard") {
       const [row] = await db
         .select()
         .from(services)
-        .where(and(eq(services.organizationId, organizationId), isNull(services.billingNamespace)))
+        .where(and(eq(services.organizationId, organizationId), eq(services.placement, placement), isNull(services.billingNamespace)))
         .limit(1);
       return row ?? null;
     },

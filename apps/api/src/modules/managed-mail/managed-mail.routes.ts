@@ -104,13 +104,17 @@ function cloudRoute(
   });
 }
 
-async function serviceSummary(org: string, c: Context) {
+async function serviceSummary(org: string, c: Context, scope: "service" | "plans" = "service") {
   const ctx = getRequestContext(c);
-  return mailServiceSummary(org, c.req.param("serverId"), (id) =>
-    checkPermissionOnResource(ctx, { resourceType: "mail_server", resourceId: id, action: "read" }),
+  return mailServiceSummary(
+    org,
+    c.req.param("serverId"),
+    id => checkPermissionOnResource(ctx, { resourceType: "mail_server", resourceId: id, action: "read" }),
+    scope,
   );
 }
 cloudRoute("get", "/managed", { tag: "mail_server:list" }, serviceSummary);
+cloudRoute("get", "/managed/plans", { tag: "mail_server:list" }, (org, c) => serviceSummary(org, c, "plans"));
 cloudRoute("get", "/managed/services/:serverId", { tag: "mail_server:list" }, serviceSummary);
 cloudRoute("put", "/managed/services/:serverId/inbox-domain", {
   tag: "mail_server:admin", ids: { mail_server: "serverId" }, body: SendingDomainInput, rateLimit: "billing-portal",
@@ -249,7 +253,7 @@ cloudRoute(
 );
 cloudRoute("delete", "/managed/:serverId/reservation", { tag: "billing:admin" }, async (org, c) => {
   const id = c.req.param("serverId")!;
-  const request = await repos.managedMail.forOrganization(org);
+  const request = await repos.managedMail.forOrganization(org, "dedicated");
   if (!request?.cloudServerId || request.id !== id)
     throw new AppError("Mail reservation not found.", 404);
   await permission.assert(getRequestContext(c), {

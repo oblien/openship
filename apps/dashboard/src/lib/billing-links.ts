@@ -50,9 +50,11 @@ export function workspaceBillingHref(path: string, workspaceId?: string | null) 
   return scopedBillingHref(path, { workspaceId });
 }
 
-export function mailDashboardHref(serviceId?: string, organizationId?: string | null) {
+export function mailDashboardHref(serviceId?: string, organizationId?: string | null, product?: "sending" | "mailboxes" | "dedicated") {
   const query = new URLSearchParams({ hosting: "cloud" });
   if (serviceId) query.set("serviceId", serviceId);
+  else if (product === "dedicated") query.set("mailView", product);
+  else if (product) query.set("mailProduct", product);
   return scopedBillingHref(`/emails?${query}`, { organizationId });
 }
 

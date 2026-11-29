@@ -46,8 +46,8 @@ export const managedMailApi = {
       "mail/sending/domains",
     ),
   release: (id: string) => api.delete(senderPath(id)),
-  summary: (serviceId?: string | null) =>
-    api.get<ManagedMailSummary>(serviceId ? "mail/managed/services/" + encodeURIComponent(serviceId) : "mail/managed"),
+  summary: (serviceId?: string | null, scope: "service" | "plans" = "service") =>
+    api.get<ManagedMailSummary>(serviceId ? "mail/managed/services/" + encodeURIComponent(serviceId) : scope === "plans" ? "mail/managed/plans" : "mail/managed"),
   configureInboxDomain: (id: string, domain: string) =>
     api.put<{ domain: string }>(inboxDomainPath(id), { domain }),
   inboxDnsPlan: (id: string, input: InboxDnsRequest) =>

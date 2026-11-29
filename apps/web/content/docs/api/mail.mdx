@@ -500,6 +500,7 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Read the workspace’s mail entitlement and available services. | HTTP only | `GET /api/mail/managed`<br />`mail_server:list` |
 | Activate mailbox hosting in the selected placement. | HTTP only | `POST /api/mail/managed`<br />`billing:admin` |
 | Cancel an unused VM mail reservation. | HTTP only | `DELETE /api/mail/managed/:serverId/reservation`<br />`billing:admin` |
+| List the workspace’s mail plans and the mailbox services the caller can open. | HTTP only | `GET /api/mail/managed/plans`<br />`mail_server:list` |
 | Read the selected mail service and its provisioning state. | HTTP only | `GET /api/mail/managed/services/:serverId`<br />`mail_server:list` |
 | Verify the customer’s ownership TXT and dedicated mail host AAAA, then bind the domain to the paid VM. | HTTP only | `PUT /api/mail/managed/services/:serverId/inbox-domain`<br />`mail_server:admin` |
 | Preview ownership, dedicated setup, or receiving records using the workspace’s connected DNS provider. | HTTP only | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan`<br />`mail_server:admin` |

@@ -58,7 +58,7 @@ it("opens a granted plan with its actual allowances and takes the owner to their
   expect(h.get).toHaveBeenCalledExactlyOnceWith("mail/managed");
   expect(host.querySelector("h1")?.textContent).toBe("OpenShip Mail · Business");
   expect(host.querySelector("aside")?.textContent).toContain("75,000");
-  expect(host.querySelector('a[href="/emails?hosting=cloud&organizationId=org-a"]')).not.toBeNull();
+  expect(host.querySelector('a[href="/emails?hosting=cloud&mailProduct=mailboxes&organizationId=org-a"]')).not.toBeNull();
   expect(host.querySelector('a[href*="tab=payment"]')).toBeNull();
   expect(host.querySelector('a[href*="changeMail"]')).toBeNull();
   const usage = host.querySelector<HTMLAnchorElement>('a[href*="tab=usage"]')!;

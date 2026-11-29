@@ -60,6 +60,7 @@
     "sharedUnavailable": "Geteiltes Hosting ist derzeit nicht verfügbar.",
     "dedicatedTitle": "Dedizierter Mailserver",
     "dedicatedDescription": "Eine neue private VM für deine Postfächer, inklusive verwaltetem Versand.",
+    "reservedUnavailable": "Dein dedizierter Tarif ist aktiv. Du kannst die Einrichtung fortsetzen, sobald ein privater Mailserver verfügbar ist.",
     "reservedTitle": "Reservierte Mail-VM",
     "reservedDescription": "Nutze den dedizierten Host aus deinem Vertrag.",
     "activating": "Wird aktiviert…",

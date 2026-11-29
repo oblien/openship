@@ -915,6 +915,72 @@ it("routes two Cloud organizations to one shared worker with different sending a
   }
 });
 
+it("keeps a dedicated grant separate from compute mail through activation, retries and expiry", async () => {
+  const { engineIdentity, requireMailEntitlement } = await import("@repo/platform/engine/modules/managed-mail/service");
+  const owner = await seedOwner(), other = await seedOwner();
+  const org = owner.orgId;
+  const until = new Date(Date.now() + 86_400_000).toISOString();
+  await db.update(schema.organization).set({ oblienNamespace: "compute-" + org }).where(eq(schema.organization.id, org));
+  h.provider.getEntitlement.mockResolvedValue({ tierId: "reseller", billingMode: "monthly", status: "active", periodEnd: until });
+  const shared = {
+    serverId: "shared-host", shared: true, placement: "standard" as const, origin: "https://pool.test",
+    token: "test-token", hostname: "mail.grant-pool.test", webmailUrl: "https://mail.grant-pool.test", prepare: false,
+  };
+  const privateHost = { ...shared, serverId: "private-host", shared: false, placement: "dedicated" as const,
+    origin: "https://private.test", hostname: "mail.private.test", webmailUrl: "https://mail.private.test", mailboxStorageMB: 102400 };
+  const sharedId = "managed-mail-" + crypto.randomUUID();
+  await repos.managedMail.claim({ id: sharedId, organizationId: org, placement: "standard", shared: true,
+    engine: engineIdentity(shared), hostname: shared.hostname });
+  h.engines = JSON.stringify([shared]);
+  h.grants = JSON.stringify({ [org]: { plan: "business", dedicated: true, until } });
+  const read = async (id?: string) => (await call(owner, "/managed" + (id ? "/services/" + id : ""))).json();
+  expect(await read()).toMatchObject({ plan: "included", service: { id: sharedId }, reservedGrant: { plan: "business" },
+    accountPlans: { mailboxes: "included", mailboxServiceId: sharedId },
+    reservedHostingAvailable: false, limits: { mailboxes: 1, domains: 1, storageMB: 1024, recipients: 500 } });
+  const activate = () => call(owner, "/managed", { placement: "dedicated" });
+  expect((await activate()).status).toBe(503);
+  expect((await requireMailEntitlement(org, sharedId)).plan).toBe("included");
+
+  h.engines = JSON.stringify([shared, privateHost]);
+  vi.stubGlobal("fetch", vi.fn(async (url: URL) => {
+    expect(url.origin).toBe(privateHost.origin);
+    if (url.pathname.endsWith("/status")) return Response.json({ serverId: privateHost.serverId,
+      domain: "private.test", finishedAt: 1, engine: { running: true, flavor: "container" },
+      webmail: { projectId: "app", installed: true, serverId: privateHost.serverId, url: privateHost.webmailUrl } });
+    if (url.pathname.endsWith("/domains")) return Response.json({ domains: [{ domain: "private.test" }] });
+    if (url.pathname.endsWith("/webmail/hosting")) return Response.json({ bound: true, apiRelay: true });
+    if (url.pathname.endsWith("/webmail/login-route")) return Response.json({ url: privateHost.webmailUrl });
+    throw Error("Unexpected worker request");
+  }));
+  expect(await read()).toMatchObject({ reservedHostingAvailable: true });
+  const activated = await Promise.all([activate(), activate()]);
+  expect(activated.map(r => r.status)).toEqual([200, 200]);
+  const [a, b] = await Promise.all(activated.map(r => r.json()));
+  expect(a.id).toBe(b.id);
+  expect(a.id).not.toBe(sharedId);
+  expect(await read(a.id)).toMatchObject({ plan: "business", product: "dedicated",
+    accountPlans: { mailboxes: "included", mailboxServiceId: sharedId }, reservedGrant: { plan: "business", serviceId: a.id },
+    service: { id: a.id, hostname: privateHost.hostname }, limits: { storageMB: 102400, mailboxes: null } });
+  expect(await read(sharedId)).toMatchObject({ plan: "included", service: { id: sharedId, hostname: shared.hostname },
+    limits: { domains: 1, mailboxes: 1, storageMB: 1024 } });
+  expect((await read()).services).toHaveLength(2);
+  // Listing plans must still work when the default inbox worker is offline.
+  h.engines = JSON.stringify([privateHost]);
+  const plans = await (await call(owner, "/managed/plans")).json();
+  expect(plans).toMatchObject({ service: null, accountPlans: { mailboxes: "included", mailboxServiceId: sharedId },
+    services: [{ id: sharedId }, { id: a.id }], reservedGrant: { plan: "business", serviceId: a.id } });
+  h.engines = JSON.stringify([shared, privateHost]);
+  h.grants = JSON.stringify({ [org]: [{ plan: "solo", until }, { plan: "business", dedicated: true, until }] });
+  expect((await read(sharedId)).mailboxPlan).toBe("solo");
+  expect((await read(a.id)).mailboxPlan).toBe("business");
+  expect((await call(other, "/managed/services/" + a.id)).status).toBe(404);
+  h.grants = "{}";
+  expect(await read(a.id)).toMatchObject({ plan: null, service: { id: a.id } });
+  await expect(requireMailEntitlement(org, a.id)).rejects.toMatchObject({ statusCode: 402 });
+  expect((await requireMailEntitlement(org, sharedId)).plan).toBe("included");
+  expect(h.vmCreate).not.toHaveBeenCalled();
+});
+
 it("rejects a new install on an existing VM and preserves previously reserved VM installations", async () => {
   const owner = await seedOwner(),
     other = await seedOwner();
@@ -1183,6 +1249,7 @@ it("sells the sender API at its own price, enforces its quota, and preserves com
     product: "sending",
     plan: "scale",
     mailboxPlan: "included",
+    accountPlans: { sending: "scale", mailboxes: "included" },
     limits: { mailboxes: 1, recipients: 200000 },
   });
   h.provider.getSubscription.mockResolvedValue({

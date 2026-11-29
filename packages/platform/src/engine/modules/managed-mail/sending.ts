@@ -4,7 +4,7 @@ import { checkPermission } from "../../lib/authorization";
 import { createMailSendToken } from "../tokens/token.service";
 import { dedicatedCoverage } from "./dedicated";
 import { repos } from "@repo/db";
-import { ensureMailAccount, mailEntitlement, sendingNamespace } from "./billing";
+import { ensureMailAccount, mailEntitlement, reservedMailGrant, sendingNamespace } from "./billing";
 import { AppError, PRICING } from "@repo/core";
 import { OblienError } from "@repo/adapters";
 import { getOblienClient } from "../../lib/oblien-client";
@@ -15,6 +15,7 @@ export async function pooledSendingAllowance(
   org: string,
   base: Awaited<ReturnType<typeof mailEntitlement>>,
   rows: Awaited<ReturnType<typeof repos.managedMail.orders>>,
+  reserved?: Awaited<ReturnType<typeof repos.managedMail.forOrganization>>,
 ) {
   const orders = new Map<string, NonNullable<Awaited<ReturnType<typeof dedicatedCoverage>>>>();
   for (const row of rows) {
@@ -23,6 +24,9 @@ export async function pooledSendingAllowance(
     if (grant) orders.set(row.id, grant);
   }
   const grants = [...(base ? [base] : []), ...orders.values()];
+  const reservation = reservedMailGrant(org);
+  if (reservation && (reserved === undefined ? await repos.managedMail.forOrganization(org, "dedicated") : reserved))
+    grants.push(reservation);
   if (!grants.length) return null;
   const allowance = {
     recipients: 0,

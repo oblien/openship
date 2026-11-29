@@ -60,6 +60,7 @@
     "sharedUnavailable": "共享托管暂不可用。",
     "dedicatedTitle": "专用邮件服务器",
     "dedicatedDescription": "为邮箱新建专用虚拟机，包含托管邮件发送。",
+    "reservedUnavailable": "专属套餐已生效。专用邮件服务器可用后，即可继续设置。",
     "reservedTitle": "预留邮件虚拟机",
     "reservedDescription": "使用协议中包含的专属主机。",
     "activating": "正在启用…",
