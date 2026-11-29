@@ -115,7 +115,8 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
                   <Icon name="send" />{t.emailsAdmin.test.sendButton}
                 </Button>}
                 {mailboxService && inboxes.data && !currentInbox && (
-                  <AddDomainButton serverId={mailboxService} initialSender={status} onCreated={inboxes.refresh} size="sm" variant="secondary" />
+                  <AddDomainButton serverId={mailboxService} initialSender={status}
+                    onCreated={() => { inboxes.refresh(); sender.refresh(); }} size="sm" variant="secondary" />
                 )}
                 {currentInbox && inboxDnsHref && <Button asChild size="sm" variant="secondary">
                   <Link href={inboxDnsHref(currentInbox.domain)}>{c.inboxDnsRecords}</Link>
