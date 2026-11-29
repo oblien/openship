@@ -20,7 +20,7 @@ export function CloudMailSetup({ data, busy, availabilityCheck, onActivate, onRe
   const { t } = useI18n();
   const copy = t.emails.cloudClient;
   const shared = data.hostingAvailable !== false;
-  const reserved = data.reservedHostingAvailable;
+  const reserved = !data.reservedGrant && data.reservedHostingAvailable;
   const unavailable = !shared && !reserved;
   const checking = availabilityCheck === "checking";
   const availability = availabilityCheck === "checked" ? copy.sharedStillUnavailable : copy.sharedUnavailable;

@@ -147,7 +147,7 @@ The fleet uses the immutable VM returned for the paid order. It enables inbound 
 
 For an operator-routed installation, supply a dedicated `OPENSHIP_MAIL_ENGINES` entry whose `providerVmId` matches the purchased VM's immutable Oblien ID. Supply the routed mail hostname, worker origin, worker server ID, token and webmail URL. Existing private installations registered by `cloudServerId` continue to use their original worker. Previously reserved hosts can still activate under their operator grant.
 
-For an entitlement-only local test, set a time-limited grant with your test organization's ID and a future UTC expiry. The optional dedicated flag permits a reserved VM. To simulate an API-only subscription, set `"sendingOnly": true`. This grants the tier’s outbound allowance. Any mailbox allowance still comes from a separate paid compute or hosted entitlement.
+For an entitlement-only local test, set a time-limited grant with your test organization's ID and a future UTC expiry. With `"dedicated": true`, the tier applies to a separate reserved private host. Open **Emails → Mailbox hosting → Dedicated mail server** to activate it. A grant alone does not provision or fund a VM. Existing shared inboxes retain their service ID and their own mailbox limits. To grant both placements, set the organization’s value to an array containing its shared grant and its dedicated grant. To simulate an API-only subscription, set `"sendingOnly": true`. This grants the tier’s outbound allowance. Any mailbox allowance still comes from a separate paid compute or hosted entitlement.
 
 ```dotenv
 OPENSHIP_MAIL_PLAN_GRANTS='{"your-org-id":{"plan":"team","until":"2027-01-01T00:00:00Z","dedicated":true}}'

@@ -1197,7 +1197,7 @@ disable mutations until current status is available. Ban actions select an expli
 jail; review the exact IP and jail before applying either action. Use server-reported
 management capability and the existing mail API; Cloud mail does not mount this panel.
 
-Cloud Emails opens hosted mailbox subscriptions on the Overview tab of the shared mail admin panel.
+Cloud Emails opens a single mail plan directly. Workspaces with multiple mail plans first see a card for each plan. Each card opens its own mail service or setup, and a back link returns to the cards. Hosted mailbox subscriptions open on the Overview tab of the shared mail admin panel.
 Before a worker is assigned, Overview shows plan limits, sending usage, mailbox hosting status and sender domains.
 The first sender domain can be connected directly from Overview. Submitting
 the domain opens its DNS ownership records. The sender-domain detail shows verification and its

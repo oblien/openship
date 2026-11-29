@@ -97,10 +97,13 @@ export interface ManagedMailSummary {
     plan?: PaidMailPlan;
     storageGB?: number;
     pendingCheckout?: boolean;
+    provisioning?: boolean;
   }>;
   subscriptionTarget?: string;
   subscriptionPlan?: { plan: PaidMailPlan; product: Exclude<MailProduct, "dedicated"> };
   defaultProduct?: Exclude<MailProduct, "dedicated">;
+  /** Workspace plans, independent of the service selected in this response. */
+  accountPlans?: { sending?: MailPlan; mailboxes?: MailPlan; mailboxServiceId?: string };
   mailboxPlan?: MailPlan | null;
   plan: MailPlan | null;
   limits?: { storageMB: number; mailboxes: number | null; domains: number; recipients: number };
@@ -117,6 +120,7 @@ export interface ManagedMailSummary {
   dedicated?: boolean;
   hostingAvailable?: boolean;
   reservedHostingAvailable?: boolean;
+  reservedGrant?: { plan: PaidMailPlan; serviceId?: string };
   service:
     | (MailboxHost & { id: string; webmailProjectId?: string; customerDns?: { ipv6: string; domain?: string } } & (
           | { provisioning: "payment" | "vm" | "network" | "install" }

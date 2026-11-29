@@ -145,7 +145,7 @@ export function MailPlanDetails({
                   </p>
                 )}
                 <Button asChild variant="secondary">
-                  <Link href={mailDashboardHref(serviceId, organizationId)}>
+                  <Link href={mailDashboardHref(serviceId ?? (product === "sending" ? undefined : service?.id), organizationId, product)}>
                     {c.openDashboard}
                     <Icon name="arrow-right" />
                   </Link>

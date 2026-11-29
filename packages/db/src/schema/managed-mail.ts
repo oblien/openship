@@ -80,8 +80,8 @@ export const managedMailService = pgTable(
     placement: text("placement").$type<MailPlacement>().notNull(),
   },
   (table) => [
-    uniqueIndex("managed_mail_default_service")
-      .on(table.organizationId)
+    uniqueIndex("managed_mail_placement_service")
+      .on(table.organizationId, table.placement)
       .where(sql`${table.billingNamespace} IS NULL`),
     uniqueIndex("managed_mail_pending_order")
       .on(table.organizationId)

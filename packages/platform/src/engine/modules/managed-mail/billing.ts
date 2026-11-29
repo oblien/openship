@@ -104,17 +104,24 @@ export async function paidEmailPlan(
   return { plan, until, dedicated: false, sendingOnly: product.data === "sending" };
 }
 
-const grantSchema = z.record(
-  z.string(),
-  z
-    .object({
-      plan: paidPlan,
-      until: z.iso.datetime(),
-      dedicated: z.boolean().optional(),
-      sendingOnly: z.boolean().optional(),
-    })
-    .strict(),
-);
+const planGrant = z.object({
+  plan: paidPlan,
+  until: z.iso.datetime(),
+  dedicated: z.boolean().optional(),
+  sendingOnly: z.boolean().optional(),
+}).strict();
+
+function isReservedGrant(grant: z.infer<typeof planGrant>) {
+  return !!grant.dedicated && !grant.sendingOnly;
+}
+
+const grantSchema = z.record(z.string(), z.union([
+  planGrant,
+  z.array(planGrant).min(1).max(2).refine(
+    grants => new Set(grants.map(isReservedGrant)).size === grants.length,
+    "Each mail placement can have only one grant.",
+  ),
+]));
 
 export interface MailEntitlement {
   plan: MailPlan;
@@ -128,8 +135,8 @@ export function mailEntitlements(org: string, readSubscription = () => paidEmail
   let subscription: ReturnType<typeof paidEmailPlan> | undefined;
   let compute: ReturnType<typeof paidComputeCoverage> | undefined;
   return async (capability: "sending" | "mailboxes"): Promise<MailEntitlement | null> => {
-    const grant = configuredGrant(org, capability);
-    if (grant) return grant;
+    const grant = configuredGrant(org, false);
+    if (grant && (capability === "sending" || !grant.sendingOnly)) return grant;
     const paid = await (subscription ??= readSubscription());
     if (paid && (capability === "sending" || !paid.sendingOnly)) return paid;
     const until = await (compute ??= paidComputeCoverage(org));
@@ -141,26 +148,28 @@ export function mailEntitlement(org: string, capability: "sending" | "mailboxes"
   return mailEntitlements(org)(capability);
 }
 
-function configuredGrant(org: string, capability: "sending" | "mailboxes"): MailEntitlement | null {
+function configuredGrant(org: string, dedicated: boolean) {
   let grants: z.infer<typeof grantSchema>;
   try {
     grants = grantSchema.parse(JSON.parse(env.OPENSHIP_MAIL_PLAN_GRANTS ?? "{}"));
   } catch {
     throw new AppError("Managed mail plan grants are misconfigured.", 503, "MAIL_PLAN_CONFIG");
   }
-  const grant = grants[org];
-  if (
-    grant &&
-    Date.parse(grant.until) > Date.now() &&
-    !(grant.sendingOnly && capability === "mailboxes")
-  )
+  const entry = grants[org];
+  if (!entry) return null;
+  const grant = (Array.isArray(entry) ? entry : [entry]).find(item => isReservedGrant(item) === dedicated);
+  if (grant && Date.parse(grant.until) > Date.now())
     return {
       plan: grant.plan,
       until: new Date(grant.until),
-      dedicated: !!grant.dedicated,
+      dedicated,
       sendingOnly: grant.sendingOnly,
     };
   return null;
+}
+
+export function reservedMailGrant(org: string) {
+  return configuredGrant(org, true);
 }
 
 function emailReturnUrl(org: string) {

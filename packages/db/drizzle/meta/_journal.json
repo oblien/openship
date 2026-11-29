@@ -1688,6 +1688,13 @@
       "when": 1795223442982,
       "tag": "0240_mail_tenant_access",
       "breakpoints": true
+    },
+    {
+      "idx": 241,
+      "version": "7",
+      "when": 1795223443982,
+      "tag": "0241_mail_placement_services",
+      "breakpoints": true
     }
   ]
 }

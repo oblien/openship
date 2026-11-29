@@ -60,6 +60,7 @@
     "sharedUnavailable": "El alojamiento compartido no está disponible en este momento.",
     "dedicatedTitle": "Servidor de correo dedicado",
     "dedicatedDescription": "Una nueva VM privada para tus buzones, con envío gestionado incluido.",
+    "reservedUnavailable": "Tu plan dedicado está activo. Podrás continuar cuando haya un servidor de correo privado disponible.",
     "reservedTitle": "Máquina virtual reservada",
     "reservedDescription": "Usa el servidor dedicado incluido en tu acuerdo.",
     "activating": "Activando…",

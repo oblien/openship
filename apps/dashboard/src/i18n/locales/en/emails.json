@@ -60,6 +60,7 @@
     "sharedUnavailable": "Shared hosting is currently unavailable.",
     "dedicatedTitle": "Dedicated mail server",
     "dedicatedDescription": "A new private VM for your inboxes, with managed sending included.",
+    "reservedUnavailable": "Your dedicated plan is active. Setup can continue when a private mail host is available.",
     "reservedTitle": "Reserved mail VM",
     "reservedDescription": "Use the dedicated host included in your agreement.",
     "activating": "Activating…",
