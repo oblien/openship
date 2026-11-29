@@ -14,9 +14,12 @@ const mailReceipt = z.object({
   state: z.enum(['queued', 'dispatching', 'unknown', 'accepted', 'delivered', 'delayed', 'failed', 'suppressed', 'bounced', 'complained']),
 });
 
+/** A definite rejection with a reason safe to display to the mailbox owner. */
+export class SendRejected extends Error {}
+
 function address(value: string) {
   const parsed = addresses.parseOneAddress(value);
-  if (parsed?.type !== 'mailbox') throw new Error('Invalid mailbox address.');
+  if (parsed?.type !== 'mailbox') throw new SendRejected('Invalid mailbox address.');
   return parsed.address;
 }
 
@@ -44,8 +47,8 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
   const domainSettings = sendingSettings(senderDomain);
   const settings = domainSettings ?? (hosted ? undefined : env.managedSending);
   if (!permitsSendingNamespace(hosted, settings?.namespace))
-    throw new Error(
-      'Verify and enable managed sending for this mailbox domain in the Emails dashboard.',
+    throw new SendRejected(
+      'Mailbox sending is not enabled for this domain. In the OpenShip Emails dashboard, open Sending and enable mailbox sending.',
     );
   if (!settings) return sendMail(smtp, input);
 
@@ -58,20 +61,24 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
     from !== imap.user.toLowerCase() ||
     from !== smtp.user.toLowerCase()
   ) {
-    throw new Error(
+    throw new SendRejected(
       'Managed sending requires the authenticated mailbox on the configured IMAP server.',
     );
   }
   if (!mailboxLimit.hit(from).ok)
-    throw new Error('Mailbox sending limit reached. Try again in a minute.');
+    throw new SendRejected('Mailbox sending limit reached. Try again in a minute.');
   const apiOrigin = 'apiOrigin' in settings ? settings.apiOrigin : undefined;
   if (needsMime(input, apiOrigin ? 250_000 : 500_000)) {
     if (hosted || (!domainSettings && apiOrigin))
-      throw new Error('The managed sending API supports text and HTML. This message requires full MIME delivery.');
+      throw new SendRejected('The managed sending API supports text and HTML. This message requires full MIME delivery.');
     return sendMail(smtp, input);
   }
 
-  await withImap(imap, async () => undefined);
+  try {
+    await withImap(imap, async () => undefined);
+  } catch {
+    throw new SendRejected('Webmail could not authenticate the mailbox before sending. Check the mailbox connection.');
+  }
   const messageId = input.messageId ?? `<${randomUUID()}@${from.split('@')[1]}>`;
   const idempotencyKey = createHash('sha256').update(messageId).digest('hex');
   const message = {
@@ -87,16 +94,18 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
       headers: { authorization: 'Bearer ' + settings.key, 'content-type': 'application/json' },
       body: JSON.stringify({ ...message, idempotencyKey }),
     });
+    if ([400, 401, 403, 413, 422, 429].includes(response.status))
+      throw new SendRejected(`OpenShip Mail API declined the submission (HTTP ${response.status}).`);
     if (response.status !== 202) throw new Error(`OpenShip Mail API declined the submission (HTTP ${response.status}).`);
     const parsed = mailReceipt.safeParse(await response.json());
     if (!parsed.success) throw new Error('OpenShip Mail API returned an invalid receipt.');
     receipt = parsed.data;
   } else {
-    if (!settings.namespace) throw new Error('Missing managed sending namespace.');
+    if (!settings.namespace) throw new SendRejected('Missing managed sending namespace.');
     const client = new Oblien({ token: settings.key });
     receipt = await client.mail.messages.send(settings.namespace, message, { idempotencyKey });
   }
   if (['failed', 'suppressed', 'bounced', 'complained'].includes(receipt.state))
-    throw new Error('The sending provider rejected this message.');
+    throw new SendRejected('The sending provider rejected this message.');
   return { messageId };
 }

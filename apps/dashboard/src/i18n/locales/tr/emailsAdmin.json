@@ -313,7 +313,7 @@
       "description": "Bu posta kutusu için bir adres ve parola seçin.",
       "submit": "Posta kutusu oluştur",
       "submitting": "Oluşturuluyor…",
-      "localPartLabel": "Kullanıcı adı kısmı (Local part)",
+      "localPartLabel": "E-posta adresi",
       "localPartHint": "@ işaretinden önceki kısım. Küçük harf ve alfasayısal karakterler kullanın.",
       "fullNameLabel": "Ad Soyad",
       "fullNameHint": "E-posta istemcilerinde gösterilecek isim. İsteğe bağlı.",

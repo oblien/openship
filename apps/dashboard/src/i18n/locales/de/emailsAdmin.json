@@ -313,7 +313,7 @@
       "description": "Wähle eine Adresse und ein Passwort für dieses Postfach.",
       "submit": "Postfach erstellen",
       "submitting": "Wird erstellt…",
-      "localPartLabel": "Lokaler Teil",
+      "localPartLabel": "E-Mail-Adresse",
       "localPartHint": "Der Teil vor dem @. Kleinbuchstaben, alphanumerisch.",
       "fullNameLabel": "Vollständiger Name",
       "fullNameHint": "Anzeigename in Mail-Clients. Optional.",

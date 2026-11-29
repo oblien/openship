@@ -313,7 +313,7 @@
       "description": "Choose an address and a password for this inbox.",
       "submit": "Create mailbox",
       "submitting": "Creating…",
-      "localPartLabel": "Local part",
+      "localPartLabel": "Email address",
       "localPartHint": "The part before @. Lowercase, alphanumeric.",
       "fullNameLabel": "Full name",
       "fullNameHint": "Display name shown in mail clients. Optional.",

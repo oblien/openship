@@ -313,7 +313,7 @@
       "description": "Choisissez une adresse et un mot de passe pour cette boîte mail.",
       "submit": "Créer la boîte aux lettres",
       "submitting": "Création…",
-      "localPartLabel": "Partie locale",
+      "localPartLabel": "Adresse e-mail",
       "localPartHint": "La partie avant @. Minuscules, alphanumérique.",
       "fullNameLabel": "Nom complet",
       "fullNameHint": "Nom d'affichage montré dans les clients de messagerie. Facultatif.",

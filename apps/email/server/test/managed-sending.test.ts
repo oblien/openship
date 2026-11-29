@@ -213,7 +213,7 @@ test('a hosted webmail accepts one organization and requires a verified key even
         text: 'test',
         inReplyTo: '<test@example.com>',
       }),
-    ).rejects.toThrow('Verify and enable managed sending');
+    ).rejects.toThrow('enable mailbox sending');
     const hostedMailbox = { ...mailbox, user: 'user@api.hosted.test' };
     await deliverMailboxMessage(hostedMailbox, hostedMailbox, {
       from: hostedMailbox.user, to: ['recipient@example.org'], subject: 'Hello', text: 'Hello',

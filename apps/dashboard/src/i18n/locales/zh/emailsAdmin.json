@@ -313,7 +313,7 @@
       "description": "为此邮箱设置地址和密码。",
       "submit": "创建邮箱",
       "submitting": "创建中…",
-      "localPartLabel": "本地部分",
+      "localPartLabel": "电子邮件地址",
       "localPartHint": "@ 之前的部分。小写、字母和数字。",
       "fullNameLabel": "全名",
       "fullNameHint": "在邮件客户端中显示的名称。可选。",
