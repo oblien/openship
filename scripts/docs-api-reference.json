@@ -5372,6 +5372,11 @@
       "section": "Hosted mail",
       "description": "Cancel an unused VM mail reservation."
     },
+    "GET /api/mail/managed/plans": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "List the workspace’s mail plans and the mailbox services the caller can open."
+    },
     "GET /api/mail/managed/services/:serverId": {
       "page": "mail",
       "section": "Hosted mail",
