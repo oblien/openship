@@ -60,7 +60,7 @@
     "sharedUnavailable": "Paylaşımlı barındırma şu anda kullanılamıyor.",
     "dedicatedTitle": "Özel posta sunucusu",
     "dedicatedDescription": "Posta kutularınız için yönetilen gönderim dahil yeni, özel bir VM.",
-    "reservedUnavailable": "Özel planınız etkin. Özel bir posta sunucusu kullanılabilir olduğunda kuruluma devam edebilirsiniz.",
+    "reservedUnavailable": "Özel posta hizmetini kurabilmeniz için çalışma alanınıza özel bir sunucu atanması gerekir. Sunucu talep etmek için OpenShip destek ekibiyle iletişime geçin.",
     "reservedTitle": "Ayrılmış posta sunucusu",
     "reservedDescription": "Sözleşmenizde yer alan özel sunucuyu kullanın.",
     "activating": "Etkinleştiriliyor…",

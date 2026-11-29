@@ -60,7 +60,7 @@
     "sharedUnavailable": "現在、共有ホスティングは利用できません。",
     "dedicatedTitle": "専用メールサーバー",
     "dedicatedDescription": "新しい専用 VM でメールボックスを運用。マネージド送信を含みます。",
-    "reservedUnavailable": "専用プランは有効です。専用メールサーバーが利用可能になると、設定を続けられます。",
+    "reservedUnavailable": "専用メールを設定するには、ワークスペースにプライベートサーバーが必要です。OpenShip サポートに割り当てを依頼してください。",
     "reservedTitle": "予約済みメール VM",
     "reservedDescription": "契約に含まれている専用ホストを使用します。",
     "activating": "有効化中…",

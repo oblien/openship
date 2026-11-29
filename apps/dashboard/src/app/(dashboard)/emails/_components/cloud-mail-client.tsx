@@ -189,7 +189,7 @@ function CloudMailService({
     (requestedView === "dedicated" && !selectedService && !data?.reservedGrant && privateChoices.length > 1);
   if (showPlans) return (
     <CloudMailPlans choices={choices} href={choiceHref} browseHref={emailPlansHref(null, organizationId)}
-      instanceHref={instanceHref} billingUnavailable={data?.billingUnavailable} />
+      instanceHref={instanceHref} billingUnavailable={data?.billingUnavailable} sendingConfigured={data?.sendingConfigured} />
   );
   const onlyPlan = choices.length === 1 ? choices[0] : undefined;
   if (landing && onlyPlan?.serviceId && onlyPlan.serviceId !== data?.service?.id)
@@ -395,7 +395,10 @@ function CloudMailService({
             </p>
             {data.reservedHostingAvailable
               ? <Button disabled={busy} onClick={() => activate("dedicated")}>{busy ? copy.activating : copy.activate}</Button>
-              : <Button variant="secondary" disabled={attempt !== finishedAttempt} onClick={() => setAttempt(n => n + 1)}>{copy.checkAvailability}</Button>}
+              : <div className="flex flex-wrap gap-2">
+                <Button asChild><Link href="/support?new=1&topic=billing">{t.billing.portal.supportButton}</Link></Button>
+                <Button variant="secondary" disabled={attempt !== finishedAttempt} onClick={() => setAttempt(n => n + 1)}>{copy.checkAvailability}</Button>
+              </div>}
           </> : !data.billingUnavailable && <Button asChild>
             <Link href={emailPlansHref(null, organizationId, "dedicated")}>{copy.browsePlans}</Link>
           </Button>}

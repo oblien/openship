@@ -60,7 +60,7 @@
     "sharedUnavailable": "L’hébergement mutualisé est actuellement indisponible.",
     "dedicatedTitle": "Serveur mail dédié",
     "dedicatedDescription": "Une nouvelle VM privée pour vos boîtes mail, avec envoi géré inclus.",
-    "reservedUnavailable": "Votre forfait dédié est actif. Vous pourrez poursuivre dès qu’un serveur de messagerie privé sera disponible.",
+    "reservedUnavailable": "Votre espace de travail a besoin d’un serveur privé pour configurer la messagerie dédiée. Contactez l’assistance OpenShip pour en demander un.",
     "reservedTitle": "VM de messagerie réservée",
     "reservedDescription": "Utilisez le serveur dédié prévu par votre contrat.",
     "activating": "Activation…",
