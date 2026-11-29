@@ -232,7 +232,7 @@ it("opens hosted webmail after activation and offers client settings once a mail
   expect(h.identityUsage).toHaveBeenCalledExactlyOnceWith("senders");
   await act(async () => container.querySelector<HTMLButtonElement>('section[aria-label="Mailbox activity"] button[aria-label="Refresh"]')!.click());
   const settings = container.querySelector("details");
-  expect(settings?.open).toBe(false);
+  expect(settings?.open).toBe(true);
   expect(settings?.querySelector("summary")?.textContent).toBe("Protocol settings");
   expect(settings?.textContent).toContain("IMAP 993");
   expect(settings?.textContent).toContain(service.hostname);
