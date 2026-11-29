@@ -114,11 +114,12 @@
     "manageWebmailAddress": "Webmail-Adresse verwalten",
     "dedicatedWebmailHint": "Webmail erhält eine OpenShip-Adresse und läuft auf deiner dedizierten VM. Sobald die App erstellt ist, kannst du eine eigene Domain verbinden.",
     "domainWizard": {
+      "continueDns": "Weiter zur DNS-Einrichtung",
+      "verifyDns": "DNS-Einträge prüfen",
       "details": "Domaindetails",
       "ownership": "DNS-Verifizierung",
       "verify": "Inhaberschaft bestätigen",
       "verifyHint": "Füge für {domain} einen TXT-Eintrag im DNS hinzu, um die Inhaberschaft zu bestätigen.",
-      "combinedHint": "Füge diesen TXT-Eintrag hinzu, um {domain} für den Empfang und Versand zu bestätigen.",
       "cutover": "Veröffentliche den MX-Eintrag, sobald die empfangenden Postfächer angelegt sind.",
       "senderNext": "Bestätige den TXT-Eintrag für den Versand, um die Signatur- und gegebenenfalls Bounce-Domain-Einträge vom Anbieter zu erhalten.",
       "prepareSending": "Beim Prüfen der DNS-Einträge werden die Einträge zur Versandverifizierung angefordert.",

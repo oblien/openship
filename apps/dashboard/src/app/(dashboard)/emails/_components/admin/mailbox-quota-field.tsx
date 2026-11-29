@@ -3,7 +3,7 @@ import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Input } from "@/components/ui/input";
 import { Field } from "./_shared/form-modal-content";
 
-export const HostedMailboxContext = createContext<{ storageMB?: number; hostname?: string }>({});
+export const HostedMailboxContext = createContext<{ storageMB?: number; openDomainSetup?(senderId?: string): void }>({});
 
 export function mailboxQuotaMB(gb: string) {
   const value = Number(gb);

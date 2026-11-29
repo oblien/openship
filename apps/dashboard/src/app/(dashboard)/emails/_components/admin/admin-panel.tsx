@@ -11,6 +11,7 @@ import { useMailRailOwnsTabs } from "../../_lib/mail-section";
 import { canonicalMailTab, MAIL_TAB_KEYS, type MailTabKey } from "@/lib/mail-tabs";
 import { OverviewTab, type MailSetupPanels } from "./overview-tab";
 import { HostedMailboxContext } from "./mailbox-quota-field";
+import { HostedDomainSetup } from "./add-domain-button";
 import { DomainsTab } from "./domains-tab";
 import { SenderDomainsWorkspace } from "./sender-domains-workspace";
 import { MailboxesTab } from "./mailboxes-tab";
@@ -110,7 +111,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
   const sectionHref = useCallback((section: MailTabKey, domain?: string | null) => {
     const next = new URLSearchParams(search);
     next.set("tab", section);
-    if (next.get("mailView") === "sending") next.delete("mailView");
+    if (next.get("mailView") === "sending" || next.get("mailView") === "add-domain") next.delete("mailView");
     if (section !== "sending") {
       next.delete("senderId");
       next.delete("senderView");
@@ -121,6 +122,13 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
   }, [search]);
   function go(section: MailTabKey, domain?: string | null) {
     router.push(sectionHref(section, domain), { scroll: false });
+  }
+  const addingDomain = managed && tab === "domains" && searchParams.get("mailView") === "add-domain";
+  function openDomainSetup(senderId?: string) {
+    const next = new URLSearchParams(sectionHref("domains", null));
+    next.set("mailView", "add-domain");
+    if (senderId) next.set("senderId", senderId);
+    router.push("?" + next, { scroll: false });
   }
   const openDomains = () => go("domains", null);
   const selectDomain = useCallback((domain: string) => {
@@ -150,7 +158,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
       )}
 
       <div>
-        <HostedMailboxContext.Provider value={{ storageMB: managed ? limits?.storageMB : undefined, hostname: mailHost }}>
+        <HostedMailboxContext.Provider value={{ storageMB: managed ? limits?.storageMB : undefined, openDomainSetup: managed && serverId ? openDomainSetup : undefined }}>
         {tab === "overview" && !sendingOnly && (
           <OverviewTab managed={managed} setup={setup} sendingConfigured={sendingConfigured} onSendingActivated={onRefresh} limits={limits} status={status} serverId={serverId} mailHost={mailHost} sectionHref={sectionHref} onOpenDomains={openDomains} />
         )}
@@ -168,7 +176,14 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
             allowance={limits?.recipients} listHref={sectionHref("domains", null)} dnsHref={domain => sectionHref("dns", domain)} />
         )}
         {status && <>
-          {tab === "domains" && (
+          {addingDomain && <HostedDomainSetup
+            key={searchParams.get("senderId") ?? "new"}
+            serverId={serverId} senderId={searchParams.get("senderId") ?? undefined}
+            storageLimitMB={limits?.storageMB} mailHost={mailHost}
+            onCancel={() => router.replace(sectionHref("domains", null), { scroll: false })}
+            onCreated={domain => router.replace(sectionHref("dns", domain), { scroll: false })}
+          />}
+          {tab === "domains" && !addingDomain && (
             <DomainsTab managed={managed} sendingConfigured={sendingConfigured} sectionHref={sectionHref}
               serverId={serverId}
               primaryDomain={inboxDomain}

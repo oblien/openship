@@ -16,6 +16,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  */
 
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/i18n-provider";
 
@@ -41,23 +42,7 @@ interface FormModalContentProps {
   cancelLabel?: string;
 }
 
-export function FormModalContent({
-  title,
-  className,
-  description,
-  scrollBody,
-  submitLabel,
-  submittingLabel,
-  submitVariant = "primary",
-  onSubmit,
-  onCancel,
-  onDismiss,
-  cancelDisabled,
-  children,
-  initialError,
-  disabled,
-  cancelLabel,
-}: FormModalContentProps) {
+function useAdminFormSubmission({ onSubmit, disabled, initialError }: Pick<FormModalContentProps, "onSubmit" | "disabled" | "initialError">) {
   const { t } = useI18n();
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
@@ -79,6 +64,54 @@ export function FormModalContent({
     }
   };
 
+  return { submitting, error, handle };
+}
+
+export function InlineAdminForm(props: FormModalContentProps) {
+  const { t } = useI18n();
+  const { submitting, error, handle } = useAdminFormSubmission(props);
+  return (
+    <form onSubmit={handle} aria-label={props.title} aria-busy={submitting} className="min-w-0 space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-xl font-medium tracking-tight">{props.title}</h2>
+          {props.description && <p className="mt-1 break-words text-sm leading-relaxed text-muted-foreground">{props.description}</p>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="ghost" onClick={props.onCancel} disabled={submitting || props.cancelDisabled}>
+            {props.cancelLabel ?? t.emailsAdmin.shared.cancel}
+          </Button>
+          <Button type="submit" disabled={submitting || props.disabled}>
+            {submitting && <UiIcon name="spinner" className="motion-safe:animate-spin" />}
+            {submitting ? props.submittingLabel ?? props.submitLabel : props.submitLabel}
+          </Button>
+        </div>
+      </header>
+      {error && <p role="alert" className="rounded-xl bg-danger-bg px-4 py-3 text-sm text-danger">{error}</p>}
+      {props.children}
+    </form>
+  );
+}
+
+export function FormModalContent({
+  title,
+  className,
+  description,
+  scrollBody,
+  submitLabel,
+  submittingLabel,
+  submitVariant = "primary",
+  onSubmit,
+  onCancel,
+  onDismiss,
+  cancelDisabled,
+  children,
+  initialError,
+  disabled,
+  cancelLabel,
+}: FormModalContentProps) {
+  const { t } = useI18n();
+  const { submitting, error, handle } = useAdminFormSubmission({ onSubmit, disabled, initialError });
   const submitClass =
     submitVariant === "danger"
       ? "bg-danger-solid text-white hover:bg-danger-solid/90"

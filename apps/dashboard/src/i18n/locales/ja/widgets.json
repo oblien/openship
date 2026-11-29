@@ -1,6 +1,8 @@
 {
   "shared": {
     "dnsRecords": {
+      "copyAll": "すべてコピー",
+      "priorityLabel": "優先度",
       "priority": "優先度 {n}",
       "recommended": "推奨",
       "name": "名前",

@@ -114,11 +114,12 @@
     "manageWebmailAddress": "Gérer l’adresse du webmail",
     "dedicatedWebmailHint": "Le webmail dispose d’une adresse OpenShip et fonctionne sur votre VM dédiée. Une fois l’application créée, vous pouvez connecter votre propre domaine.",
     "domainWizard": {
+      "continueDns": "Continuer la configuration DNS",
+      "verifyDns": "Vérifier les enregistrements DNS",
       "details": "Détails du domaine",
       "ownership": "Vérification DNS",
       "verify": "Vérifier la propriété",
       "verifyHint": "Ajoutez un enregistrement TXT au DNS de {domain} pour confirmer que ce domaine vous appartient.",
-      "combinedHint": "Ajoutez cet enregistrement TXT pour vérifier {domain} pour la réception et l’envoi.",
       "cutover": "Publiez le MX après avoir créé les boîtes qui recevront les messages ici.",
       "senderNext": "Vérifiez le TXT d’envoi pour obtenir les enregistrements de signature et, le cas échéant, ceux du domaine de rebond.",
       "prepareSending": "La consultation du DNS demande les enregistrements de vérification d’envoi.",

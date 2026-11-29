@@ -114,11 +114,12 @@
     "manageWebmailAddress": "管理网页邮箱地址",
     "dedicatedWebmailHint": "网页邮箱在你的专用虚拟机上运行，并使用 OpenShip 分配的地址。应用创建后，你可以绑定自己的域名。",
     "domainWizard": {
+      "continueDns": "继续配置 DNS",
+      "verifyDns": "验证 DNS 记录",
       "details": "域名详情",
       "ownership": "DNS 验证",
       "verify": "验证域名所有权",
       "verifyHint": "在 {domain} 的 DNS 中添加一条 TXT 记录，以确认你拥有该域名。",
-      "combinedHint": "添加这条 TXT 记录，为收件和发件验证 {domain} 的所有权。",
       "cutover": "创建用于接收邮件的邮箱后，再发布 MX 记录。",
       "senderNext": "验证发信用 TXT 记录后，服务商将提供签名记录及适用的退信域名记录。",
       "prepareSending": "查看 DNS 时将请求发信验证记录。",

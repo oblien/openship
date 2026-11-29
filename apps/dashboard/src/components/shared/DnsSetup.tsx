@@ -9,10 +9,11 @@ import { AutoDnsPanel, type AutoDnsPanelProps } from "./AutoDnsPanel";
 type Props = AutoDnsPanelProps & {
   layout?: "provider-first" | "manual-first" | "methods";
   children?: ReactNode;
+  providerPicker?: ReactNode;
 };
 
 /** Record values come from the feature. Provider connection, preview and writes use one flow. */
-export function DnsSetup({ layout = "provider-first", children, ...provider }: Props) {
+export function DnsSetup({ layout = "provider-first", children, providerPicker, ...provider }: Props) {
   const { t } = useI18n();
   const id = useId();
   const [requested, setRequested] = useState(false);
@@ -50,6 +51,7 @@ export function DnsSetup({ layout = "provider-first", children, ...provider }: P
           aria-labelledby={id + "-tab-provider"}
           hidden={method !== "provider"}
         >
+          {providerPicker}
           {requested && panel}
         </div>
       </div>
