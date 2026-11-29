@@ -168,7 +168,7 @@ function MailServerCard({
   };
 
   if (managed) return (
-    <details className="group rounded-2xl bg-card p-4">
+    <details open className="group rounded-2xl bg-card p-4">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium">
         <UiIcon name="settings" className="size-4 text-muted-foreground" />
         {t.emailsAdmin.advanced.protocolTitle}

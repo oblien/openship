@@ -313,7 +313,7 @@
       "description": "Escolha um endereço e uma senha para esta caixa de e-mail.",
       "submit": "Criar caixa de correio",
       "submitting": "Criando…",
-      "localPartLabel": "Parte local",
+      "localPartLabel": "Endereço de email",
       "localPartHint": "A parte antes do @. Minúsculas, alfanumérica.",
       "fullNameLabel": "Nome completo",
       "fullNameHint": "Nome de exibição mostrado nos clientes de e-mail. Opcional.",

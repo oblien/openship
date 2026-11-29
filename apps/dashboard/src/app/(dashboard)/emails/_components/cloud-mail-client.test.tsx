@@ -232,7 +232,7 @@ it("opens hosted webmail after activation and offers client settings once a mail
   expect(h.identityUsage).toHaveBeenCalledExactlyOnceWith("senders");
   await act(async () => container.querySelector<HTMLButtonElement>('section[aria-label="Mailbox activity"] button[aria-label="Refresh"]')!.click());
   const settings = container.querySelector("details");
-  expect(settings?.open).toBe(false);
+  expect(settings?.open).toBe(true);
   expect(settings?.querySelector("summary")?.textContent).toBe("Protocol settings");
   expect(settings?.textContent).toContain("IMAP 993");
   expect(settings?.textContent).toContain(service.hostname);
@@ -492,11 +492,17 @@ it.each([true, false])("sets up a mailbox and sender from one hostname, sender a
     await act(async () => domainSetup().querySelector<HTMLElement>('[role="switch"]')!.click());
     await submitDomainStep();
   }
+  h.sender.mockResolvedValue({ id: "studio", domain: "studio.test", state: "ready", records: signing });
   await submitDomainStep();
   expect(h.addMailboxDomain).toHaveBeenCalledExactlyOnceWith(serviceId, expect.objectContaining({ domain: "studio.test" }));
   expect(h.connectDomain).toHaveBeenCalledExactlyOnceWith("studio.test");
   expect(h.verifySender).not.toHaveBeenCalled();
-  if (available) expect(h.addMailboxDomain).toHaveBeenCalledWith(serviceId, expect.objectContaining({ senderId: "studio" }));
+  if (available) {
+    expect(h.addMailboxDomain).toHaveBeenCalledWith(serviceId, expect.objectContaining({ senderId: "studio" }));
+    expect(h.connectWebmail).toHaveBeenCalledExactlyOnceWith(serviceId, "studio");
+  } else {
+    expect(h.connectWebmail).not.toHaveBeenCalled();
+  }
   expect(h.replace).toHaveBeenCalledWith("?tab=dns&serviceId=" + serviceId + "&domain=studio.test", { scroll: false });
 });
 
@@ -525,13 +531,24 @@ it("keeps pending ownership retryable and shows the signing records after the re
   h.addMailboxDomain.mockResolvedValue({ domain: { domain, active: true } });
   h.mailboxDomains.mockResolvedValue({ domains: [{ domain, active: true }] });
   await submitDomainStep();
+  for (const record of records) expect(domainSetup().textContent).toContain(record.value);
+  expect(h.verifySender).not.toHaveBeenCalled();
+  expect(h.connectWebmail).not.toHaveBeenCalled();
+  h.verifySender.mockResolvedValue({ id: "studio", domain, state: "ready", records });
+  h.connectWebmail.mockRejectedValueOnce(new Error("Relay temporarily unavailable"));
+  await submitDomainStep();
+  expect(domainSetup().querySelector('[role="alert"]')?.textContent).toBe("Relay temporarily unavailable");
+  await submitDomainStep();
+  expect(h.verifySender).toHaveBeenCalledExactlyOnceWith("studio");
+  expect(h.connectWebmail).toHaveBeenCalledTimes(2);
+  expect(h.addMailboxDomain).toHaveBeenCalledTimes(2); // one ownership failure, one creation
   const dnsRoute = "?tab=dns&serviceId=" + serviceId + "&domain=" + domain;
   expect(h.replace).toHaveBeenCalledWith(dnsRoute, { scroll: false });
   h.mailboxDns.mockResolvedValue({ records: { mx: { type: "MX", name: domain, value: "mx.pool.test", priority: 10 } } });
   await renderView(dnsRoute.slice(1));
   expect(container.textContent).not.toContain("verify=workspace");
   for (const record of records) expect(container.textContent).toContain(record.value);
-  expect(h.verifySender).not.toHaveBeenCalled();
+
 });
 
 it("shows the receiving MX and advances an existing hosted sender to its provider-issued signing and bounce records", async () => {

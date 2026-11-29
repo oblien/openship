@@ -10,6 +10,7 @@ import {
   enqueueSend,
   jobDetails,
   listJobs,
+  jobStatus,
   readJob,
   sendingInSent,
   rescheduleJob,
@@ -26,6 +27,8 @@ import { composeRfc822, decodeAttachments } from "../src/lib/smtp";
 import { simpleParser } from "mailparser";
 import { env } from "../src/env";
 import * as imap from "../src/lib/imap";
+import { bindHostedSending } from "../src/mail/sending-settings";
+import { deliverMailboxMessage } from "../src/lib/outbound";
 import { createDraft } from "../src/mail/drafts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -130,7 +133,10 @@ describe("durable sends and approvals", () => {
     enqueueSend(alice, message, undefined, { requestId });
     enqueueSend(alice, message, new Date(Date.now() + 86_400_000).toISOString());
     const expectedId = `<${queued.messageId}@example.test>`;
-    expect(sendingInSent(alice)).toEqual([{ messageId: expectedId, subject: message.message.subject, state: "pending" }]);
+    expect(sendingInSent(alice)).toEqual([{
+      messageId: expectedId, subject: message.message.subject, to: message.message.to,
+      sender: alice.email, createdAt: expect.any(Number), error: null, state: "pending",
+    }]);
     expect(sendingInSent(bob)).toEqual([]);
     await runOutboxPass(Date.now() + 30_000);
     expect(send).toHaveBeenCalledTimes(1);
@@ -235,6 +241,23 @@ describe("durable sends and approvals", () => {
     await runOutboxPass(Date.now() + 60_000);
     expect(send).not.toHaveBeenCalled();
     expect(readJob(alice, proposed.messageId).state).toBe("cancelled");
+  });
+  it("shows a missing hosted relay as a failed send with its reason in Sent", async () => {
+    expect(bindHostedSending("shared")).toBe(true);
+    try {
+      send.mockImplementationOnce((smtp, imap, from, input) =>
+        deliverMailboxMessage(smtp, imap, { ...input, from, attachments: undefined }));
+      const queued = enqueueSend(alice, message);
+      await runOutboxPass(Date.now() + 30_000);
+      await runOutboxPass(Date.now() + 60_000);
+      const expected = { state: "failed", error: expect.stringContaining("enable mailbox sending") };
+      expect(jobStatus(alice, queued.messageId)).toEqual(expected);
+      expect(() => jobStatus(bob, queued.messageId)).toThrow("not found");
+      expect(sendingInSent(alice)[0]).toMatchObject(expected);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      db.delete(schema.mailInstance).where(eq(schema.mailInstance.id, "hosted-sending-namespace")).run();
+    }
   });
   it("does not blindly resend when SMTP acknowledgement is uncertain", async () => {
     send.mockRejectedValueOnce(new Error("connection lost after DATA"));

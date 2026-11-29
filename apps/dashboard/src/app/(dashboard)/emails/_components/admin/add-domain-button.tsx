@@ -101,7 +101,8 @@ function CreateDomainForm({
   const [domain, setDomain] = useState(initialDomain ?? "");
   const [withSending, setWithSending] = useState(!initialDomain);
   const [sender, setSender] = useState(initialSender);
-  const selectedSender = initialSender || (withSending ? sender : undefined);
+  const selectedSender = (initialSender || withSending) ? sender : undefined;
+  const [inboxCreated, setInboxCreated] = useState(false);
   const organization = useRef(getActiveOrganizationId()).current;
   const [description, setDescription] = useState("");
   const [defaultQuotaGB, setDefaultQuotaGB] = useState("");
@@ -148,22 +149,28 @@ function CreateDomainForm({
 
   const submit = async () => {
     if (organization !== getActiveOrganizationId()) return onCancel();
-    const res = await mailAdminApi.domains.create(serverId, {
-      domain: hostname,
-      ...(managed && selectedSender && { senderId: selectedSender.id }),
-      description: description.trim() || undefined,
-      defaultQuotaMB: defaultQuotaGB ? mailboxQuotaMB(defaultQuotaGB) : undefined,
-    });
-    if (!mounted.current) return;
-    if (getActiveOrganizationId() !== organization) {
-      onCancel();
-      return;
+    const active = () => mounted.current && organization === getActiveOrganizationId();
+    if (!inboxCreated) {
+      const res = await mailAdminApi.domains.create(serverId, {
+        domain: hostname,
+        ...(managed && selectedSender && { senderId: selectedSender.id }),
+        description: description.trim() || undefined,
+        defaultQuotaMB: defaultQuotaGB ? mailboxQuotaMB(defaultQuotaGB) : undefined,
+      });
+      if (!active()) return;
+      setInboxCreated(true);
+      if (res.dnsWarning) showToast(res.dnsWarning, "error");
     }
-    if (res.dnsWarning) {
-      // The domain row was created but DKIM/DNS provisioning failed -
-      // surface the reason so the operator knows why no banner will
-      // appear and what to fix.
-      showToast(res.dnsWarning, "error");
+    if (managed && selectedSender) {
+      // Domain creation already checked ownership. Read the signing records it
+      // unlocked; ask the provider to verify again only on the next user action.
+      const result = selectedSender.state === "ready" ? selectedSender : inboxCreated
+        ? await managedMailApi.verify(selectedSender.id) : await managedMailApi.sender(selectedSender.id);
+      if (!active()) return;
+      setSender(result);
+      if (result.state !== "ready") return;
+      await managedMailApi.connect(serverId, result.id);
+      if (!active()) return;
     }
     onCreated(hostname);
   };
@@ -241,8 +248,9 @@ function CreateDomainForm({
         key={review ? "verification" : "details"}
         title={title}
         description={review ? (selectedSender?.state === "ready" ? hostname + " · " + t.emails.cloudClient.ownershipVerified : undefined) : t.emailsAdmin.domains.description}
-        submitLabel={
-          managed
+        submitLabel={inboxCreated && selectedSender
+          ? (selectedSender.state === "ready" ? t.emails.cloudClient.enableSending : t.emailsAdmin.dns.verify)
+          : managed
             ? review
               ? (needsProof ? copy.verifyAndAdd : copy.continueDns)
               : t.emailsAdmin.overview.reviewDns
@@ -274,11 +282,14 @@ function CreateDomainForm({
             submitting.current = false;
           }
         }}
-        onCancel={review ? () => setReview(false) : onCancel}
-        cancelLabel={review ? t.chrome.window.back : undefined}
+        onCancel={inboxCreated ? () => onCreated(hostname) : review ? () => setReview(false) : onCancel}
+        cancelLabel={inboxCreated ? t.emailsAdmin.shared.close : review ? t.chrome.window.back : undefined}
         disabled={applyingDns || (managed ? !valid : !hostname)}
         cancelDisabled={applyingDns}
       >
+        {inboxCreated && selectedSender && selectedSender.state !== "ready" && (
+          <p role="status" className="text-sm text-muted-foreground">{t.emails.cloudClient.verification.propagationHint}</p>
+        )}
         {review ? (
           needsProof || selectedSender?.records.length ? (
             <InboxDnsSetup serviceId={serverId} domain={hostname} stage="ownership"

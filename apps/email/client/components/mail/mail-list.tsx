@@ -1,3 +1,5 @@
+import { MailListRow } from './mail-list-row';
+import { SendStatus } from './send-status';
 import {
   Archive2,
   ExclamationCircle,
@@ -37,7 +39,7 @@ import { VList, type VListHandle } from 'virtua';
 import { BimiAvatar } from '../ui/bimi-avatar';
 import { RenderLabels } from './render-labels';
 import { Badge } from '@/components/ui/badge';
-import { Check, CircleAlert, LoaderCircle, Star } from 'lucide-react';
+import { Check, Star } from 'lucide-react';
 import { m } from '@/paraglide/messages';
 import { Link, useParams } from 'react-router';
 import { Button } from '../ui/button';
@@ -227,28 +229,92 @@ const Thread = memo(
       if (!latestMessage || !getThreadData) return null;
 
       return (
-        <div
-          className={cn('select-none border-b md:my-1 md:border-none')}
+        <MailListRow
+          threadId={idToUse}
           onClick={onClick ? onClick(latestMessage) : undefined}
-          //   onMouseEnter={() => {
-          //     window.dispatchEvent(new CustomEvent('emailHover', { detail: { id: idToUse } }));
-          //   }}
-          //   onMouseLeave={() => {
-          //     window.dispatchEvent(new CustomEvent('emailHover', { detail: { id: null } }));
-          //   }}
-        >
-          <div
-            data-thread-id={idToUse}
-            key={idToUse}
-            className={cn(
-              'hover:bg-offsetLight dark:hover:bg-primary/5 group relative mx-1 flex cursor-pointer flex-col items-start rounded-lg py-2 text-left text-sm hover:opacity-100',
-              (isMailSelected || isMailBulkSelected || isKeyboardFocused) &&
-                'border-border bg-primary/5 opacity-100',
-              isKeyboardFocused && 'ring-primary/50',
-              'relative',
-              'group',
-            )}
-          >
+          selected={isMailSelected || isMailBulkSelected || isKeyboardFocused}
+          focused={isKeyboardFocused}
+          unread={displayUnread && !isMailSelected}
+          muted={!displayUnread}
+          date={latestMessage.receivedOn}
+          title={isFolderSent ? highlightText(latestMessage.subject, searchValue.highlight) : (
+            <span className="inline-flex items-center gap-1">
+              {highlightText(cleanNameDisplay(latestMessage.sender.name) || '', searchValue.highlight)}
+              {displayUnread && !isMailSelected && <span className="size-2 rounded-full bg-[#006FFE]" />}
+            </span>
+          )}
+          subtitle={!isFolderSent && highlightText(latestMessage.subject, searchValue.highlight)}
+          summary={isFolderSent ? latestMessage.to.map(e => e.email).join(', ')
+            : latestMessage.snippet && highlightText(latestMessage.snippet, searchValue.highlight)}
+          labels={!isFolderSent && threadLabels && <RenderLabels labels={threadLabels} />}
+          detail={emailContent && highlightText(emailContent, searchValue.highlight)}
+          badges={<>
+            {getThreadData.totalReplies > 1 ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="rounded-md text-xs opacity-70">
+                    [{getThreadData.totalReplies}]
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="p-1 text-xs">
+                  {m['common.mail.replies']({ count: getThreadData.totalReplies })}
+                </TooltipContent>
+              </Tooltip>
+            ) : null}
+            {hasDraft ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex items-center">
+                    <PencilCompose className="h-3 w-3 fill-blue-500 dark:fill-blue-400" />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="p-1 text-xs">Draft</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <MailLabels labels={optimisticLabels} />
+          </>}
+          avatar={isMailBulkSelected ? (
+            <Avatar
+              className={cn(
+                'h-8 w-8 rounded-full',
+                displayUnread && !isMailSelected && !isFolderSent ? '' : 'border',
+              )}
+            >
+              <div
+                className="flex h-full w-full items-center justify-center rounded-full bg-[#006FFE] p-2 dark:bg-[#006FFE]"
+                onClick={(e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  setMail((prev: Config) => ({
+                    ...prev,
+                    bulkSelected: prev.bulkSelected.filter((id: string) => id !== idToUse),
+                  }));
+                }}
+              >
+                <Check className="h-4 w-4 text-white" />
+              </div>
+            </Avatar>
+          ) : isGroupThread ? (
+            <Avatar
+              className={cn(
+                'h-8 w-8 rounded-full',
+                displayUnread && !isMailSelected && !isFolderSent ? '' : 'border',
+              )}
+            >
+              <div className="flex h-full w-full items-center justify-center rounded-full bg-[#FFFFFF] p-2 dark:bg-[#373737]">
+                <GroupPeople className="h-4 w-4" />
+              </div>
+            </Avatar>
+          ) : (
+            <BimiAvatar
+              email={latestMessage.sender.email}
+              name={cleanName || latestMessage.sender.email}
+              className={cn(
+                'h-8 w-8 rounded-full',
+                displayUnread && !isMailSelected && !isFolderSent ? '' : 'border',
+              )}
+            />
+          )}
+          actions={
             <div
               className={cn(
                 'dark:bg-panelDark z-25 absolute right-2 flex -translate-y-1/2 items-center gap-1 rounded-xl border bg-white p-1 opacity-0 shadow-sm group-hover:opacity-100',
@@ -358,195 +424,15 @@ const Thread = memo(
                 </Tooltip>
               ) : null}
             </div>
-
-            <div
-              className={`relative flex w-full items-center justify-between gap-4 px-4 ${displayUnread ? '' : 'opacity-60'}`}
-            >
-              <div>
-                {isMailBulkSelected ? (
-                  <Avatar
-                    className={cn(
-                      'h-8 w-8 rounded-full',
-                      displayUnread && !isMailSelected && !isFolderSent ? '' : 'border',
-                    )}
-                  >
-                    <div
-                      className="flex h-full w-full items-center justify-center rounded-full bg-[#006FFE] p-2 dark:bg-[#006FFE]"
-                      onClick={(e: React.MouseEvent) => {
-                        e.stopPropagation();
-                        setMail((prev: Config) => ({
-                          ...prev,
-                          bulkSelected: prev.bulkSelected.filter((id: string) => id !== idToUse),
-                        }));
-                      }}
-                    >
-                      <Check className="h-4 w-4 text-white" />
-                    </div>
-                  </Avatar>
-                ) : isGroupThread ? (
-                  <Avatar
-                    className={cn(
-                      'h-8 w-8 rounded-full',
-                      displayUnread && !isMailSelected && !isFolderSent ? '' : 'border',
-                    )}
-                  >
-                    <div className="flex h-full w-full items-center justify-center rounded-full bg-[#FFFFFF] p-2 dark:bg-[#373737]">
-                      <GroupPeople className="h-4 w-4" />
-                    </div>
-                  </Avatar>
-                ) : (
-                  <BimiAvatar
-                    email={latestMessage.sender.email}
-                    name={cleanName || latestMessage.sender.email}
-                    className={cn(
-                      'h-8 w-8 rounded-full',
-                      displayUnread && !isMailSelected && !isFolderSent ? '' : 'border',
-                    )}
-                  />
-                )}
-                {/* {displayUnread && !isMailSelected && !isFolderSent ? (
-                  <>
-                    <span className="absolute left-2 top-2 size-1.5 rounded bg-[#006FFE]" />
-                    <span className="absolute left-[11px] top-4 size-1 rounded bg-[#006FFE]" />
-                  </>
-                ) : null} */}
-              </div>
-
-              <div className="flex w-full justify-between">
-                <div className="w-full">
-                  <div className="flex w-full flex-row items-center justify-between">
-                    <div className="flex flex-row items-center gap-[4px]">
-                      <span
-                        className={cn(
-                          displayUnread && !isMailSelected ? 'font-bold' : 'font-medium',
-                          'text-md flex items-baseline gap-1 group-hover:opacity-100',
-                        )}
-                      >
-                        {isFolderSent ? (
-                          <span
-                            className={cn(
-                              'overflow-hidden truncate text-sm md:max-w-[15ch] xl:max-w-[25ch]',
-                            )}
-                          >
-                            {highlightText(latestMessage.subject, searchValue.highlight)}
-                          </span>
-                        ) : (
-                          <div className="flex items-center gap-1">
-                            <span className={cn('line-clamp-1 overflow-hidden text-sm')}>
-                              {highlightText(
-                                cleanNameDisplay(latestMessage.sender.name) || '',
-                                searchValue.highlight,
-                              )}
-                            </span>
-                            {displayUnread && !isMailSelected && !isFolderSent ? (
-                              <>
-                                <span className="ml-0.5 size-2 rounded-full bg-[#006FFE]" />
-                              </>
-                            ) : null}
-                          </div>
-                        )}{' '}
-                        {/* {!isFolderSent ? (
-                          <span className="hidden items-center space-x-2 md:flex">
-                            <RenderLabels labels={threadLabels} />
-                          </span>
-                        ) : null} */}
-                      </span>
-                      {getThreadData.totalReplies > 1 ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="rounded-md text-xs opacity-70">
-                              [{getThreadData.totalReplies}]
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent className="p-1 text-xs">
-                            {m['common.mail.replies']({ count: getThreadData.totalReplies })}
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : null}
-                      {hasDraft ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="inline-flex items-center">
-                              <PencilCompose className="h-3 w-3 fill-blue-500 dark:fill-blue-400" />
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent className="p-1 text-xs">Draft</TooltipContent>
-                        </Tooltip>
-                      ) : null}
-                      {/* {hasNotes ? (
-                        <span className="inline-flex items-center">
-                          <StickyNote className="h-3 w-3 fill-amber-500 stroke-amber-500 dark:fill-amber-400 dark:stroke-amber-400" />
-                        </span>
-                      ) : null} */}
-                      <MailLabels labels={optimisticLabels} />
-                    </div>
-                    {latestMessage.receivedOn ? (
-                      <p
-                        className={cn(
-                          'text-muted-foreground text-nowrap text-xs font-normal dark:text-[#8C8C8C]',
-                        )}
-                      >
-                        {formatDate(latestMessage.receivedOn.split('.')[0] || '')}
-                      </p>
-                    ) : null}
-                  </div>
-                  {!isFolderSent && (
-                    <p className="line-clamp-1 overflow-hidden text-sm text-foreground">
-                      {highlightText(latestMessage.subject, searchValue.highlight)}
-                    </p>
-                  )}
-                  <div className="flex justify-between">
-                    {isFolderSent ? (
-                      <p
-                        className={cn(
-                          'mt-1 line-clamp-1 max-w-[50ch] overflow-hidden text-sm text-muted-foreground dark:text-[#8C8C8C] md:max-w-[25ch]',
-                        )}
-                      >
-                        {latestMessage.to.map((e) => e.email).join(', ')}
-                      </p>
-                    ) : (
-                      <p
-                        className={cn(
-                          'mt-1 line-clamp-1 w-[95%] min-w-0 overflow-hidden text-sm text-muted-foreground dark:text-[#8C8C8C]',
-                        )}
-                      >
-                        {latestMessage.snippet
-                          ? highlightText(latestMessage.snippet, searchValue.highlight)
-                          : null}
-                      </p>
-                    )}
-                    {/* <div className="hidden md:flex">
-                      {getThreadData.labels ? <MailLabels labels={getThreadData.labels} /> : null}
-                    </div> */}
-                    {threadLabels && (
-                      <div className="mr-0 flex w-fit items-center justify-end gap-1">
-                        {!isFolderSent ? <RenderLabels labels={threadLabels} /> : null}
-                        {/* {getThreadData.labels ? <MailLabels labels={getThreadData.labels} /> : null} */}
-                      </div>
-                    )}
-                  </div>
-                  {emailContent && (
-                    <div className="text-muted-foreground mt-2 line-clamp-2 text-xs">
-                      {highlightText(emailContent, searchValue.highlight)}
-                    </div>
-                  )}
-                  {/* {mainSearchTerm && (
-                    <div className="text-muted-foreground mt-1 flex items-center gap-1 text-xs">
-                      <span className="bg-primary/10 text-primary rounded px-1.5 py-0.5">
-                        {mainSearchTerm}
-                      </span>
-                    </div>
-                  )} */}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+          }
+        />
       );
     }, [
       latestMessage,
       getThreadData,
       optimisticState,
+      isKeyboardFocused,
+      index,
       idToUse,
       folder,
       isFolderBin,
@@ -931,8 +817,23 @@ export const MailList = memo(
 
     const Comp = useMemo(() => (folder === FOLDERS.DRAFT ? Draft : Thread), [folder]);
 
+    const rowCount = sending.length + filteredItems.length;
     const vListRenderer = useCallback(
-      (index: number) => {
+      (rowIndex: number) => {
+        const job = sending[rowIndex];
+        if (job) return (
+          <Link key={job.messageId} to="/mail/scheduled" className="block rounded-lg focus-visible:ring-2 focus-visible:ring-ring">
+            <MailListRow
+              avatar={<BimiAvatar email={job.sender} />}
+              title={job.subject || '(No subject)'}
+              summary={job.to.join(', ')}
+              date={job.createdAt}
+              status={<SendStatus state={job.state === 'failed' || job.state === 'uncertain' || job.state === 'done' ? job.state : 'sending'} />}
+              detail={job.error}
+            />
+          </Link>
+        );
+        const index = rowIndex - sending.length;
         const item = filteredItems[index];
         return item ? (
           <>
@@ -954,7 +855,8 @@ export const MailList = memo(
         );
       },
       [
-        folder,
+        Comp,
+        sending,
         filteredItems,
         focusedIndex,
         keyboardActive,
@@ -973,32 +875,15 @@ export const MailList = memo(
           ref={parentRef}
           className={cn(
             'hide-link-indicator flex h-full w-full',
-            sending.length > 0 && 'flex-col',
             getSelectMode() === 'range' && 'select-none',
           )}
         >
           <>
-            {sending.length > 0 && (
-              <ul aria-label="Outgoing messages" aria-live="polite" className="max-h-[45%] shrink-0 overflow-auto px-2">
-                {sending.map(job => {
-                  const busy = job.state === 'pending' || job.state === 'running';
-                  return (
-                    <li key={job.messageId} className="text-muted-foreground flex items-center gap-3 px-3 py-3 text-sm">
-                      {busy ? <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin" /> : <CircleAlert aria-hidden className="size-4 shrink-0" />}
-                      <span className="text-foreground min-w-0 flex-1 truncate">{job.subject || '(No subject)'}</span>
-                      {busy ? <span>Sending…</span> : job.state === 'done' ? <span>Sent · copy unavailable</span> : (
-                        <Link className="underline" to="/mail/scheduled">{job.state === 'failed' ? 'Send failed' : 'Check delivery'}</Link>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
             {isLoading || (folder === 'sent' && isFetching && !items.length && !sending.length) ? (
               <div className="flex h-32 w-full items-center justify-center">
                 <div className="h-4 w-4 animate-spin rounded-full border-2 border-neutral-900 border-t-transparent dark:border-white dark:border-t-transparent" />
               </div>
-            ) : !items.length ? (sending.length ? null :
+            ) : !rowCount ? (
               <div className="flex w-full items-center justify-center">
                 <div className="flex flex-col items-center justify-center gap-2 text-center">
                   <EmptyStateIcon width={200} height={200} />
@@ -1017,7 +902,7 @@ export const MailList = memo(
               <div className="flex min-h-0 flex-1 flex-col" id="mail-list-scroll">
                 <VList
                   ref={vListRef}
-                  count={filteredItems.length}
+                  count={rowCount}
                   overscan={5}
                   itemSize={100}
                   className="scrollbar-none flex-1 overflow-x-hidden"
@@ -1026,7 +911,7 @@ export const MailList = memo(
                     const endIndex = vListRef.current.findEndIndex();
                     if (
                       // if the shown items are last 5 items, load more
-                      Math.abs(filteredItems.length - 1 - endIndex) < 7 &&
+                      Math.abs(rowCount - 1 - endIndex) < 7 &&
                       !isLoading &&
                       !isFetchingNextPage &&
                       !isFetchingMail &&

@@ -38,6 +38,7 @@ import { MailWelcomeCard } from "../cloud-mail-access";
 import { AddDomainButton } from "./add-domain-button";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { useMailRailOwnsTabs } from "../../_lib/mail-section";
 
@@ -126,7 +127,8 @@ export function MailboxesTab({
   const openCreate = () => {
     if (!activeDomain) return;
     const id = showModal({
-      maxWidth: "560px",
+      width: "42rem",
+      maxWidth: "100%",
       showCloseButton: false,
       customContent: (
         <CreateMailboxForm
@@ -447,8 +449,9 @@ function CreateMailboxForm({
 
   return (
     <FormModalContent
+      className="@container flex max-h-[90dvh] flex-col [overflow-wrap:anywhere] sm:p-8"
+      scrollBody
       title={interpolate(t.emailsAdmin.mailboxes.create.title, { domain })}
-      description={t.emailsAdmin.mailboxes.create.description}
       submitLabel={t.emailsAdmin.mailboxes.create.submit}
       submittingLabel={t.emailsAdmin.mailboxes.create.submitting}
       onSubmit={submit}
@@ -456,34 +459,33 @@ function CreateMailboxForm({
       disabled={!localPart.trim() || password.length < 8}
     >
       <Field label={t.emailsAdmin.mailboxes.create.localPartLabel} hint={t.emailsAdmin.mailboxes.create.localPartHint}>
-        <div className="flex items-stretch rounded-xl border border-border bg-background focus-within:ring-2 focus-within:ring-primary/40 focus-within:border-primary/60 transition-colors">
-          <input
+        <div dir="ltr" className="flex items-center rounded-xl bg-[var(--th-input-bg)] focus-within:ring-2 focus-within:ring-[color:var(--th-input-bd-focus)]/40">
+          <Input
+            variant="filled"
             type="text"
             autoFocus
+            autoCapitalize="none"
+            spellCheck={false}
             value={localPart}
             onChange={(e) => setLocalPart(e.target.value)}
             placeholder="alice"
-            className="flex-1 px-3 py-2 text-sm bg-transparent text-foreground placeholder:text-muted-foreground/60 focus:outline-none rounded-s-xl"
+            className="min-w-0 flex-1 bg-transparent focus:bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"
           />
-          <span className="px-3 py-2 text-sm text-muted-foreground border-s border-border bg-muted/40 rounded-e-xl whitespace-nowrap">
+          <span className="max-w-[60%] break-all border-s border-border px-3.5 py-1 text-sm text-muted-foreground">
             @{domain}
           </span>
         </div>
       </Field>
-      <Field label={t.emailsAdmin.mailboxes.create.fullNameLabel} hint={t.emailsAdmin.mailboxes.create.fullNameHint}>
-        <input
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Alice Carter"
-          className={inputClassName}
-        />
-      </Field>
       <MailboxPasswordField value={password} setPassword={setPassword} label={t.emailsAdmin.mailboxes.create.passwordLabel} />
-      <MailboxQuotaField label={t.emailsAdmin.mailboxes.create.quotaLabel}
-        hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.mailboxes.create.quotaHint} limitMB={storageLimitMB}
-        value={quotaGB} onChange={setQuotaGB}
-        placeholder={defaultQuotaMB > 0 ? String(Math.min(defaultQuotaMB, storageLimitMB ?? defaultQuotaMB) / 1024) : undefined} />
+      <div className="grid gap-4 border-t border-border/60 pt-5 @min-[30rem]:grid-cols-2">
+        <Field label={t.emailsAdmin.mailboxes.create.fullNameLabel} hint={t.emailsAdmin.mailboxes.create.fullNameHint}>
+          <Input variant="filled" value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Carter" />
+        </Field>
+        <MailboxQuotaField label={t.emailsAdmin.mailboxes.create.quotaLabel}
+          hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.mailboxes.create.quotaHint} limitMB={storageLimitMB}
+          value={quotaGB} onChange={setQuotaGB}
+          placeholder={defaultQuotaMB > 0 ? String(Math.min(defaultQuotaMB, storageLimitMB ?? defaultQuotaMB) / 1024) : undefined} />
+      </div>
     </FormModalContent>
   );
 }
@@ -533,7 +535,8 @@ function MailboxPasswordField({
         {label}
       </label>
       <div className="flex items-center gap-2">
-        <input
+        <Input
+          variant="filled"
           id={id}
           type={visible ? "text" : "password"}
           autoComplete="new-password"
@@ -545,9 +548,9 @@ function MailboxPasswordField({
             setPassword(event.target.value);
             setCopied(false);
           }}
-          className={inputClassName}
+          className="min-w-0 flex-1"
         />
-        <Button type="button" variant="secondary" size="sm" onClick={generatePassword}>
+        <Button type="button" variant="secondary" className="h-11 shrink-0" onClick={generatePassword}>
           <UiIcon name="key" />
           {t.emailsAdmin.mailboxes.create.generate}
         </Button>

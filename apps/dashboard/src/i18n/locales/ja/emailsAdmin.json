@@ -313,7 +313,7 @@
       "description": "メールボックスのアドレスとパスワードを設定してください。",
       "submit": "メールボックスを作成",
       "submitting": "作成中…",
-      "localPartLabel": "ローカル部分",
+      "localPartLabel": "メールアドレス",
       "localPartHint": "@ より前の部分です。小文字の英数字を使用してください。",
       "fullNameLabel": "氏名",
       "fullNameHint": "メールクライアントに表示される表示名です。任意。",
