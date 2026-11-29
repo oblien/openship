@@ -199,7 +199,7 @@ export async function verifySenderOwnership(org: string, id: string, domain: str
   if (await ownership() === "verified") return;
   await getOblienClient().mail.domains.verify(namespace, id);
   if (await ownership() !== "verified")
-    throw new AppError("Publish the sender ownership TXT record, then verify again.", 409, "MAIL_DNS_PROOF_REQUIRED");
+    throw new AppError("The sending provider has not confirmed domain ownership yet. If you have published the TXT record shown here, leave it in place and try again.", 409, "MAIL_DNS_PROOF_REQUIRED");
 }
 
 async function readyDomain(namespace: string, id: string) {

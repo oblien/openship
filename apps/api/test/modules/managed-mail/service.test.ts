@@ -868,7 +868,11 @@ it("routes two Cloud organizations to one shared worker with different sending a
   const claim = { domain: input.domain, id: sender.id, disabled: false, ownership: "pending" };
   const claims = (item: typeof claim) => ({ data: [item], nextCursor: null });
   h.mail.domains.list.mockResolvedValue(claims(claim));
-  expect((await call(owners[0], addInbox, input)).status).toBe(409);
+  const pending = await call(owners[0], addInbox, input);
+  expect(pending.status).toBe(409);
+  expect(await pending.json()).toMatchObject({
+    code: "MAIL_DNS_PROOF_REQUIRED", error: expect.stringContaining("sending provider has not confirmed"),
+  });
   expect(h.mail.domains.verify).toHaveBeenCalledWith(tenants[0], sender.id);
   h.mail.domains.list.mockResolvedValueOnce(claims({ ...claim, domain: "different.test", ownership: "verified" }));
   expect((await call(owners[0], addInbox, input)).status).toBe(404);
