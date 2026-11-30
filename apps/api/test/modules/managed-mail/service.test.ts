@@ -2086,7 +2086,7 @@ it.each([["mailboxes", "mailboxes"], ["sending", "sending"], ["sending", "mailbo
   },
 );
 
-it.each(["legacy", "address-first", "mail-first"])("installs the customer catalog App on the funded VM and preserves its routes (%s)", async sequence => {
+it.each(["legacy", "address-first", "address-with-engine-installing", "mail-first"])("installs the customer catalog App on the funded VM and preserves its routes (%s)", async sequence => {
   const early = sequence !== "legacy";
   const mailFirst = sequence === "mail-first";
   const owner = await seedOwner({ instanceAdmin: true });
@@ -2174,6 +2174,10 @@ it.each(["legacy", "address-first", "mail-first"])("installs the customer catalo
       if (!mailFirst) expect((await call(owner, path + "/webmail-address", address, "PUT")).status).toBe(200);
       expect((await current()).cloudServerId).toBeNull();
       await repos.managedMail.updateOrder(orgId, id, { cloudServerId: vm });
+      if (sequence === "address-with-engine-installing") {
+        const { engineIdentity } = await import("@repo/platform/engine/modules/managed-mail/service");
+        expect(await repos.managedMail.attachVm(id, orgId, engineIdentity({ ...worker, placement: "dedicated" }), host)).toBe(true);
+      }
       h.engines = "[]";
       await warmMailFleet();
       expect((await current()).order?.worker).toBeUndefined();
@@ -2291,7 +2295,7 @@ it.each(["legacy", "address-first", "mail-first"])("installs the customer catalo
         h.engines = JSON.stringify([worker]);
 
       }
-      expect((await current()).hostname).toBe(mailFirst ? host : null);
+      expect((await current()).hostname).toBe(mailFirst || sequence === "address-with-engine-installing" ? host : null);
       expect(await customerWebmailStatus(await current())).toMatchObject({ projectId: draftId, installed: true });
       expect((await repos.service.listByProject(draftId!))[0]?.domain).toBe(address.domain);
       expect(build).toHaveBeenCalledTimes(1);

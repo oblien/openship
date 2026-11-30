@@ -136,7 +136,7 @@ To configure the worker, set `OPENSHIP_MAIL_DEDICATED_FLEET` on the SaaS API. It
 
 | Field | Value |
 | --- | --- |
-| `origin`, `token` | HTTPS origin of the OpenShip self-hosted worker and a private operator-organization token permitted to register servers and manage mail and webmail |
+| `origin`, `token` | HTTPS origin of the OpenShip self-hosted worker and a private operator-organization token with server-write access for VM registration. The dedicated SMTP relay and Webmail binding also require both mail-server admin and server admin on the assigned VM. |
 | `sshPublicKey` | Optional legacy setting for fleets with existing agent-based registrations |
 | `domain` | Operator-controlled DNS suffix for technical mail hostnames |
 | `dnsProvider`, `dnsToken`, `zoneId` | Cloudflare or DigitalOcean provider name (`cloudflare` or `digitalocean`), zone-scoped DNS token and authoritative zone ID |

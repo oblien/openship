@@ -131,7 +131,9 @@ export async function prepareCustomerWebmailDraft(org: string, serviceId: string
     if (!await dedicatedCoverage(row)) return;
     const ctx = await webmailContext(org);
     const project = await ensureWebmailProject(row, ctx);
-    if (!project || row.engine || !await appWebmailAddress(project) || await repos.deployment.findLatestByProject(project.id)) return;
+    // An assigned engine can still be installing. The saved App route can serve
+    // the client with its loopback defaults until the mail backend is ready.
+    if (!project || row.order.readyMailHost || !await appWebmailAddress(project) || await repos.deployment.findLatestByProject(project.id)) return;
     await launchDedicatedWebmail(ctx, project);
   });
 }
