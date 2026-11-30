@@ -4,7 +4,7 @@ import type { ExecutionContext } from "../../../context";
 import { env } from "../../config/env";
 
 interface Registration {
-  id: string;
+  id?: string;
   purpose?: string | null;
   name?: string | null;
   sshUser?: string | null;
@@ -26,7 +26,7 @@ export function dedicatedMailInstallerBinding(ctx: ExecutionContext, server: Reg
   if (env.CLOUD_MODE || !issuer || ctx.principalKind !== "pat" || ctx.tokenScope?.tokenId !== issuer ||
       ctx.sessionId !== "pat:" + issuer || ctx.credential?.readOnly || ctx.credential?.organizationId !== ctx.organizationId)
     return;
-  if (server.isLocal || server.workspaceId || (server.purpose && server.purpose !== "deployment") || !server.name || !isManagedMailId(server.name) || !server.sshUser ||
+  if (!server.id || server.isLocal || server.workspaceId || (server.purpose && server.purpose !== "deployment") || !server.name || !isManagedMailId(server.name) || !server.sshUser ||
       !server.sshHost || !server.sshPort || !server.sshHostKey?.startsWith("SHA256:") || server.sshAuthMethod !== "password" ||
       server.sshTransport !== "direct" || server.sshJumpHost || server.sshArgs || server.sshKeyPath)
     return;

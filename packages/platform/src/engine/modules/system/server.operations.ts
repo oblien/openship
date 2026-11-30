@@ -284,7 +284,7 @@ async function createConnectedServer(ctx: ExecutionContext, body: CreateServerIn
   assertNativeSshSettings(body);
   await assertOperatorSshAccess(body, ctx.organizationId);
   const registration = {
-    id: crypto.randomUUID(),
+    ...(body.sshHostFingerprint && { id: crypto.randomUUID() }),
     organizationId: ctx.organizationId,
     sshHostKey,
     name: body.name?.trim() || null,
