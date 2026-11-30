@@ -199,6 +199,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
           )}
           {tab === "mailboxes" && (
             <MailboxesTab
+              onReviewDns={managed && inboxDomain ? domain => go("dns", domain) : undefined}
               onOpenDomains={openDomains}
               serverId={serverId}
               primaryDomain={primaryDomain}

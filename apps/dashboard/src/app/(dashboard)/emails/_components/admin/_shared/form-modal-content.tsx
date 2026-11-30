@@ -30,7 +30,7 @@ interface FormModalContentProps {
   /** Style of the submit button. `danger` → red, default `primary` → theme. */
   submitVariant?: "primary" | "danger";
   onSubmit: () => Promise<void> | void;
-  onCancel: () => void;
+  onCancel?: () => void;
   onDismiss?: () => void;
   cancelDisabled?: boolean;
   children: ReactNode;
@@ -78,9 +78,9 @@ export function InlineAdminForm(props: FormModalContentProps) {
           {props.description && <p className="mt-1 break-words text-sm leading-relaxed text-muted-foreground">{props.description}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="ghost" onClick={props.onCancel} disabled={submitting || props.cancelDisabled}>
+          {props.onCancel && <Button type="button" variant="ghost" onClick={props.onCancel} disabled={submitting || props.cancelDisabled}>
             {props.cancelLabel ?? t.emailsAdmin.shared.cancel}
-          </Button>
+          </Button>}
           <Button type="submit" disabled={submitting || props.disabled}>
             {submitting && <UiIcon name="spinner" className="motion-safe:animate-spin" />}
             {submitting ? props.submittingLabel ?? props.submitLabel : props.submitLabel}
@@ -88,7 +88,9 @@ export function InlineAdminForm(props: FormModalContentProps) {
         </div>
       </header>
       {error && <p role="alert" className="rounded-xl bg-danger-bg px-4 py-3 text-sm text-danger">{error}</p>}
-      {props.children}
+      <fieldset disabled={submitting} className="min-w-0 space-y-4">
+        {props.children}
+      </fieldset>
     </form>
   );
 }
@@ -141,14 +143,14 @@ export function FormModalContent({
       )}
 
       <div className="flex items-center justify-end gap-3 pt-1">
-        <button
+        {onCancel && <button
           type="button"
           onClick={onCancel}
           disabled={submitting || cancelDisabled}
           className="px-4 py-2.5 text-sm font-semibold rounded-xl bg-muted text-foreground hover:bg-muted/80 border border-border transition-colors disabled:opacity-50"
         >
           {cancelLabel ?? t.emailsAdmin.shared.cancel}
-        </button>
+        </button>}
         <button
           type="submit"
           disabled={submitting || disabled}

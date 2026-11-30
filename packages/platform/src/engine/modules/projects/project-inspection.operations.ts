@@ -133,9 +133,16 @@ export function createProjectInspectionOperations(
               deployTarget,
             })
           : null;
+      const mailServiceId = project.isApp && project.appTemplateId === "webmail" && project.workspaceId
+        ? await import("../managed-mail/customer-webmail").then(m => m.dedicatedServiceForProject(organizationId, id))
+        : undefined;
+      const showManagedMail = mailServiceId && await authorization.checkPermissionOnResource(ctx, {
+        resourceType: "mail_server", resourceId: mailServiceId, action: "read",
+      });
       return {
         project: {
           ...presentProject(project),
+          ...(showManagedMail && { managedMailServiceId: mailServiceId }),
           publicEndpoints,
           access,
           options,

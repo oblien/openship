@@ -44,6 +44,7 @@ import { useMailRailOwnsTabs } from "../../_lib/mail-section";
 
 interface MailboxesTabProps {
   onOpenDomains?: () => void;
+  onReviewDns?: (domain: string) => void;
   serverId: string;
   primaryDomain: string;
   selectedDomain: string;
@@ -52,6 +53,7 @@ interface MailboxesTabProps {
 
 export function MailboxesTab({
   onOpenDomains,
+  onReviewDns,
   serverId,
   primaryDomain,
   selectedDomain,
@@ -284,6 +286,9 @@ export function MailboxesTab({
             <Button size="sm" variant="secondary" onClick={openRotatePlatform}>
               <UiIcon name="key" />{t.emailsAdmin.mailboxes.rotateAction}
             </Button>
+          )}
+          {!!mailboxes.length && activeDomain && onReviewDns && (
+            <Button size="sm" variant="secondary" onClick={() => onReviewDns(activeDomain)}>{t.emailsAdmin.overview.reviewDns}</Button>
           )}
           {activeDomain && <Button size="sm" disabled={!inventory || readOnly} onClick={openCreate}>
             <UiIcon name="plus" />{t.emailsAdmin.mailboxes.addMailbox}

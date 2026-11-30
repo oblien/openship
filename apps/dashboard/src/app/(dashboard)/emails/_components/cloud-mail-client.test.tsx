@@ -8,6 +8,7 @@ import * as clipboard from "@/lib/clipboard";
 import { PlatformProvider } from "@/context/PlatformContext";
 import { ModalProvider } from "@/context/ModalContext";
 import { EmailPlans } from "@/components/billing/EmailPlans";
+import { DedicatedMailApp } from "./cloud-mail-client";
 import { MailConsole } from "./mail-console";
 import { InstanceSending } from "./admin/instance-sending";
 import MailWizardPage from "../../apps/new/mail/page";
@@ -774,20 +775,18 @@ it("shows dedicated inbox DNS before offering the connected provider and defers 
   await renderView("serviceId=" + id);
   expect(container.textContent).toContain("Webmail gets an OpenShip address");
   expect(container.textContent).not.toContain("Manage webmail address");
-  const input = container.querySelector<HTMLInputElement>('input[placeholder="example.com"]')!;
+  const input = container.querySelector<HTMLInputElement>('input[name="domain"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "example.org");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  await act(async () => buttonNamed("Review DNS records").click());
   expect(container.textContent).toContain("_openship-mail.example.org");
   expect(container.textContent).toContain("2001:db8::7");
-  expect(container.textContent).not.toContain("MX");
+  expect(container.textContent).toContain("Publish the MX after");
+  expect(h.inboxDnsApply).not.toHaveBeenCalled();
   expect(h.inboxDnsPlan).not.toHaveBeenCalled();
-  const disclosure = container.querySelector("details")!;
-  await act(async () => {
-    disclosure.open = true;
-    disclosure.dispatchEvent(new Event("toggle"));
-  });
+  await act(async () => container.querySelector<HTMLButtonElement>('[role="tab"][id$="-tab-provider"]')!.click());
   expect(h.inboxDnsPlan).toHaveBeenCalledWith(id, { domain: "example.org", stage: "setup" });
   expect(h.inboxDnsApply).not.toHaveBeenCalled();
   h.summary.mockResolvedValue({ product: "dedicated", plan: "business", service: {
@@ -795,6 +794,12 @@ it("shows dedicated inbox DNS before offering the connected provider and defers 
   } });
   await act(async () => buttonNamed("Verify and set up mail").click());
   expect(h.configureInboxDomain).toHaveBeenCalledWith(id, "example.org");
+  expect(h.replace).toHaveBeenCalledWith("/projects/customer-app/overview");
+  h.query = "serviceId=unrelated";
+  await act(async () => root.render(<PlatformProvider selfHosted={false} deployMode="cloud" authMode="cloud">
+    <I18nProvider><ModalProvider><DedicatedMailApp projectId="customer-app" serviceId={id} /></ModalProvider></I18nProvider>
+  </PlatformProvider>));
+  expect(h.summary).toHaveBeenLastCalledWith(id, "service");
   expect(container.textContent).toContain("MX");
   expect(container.textContent).toContain("mail.example.org");
   expect(container.querySelector('a[href="/projects/customer-app/domains"]')?.textContent).toBe("Manage webmail address");
@@ -1341,10 +1346,15 @@ it("opens a purchased Business plan before VM enrollment and resumes inbox setup
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(domainField, "studio.test");
     domainField.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  expect(container.textContent).toContain("_openship-mail.studio.test");
+  h.connectDomain.mockResolvedValue({ id: "studio", domain: "studio.test", state: "pending_dns",
+    records: [{ type: "TXT", name: "_oblien-mail.studio.test", value: "verify=preview", status: "pending" }] });
+  expect(buttonNamed("Review DNS records")).toBeDefined();
+  expect(domainField.form?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
   expect(container.textContent).not.toContain("AAAA");
   await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-  expect(h.configureInboxDomain).toHaveBeenCalledWith(id, "studio.test", true);
+  expect(h.configureInboxDomain).toHaveBeenCalledWith(id, "studio.test", true, "studio");
+  expect(container.textContent).toContain("_oblien-mail.studio.test");
+  expect(container.textContent).not.toContain("_openship-mail.studio.test");
   h.configureInboxDomain.mockClear();
 
   h.summary.mockResolvedValue({ ...result, service: { ...service, provisioning: "network",

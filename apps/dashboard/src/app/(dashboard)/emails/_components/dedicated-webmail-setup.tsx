@@ -14,11 +14,12 @@ import { managedMailApi } from "@/lib/api/managed-mail";
 import { DedicatedInboxSetup } from "./dedicated-inbox-setup";
 import { MailWelcomeCard } from "./cloud-mail-access";
 
-export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, inboxDomainDraft, needsHostAssignment, projectId, onSaved, onRefresh }: {
+export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, inboxDomainDraft, inboxSenderId, needsHostAssignment, projectId, onSaved, onRefresh }: {
   serviceId: string | null;
   address?: WebmailAddress;
   hostname?: string;
   inboxDomainDraft?: string;
+  inboxSenderId?: string;
   needsHostAssignment?: boolean;
   dns?: { ipv6: string; domain?: string };
   projectId?: string;
@@ -45,10 +46,10 @@ export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, inbox
   }
   const hostStatus = needsHostAssignment ? <Link className="underline" href="/support?new=1&topic=billing">{copy.requestMailHost}</Link> : null;
   if (serviceId && (dns?.domain || step === "inboxes"))
-    return <DedicatedInboxSetup serviceId={serviceId} dns={dns} draft={inboxDomainDraft} hostStatus={hostStatus}
+    return <DedicatedInboxSetup allowSending serviceId={serviceId} dns={dns} draft={inboxDomainDraft} senderId={inboxSenderId} hostStatus={hostStatus}
       onBack={() => setStep("overview")} onVerified={onRefresh} />;
 
-  if (step === "address" && !projectId) return (
+  if (step === "address" && (!projectId || !address)) return (
     <section className="max-w-2xl space-y-6 rounded-2xl bg-card p-6 sm:p-8">
       <div>
         <h2 className="text-xl font-medium">{copy.webmailAddress}</h2>

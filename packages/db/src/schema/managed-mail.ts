@@ -46,10 +46,12 @@ export type DedicatedMailOrder = {
   fundedVmNamespace?: string;
   /** User input only. Installation reads the verified worker.customerDns.domain. */
   inboxDomainDraft?: string;
+  /** Billing-authorized sender to connect when the installation is ready. */
+  inboxSenderId?: string;
 };
 
 export type MailChangeIntent = CloudSubscriptionChangeIntent & {
-  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner" | "webmailAddress" | "webmailDraft" | "reservedGrant" | "fundedVmNamespace" | "inboxDomainDraft">;
+  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner" | "webmailAddress" | "webmailDraft" | "reservedGrant" | "fundedVmNamespace" | "inboxDomainDraft" | "inboxSenderId">;
   restartWorkloads?: CloudWorkspaceOperation["restartWorkloads"];
 };
 

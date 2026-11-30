@@ -74,11 +74,18 @@ function MailRedirect({ href, label }: { href: string; label?: string }) {
   );
 }
 
+export function DedicatedMailApp({ projectId, serviceId }: { projectId: string; serviceId: string }) {
+  const org = useSyncExternalStore(subscribeActiveOrganization, getActiveOrganizationId, () => null);
+  return <CloudMailService key={org + ":" + projectId + ":" + serviceId} organizationId={org} app={{ projectId, serviceId }} />;
+}
+
 function CloudMailService({
   organizationId,
   instanceHref,
+  app,
 }: {
   organizationId: string | null;
+  app?: { projectId: string; serviceId: string };
   instanceHref?: string;
 }) {
   const { t } = useI18n();
@@ -90,8 +97,8 @@ function CloudMailService({
   const [busy, setBusy] = useState(false);
   const checkout = useScopedMutation();
   const params = useSearchParams();
-  const selectedService = params.get("serviceId");
-  const requestedView = params.get("mailView");
+  const selectedService = app?.serviceId ?? params.get("serviceId");
+  const requestedView = app ? null : params.get("mailView");
   const accountProduct = selectedService ? null : params.get("mailProduct");
   const landing = !selectedService && !requestedView && !accountProduct &&
     !["tab", "senderId", "senderView", "domain"].some(key => params.has(key));
@@ -207,6 +214,14 @@ function CloudMailService({
     return <MailRedirect href={serviceHref(privateHost.id)} label={copy.openDashboard} />;
   const service = dedicatedSetup || selectedSending ? null : data?.service;
   const webmailProject = service?.webmailProjectId && encodeURIComponent(service.webmailProjectId);
+  if (app && data && (service?.id !== app.serviceId || service?.webmailProjectId !== app.projectId))
+    return <p role="alert" className="text-sm text-muted-foreground">This mail service is no longer linked to this app.</p>;
+  if (!app && webmailProject && service?.placement === "dedicated" && requestedView !== "connect") {
+    const tab = new URLSearchParams(params.toString());
+    for (const key of ["serviceId", "mailProduct", "organizationId"]) tab.delete(key);
+    const target = projectEnvironmentHref(webmailProject, "overview");
+    return <MailRedirect href={tab.size ? target + "?" + tab : target} label={copy.openDashboard} />;
+  }
   const webmail = service && !service.provisioning && service.webmailUrl ? new URL(service.webmailUrl) : null;
   const checkoutError = service?.provisioning === "payment" ? checkout.error : null;
   const capacity = data?.limits;
@@ -229,7 +244,7 @@ function CloudMailService({
   const displayedPlan = dedicatedSetup ? pendingReservedPlan : mailboxView ? data?.mailboxPlan ?? data?.plan : data?.plan;
   const subscriptionTarget = mailboxView && data?.subscriptionPlan?.product === "sending" ? undefined : data?.subscriptionTarget;
   const backToMail = connecting || (sending && !senderPlan);
-  const backHref = backToMail
+  const backHref = app ? "/emails" : backToMail
     ? href("overview")
     : choices.length > 1 || (selectedService && error)
       ? serviceHref()
@@ -346,7 +361,7 @@ function CloudMailService({
                 <Link href={billingHref}>{copy.resumeCheckout}</Link>
               </Button>
             )}
-            <DropdownMenu
+            {!app && <DropdownMenu
               triggerLabel={copy.options}
               actions={[
                 {
@@ -368,7 +383,7 @@ function CloudMailService({
                   onClick: () => go(webmailProject ? projectEnvironmentHref(webmailProject, "overview") : "/apps"),
                 },
               ]}
-            />
+            />}
           </div>
         )}
       </header>

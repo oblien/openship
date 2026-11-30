@@ -7,7 +7,8 @@ import {
   enrollDedicatedVm,
   publishDedicatedDkim,
 } from "./dedicated-fleet";
-import { prepareCustomerWebmail, prepareCustomerWebmailDraft } from "./customer-webmail";
+import { prepareCustomerWebmail, prepareCustomerWebmailDraft, webmailContext } from "./customer-webmail";
+import { connectHostedSending } from "./hosted-sending";
 import { customerOwnsWebmail } from "./dedicated-contract";
 import { provisionDedicatedOrder } from "./dedicated";
 import { sendingNamespace } from "./billing";
@@ -106,12 +107,17 @@ export async function warmMailFleet() {
   }
   const inventory: MailEngine[] = mailEngines();
   const profile = dedicatedFleet();
-  if (profile) {
-    for (const row of await repos.managedMail.preparingOrders()) {
-      if (inventory.some((slot) => slot.providerVmId === row.cloudServerId)) continue;
+  for (const row of await repos.managedMail.preparingOrders()) {
+    // The catalog draft only needs the customer's funded Apps destination.
+    if (customerOwnsWebmail(row.order) && row.order && !row.order.webmailProjectId && !row.engine) {
       try {
-        if (row.order?.worker && row.order.webmailAddress && !row.order.webmailProjectId && !row.engine)
-          await prepareCustomerWebmailDraft(row.organizationId!, row.id);
+        await prepareCustomerWebmailDraft(row.organizationId!, row.id);
+      } catch {
+        diagnostics.warn("managed-mail", "Dedicated Webmail App setup will retry.", { serviceId: row.id });
+      }
+    }
+    if (profile && !inventory.some((slot) => slot.providerVmId === row.cloudServerId)) {
+      try {
         const enrolled = enrolledMailEngine(row, profile);
         if (enrolled) inventory.push(enrolled);
         else
@@ -166,8 +172,16 @@ export async function warmMailFleet() {
               ? () => prepareCustomerWebmail({ ...pending, hostname: engine.hostname })
               : undefined,
           });
-          if (ready)
+          if (ready) {
+            if (pending.order?.inboxSenderId) {
+              const current = await repos.managedMail.service(pending.organizationId, pending.id);
+              const projectId = current?.order?.webmailProjectId;
+              if (!projectId || current?.order?.worker?.customerDns?.domain !== engine.hostname.replace(/^mail\./, "")) return;
+              await connectHostedSending(await webmailContext(pending.organizationId), pending.id, pending.order.inboxSenderId,
+                { ...engine, customerProjectId: projectId }, "connect");
+            }
             await repos.managedMail.finishProvisioning(pending.id, pending.organizationId);
+          }
           return;
         }
         if (!(await repos.managedMail.occupied(slot, engine.hostname)))
