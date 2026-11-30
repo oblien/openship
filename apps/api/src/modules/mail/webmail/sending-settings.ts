@@ -1,5 +1,6 @@
 import { customerAppAdmin, customerProjectIdSchema } from "./customer-app-admin";
-import { CUSTOMER_WEBMAIL_PROJECT_HEADER, managedMailNamespacePattern } from "@repo/contracts/managed-mail";
+import { dedicatedMailInstallerBinding } from "@repo/platform/engine/modules/managed-mail/installer-binding";
+import { CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_DEDICATED_VM_HEADER, MAIL_SERVICE_HEADER, managedMailNamespacePattern } from "@repo/contracts/managed-mail";
 import { isWebmailOnMailServer } from "@repo/contracts";
 import { cloudRuntimeTarget } from "@repo/platform/engine/config/env";
 import { patPrefix } from "@repo/platform/engine/lib/pat";
@@ -34,8 +35,19 @@ async function requireDedicatedWorker(c: Context, serverId: string) {
   const ctx = getRequestContext(c);
   if (workerTenant(c) || ctx.principalKind !== "pat" || !ctx.sessionId.startsWith("pat:"))
     throw new AppError("Dedicated mail worker credentials required.", 403);
-  await permission.assert(ctx, { resourceType: "server", resourceId: serverId, action: "admin" });
   const server = await repos.server.getInOrganization(serverId, ctx.organizationId);
+  const serviceId = c.req.header(MAIL_SERVICE_HEADER);
+  const vmId = c.req.header(MAIL_DEDICATED_VM_HEADER);
+  if (serviceId !== undefined || vmId !== undefined) {
+    if (!serviceId || !vmId || server?.name !== serviceId || server.sshUser !== vmId)
+      throw new AppError("Dedicated mail assignment does not match this VM.", 403);
+    if (server.mailInstallerBinding && server.mailInstallerBinding === dedicatedMailInstallerBinding(ctx, server)) {
+      await permission.assert(ctx, { resourceType: "mail_server", resourceId: serverId, action: "admin" });
+      return;
+    }
+  }
+  // Operator-managed installations predating delegated VM enrollment use their original server grant.
+  await permission.assert(ctx, { resourceType: "server", resourceId: serverId, action: "admin" });
   if (!server?.sshHost || server.workspaceId) throw new AppError("Dedicated mail requires a registered VM.", 409);
 }
 

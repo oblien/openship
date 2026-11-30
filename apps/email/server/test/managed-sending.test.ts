@@ -323,6 +323,8 @@ test('a linked server submits with its OpenShip domain key and preserves the ret
     expect(new Headers(first?.headers).get('authorization')).toBe('Bearer ' + credentials.key);
     expect(first?.body).toBe(retry?.body);
     expect(JSON.parse(String(first?.body))).toEqual({ from: mailbox.user, to: input.to, subject: input.subject, text: input.text, idempotencyKey: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    await expect(deliverMailboxMessage(mailbox, mailbox, { ...input, attachments: [{ filename: 'notes.txt', content: 'Notes' }] }))
+      .rejects.toThrow('full MIME');
     expect(auth).toHaveBeenCalledTimes(2);
     expect(native).not.toHaveBeenCalled();
   } finally {

@@ -22,7 +22,7 @@ type Service = NonNullable<Awaited<ReturnType<typeof repos.managedMail.service>>
 type VmNetwork = ReturnType<Oblien["vm"]>["network"];
 type PublicIPv6 = Awaited<ReturnType<VmNetwork["getPublicIPv6"]>>;
 
-const mailPorts = [25, 80, 443, 587, 993];
+const mailPorts = [25, 80, 443, 465, 587, 993];
 
 function missingMailPorts(state: PublicIPv6) {
   if (state.tcp_allow_all) return [];
@@ -75,7 +75,7 @@ export function enrolledMailEngine(row: Service, fleet = dedicatedFleet()): Mail
   const hostname = mailHostname(domain);
   const expiry = row.order.worker.sshExpiresAt;
   return {
-    ...(expiry && { ensureInstallerAccess: async () => {
+    ...(expiry && { dedicatedServiceId: row.id, ensureInstallerAccess: async () => {
       if (Date.parse(expiry) <= Date.now()) await renewDedicatedWorkerAccess(row, fleet, new Date(), true);
     } }),
     origin: fleet.origin,
