@@ -416,6 +416,23 @@ describe("permanent configuration ownership", () => {
     }
   });
 
+  it("links Compose project Settings to the configuration wizard", async () => {
+    api.services.mockResolvedValue({ success: true, services: [{ id: "cache", name: "redis", kind: "compose" }] });
+    await mountProject("docker-compose", <BuildSettings />, {
+      composePath: "compose.yml",
+      gitOwner: "acme",
+      gitRepo: "stack",
+      gitProvider: "github",
+    });
+    const link = host.querySelector<HTMLAnchorElement>('a[href^="/deploy/"]');
+    expect(link).not.toBeNull();
+    expect(link?.textContent).toContain("Edit Configuration");
+    const url = new URL(link!.href);
+    expect(url.searchParams.get("projectId")).toBe("project");
+    expect(url.searchParams.get("mode")).toBe("config");
+    expect(host.querySelector('a[href$="/application/settings"]')).toBeNull();
+  });
+
   it("saves only edited app configuration inline without touching environment or deploying", async () => {
     api.setOptions.mockResolvedValue({ success: true, data: { ...saved, buildCommand: "bun run build:production" } });
     await mountProject("nextjs", <ApplicationSettingsForm />, { options, runtimeMode: "bare" });

@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_GIT_PROVIDER, hasProjectRepository, isServicesFramework } from "@repo/core";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import React, { useState } from "react";
 import Link from "next/link";
@@ -7,6 +8,7 @@ import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useI18n } from "@/components/i18n-provider";
 import { BuildCacheMigration } from "@/components/project-settings/DeploymentAutomation";
 import { projectApplication } from "@/lib/project-application";
+import { encodeLocalSlug, encodeProjectSlug, encodeRepoSlug } from "@/utils/repoSlug";
 import { EnvVarsEditor } from "./EnvVarsEditor";
 import { ResourceSettings } from "./ResourceSettings";
 
@@ -61,6 +63,22 @@ export const BuildSettings = () => {
   const { projectData, servicesData, id } = useProjectSettings();
   const { t } = useI18n();
   const application = projectApplication(projectData, servicesData.services);
+  const composeConfigurationHref =
+    !application &&
+    !projectData.isApp &&
+    (Boolean(projectData.composePath?.trim()) || isServicesFramework(projectData.framework))
+      ? `/deploy/${
+          hasProjectRepository(projectData) && projectData.gitOwner && projectData.gitRepo
+            ? encodeRepoSlug(
+                projectData.gitOwner,
+                projectData.gitRepo,
+                projectData.gitProvider ?? DEFAULT_GIT_PROVIDER,
+              )
+            : projectData.localPath
+              ? encodeLocalSlug(projectData.localPath)
+              : encodeProjectSlug(id)
+        }?${new URLSearchParams({ projectId: id, mode: "config" }).toString()}`
+      : null;
 
   if (projectData.framework === "webmail") {
     return (
@@ -87,6 +105,23 @@ export const BuildSettings = () => {
               className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
             >
               {t.projectDetail.services.detail.tabs.settings}
+              <UiIcon name="arrow-right" className="size-3.5 rtl:rotate-180" />
+            </Link>
+          }
+        />
+      )}
+      {composeConfigurationHref && (
+        <SectionCard
+          icon="sliders"
+          iconTone="orange"
+          title={t.projectSettings.build.runtime.title}
+          description={t.projectSettings.build.composeConfiguration.description}
+          actions={
+            <Link
+              href={composeConfigurationHref}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
+            >
+              {t.importProject.composeDeployment.editConfiguration}
               <UiIcon name="arrow-right" className="size-3.5 rtl:rotate-180" />
             </Link>
           }

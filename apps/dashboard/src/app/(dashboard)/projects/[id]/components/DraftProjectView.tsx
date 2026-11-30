@@ -58,7 +58,7 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
   // A draft edits its config in the deploy WIZARD — the single edit owner — not
   // in the project's own (read-only) Configuration tab. `mode=config` opens the
   // wizard's config step and SAVES without deploying, so the draft stays a draft.
-  // This is the same deep-link the live project's Configuration tab links out to.
+  // Live Compose projects link to the same deep-link from Settings; single apps edit inline.
   const goToConfig = useCallback(() => {
     const pid = projectData?.id;
     if (!pid) return;
