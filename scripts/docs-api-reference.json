@@ -4122,6 +4122,12 @@
       "section": "Managed sending",
       "description": "Submit text or HTML with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
       "route": "POST /api/mail/send"
+    },
+    "servers.getFirewall": {
+      "page": "servers",
+      "section": "Connected VMs",
+      "description": "Read the connected VM’s private, Edge and public TCP firewall rules, with its firewall revision. The VM owner must grant firewall read access.",
+      "route": "GET /api/system/servers/:id/firewall"
     }
   },
   "http": {
@@ -5701,6 +5707,26 @@
       "page": "mail",
       "section": "Tenant-scoped worker endpoints",
       "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "POST /api/billing/namespace-link": {
+      "page": "billing",
+      "section": "Hosted account management",
+      "description": "Open a single-use dashboard link for the selected partner-owned namespace. Requires an authorized organization administrator and a signed-in browser session."
+    },
+    "POST /api/billing/namespace-purchase": {
+      "page": "billing",
+      "section": "Hosted account management",
+      "description": "Exchange a short-lived partner order ticket for a quote or checkout within the namespace bound to the ticket."
+    },
+    "GET /api/system/servers/purchase-providers": {
+      "page": "servers",
+      "section": "Connected VMs",
+      "description": "List the providers and regions offering server checkout to the current organization. An empty list means this installation has no purchase provider."
+    },
+    "POST /api/system/servers/purchase-link": {
+      "page": "servers",
+      "section": "Connected VMs",
+      "description": "Create a hosted checkout link for a listed provider and region. Requires an organization administrator using a signed-in browser session."
     }
   }
 }

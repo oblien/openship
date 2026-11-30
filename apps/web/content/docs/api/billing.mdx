@@ -496,6 +496,13 @@ closure and resource cleanup.
 | Receive authenticated Oblien billing events. | HTTP only | `POST /api/billing/oblien-webhook`<br />`Handler authentication` |
 | Retired Stripe webhook; returns 410 without changing billing. | HTTP only | `POST /api/billing/webhook/stripe`<br />`Handler authentication` |
 
+### Hosted account management
+
+| Operation | SDK | REST API |
+| --- | --- | --- |
+| Open a single-use dashboard link for the selected partner-owned namespace. Requires an authorized organization administrator and a signed-in browser session. | HTTP only | `POST /api/billing/namespace-link`<br />`billing:admin` |
+| Exchange a short-lived partner order ticket for a quote or checkout within the namespace bound to the ticket. | HTTP only | `POST /api/billing/namespace-purchase`<br />`Handler authentication` |
+
 {/* api-operations:end */}
 
 ## Manage from the CLI
