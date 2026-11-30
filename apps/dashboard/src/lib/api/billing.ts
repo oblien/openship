@@ -40,7 +40,7 @@ export interface BillingState {
   plan?: ApiPlan | null;
   subscription?: BillingSubscription | null;
   complimentary?: BillingStateContract["complimentary"];
-  capabilities?: { portal: boolean; cancellation: boolean; resumption?: boolean; subscriptionChange: boolean };
+  capabilities?: { namespaceDashboard?: boolean; portal: boolean; cancellation: boolean; resumption?: boolean; subscriptionChange: boolean };
   /** Included milli-credits: zero without a plan; null for unknown or custom allowances. */
   monthlyCreditLimit: number | null;
   /** Display-only: out of credits (Oblien is the real enforcer). */

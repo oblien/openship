@@ -117,7 +117,9 @@ function PlanContent({
       {header(
         state?.plan?.name ?? (server.planTierId === "free" ? pendingPurchase?.name : undefined),
       )}
-      <NamespaceDashboardLink key={workspaceId} workspaceId={workspaceId} />
+      {state?.capabilities?.namespaceDashboard && (
+        <NamespaceDashboardLink key={workspaceId} workspaceId={workspaceId} />
+      )}
       <PlanDetailTabs
         value={tab}
         href={href}
