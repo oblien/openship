@@ -956,6 +956,8 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/mail/admin/:serverId/platform-mailbox/rotate` | Rotates the platform’s private mail-delivery credential. Use the mail-server settings; this is not a user mailbox. |
 | `DELETE /api/mail/admin/:serverId/relay` | Changes server-wide delivery from relay to direct SMTP. Manage relay identity and removal together in the mail-server settings. |
 | `POST /api/mail/admin/:serverId/relay` | Configures outbound delivery credentials and provider identity in the mail-server settings; MCP can inspect the resulting relay state. |
+| `GET /api/mail/admin/:serverId/smtp/sending/:domain` | Configures the dedicated worker's private SMTP relay. |
+| `PUT /api/mail/admin/:serverId/smtp/sending/:domain` | Configures the dedicated worker's private SMTP relay. |
 | `POST /api/mail/admin/:serverId/tenant-access` | Operator enrollment for shared mail. |
 | `POST /api/mail/admin/:serverId/tenant-access/:mailTenant/:serviceId/domains` | Operator attestation of a hosted tenant’s verified sender domain. |
 | `PUT /api/mail/admin/:serverId/webmail/hosting` | Assigns an operator-managed private webmail deployment. |
@@ -982,6 +984,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/mail/managed/plans/:id/change/cancel` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/plans/:id/change/preview` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/portal` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/managed/reservation/inbox-setup` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `PUT /api/mail/managed/reservation/webmail-address` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/managed/services/:serverId` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/services/:serverId/cancel` | Manage hosted mail and its credentials in the Emails dashboard. |
@@ -992,6 +995,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/mail/managed/services/:serverId/portal` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/services/:serverId/resume` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `PUT /api/mail/managed/services/:serverId/webmail-address` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/managed/services/:serverId/webmail-app` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/send` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `PUT /api/mail/sending/caps/domains` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `PUT /api/mail/sending/caps/senders` | Manage hosted mail and its credentials in the Emails dashboard. |

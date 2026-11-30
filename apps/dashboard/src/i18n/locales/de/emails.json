@@ -116,7 +116,7 @@
     "manageWebmailAddress": "Webmail-Adresse verwalten",
     "webmailFirstTitle": "Webmail-Adresse einrichten",
     "webmailFirstDescription": "Wähle die Adresse, unter der dein Team E-Mails liest. Postfach-Domains und Versand kannst du später einrichten.",
-    "chooseWebmailAddress": "Webmail-Adresse einrichten",
+    "setupWebmail": "Webmail einrichten",
     "webmailAddress": "Webmail-Adresse",
     "webmailAddressHelp": "Wähle die Adresse, die dein Team im Browser öffnet.",
     "saveAddress": "Webmail-Adresse speichern",
@@ -132,7 +132,7 @@
       "running": "Läuft",
       "failed": "Deployment fehlgeschlagen"
     },
-    "engineStates": {
+    "engineStates": { "ready": "Bereit",
       "connecting": "Wartet auf die VM-Verbindung",
       "access_denied": "Zugriff für das Installationsprogramm verweigert",
       "awaiting_domain": "Wartet auf die Domainverifizierung",

@@ -1435,6 +1435,10 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
       capacity: checkout.offer.capacity,
     },
   });
+  if (mode === "operator-dns") {
+    // Existing address-first installations retain their operator-managed technical domain.
+    await repos.managedMail.updateOrder(org, row!.id, { order: { ...row!.order!, webmailAddress: { mode: "free", domain: "legacy-webmail" } } });
+  }
   const vm = { id: "vm-" + mode, namespace: row!.billingNamespace, slug: row!.billingNamespace };
   h.vmCreate.mockResolvedValue(vm);
   h.vmRead.mockResolvedValue(vm);
@@ -2035,9 +2039,9 @@ it.each([["mailboxes", "mailboxes"], ["sending", "sending"], ["sending", "mailbo
   },
 );
 
-it.each(["legacy", "address-first", "app-first"])("installs the customer catalog App on the funded VM and preserves its routes (%s)", async sequence => {
+it.each(["legacy", "address-first", "mail-first"])("installs the customer catalog App on the funded VM and preserves its routes (%s)", async sequence => {
   const early = sequence !== "legacy";
-  const appFirst = sequence === "app-first";
+  const mailFirst = sequence === "mail-first";
   const owner = await seedOwner({ instanceAdmin: true });
   const { orgId } = owner;
   const { dedicatedOrderTerms, dedicatedOffer, dedicated } = await import("@repo/platform/engine/modules/managed-mail/dedicated");
@@ -2057,6 +2061,7 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
     placement: "dedicated", prepare: true, webmailUrl: "https://legacy.test" };
   h.engines = JSON.stringify([worker]);
   let occupied = true;
+  let additionalDomain = false;
   const senderId = "studio-sender";
   const { cloudRuntimeTarget } = await import("@repo/core");
   const apiOrigin = new URL(cloudRuntimeTarget.api).origin;
@@ -2070,16 +2075,17 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
   vi.stubGlobal("fetch", vi.fn(async (url: URL, init: RequestInit) => {
     if (url.pathname.endsWith("/status")) return Response.json({ serverId: worker.serverId, domain: host.slice(5),
       finishedAt: new Date().toISOString(), engine: { running: true, flavor: "container" } });
-    if (url.pathname.endsWith("/domains")) return Response.json({ domains: [{ domain: occupied ? "other.test" : host.slice(5) }] });
+    if (url.pathname.endsWith("/domains")) return Response.json({ domains: [{ domain: occupied ? "other.test" : host.slice(5) }, ...(additionalDomain ? [{ domain: "second.example" }] : [])] });
     if (url.pathname.endsWith("/webmail/hosting")) return bind(init);
-    if (appFirst && url.pathname.endsWith("/domains/" + host.slice(5))) return Response.json({ domain: { domain: host.slice(5), active: true } });
-    if (appFirst && url.pathname.endsWith("/webmail/sending/" + host.slice(5))) {
+    if (mailFirst && url.pathname.endsWith("/domains/" + host.slice(5))) return Response.json({ domain: { domain: host.slice(5), active: true } });
+    if (mailFirst && (url.pathname.endsWith("/webmail/sending/" + host.slice(5)) || url.pathname.endsWith("/smtp/sending/" + host.slice(5)))) {
       if (init.method === "PUT") {
         const { keyId, namespace, apiOrigin: source } = JSON.parse(String(init.body));
         expect(source).toBe(apiOrigin);
         relay = { keyId, namespace, apiOrigin, relayKeyId: keyId };
       }
-      return Response.json({ apiRelay: true, relayOrigin: apiOrigin, sending: relay });
+      return Response.json({ apiRelay: true, relayOrigin: apiOrigin, sending:
+        url.pathname.includes("/smtp/") || relay?.keyId !== (await repos.managedMail.service(orgId, id))?.order?.bootstrapRelayKeyId ? relay : null });
     }
     throw new Error("Unexpected worker operation: " + url.pathname);
   }));
@@ -2118,37 +2124,17 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
         plan: "business", service: { id, provisioning: "vm", webmailSetup: {} },
       });
       const address = { mode: "free", domain: "webmail-" + crypto.randomUUID().slice(0, 8) };
-      if (!appFirst) expect((await call(owner, path + "/webmail-address", address, "PUT")).status).toBe(200);
+      if (!mailFirst) expect((await call(owner, path + "/webmail-address", address, "PUT")).status).toBe(200);
       expect((await current()).cloudServerId).toBeNull();
       await repos.managedMail.updateOrder(orgId, id, { cloudServerId: vm });
       h.engines = "[]";
       await warmMailFleet();
       expect((await current()).order?.worker).toBeUndefined();
       h.engines = JSON.stringify([worker]);
-      draftId = (await current()).order?.webmailProjectId;
-      expect(draftId).toBeTruthy();
-      if (appFirst) {
-        const { dedicatedServiceForProject } = await import("@repo/platform/engine/modules/managed-mail/customer-webmail");
-        expect(await dedicatedServiceForProject(orgId, draftId!)).toBe(id);
-        expect(await dedicatedServiceForProject("unrelated-workspace", draftId!)).toBeUndefined();
-        expect((await repos.service.listByProject(draftId!))[0]?.exposed).toBe(false);
-        h.engines = "[]";
-        // A lost catalog draft used to strand the funded order on /emails.
-        await db.delete(schema.project).where(eq(schema.project.id, draftId!));
-        await warmMailFleet();
-        const restored = (await current()).order?.webmailProjectId;
-        expect(restored).toBeTruthy();
-        expect(restored).not.toBe(draftId);
-        draftId = restored;
-        const saveAddress = () => call(owner, path + "/webmail-address", address, "PUT");
-        expect((await saveAddress()).status).toBe(200);
-        expect((await saveAddress()).status).toBe(200);
-        await warmMailFleet();
-        await warmMailFleet();
-        expect(build).toHaveBeenCalledTimes(1);
-        expect((await saveAddress()).status).toBe(200);
-        expect((await current()).order?.webmailProjectId).toBe(draftId);
-        h.engines = JSON.stringify([worker]);
+      const openApp = () => call(owner, path + "/webmail-app", {}, "POST");
+      if (mailFirst) {
+        expect((await current()).order?.webmailProjectId).toBeUndefined();
+        expect((await openApp()).status).toBe(409);
         const domain = host.slice(5);
         const sender = { id: senderId, domain, state: "pending_dns", records: [
           { type: "TXT", name: "_oblien-mail." + domain, value: "verify=claim" },
@@ -2183,8 +2169,80 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
         expect(h.proof).not.toHaveBeenCalled();
         h.mail.tenants.ensure.mockResolvedValue({ namespace: sendingNamespace(orgId), holds: [] });
         h.mail.tenants.getPolicy.mockResolvedValue({ revision: 1 });
+        expect((await openApp()).status).toBe(409);
+        await warmMailFleet();
+        expect((await current()).order?.readyMailHost).toBeUndefined();
+        occupied = false;
+        await warmMailFleet();
+        expect((await current()).order?.readyMailHost).toBe(host);
+        expect((await current()).order?.webmailProjectId).toBeUndefined();
+        expect((await current()).order?.bootstrapRelayKeyId).toBeTruthy();
+        expect(await (await call(owner, "/managed/" + id + "/sending/" + senderId + "?serviceId=" + id)).json()).toEqual({ configured: true });
+        additionalDomain = true;
+        const result = await openApp();
+        expect(result.status, await result.clone().text()).toBe(200);
+        const app = await result.json();
+        expect(app.view).toBe("installer");
+        expect(await (await openApp()).json()).toEqual(app);
+        const other = await seedOwner({ instanceAdmin: true });
+        expect((await call(other, path + "/webmail-app", {}, "POST")).ok).toBe(false);
       }
-      expect((await current()).hostname).toBe(appFirst ? host : null);
+      draftId = (await current()).order?.webmailProjectId;
+      expect(draftId).toBeTruthy();
+      if (mailFirst) {
+        const { dedicatedServiceForProject } = await import("@repo/platform/engine/modules/managed-mail/customer-webmail");
+        expect(await dedicatedServiceForProject(orgId, draftId!)).toBe(id);
+        expect(await dedicatedServiceForProject("unrelated-workspace", draftId!)).toBeUndefined();
+        expect((await repos.service.listByProject(draftId!))[0]?.exposed).toBe(false);
+        h.engines = "[]";
+        // A lost catalog draft used to strand the funded order on /emails.
+        await db.delete(schema.project).where(eq(schema.project.id, draftId!));
+        expect((await openApp()).status).toBe(200);
+        const restored = (await current()).order?.webmailProjectId;
+        expect(restored).toBeTruthy();
+        expect(restored).not.toBe(draftId);
+        draftId = restored;
+        const { setDraftWebmailRoute } = await import("@repo/platform/engine/modules/mail/webmail/webmail-install.service");
+        const { webmailContext } = await import("@repo/platform/engine/modules/managed-mail/customer-webmail");
+        const ctx = await webmailContext(orgId);
+        const project = (await repos.project.findById(draftId!))!;
+        const [webmail] = await repos.service.listByProject(project.id);
+        const settings = await repos.project.getEnvMap(project.id, "production", webmail!.id);
+        for (const key of ["SESSION_ENCRYPTION_KEY", "BRANDING_ADMIN_TOKEN", "OPENSHIP_SENDING_ADMIN_TOKEN"])
+          expect(Boolean(settings[key])).toBe(true);
+        const { getAppProjectSettings, updateAppProjectSettings } = await import("@repo/platform/engine/modules/apps/app-settings.service");
+        const { values } = await getAppProjectSettings(ctx, project.id);
+        expect(values).toContainEqual(expect.objectContaining({ key: "DEFAULT_IMAP_PORT", value: "993", set: true }));
+        // Older dedicated customers may have a running Webmail deployment with no route.
+        await builds.requestBuildAccess(ctx, { projectId: project.id, serverId: project.serverId!, deployTarget: "cloud", serviceDeploymentMode: "services" });
+        const oldOrder = (await current()).order!;
+        await updateAppProjectSettings(ctx, project.id, [{ service: webmail!.name, key: "DEFAULT_IMAP_HOST", value: "127.0.0.1" }]);
+        await repos.managedMail.updateOrder(orgId, id, { order: { ...oldOrder, webmailDraft: true } });
+        expect(await (await openApp()).json()).toEqual({ projectId: project.id, view: "installer" });
+        expect((await getAppProjectSettings(ctx, project.id)).values).toContainEqual(expect.objectContaining({ key: "DEFAULT_IMAP_HOST", value: host }));
+        const restoredSettings = await repos.project.getEnvMap(project.id, "production", webmail!.id);
+        for (const key of ["SESSION_ENCRYPTION_KEY", "BRANDING_ADMIN_TOKEN", "OPENSHIP_SENDING_ADMIN_TOKEN"])
+          expect(restoredSettings[key] === settings[key]).toBe(true);
+        // Concurrent backend attempts can seed a scoped credential only once. Its value stays masked on read.
+        const seed = (value: string) => updateAppProjectSettings(ctx, project.id, [
+          { service: webmail!.name, key: "OPENSHIP_SENDING_KEY", value },
+        ], { defaultsOnly: true });
+        const attempts = await Promise.all([seed("fixture-first"), seed("fixture-second")]);
+        expect(attempts.map(attempt => attempt.count).sort()).toEqual([0, 1]);
+        expect((await getAppProjectSettings(ctx, project.id)).values).toContainEqual({
+          service: "webmail", key: "OPENSHIP_SENDING_KEY", value: "", secret: true, set: true,
+        });
+        build.mockClear();
+        await setDraftWebmailRoute(ctx, project, { mode: "free", domain: address.domain });
+        await warmMailFleet();
+        expect(build).not.toHaveBeenCalled();
+        await builds.requestBuildAccess(ctx, { projectId: project.id, serverId: project.serverId!, deployTarget: "cloud", serviceDeploymentMode: "services" });
+        expect(build).toHaveBeenCalledTimes(1);
+        expect((await current()).order?.webmailProjectId).toBe(draftId);
+        h.engines = JSON.stringify([worker]);
+
+      }
+      expect((await current()).hostname).toBe(mailFirst ? host : null);
       expect(await customerWebmailStatus(await current())).toMatchObject({ projectId: draftId, installed: true });
       expect((await repos.service.listByProject(draftId!))[0]?.domain).toBe(address.domain);
       expect(build).toHaveBeenCalledTimes(1);
@@ -2196,7 +2254,9 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
     await warmMailFleet();
     expect(bind).toHaveBeenCalledOnce();
     const saved = await current();
-    if (appFirst) {
+    if (mailFirst) {
+      expect(saved.order?.webmailDraft).toBeUndefined();
+      expect(saved.order?.bootstrapRelayKeyId).toBeUndefined();
       expect(relay).toMatchObject({ namespace: sendingNamespace(orgId), apiOrigin });
       expect(await repos.personalAccessToken.listMailSendKeys(orgId)).toMatchObject([{ domainId: senderId }]);
     }
@@ -2224,7 +2284,7 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
     expect(await prepareCustomerWebmail(await current())).toBeNull();
     expect(await customerWebmailStatus(await current())).toBeNull();
     expect((await current()).cloudServerId).toBe(vm);
-    expect(build).toHaveBeenCalledTimes(early ? 2 : 1);
+    expect(build).toHaveBeenCalledTimes(early && !mailFirst ? 2 : 1);
     expect(h.vmCreate).not.toHaveBeenCalled();
   } finally {
     build.mockRestore();
@@ -2239,6 +2299,11 @@ it("saves a dedicated grant's webmail address before server enrollment and adopt
   const grant = { plan: "business", dedicated: true, until };
   h.grants = JSON.stringify({ [owner.orgId]: grant });
   const path = "/managed/reservation/webmail-address";
+  const start = () => call(owner, "/managed/reservation/inbox-setup", {}, "POST");
+  const started = await (await start()).json();
+  expect(started.serviceId).toBeTruthy();
+  expect(await (await start()).json()).toEqual(started);
+  expect((await call(other, "/managed/reservation/inbox-setup", {}, "POST")).status).toBe(409);
   const address = { mode: "custom", customDomain: "webmail.example.test" };
   const first = await call(owner, path, address, "PUT");
   expect(first.status).toBe(200);

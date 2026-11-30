@@ -68,7 +68,7 @@ async function load(org: string, target: string) {
 
 type Owner = Awaited<ReturnType<typeof load>>;
 async function readMailVm(row: NonNullable<Owner["row"]>) {
-  if (!row.cloudServerId || row.provisioning)
+  if (!row.cloudServerId || (row.provisioning && (!row.hostname || row.order.readyMailHost !== row.hostname)))
     throw new AppError(
       "Wait for the dedicated mail server to finish setup before expanding its disk.",
       409,
@@ -344,6 +344,10 @@ export async function reconcileMailChange(org: string, target: string) {
         order: {
           ...nextOrder,
           worker: owner.row.order.worker,
+          readyMailHost: owner.row.order.readyMailHost,
+          bootstrapRelayKeyId: owner.row.order.bootstrapRelayKeyId,
+          inboxDomainDraft: owner.row.order.inboxDomainDraft,
+          inboxSenderId: owner.row.order.inboxSenderId,
           webmailProjectId: owner.row.order.webmailProjectId,
           webmailOwner: owner.row.order.webmailOwner,
           webmailAddress: owner.row.order.webmailAddress,

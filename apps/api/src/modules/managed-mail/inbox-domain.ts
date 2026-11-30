@@ -10,7 +10,6 @@ import type { DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
 import { AppError, isValidCustomHostname, mailHostname } from "@repo/core";
 import { repos } from "@repo/db";
 import { dedicated, dedicatedCoverage, orderLock, requireDedicatedSetupPlan } from "@repo/platform/engine/modules/managed-mail/dedicated";
-import { hasDedicatedWebmailAddress } from "@repo/platform/engine/modules/managed-mail/customer-webmail";
 import { enrolledMailEngine } from "@repo/platform/engine/modules/managed-mail/dedicated-fleet";
 import { customerEngine, engineIdentity, requireMailEntitlement } from "@repo/platform/engine/modules/managed-mail/service";
 import { getSendingDomain, verifySenderOwnership } from "@repo/platform/engine/modules/managed-mail/sending";
@@ -38,9 +37,6 @@ async function inboxSetup({ row, domain, hostname }: Awaited<ReturnType<typeof i
     !(await dedicatedCoverage(row))
   )
     throw new AppError("This dedicated server is not ready for domain setup.", 409);
-  if (row.provisioning && !dns.domain && row.order.webmailOwner === "customer" &&
-      !await hasDedicatedWebmailAddress(row))
-    throw new AppError("Choose your webmail address before setting up inboxes.", 409);
   return { row, order: row.order, worker, dns, domain, hostname };
 }
 
@@ -79,15 +75,15 @@ export async function inboxDnsRecords(org: string, serviceId: string, input: Inb
   };
   if (input.stage === "setup" && !setup.row.order.worker?.customerDns) {
     await requireDedicatedSetupPlan(setup.row);
-    if (setup.row.engine || !await hasDedicatedWebmailAddress(setup.row))
-      throw new AppError("Choose your webmail address before setting up inboxes.", 409);
+    if (setup.row.engine)
+      throw new AppError("Mail installation has started. Refresh to see its current DNS records.", 409);
     return ownerRecords();
   }
   const { row, dns } = await inboxSetup(setup);
   if (
     input.stage === "setup"
       ? !row.provisioning || dns.domain
-      : row.provisioning || dns.domain !== domain
+      : (row.provisioning && (!row.hostname || row.order.readyMailHost !== row.hostname)) || dns.domain !== domain
   )
     throw new AppError("Mail setup has changed. Refresh to see the current records.", 409);
   const { aaaa, mx } = dedicatedInboxRecords(serviceId, domain, dns.ipv6);
@@ -108,7 +104,7 @@ export async function configureInboxDomain(org: string, serviceId: string, input
     if (draft) {
       const { row, domain } = setup;
       await requireDedicatedSetupPlan(row);
-      if (row.engine || row.order.worker?.customerDns?.domain || !await hasDedicatedWebmailAddress(row))
+      if (row.engine || row.order.worker?.customerDns?.domain)
         throw new AppError("Mail setup has changed. Refresh to continue.", 409);
       if (senderId) await inboxSender(org, serviceId, senderId, domain);
       await repos.managedMail.updateOrder(org, serviceId, { order: { ...row.order, inboxDomainDraft: domain, inboxSenderId: senderId } });

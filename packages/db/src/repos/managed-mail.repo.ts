@@ -292,8 +292,12 @@ export function createManagedMailRepo(db: Database) {
     async finishProvisioning(id: string, organizationId: string) {
       await db
         .update(services)
-        .set({ provisioning: false })
-        .where(and(eq(services.id, id), eq(services.organizationId, organizationId)));
+        .set({
+          provisioning: false,
+          order: sql`${services.order} - 'webmailDraft' - 'webmailPreviousDeploymentId' - 'bootstrapRelayKeyId'`,
+        })
+        .where(and(eq(services.id, id), eq(services.organizationId, organizationId), eq(services.provisioning, true),
+          or(isNull(services.order), eq(services.orderState, "funded"))));
     },
     async owner(id: string) {
       const [row] = await db

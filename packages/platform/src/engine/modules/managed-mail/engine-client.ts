@@ -95,6 +95,7 @@ export function workerStatus(engine: MailEngine) {
 export async function bindReadyMailEngine(engine: MailEngine, namespace: string, options?: {
   observed?: Awaited<ReturnType<typeof workerStatus>>;
   requireCustomerApp?: boolean;
+  dedicatedMailAlreadyAssigned?: boolean;
   prepareCustomerApp?: () => Promise<string | null>;
 }) {
   const slot = engine.hostname;
@@ -128,7 +129,9 @@ export async function bindReadyMailEngine(engine: MailEngine, namespace: string,
       engine,
       path + "/domains",
     );
-    if (domains.length !== 1 || "mail." + domains[0].domain !== engine.hostname) {
+    // Once assigned, the owner can add more domains before installing Webmail.
+    const hasInstallDomain = domains.some(({ domain }) => "mail." + domain === engine.hostname);
+    if (!hasInstallDomain || (!options?.dedicatedMailAlreadyAssigned && domains.length !== 1)) {
       diagnostics.warn("managed-mail", "Skipping an occupied mail installation.", { slot });
       return false;
     }

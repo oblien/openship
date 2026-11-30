@@ -19,12 +19,19 @@ export async function connectHostedSending(
   domainId: string,
   engine: MailTarget,
   action: "status" | "connect",
+  requestedTransport?: "smtp" | "webmail",
 ) {
   return createProvisionLock("managed-mail:delivery:" + serviceId).run(async () => {
     const org = ctx.organizationId;
-    if (engine.customerProjectId) {
-      const row = await repos.managedMail.service(org, serviceId);
-      const app = row?.order?.webmailProjectId === engine.customerProjectId && await customerWebmailStatus(row);
+    const service = engine.providerVmId && engine.placement === "dedicated"
+      ? await repos.managedMail.service(org, serviceId) : null;
+    const mailOnly = service?.provisioning && service.order?.readyMailHost === engine.hostname &&
+      service.order.inboxSenderId === domainId;
+    const transport = requestedTransport ?? (mailOnly ? "smtp" : "webmail");
+    if (transport === "smtp" && (!engine.providerVmId || engine.placement !== "dedicated" || engine.tenant || engine.hostname !== "mail." + engine.customerDomain))
+      throw new AppError("The SMTP relay requires the assigned dedicated mail domain.", 409);
+    if (transport === "webmail" && engine.customerProjectId) {
+      const app = service?.order?.webmailProjectId === engine.customerProjectId && await customerWebmailStatus(service);
       if (!app || app.projectId !== engine.customerProjectId || !app.installed) {
         if (action === "status") return { configured: false };
         throw new AppError("Deploy the linked Webmail app on its dedicated VM first.", 409);
@@ -53,7 +60,8 @@ export async function connectHostedSending(
     if (!local) return { configured: false };
     if (local.domain.domain !== domain.domain || !local.domain.active)
       throw new AppError("Enable this mailbox domain on the server first.", 409);
-    const path = admin + "/webmail/sending/" + encodeURIComponent(domain.domain);
+    const path = admin + "/" + transport + "/sending/" + encodeURIComponent(domain.domain) +
+      (transport === "smtp" ? "?namespace=" + encodeURIComponent(namespace) : "");
     const origin = new URL(cloudRuntimeTarget.api).origin;
     const read = () =>
       engineRequest<{
@@ -74,13 +82,17 @@ export async function connectHostedSending(
       });
     const grantId = domain.id;
     const current = await read();
+    const smtpKey = transport === "webmail" && engine.customerProjectId
+      ? service?.order?.bootstrapRelayKeyId : undefined;
     const active = await repos.personalAccessToken.listMailSendKeys(org);
     const installed = (s: Awaited<ReturnType<typeof read>>, keyId: string) =>
       s?.apiOrigin === origin &&
       s.namespace === namespace &&
       s.keyId === keyId &&
       s.relayKeyId === keyId;
-    const finishConnection = async () => {
+    const finishConnection = async (installedKeyId: string) => {
+      if (smtpKey && smtpKey !== installedKeyId && active.some(key => key.id === smtpKey && key.domainId === grantId))
+        await repos.personalAccessToken.revokeMailSendKeys(org, { id: smtpKey });
       // Both worker transports have confirmed the managed key. Retire only this installation's
       // legacy credentials, including one left behind if a previous rotation was interrupted.
       const legacyName = "Hosted webmail · " + createHash("sha256")
@@ -94,8 +106,8 @@ export async function connectHostedSending(
       await activateSending(owner);
     };
     if (current && installed(current, current.keyId) && active.some(key => key.id === current.keyId && key.domainId === grantId)) {
-      if (action === "connect") await finishConnection();
-      return { configured: true };
+      if (action === "connect") await finishConnection(current.keyId);
+      return { configured: true, ...(transport === "smtp" && { keyId: current.keyId }) };
     }
     if (action === "status") return { configured: false };
     const retirePrevious = async (stillInUse?: string) => {
@@ -131,7 +143,7 @@ export async function connectHostedSending(
       }
     }
     await retirePrevious();
-    await finishConnection();
-    return { configured: true };
+    await finishConnection(key.id);
+    return { configured: true, ...(transport === "smtp" && { keyId: key.id }) };
   });
 }

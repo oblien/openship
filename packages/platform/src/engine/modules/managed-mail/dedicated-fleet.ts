@@ -167,7 +167,7 @@ export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet)
     const current = await repos.managedMail.service(org, row.id);
     if (current?.order && !current.order.worker && current.cloudServerId === owned.id && current.orderState === "funded") {
       let technicalDomain: string | undefined;
-      if (fleet.dns?.provisionTechnicalDomains && customerOwnsWebmail(current.order) && !current.order.inboxDomainDraft) {
+      if (fleet.dns?.provisionTechnicalDomains && customerOwnsWebmail(current.order) && (current.order.webmailAddress || current.order.webmailProjectId) && !current.order.inboxDomainDraft) {
         technicalDomain = z.hostname().parse(row.id + "." + fleet.dns.domain);
         const provider = resolveDnsProvider(fleet.dns.provider);
         const auth = { apiToken: fleet.dns.token };

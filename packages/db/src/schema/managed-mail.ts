@@ -41,8 +41,12 @@ export type DedicatedMailOrder = {
   /** Retain the assignment after setup. A missing initial draft can be replaced during provisioning. */
   webmailProjectId?: string;
   webmailOwner?: "customer";
+  /** Recorded after the worker confirms a healthy, isolated mail engine and any requested SMTP relay. */
+  readyMailHost?: string;
+  bootstrapRelayKeyId?: string;
   webmailAddress?: WebmailAddress;
-  webmailDraft?: boolean;
+  /** An Apps installer draft waits for the user to confirm its first deployment. */
+  webmailDraft?: boolean | "apps";
   /** A client started before engine setup cannot attest the final backend configuration. */
   webmailPreviousDeploymentId?: string;
   workerAccessDenied?: true;
