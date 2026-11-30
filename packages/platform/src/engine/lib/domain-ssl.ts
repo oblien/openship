@@ -26,6 +26,7 @@ import {
   resolveDnsManager,
   type MatchedDnsManager,
 } from "../modules/dns/dns-credential.service";
+import { resolveProjectLiveDeployTarget } from "../modules/projects/project-deploy-target";
 
 /**
  * The per-domain issuance lock key. EVERY path that can open an ACME order
@@ -479,7 +480,12 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
   if (depId) {
     const dep = await findActiveDeployment(project);
     if (dep) {
-      const meta = (dep.meta ?? {}) as DeploymentMeta;
+      let meta = (dep.meta ?? {}) as DeploymentMeta;
+      if (env.CLOUD_MODE && !meta.serverId && (!meta.deployTarget || meta.deployTarget === "server")) {
+        const target = await resolveProjectLiveDeployTarget(project, dep);
+        if (target.deployTarget === "server" && target.serverId)
+          meta = { ...meta, deployTarget: "server", serverId: target.serverId };
+      }
       try {
         const provider = await resolveSslOnly(meta, dep.organizationId);
         return { ...provider, lockScope: meta.serverId ?? LOCAL_ACME_SCOPE };

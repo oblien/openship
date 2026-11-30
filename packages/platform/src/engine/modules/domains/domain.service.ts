@@ -24,6 +24,7 @@ import {
   ValidationError,
   safeErrorMessage,
   normalizeCustomHostname,
+  ipAddressVersion,
   isValidCustomHostname,
   isWildcardHostname,
   wwwSiblingHostname,
@@ -60,6 +61,7 @@ import {
 import { reconcileProjectRoutes } from "../../lib/route-apply.service";
 import { isManagedEdgeWarningForHostname, releaseManagedHostnames } from "../../lib/managed-edge-proxy";
 import { generateToken } from "../../lib/domain-token";
+import { isPrivateIp } from "../../lib/ssrf-guard";
 import { routableWithoutOwnership } from "../../lib/domain-claims";
 import { untrackedSiteFor } from "../../lib/edge-orphans.service";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
@@ -89,6 +91,7 @@ import {
 } from "../dns/dns-credential.service";
 import type { DnsRecordInput } from "../dns/types";
 import { normalizeName, zoneCandidates } from "../dns/names";
+import { assertServerExecutionTarget } from "../system/server-access";
 import { withDomainDiagnostics } from "./domain-diagnostics";
 
 // ─── List ────────────────────────────────────────────────────────────────────
@@ -930,8 +933,19 @@ async function checkDomain(
     };
   }
 
-  const { target } = platform();
   const external = domain.externalIngress;
+  const { target } = platform();
+  const token = domain.verificationToken ?? generateToken(domain.hostname);
+  // SaaS can also manage customer-owned servers. Their certificates are issued
+  // through the serving edge. External ingress retains the SaaS ownership check.
+  const destination = target === "cloud" && !external
+    ? await resolveCloudDnsDestination(ctx.organizationId, project)
+    : undefined;
+  if (destination?.serverId && !(await verifyTxt(domain.hostname, token))) {
+    const message = verifyMessage(domain.hostname, token, true, false, target);
+    const attempts = await repos.domain.recordVerifyFailure(domainId, message);
+    return { verified: false, cnameVerified: false, txtVerified: false, attempts, message };
+  }
 
   // ── Self-hosted: ACME-driven verification ─────────────────────────────────
   // The operator owns the box, so there's no ownership challenge to prove, and
@@ -941,7 +955,7 @@ async function checkDomain(
   // certbot's HTTP-01 challenge is forwarded to origin by the CDN over :80, so a
   // successful issuance means the hostname really points here and :80/:443 are
   // reachable. That single check replaces the old A-record + TXT-challenge dig.
-  if (target !== "cloud") {
+  if (target !== "cloud" || destination?.serverId) {
     // externalIngress: TLS terminates at the operator's OWN edge (they may have
     // firewalled origin :80 to CDN IPs, or run Cloudflare "Flexible"), so ACME
     // can't run here. Accept ownership by fiat — self-hosted, operator-owned box
@@ -979,7 +993,7 @@ async function checkDomain(
     // Fast-fail a dead/slow REMOTE server (~2.5s TCP probe) with a clear message
     // + immediate "connecting" feedback, instead of hanging on the full SSH
     // connect timeout while the modal sits on a blank "Connecting…".
-    const serverId = await resolveServerIdForProject(project);
+    const serverId = destination?.serverId ?? await resolveServerIdForProject(project);
     if (serverId) {
       const server = await repos.server
         .getInOrganization(serverId, ctx.organizationId)
@@ -1101,8 +1115,7 @@ async function checkDomain(
   }
 
   // ── Cloud (Oblien-managed): CNAME via Oblien + ownership TXT ───────────────
-  const token = domain.verificationToken ?? generateToken(domain.hostname);
-  const workspaceId = external ? null : await managedDnsWorkspaceId(ctx.organizationId, project);
+  const workspaceId = destination?.workspaceId;
   const cloudDns = workspaceId
     ? await checkCloudDomainDns((await getNamespaceClient(ctx.organizationId, workspaceId)).client, domain.hostname)
     : undefined;
@@ -1751,30 +1764,41 @@ export function dnsRecordHosts(hostname: string): {
   };
 }
 
-async function managedDnsWorkspaceId(organizationId: string, project?: Project, serverId?: string): Promise<string | null> {
-  if (serverId) {
-    const workspaceId = (await workspaceForServer(organizationId, serverId)).workspace?.id ?? null;
-    if (project?.workspaceId && workspaceId !== project.workspaceId)
+type CloudDnsDestination = { workspaceId: string | null; serverId?: string };
+
+async function resolveCloudDnsDestination(
+  organizationId: string,
+  project?: Project,
+  serverId?: string,
+): Promise<CloudDnsDestination> {
+  async function serverDestination(id: string, expectedWorkspace?: string | null): Promise<CloudDnsDestination> {
+    const { server, workspace } = await workspaceForServer(organizationId, id);
+    if (expectedWorkspace && workspace?.id !== expectedWorkspace)
       throw new AppError("Choose the project's managed server to configure DNS.", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
-    return workspaceId;
+    if (workspace) return { workspaceId: workspace.id };
+    await assertServerExecutionTarget(server);
+    return { workspaceId: null, serverId: id };
   }
-  if (project?.workspaceId) return project.workspaceId;
-  if (project?.serverId) return (await workspaceForServer(organizationId, project.serverId)).workspace?.id ?? null;
+
+  if (serverId) {
+    return serverDestination(serverId, project?.workspaceId);
+  }
 
   if (project) {
     const release = await findActiveDeployment(project);
     const target = release?.meta as { serverId?: string; managedWorkspaceId?: string; deployTarget?: string } | null;
     if (target?.serverId) {
-      const workspaceId = (await workspaceForServer(organizationId, target.serverId)).workspace?.id;
-      if (target.managedWorkspaceId && target.managedWorkspaceId !== workspaceId)
-        throw new AppError("The active deployment's managed server changed. Select a server before configuring DNS.", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
-      if (workspaceId || target.deployTarget !== "cloud") return workspaceId ?? null;
+      const serving = await serverDestination(target.serverId, target.managedWorkspaceId);
+      if (serving.workspaceId || target.deployTarget !== "cloud") return serving;
     } else if (target?.managedWorkspaceId) {
-      return (await requireCloudWorkspace(organizationId, target.managedWorkspaceId)).id;
+      const workspace = await requireCloudWorkspace(organizationId, target.managedWorkspaceId);
+      return { workspaceId: workspace.id };
     }
+    if (project.workspaceId) return { workspaceId: project.workspaceId };
+    if (project.serverId && target?.deployTarget !== "cloud") return serverDestination(project.serverId);
   } else {
     const owner = await cloudBillingOwner(organizationId);
-    if (owner.workspaceId) return owner.workspaceId;
+    if (owner.workspaceId) return { workspaceId: owner.workspaceId };
   }
   throw new AppError("Choose a managed server before setting up this domain's DNS.", 409, "CLOUD_DOMAIN_SERVER_REQUIRED");
 }
@@ -1855,25 +1879,25 @@ async function buildRecords(
   targetServerId?: string,
 ): Promise<{ mode: "cloud" | "selfhosted" | "external"; records: DnsRecord[] }> {
   const wwwHostname = includeWww ? wwwSiblingHostname(hostname) : null;
-  const { target, runtime } = platform();
+  const { target } = platform();
 
   const { routeHost, routeName, txtHost, txtName } = dnsRecordHosts(hostname);
+  const destination = target === "cloud" && organizationId && !externalIngress
+    ? await resolveCloudDnsDestination(organizationId, project, targetServerId)
+    : undefined;
 
-  if (target === "cloud") {
+  if (target === "cloud" && !destination?.serverId) {
     const txt: DnsRecord = { type: "TXT", host: txtHost, name: txtName, value: token };
     if (externalIngress) {
       return { mode: "external", records: [txt] };
     }
-    if (organizationId) {
-      const workspaceId = await managedDnsWorkspaceId(organizationId, project, targetServerId);
-      if (workspaceId) {
-        try {
-          const hostnames = wwwHostname ? [hostname, wwwHostname] : [hostname];
-          return { mode: "cloud", records: await managedDnsRecords(organizationId, workspaceId, hostnames) };
-        } catch (error) {
-          observeCaughtError(error, "platform/engine/modules/domains/domain.service");
-          throw new AppError(`Couldn't check the DNS records for ${hostname}. Please retry.`, 502, "CLOUD_DOMAIN_DNS_UNAVAILABLE");
-        }
+    if (organizationId && destination?.workspaceId) {
+      try {
+        const hostnames = wwwHostname ? [hostname, wwwHostname] : [hostname];
+        return { mode: "cloud", records: await managedDnsRecords(organizationId, destination.workspaceId, hostnames) };
+      } catch (error) {
+        observeCaughtError(error, "platform/engine/modules/domains/domain.service");
+        throw new AppError(`Couldn't check the DNS records for ${hostname}. Please retry.`, 502, "CLOUD_DOMAIN_DNS_UNAVAILABLE");
       }
     }
     let cnameTarget: string | null = null;
@@ -1911,8 +1935,7 @@ async function buildRecords(
   }
 
   // ── Self-hosted ──
-  // No ownership TXT: the operator owns the box, and verification is ACME-driven
-  // (issuing the cert IS the proof), not a DNS dig.
+  // The serving box handles TLS. On SaaS, verify hostname ownership separately.
   if (externalIngress) {
     // DNS points at the operator's own edge (Cloudflare/LB), not this box —
     // there's nothing for us to hand them.
@@ -1922,28 +1945,38 @@ async function buildRecords(
   // front would answer with its own IP — so it's a hint, not a gate. Read the
   // box's public address (resolved once at ensure-server): the deployed project's
   // server, else this org's "This Server" row for the pre-deploy preview.
+  const serverId = destination?.serverId ?? targetServerId;
   let serverIp =
-    targetServerId && organizationId
-      ? await resolveServerHost(organizationId, targetServerId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; })
+    serverId && organizationId
+      ? await resolveServerHost(organizationId, serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; })
       : ((await resolveProjectServerHost(project)) ??
         (organizationId ? await resolveLocalServerHost(organizationId) : null));
   // A loopback is the local row's display host when no public IP was known at
   // registration — useless as "point your domain here". Re-detect live for this
   // (user-initiated, off-hot-path) preview; leave EMPTY so the UI shows a
   // placeholder rather than a dead `127.0.0.1` the operator would copy verbatim.
-  if ((!serverIp || isLoopbackHost(serverIp)) && !targetServerId) {
+  if ((!serverIp || isLoopbackHost(serverIp)) && !serverId) {
     const detected = await resolveInstancePublicIp().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; });
     serverIp = detected && !isLoopbackHost(detected) ? detected : null;
   }
+  // A connected server's SSH address may be a private IP or a tunnel hostname.
+  // Only suggest an A record when that address is a public IPv4 literal.
+  if (destination?.serverId && serverIp && (ipAddressVersion(serverIp) !== 4 || isPrivateIp(serverIp)))
+    serverIp = null;
   if (isLoopbackHost(serverIp)) serverIp = null;
   const records: DnsRecord[] = [
     { type: "A", host: routeHost, name: routeName, value: serverIp ?? "" },
   ];
+  // On SaaS an SSH connection is not proof of ownership of a public hostname.
+  if (destination?.serverId) records.push({ type: "TXT", host: txtHost, name: txtName, value: token });
   if (wwwHostname) {
     // Same box, so the same A value — a CNAME to the apex would also work, but an
     // A keeps both rows identical and independent of apex-CNAME restrictions.
     const www = dnsRecordHosts(wwwHostname);
     records.push({ type: "A", host: www.routeHost, name: www.routeName, value: serverIp ?? "" });
+    if (destination?.serverId) {
+      records.push({ type: "TXT", host: www.txtHost, name: www.txtName, value: generateToken(wwwHostname) });
+    }
   }
   return { mode: "selfhosted", records };
 }

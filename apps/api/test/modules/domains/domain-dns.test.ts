@@ -21,6 +21,22 @@ const cloud = vi.hoisted(() => ({
   enabled: false, getClient: vi.fn(), verify: vi.fn(), workspaceForServer: vi.fn(),
   findDeployment: vi.fn(), authorize: vi.fn(), requireAdmin: vi.fn(),
 }));
+const edge = vi.hoisted(() => ({
+  resolveRecords: vi.fn(), verifyCert: vi.fn(), issueCert: vi.fn(),
+  resolveServer: vi.fn(), probeReachable: vi.fn(),
+}));
+vi.mock("@repo/platform/engine/lib/dns-resolver", async (original) => ({
+  ...(await original<typeof import("@repo/platform/engine/lib/dns-resolver")>()),
+  resolveRecords: edge.resolveRecords,
+}));
+vi.mock("@repo/platform/engine/lib/domain-ssl", async (original) => ({
+  ...(await original<typeof import("@repo/platform/engine/lib/domain-ssl")>()),
+  verifyExistingCert: edge.verifyCert, provisionDomainCertForVerify: edge.issueCert,
+}));
+vi.mock("@repo/platform/engine/lib/ssh-manager", async (original) => ({
+  ...(await original<typeof import("@repo/platform/engine/lib/ssh-manager")>()),
+  sshManager: { probeReachable: edge.probeReachable },
+}));
 vi.mock("@repo/platform/engine/lib/cloud-workspace-scope", () => ({
   workspaceForServer: cloud.workspaceForServer,
   requireCloudWorkspace: vi.fn(async (_org, id) => ({ id })),
@@ -34,7 +50,11 @@ vi.mock("@repo/platform/engine/lib/organization-authorization", () => ({
 vi.mock("@repo/platform/engine/lib/openship-cloud", () => ({ getNamespaceClient: cloud.getClient }));
 
 vi.mock("@repo/db", () => ({
-  repos: { domain: domainRepo, project: projectRepo, deployment: { findById: cloud.findDeployment } },
+  repos: {
+    domain: domainRepo, project: projectRepo, deployment: { findById: cloud.findDeployment },
+    server: { getInOrganization: edge.resolveServer },
+    ingress: { forDomain: vi.fn().mockResolvedValue(null) },
+  },
 }));
 
 vi.mock("../../../src/lib/controller-helpers", async (importOriginal) => {
@@ -284,6 +304,100 @@ describe("managed Cloud domain records", () => {
     });
     await expect(planDomainDns(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_DNS_UNAVAILABLE" });
     expect(planRecords).not.toHaveBeenCalled();
+  });
+});
+
+describe("connected server domains on SaaS", () => {
+  const connectedServer = "connected-server";
+  const address = "93.184.216.34";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    cloud.enabled = true;
+    cloud.workspaceForServer.mockResolvedValue({ workspace: null, server: { purpose: "deployment" } });
+    projectRepo.findById.mockResolvedValue({ ...project, serverId: connectedServer });
+    domainRepo.findById.mockResolvedValue(domain);
+    domainRepo.listByProject.mockResolvedValue([]);
+    edge.resolveServer.mockResolvedValue({ id: connectedServer, isLocal: false });
+    edge.probeReachable.mockResolvedValue(true);
+    edge.verifyCert.mockResolvedValue({ verified: false });
+    edge.resolveRecords.mockResolvedValue(["verify-1"]);
+    edge.issueCert.mockResolvedValue({ verified: true, expiresAt: "2027-01-01", issuer: "Let's Encrypt" });
+    serverTarget.resolveSelectedServerHost.mockResolvedValue(address);
+  });
+
+  it("plans and applies records for the connected server and does not consult the Cloud edge", async () => {
+    const result = await getDomainRecords(ctx, domain.id);
+    expect(result).toEqual({ mode: "selfhosted", records: [
+      { type: "A", host: "@", name: "example.com", value: address },
+      { type: "TXT", host: "_openship-challenge", name: "_openship-challenge.example.com", value: "verify-1" },
+    ] });
+    const expected = [
+      { type: "A", name: "example.com", content: address },
+      { type: "TXT", name: "_openship-challenge.example.com", content: "verify-1" },
+    ];
+    await planDomainDns(ctx, domain.id);
+    await applyDomainDns(ctx, domain.id);
+    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, "example.com", expected);
+    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, "example.com", expected);
+    expect(cloud.getClient).not.toHaveBeenCalled();
+  });
+
+  it.each(["10.0.0.7", "100.64.0.7", "ssh.example.com"])("leaves the A target blank for SSH address %s", async (sshHost) => {
+    serverTarget.resolveSelectedServerHost.mockResolvedValueOnce(sshHost);
+    expect((await getDomainRecords(ctx, domain.id)).records[0]).toMatchObject({ type: "A", value: "" });
+  });
+
+  it("uses the active release's server if the next deployment has a different destination", async () => {
+    projectRepo.findById.mockResolvedValue({
+      ...project, serverId: "next-server", workspaceId: "next-workspace", activeDeploymentId: "dep-live",
+    });
+    cloud.findDeployment.mockResolvedValue({
+      id: "dep-live", projectId: project.id, organizationId: ctx.organizationId,
+      meta: { deployTarget: "server", serverId: connectedServer },
+    });
+    expect((await getDomainRecords(ctx, domain.id)).mode).toBe("selfhosted");
+    expect(serverTarget.resolveSelectedServerHost).toHaveBeenCalledWith(ctx.organizationId, connectedServer);
+    expect(cloud.getClient).not.toHaveBeenCalled();
+  });
+
+  it("requires the hostname ownership proof before any server certificate is accepted", async () => {
+    edge.resolveRecords.mockResolvedValueOnce([]);
+    expect(await verifyDomain(ctx, domain.id)).toMatchObject({
+      verified: false, txtVerified: false,
+      message: 'TXT record _openship-challenge.example.com must equal "verify-1"',
+    });
+    expect(edge.verifyCert).not.toHaveBeenCalled();
+    expect(edge.issueCert).not.toHaveBeenCalled();
+    expect(domainRepo.markVerifiedActive).not.toHaveBeenCalled();
+  });
+
+  it("rejects an import connection as a DNS destination", async () => {
+    cloud.workspaceForServer.mockResolvedValue({
+      workspace: null, server: { purpose: "migration_source" },
+    });
+    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ code: "MIGRATION_SOURCE_ONLY" });
+    await expect(verifyDomain(ctx, domain.id)).rejects.toMatchObject({ code: "MIGRATION_SOURCE_ONLY" });
+    expect(provisionRecords).not.toHaveBeenCalled();
+    expect(edge.issueCert).not.toHaveBeenCalled();
+  });
+
+  it("uses the server's ACME verification after confirming ownership", async () => {
+    expect(await verifyDomain(ctx, domain.id)).toMatchObject({ verified: true, sslStatus: "active" });
+    expect(edge.resolveRecords).toHaveBeenCalledWith("_openship-challenge.example.com", "TXT");
+    expect(edge.probeReachable).toHaveBeenCalledWith(connectedServer);
+    expect(edge.issueCert).toHaveBeenCalledWith("example.com", expect.objectContaining({
+      projectId: project.id, challenge: "http-01",
+    }));
+    expect(domainRepo.markVerifiedActive).toHaveBeenCalledOnce();
+    expect(cloud.getClient).not.toHaveBeenCalled();
+  });
+
+  it("preserves TXT-only verification when an external proxy terminates TLS", async () => {
+    domainRepo.findById.mockResolvedValue({ ...domain, externalIngress: true });
+    expect((await getDomainRecords(ctx, domain.id)).records.map(({ type }) => type)).toEqual(["TXT"]);
+    expect(await verifyDomain(ctx, domain.id)).toMatchObject({ verified: true, sslStatus: "external" });
+    expect(edge.issueCert).not.toHaveBeenCalled();
   });
 });
 
