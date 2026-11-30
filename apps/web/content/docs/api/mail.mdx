@@ -11,11 +11,17 @@ In OpenShip Cloud, open **Emails → Sending**, select a verified domain and cho
 
 Use the optional `serviceId` query parameter on `/api/mail/sending/*` to select a Cloud mail service returned by `GET /api/mail/managed/plans`. Omitting it selects the workspace’s default sending allowance. A linked self-hosted console forwards the selected service over its existing Cloud connection. The `POST /api/mail/send` endpoint determines ownership from the sending credential.
 
+### Send from an address without an inbox
+
+A key for `example.com` can send from any address at that exact domain, including `noreply@example.com`. This address can send without a mailbox or mailbox password. The key authenticates your app to the OpenShip SDK or HTTP API and grants sending access across the domain.
+
+By default, replies go to the `from` address. To receive them, the domain’s MX must route mail to a server that accepts that address through a mailbox, alias, or catch-all. To send notifications from `noreply@example.com` and collect replies in an existing support inbox, set `replyTo` as shown below.
+
 ```sh
 curl https://api.openship.io/api/mail/send \
   -H "Authorization: Bearer $OPENSHIP_MAIL_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"from":"hello@example.com","to":["reader@example.org"],"subject":"Welcome","text":"Your inbox is ready.","idempotencyKey":"welcome-user-123"}'
+  -d '{"from":"noreply@example.com","replyTo":["support@example.com"],"to":["reader@example.org"],"subject":"Welcome","text":"Your account is ready.","idempotencyKey":"welcome-user-123"}'
 ```
 
 Supply `text`, `html`, or both. Each recipient in `to`, `cc` and `bcc` counts toward your sending allowance, with up to 50 recipients per request. Use a distinct `idempotencyKey` per message. Reuse the same key and payload when retrying. Changing the payload with the same key returns HTTP 409.
@@ -33,10 +39,11 @@ const client = new OpenshipClient({
 });
 
 await client.mail.send({
-  from: "hello@example.com",
+  from: "noreply@example.com",
+  replyTo: ["support@example.com"],
   to: ["reader@example.org"],
   subject: "Welcome",
-  text: "Your inbox is ready.",
+  text: "Your account is ready.",
   idempotencyKey: "welcome-user-123",
 });
 ```

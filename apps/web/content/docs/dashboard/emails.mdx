@@ -1,7 +1,15 @@
 ---
 title: Emails
-description: Run your own mail server from the dashboard — provision or adopt a server, walk the setup wizard, and manage domains and mailboxes from the ten-tab admin panel.
+description: Use a verified domain for send-only addresses in OpenShip Cloud, or set up and manage a self-hosted mail server.
 ---
+
+## Sending from OpenShip Cloud
+
+Open your plan under **Emails → Sending**, select a verified domain, and create an API key. Your app can use `noreply@example.com` as its From address without creating an inbox or using a mailbox slot. The key can send from any address at the verified domain.
+
+For a two-way address such as `support@example.com`, create a mailbox or an alias that forwards to an inbox, and point the domain’s MX at the receiving mail server. You can also direct replies from a send-only address to that support inbox. [See the SDK and HTTP examples](/docs/api/mail#send-from-an-address-without-an-inbox).
+
+## Self-hosted mail servers
 
 The **Email Server** screen (route `/emails`) is where you stand up a complete, self-hosted mail
 server on one of your own servers and then run it day to day — domains, mailboxes, DNS, health, backups.
@@ -12,10 +20,8 @@ You can run more than one. Each mail server lives on its own host (one mail setu
 lists them all so you pick which to manage — a single server opens straight into its admin panel, while
 several land you on a **Mail servers** list with an **Add mail server** action to provision or adopt another.
 
-<Callout title="Self-hosted only">
-This screen manages a mail server on **your own connected server** over SSH. It isn't part of Openship
-Cloud — you provision it against a server you've added under **Servers**. For a friendly walkthrough of the
-whole flow (including webmail), see [Email &amp; webmail](/docs/guides/email-webmail).
+<Callout title="Self-hosted setup">
+Choose a server you’ve added under **Servers** to provision mail over SSH. For the setup walkthrough, including webmail, see [Email &amp; webmail](/docs/guides/email-webmail).
 </Callout>
 
 ## Why run your own — and how deliverability works
