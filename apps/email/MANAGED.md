@@ -137,14 +137,14 @@ To configure the worker, set `OPENSHIP_MAIL_DEDICATED_FLEET` on the SaaS API. It
 | Field | Value |
 | --- | --- |
 | `origin`, `token` | HTTPS origin of the OpenShip self-hosted worker and a private operator-organization token permitted to register servers and manage mail and webmail |
-| `sshPublicKey` | Ed25519 public key for the SSH agent on that worker, which reaches new VMs through the Oblien SSH bastion |
+| `sshPublicKey` | Optional legacy setting for fleets with existing agent-based registrations |
 | `domain` | Operator-controlled DNS suffix for technical mail hostnames |
 | `dnsProvider`, `dnsToken`, `zoneId` | Cloudflare or DigitalOcean provider name (`cloudflare` or `digitalocean`), zone-scoped DNS token and authoritative zone ID |
 | `provisionTechnicalDomains` | Set to `true` with the DNS settings to provision a technical hostname for new customer-owned mail Apps |
 
 Run `bun run --cwd apps/api cloud:check --dedicated-mail-fleet` with the deployed SaaS environment to check billing, the configured fleet, worker inventory access and DNS zone read access when configured. To review the local configuration, run `bun --env-file=.env.local-saas scripts/cloud-readiness.ts --dedicated-mail-fleet` from `apps/api`. These checks are read-only. A live purchase on a pilot domain exercises VM creation, customer DNS verification, certificate issuance and inbox delivery.
 
-The fleet uses the immutable VM returned for the paid order. It enables inbound IPv6 for SMTP, submission, IMAP and web traffic, registers the target with the worker and runs the existing Compose mail installer. Fleets using customer-managed DNS verify ownership and the VM address before installation. Cloud links the funded VM as an Apps destination and installs Webmail with the normal Apps installer. This automatic network path requires an IPv6-capable provider node and clients. For IPv4 reachability, provision inbound IPv4 routing for the technical hostname. Oblien handles outbound delivery through the managed relay.
+The fleet uses the immutable VM returned for the paid order. For new registrations, the provider issues an expiring SSH credential for that VM. The worker checks the gateway fingerprint before authentication. Cloud renews the credential while the order covers the VM, including after installation. It enables inbound IPv6 for SMTP, submission, IMAP and web traffic, registers the target with the worker and runs the existing Compose mail installer. Fleets using customer-managed DNS verify ownership and the VM address before installation. Cloud links the funded VM as an Apps destination and installs Webmail with the normal Apps installer. This automatic network path requires an IPv6-capable provider node and clients. For IPv4 reachability, provision inbound IPv4 routing for the technical hostname. Oblien handles outbound delivery through the managed relay.
 
 For an operator-routed installation, supply a dedicated `OPENSHIP_MAIL_ENGINES` entry whose `providerVmId` matches the purchased VM's immutable Oblien ID. Supply the routed mail hostname, worker origin, worker server ID, token and webmail URL. Existing private installations registered by `cloudServerId` continue to use their original worker. Previously reserved hosts can still activate under their operator grant.
 

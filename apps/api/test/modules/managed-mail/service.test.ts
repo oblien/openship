@@ -1447,6 +1447,9 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     connection: { user: "root", host: vm.id, bastion: "ssh.oblien.test" },
   }));
   const setKey = vi.fn();
+  const fingerprint = "SHA256:" + "a".repeat(43);
+  const issueSsh = vi.fn(async () => ({ delegated: true, expires_at: new Date(Date.now() + 3600_000).toISOString(),
+    ssh: { host: "ssh.oblien.test", username: vm.id, port: 22, password: "test-vm-ticket", host_key_fingerprint: fingerprint } }));
   const networkState = {
     supported: true, enabled: true, active: false, address: "2001:db8::123", revision: 1,
     tcp_ports: [8443], tcp_port_ranges: [{ start: 80, end: 81 }],
@@ -1464,7 +1467,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
       setFirewall: firewall,
       setPublicIPv6: expose,
     },
-    ssh: { status: readSsh, setKey },
+    ssh: { status: readSsh, setKey, connection: issueSsh },
   });
   h.fleet = JSON.stringify({
     origin: "https://worker.test",
@@ -1489,11 +1492,15 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
         const server = JSON.parse(String(init.body));
         expect(server).toMatchObject({
           name: row!.id,
-          sshHost: vm.id,
-          sshUser: "root",
-          sshJumpHost: "root@ssh.oblien.test",
+          sshHost: "ssh.oblien.test", sshPort: 22, sshUser: vm.id, sshHostFingerprint: fingerprint,
+          sshAuthMethod: "password", sshPassword: "test-vm-ticket",
         });
-        registered = { ...server, id: registeredId };
+        registered = { name: row!.id, sshHost: server.sshHost, sshUser: server.sshUser, sshPort: server.sshPort,
+          sshAuthMethod: server.sshAuthMethod, sshJumpHost: null, id: registeredId };
+        return Response.json(registered);
+      }
+      if (url.pathname === "/api/system/servers/" + registeredId && init.method === "PATCH") {
+        expect(JSON.parse(String(init.body))).toMatchObject({ sshUser: vm.id, sshHostFingerprint: fingerprint, sshPassword: "test-vm-ticket" });
         return Response.json(registered);
       }
       if (url.pathname.endsWith("/status"))
@@ -1561,8 +1568,23 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     await warmMailFleet();
     const enrolled = await repos.managedMail.service(org, row!.id);
     const technicalDomain = row!.id + ".fleet.test";
-    expect(enrolled?.order?.worker).toEqual({ id: registeredId, origin: "https://worker.test", technicalDomain });
+    expect(enrolled?.order?.worker).toEqual({ id: registeredId, origin: "https://worker.test", technicalDomain, sshExpiresAt: expect.any(String) });
     expect(enrolled?.order?.workerAccessDenied).toBeUndefined();
+    expect(setKey).not.toHaveBeenCalled();
+    const { renewDedicatedWorkerAccess, dedicatedFleet } = await import("@repo/platform/engine/modules/managed-mail/dedicated-fleet");
+    const before = new Date(Date.now() + 2 * 3600_000);
+    expect((await repos.managedMail.workersDueForSshRenewal(before)).some(r => r.id === enrolled!.id)).toBe(true);
+    const calls = issueSsh.mock.calls.length;
+    await renewDedicatedWorkerAccess(enrolled!, dedicatedFleet()!, new Date());
+    expect(issueSsh).toHaveBeenCalledTimes(calls);
+    await renewDedicatedWorkerAccess(enrolled!, dedicatedFleet()!, before);
+    expect(issueSsh).toHaveBeenCalledTimes(calls + 1);
+    const ticket = await issueSsh();
+    issueSsh.mockResolvedValueOnce({ ...ticket, ssh: { ...ticket.ssh, username: "different-vm" } });
+    await expect(renewDedicatedWorkerAccess(enrolled!, dedicatedFleet()!, before)).rejects.toThrow("dedicated VM");
+    const worker = (await repos.managedMail.service(org, row!.id))!.order!.worker!;
+    expect(worker.id).toBe(registeredId);
+    expect(JSON.stringify(worker)).not.toContain(ticket.ssh.password);
     const host = "mail." + technicalDomain;
     expect(h.dnsWrite.mock.calls.map(call => call[2])).toEqual([
       { type: "AAAA", name: host, content: networkState.address, proxied: false },

@@ -3,6 +3,7 @@ import { diagnostics } from "@repo/core/diagnostics";
 import { scheduleSystemJob } from "../../lib/system-jobs";
 import { reconcileSendingReceipts } from "./sending-quota";
 import { reconcileSending } from "./sending";
+import { dedicatedFleet, renewDedicatedWorkerAccess } from "./dedicated-fleet";
 import { warmMailFleet } from "./fleet";
 import { reconcileMailChange } from "./plan-change";
 
@@ -17,6 +18,23 @@ export async function startManagedMail() {
     run: async () => {
       await warmMailFleet();
       return { ok: true };
+    },
+  });
+  await scheduleSystemJob({
+    jobId: "managed-mail:installer-access", cronExpression: "*/5 * * * *",
+    run: async () => {
+      const fleet = dedicatedFleet();
+      if (!fleet) return { renewed: 0 };
+      const before = new Date(Date.now() + 20 * 60_000);
+      const rows = await repos.managedMail.workersDueForSshRenewal(before);
+      for (const row of rows) {
+        try {
+          await renewDedicatedWorkerAccess(row, fleet, before);
+        } catch {
+          diagnostics.warn("managed-mail", "Dedicated installer access renewal will retry.", { serviceId: row.id });
+        }
+      }
+      return { checked: rows.length };
     },
   });
   await scheduleSystemJob({

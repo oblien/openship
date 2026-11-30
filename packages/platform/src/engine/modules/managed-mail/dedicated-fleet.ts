@@ -4,6 +4,7 @@ import { AppError, mailHostname } from "@repo/core";
 import { dedicatedVmNamespace } from "@repo/core/managed-mail";
 import { repos } from "@repo/db";
 import { z } from "zod";
+import { tryWithProvisionLock } from "../../lib/provision-lock";
 import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
 import { resolveDnsProvider } from "../dns/registry";
@@ -13,7 +14,7 @@ import type { MailEngine } from "./service";
 import {
   listDedicatedWorkerServers,
   parseDedicatedMailFleet,
-  registerDedicatedWorkerServer,
+  connectDedicatedWorkerServer,
   type DedicatedMailFleet,
 } from "./dedicated-worker";
 
@@ -107,61 +108,68 @@ export async function publishDedicatedDkim(engine: MailEngine, record: unknown) 
   );
 }
 
-/** Register only the immutable VM returned for this paid order. The worker retains its
- * own SSH identity. Oblien's gateway reaches the guest independently of public mail ports. */
-export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet) {
-  if (
-    !row.order ||
-    row.order.worker ||
-    !row.cloudServerId ||
-    !row.organizationId ||
-    !row.billingNamespace
-  )
-    return;
-  if (!(await dedicatedCoverage(row))) return;
+async function fundedMailVm(row: Service) {
+  if (!row.organizationId || !row.order || row.orderState !== "funded" || !row.cloudServerId ||
+      !row.billingNamespace || !(await dedicatedCoverage(row))) return;
   const client = getOblienClient();
   const owned = await client.vms.get(row.cloudServerId);
-  if (
-    owned.id !== row.cloudServerId ||
-    owned.namespace !== dedicatedVmNamespace(row.order, row.billingNamespace) ||
-    (!row.order.reservedGrant && owned.slug !== row.billingNamespace)
-  )
+  if (owned.id !== row.cloudServerId || owned.namespace !== dedicatedVmNamespace(row.order, row.billingNamespace) ||
+      (!row.order.reservedGrant && owned.slug !== row.billingNamespace))
     throw new AppError("The mail VM identity could not be verified.", 409);
+  return { client, owned, vm: client.vm(owned.id) };
+}
+
+/** Renew even after installation, while this same order still covers the VM. */
+export async function renewDedicatedWorkerAccess(row: Service, fleet: DedicatedMailFleet, before: Date) {
+  if (!row.organizationId) return;
+  const org = row.organizationId;
+  await tryWithProvisionLock("managed-mail:enroll:" + row.id, async () => {
+    const latest = await repos.managedMail.service(org, row.id);
+    const worker = latest?.order?.worker;
+    if (!latest || !worker?.sshExpiresAt || worker.origin !== fleet.origin || Date.parse(worker.sshExpiresAt) > before.getTime()) return;
+    const target = await fundedMailVm(latest);
+    if (!target) return;
+    const renewed = await connectDedicatedWorkerServer(fleet, row.id, target.owned.id, await target.vm.ssh.connection(), worker.id);
+    await orderLock(org).run(async () => {
+      const current = await repos.managedMail.service(org, row.id);
+      const currentWorker = current?.order?.worker;
+      if (current?.order && current.orderState === "funded" && current.cloudServerId === target.owned.id &&
+          currentWorker?.id === renewed.id && currentWorker.origin === fleet.origin)
+        await repos.managedMail.updateOrder(org, row.id, { order: { ...current.order, worker: { ...currentWorker, sshExpiresAt: renewed.expiresAt } } });
+    });
+  });
+}
+
+export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet) {
+  if (row.order?.worker || !row.organizationId) return;
+  const target = await fundedMailVm(row);
+  if (!target) return;
+  const { client, owned, vm } = target;
   if ((owned.provisioning as { state?: string } | undefined)?.state === "failed") {
     await client.vms.retryCreation(owned.id);
     return;
   }
-  const vm = client.vm(owned.id);
   const address = await dedicatedMailAddress(vm.network);
   if (!address) return;
   const status = await vm.ssh.status();
   if (!status.ssh_enabled) await vm.ssh.enable({ path: "gateway" });
-  await vm.ssh.setKey({ public_key: fleet.sshPublicKey, append: true });
-  const connection = (await vm.ssh.status()).connection;
-  if (
-    !connection ||
-    connection.host !== owned.id ||
-    connection.user !== "root" ||
-    !z.hostname().safeParse(connection.bastion).success
-  )
-    throw new AppError("The VM’s SSH gateway is not ready.", 503);
-  const expected = {
-    name: row.id,
-    sshHost: connection.host,
-    sshUser: connection.user,
-    sshJumpHost: "root@" + connection.bastion,
-  };
   const servers = await listDedicatedWorkerServers(fleet);
-  const registered =
-    servers.find((server) => server.name === row.id) ??
-    await registerDedicatedWorkerServer(fleet, expected);
-  if (
-    registered.name !== expected.name ||
-    registered.sshHost !== expected.sshHost ||
-    registered.sshUser !== expected.sshUser ||
-    registered.sshJumpHost !== expected.sshJumpHost
-  )
-    throw new AppError("Mail worker registration belongs to a different VM.", 409);
+  const existing = servers.find(server => server.name === row.id);
+  let workerId: string;
+  let sshExpiresAt: string | undefined;
+  if (existing?.sshJumpHost) {
+    // Resume an existing operator-managed registration only on its original route.
+    const connection = (await vm.ssh.status()).connection;
+    if (!connection || connection.host !== owned.id || connection.user !== "root" ||
+        !z.hostname().safeParse(connection.bastion).success || existing.sshHost !== owned.id ||
+        existing.sshUser !== connection.user || existing.sshJumpHost !== "root@" + connection.bastion)
+      throw new AppError("Mail worker registration belongs to a different VM.", 409);
+    workerId = existing.id;
+  } else {
+    const saved = await connectDedicatedWorkerServer(fleet, row.id, owned.id, await vm.ssh.connection(), existing?.id);
+    workerId = saved.id;
+    sshExpiresAt = saved.expiresAt;
+  }
   const org = row.organizationId;
   await orderLock(org).run(async () => {
     const current = await repos.managedMail.service(org, row.id);
@@ -179,7 +187,7 @@ export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet)
         order: {
           ...current.order,
           workerAccessDenied: undefined,
-          worker: { id: registered.id, origin: fleet.origin, ...(technicalDomain ? { technicalDomain } : { customerDns: { ipv6: address } }) },
+          worker: { id: workerId, origin: fleet.origin, ...(sshExpiresAt && { sshExpiresAt }), ...(technicalDomain ? { technicalDomain } : { customerDns: { ipv6: address } }) },
         },
       });
     }
