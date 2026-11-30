@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/Switch";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { getActiveOrganizationId } from "@/lib/api/client";
+import { reportClientError } from "@/lib/error-reporting";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { Input } from "@/components/ui/input";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
@@ -194,7 +195,9 @@ function CreateDomainForm({
         result = check ? await managedMailApi.verify(selectedSender.id) : await managedMailApi.sender(selectedSender.id);
       } catch (error) {
         if (active() && check) {
-          const latest = await managedMailApi.sender(selectedSender.id).catch(() => null);
+          const latest = await managedMailApi.sender(selectedSender.id).catch(refreshError => {
+            reportClientError(refreshError, { component: "mail-domain-verification" });
+          });
           if (active() && latest) setSender(latest);
         }
         throw error;
