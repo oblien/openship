@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/Drawer";
 import { Input } from "@/components/ui/input";
 import { useScopedResource, useScopedMutation } from "@/hooks/use-scoped-resource";
-import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi } from "../mail-sending-context";
 import { QuotaRing } from "./sending-usage";
 import { Skeleton } from "./_shared/skeleton";
 
@@ -31,9 +31,10 @@ export function useSendingLimits(
   workspaceLimit?: number,
   onActivated?: () => void,
 ) {
+  const sendingApi = useSendingApi();
   const fetchUsage = useCallback(
-    () => (enabled ? managedMailApi.identityUsage(kind) : Promise.resolve(null)),
-    [enabled, kind],
+    () => (enabled ? sendingApi.identityUsage(kind) : Promise.resolve(null)),
+    [sendingApi, enabled, kind],
   );
   const report = useScopedResource(fetchUsage);
   const [selected, setSelected] = useState<string | null>(null);
@@ -65,7 +66,7 @@ export function useSendingLimits(
       report={snapshot.usage}
       onClose={() => setSelected(null)}
       onApply={async (cap) => {
-        await managedMailApi.setCap(kind, selected, cap);
+        await sendingApi.setCap(kind, selected, cap);
         setSelected(null);
         report.refresh();
         if (!snapshot.usage && cap !== null) onActivated?.();

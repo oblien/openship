@@ -1695,6 +1695,13 @@
       "when": 1795223443982,
       "tag": "0241_mail_placement_services",
       "breakpoints": true
+    },
+    {
+      "idx": 242,
+      "version": "7",
+      "when": 1795223444982,
+      "tag": "0242_mail_sending_services",
+      "breakpoints": true
     }
   ]
 }

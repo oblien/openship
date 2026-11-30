@@ -5565,7 +5565,7 @@
     "GET /api/mail/sending/keys": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "List mail API keys for the workspace."
+      "description": "List mail API keys for the selected plan."
     },
     "DELETE /api/mail/sending/keys/:id": {
       "page": "mail",
@@ -5580,7 +5580,7 @@
     "GET /api/mail/sending/usage": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Read the workspace’s monthly sending usage."
+      "description": "Read the selected plan’s sending usage."
     },
     "GET /api/mail/sending/usage/domains": {
       "page": "mail",

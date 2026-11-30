@@ -12,6 +12,7 @@ import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { useResourceScope, useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi } from "../mail-sending-context";
 import { SendingQuotaCard, useSendingUsage } from "./sending-usage";
 import { SendingLimitRow, SendingLimitSkeleton, useSendingLimits } from "./sending-limits";
 import { MailApiKeys, MailApiQuickstart } from "./mail-api-keys";
@@ -42,6 +43,7 @@ export function ManagedSending(props: SendingProps) {
 }
 
 function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailReady, canAddDomain = true, configured, allowance, inboxDnsHref, onConfigured }: SendingProps & { senderId?: string; list: boolean }) {
+  const sendingApi = useSendingApi();
   const senderHref = useSenderHref();
   const router = useRouter();
   const { t } = useI18n();
@@ -61,7 +63,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
       onConfigured?.();
     }
   }, [status, configured, onConfigured]);
-  const keys = useScopedResource(useCallback(() => enabled ? managedMailApi.keys() : Promise.resolve(null), [enabled]));
+  const keys = useScopedResource(useCallback(() => enabled ? sendingApi.keys() : Promise.resolve(null), [sendingApi, enabled]));
   const mailboxDomain = status?.state === "ready" && webmailReady ? status.domain : undefined;
   const installed = useScopedResource(useCallback(() => serviceId && mailboxDomain
     ? managedMailApi.webmailKey(serviceId, mailboxDomain) : Promise.resolve(null), [serviceId, mailboxDomain]));
@@ -72,7 +74,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
   const activeKey = hosted.data?.configured || (!!installedKey?.apiOrigin && keys.data?.data.some(key => key.id === installedKey.keyId && key.domainId === selectedId));
   const nativeDomainId = webmailReady !== undefined && status?.state === "ready" ? status.id : undefined;
   const relay = useScopedResource(useCallback(() => serviceId && nativeDomainId
-    ? managedMailApi.apiRelay(serviceId, nativeDomainId) : Promise.resolve(null), [serviceId, nativeDomainId]));
+    ? sendingApi.apiRelay(serviceId, nativeDomainId) : Promise.resolve(null), [sendingApi, serviceId, nativeDomainId]));
   const apiRelayEnabled = !!relay.data?.keyId && keys.data?.data.some(key => key.id === relay.data?.keyId && key.domainId === nativeDomainId);
   const usage = useSendingUsage(enabled);
   const caps = useSendingLimits("domains", enabled, usage.data?.policy.period ?? allowance);
@@ -125,7 +127,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
                   <Button size="sm" variant="secondary" asChild><Link href={`/deploy/mail?serverId=${encodeURIComponent(serviceId)}`}>{t.emailsAdmin.overview.deployWebmail}</Link></Button>
                 ) : (
                   <Button size="sm" variant="secondary" disabled={busy || activeKey || (webmailReady ? installed.loading || keys.loading : hosted.loading)} onClick={() => void execute(async () => {
-                    await managedMailApi.connect(serviceId, status.id);
+                    await sendingApi.connect(serviceId, status.id);
                     if (webmailReady) installed.refresh();
                     else hosted.refresh();
                     keys.refresh();
@@ -135,8 +137,8 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
                 ))}
                 {nativeDomainId && serviceId && <div className="w-full space-y-2">
                   <Button size="sm" variant="secondary" disabled={busy || relay.loading || !!relay.error || keys.loading} onClick={() => void execute(async () => {
-                    if (apiRelayEnabled) await managedMailApi.disableApiRelay(serviceId, nativeDomainId);
-                    else await managedMailApi.enableApiRelay(serviceId, nativeDomainId);
+                    if (apiRelayEnabled) await sendingApi.disableApiRelay(serviceId, nativeDomainId);
+                    else await sendingApi.enableApiRelay(serviceId, nativeDomainId);
                     relay.refresh(); keys.refresh();
                   })}>{apiRelayEnabled ? c.disableApiRelay : c.enableApiRelay}</Button>
                   <p className="text-xs text-muted-foreground">{c.apiRelayHint}</p>
@@ -186,7 +188,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
                     <SendingLimitRow kind="domains" identity={item.domain} limits={caps.limits} />
                     <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
                       if (window.confirm(interpolate(c.releaseConfirm, { domain: item.domain }))) void execute(async () => {
-                        await managedMailApi.release(item.id);
+                        await sendingApi.release(item.id);
                         refresh();
                       });
                     }}>{c.release}</Button>

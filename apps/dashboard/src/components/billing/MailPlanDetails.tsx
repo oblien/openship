@@ -1,5 +1,7 @@
 "use client";
 
+import { MailPlanScope } from "@/app/(dashboard)/emails/_components/mail-sending-context";
+
 import Link from "next/link";
 import { useCallback } from "react";
 import type { ManagedMailSummary } from "@repo/contracts";
@@ -116,7 +118,7 @@ export function MailPlanDetails({
             }
           >
             {activeTab === "usage" ? (
-              <MailPlanUsage data={data} />
+              <MailPlanScope serviceId={data.service?.id}><MailPlanUsage data={data} /></MailPlanScope>
             ) : activeTab === "payment" ? (
               <section className="space-y-4 rounded-2xl bg-card p-5">
                 <h2 className="text-lg font-medium">{t.billing.tabs.payment}</h2>

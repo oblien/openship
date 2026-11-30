@@ -1,6 +1,7 @@
 import type { CloudSubscriptionChangeIntent, CloudWorkspaceOperation } from "./cloud-workspace";
 import type { MailPlacement, MailProduct, PaidMailPlan, WebmailAddress } from "@repo/core/managed-mail";
 import {
+  index, integer, timestamp,
   pgTable,
   primaryKey,
   text,
@@ -81,6 +82,7 @@ export const managedMailService = pgTable(
     engine: text("engine"),
     hostname: text("hostname"),
     shared: boolean("shared").notNull().default(false),
+    sendingEnabled: boolean("sending_enabled").notNull().default(false),
     provisioning: boolean("provisioning").notNull().default(false),
     cloudServerId: text("cloud_server_id").unique("managed_mail_service_cloud_server_id_key"),
     billingNamespace: text("billing_namespace").unique(),
@@ -91,6 +93,7 @@ export const managedMailService = pgTable(
     placement: text("placement").$type<MailPlacement>().notNull(),
   },
   (table) => [
+    unique("managed_mail_service_owner").on(table.organizationId, table.id),
     uniqueIndex("managed_mail_placement_service")
       .on(table.organizationId, table.placement)
       .where(sql`${table.billingNamespace} IS NULL`),
@@ -132,6 +135,7 @@ export const managedMailAccount = pgTable("managed_mail_account", {
   namespaceReady: boolean("namespace_ready").notNull().default(false),
   sendingEnabled: boolean("sending_enabled").notNull().default(false),
   change: jsonb("subscription_change").$type<MailChangeIntent>(),
+  sendingBaseline: jsonb("sending_baseline").$type<{ at: string; month: number; pending: number; day: number; pendingDay?: number; outstanding?: number }>(),
   checkout: jsonb("checkout").$type<{
     key: string;
     plan: PaidMailPlan;
@@ -139,3 +143,30 @@ export const managedMailAccount = pgTable("managed_mail_account", {
     id?: string;
   }>(),
 });
+
+/** Shared is represented by a null service ID, including pre-isolation provider domains. */
+export const managedMailSender = pgTable("managed_mail_sender", {
+  organizationId: text("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  domain: text("domain").notNull(),
+  serviceId: text("service_id"),
+  providerId: text("provider_id"),
+  released: boolean("released").notNull().default(false),
+}, t => [primaryKey({ columns: [t.organizationId, t.domain] }), unique().on(t.organizationId, t.providerId),
+  foreignKey({ columns: [t.organizationId, t.serviceId], foreignColumns: [managedMailService.organizationId, managedMailService.id] })]);
+
+export const managedMailSubmission = pgTable("managed_mail_submission", {
+  organizationId: text("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  requestId: text("request_id").notNull(),
+  serviceId: text("service_id"),
+  payloadHash: text("payload_hash").notNull(),
+  recipients: integer("recipients").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  receiptId: text("receipt_id"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  status: text("status").$type<"pending" | "accepted" | "released">().notNull().default("pending"),
+}, t => [primaryKey({ columns: [t.organizationId, t.requestId] }), unique().on(t.organizationId, t.receiptId),
+  foreignKey({ columns: [t.organizationId, t.serviceId], foreignColumns: [managedMailService.organizationId, managedMailService.id] }),
+  check("managed_mail_submission_recipients", sql`${t.recipients} > 0`),
+  check("managed_mail_submission_status", sql`${t.status} IN ('pending', 'accepted', 'released')`),
+  index("managed_mail_submission_pending").on(t.checkedAt).where(sql`${t.status} = 'pending' AND ${t.receiptId} IS NOT NULL`),
+  index("managed_mail_submission_usage").on(t.organizationId, t.serviceId, t.createdAt)]);

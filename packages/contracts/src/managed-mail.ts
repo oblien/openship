@@ -46,6 +46,11 @@ export const MailPricingSchema = Type.Object({
   ),
 });
 export type MailPricing = Static<typeof MailPricingSchema>;
+/** Keep the Cloud plan separate from the server where a relay is installed. */
+export function mailSendingPath(path: string, serviceId?: string) {
+  return serviceId === undefined ? path : path + "?serviceId=" + encodeURIComponent(serviceId);
+}
+
 export const isManagedMailId = (id: string) => id.startsWith("managed-mail-");
 export const MAIL_TENANT_TOKEN_PREFIX = "opsh_mail_";
 export const CUSTOMER_WEBMAIL_PROJECT_HEADER = "x-openship-webmail-project";

@@ -16,6 +16,7 @@ import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { getActiveOrganizationId } from "@/lib/api/client";
 import { reportClientError } from "@/lib/error-reporting";
 import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi, SendingApiProvider } from "../mail-sending-context";
 import { Input } from "@/components/ui/input";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { MailboxQuotaField, HostedMailboxContext, mailboxQuotaMB } from "./mailbox-quota-field";
@@ -37,6 +38,7 @@ export function AddDomainButton({
   size?: ComponentProps<typeof Button>["size"];
   variant?: ComponentProps<typeof Button>["variant"];
 }) {
+  const sendingApi = useSendingApi();
   const { t } = useI18n();
   const { openDomainSetup } = useContext(HostedMailboxContext);
   const { showModal, hideModal } = useModal();
@@ -49,14 +51,14 @@ export function AddDomainButton({
       closable: false,
       showCloseButton: false,
       customContent: (
-        <CreateDomainForm
+        <SendingApiProvider value={sendingApi}><CreateDomainForm
           serverId={serverId}
           onCancel={() => hideModal(id)}
           onCreated={() => {
             hideModal(id);
             onCreated();
           }}
-        />
+        /></SendingApiProvider>
       ),
     });
   }
@@ -105,6 +107,7 @@ function CreateDomainForm({
   installation,
   onCreated,
 }: DomainFormProps & { initialSender?: SendingDomainStatus }) {
+  const sendingApi = useSendingApi();
   const { showToast } = useToast();
   const { t } = useI18n();
   const initialDomain = initialSender?.domain ?? installation?.draft;
@@ -192,10 +195,10 @@ function CreateDomainForm({
       const check = !!installation || inboxCreated;
       let result: SendingDomainStatus;
       try {
-        result = check ? await managedMailApi.verify(selectedSender.id) : await managedMailApi.sender(selectedSender.id);
+        result = check ? await sendingApi.verify(selectedSender.id) : await sendingApi.sender(selectedSender.id);
       } catch (error) {
         if (active() && check) {
-          const latest = await managedMailApi.sender(selectedSender.id).catch(refreshError => {
+          const latest = await sendingApi.sender(selectedSender.id).catch(refreshError => {
             reportClientError(refreshError, { component: "mail-domain-verification" });
           });
           if (active() && latest) setSender(latest);
@@ -304,7 +307,7 @@ function CreateDomainForm({
             if (managed && !review) {
               let identity = selectedSender;
               if (withSending && !identity) {
-                identity = await managedMailApi.domain(hostname);
+                identity = await sendingApi.domain(hostname);
                 if (!mounted.current) return;
                 if (organization !== getActiveOrganizationId()) return onCancel?.();
                 setSender(identity);

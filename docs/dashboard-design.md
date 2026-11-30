@@ -1205,7 +1205,7 @@ the domain opens its DNS ownership records. The sender-domain detail shows verif
 sending cap. A **Sender domains** link returns to the list, where customers can connect another domain.
 Overview links each sender to the Sending tab. Before mailbox hosting is active, the Domains tab uses the same domain inventory as self-hosted Mail, with ownership status and monthly sending usage. A verified domain opens its sending tools. A pending domain opens DNS setup, as does connecting a new domain that requires verification. When verification makes the sender ready, open its sending tools. **Review DNS records** stays available in each domain’s row menu. Fetch DNS details only on that explicit view.
 A ready sending domain offers **Send test email** above its DNS records. Place **API keys** below the sender details. Its table shows the key prefix, creation date and last use, with revocation in the row menu. Beside it, under workspace usage, **Send from your app** provides the copyable endpoint, a domain-specific cURL example and links to the OpenShip SDK and API reference. Show the masked, copyable OpenShip key once. After dismissal, display only the stored prefix. Mark previously issued Oblien keys so their owners can revoke them after migration.
-The test uses the workspace allowance and shows the provider receipt with a delivery status refresh.
+The test uses the selected plan’s sending allowance and shows the provider receipt with a delivery status refresh.
 Before a mailbox host is assigned, the Mailboxes tab shows a webmail preview that opens at full size.
 Customers with mailbox coverage can activate an available shared or reserved host here.
 After activation, keep the preview until the first mailbox domain is added. **Add domain** opens the
@@ -1232,7 +1232,7 @@ Use one Mailbox activity header above the two-column mailbox grid. Show the Inbo
 selection beside the heading. For multiple domains, put the domain switch in its own compact card above the protocol settings in the right column.
 On narrow hosted dashboards it sits directly above the mailbox activity. Its options include domain counts and it scopes
 the grid from the same Inbox snapshot. Each live address opens its domain’s mailbox list. Hosted mailbox cards
-show accepted and pending recipients against the sender’s monthly cap or the shared workspace allowance.
+show accepted and pending recipients against the sender’s monthly cap or the selected plan allowance.
 The Sending tab uses the same control for each sender domain. Billing admins can set a cap, block sending
 with a zero cap, or clear the cap to inherit the allowance. Other readers see usage. Hosted dashboards link to the
 published webmail address in the header. Once the workspace has an active mailbox, its IMAP and SMTP hostname
@@ -1244,7 +1244,7 @@ A password change has its own form. Delete opens a confirmation with the mailbox
 Show an unavailable count as a dash.
 Mail and project overviews share the same status card label and value typography. Mail quota rings round
 percentages down to whole numbers and show positive usage below one percent as `<1%`. The sending ring shows accepted
-recipients divided by the workspace period allowance. Remaining capacity accounts for pending
+recipients divided by the selected plan’s period allowance. Remaining capacity accounts for pending
 reservations. The overview puts accepted, pending and remaining counts behind the help icon
 beside Monthly sending. The Sending tab shows those details inline.
 

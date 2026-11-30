@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { bindReadyMailEngine, engineResponse, sharedMailTarget } from "./engine-client";
-import { pooledSendingAllowance } from "./sending";
+import { dedicatedSendingEntitlement, independentSendingService } from "./sending-owner";
 import { customerWebmailStatus } from "./customer-webmail";
 import { enrolledMailEngine } from "./dedicated-fleet";
 import { confirmDedicatedPurchase, dedicatedCoverage, orderLock } from "./dedicated";
@@ -126,7 +126,7 @@ export async function requireMailEntitlement(org: string, serviceId?: string): P
   if (row?.order) entitlement = await dedicatedCoverage(row);
   else if (row?.placement === "dedicated") {
     entitlement = reservedMailGrant(org);
-    if (!entitlement && row.cloudServerId) entitlement = await mailEntitlement(org, "mailboxes");
+    if (!entitlement && !independentSendingService(row)) entitlement = await mailEntitlement(org, "mailboxes");
   } else entitlement = await mailEntitlement(org, "mailboxes");
   if (!entitlement)
     throw new AppError(
@@ -335,10 +335,8 @@ export async function mailServiceSummary(
       accountPlans.mailboxServiceId = accountHost?.id;
     }
     if (row?.placement !== "dedicated" && (paid || account?.checkout?.id)) billed = await readSubscription();
-    const allowance = await pooledSendingAllowance(org, grant, orders, reserved);
-    recipients = allowance?.recipients ?? 0;
-    if (row?.order) grant = mailboxGrant = row.order.reservedGrant ? reservation : allowance?.orders.get(row.id) ?? null;
-    else if (row?.placement === "dedicated" && (reservation || !row.cloudServerId)) grant = mailboxGrant = reservation;
+    if (row && independentSendingService(row)) grant = mailboxGrant = await dedicatedSendingEntitlement(row);
+    recipients = grant ? (grant.allowance ?? PRICING.mail.plans[grant.plan]).recipients : 0;
   } catch (error) {
     if (!service && services.length === 0) throw error;
     return {
@@ -402,7 +400,7 @@ export async function mailServiceSummary(
     checkoutEnabled: env.BILLING_ENABLED,
     hostedEnrollmentEnabled: env.OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED,
     dedicatedEnrollmentEnabled: dedicatedMailEnrollmentEnabled(org),
-    sendingConfigured: !!account?.sendingEnabled,
+    sendingConfigured: row && independentSendingService(row) ? row.sendingEnabled : !!account?.sendingEnabled,
     sendingAllowance: recipients,
     dedicated: !!mailboxGrant?.dedicated,
     hostingAvailable:
@@ -416,7 +414,7 @@ export async function mailServiceSummary(
             ...managedMailboxCapacity(PRICING.mail.plans[reservation.plan], true, reservation.fundedVm
               ? { placement: "dedicated", mailboxStorageMB: reservation.fundedVm.storageGB * 1024 } : null),
             domains: PRICING.mail.plans[reservation.plan].domains,
-            recipients,
+            recipients: PRICING.mail.plans[reservation.plan].recipients,
           },
         }
       : undefined,
