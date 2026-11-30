@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { baseDictionary } from "@/i18n";
 import { ModalProvider } from "@/context/ModalContext";
 import { ProjectSettingsProvider, useProjectSettings } from "@/context/ProjectSettingsContext";
-import { BuildSettings } from "./BuildSettings";
+import { BuildSettings, projectConfigurationHref } from "./BuildSettings";
+import { decodeSlug } from "@/utils/repoSlug";
 import { AppConfiguration } from "./AppConfiguration";
 import { ApplicationSettingsForm } from "@/components/project-settings/ApplicationSettingsForm";
 import { ProjectEnvironmentPanel } from "@/components/project-settings/ProjectEnvironmentPanel";
@@ -414,6 +415,50 @@ describe("permanent configuration ownership", () => {
       expect(document.querySelector('[data-modal-surface]')).toBeNull();
       expect(api.getEnv).not.toHaveBeenCalled();
     }
+  });
+
+  it("links a Compose project's Settings to the configuration wizard, which has no inline editor", async () => {
+    await mountProject("docker-compose", <BuildSettings />, {
+      composePath: "deploy/compose.yml",
+      gitOwner: "acme",
+      gitRepo: "shop",
+    });
+    const link = host.querySelector<HTMLAnchorElement>('a[href^="/deploy/"]');
+    expect(link?.textContent).toBe(
+      baseDictionary.importProject.composeDeployment.editConfiguration,
+    );
+    const [path, query] = link!.getAttribute("href")!.slice("/deploy/".length).split("?");
+    expect(decodeSlug(path!)).toMatchObject({ kind: "repo", owner: "acme", repo: "shop" });
+    expect(Object.fromEntries(new URLSearchParams(query))).toEqual({
+      projectId: "project",
+      mode: "config",
+    });
+    expect(host.querySelector('a[href$="/application/settings"]')).toBeNull();
+  });
+
+  it("does not add the wizard link to a single app, which edits inline", async () => {
+    await mountProject("nextjs", <BuildSettings />, { options });
+    expect(host.querySelector('a[href^="/deploy/"]')).toBeNull();
+    expect(host.querySelector('a[href$="/application/settings"]')).not.toBeNull();
+  });
+
+  it.each([
+    [{ localPath: "/srv/stack" }, { kind: "local", path: "/srv/stack" }],
+    [
+      { gitOwner: "acme", gitRepo: "shop", gitProvider: "gitlab" },
+      { kind: "repo", provider: "gitlab", owner: "acme", repo: "shop" },
+    ],
+    [
+      { gitOwner: "acme", gitRepo: "shop", gitProvider: "release" },
+      { kind: "project", projectId: "project" },
+    ],
+    [{}, { kind: "project", projectId: "project" }],
+  ])("builds the wizard slug from the project source %j", (source, expected) => {
+    const [path, query] = projectConfigurationHref(source, "project")
+      .slice("/deploy/".length)
+      .split("?");
+    expect(decodeSlug(path!)).toEqual(expected);
+    expect(query).toBe("projectId=project&mode=config");
   });
 
   it("saves only edited app configuration inline without touching environment or deploying", async () => {

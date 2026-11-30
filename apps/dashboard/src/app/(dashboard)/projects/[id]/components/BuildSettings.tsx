@@ -6,7 +6,9 @@ import Link from "next/link";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useI18n } from "@/components/i18n-provider";
 import { BuildCacheMigration } from "@/components/project-settings/DeploymentAutomation";
+import { DEFAULT_GIT_PROVIDER, hasProjectRepository } from "@repo/core";
 import { projectApplication } from "@/lib/project-application";
+import { encodeLocalSlug, encodeProjectSlug, encodeRepoSlug } from "@/utils/repoSlug";
 import { EnvVarsEditor } from "./EnvVarsEditor";
 import { ResourceSettings } from "./ResourceSettings";
 
@@ -56,6 +58,29 @@ function SectionCard({
   );
 }
 
+/** The deploy wizard's edit mode (`mode=config` saves without deploying). The slug
+ * is built like the deployment page's "Edit configuration" button builds it. */
+export function projectConfigurationHref(
+  project: {
+    gitProvider?: string | null;
+    gitOwner?: string | null;
+    gitRepo?: string | null;
+    localPath?: string | null;
+  },
+  projectId: string,
+): string {
+  const slug = project.localPath
+    ? encodeLocalSlug(project.localPath)
+    : hasProjectRepository(project)
+      ? encodeRepoSlug(
+          project.gitOwner!,
+          project.gitRepo!,
+          project.gitProvider ?? DEFAULT_GIT_PROVIDER,
+        )
+      : encodeProjectSlug(projectId);
+  return `/deploy/${slug}?${new URLSearchParams({ projectId, mode: "config" })}`;
+}
+
 /** Project-owned settings stay here regardless of the number of workloads. */
 export const BuildSettings = () => {
   const { projectData, servicesData, id } = useProjectSettings();
@@ -87,6 +112,25 @@ export const BuildSettings = () => {
               className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
             >
               {t.projectDetail.services.detail.tabs.settings}
+              <UiIcon name="arrow-right" className="size-3.5 rtl:rotate-180" />
+            </Link>
+          }
+        />
+      )}
+      {/* Projects without a single application (Compose, services, monorepo) have no
+          inline editor, so their project configuration opens in the deploy wizard. */}
+      {!application && (
+        <SectionCard
+          icon="cpu"
+          iconTone="orange"
+          title={t.projectSettings.build.runtime.title}
+          description={t.projectSettings.build.runtime.description}
+          actions={
+            <Link
+              href={projectConfigurationHref(projectData, id)}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
+            >
+              {t.importProject.composeDeployment.editConfiguration}
               <UiIcon name="arrow-right" className="size-3.5 rtl:rotate-180" />
             </Link>
           }
