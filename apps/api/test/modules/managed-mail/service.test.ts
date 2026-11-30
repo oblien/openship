@@ -1669,7 +1669,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
   expect(firewall).toHaveBeenCalledExactlyOnceWith({
     expected_revision: 1,
     private_ports: [22],
-    public_tcp_ports: [8443, 25, 443, 587, 993],
+    public_tcp_ports: [8443, 25, 443, 465, 587, 993],
   });
   expect(expose).toHaveBeenCalledTimes(2);
   expect(expose).toHaveBeenLastCalledWith({ enabled: true, expected_revision: 2 });
