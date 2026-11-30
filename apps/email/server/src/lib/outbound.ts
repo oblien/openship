@@ -69,7 +69,7 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
     throw new SendRejected('Mailbox sending limit reached. Try again in a minute.');
   const apiOrigin = 'apiOrigin' in settings ? settings.apiOrigin : undefined;
   if (needsMime(input, apiOrigin ? 250_000 : 500_000)) {
-    if (hosted || (!domainSettings && apiOrigin))
+    if (hosted || apiOrigin)
       throw new SendRejected('The managed sending API supports text and HTML. This message requires full MIME delivery.');
     return sendMail(smtp, input);
   }
