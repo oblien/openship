@@ -193,6 +193,12 @@ export function createManagedMailRepo(db: Database) {
           ),
         );
     },
+    async workersDueForSshRenewal(before: Date) {
+      return db.select().from(services).where(and(
+        eq(services.orderState, "funded"), isNotNull(services.organizationId), isNotNull(services.cloudServerId),
+        sql`${services.order}->'worker'->>'sshExpiresAt' <= ${before.toISOString()}`,
+      ));
+    },
     async unprovisionedOrders() {
       return db
         .select()

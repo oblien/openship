@@ -37,7 +37,7 @@ export type DedicatedMailOrder = {
   memoryMB: number;
   diskGB: number;
   allowance?: { recipients: number; dailyRecipients: number; domains: number };
-  worker?: { id: string; origin: string; technicalDomain?: string; customerDns?: { ipv6: string; domain?: string } };
+  worker?: { id: string; origin: string; sshExpiresAt?: string; technicalDomain?: string; customerDns?: { ipv6: string; domain?: string } };
   /** Retain the assignment after setup. A missing initial draft can be replaced during provisioning. */
   webmailProjectId?: string;
   webmailOwner?: "customer";
