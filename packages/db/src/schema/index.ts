@@ -132,3 +132,5 @@ export * from "./assistant-automations";
 export * from "./assistant-agents";
 
 export * from "./oauth-provider";
+
+export { managedMailService, managedMailAccount, managedMailSender, managedMailSubmission, managedMailHost, mailTenantAccess } from "./managed-mail";
