@@ -30,7 +30,7 @@ import {
 import { isManagedMailId } from "@repo/contracts/managed-mail";
 import { MailboxSendingButton, useSenderDomain, useSenderDomains } from "./sender-domain-form";
 import { senderDnsProvider, senderRecordRows } from "./sender-domain-verification";
-import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi } from "../mail-sending-context";
 import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "./_shared/status-pill";
@@ -232,6 +232,7 @@ function HostedDomainDns({ domain, serverId, records, mailProvider }: {
   records: ReturnType<typeof useScopedResource<DnsRecords | null>>;
   mailProvider: Pick<ComponentProps<typeof DnsSetup>, "plan" | "apply" | "reloadKey">;
 }) {
+  const sendingApi = useSendingApi();
   const { t } = useI18n();
   const mail = t.emails.cloudClient;
   const domains = useSenderDomains(true);
@@ -249,7 +250,7 @@ function HostedDomainDns({ domain, serverId, records, mailProvider }: {
     note: rec === records.data?.mx && mx?.message,
   })) : [];
   const senderRows = sending ? senderRecordRows(sending, mail.verification.records) : [];
-  const senderProvider = sending && sending.state !== "disabled" && senderRows.length ? senderDnsProvider(sending) : null;
+  const senderProvider = sending && sending.state !== "disabled" && senderRows.length ? senderDnsProvider(sending, sendingApi) : null;
   const provider = senderProvider && (target === "sender" || !hostRows.length) ? senderProvider : mailProvider;
   const busy = scan.refreshing || verification.busy;
   async function verify() {
@@ -258,7 +259,7 @@ function HostedDomainDns({ domain, serverId, records, mailProvider }: {
     if (domains.error) domains.refresh();
     if (sender.error) sender.refresh();
     if (identity && !identity.disabled) {
-      const checked = await verification.execute(() => managedMailApi.verify(identity.id));
+      const checked = await verification.execute(() => sendingApi.verify(identity.id));
       if (checked) sender.update(checked);
     }
   }

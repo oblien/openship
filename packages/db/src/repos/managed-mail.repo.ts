@@ -1,10 +1,12 @@
-import { and, eq, isNull, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, gte, lt, eq, isNull, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import {
   mailTenantAccess as access,
   managedMailService as services,
   managedMailHost as hosts,
   managedMailAccount as accounts,
+  managedMailSender as senders,
+  managedMailSubmission as submissions,
 } from "../schema";
 
 class MailClaimConflict extends Error {}
@@ -40,7 +42,7 @@ export function createManagedMailRepo(db: Database) {
       data: Partial<
         Pick<
           typeof accounts.$inferInsert,
-          "change" | "checkout" | "namespaceReady" | "sendingEnabled"
+          "change" | "checkout" | "sendingBaseline" | "namespaceReady" | "sendingEnabled"
         >
       >,
     ) {
@@ -60,6 +62,78 @@ export function createManagedMailRepo(db: Database) {
           .where(and(isNotNull(services.organizationId), pending(services.change))),
       ]);
       return [...shared.map((row) => ({ ...row, target: "account" })), ...dedicated];
+    },
+    senderBindings(org: string) {
+      return db.select().from(senders).where(eq(senders.organizationId, org));
+    },
+    async senderByDomain(org: string, domain: string) {
+      return (await db.select().from(senders).where(and(eq(senders.organizationId, org), eq(senders.domain, domain))))[0];
+    },
+    async senderById(org: string, id: string) {
+      return (await db.select().from(senders).where(and(eq(senders.organizationId, org), eq(senders.providerId, id))))[0];
+    },
+    async reserveSender(row: typeof senders.$inferInsert) {
+      await db.insert(senders).values(row).onConflictDoNothing();
+    },
+    async discardPendingSender(org: string, domain: string) {
+      await db.delete(senders).where(and(eq(senders.organizationId, org), eq(senders.domain, domain), isNull(senders.providerId)));
+    },
+    async bindSender(org: string, domain: string, providerId: string) {
+      await db.update(senders).set({ providerId, released: false }).where(and(eq(senders.organizationId, org), eq(senders.domain, domain)));
+    },
+    async releaseSender(org: string, id: string) {
+      await db.update(senders).set({ released: true }).where(and(eq(senders.organizationId, org), eq(senders.providerId, id)));
+    },
+    async submission(org: string, key: string) {
+      return (await db.select().from(submissions).where(and(eq(submissions.organizationId, org), eq(submissions.requestId, key))))[0];
+    },
+    async submissionByReceipt(org: string, receipt: string) {
+      return (await db.select().from(submissions).where(and(eq(submissions.organizationId, org), eq(submissions.receiptId, receipt))))[0];
+    },
+    async importSubmissions(rows: (typeof submissions.$inferInsert)[]) {
+      if (rows.length) await db.insert(submissions).values(rows).onConflictDoNothing();
+    },
+    async reserveSubmission(row: typeof submissions.$inferInsert) {
+      await db.insert(submissions).values(row);
+    },
+    async updateSubmission(org: string, request: string, patch: Pick<Partial<typeof submissions.$inferInsert>, "receiptId" | "status" | "createdAt" | "checkedAt">) {
+      await db.update(submissions).set(patch).where(and(eq(submissions.organizationId, org), eq(submissions.requestId, request)));
+    },
+    async settleReceipt(org: string, receipt: string, status: typeof submissions.$inferSelect.status) {
+      // Concurrent polls can return in a different order. A stale pending result cannot re-open a settled receipt.
+      if (status === "pending") return;
+      await db.update(submissions).set({ status }).where(and(eq(submissions.organizationId, org), eq(submissions.receiptId, receipt),
+        status === "released" ? ne(submissions.status, "released") : eq(submissions.status, "pending")));
+    },
+    async pendingReceipts(limit: number, before: Date) {
+      return db.select().from(submissions).where(and(eq(submissions.status, "pending"), isNotNull(submissions.receiptId), lt(submissions.checkedAt, before)))
+        .orderBy(submissions.checkedAt).limit(limit);
+    },
+    async submissionTotals(org: string, serviceId: string | undefined, month: Date, day: Date) {
+      const [totals] = await db.select({
+        accepted: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'accepted' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
+        pending: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
+        day: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.createdAt} >= ${day.toISOString()}), 0)`.mapWith(Number),
+        pendingDay: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${day.toISOString()}), 0)`.mapWith(Number),
+        firstInDay: sql<string | null>`min(${submissions.createdAt}) filter (where ${submissions.createdAt} >= ${day.toISOString()})`,
+      }).from(submissions).where(and(eq(submissions.organizationId, org), serviceId ? eq(submissions.serviceId, serviceId) : isNull(submissions.serviceId),
+        ne(submissions.status, "released"), gte(submissions.createdAt, new Date(Math.min(+month, +day)))));
+      return totals!;
+    },
+    async outstandingRecipients(org: string, serviceId?: string) {
+      const [row] = await db.select({ count: sql<number>`coalesce(sum(${submissions.recipients}), 0)`.mapWith(Number) }).from(submissions)
+        .where(and(eq(submissions.organizationId, org), serviceId ? eq(submissions.serviceId, serviceId) : isNull(submissions.serviceId), eq(submissions.status, "pending")));
+      return row!.count;
+    },
+    async sendingServices(org?: string) {
+      return db.select().from(services).where(and(eq(services.sendingEnabled, true),
+        org ? eq(services.organizationId, org) : isNotNull(services.organizationId)));
+    },
+    async setServiceSendingEnabled(org: string, id: string) {
+      const rows = await db.update(services).set({ sendingEnabled: true })
+        .where(and(eq(services.organizationId, org), eq(services.id, id), eq(services.placement, "dedicated"),
+          or(isNull(services.orderState), eq(services.orderState, "funded")))).returning();
+      return rows.length === 1;
     },
     async senders() {
       return db

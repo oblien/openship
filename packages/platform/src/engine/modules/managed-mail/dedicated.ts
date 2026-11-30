@@ -223,6 +223,25 @@ export async function requireDedicatedSetupPlan(row: Order) {
     throw new AppError("An active dedicated mail plan is required.", 409);
 }
 
+export function reservedMailIdentity(org: string) {
+  return orderIdentity(org, "reserved-mail");
+}
+
+/** The caller holds orderLock(org). Domain-first and address-first setup use the same reservation. */
+export async function ensureReservedMailOrder(org: string) {
+  const identity = reservedMailIdentity(org);
+  const grant = reservedMailGrant(org);
+  if (!grant || await repos.managedMail.forOrganization(org, "dedicated"))
+    throw new AppError("This reservation is no longer available for setup.", 409);
+  const row = await repos.managedMail.service(org, identity.id);
+  if (row) return row;
+  const storage = grant.fundedVm?.storageGB ?? PRICING.mail.dedicated.storage[0]!.storageGB;
+  return repos.managedMail.createOrder({
+    ...identity, organizationId: org, placement: "dedicated", provisioning: true, orderState: "funded",
+    order: { ...dedicatedOrderTerms(grant.plan, storage), reservedGrant: true, webmailOwner: "customer" },
+  });
+}
+
 /** Save setup independently of VM enrollment. A grant has one stable service per organization. */
 export async function saveWebmailAddress(org: string, serviceId: string | null, address: WebmailAddress) {
   if (address.mode === "custom") {
@@ -231,21 +250,7 @@ export async function saveWebmailAddress(org: string, serviceId: string | null, 
     address = { mode: "custom", customDomain: host };
   }
   return orderLock(org).run(async () => {
-    const identity = serviceId === null ? orderIdentity(org, "reserved-mail") : { id: serviceId, billingNamespace: null };
-    const row = await repos.managedMail.service(org, identity.id);
-    if (serviceId === null) {
-      const grant = reservedMailGrant(org);
-      if (!grant || await repos.managedMail.forOrganization(org, "dedicated"))
-        throw new AppError("This reservation is no longer available for setup.", 409);
-      if (!row) {
-        const storage = grant.fundedVm?.storageGB ?? PRICING.mail.dedicated.storage[0]!.storageGB;
-        await repos.managedMail.createOrder({
-          ...identity, organizationId: org, placement: "dedicated", provisioning: true, orderState: "funded",
-          order: { ...dedicatedOrderTerms(grant.plan, storage), reservedGrant: true, webmailOwner: "customer", webmailAddress: address },
-        });
-        return { serviceId: identity.id, address };
-      }
-    }
+    const row = serviceId === null ? await ensureReservedMailOrder(org) : await repos.managedMail.service(org, serviceId);
     dedicated(row);
     await requireDedicatedSetupPlan(row);
     if (row.engine && !(row.order.worker?.technicalDomain && row.order.webmailDraft))

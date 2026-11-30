@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi } from "../mail-sending-context";
 import { DnsRecordsPanel } from "./_shared/dns-records-panel";
 import { StatusPill, type PillTone } from "./_shared/status-pill";
 
@@ -40,6 +41,7 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   limit?: ReactNode;
   children?: ReactNode;
 }) {
+  const sendingApi = useSendingApi();
   const { t, locale } = useI18n();
   const copy = t.emails.cloudClient.verification;
   const { busy, error, execute } = useScopedMutation();
@@ -58,7 +60,7 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
     : sender.state === "pending_dns" ? t.emails.cloudClient.domainWizard.senderNext : copy.propagationHint;
 
   async function verify() {
-    const result = await execute(() => managedMailApi.verify(sender.id));
+    const result = await execute(() => sendingApi.verify(sender.id));
     if (!result) return;
     const timestamp = Date.parse(result.checkedAt);
     setCheckedAt(new Date(Number.isFinite(timestamp) ? timestamp : Date.now()));
@@ -123,16 +125,17 @@ export function senderRecordRows(sender: SendingDomainStatus, labels: Record<key
   }));
 }
 
-export function senderDnsProvider(sender: SendingDomainStatus) {
+export function senderDnsProvider(sender: SendingDomainStatus, sendingApi: typeof managedMailApi) {
   return {
     reloadKey: sender.id,
     refreshKey: Date.parse(sender.checkedAt) || 0,
-    plan: () => managedMailApi.senderDnsPlan(sender.id).then(r => r.data),
-    apply: () => managedMailApi.senderDnsApply(sender.id).then(r => r.data),
+    plan: () => sendingApi.senderDnsPlan(sender.id).then(r => r.data),
+    apply: () => sendingApi.senderDnsApply(sender.id).then(r => r.data),
   };
 }
 
 function SenderDnsSetup({ sender, view }: { sender: SendingDomainStatus; view: "sending" | "dns" }) {
+  const sendingApi = useSendingApi();
   const { t } = useI18n();
   if (!sender.records.length) return <p className="text-sm text-muted-foreground">
     {interpolate(t.emailsAdmin.dns.noRecordsFor, { domain: sender.domain })}
@@ -143,6 +146,6 @@ function SenderDnsSetup({ sender, view }: { sender: SendingDomainStatus; view: "
     ? <DnsRecordsPanel records={records} domain={sender.domain} />
     : <DnsRecordsView records={records} columns={1} />;
   return sender.state === "disabled" ? manual : (
-    <DnsSetup layout="manual-first" hostname={sender.domain} {...senderDnsProvider(sender)}>{manual}</DnsSetup>
+    <DnsSetup layout="manual-first" hostname={sender.domain} {...senderDnsProvider(sender, sendingApi)}>{manual}</DnsSetup>
   );
 }

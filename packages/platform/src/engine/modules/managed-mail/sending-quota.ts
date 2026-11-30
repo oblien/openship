@@ -1,0 +1,185 @@
+import { createHash } from "node:crypto";
+import { OblienError } from "@repo/adapters";
+import { AppError, PRICING } from "@repo/core";
+import { repos } from "@repo/db";
+import { getOblienClient } from "../../lib/oblien-client";
+import { createProvisionLock } from "../../lib/provision-lock";
+import { sendingNamespace } from "./billing";
+import { sendingEntitlement, type SendingOwner } from "./sending-owner";
+
+type Mail = ReturnType<typeof getOblienClient>["mail"];
+type Message = Parameters<Mail["messages"]["send"]>[1];
+type Receipt = Awaited<ReturnType<Mail["messages"]["send"]>>;
+type Baseline = NonNullable<NonNullable<Awaited<ReturnType<typeof repos.managedMail.account>>>["sendingBaseline"]>;
+
+function chargeState(receipt: Receipt): "released" | "accepted" | "pending" {
+  if (receipt.credits?.state === "released") return "released";
+  if (receipt.credits?.state === "charged") return "accepted";
+  if (receipt.credits?.state === "unpriced" && ["accepted", "delivered", "delayed", "bounced", "complained"].includes(receipt.state)) return "accepted";
+  return "pending";
+}
+
+/** Import receipts that can still change or age out of the rolling daily window.
+ * Older settled recipients only need a balance for the remainder of this UTC month. */
+export async function captureSendingBaseline(org: string, namespace: string, hasHistory: boolean): Promise<Baseline> {
+  const now = new Date();
+  const baseline: Baseline = { at: now.toISOString(), month: 0, pending: 0, day: 0 };
+  if (!hasHistory) return baseline;
+  const mail = getOblienClient().mail;
+  const usage = await mail.usage.get(namespace);
+  const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const dayStart = now.getTime() - 86400000;
+  let cursor: string | undefined;
+  const seen = new Set<string>();
+  let recent = 0;
+  let pending = 0;
+  while (recent < usage.used24h + usage.reserved24h || pending < usage.reservedPeriod) {
+    const page = await mail.messages.list(namespace, { cursor, limit: 100 });
+    const rows: Parameters<typeof repos.managedMail.importSubmissions>[0] = [];
+    for (const receipt of page.data) {
+      const createdAt = new Date(receipt.createdAt);
+      const status = chargeState(receipt);
+      if (status === "released" || (+createdAt < dayStart && (status !== "pending" || +createdAt < monthStart))) continue;
+      rows.push({ organizationId: org, requestId: "historical-" + receipt.id, receiptId: receipt.id,
+        payloadHash: "", recipients: receipt.recipients, createdAt, status });
+      if (+createdAt >= dayStart) recent += receipt.recipients;
+      if (+createdAt >= monthStart && status === "pending") pending += receipt.recipients;
+    }
+    await repos.managedMail.importSubmissions(rows);
+    if (!page.nextCursor) break;
+    if (seen.has(page.nextCursor)) throw new AppError("Unexpected mail pagination cursor.", 502);
+    cursor = page.nextCursor;
+    seen.add(cursor);
+  }
+  const imported = await repos.managedMail.submissionTotals(org, undefined, new Date(monthStart), new Date(dayStart));
+  // A provider may retain an aggregate longer than its itemized delivery records.
+  baseline.month = Math.max(0, usage.usedPeriod - imported.accepted);
+  baseline.pending = Math.max(0, usage.reservedPeriod - imported.pending);
+  baseline.day = Math.max(0, usage.used24h + usage.reserved24h - imported.day);
+  baseline.pendingDay = Math.max(0, usage.reserved24h - imported.pendingDay);
+  baseline.outstanding = Math.max(0, (usage.reserved ?? usage.reservedPeriod) - await repos.managedMail.outstandingRecipients(org));
+  return baseline;
+}
+
+async function planUsage(owner: SendingOwner, baseline: Baseline | null | undefined, now: Date) {
+  const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const day = new Date(now.getTime() - 86400000);
+  const totals = await repos.managedMail.submissionTotals(owner.org, owner.serviceId, month, day);
+  if (!owner.serviceId && baseline) {
+    // Old provider usage was workspace-owned. It ages out of its existing windows.
+    const at = Date.parse(baseline.at);
+    if (at >= +month) {
+      totals.accepted += baseline.month;
+      totals.pending += baseline.pending;
+    }
+    if (at >= +day && baseline.day) {
+      totals.day += baseline.day;
+      totals.pendingDay += baseline.pendingDay ?? 0;
+      if (!totals.firstInDay || at < Date.parse(totals.firstInDay)) totals.firstInDay = baseline.at;
+    }
+  }
+  return totals;
+}
+
+export async function sendingUsage(owner: SendingOwner) {
+  const baseline = (await repos.managedMail.account(owner.org))?.sendingBaseline;
+  if (!baseline && !owner.serviceId) return getOblienClient().mail.usage.get(owner.namespace);
+  const now = new Date();
+  const [usage, grant, reserved, upstream] = await Promise.all([
+    planUsage(owner, baseline, now), sendingEntitlement(owner), repos.managedMail.outstandingRecipients(owner.org, owner.serviceId),
+    baseline ? getOblienClient().mail.tenants.getPolicy(owner.namespace) : null,
+  ]);
+  const limits = grant && (grant.allowance ?? PRICING.mail.plans[grant.plan]);
+  const month = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  const periodEnd = grant ? new Date(Math.min(nextMonth, +grant.until)).toISOString() : null;
+  const carry = !owner.serviceId && baseline && Date.parse(baseline.at) >= month ? baseline.outstanding ?? baseline.pending : 0;
+  return {
+    usedPeriod: usage.accepted, reservedPeriod: usage.pending, reserved: reserved + carry,
+    used24h: usage.day - usage.pendingDay, reserved24h: usage.pendingDay,
+    nextDailyReset: usage.firstInDay ? new Date(Date.parse(usage.firstInDay) + 86400000).toISOString() : null,
+    periodReset: periodEnd,
+    policy: { period: limits?.recipients ?? 0, daily: limits?.dailyRecipients ?? 0, domains: limits?.domains ?? 0,
+      keys: 0, burst: upstream?.burst ?? 0, revision: upstream?.revision ?? 0, periodStart: new Date(month).toISOString(), periodEnd },
+  };
+}
+
+export async function submitForPlan(owner: SendingOwner, message: Message, requestId: string) {
+  const provider = getOblienClient().mail.messages;
+  // Serializes the historical snapshot with in-flight single-plan sends, and budget reservations across API replicas.
+  return createProvisionLock("managed-mail:sending:" + owner.org).run(async () => {
+    const baseline = (await repos.managedMail.account(owner.org))?.sendingBaseline;
+    if (!baseline) {
+      if (owner.serviceId) throw new AppError("Enable sending for this mail plan first.", 409);
+      return provider.send(owner.namespace, message, { idempotencyKey: requestId });
+    }
+    const grant = await sendingEntitlement(owner);
+    if (!grant) throw new AppError("This mail plan is inactive.", 403);
+    const payloadHash = createHash("sha256").update(JSON.stringify(message, Object.keys(message).sort())).digest("hex");
+    const previous = await repos.managedMail.submission(owner.org, requestId);
+    if (previous && (previous.serviceId !== (owner.serviceId ?? null) || previous.payloadHash !== payloadHash))
+      throw new AppError("This idempotency key belongs to a different submission.", 409, "mail_idempotency_conflict");
+    if (previous?.receiptId) return provider.get(owner.namespace, previous.receiptId);
+    const recipients = message.to.length + (message.cc?.length ?? 0) + (message.bcc?.length ?? 0);
+    const now = new Date();
+    const dayStart = +now - 86400000;
+    const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+    const holding = previous?.status === "pending";
+    if (!holding || +previous.createdAt < dayStart || +previous.createdAt < monthStart) {
+      const usage = await planUsage(owner, baseline, now);
+      const limits = grant.allowance ?? PRICING.mail.plans[grant.plan];
+      const addMonth = holding && +previous.createdAt >= monthStart ? 0 : recipients;
+      const addDay = holding && +previous.createdAt >= dayStart ? 0 : recipients;
+      if (usage.accepted + usage.pending + addMonth > limits.recipients || usage.day + addDay > limits.dailyRecipients)
+        throw new AppError("This mail plan has reached its sending limit.", 429, "mail_quota_exhausted");
+      if (previous) await repos.managedMail.updateSubmission(owner.org, requestId, { status: "pending", createdAt: now });
+      else await repos.managedMail.reserveSubmission({ organizationId: owner.org, serviceId: owner.serviceId, requestId, payloadHash, recipients, createdAt: now });
+    }
+    let receipt: Receipt;
+    try {
+      receipt = await provider.send(owner.namespace, message, { idempotencyKey: requestId });
+    } catch (error) {
+      // A timeout or an unknown outcome still owns its reservation. Retry with the same request ID.
+      if ((!previous || previous.status === "released") && error instanceof OblienError &&
+          [400, 401, 403, 404, 422, 429].includes(error.status ?? 0))
+        await repos.managedMail.updateSubmission(owner.org, requestId, { status: "released" });
+      throw error;
+    }
+    const historical = Date.parse(receipt.createdAt) < Date.parse(baseline.at) &&
+      (await repos.managedMail.submissionByReceipt(owner.org, receipt.id))?.requestId === "historical-" + receipt.id;
+    if (historical) {
+      await repos.managedMail.updateSubmission(owner.org, requestId, { status: "released" });
+    } else {
+      await repos.managedMail.updateSubmission(owner.org, requestId, { receiptId: receipt.id, status: chargeState(receipt), createdAt: new Date(receipt.createdAt) });
+    }
+    return receipt;
+  });
+}
+
+export async function sendingReceipt(owner: SendingOwner, id: string) {
+  const row = await repos.managedMail.submissionByReceipt(owner.org, id);
+  if ((row?.serviceId ?? null) !== (owner.serviceId ?? null)) throw new AppError("Delivery receipt not found.", 404);
+  const receipt = await getOblienClient().mail.messages.get(owner.namespace, id);
+  if (!row) {
+    const baseline = (await repos.managedMail.account(owner.org))?.sendingBaseline;
+    if (baseline && !(Date.parse(receipt.createdAt) < Date.parse(baseline.at))) throw new AppError("Delivery receipt not found.", 404);
+  } else await repos.managedMail.settleReceipt(owner.org, id, chargeState(receipt));
+  return { id: receipt.id, state: receipt.state, reason: receipt.reason };
+}
+
+export async function reconcileSendingReceipts() {
+  const cutoff = new Date(Date.now() - 60000);
+  const deadline = Date.now() + 40000;
+  let failed = 0;
+  do {
+    const rows = await repos.managedMail.pendingReceipts(16, cutoff);
+    if (!rows.length) break;
+    const results = await Promise.allSettled(rows.map(async row => {
+      await repos.managedMail.updateSubmission(row.organizationId, row.requestId, { checkedAt: new Date() });
+      const receipt = await getOblienClient().mail.messages.get(sendingNamespace(row.organizationId), row.receiptId!);
+      await repos.managedMail.settleReceipt(row.organizationId, row.receiptId!, chargeState(receipt));
+    }));
+    failed += results.filter(result => result.status === "rejected").length;
+  } while (Date.now() < deadline);
+  if (failed) throw new Error(`Could not reconcile ${failed} mail delivery receipts. The next run will retry.`);
+}

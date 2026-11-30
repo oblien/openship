@@ -1,5 +1,7 @@
 "use client";
 
+import { MailPlanScope } from "./mail-sending-context";
+
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -202,8 +204,12 @@ function CloudMailService({ organizationId, instanceHref }: {
   const privateHost = data?.services?.find(item => item.placement === "dedicated" && item.id === (selectedService ?? data?.reservedGrant?.serviceId)) ??
     data?.services?.find(item => item.placement === "dedicated" && !item.pendingCheckout) ??
     data?.services?.find(item => item.placement === "dedicated");
-  if (dedicatedSetup && privateHost && (!pendingReservedPlan || selectedService === privateHost.id))
-    return <MailRedirect href={serviceHref(privateHost.id)} label={copy.openDashboard} />;
+  if (dedicatedSetup && privateHost && (!pendingReservedPlan || selectedService === privateHost.id)) {
+    const query = new URLSearchParams(params.toString());
+    query.delete("mailView");
+    query.set("serviceId", privateHost.id);
+    return <MailRedirect href={path + "?" + query} label={copy.openDashboard} />;
+  }
   const service = dedicatedSetup || selectedSending ? null : data?.service;
   const webmailProject = service?.webmailProjectId;
   const loginUrl = !service?.provisioning && service?.webmailUrl;
@@ -323,7 +329,9 @@ function CloudMailService({ organizationId, instanceHref }: {
       <Button disabled={busy} onClick={() => activate("dedicated")}>{busy ? copy.activating : copy.activate}</Button>
     </section>
   ) : <DedicatedWebmailSetup serviceId={null} onSaved={id => go(serviceHref(id))} />);
+  const sendingServiceId = service?.id ?? (dedicatedSetup && pendingReservedPlan ? "reservation" : undefined);
   return (
+    <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId}>
     <PageContainer>
       {backHref && (
         <Link
@@ -488,13 +496,14 @@ function CloudMailService({ organizationId, instanceHref }: {
       ) : (
         data && (
           <CloudMailSetup
-            data={data}
+            data={dedicatedSetup ? { ...data, sendingConfigured: false } : data}
             busy={busy}
             availabilityCheck={attempt !== finishedAttempt ? "checking" : finishedAttempt > 0 && !error ? "checked" : "idle"}
             onActivate={activate}
             onRetry={() => setAttempt(n => n + 1)}
             onDomainConnected={nextHref => {
               markSendingConfigured();
+              if (sendingServiceId === "reservation") setAttempt(n => n + 1);
               go(nextHref);
             }}
             sendingHref={id => href("sending", id)}
@@ -505,5 +514,6 @@ function CloudMailService({ organizationId, instanceHref }: {
         )
       )}
     </PageContainer>
+    </MailPlanScope>
   );
 }

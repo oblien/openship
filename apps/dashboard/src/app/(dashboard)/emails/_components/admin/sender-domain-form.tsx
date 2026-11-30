@@ -8,15 +8,17 @@ import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
-import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi } from "../mail-sending-context";
 
 export function useSenderDomains(enabled: boolean) {
+  const sendingApi = useSendingApi();
   return useScopedResource(useCallback(async () =>
-    enabled ? (await managedMailApi.domains()).data.filter(domain => !domain.disabled) : [], [enabled]));
+    enabled ? (await sendingApi.domains()).data.filter(domain => !domain.disabled) : [], [sendingApi, enabled]));
 }
 
 export function useSenderDomain(id?: string) {
-  const resource = useScopedResource(useCallback(async () => id ? managedMailApi.sender(id) : null, [id]));
+  const sendingApi = useSendingApi();
+  const resource = useScopedResource(useCallback(async () => id ? sendingApi.sender(id) : null, [sendingApi, id]));
   const [checked, setChecked] = useState<{ source: SendingDomainStatus; result: SendingDomainStatus }>();
   const update = (result: SendingDomainStatus) => {
     if (resource.data?.id === result.id) setChecked({ source: resource.data, result });
@@ -43,12 +45,13 @@ export function useSenderHref() {
 }
 
 export function MailboxSendingButton({ domain, senderId }: { domain: string; senderId?: string }) {
+  const sendingApi = useSendingApi();
   const { t } = useI18n();
   const router = useRouter();
   const senderHref = useSenderHref();
   const { busy, error, execute } = useScopedMutation();
   async function open() {
-    const id = senderId ?? (await execute(() => managedMailApi.domain(domain)))?.id;
+    const id = senderId ?? (await execute(() => sendingApi.domain(domain)))?.id;
     if (id) router.push(senderHref(id), { scroll: false });
   }
   return (
@@ -67,6 +70,7 @@ export function SenderDomainForm({ initialDomain = "", disabled, onConnected }: 
   disabled?: boolean;
   onConnected(domain: SendingDomainStatus): void;
 }) {
+  const sendingApi = useSendingApi();
   const { t } = useI18n();
   const [domain, setDomain] = useState(initialDomain);
   const { busy, error, execute } = useScopedMutation();
@@ -75,7 +79,7 @@ export function SenderDomainForm({ initialDomain = "", disabled, onConnected }: 
     event.preventDefault();
     const name = domain.trim();
     if (disabled || !name) return;
-    const result = await execute(() => managedMailApi.domain(name));
+    const result = await execute(() => sendingApi.domain(name));
     if (result) onConnected(result);
   }
 

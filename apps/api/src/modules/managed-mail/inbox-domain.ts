@@ -1,3 +1,4 @@
+import { sendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
 import { resolve6 } from "node:dns/promises";
 import {
   dedicatedInboxRecords,
@@ -43,8 +44,8 @@ async function inboxSetup({ row, domain, hostname }: Awaited<ReturnType<typeof i
   return { row, order: row.order, worker, dns, domain, hostname };
 }
 
-async function inboxSender(org: string, id: string, domain: string) {
-  const sender = await getSendingDomain(org, id);
+async function inboxSender(org: string, serviceId: string, id: string, domain: string) {
+  const sender = await getSendingDomain(await sendingOwner(org, serviceId), id);
   if (sender.id !== id || sender.domain !== domain || sender.state === "disabled")
     throw new AppError("Sender domain not found.", 404);
   return sender;
@@ -59,7 +60,7 @@ export async function inboxDnsRecords(org: string, serviceId: string, input: Inb
     await requireMailEntitlement(org, serviceId);
     await customerEngine(org, serviceId);
     if (input.senderId) {
-      return senderDnsRecords(await inboxSender(org, input.senderId, domain));
+      return senderDnsRecords(await inboxSender(org, serviceId, input.senderId, domain));
     }
     const proof = managedMailDomainProof(serviceId, domain);
     if (proof.name.length > 253) throw new AppError("Enter a valid mailbox domain.", 400);
@@ -71,7 +72,7 @@ export async function inboxDnsRecords(org: string, serviceId: string, input: Inb
     if (input.senderId) {
       if (setup.row.order.inboxSenderId !== input.senderId || setup.row.order.inboxDomainDraft !== domain)
         throw new AppError("Refresh the saved domain setup.", 409);
-      return senderDnsRecords(await inboxSender(org, input.senderId, domain));
+      return senderDnsRecords(await inboxSender(org, serviceId, input.senderId, domain));
     }
     const proof = managedMailDomainProof(serviceId, domain);
     return [{ type: "TXT", name: proof.name, content: proof.value, append: true }];
@@ -109,7 +110,7 @@ export async function configureInboxDomain(org: string, serviceId: string, input
       await requireDedicatedSetupPlan(row);
       if (row.engine || row.order.worker?.customerDns?.domain || !await hasDedicatedWebmailAddress(row))
         throw new AppError("Mail setup has changed. Refresh to continue.", 409);
-      if (senderId) await inboxSender(org, senderId, domain);
+      if (senderId) await inboxSender(org, serviceId, senderId, domain);
       await repos.managedMail.updateOrder(org, serviceId, { order: { ...row.order, inboxDomainDraft: domain, inboxSenderId: senderId } });
       return { domain };
     }
@@ -128,8 +129,8 @@ export async function configureInboxDomain(org: string, serviceId: string, input
     if (senderId || currentOrder.inboxSenderId) {
       if (!senderId || senderId !== currentOrder.inboxSenderId || domain !== currentOrder.inboxDomainDraft)
         throw new AppError("The saved sender changed. Refresh the domain setup.", 409);
-      await verifySenderOwnership(org, senderId, domain);
-      if ((await inboxSender(org, senderId, domain)).state !== "ready")
+      await verifySenderOwnership(await sendingOwner(org, serviceId), senderId, domain);
+      if ((await inboxSender(org, serviceId, senderId, domain)).state !== "ready")
         throw new AppError("Publish the sending records and verify again to finish setting up this domain.", 409);
     } else await verifyMailDomainOwnership(serviceId, domain);
     const addresses = await resolve6(hostname).catch((e: NodeJS.ErrnoException) => {

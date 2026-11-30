@@ -1,11 +1,16 @@
 import { repos } from "@repo/db";
 import { diagnostics } from "@repo/core/diagnostics";
 import { scheduleSystemJob } from "../../lib/system-jobs";
+import { reconcileSendingReceipts } from "./sending-quota";
 import { reconcileSending } from "./sending";
 import { warmMailFleet } from "./fleet";
 import { reconcileMailChange } from "./plan-change";
 
 export async function startManagedMail() {
+  await scheduleSystemJob({
+    jobId: "managed-mail:receipts", cronExpression: "* * * * *",
+    run: async () => { await reconcileSendingReceipts(); return { ok: true }; },
+  });
   await scheduleSystemJob({
     jobId: "managed-mail:prepare",
     cronExpression: "* * * * *",

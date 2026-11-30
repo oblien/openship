@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Context } from "hono";
+import { mailSendingPath } from "@repo/contracts/managed-mail";
 import type { ConfigureRelayInput } from "@repo/platform/engine/modules/mail/admin/outbound-relay.service";
 import { connectLinkedSending, linkedApiRelayState } from "../../../src/modules/managed-mail/connect-sending";
 
@@ -13,8 +14,8 @@ const h = vi.hoisted(() => ({
   apiRelay: vi.fn(),
 }));
 vi.mock("../../../src/modules/mail/account-target", () => ({
-  linkedMailRequest: async () =>
-    Object.assign(h.cloud, {
+  linkedMailRequest: async (_ctx: Context, planId?: string) =>
+    Object.assign((path: string, init?: RequestInit) => h.cloud(mailSendingPath(path, planId), init), {
       identity: { apiUrl: "https://cloud.example", organizationId: "org-cloud" },
     }),
 }));
@@ -46,7 +47,7 @@ vi.mock("@repo/platform/engine/lib/encryption", () => ({ decrypt: () => "smtp-se
 vi.mock("@repo/platform/engine/modules/mail/admin/outbound-relay.service", () => ({
   configureOutboundRelay: h.configure,
 }));
-const ctx = {} as Context;
+const ctx = { req: { query: () => undefined } } as unknown as Context;
 beforeEach(() => {
   vi.resetAllMocks();
   h.domain.mockResolvedValue({ active: true });
@@ -179,4 +180,27 @@ it("manages a linked Postfix API relay independently of webmail and revokes its 
   expect(h.cloud).toHaveBeenCalledWith("/sending/keys/pat_relay", { method: "DELETE" });
   expect(h.configure).not.toHaveBeenCalled();
   expect(h.webmail).not.toHaveBeenCalled();
+});
+
+it("pins a local server's relay installation and revocation to the selected Cloud plan", async () => {
+  const plan = "managed-mail-business";
+  const scoped = { req: { query: () => plan } } as unknown as Context;
+  let installed: { keyId: string } | null = null;
+  h.apiRelay.mockImplementation(async (_server, _domain, _authority, change) => {
+    if (change === "remove") installed = null;
+    else if (change) installed = { keyId: change.keyId };
+    return installed;
+  });
+  h.cloud.mockImplementation(async (path, init) => {
+    const url = new URL(path, "https://cloud.test");
+    expect(url.searchParams.get("serviceId")).toBe(plan);
+    if (url.pathname === "/sending/domains/sender") return { domain: "customer.test", state: "ready" };
+    if (url.pathname === "/sending/keys") return { data: [] };
+    if (url.pathname === "/sending/domains/sender/key") return { id: "pat_relay", key: "test-only" };
+    if (url.pathname === "/sending/keys/pat_relay" && init?.method === "DELETE") return { revoked: true };
+    throw new Error("Unexpected linked operation");
+  });
+  await connectLinkedSending(scoped, "local-vps", "sender", "api-relay");
+  expect(await linkedApiRelayState(scoped, "local-vps", "sender", false)).toEqual({ keyId: "pat_relay" });
+  expect(await linkedApiRelayState(scoped, "local-vps", "sender", true)).toEqual({ keyId: null });
 });

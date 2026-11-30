@@ -7,7 +7,9 @@ import { TypeTable } from 'fumadocs-ui/components/type-table';
 
 ## Send email
 
-In OpenShip Cloud, open **Emails → Sending**, select a verified domain and choose **Create API key**. Copy the key to your app’s server-side secrets. This is an OpenShip personal access token (PAT) with a single grant, `mail_sender:write`, for that exact domain. OpenShip resolves the workspace automatically. Revoke the key at any time from the same screen.
+In OpenShip Cloud, open **Emails → Sending**, select a verified domain and choose **Create API key**. Copy the key to your app’s server-side secrets. This is an OpenShip personal access token (PAT) with a single grant, `mail_sender:write`, for that exact domain. OpenShip resolves the workspace and sending plan from the key’s domain. Revoke the key at any time from the same screen.
+
+Use the optional `serviceId` query parameter on `/api/mail/sending/*` to select a Cloud mail service returned by `GET /api/mail/managed/plans`. Omitting it selects the workspace’s default sending allowance. A linked self-hosted console forwards the selected service over its existing Cloud connection. The `POST /api/mail/send` endpoint determines ownership from the sending credential.
 
 ```sh
 curl https://api.openship.io/api/mail/send \
@@ -474,10 +476,10 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Issue an SMTP relay credential for the linked installation. | HTTP only | `POST /api/mail/sending/domains/:id/smtp-key`<br />`billing:admin` |
 | Submit a test message from a verified sender domain. | HTTP only | `POST /api/mail/sending/domains/:id/test-email`<br />`billing:admin` |
 | Recheck the domain’s DNS verification records. | HTTP only | `POST /api/mail/sending/domains/:id/verify`<br />`billing:admin` |
-| List mail API keys for the workspace. | HTTP only | `GET /api/mail/sending/keys`<br />`billing:admin` |
+| List mail API keys for the selected plan. | HTTP only | `GET /api/mail/sending/keys`<br />`billing:admin` |
 | Revoke a mail API key. | HTTP only | `DELETE /api/mail/sending/keys/:id`<br />`billing:admin` |
 | Read a submitted message’s delivery receipt. | HTTP only | `GET /api/mail/sending/messages/:id`<br />`billing:admin` |
-| Read the workspace’s monthly sending usage. | HTTP only | `GET /api/mail/sending/usage`<br />`billing:read` |
+| Read the selected plan’s sending usage. | HTTP only | `GET /api/mail/sending/usage`<br />`billing:read` |
 | Read accepted and pending recipients and caps by domain. | HTTP only | `GET /api/mail/sending/usage/domains`<br />`billing:read` |
 | Read accepted and pending recipients and caps by sender. | HTTP only | `GET /api/mail/sending/usage/senders`<br />`billing:read` |
 

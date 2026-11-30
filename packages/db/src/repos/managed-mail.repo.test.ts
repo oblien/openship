@@ -81,3 +81,25 @@ it("attaches a funded VM as one customer Apps destination and rejects another wo
     namespace: order!.billingNamespace, workspaceId: "vm-funded", resources: { cpuCores: 2, memoryMb: 4096, diskMb: 128000 },
   });
 });
+
+it("enforces the same organization on sender ownership and recipient reservations", async () => {
+  const repo = repos.managedMail;
+  const owner = "mail-plan-owner", other = "mail-plan-neighbor";
+  await connection.db.insert(schema.organization).values([owner, other].map(id => ({ id, name: id })));
+  const serviceId = "private-mail-service";
+  await repo.claim({ id: serviceId, organizationId: owner, engine: "private-engine", hostname: "mail.owner.test", placement: "dedicated" });
+  const sender = { serviceId, domain: "owner.test", providerId: "sender" };
+  const message = { serviceId, requestId: "send", payloadHash: "message", recipients: 1 };
+  await expect(repo.reserveSender({ ...sender, organizationId: other })).rejects.toThrow();
+  await expect(repo.reserveSubmission({ ...message, organizationId: other })).rejects.toThrow();
+  await repo.reserveSender({ ...sender, organizationId: owner });
+  await repo.reserveSubmission({ ...message, organizationId: owner });
+  await repo.updateSubmission(owner, message.requestId, { receiptId: "receipt" });
+  await repo.settleReceipt(owner, "receipt", "released");
+  await repo.settleReceipt(owner, "receipt", "pending");
+  await repo.settleReceipt(owner, "receipt", "accepted");
+  expect((await repo.submission(owner, message.requestId))?.status).toBe("released");
+  await connection.db.delete(schema.organization).where(eq(schema.organization.id, owner));
+  expect(await repo.senderBindings(owner)).toEqual([]);
+  expect(await repo.submission(owner, message.requestId)).toBeUndefined();
+});

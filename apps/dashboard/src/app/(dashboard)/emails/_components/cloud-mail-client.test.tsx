@@ -42,6 +42,7 @@ const h = vi.hoisted(() => ({
   updateMailbox: vi.fn(),
   removeMailbox: vi.fn(),
   purgeMailbox: vi.fn(),
+  sendingScope: vi.fn(),
   sendingDomains: vi.fn(),
   connectDomain: vi.fn(),
   inboxDnsPlan: vi.fn(),
@@ -87,8 +88,8 @@ vi.mock("@/lib/auth-client", async (importOriginal) => ({
   useSession: () => ({ data: { user: { id: "user-test" }, session: {} }, isPending: false }),
 }));
 vi.mock("@/components/billing/useCloudBilling", () => ({ useCloudPlans: h.catalog }));
-vi.mock("@/lib/api/managed-mail", () => ({
-  managedMailApi: {
+vi.mock("@/lib/api/managed-mail", () => {
+  const managedMailApi = {
     hostedSending: async () => ({ configured: false }), webmailKey: h.webmailKey, connect: h.connectWebmail, enableApiRelay: h.enableApiRelay, disableApiRelay: h.disableApiRelay, apiRelay: h.apiRelay,
     domains: h.sendingDomains, domain: h.connectDomain, sender: h.sender, verify: h.verifySender, keys: h.sendingKeys, usage: h.sendingUsage,
     testEmail: h.testEmail, message: h.message, issueKey: h.issueKey, revoke: h.revokeKey,
@@ -103,8 +104,9 @@ vi.mock("@/lib/api/managed-mail", () => ({
     confirmChange: h.confirmChange,
     changeStatus: h.changeStatus,
     cancelChange: h.cancelChange,
-  },
-}));
+  };
+  return { managedMailApi, createManagedMailApi: (id: string) => { h.sendingScope(id); return managedMailApi; } };
+});
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: h.navigate, replace: h.replace, refresh: vi.fn() }),
   usePathname: () => "/emails",
@@ -1445,7 +1447,7 @@ it("opens a separately purchased Sending API without loading the compute mailbox
     "/emails?hosting=cloud&serviceId=shared-send", "/emails?hosting=cloud&mailProduct=sending",
   ]);
   expect(cards[1]!.querySelector("dl")?.textContent).toBe("Sender domains1Monthly sending4/ 500");
-  expect(cards[1]!.textContent).toContain("Shared workspace allowance");
+  expect(cards[1]!.textContent).toContain("Plan sending allowance");
   expect(cards[0]!.textContent).not.toContain("Monthly sending");
   h.stats.mockClear();
   await renderView(cards[1]!.search.slice(1));
@@ -1831,4 +1833,37 @@ it.each(["desktop", "self-hosted"] as const)("links Cloud from %s Sending and re
   expect(h.disableApiRelay).toHaveBeenCalledWith("my-vps", sender.id);
   expect(buttonNamed("Enable API relay").disabled).toBe(false);
   expect(buttonNamed("Sending enabled").disabled).toBe(true);
+});
+
+it("switches the linked server between Cloud mail plans and clears the previous sender selection", async () => {
+  h.linked = true;
+  const business = "managed-mail-private";
+  h.summary.mockImplementation(async id => id === business
+    ? { plan: "business", sendingConfigured: false, sendingAllowance: 75000 }
+    : { plan: "included", defaultProduct: "mailboxes", accountPlans: { mailboxes: "included" },
+        sendingConfigured: false, sendingAllowance: 500,
+        services: [{ id: business, placement: "dedicated", plan: "business" }] });
+  const render = () => act(async () => root.render(
+    <PlatformProvider selfHosted deployMode="selfhosted" authMode="local"><I18nProvider><ModalProvider>
+      <InstanceSending serverId="local-vps" primaryDomain="local.test" webmailReady />
+    </ModalProvider></I18nProvider></PlatformProvider>));
+  h.query = "serverId=local-vps&tab=sending&senderView=list";
+  await render();
+  const picker = container.querySelector<HTMLButtonElement>('[aria-label="Email plans"]')!;
+  expect(picker.textContent).toContain("Shared");
+  await act(async () => picker.click());
+  const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(el => el.textContent?.includes("Business"))!;
+  await act(async () => option.click());
+  const target = new URL(h.navigate.mock.lastCall![0], "https://selfhost.test");
+  expect(target.searchParams.get("serverId")).toBe("local-vps");
+  expect(target.searchParams.get("sendingServiceId")).toBe(business);
+  expect(target.searchParams.has("senderView")).toBe(false);
+  h.query = target.search.slice(1);
+  await render();
+  expect(h.summary).toHaveBeenCalledWith(business);
+  expect(h.sendingScope).toHaveBeenCalledWith(business);
+  expect(container.querySelector('[aria-label="Email plans"]')?.textContent).toContain("Business");
+  h.query = "tab=sending&sendingServiceId=deleted-plan";
+  await render();
+  expect(container.textContent).not.toContain("Sender domains");
 });

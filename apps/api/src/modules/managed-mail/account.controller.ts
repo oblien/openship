@@ -1,3 +1,4 @@
+import { sendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
 import { mailRoutePath, mailAccountStatus, mailRequestDomains, readMailRequestBody } from "../mail/account-path";
 import type { Context } from "hono";
 import {
@@ -153,7 +154,7 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
         if (senderId !== undefined) {
           if (typeof senderId !== "string") throw new AppError("Invalid sender domain.", 400);
           await permission.assert(ctx, { resourceType: "billing", resourceId: "*", action: "admin" });
-          await verifySenderOwnership(ctx.organizationId, senderId, domain);
+          await verifySenderOwnership(await sendingOwner(ctx.organizationId, serverId), senderId, domain);
           if (owned) return { domain: owned };
           if (engine.tenant) return engine.createVerifiedDomain(input);
         } else {
