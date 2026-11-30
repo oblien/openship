@@ -129,6 +129,11 @@ export function createManagedMailRepo(db: Database) {
         await db.select().from(services).where(eq(services.billingNamespace, namespace)).limit(1)
       )[0];
     },
+    async fundedOrderByVm(organizationId: string, vmId: string) {
+      return (await db.select().from(services).where(and(
+        eq(services.organizationId, organizationId), eq(services.cloudServerId, vmId), eq(services.orderState, "funded"),
+      )).limit(1))[0];
+    },
     async createOrder(row: typeof services.$inferInsert) {
       return (await db.insert(services).values(row).returning())[0]!;
     },

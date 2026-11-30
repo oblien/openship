@@ -1,6 +1,7 @@
 import { isIPv6 } from "node:net";
 import type { Oblien } from "@repo/adapters";
 import { AppError, mailHostname } from "@repo/core";
+import { dedicatedVmNamespace } from "@repo/core/managed-mail";
 import { repos } from "@repo/db";
 import { z } from "zod";
 import { env } from "../../config/env";
@@ -122,7 +123,7 @@ export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet)
   const owned = await client.vms.get(row.cloudServerId);
   if (
     owned.id !== row.cloudServerId ||
-    owned.namespace !== row.billingNamespace ||
+    owned.namespace !== dedicatedVmNamespace(row.order, row.billingNamespace) ||
     (!row.order.reservedGrant && owned.slug !== row.billingNamespace)
   )
     throw new AppError("The mail VM identity could not be verified.", 409);

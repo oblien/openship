@@ -5395,7 +5395,7 @@
     "PUT /api/mail/managed/services/:serverId/inbox-domain": {
       "page": "mail",
       "section": "Hosted mail",
-      "description": "Verify the customer’s ownership TXT and dedicated mail host AAAA, then bind the domain to the paid VM."
+      "description": "Save a mailbox domain draft with `draft: true`, or verify the ownership TXT and host AAAA to bind the domain to the dedicated VM."
     },
     "POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan": {
       "page": "mail",

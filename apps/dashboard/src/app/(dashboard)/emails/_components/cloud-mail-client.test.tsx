@@ -1331,6 +1331,22 @@ it("opens a purchased Business plan before VM enrollment and resumes inbox setup
   expect(h.activate).not.toHaveBeenCalled();
   expect(h.checkout).not.toHaveBeenCalled();
 
+  h.summary.mockResolvedValue({ ...result, service: { ...service, webmailSetup: { address, needsHostAssignment: true } } });
+  await renderView("mailView=connect");
+  await renderView("serviceId=" + id);
+  await act(async () => buttonNamed("Add mailbox domain").click());
+  expect(container.querySelector('a[href="/support?new=1&topic=billing"]')).toBeTruthy();
+  const domainField = container.querySelector<HTMLInputElement>('input[name="domain"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(domainField, "studio.test");
+    domainField.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(container.textContent).toContain("_openship-mail.studio.test");
+  expect(container.textContent).not.toContain("AAAA");
+  await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(h.configureInboxDomain).toHaveBeenCalledWith(id, "studio.test", true);
+  h.configureInboxDomain.mockClear();
+
   h.summary.mockResolvedValue({ ...result, service: { ...service, provisioning: "network",
     customerDns: { ipv6: "2001:db8::4" }, webmailSetup: { address } } });
   await renderView("mailView=connect");

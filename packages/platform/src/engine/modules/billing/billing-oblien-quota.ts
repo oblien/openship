@@ -4,7 +4,7 @@
  */
 import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { AppError, quoteCustomResources, safeErrorMessage, type PlanTierId, type PlanLimits, type OblienLimits } from "@repo/core";
-import { dedicated, dedicatedCoverageEnd, isDedicatedMailNamespace, verifiedDedicatedResources } from "../managed-mail/dedicated-contract";
+import { dedicatedCoverageEnd, dedicatedOffer, dedicatedWorkspaceOrder, isDedicatedMailNamespace, verifiedDedicatedResources } from "../managed-mail/dedicated-contract";
 import { repos } from "@repo/db";
 import type { NamespaceUsageUnits } from "@repo/adapters";
 import { env } from "../../config/env";
@@ -90,29 +90,26 @@ async function readAndMirrorEntitlement(organizationId: string, options: Entitle
       throw new AppError("Cloud namespace is not ready", 503, "CLOUD_NAMESPACE_REQUIRED");
     }
     const billing = getOblienBillingApi();
-    const state = await readProviderBilling(billing, owner.namespace);
     // A provider may echo the requested namespace while falling back to the
     // API-key owner's tier/period. Verify the namespace's subscription before
     // mirroring paid access or issuing a customer token.
     const isMail = isDedicatedMailNamespace(owner.namespace);
+    const mail = isMail && owner.workspaceId ? await dedicatedWorkspaceOrder(organizationId, owner.workspaceId, owner.namespace) : null;
+    if (isMail && !mail) throw new AppError("The mail VM's workspace assignment is unavailable.", 409);
+    // A wallet buys capacity directly. Its grant and immutable VM binding authorize only this mail workspace.
+    const wallet = mail?.order.reservedGrant ? await (await import("../managed-mail/dedicated")).grantCapacity(mail) : null;
+    if (mail?.order.reservedGrant && !wallet) throw new AppError("The dedicated mail grant is inactive.", 402, "MAIL_PLAN_REQUIRED");
+    const state = wallet ? { entitlement: wallet.entitlement, subscription: null } : await readProviderBilling(billing, owner.namespace);
     const resolved = isMail ? { ...state, grant: null } : await reconcilePlanGrant({
       organizationId, namespace: owner.namespace, grants: repos.billingPlanGrant, billing, state,
     });
     const { entitlement, subscription, grant } = resolved;
     let plan;
-    if (isMail) {
-      const mail = await repos.managedMail.orderByNamespace(owner.namespace);
-      if (!mail || mail.organizationId !== organizationId || mail.orderState !== "funded" || !subscription ||
-          !mail.cloudServerId || !owner.workspaceId)
-        throw new AppError("The mail VM's subscription is unavailable.", 409);
-      const currentPeriodEnd = dedicatedCoverageEnd(entitlement, subscription);
-      if (!currentPeriodEnd)
+    if (mail) {
+      const currentPeriodEnd = wallet?.until ?? (subscription && dedicatedCoverageEnd(entitlement, subscription));
+      const resourceLimits = wallet ? dedicatedOffer(mail).resourceLimits : subscription && verifiedDedicatedResources(mail, subscription);
+      if (!currentPeriodEnd || !resourceLimits)
         throw new AppError("The dedicated mail subscription is inactive.", 402, "MAIL_PLAN_REQUIRED");
-      dedicated(mail);
-      const host = await repos.cloudDockerWorkspace.find({ ownerWorkspaceId: owner.workspaceId }, organizationId);
-      if (host?.workspaceId !== mail.cloudServerId || host.namespace !== owner.namespace)
-        throw new AppError("The mail subscription belongs to a different VM.", 409);
-      const resourceLimits = verifiedDedicatedResources(mail, subscription);
       const compute = quoteCustomResources({ cpuCores: resourceLimits.max_vcpus, memoryMb: resourceLimits.max_ram_mb, diskGb: resourceLimits.max_disk_gb });
       plan = { tier: compute.basePlanTierId, limits: compute.limits, resourceLimits,
         currentPeriodStart: entitlement.periodStart ? new Date(entitlement.periodStart) : null,

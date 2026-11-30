@@ -19,6 +19,7 @@ import {
   MailCheckoutInput,
   MailPlacementInput,
   WebmailAddressInput,
+  DedicatedInboxDomainInput,
   SendingDomainInput,
   InboxDnsInput,
   ManagedTestEmailInput,
@@ -125,10 +126,11 @@ cloudRoute("put", "/managed/reservation/webmail-address", {
   tag: "billing:admin", body: WebmailAddressInput,
 }, async (org, c) => saveWebmailAddress(org, null, await c.req.json()));
 cloudRoute("put", "/managed/services/:serverId/inbox-domain", {
-  tag: "mail_server:admin", ids: { mail_server: "serverId" }, body: SendingDomainInput, rateLimit: "billing-portal",
-}, async (org, c) =>
-  configureInboxDomain(org, c.req.param("serverId")!, (await c.req.json<Static<typeof SendingDomainInput>>()).domain),
-);
+  tag: "mail_server:admin", ids: { mail_server: "serverId" }, body: DedicatedInboxDomainInput, rateLimit: "billing-portal",
+}, async (org, c) => {
+  const { domain, draft } = await c.req.json<Static<typeof DedicatedInboxDomainInput>>();
+  return configureInboxDomain(org, c.req.param("serverId")!, domain, draft);
+});
 // Linked consoles read records from their mail service, then use the DNS connection
 // belonging to the same workspace as their deployment DNS settings.
 function mailDnsHandler(

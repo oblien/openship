@@ -4,7 +4,7 @@ import { assertHostedMailEnrollment, dedicatedMailEnrollmentEnabled, reservedMai
 import { createHash } from "node:crypto";
 import { AppError, isValidCustomHostname, mailMonthlyCents, PRICING } from "@repo/core";
 import { CLOUD_DOCKER_IMAGE, cloudWorkspaceCreationFailure, OblienError } from "@repo/adapters";
-import { dedicatedMailMonthlyCents, type PaidMailPlan, type WebmailAddress } from "@repo/core/managed-mail";
+import { dedicatedMailMonthlyCents, dedicatedVmNamespace, type PaidMailPlan, type WebmailAddress } from "@repo/core/managed-mail";
 import { repos, type DedicatedMailOrder } from "@repo/db";
 import { env, runtimeTarget } from "../../config/env";
 import { getOblienBillingApi, getOblienClient } from "../../lib/oblien-client";
@@ -217,6 +217,12 @@ export async function manageDedicatedOrder(
   });
 }
 
+export async function requireDedicatedSetupPlan(row: Order) {
+  if (row.orderState !== "funded" || !row.provisioning || row.order.webmailOwner !== "customer" ||
+      (row.order.reservedGrant ? reservedMailGrant(row.organizationId)?.plan !== row.order.plan : !await dedicatedCoverage(row)))
+    throw new AppError("An active dedicated mail plan is required.", 409);
+}
+
 /** Save setup independently of VM enrollment. A grant has one stable service per organization. */
 export async function saveWebmailAddress(org: string, serviceId: string | null, address: WebmailAddress) {
   if (address.mode === "custom") {
@@ -227,8 +233,8 @@ export async function saveWebmailAddress(org: string, serviceId: string | null, 
   return orderLock(org).run(async () => {
     const identity = serviceId === null ? orderIdentity(org, "reserved-mail") : { id: serviceId, billingNamespace: null };
     const row = await repos.managedMail.service(org, identity.id);
-    const grant = serviceId === null || row?.order?.reservedGrant ? reservedMailGrant(org) : null;
     if (serviceId === null) {
+      const grant = reservedMailGrant(org);
       if (!grant || await repos.managedMail.forOrganization(org, "dedicated"))
         throw new AppError("This reservation is no longer available for setup.", 409);
       if (!row) {
@@ -241,9 +247,7 @@ export async function saveWebmailAddress(org: string, serviceId: string | null, 
       }
     }
     dedicated(row);
-    if (row.orderState !== "funded" || !row.provisioning || row.order.webmailOwner !== "customer" ||
-        (row.order.reservedGrant ? grant?.plan !== row.order.plan : !await dedicatedCoverage(row)))
-      throw new AppError("An active dedicated mail plan is required.", 409);
+    await requireDedicatedSetupPlan(row);
     if (row.order.webmailProjectId || row.engine)
       throw new AppError("Setup has advanced. Refresh to manage the Webmail App address.", 409);
     await repos.managedMail.updateOrder(org, row.id, { order: { ...row.order, webmailAddress: address } });
@@ -252,11 +256,11 @@ export async function saveWebmailAddress(org: string, serviceId: string | null, 
 }
 
 /** A reservation grants the mail plan. Only the operator-designated, wallet-covered VM can run it. */
-async function grantCapacity(row: Order) {
+export async function grantCapacity(row: Order) {
   const grant = reservedMailGrant(row.organizationId);
   const vm = grant?.fundedVm;
   if (!grant || grant.plan !== row.order.plan || !vm || (row.cloudServerId &&
-      (row.cloudServerId !== vm.id || row.billingNamespace !== vm.namespace || row.order.storageGB !== vm.storageGB))) return null;
+      (row.cloudServerId !== vm.id || dedicatedVmNamespace(row.order, row.billingNamespace) !== vm.namespace || row.order.storageGB !== vm.storageGB))) return null;
   const entitlement = await getOblienBillingApi().getEntitlement(vm.namespace);
   const capacity = entitlement.capacity;
   const until = new Date(entitlement.periodEnd ?? "");
@@ -266,7 +270,7 @@ async function grantCapacity(row: Order) {
       capacity.billingMode !== "monthly" || !capacity.computeCovered || !(until.getTime() > Date.now()) ||
       capacity.capacity.workspaces !== 1 || capacity.capacity.vcpus < terms.cpuCores ||
       capacity.capacity.memoryMb < terms.memoryMB || capacity.capacity.diskGb < terms.diskGB) return null;
-  return { grant, vm, terms, until: new Date(Math.min(grant.until.getTime(), until.getTime())) };
+  return { entitlement, vm, terms, until: new Date(Math.min(grant.until.getTime(), until.getTime())) };
 }
 
 /** The saved order owns the namespace, financial terms and VM size for every renewal. */
@@ -327,10 +331,14 @@ export async function provisionDedicatedOrder(org: string, id: string) {
       const coverage = await grantCapacity(row);
       if (!coverage) return;
       const { vm: pin, terms } = coverage;
-      const [vm, workspace] = await Promise.all([
+      const [vm, workspace, previousOrder] = await Promise.all([
         getOblienClient().vms.get(pin.id),
         repos.cloudWorkspace.findByNamespace(pin.namespace),
+        repos.managedMail.orderByNamespace(pin.namespace),
       ]);
+      if (previousOrder && previousOrder.id !== row.id &&
+          (previousOrder.organizationId !== org || previousOrder.orderState !== "closed" || previousOrder.cloudServerId || previousOrder.engine))
+        throw new AppError("The funded mail VM namespace belongs to another mail order.", 409);
       if (vm.id !== pin.id || vm.namespace !== pin.namespace || !vm.resources ||
           (vm.resources.cpus ?? 0) < terms.cpuCores || (vm.resources.memory_mb ?? 0) < terms.memoryMB || (vm.resources.disk_size_mb ?? 0) < terms.diskGB * 1024 ||
           (workspace && (workspace.organizationId !== org || workspace.remote || workspace.deletionInProgress)))
@@ -341,7 +349,7 @@ export async function provisionDedicatedOrder(org: string, id: string) {
           throw new AppError("The funded VM does not match the workspace.", 409);
       }
       await repos.managedMail.updateOrder(org, id, {
-        billingNamespace: pin.namespace, cloudServerId: vm.id, order: { ...row.order, ...terms },
+        cloudServerId: vm.id, order: { ...row.order, ...terms, fundedVmNamespace: pin.namespace },
       });
       return;
     }

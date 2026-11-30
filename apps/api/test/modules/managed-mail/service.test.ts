@@ -2136,14 +2136,24 @@ it("saves a dedicated grant's webmail address before server enrollment and adopt
   expect((await call(other, "/managed/services/" + serviceId + "/webmail-address", address, "PUT")).ok).toBe(false);
   const { provisionDedicatedOrder } = await import("@repo/platform/engine/modules/managed-mail/dedicated");
   const read = () => repos.managedMail.service(owner.orgId, serviceId);
+  const reservation = (await read())!;
+  const domain = "studio.example";
+  const inboxPath = "/managed/services/" + serviceId + "/inbox-domain";
+  expect((await call(other, inboxPath, { domain, draft: true }, "PUT")).ok).toBe(false);
+  expect((await call(owner, inboxPath, { domain, draft: true }, "PUT")).ok).toBe(true);
+  expect((await call(owner, inboxPath, { domain }, "PUT")).status).toBe(409);
+  const { inboxDnsRecords } = await import("../../../src/modules/managed-mail/inbox-domain");
+  expect(await inboxDnsRecords(owner.orgId, serviceId, { domain, stage: "setup" })).toEqual([
+    { type: "TXT", name: "_openship-mail." + domain, content: "openship-mail=" + serviceId, append: true },
+  ]);
   await provisionDedicatedOrder(owner.orgId, serviceId);
   expect((await read())?.cloudServerId).toBeNull();
   expect(await (await call(owner, "/managed/services/" + serviceId)).json()).toMatchObject({
-    plan: "business", reservedGrant: { serviceId }, service: { id: serviceId, provisioning: "vm", webmailSetup: { address } },
+    plan: "business", reservedGrant: { serviceId }, service: { id: serviceId, provisioning: "vm", webmailSetup: { address, inboxDomainDraft: domain, needsHostAssignment: true } },
   });
   const vm = { namespace: "openship-mail-vm-" + crypto.randomUUID(), id: "vm-" + serviceId, storageGB: 100 };
   h.grants = JSON.stringify({ [owner.orgId]: { ...grant, fundedVm: vm } });
-  const entitlement = { namespace: vm.namespace, status: "active", computeCovered: true, periodEnd: until,
+  const entitlement = { namespace: vm.namespace, tierId: "capacity", status: "active", computeCovered: true, periodEnd: until,
     capacity: { namespace: vm.namespace, status: "active", billingMode: "monthly", computeCovered: true,
       provider: "wallet", capacity: { workspaces: 1, diskGb: 1000, vcpus: 8, memoryMb: 16384 } } };
   h.provider.getEntitlement.mockResolvedValueOnce({ ...entitlement, computeCovered: false }).mockResolvedValue(entitlement);
@@ -2153,8 +2163,25 @@ it("saves a dedicated grant's webmail address before server enrollment and adopt
   h.vmRead.mockResolvedValueOnce({ ...info, namespace: "another-org" }).mockResolvedValue(info);
   await expect(provisionDedicatedOrder(owner.orgId, serviceId)).rejects.toThrow("could not be verified");
   expect((await read())?.cloudServerId).toBeNull();
+  const previous = { id: crypto.randomUUID(), placement: "dedicated" as const, provisioning: true,
+    order: reservation.order, billingNamespace: vm.namespace, orderState: "closed" as const };
+  await repos.managedMail.createOrder({ ...previous, organizationId: other.orgId });
+  await expect(provisionDedicatedOrder(owner.orgId, serviceId)).rejects.toThrow("another mail order");
+  await db.delete(schema.managedMailService).where(eq(schema.managedMailService.id, previous.id));
+  await repos.managedMail.createOrder({ ...previous, organizationId: owner.orgId });
   await provisionDedicatedOrder(owner.orgId, serviceId);
-  expect(await read()).toMatchObject({ cloudServerId: vm.id, billingNamespace: vm.namespace, order: { webmailAddress: address } });
+  expect(await read()).toMatchObject({ cloudServerId: vm.id, billingNamespace: reservation.billingNamespace,
+    order: { webmailAddress: address, fundedVmNamespace: vm.namespace } });
+  expect((await repos.managedMail.orderByNamespace(vm.namespace))?.id).toBe(previous.id);
+  const workspace = await repos.cloudWorkspace.attachDedicatedMailVm(owner.orgId, serviceId, vm.id, "test-image");
+  expect(workspace.namespace).toBe(vm.namespace);
+  const { findBillingOwnerByNamespace } = await import("@repo/platform/engine/modules/billing/billing-namespace-owner");
+  expect(await findBillingOwnerByNamespace(vm.namespace)).toEqual({ kind: "mail", organizationId: owner.orgId });
+  const { syncOblienEntitlement } = await import("@repo/platform/engine/modules/billing/billing-oblien-quota");
+  const sync = () => syncOblienEntitlement(owner.orgId, { syncResourceLimits: false, workspaceId: workspace.id });
+  expect(await sync()).toMatchObject({ subscription: null, resourceLimits: { max_workspaces: 1, max_vcpus: 2 } });
+  h.grants = "{}";
+  await expect(sync()).rejects.toThrow("grant is inactive");
   expect(h.vmCreate).not.toHaveBeenCalled();
   expect(h.provider.createCheckout).not.toHaveBeenCalled();
 });

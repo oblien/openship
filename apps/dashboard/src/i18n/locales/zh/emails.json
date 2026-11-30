@@ -124,7 +124,10 @@
     "inboxSetupTitle": "设置邮箱",
     "inboxSetupDescription": "准备好为团队创建邮箱地址时，添加邮箱域名。",
     "addMailboxDomain": "添加邮箱域名",
-    "addressSavedWaiting": "网址已保存。专用服务器就绪后即可设置邮箱。",
+    "requestMailHost": "申请分配专用服务器",
+    "awaitingMailAddress": "请先发布用于验证所有权的 TXT 记录。服务器的 IPv6 记录就绪后会显示在此处。",
+    "saveMailboxDomain": "保存邮箱域名",
+    "mailboxDomainSaved": "邮箱域名已保存",
     "dedicatedWebmailHint": "网页邮箱在你的专用虚拟机上运行，并使用 OpenShip 分配的地址。应用创建后，你可以绑定自己的域名。",
     "domainWizard": {
       "continueDns": "继续配置 DNS",

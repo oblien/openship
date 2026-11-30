@@ -8,20 +8,24 @@ import {
 import type { DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
 import { AppError, isValidCustomHostname, mailHostname } from "@repo/core";
 import { repos } from "@repo/db";
-import { dedicatedCoverage, orderLock } from "@repo/platform/engine/modules/managed-mail/dedicated";
+import { dedicated, dedicatedCoverage, orderLock, requireDedicatedSetupPlan } from "@repo/platform/engine/modules/managed-mail/dedicated";
 import { enrolledMailEngine } from "@repo/platform/engine/modules/managed-mail/dedicated-fleet";
 import { customerEngine, engineIdentity, requireMailEntitlement } from "@repo/platform/engine/modules/managed-mail/service";
 import { getSendingDomain } from "@repo/platform/engine/modules/managed-mail/sending";
 import { senderDnsRecords } from "./sender-dns";
 import { verifyMailDomainOwnership } from "../mail/domain-proof";
 
-async function inboxSetup(org: string, serviceId: string, input: string) {
+async function inboxSetupRow(org: string, serviceId: string, input: string) {
   const domain = input.trim().toLowerCase();
   const hostname = mailHostname(domain);
   if (!isValidInboxDomain(domain)) throw new AppError("Enter a valid mailbox domain.", 400);
 
   const row = await repos.managedMail.service(org, serviceId);
-  if (!row || row.orderState === "closed") throw new AppError("Mail service not found.", 404);
+  dedicated(row);
+  return { row, domain, hostname };
+}
+
+async function inboxSetup({ row, domain, hostname }: Awaited<ReturnType<typeof inboxSetupRow>>) {
   const worker = row.order?.worker;
   const dns = worker?.customerDns;
   if (
@@ -57,7 +61,15 @@ export async function inboxDnsRecords(org: string, serviceId: string, input: Inb
     return [{ type: "TXT", name: proof.name, content: proof.value, append: true }];
   }
 
-  const { row, dns } = await inboxSetup(org, serviceId, domain);
+  const setup = await inboxSetupRow(org, serviceId, domain);
+  if (input.stage === "setup" && !setup.row.order.worker?.customerDns) {
+    await requireDedicatedSetupPlan(setup.row);
+    if (!setup.row.order.webmailAddress || setup.row.engine)
+      throw new AppError("Choose your webmail address before setting up inboxes.", 409);
+    const proof = managedMailDomainProof(serviceId, domain);
+    return [{ type: "TXT", name: proof.name, content: proof.value, append: true }];
+  }
+  const { row, dns } = await inboxSetup(setup);
   if (
     input.stage === "setup"
       ? !row.provisioning || dns.domain
@@ -73,8 +85,17 @@ export async function inboxDnsRecords(org: string, serviceId: string, input: Inb
   }));
 }
 
-export async function configureInboxDomain(org: string, serviceId: string, input: string) {
+export async function configureInboxDomain(org: string, serviceId: string, input: string, draft = false) {
   return orderLock(org).run(async () => {
+    const setup = await inboxSetupRow(org, serviceId, input);
+    if (draft) {
+      const { row, domain } = setup;
+      await requireDedicatedSetupPlan(row);
+      if (!row.order.webmailAddress || row.engine || row.order.worker?.customerDns?.domain)
+        throw new AppError("Mail setup has changed. Refresh to continue.", 409);
+      await repos.managedMail.updateOrder(org, serviceId, { order: { ...row.order, inboxDomainDraft: domain } });
+      return { domain };
+    }
     const {
       row,
       order: currentOrder,
@@ -82,7 +103,7 @@ export async function configureInboxDomain(org: string, serviceId: string, input
       dns,
       domain,
       hostname,
-    } = await inboxSetup(org, serviceId, input);
+    } = await inboxSetup(setup);
     if (dns.domain === domain) return { domain };
     if (dns.domain || row.engine || !row.provisioning)
       throw new AppError("This mail server already has an installation domain.", 409);
@@ -101,7 +122,7 @@ export async function configureInboxDomain(org: string, serviceId: string, input
         `Set the AAAA record for ${hostname} to ${dns.ipv6}, then verify again.`,
         409,
       );
-    const order = { ...currentOrder, worker: { ...worker, customerDns: { ...dns, domain } } };
+    const order = { ...currentOrder, inboxDomainDraft: undefined, worker: { ...worker, customerDns: { ...dns, domain } } };
     const engine = enrolledMailEngine({ ...row, order });
     if (!engine) throw new AppError("The dedicated worker is temporarily unavailable.", 503);
     if (!(await repos.managedMail.attachVm(row.id, org, engineIdentity(engine), hostname, order)))

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { isValidCustomHostname } from "@repo/core";
 import type { WebmailAddress } from "@repo/core/managed-mail";
 import { Icon } from "@repo/ui/icons";
@@ -13,10 +14,12 @@ import { managedMailApi } from "@/lib/api/managed-mail";
 import { DedicatedInboxSetup } from "./dedicated-inbox-setup";
 import { MailWelcomeCard } from "./cloud-mail-access";
 
-export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, projectId, onSaved, onRefresh }: {
+export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, inboxDomainDraft, needsHostAssignment, projectId, onSaved, onRefresh }: {
   serviceId: string | null;
   address?: WebmailAddress;
   hostname?: string;
+  inboxDomainDraft?: string;
+  needsHostAssignment?: boolean;
   dns?: { ipv6: string; domain?: string };
   projectId?: string;
   onSaved: (id: string, address: WebmailAddress) => void;
@@ -25,7 +28,7 @@ export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, proje
   const { t } = useI18n();
   const copy = t.emails.cloudClient;
   const { baseDomain } = usePlatform();
-  const [step, setStep] = useState<"overview" | "address" | "inboxes">("overview");
+  const [step, setStep] = useState<"overview" | "address" | "inboxes">(inboxDomainDraft ? "inboxes" : "overview");
   const [mode, setMode] = useState<"free" | "custom">(address?.mode ?? "free");
   const [label, setLabel] = useState(address?.mode === "free" ? address.domain : "");
   const [custom, setCustom] = useState(address?.mode === "custom" ? address.customDomain : "");
@@ -40,8 +43,10 @@ export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, proje
     setError("");
     setStep("address");
   }
-  if (serviceId && dns && (dns.domain || step === "inboxes"))
-    return <DedicatedInboxSetup serviceId={serviceId} dns={dns} onVerified={onRefresh} />;
+  const hostStatus = needsHostAssignment ? <Link className="underline" href="/support?new=1&topic=billing">{copy.requestMailHost}</Link> : null;
+  if (serviceId && (dns?.domain || step === "inboxes"))
+    return <DedicatedInboxSetup serviceId={serviceId} dns={dns} draft={inboxDomainDraft} hostStatus={hostStatus}
+      onBack={() => setStep("overview")} onVerified={onRefresh} />;
 
   if (step === "address" && !projectId) return (
     <section className="max-w-2xl space-y-6 rounded-2xl bg-card p-6 sm:p-8">
@@ -59,7 +64,7 @@ export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, proje
           try {
             const result = await managedMailApi.saveWebmailAddress(serviceId, mode === "free"
               ? { mode, domain: label } : { mode, customDomain: custom.trim().toLowerCase() });
-            setStep("overview");
+            setStep("inboxes");
             onSaved(result.serviceId, result.address);
           } catch (cause) {
             setError(getApiErrorMessage(cause, copy.addressSaveError));
@@ -79,11 +84,11 @@ export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, proje
       {chosen && <p className="mt-4 break-all text-sm"><span className="text-muted-foreground">{copy.webmailAddress} · </span>{chosen}</p>}
       <div className="mt-6 flex flex-wrap gap-2">
         {!chosen ? <Button onClick={edit}>{copy.chooseWebmailAddress}<Icon name="arrow-right" /></Button> : <>
-          {dns && <Button onClick={() => setStep("inboxes")}>{copy.addMailboxDomain}<Icon name="arrow-right" /></Button>}
+          {serviceId && <Button onClick={() => setStep("inboxes")}>{copy.addMailboxDomain}<Icon name="arrow-right" /></Button>}
           {!projectId && <Button variant="secondary" onClick={edit}>{copy.editAddress}</Button>}
         </>}
       </div>
-      {chosen && !dns && <p role="status" className="mt-3 text-sm text-muted-foreground">{copy.addressSavedWaiting}</p>}
+      {chosen && !dns && hostStatus && <p className="mt-3 text-sm text-muted-foreground">{hostStatus}</p>}
     </MailWelcomeCard>
   );
 }

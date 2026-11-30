@@ -1,6 +1,6 @@
 import { AppError } from "@repo/core";
-import { dedicatedMailMonthlyCents } from "@repo/core/managed-mail";
-import type { repos } from "@repo/db";
+import { dedicatedMailMonthlyCents, dedicatedVmNamespace } from "@repo/core/managed-mail";
+import { repos } from "@repo/db";
 import { isDeepStrictEqual } from "node:util";
 import type { OblienEntitlement, OblienSubscription } from "../../lib/oblien-billing-api";
 import { monthlyCapacity } from "../billing/billing-capacity";
@@ -29,6 +29,16 @@ export function customerOwnsWebmail(order: Binding["order"]) {
 export function dedicated(row: Binding | null): asserts row is Order {
   if (!row?.order || !row.organizationId || !row.billingNamespace || row.orderState === "closed")
     throw new AppError("Dedicated mail service not found.", 404);
+}
+
+/** Resolve the Apps workspace by its attached VM, independently of a previous checkout in that namespace. */
+export async function dedicatedWorkspaceOrder(org: string, workspaceId: string, namespace: string) {
+  const host = await repos.cloudDockerWorkspace.find({ ownerWorkspaceId: workspaceId }, org);
+  if (!host?.workspaceId || host.namespace !== namespace) return null;
+  const row = await repos.managedMail.fundedOrderByVm(org, host.workspaceId);
+  if (!row?.order || !row.billingNamespace || dedicatedVmNamespace(row.order, row.billingNamespace) !== namespace) return null;
+  dedicated(row);
+  return row;
 }
 
 export function dedicatedOffer(row: Order) {

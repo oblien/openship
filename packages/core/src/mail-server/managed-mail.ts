@@ -8,6 +8,11 @@ export type MailProduct = (typeof MAIL_PRODUCTS)[number];
 export const MAIL_PLACEMENTS = ["standard", "dedicated"] as const;
 export type MailPlacement = (typeof MAIL_PLACEMENTS)[number];
 
+/** An operator-funded VM can have its own namespace, independently of the grant order. */
+export function dedicatedVmNamespace(order: { reservedGrant?: true; fundedVmNamespace?: string }, billingNamespace: string) {
+  return (order.reservedGrant && order.fundedVmNamespace) || billingNamespace;
+}
+
 export const MAIL_PRODUCT_ICONS = {
   mailboxes: "mail",
   dedicated: "server",
