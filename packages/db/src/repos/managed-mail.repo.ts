@@ -198,7 +198,7 @@ export function createManagedMailRepo(db: Database) {
         order: sql`jsonb_set(${services.order}, '{worker,sshExpiresAt}', to_jsonb(${expiresAt}::text))`,
       }).where(and(eq(services.organizationId, org), eq(services.id, id), eq(services.cloudServerId, vmId),
         eq(services.orderState, "funded"), sql`${services.order}->'worker'->>'id' = ${worker.id}`,
-        sql`${services.order}->'worker'->>'origin' = ${worker.origin}`)).returning({ id: services.id });
+        sql`${services.order}->'worker'->>'origin' = ${worker.origin}`)).returning();
       return !!updated;
     },
     async workersDueForSshRenewal(before: Date) {
