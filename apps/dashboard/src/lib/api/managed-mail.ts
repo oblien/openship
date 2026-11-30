@@ -1,3 +1,4 @@
+import type { WebmailAddress } from "@repo/core/managed-mail";
 import type {
   BillingPlanChange,
   MailPlanChangeQuote,
@@ -48,6 +49,9 @@ export const managedMailApi = {
   release: (id: string) => api.delete(senderPath(id)),
   summary: (serviceId?: string | null, scope: "service" | "plans" = "service") =>
     api.get<ManagedMailSummary>(serviceId ? "mail/managed/services/" + encodeURIComponent(serviceId) : scope === "plans" ? "mail/managed/plans" : "mail/managed"),
+  saveWebmailAddress: (id: string | null, address: WebmailAddress) =>
+    api.put<{ serviceId: string; address: WebmailAddress }>(
+      (id ? "mail/managed/services/" + encodeURIComponent(id) : "mail/managed/reservation") + "/webmail-address", address),
   configureInboxDomain: (id: string, domain: string) =>
     api.put<{ domain: string }>(inboxDomainPath(id), { domain }),
   inboxDnsPlan: (id: string, input: InboxDnsRequest) =>

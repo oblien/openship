@@ -15,7 +15,7 @@ export type MailPlanChoice = {
   hostname?: string;
   storageGB?: number;
   limits?: ManagedMailSummary["limits"];
-  state: "dashboard" | "setup" | "capacity" | "provisioning" | "payment";
+  state: "dashboard" | "setup" | "provisioning" | "payment";
 };
 
 export function mailPlanChoices(data: ManagedMailSummary): MailPlanChoice[] {
@@ -41,14 +41,14 @@ export function mailPlanChoices(data: ManagedMailSummary): MailPlanChoice[] {
     // The plans response carries the account's limits. Private orders have their own capacity.
     limits: item.placement === "standard" && item.id === account.mailboxServiceId &&
       (!data.service || data.service.id === item.id) ? data.limits : undefined,
-    state: item.pendingCheckout ? "payment" : item.provisioning ? "provisioning" : "dashboard",
+    state: item.pendingCheckout ? "payment" : item.needsSetup ? "setup" : item.provisioning ? "provisioning" : "dashboard",
   }));
   if (account.mailboxes && !account.mailboxServiceId)
     choices.unshift({ product: "mailboxes", tier: account.mailboxes, state: "setup" });
   if (account.sending)
     choices.push({ product: "sending", tier: account.sending, state: "dashboard", limits: data.limits });
   if (data.reservedGrant && !data.reservedGrant.serviceId)
-    choices.push({ product: "dedicated", tier: data.reservedGrant.plan, state: data.reservedHostingAvailable ? "setup" : "capacity" });
+    choices.push({ product: "dedicated", tier: data.reservedGrant.plan, state: "setup" });
   const pendingProduct = data.pendingProduct ?? "mailboxes";
   if (data.pendingPlan && !choices.some(choice => choice.product === pendingProduct))
     choices.push({ product: pendingProduct, tier: data.pendingPlan, state: "payment" });
@@ -97,11 +97,10 @@ export function CloudMailPlans({ choices, href, browseHref, instanceHref, billin
               status={choice.state === "payment" ? t.billing.hub.paymentPending :
                 choice.state === "provisioning" ? t.billing.workspaces.states.provisioning : undefined}
               footer={choice.state === "payment" ? copy.resumeCheckout :
-                choice.state === "capacity" ? t.billing.hub.viewPlan :
                 choice.state === "setup" || choice.state === "provisioning" ? t.dashboard.nav.mailSetup : copy.openDashboard}
             >
               {details && <p className="break-words text-sm text-muted-foreground">{details}</p>}
-              {choice.state === "capacity" && <p className="text-sm text-muted-foreground">{copy.reservedUnavailable}</p>}
+              {choice.product === "dedicated" && !choice.serviceId && choice.state === "setup" && <p className="text-sm text-muted-foreground">{copy.webmailFirstDescription}</p>}
               {active && choice.serviceId && <MailboxCardUsage serviceId={choice.serviceId} limits={choice.limits} storageGB={choice.storageGB} />}
               {active && choice.product === "sending" && <SendingCardUsage configured={sendingConfigured} allowance={choice.limits?.recipients} />}
             </PlanCard>

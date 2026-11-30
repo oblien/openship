@@ -330,7 +330,7 @@ it.each([undefined, "private-mail"])("opens the dedicated grant separately from 
   const privatePlan = host.querySelector<HTMLAnchorElement>('a[href^="/emails?"]')!;
   expect(shared?.textContent).toContain("Included with compute");
   expect(privatePlan.textContent).toContain("Business");
-  expect(privatePlan.textContent?.includes(baseDictionary.billing.hub.active)).toBe(!!serviceId);
+  expect(privatePlan.textContent).toContain(baseDictionary.billing.hub.active);
   const target = new URL(privatePlan.href).searchParams;
   expect(target.get("organizationId")).toBe("org-a");
   expect(target.get("serviceId")).toBe(serviceId ?? null);

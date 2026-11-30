@@ -11,6 +11,7 @@ import { getApiErrorMessage } from "@/lib/api";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { mailPlanLabel, mailServiceLabel } from "@/components/billing/plan-presentation";
 import { Icon } from "@repo/ui/icons";
+import { DedicatedWebmailSetup } from "./dedicated-webmail-setup";
 import { DedicatedInboxSetup } from "./dedicated-inbox-setup";
 import { CloudMailPlans, mailPlanChoices, type MailPlanChoice } from "./cloud-mail-plans";
 import { CloudMailSetup } from "./cloud-mail-setup";
@@ -235,7 +236,15 @@ function CloudMailService({
       : instanceHref;
   const go = (target: string) => router.push(target, { scroll: false });
   const markSendingConfigured = () => setData(current => current && { ...current, sendingConfigured: true });
-  const provisioning = service?.provisioning && (service.customerDns ? (
+  const provisioning = service?.provisioning && (service.webmailSetup ? (
+    <DedicatedWebmailSetup serviceId={service.id} address={service.webmailSetup.address} hostname={service.webmailSetup.hostname} dns={service.customerDns}
+      projectId={service.webmailProjectId} onRefresh={() => setAttempt(n => n + 1)}
+      onSaved={(_, address) => {
+        setData(current => current?.service?.id === service.id ?
+          { ...current, service: { ...current.service, webmailSetup: { address } } } : current);
+        setAttempt(n => n + 1);
+      }} />
+  ) : service.customerDns ? (
     <div className="space-y-3">
       <DedicatedInboxSetup serviceId={service.id} dns={service.customerDns} onVerified={() => setAttempt(n => n + 1)} />
       {!webmailProject && <p className="text-sm text-muted-foreground">{copy.dedicatedWebmailHint}</p>}
@@ -253,7 +262,7 @@ function CloudMailService({
       </p>
       {service.provisioning === "payment" && (
         <Button
-          disabled={checkout.busy || data?.checkoutEnabled === false || (data?.dedicatedEnrollmentEnabled ?? data?.hostedEnrollmentEnabled) === false}
+          disabled={checkout.busy || data?.billingUnavailable || data?.checkoutEnabled === false || (data?.dedicatedEnrollmentEnabled ?? data?.hostedEnrollmentEnabled) === false}
           onClick={async () => {
             const result = await checkout.execute(() => managedMailApi.order(service.id, "resume"));
             if (result) window.location.assign(result.url);
@@ -386,19 +395,17 @@ function CloudMailService({
       )}
       {connecting ? (
         <ExistingMailConnection />
+      ) : dedicatedSetup && pendingReservedPlan && !data?.reservedHostingAvailable ? (
+        <DedicatedWebmailSetup serviceId={null} onRefresh={() => setAttempt(n => n + 1)}
+          onSaved={id => go(serviceHref(id))} />
       ) : dedicatedSetup && data ? (
         <section className="space-y-4 rounded-2xl bg-card p-5">
           <h2 className="font-medium">{copy.dedicatedTitle}</h2>
           {pendingReservedPlan ? <>
             <p role="status" className="text-sm text-muted-foreground">
-              {data.reservedHostingAvailable ? copy.reservedDescription : copy.reservedUnavailable}
+              {copy.reservedDescription}
             </p>
-            {data.reservedHostingAvailable
-              ? <Button disabled={busy} onClick={() => activate("dedicated")}>{busy ? copy.activating : copy.activate}</Button>
-              : <div className="flex flex-wrap gap-2">
-                <Button asChild><Link href="/support?new=1&topic=billing">{t.billing.portal.supportButton}</Link></Button>
-                <Button variant="secondary" disabled={attempt !== finishedAttempt} onClick={() => setAttempt(n => n + 1)}>{copy.checkAvailability}</Button>
-              </div>}
+            <Button disabled={busy} onClick={() => activate("dedicated")}>{busy ? copy.activating : copy.activate}</Button>
           </> : !data.billingUnavailable && <Button asChild>
             <Link href={emailPlansHref(null, organizationId, "dedicated")}>{copy.browsePlans}</Link>
           </Button>}
@@ -435,7 +442,7 @@ function CloudMailService({
             </Button>
           )}
         </>
-      ) : service?.provisioning && (service.customerDns || !data?.plan) ? provisioning : service && !service.provisioning ? (
+      ) : service?.provisioning && (service.webmailSetup || service.customerDns || !data?.plan) ? provisioning : service && !service.provisioning ? (
         <MailAdminPanel
           key={service.id}
           managed

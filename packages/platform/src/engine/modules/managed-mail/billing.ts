@@ -108,6 +108,11 @@ const planGrant = z.object({
   plan: paidPlan,
   until: z.iso.datetime(),
   dedicated: z.boolean().optional(),
+  fundedVm: z.object({
+    id: z.string().min(1),
+    namespace: z.string().regex(/^openship-mail-vm-[a-z0-9-]+$/),
+    storageGB: z.number().int().positive(),
+  }).strict().optional(),
   sendingOnly: z.boolean().optional(),
 }).strict();
 
@@ -121,7 +126,18 @@ const grantSchema = z.record(z.string(), z.union([
     grants => new Set(grants.map(isReservedGrant)).size === grants.length,
     "Each mail placement can have only one grant.",
   ),
-]));
+])).refine(entries => {
+  const ids = new Set<string>();
+  const namespaces = new Set<string>();
+  for (const grant of Object.values(entries).flat()) {
+    const vm = grant.fundedVm;
+    if (!vm) continue;
+    if (!isReservedGrant(grant) || ids.has(vm.id) || namespaces.has(vm.namespace)) return false;
+    ids.add(vm.id);
+    namespaces.add(vm.namespace);
+  }
+  return true;
+}, "Funded VMs must be unique to one dedicated grant.");
 
 export interface MailEntitlement {
   plan: MailPlan;
@@ -164,6 +180,7 @@ function configuredGrant(org: string, dedicated: boolean) {
       until: new Date(grant.until),
       dedicated,
       sendingOnly: grant.sendingOnly,
+      ...(dedicated && grant.fundedVm && { fundedVm: grant.fundedVm }),
     };
   return null;
 }

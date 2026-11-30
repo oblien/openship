@@ -3,7 +3,7 @@ import { bindReadyMailEngine, engineResponse, sharedMailTarget } from "./engine-
 import { pooledSendingAllowance } from "./sending";
 import { customerWebmailStatus } from "./customer-webmail";
 import { enrolledMailEngine } from "./dedicated-fleet";
-import { dedicatedCoverage } from "./dedicated";
+import { confirmDedicatedPurchase, dedicatedCoverage, orderLock } from "./dedicated";
 import { customerOwnsWebmail } from "./dedicated-contract";
 import { z } from "zod";
 import { MAIL_PLACEMENTS } from "@repo/core/managed-mail";
@@ -218,6 +218,10 @@ async function summary(
     return {
       id: row.id,
       ...project,
+      ...(row.orderState === "funded" && row.order?.webmailOwner === "customer" &&
+        (!row.engine || row.order.webmailAddress) && {
+          webmailSetup: { address: row.order.webmailAddress, hostname: customerApp?.hostname || undefined },
+        }),
       placement: row.placement,
       ...(row.cloudServerId ? { cloudServerId: row.cloudServerId } : {}),
       ...(row.order?.worker?.customerDns && { customerDns: row.order.worker.customerDns }),
@@ -269,15 +273,30 @@ export async function mailServiceSummary(
   const defaultId = primary?.id ?? (reserved?.cloudServerId ? reserved.id : undefined);
   const row = scope === "plans" ? undefined : bindings.find((item) => item.id === (serviceId ?? defaultId));
   if (serviceId && !row) throw new AppError("Mail service not found.", 404);
+  let checkoutUnavailable = false;
+  if (serviceId && row?.orderState === "checkout" && row.order?.webmailOwner === "customer") {
+    try {
+      // Both the plan inventory and the allowance calculation reference this order snapshot.
+      Object.assign(row, await confirmDedicatedPurchase(org, serviceId));
+    } catch (cause) {
+      if (cause instanceof AppError && cause.statusCode < 500) throw cause;
+      checkoutUnavailable = true;
+      diagnostics.warn("managed-mail", "Could not confirm the dedicated checkout.", { serviceId });
+    }
+  }
   const services = bindings.map((item) => ({
     id: item.id,
     placement: item.placement,
     hostname: item.shared ? undefined : item.hostname ?? undefined,
     plan: item.order?.plan,
-    storageGB: item.order?.storageGB,
+    storageGB: item.order?.reservedGrant && !item.cloudServerId ? undefined : item.order?.storageGB,
     pendingCheckout: item.orderState === "checkout",
     provisioning: item.provisioning,
+    ...(item.orderState === "funded" && item.provisioning && !item.engine &&
+      item.order?.webmailOwner === "customer" && (!item.order.webmailAddress || item.order.worker?.customerDns) &&
+      { needsSetup: true }),
   }));
+  const grantHost = reserved ?? orders.find(item => item.order?.reservedGrant);
   const service = row ? await summary(org, row) : null;
   const account = await repos.managedMail.account(org);
   let paid: ReturnType<typeof paidEmailPlan> | undefined;
@@ -304,7 +323,7 @@ export async function mailServiceSummary(
     if (row?.placement !== "dedicated" && (paid || account?.checkout?.id)) billed = await readSubscription();
     const allowance = await pooledSendingAllowance(org, grant, orders, reserved);
     recipients = allowance?.recipients ?? 0;
-    if (row?.order) grant = mailboxGrant = allowance?.orders.get(row.id) ?? null;
+    if (row?.order) grant = mailboxGrant = row.order.reservedGrant ? reservation : allowance?.orders.get(row.id) ?? null;
     else if (row?.placement === "dedicated" && (reservation || !row.cloudServerId)) grant = mailboxGrant = reservation;
   } catch (error) {
     if (!service && services.length === 0) throw error;
@@ -334,9 +353,10 @@ export async function mailServiceSummary(
   return {
     service,
     services,
+    ...(checkoutUnavailable && { billingUnavailable: true }),
     plan: grant?.plan ?? null,
     subscriptionTarget: row?.order
-      ? row.orderState === "funded"
+      ? row.orderState === "funded" && !row.order.reservedGrant
         ? row.id
         : undefined
       : billed && row?.placement !== "dedicated"
@@ -374,10 +394,10 @@ export async function mailServiceSummary(
     hostingAvailable:
       !!service ||
       slots.some((engine, index) => engine.placement === "standard" && !occupancy[index]),
-    reservedGrant: reservation && (!reserved || bindings.some(item => item.id === reserved.id))
-      ? { plan: reservation.plan, serviceId: reserved?.id }
+    reservedGrant: reservation && (!grantHost || bindings.some(item => item.id === grantHost.id))
+      ? { plan: reservation.plan, serviceId: grantHost?.id }
       : undefined,
-    reservedHostingAvailable: slots.some(
+    reservedHostingAvailable: !reservation?.fundedVm && slots.some(
       (engine, index) =>
         engine.placement === "dedicated" && !engine.cloudServerId && !occupancy[index],
     ),
@@ -394,7 +414,8 @@ export async function activateMailService(
   placement: MailPlacement,
   cloudServerId?: string,
 ) {
-  return createProvisionLock(`managed-mail:activate:${org}`).run(async () => {
+  const lock = placement === "dedicated" ? orderLock(org) : createProvisionLock(`managed-mail:activate:${org}`);
+  return lock.run(async () => {
     const existing = await repos.managedMail.forOrganization(org, placement);
     if (cloudServerId && placement !== "dedicated")
       throw new AppError("A VM is only used for dedicated mail.", 400);
@@ -406,6 +427,9 @@ export async function activateMailService(
         );
       return summary(org, existing);
     }
+    if (placement === "dedicated" && (reservedMailGrant(org)?.fundedVm ||
+        (await repos.managedMail.orders(org)).some(item => item.order?.reservedGrant)))
+      throw new AppError("Open the dedicated mail service to continue setup.", 409);
     if (placement === "dedicated") assertHostedMailEnrollment(org);
     else if (!sharedMailActivationEnabled(org)) assertHostedMailEnrollment();
     if (cloudServerId)

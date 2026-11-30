@@ -2000,10 +2000,11 @@ it.each([["mailboxes", "mailboxes"], ["sending", "sending"], ["sending", "mailbo
   },
 );
 
-it("installs the customer catalog App on the funded VM, follows its routes and respects deletion", async () => {
-  const { orgId } = await seedOwner();
+it.each([false, true])("installs the customer catalog App on the funded VM and preserves its routes (webmail first: %s)", async early => {
+  const owner = await seedOwner({ instanceAdmin: true });
+  const { orgId } = owner;
   const { dedicatedOrderTerms, dedicatedOffer, dedicated } = await import("@repo/platform/engine/modules/managed-mail/dedicated");
-  const { prepareCustomerWebmail, customerWebmailStatus } = await import("@repo/platform/engine/modules/managed-mail/customer-webmail");
+  const { prepareCustomerWebmail, prepareCustomerWebmailDraft, customerWebmailStatus } = await import("@repo/platform/engine/modules/managed-mail/customer-webmail");
   const { findBillingOwnerByNamespace } = await import("@repo/platform/engine/modules/billing/billing-namespace-owner");
   const builds = await import("@repo/platform/engine/modules/deployments/build.service");
 
@@ -2012,10 +2013,10 @@ it("installs the customer catalog App on the funded VM, follows its routes and r
   const vm = "vm-" + id;
   const host = "mail." + id + ".test";
   const row = await repos.managedMail.createOrder({ id, organizationId: orgId, placement: "dedicated",
-    provisioning: true, cloudServerId: vm, billingNamespace: namespace, orderState: "funded",
-    checkoutId: id, order: dedicatedOrderTerms("business", 100) });
+    provisioning: true, cloudServerId: early ? undefined : vm, billingNamespace: namespace, orderState: early ? "checkout" : "funded",
+    checkoutId: id, order: { ...dedicatedOrderTerms("business", 100), ...(early && { webmailOwner: "customer" as const }) } });
   const { warmMailFleet } = await import("@repo/platform/engine/modules/managed-mail/fleet");
-  const worker = { origin: "https://worker.test", serverId: "worker", hostname: host, token: "test", providerVmId: vm,
+  const worker = { origin: "https://worker.test", serverId: early ? "worker-webmail-first" : "worker", hostname: host, token: "test", providerVmId: vm,
     placement: "dedicated", prepare: true, webmailUrl: "https://legacy.test" };
   h.engines = JSON.stringify([worker]);
   let occupied = true;
@@ -2038,7 +2039,7 @@ it("installs the customer catalog App on the funded VM, follows its routes and r
   const offer = dedicatedOffer(row);
   const subscription = { status: "active", tierId: "reseller", billingInterval: "monthly", periodStart, periodEnd, offer,
     metadata: { openship_product: "dedicated_mail", openship_organization: orgId, openship_mail_service: id, openship_namespace: namespace } };
-  h.provider.getSubscription.mockResolvedValue({ namespace, subscription });
+  h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns, subscription: ns === namespace ? subscription : null }));
   h.provider.getEntitlement.mockResolvedValue({ namespace, tierId: "capacity", status: "active", billingMode: "monthly",
     computeCovered: true, periodStart, periodEnd, quota: { limit: null, used: 0 }, capacity: {
       namespace, provider: "stripe", billingMode: "monthly", computeCovered: true, periodStart, periodEnd, capacity: offer.capacity,
@@ -2060,6 +2061,26 @@ it("installs the customer catalog App on the funded VM, follows its routes and r
   try {
     await initPlatform({ target: "cloud", runtime: "cloud" });
     const current = async () => (await repos.managedMail.service(orgId, id))!;
+    let draftId: string | undefined;
+    if (early) {
+      const path = "/managed/services/" + id;
+      expect(await (await call(owner, path)).json()).toMatchObject({
+        plan: "business", service: { id, provisioning: "vm", webmailSetup: {} },
+      });
+      const address = { mode: "free", domain: "webmail-" + crypto.randomUUID().slice(0, 8) };
+      expect((await call(owner, path + "/webmail-address", address, "PUT")).status).toBe(200);
+      expect((await current()).cloudServerId).toBeNull();
+      await repos.managedMail.updateOrder(orgId, id, { cloudServerId: vm, order: {
+        ...(await current()).order!, worker: { id: worker.serverId, origin: worker.origin, customerDns: { ipv6: "2001:db8::4" } },
+      } });
+      await prepareCustomerWebmailDraft(orgId, id);
+      draftId = (await current()).order?.webmailProjectId;
+      expect(draftId).toBeTruthy();
+      expect((await current()).hostname).toBeNull();
+      expect(await customerWebmailStatus(await current())).toMatchObject({ projectId: draftId, installed: false });
+      expect((await repos.service.listByProject(draftId!))[0]?.domain).toBe(address.domain);
+      expect(build).not.toHaveBeenCalled();
+    }
     await warmMailFleet();
     expect(build).not.toHaveBeenCalled();
     occupied = false;
@@ -2069,6 +2090,7 @@ it("installs the customer catalog App on the funded VM, follows its routes and r
     const saved = await current();
     expect(saved.provisioning).toBe(false);
     const projectId = saved.order!.webmailProjectId!;
+    if (early) expect(projectId).toBe(draftId);
     const project = await repos.project.findByIdInOrganization(projectId, orgId);
     expect(project).toMatchObject({ isApp: true, appTemplateId: "webmail" });
     const binding = await repos.cloudDockerWorkspace.find({ ownerWorkspaceId: project!.workspaceId! }, orgId);
@@ -2096,4 +2118,43 @@ it("installs the customer catalog App on the funded VM, follows its routes and r
     build.mockRestore();
     resetPlatform();
   }
+});
+
+it("saves a dedicated grant's webmail address before server enrollment and adopts only its funded VM", async () => {
+  const owner = await seedOwner({ instanceAdmin: true });
+  const other = await seedOwner({ instanceAdmin: true });
+  const until = new Date(Date.now() + 86_400_000).toISOString();
+  const grant = { plan: "business", dedicated: true, until };
+  h.grants = JSON.stringify({ [owner.orgId]: grant });
+  const path = "/managed/reservation/webmail-address";
+  const address = { mode: "custom", customDomain: "webmail.example.test" };
+  const first = await call(owner, path, address, "PUT");
+  expect(first.status).toBe(200);
+  const { serviceId } = await first.json();
+  expect(await (await call(owner, path, address, "PUT")).json()).toMatchObject({ serviceId });
+  expect((await call(other, path, address, "PUT")).status).toBe(409);
+  expect((await call(other, "/managed/services/" + serviceId + "/webmail-address", address, "PUT")).ok).toBe(false);
+  const { provisionDedicatedOrder } = await import("@repo/platform/engine/modules/managed-mail/dedicated");
+  const read = () => repos.managedMail.service(owner.orgId, serviceId);
+  await provisionDedicatedOrder(owner.orgId, serviceId);
+  expect((await read())?.cloudServerId).toBeNull();
+  expect(await (await call(owner, "/managed/services/" + serviceId)).json()).toMatchObject({
+    plan: "business", reservedGrant: { serviceId }, service: { id: serviceId, provisioning: "vm", webmailSetup: { address } },
+  });
+  const vm = { namespace: "openship-mail-vm-" + crypto.randomUUID(), id: "vm-" + serviceId, storageGB: 100 };
+  h.grants = JSON.stringify({ [owner.orgId]: { ...grant, fundedVm: vm } });
+  const entitlement = { namespace: vm.namespace, status: "active", computeCovered: true, periodEnd: until,
+    capacity: { namespace: vm.namespace, status: "active", billingMode: "monthly", computeCovered: true,
+      provider: "wallet", capacity: { workspaces: 1, diskGb: 1000, vcpus: 8, memoryMb: 16384 } } };
+  h.provider.getEntitlement.mockResolvedValueOnce({ ...entitlement, computeCovered: false }).mockResolvedValue(entitlement);
+  await provisionDedicatedOrder(owner.orgId, serviceId);
+  expect(h.vmRead).not.toHaveBeenCalled();
+  const info = { id: vm.id, namespace: vm.namespace, resources: { cpus: 8, memory_mb: 16384, disk_size_mb: 1024000 } };
+  h.vmRead.mockResolvedValueOnce({ ...info, namespace: "another-org" }).mockResolvedValue(info);
+  await expect(provisionDedicatedOrder(owner.orgId, serviceId)).rejects.toThrow("could not be verified");
+  expect((await read())?.cloudServerId).toBeNull();
+  await provisionDedicatedOrder(owner.orgId, serviceId);
+  expect(await read()).toMatchObject({ cloudServerId: vm.id, billingNamespace: vm.namespace, order: { webmailAddress: address } });
+  expect(h.vmCreate).not.toHaveBeenCalled();
+  expect(h.provider.createCheckout).not.toHaveBeenCalled();
 });
