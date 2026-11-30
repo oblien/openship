@@ -15,8 +15,10 @@ const api = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 vi.mock("@/context/GitContext", () => ({ GitConnectionsProvider: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock("@/lib/api/credentials", () => ({ credentialsApi: { providers: async () => ({ data: [] }) } }));
 vi.mock("@/lib/api/system", () => ({
   systemApi: {
+    serverPurchaseProviders: async () => [],
     listServers: api.list,
     listServerDestinations: async () => ({ servers: await api.list() }),
     createServerEntry: api.createServer,

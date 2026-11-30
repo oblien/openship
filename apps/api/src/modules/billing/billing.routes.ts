@@ -1,4 +1,8 @@
 import { managementBillingRoutes } from "./management-billing.routes";
+import { Type } from "@sinclair/typebox";
+import { namespacePurchase } from "@repo/platform/engine/modules/billing/namespace-purchase";
+import { namespaceDashboard } from "@repo/platform/engine/modules/billing/namespace-dashboard";
+import { operationContext } from "../../lib/operation-context";
 import { Hono } from "hono";
 import { BillingOperationSchemas, CreateSubscriptionBody, CreateTopupBody } from "@repo/contracts";
 import { authMiddleware } from "../../middleware";
@@ -48,6 +52,22 @@ const r = secureRouter(billingSaasRoutes, {
 
 r.use("/state", authMiddleware);
 r.use("/credit-alerts", authMiddleware);
+r.post("/namespace-link", {
+  tag: "billing:admin", rateLimit: "billing-portal",
+  mcpExcluded: "Single-use browser handoff for the signed-in workspace billing administrator.",
+  body: Type.Object({ workspaceId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+    purchase: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+}, async c => {
+  c.header("Cache-Control", "no-store");
+  return c.json({ data: await namespaceDashboard(operationContext(c), await c.req.json()) });
+});
+r.public("post", "/namespace-purchase", {
+  reason: "Server-to-server purchase for one namespace, authorized by a short-lived partner-issued order ticket.",
+  rateLimit: "webhook-ingress",
+}, async c => {
+  c.header("Cache-Control", "no-store");
+  return c.json(await namespacePurchase(c.req.header("authorization"), () => c.req.json()));
+});
 r.use("/checkout", authMiddleware);
 r.use("/subscription", authMiddleware);
 r.use("/subscription/quote", authMiddleware);

@@ -60,6 +60,7 @@ export function serializeServer(
     // the geo DB is warmed (callers prime it via primeGeo before serializing).
     country: s.sshHost ? countryForIp(s.sshHost) : null,
     connection: s.oblienCredentialId ? "oblien" as const : s.workspaceId ? "cloud" as const : s.isLocal ? "local" as const : "ssh" as const,
+    ...(s.oblienCredentialId && s.oblienVmId && !s.workspaceId && s.purpose !== "migration_source" ? { providerConsole: { vmId: s.oblienVmId } } : {}),
     managed: cloud,
     // Managed (cloud) servers have no GPU model; everything else gets the annotation.
     ...(cloud || s.workspaceId ? {} : { gpu: serverGpu(s.gpuOverride, capacity) }),

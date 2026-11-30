@@ -344,6 +344,8 @@ setupWebSocket(app);
 
 // Host resources resolve their own connection; machine-local setup remains self-hosted.
 {
+  const { serverPurchaseRoutes } = await import("./modules/system/server-purchase.routes");
+  app.route("/api/system", serverPurchaseRoutes());
   const { serverResourceRoutes } = await import("./modules/system/server-resource.routes");
   app.route("/api/system", serverResourceRoutes);
   const { terminalRoutes } = await import("./modules/terminal/terminal.routes");

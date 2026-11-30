@@ -1297,6 +1297,16 @@ describe("workspace payment and deletion races", () => {
       expect(scanRoutes(app).errors).toEqual([]);
     });
   });
+  it("resumes the exact same namespace purchase from a fresh portal link", async () => {
+    const original = checkout();
+    const changed = { ...original, idempotencyKey: "new-link", cancelUrl: "https://other.example" };
+    const payment = await purchase(original);
+    const saved = (await repos.cloudWorkspace.findById(workspace.id))!;
+    await expect(createTrackedWorkspaceCheckout(saved, changed, true)).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_CHECKOUT_PENDING" });
+    await createTrackedWorkspaceCheckout(saved, { ...original, idempotencyKey: "new-link" }, true);
+    expect(h.billing.createCheckout).toHaveBeenLastCalledWith(original);
+    expect((await repos.cloudWorkspace.findById(workspace.id))!.pendingCheckouts).toEqual([{ request: original, checkoutId: payment.checkoutId }]);
+  });
   it("recovers a lost checkout response using the exact request and blocks deletion while payment can settle", async () => {
     const input = checkout();
     h.billing.createCheckout.mockRejectedValueOnce(

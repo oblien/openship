@@ -112,7 +112,7 @@ export async function beginConnectionAuthorization(
       client_id: app.clientId,
       redirect_uri: redirectUri,
       ...(input.provider === "oblien"
-        ? { resource: "https://api.oblien.com/v2", scope: "vm.read vm.runtime", ...(input.setup === "new" && { setup: "new" }) }
+        ? { resource: "https://api.oblien.com/v2", scope: process.env.OPENSHIP_CONNECTION_OBLIEN_FIREWALL_READ === "true" ? "vm.read vm.runtime vm.firewall.read" : "vm.read vm.runtime", ...(input.setup === "new" && { setup: "new" }) }
         : input.provider === "railway"
         ? { scope: "openid email profile offline_access workspace:member", prompt: "consent" }
         : { scope: "api read_repository" }),

@@ -1,3 +1,4 @@
+import { withServerExecution } from "../../lib/server-execution";
 import { infrastructureServers } from "./server-access";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { refreshMailCertificate } from "../mail/mail-certificate.service";
@@ -456,13 +457,16 @@ export async function refreshServerContainer(
   serverId: string,
   component: ServerContainerComponent,
   lastError?: string,
+  organizationId?: string,
 ): Promise<void> {
   try {
-    const server = await repos.server.get(serverId);
+    const server = organizationId ? await repos.server.getInOrganization(serverId, organizationId) : await repos.server.get(serverId);
     if (!server) return;
-    await sshManager.withExecutor(serverId, (executor) =>
-      cacheAfterAction(server, executor, component, lastError),
-    );
+    if (server.oblienCredentialId) {
+      if (organizationId) await withServerExecution(organizationId, serverId, executor => cacheAfterAction(server, executor, component, lastError));
+    } else {
+      await sshManager.withExecutor(serverId, executor => cacheAfterAction(server, executor, component, lastError));
+    }
   } catch (diagnosticFailure) {
     observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server-containers.service");
     /* best-effort */

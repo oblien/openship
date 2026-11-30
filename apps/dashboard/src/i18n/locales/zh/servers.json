@@ -1,4 +1,26 @@
 {
+  "providerPicker": {
+    "method": "服务器设置",
+    "buy": "购买虚拟机",
+    "connect": "连接已有服务器",
+    "provider": "提供商",
+    "switchProvider": "切换提供商",
+    "recommended": "推荐",
+    "purchaseHint": "选择 CPU、内存和磁盘。",
+    "connectHint": "关联 Oblien 账户中的虚拟机。",
+    "region": "区域",
+    "returnHint": "付款后将返回 OpenShip 中的新服务器页面。",
+    "consentHint": "请在 Oblien 上确认所选虚拟机的访问权限。",
+    "authorized": "已授权的虚拟机",
+    "continue": "前往 {provider}",
+    "choose": "选择已有虚拟机",
+    "catalogError": "未能加载可供购买的提供商。",
+    "changed": "购买目标已更改，请重新选择。",
+    "expired": "连接请求已过期，请重新发起。",
+    "buyFailed": "无法打开付款页面。",
+    "connectFailed": "无法连接此虚拟机。",
+    "cloudHint": "想为应用和构建使用托管环境？"
+  },
   "resources": {
     "notFound": "未找到资源",
     "notFoundDescription": "这些资源在当前工作区中不可用。它们可能已被删除，或属于其他账户。",
@@ -233,6 +255,7 @@
   },
   "detail": {
     "tabs": {
+      "firewall": "防火墙",
       "migrations": "迁移",
       "overview": "概览",
       "components": "组件",

@@ -145,7 +145,13 @@ export const HostChannelSchema = Type.Object(
   { additionalProperties: false },
 );
 
+const ingressGroup = Type.Object({
+  all: Type.Boolean(),
+  ranges: Type.Array(Type.Object({ start: Type.Integer({ minimum: 1, maximum: 65535 }), end: Type.Integer({ minimum: 1, maximum: 65535 }) })),
+});
 const serverFields = {
+  destination: Type.Optional(Type.Object({ provider: Type.String(), region: Type.String(), regionLabel: Type.String() })),
+  providerConsole: Type.Optional(Type.Object({ vmId: Type.String({ pattern: "^[A-Za-z0-9_-]{1,128}$" }) })),
   id: Type.String(),
   source: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("cloud")])),
   /** Canonical IDs for an explicitly linked destination, for UI selection only. */
@@ -541,6 +547,10 @@ export const ServerCollectionSchemas = {
   },
 } as const satisfies Record<string, ResourceOperationSchema>;
 export const ServerResourceSchemas = {
+  getFirewall: { action: "read", output: Type.Object({
+    revision: Type.Integer({ minimum: 0 }), edgeSeparated: Type.Boolean(),
+    private: ingressGroup, edge: ingressGroup, publicTcp: ingressGroup,
+  }) },
   getEdgePages: { action: "read", output: Type.Object({ config: EdgePagesSchema }) },
   updateEdgePages: { action: "admin", input: EdgePagesSchema, output: Type.Object({ config: EdgePagesSchema }) },
   ...ServerSecuritySchemas,

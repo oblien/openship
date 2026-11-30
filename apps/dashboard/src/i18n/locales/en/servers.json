@@ -1,4 +1,26 @@
 {
+  "providerPicker": {
+    "method": "Server setup",
+    "buy": "Buy a VM",
+    "connect": "Connect existing",
+    "provider": "Provider",
+    "switchProvider": "Switch provider",
+    "recommended": "Recommended",
+    "purchaseHint": "Choose CPU, memory and disk.",
+    "connectHint": "Link a VM from your Oblien account.",
+    "region": "Region",
+    "returnHint": "After checkout, you’ll return to your new server in OpenShip.",
+    "consentHint": "You’ll review access to the selected VM on Oblien.",
+    "authorized": "Previously authorized VMs",
+    "continue": "Continue to {provider}",
+    "choose": "Choose an existing VM",
+    "catalogError": "Couldn’t load providers for purchase.",
+    "changed": "The purchase destination changed. Select it again.",
+    "expired": "Your connection request expired. Start a new request.",
+    "buyFailed": "Couldn’t open the server checkout.",
+    "connectFailed": "Couldn’t connect this VM.",
+    "cloudHint": "Prefer a managed environment for your apps and builds?"
+  },
   "resources": {
     "notFound": "Cloud space not found",
     "notFoundDescription": "This Cloud space is unavailable in your current workspace. It may have been removed, or you may need to switch accounts.",
@@ -296,6 +318,7 @@
   },
   "detail": {
     "tabs": {
+      "firewall": "Firewall",
       "overview": "Overview",
       "activity": "Activity",
       "migrations": "Migrations",

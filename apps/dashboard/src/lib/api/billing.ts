@@ -177,7 +177,11 @@ interface Envelope<T> {
 /*  Client                                                            */
 /* ------------------------------------------------------------------ */
 
+type NamespaceLink = { workspaces: Array<{ id: string; name: string }> } | { url: string; workspaceId: string; organizationId: string };
+
 export const billingApi = {
+  namespaceLink: async (input: { workspaceId?: string }): Promise<NamespaceLink> =>
+    (await api.post<Envelope<NamespaceLink>>(endpoints.billing.namespaceLink, input)).data,
   getActionsBudget: async (): Promise<ActionBudget> =>
     (await api.get<Envelope<ActionBudget>>(endpoints.billing.actions)).data,
   getActionsPurchase: async (purchaseId: string): Promise<ActionCreditPurchase> =>

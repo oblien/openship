@@ -24,6 +24,7 @@ import { PromptDetails } from "@/components/import-project/PromptDetails";
 import { ServerForm } from "@/components/servers/server-form";
 import { ServerSecurityRuns } from "@/components/updates/ServerSecurityRuns";
 import { OverviewTab } from "./_components/overview-tab";
+import { ServerFirewall } from "./_components/server-firewall";
 import { ComponentsTab } from "./_components/components-tab";
 import { ServerModuleUpdates } from "./_components/module-updates";
 import { ServerContainerUpdates } from "./_components/container-updates";
@@ -117,6 +118,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
   const [requestedTab, setActiveTab] = useState<Tab>("overview");
   const visibleTabs = TABS.filter(tab => {
     if (tab.desktopOnly && !isDesktop) return false;
+    if (tab.key === "firewall") return !!server?.providerConsole;
     if (tab.key === "terminal") return canTerminal;
     if (tab.key === "components" || tab.key === "security") return canInspect;
     return tab.key === "overview" || hostConfiguration;
@@ -687,6 +689,8 @@ function ServerDetail({ serverId }: { serverId: string }) {
             </h1>
           </div>
           <div className="flex items-center gap-1.5">
+            {server.providerConsole && <a href={`https://oblien.com/dashboard/vms/${encodeURIComponent(server.providerConsole.vmId)}`} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted">Open VM in Oblien <UiIcon name="external-link" className="size-3.5" /></a>}
             <button
               onClick={() => router.push(`/servers/${serverId}?edit=true`)}
               disabled={!!connectionIssue}
@@ -701,7 +705,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
           </div>
           <div className="col-span-2 col-start-2 flex min-w-0 flex-wrap items-center gap-2 [.is-desktop_&]:col-start-1">
             <>
-              <p className="min-w-0 break-all text-sm text-muted-foreground font-mono">{server.connection === "oblien" ? "Connected through Oblien" : <>{server.sshUser ?? "root"}@<BlurIp>{server.sshHost ?? ""}</BlurIp></>}</p>
+              <p className="min-w-0 break-all text-sm text-muted-foreground font-mono">{server.connection === "oblien" ? <>{server.destination ? `Connected through Oblien · ${server.destination.regionLabel}` : "Connected through Oblien"}</> : <>{server.sshUser ?? "root"}@<BlurIp>{server.sshHost ?? ""}</BlurIp></>}</p>
               {allHealthy ? <span className="rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">{t.servers.detail.healthy}</span> : components.length > 0 ? <span className="rounded-full bg-warning/10 text-xs px-2 py-0.5 text-warning">{t.servers.detail.issues}</span> : null}
             </>
           </div>
@@ -775,6 +779,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
 
             {activeTab === "runs" && <ServerSecurityRuns serverId={serverId} />}
 
+            {activeTab === "firewall" && <ServerFirewall serverId={serverId} />}
             {activeTab === "components" && (
               <>
               {hostConfiguration && <ServerContainerUpdates serverId={serverId} />}

@@ -4,7 +4,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { OblienServerConnection } from "@/components/servers/oblien-server-connection";
+import { ServerProviderPicker } from "@/components/servers/ServerProviderPicker";
 import { useRouter } from "next/navigation";
 import { useAddServerModal } from "@/components/servers/add-server-modal";
 import { Button } from "@/components/ui/button";
@@ -68,37 +68,24 @@ function getMissingComponentNames(components: ComponentState[]): string[] {
     .map((component) => component.name);
 }
 
-/** On narrow screens the managed-server action moves
- * before the form, while supporting guidance follows it. */
-function ServerSetupLayout({ choice, guidance, children }: {
-  choice?: ReactNode;
-  guidance: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <div className="grid grid-cols-1 items-start gap-6 @min-[60rem]/server-create:grid-cols-[minmax(0,1fr)_340px]">
-      <aside className="contents @min-[60rem]/server-create:block @min-[60rem]/server-create:col-start-2 @min-[60rem]/server-create:row-start-1 @min-[60rem]/server-create:space-y-4 @min-[60rem]/server-create:sticky @min-[60rem]/server-create:top-6">
-        {choice && <div className="order-first">{choice}</div>}
-        <div className="order-last min-w-0">{guidance}</div>
-      </aside>
-      <div className="min-w-0 @min-[60rem]/server-create:col-start-1 @min-[60rem]/server-create:row-start-1">
-        {children}
-      </div>
-    </div>
-  );
-}
-
 export default function AddServerPage() {
   const { t } = useI18n();
   const scope = useResourceScope();
   const addManagedServer = useAddServerModal({ initialMode: "managed" });
-  return <ConnectedServerSetup key={scope} choice={
-    <Button type="button" variant="secondary" className="w-full" onClick={() => addManagedServer()}>
-      <UiIcon name="cloud" className="size-4" />
-      {t.servers.acquire.managed.label}
-      <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
-    </Button>
-  } />;
+  return (
+    <ConnectedServerSetup key={scope} choice={
+      <div className="flex justify-end @min-[48rem]/server-create:flex-col @min-[48rem]/server-create:items-start @min-[48rem]/server-create:gap-3 @min-[48rem]/server-create:rounded-2xl @min-[48rem]/server-create:bg-card @min-[48rem]/server-create:p-5">
+        <p className="hidden text-sm leading-relaxed text-muted-foreground @min-[48rem]/server-create:block">
+          {t.servers.providerPicker.cloudHint}
+        </p>
+        <Button type="button" variant="secondary" onClick={() => addManagedServer()}>
+          <UiIcon name="cloud" className="size-4" />
+          {t.servers.acquire.managed.label}
+          <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
+        </Button>
+      </div>
+    } />
+  );
 }
 
 function ConnectedServerSetup({ choice }: { choice?: ReactNode }) {
@@ -439,48 +426,53 @@ function ConnectedServerSetup({ choice }: { choice?: ReactNode }) {
           </div>
         </div>
 
-        <ServerSetupLayout choice={!hasExistingServer && choice} guidance={
-            <div className="bg-card rounded-2xl border border-border/50">
-              <div className="flex items-center gap-3 px-5 py-4 border-b border-border/50">
-                <div className="w-9 h-9 bg-warning-bg rounded-xl flex items-center justify-center">
-                  <UiIcon name="info" className="size-[18px] text-warning" />
+        <div className="grid items-start gap-5 @min-[48rem]/server-create:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0">
+            <ServerForm key={initialServer?.id ?? "new"} server={initialServer} onSaved={handleSaved} />
+          </div>
+          <aside className="min-w-0 space-y-4">
+            {hasExistingServer ? (
+              <div className="bg-card rounded-2xl border border-border/50">
+                <div className="flex items-center gap-3 px-5 py-4 border-b border-border/50">
+                  <div className="w-9 h-9 bg-warning-bg rounded-xl flex items-center justify-center">
+                    <UiIcon name="info" className="size-[18px] text-warning" />
+                  </div>
+                  <div>
+                    <h2 className="font-semibold text-foreground text-[15px]">
+                      {t.servers.setup.gettingStarted}
+                    </h2>
+                    <p className="text-xs text-muted-foreground">{t.servers.setup.whatYouNeed}</p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="font-semibold text-foreground text-[15px]">
-                    {t.servers.setup.gettingStarted}
-                  </h2>
-                  <p className="text-xs text-muted-foreground">{t.servers.setup.whatYouNeed}</p>
+                <div className="p-5">
+                  <ul className="space-y-3 text-sm text-muted-foreground">
+                    <li className="flex items-start gap-2">
+                      <UiIcon name="network" className="size-4 shrink-0 mt-0.5 text-muted-foreground" />
+                      <span>
+                        {t.servers.setup.needServer}
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <UiIcon name="key" className="size-4 shrink-0 mt-0.5 text-muted-foreground" />
+                      <span>{t.servers.setup.needAuth}</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <UiIcon name="server" className="size-4 shrink-0 mt-0.5 text-muted-foreground" />
+                      <span>
+                        {t.servers.setup.needChecks}
+                      </span>
+                    </li>
+                  </ul>
                 </div>
               </div>
-              <div className="p-5">
-                <ul className="space-y-3 text-sm text-muted-foreground">
-                  <li className="flex items-start gap-2">
-                    <UiIcon name="network" className="size-4 shrink-0 mt-0.5 text-muted-foreground" />
-                    <span>
-                      {t.servers.setup.needServer}
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <UiIcon name="key" className="size-4 shrink-0 mt-0.5 text-muted-foreground" />
-                    <span>{t.servers.setup.needAuth}</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <UiIcon name="server" className="size-4 shrink-0 mt-0.5 text-muted-foreground" />
-                    <span>
-                      {t.servers.setup.needChecks}
-                    </span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-        }>
-          {!hasExistingServer && <OblienServerConnection onConnected={server => router.push(`/servers/${server.id}`)} />}
-          <ServerForm
-            key={initialServer?.id ?? "new"}
-            server={initialServer}
-            onSaved={handleSaved}
-          />
-        </ServerSetupLayout>
+            ) : (
+              <>
+                <ServerProviderPicker onConnected={server => router.push(`/servers/${server.id}`)} />
+                {choice}
+              </>
+            )}
+          </aside>
+        </div>
     </PageContainer>
   );
 }

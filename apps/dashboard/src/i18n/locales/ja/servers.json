@@ -1,4 +1,26 @@
 {
+  "providerPicker": {
+    "method": "サーバーの設定方法",
+    "buy": "VM を購入",
+    "connect": "既存のサーバーを接続",
+    "provider": "プロバイダー",
+    "switchProvider": "プロバイダーを切り替え",
+    "recommended": "おすすめ",
+    "purchaseHint": "CPU、メモリ、ディスクを選択。",
+    "connectHint": "Oblien アカウントの VM を接続します。",
+    "region": "リージョン",
+    "returnHint": "支払い後、OpenShip の新しいサーバー画面に戻ります。",
+    "consentHint": "選択した VM のアクセス権限を Oblien で確認します。",
+    "authorized": "承認済みの VM",
+    "continue": "{provider} に進む",
+    "choose": "既存の VM を選択",
+    "catalogError": "購入可能なプロバイダーを読み込めませんでした。",
+    "changed": "購入先が変更されました。選択し直してください。",
+    "expired": "接続リクエストの期限が切れました。新しく作成してください。",
+    "buyFailed": "購入画面を開けませんでした。",
+    "connectFailed": "この VM を接続できませんでした。",
+    "cloudHint": "アプリやビルドにマネージド環境を使いますか？"
+  },
   "resources": {
     "notFound": "リソースが見つかりません",
     "notFoundDescription": "これらのリソースは現在のワークスペースでは利用できません。削除されたか、別のアカウントに属している可能性があります。",
@@ -233,6 +255,7 @@
   },
   "detail": {
     "tabs": {
+      "firewall": "ファイアウォール",
       "migrations": "移行",
       "overview": "概要",
       "components": "コンポーネント",

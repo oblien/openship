@@ -29,6 +29,7 @@ import { requireCloudWorkspace } from "../../lib/cloud-workspace-scope";
 import * as managed from "../cloud-workspaces/cloud-workspace.service";
 import { withServerExecution } from "../../lib/server-execution";
 import { managedServerCollection, serverLifecycleResources } from "./server-lifecycle.operations";
+import { serverFirewall } from "./server-firewall";
 import { serverNetworkSettings } from "./server-network-settings.operations";
 import { serverSwarmResources } from "./server-swarm.operations";
 import { serverManagedControls } from "./server-managed.operations";
@@ -933,6 +934,7 @@ export const serverDependencies: ServerDependencies = {
     ...serverSecurityResources,
     ...serverLifecycleResources,
     ...serverNetworkSettings,
+    ...serverFirewall,
     ...serverManagedControls,
     ...infrastructureResources,
     ...serverSwarmResources,

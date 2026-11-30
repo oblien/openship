@@ -643,10 +643,13 @@ check retryable before starting the move.
   Unscoped `/billing/plans` always starts a new purchase with no Cloud space switcher.
   Omit a Back to billing button from new purchases; an empty overview redirects here.
   Explicit workspace URLs retain scoped upgrades, recovery and checkout verification.
-- Add Server keeps connection setup in the main column and a compact **Add Cloud space**
-  action above guidance. On narrow screens, place the action before the form and guidance
-  after it. The existing acquisition dialog preserves the connection or deployment form
-  beneath it. Reuse Billing's preset and Custom plans, creating a workspace only after a
+- Add Server opens directly on the SSH form. Keep the optional provider picker in the right
+  column with **Add Cloud space** below it. On narrow screens and in the connection dialog,
+  render the SSH form first. The same form stays mounted while providers load or the user
+  switches between buying a VM and authorizing an existing one. Mark Oblien as recommended
+  when available for purchase. Place the provider’s dashboard mark immediately before its name, keep its
+  description to one line and show the selected provider’s regions.
+  Reuse Billing's preset and Custom plans, creating a workspace only after a
   plan is chosen. Disable acquisition switching while checkout is being prepared.
 - Destination settings use the normal page layout: server selection first, then visible
   runtime, resource and rollback sections, with a 340px preview/Continue sidebar. Keep the

@@ -50,14 +50,15 @@ async function assertBillingOwnerAvailable(orgId: string, workspaceId?: CloudWor
 }
 
 export async function createCheckoutSession(
-  ctx: RequestContext,
+  ctx: Pick<RequestContext, "userId" | "organizationId">,
   planTierId: PlanTierId,
   interval: "monthly" | "annual",
   requestKey?: string,
   workspaceId?: CloudWorkspaceScope,
   custom?: CustomSubscriptionSelection,
   referralCode?: string,
-): Promise<{ checkoutUrl: string }> {
+  surface?: "oblien-portal",
+): Promise<{ checkoutUrl: string; checkoutId: string }> {
   assertBillingEnabled();
   const { offer, customLimits } = await resolveSubscriptionSelection(planTierId, interval, custom);
   await assertBillingOwnerAvailable(ctx.organizationId, workspaceId);
@@ -96,14 +97,14 @@ export async function createCheckoutSession(
       metadata: { ...subscriptionMetadata(planTierId, ctx.organizationId, namespace, customLimits), ...(owner.workspaceId ? { openship_workspace: owner.workspaceId } : {}) },
       billingInterval: interval === "annual" ? "yearly" : "monthly",
       successUrl: `${billingReturnUrl("overview", ctx.organizationId, owner.workspaceId)}&checkout=success&tier=${planTierId}&interval=${interval}&offer=${encodeURIComponent(offer.reference!)}&session_id={CHECKOUT_SESSION_ID}`,
-      cancelUrl: `${billingReturnUrl("plans", ctx.organizationId, owner.workspaceId)}&checkout=cancelled`,
+      cancelUrl: surface === "oblien-portal" ? "https://oblien.com/apps/namespace" : `${billingReturnUrl("plans", ctx.organizationId, owner.workspaceId)}&checkout=cancelled`,
       idempotencyKey: checkoutKey(
         ctx.organizationId,
         `subscription:${owner.workspaceId ? `${namespace}:` : ""}${offer.reference}:${interval}`,
         requestKey,
       ),
-    });
-    return { checkoutUrl: result.url };
+    }, surface === "oblien-portal");
+    return { checkoutUrl: result.url, checkoutId: result.checkoutId };
   }, owner.workspaceId);
 }
 
