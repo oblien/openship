@@ -151,10 +151,13 @@ export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet)
   }
   const address = await dedicatedMailAddress(vm.network);
   if (!address) return;
-  const status = await vm.ssh.status();
-  if (!status.ssh_enabled) await vm.ssh.enable({ path: "gateway" });
   const servers = await listDedicatedWorkerServers(fleet);
   const existing = servers.find(server => server.name === row.id);
+  // A newly funded Docker VM can be ready before the provider runtime has been initialized.
+  if (!existing && !(await vm.apiAccess.status()).enabled && !(await vm.apiAccess.enable()).enabled)
+    throw new AppError("The dedicated VM runtime is not ready for installer access.", 503);
+  const status = await vm.ssh.status();
+  if (!status.ssh_enabled) await vm.ssh.enable({ path: "gateway" });
   let workerId: string;
   let sshExpiresAt: string | undefined;
   if (existing?.sshJumpHost) {
@@ -166,9 +169,6 @@ export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet)
       throw new AppError("Mail worker registration belongs to a different VM.", 409);
     workerId = existing.id;
   } else {
-    // A newly funded Docker VM can be ready before the provider runtime has been initialized.
-    if (!existing && !(await vm.apiAccess.status()).enabled && !(await vm.apiAccess.enable()).enabled)
-      throw new AppError("The dedicated VM runtime is not ready for installer access.", 503);
     const saved = await connectDedicatedWorkerServer(fleet, row.id, owned.id, await vm.ssh.connection(), existing?.id);
     workerId = saved.id;
     sshExpiresAt = saved.expiresAt;

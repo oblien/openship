@@ -1442,8 +1442,9 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
   const vm = { id: "vm-" + mode, namespace: row!.billingNamespace, slug: row!.billingNamespace };
   h.vmCreate.mockResolvedValue(vm);
   h.vmRead.mockResolvedValue(vm);
+  let sshEnabled = false;
   const readSsh = vi.fn(async () => ({
-    ssh_enabled: true,
+    ssh_enabled: sshEnabled,
     connection: { user: "root", host: vm.id, bastion: "ssh.oblien.test" },
   }));
   const setKey = vi.fn();
@@ -1454,7 +1455,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
   });
   const fingerprint = "SHA256:" + "a".repeat(43);
   const issueSsh = vi.fn(async () => {
-    expect(runtimeEnabled).toBe(true);
+    expect(sshEnabled && runtimeEnabled).toBe(true);
     return { delegated: true, expires_at: new Date(Date.now() + 3600_000).toISOString(),
       ssh: { host: "ssh.oblien.test", username: vm.id, port: 22, password: "test-vm-ticket", host_key_fingerprint: fingerprint } };
   });
@@ -1476,7 +1477,11 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
       setPublicIPv6: expose,
     },
     apiAccess: { status: async () => ({ enabled: runtimeEnabled }), enable: enableRuntime },
-    ssh: { status: readSsh, setKey, connection: issueSsh },
+    ssh: { status: readSsh, setKey, connection: issueSsh, enable: async ({path}: {path:string}) => {
+      expect(runtimeEnabled).toBe(true);
+      expect(path).toBe("gateway");
+      sshEnabled = true;
+    } },
   });
   h.fleet = JSON.stringify({
     origin: "https://worker.test",
