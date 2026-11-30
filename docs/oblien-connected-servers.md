@@ -12,10 +12,10 @@ For a personal VM, the compute purchase, invoices and VM lifecycle belong to the
 
 1. Sign in to the publisher’s Oblien account and register an application through Settings → Registered applications or `POST /v2/oauth/apps`. For the hosted OpenShip installation the publisher is account 80. Register the exact HTTPS dashboard callback ending in `/connections/callback` and the scopes `vm.read` and `vm.runtime`. A self-hosted installation registers its own client. An Oblien operator can assign the approved OpenShip icon with `scripts/register-oauth-app.ts --owner-account ACCOUNT_ID --client-id APP_CLIENT_ID --icon openship`.
 2. Store its client ID and secret in the OpenShip API secret store as `OPENSHIP_CONNECTION_OBLIEN_CLIENT_ID` and `OPENSHIP_CONNECTION_OBLIEN_CLIENT_SECRET`. The dashboard uses the existing provider-availability endpoint.
-The optional **Manage in Oblien** button for partner-owned Cloud namespaces appears when the installed Oblien SDK supports `namespaces.dashboardLink`. The existing-VM OAuth connection works with the pinned SDK 4.2.0.
-
 3. Apply OpenShip migration `0243_oblien_connected_servers` before starting this version. Apply the Oblien API and consent dashboard release before enabling the two OpenShip environment variables.
 4. Test with a disposable organization and VM. Confirm that the selected VM appears in Servers, the runtime probe succeeds, and new checks fail after the owner revokes the grant. Use Stripe test mode for a purchase rehearsal.
+
+The optional **Manage in Oblien** button for partner-owned Cloud namespaces appears when the installed Oblien SDK supports `namespaces.dashboardLink`. The existing-VM OAuth connection works with the pinned SDK 4.2.0.
 
 Connection attempts expire after an hour. An interrupted attachment can be retried through **Previously authorized VMs**. Removing a server follows the usual project-removal choices. To revoke the remaining provider authorization from OpenShip, delete it in Connections after detaching the server. The customer can revoke immediately in Oblien under **Settings → Connected applications**.
 
