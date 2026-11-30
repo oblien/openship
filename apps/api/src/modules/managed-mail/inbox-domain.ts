@@ -127,7 +127,7 @@ export async function configureInboxDomain(org: string, serviceId: string, input
         throw new AppError("The saved sender changed. Refresh the domain setup.", 409);
       await verifySenderOwnership(await sendingOwner(org, serviceId), senderId, domain);
       if ((await inboxSender(org, serviceId, senderId, domain)).state !== "ready")
-        throw new AppError("Publish the sending records and verify again to finish setting up this domain.", 409);
+        throw new AppError("Publish the sending records and verify again to finish setting up this domain.", 409, "MAIL_DOMAIN_PENDING");
     } else await verifyMailDomainOwnership(serviceId, domain);
     const addresses = await resolve6(hostname).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENODATA" || e.code === "ENOTFOUND") return [];
@@ -141,6 +141,7 @@ export async function configureInboxDomain(org: string, serviceId: string, input
       throw new AppError(
         `Set the AAAA record for ${hostname} to ${dns.ipv6}, then verify again.`,
         409,
+        "MAIL_DNS_ADDRESS_PENDING",
       );
     const order = { ...currentOrder, inboxDomainDraft: undefined, worker: { ...worker, customerDns: { ...dns, domain } } };
     const engine = enrolledMailEngine({ ...row, order });

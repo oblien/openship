@@ -3,7 +3,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
@@ -143,11 +143,11 @@ function DnsRecordField({
   stacked: boolean;
 }) {
   return (
-    <div className={stacked ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3" : "flex items-start gap-2"}>
+    <div className={stacked ? "rounded-lg transition-colors has-[[data-copied=true]]:bg-success-bg grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3" : "group/dns-field flex items-start gap-2"}>
       <span className={stacked ? "text-xs text-muted-foreground" : "text-xs text-muted-foreground/70 font-sans w-10 shrink-0 mt-0.5"}>
         {fieldLabel}
       </span>
-      <div dir="ltr" className={stacked ? "col-start-1 break-all text-start font-mono text-[13px] leading-relaxed text-foreground" : "flex-1 min-w-0 bg-muted/40 rounded-md px-2 py-1.5 text-foreground/90 break-all"}>
+      <div dir="ltr" className={stacked ? "col-start-1 break-all text-start font-mono text-[13px] leading-relaxed text-foreground" : "flex-1 min-w-0 bg-muted/40 transition-colors group-has-[[data-copied=true]]/dns-field:bg-success-bg rounded-md px-2 py-1.5 text-foreground/90 break-all"}>
         {value}
       </div>
       <RecordCopy value={value} label={fieldLabel} className="col-start-2 row-start-1 row-span-2" />
@@ -162,22 +162,19 @@ function RecordCopy({ value, label, showLabel = false, className }: {
   className?: string;
 }) {
   const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
-  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(reset.current), []);
+  const [copiedValue, setCopiedValue] = useState<string>();
+  const copied = copiedValue === value;
   const action = showLabel ? label : t.widgets.shared.dnsRecords.copy + " · " + label;
   async function copy() {
     try {
       await copyText(value);
-      clearTimeout(reset.current);
-      setCopied(true);
-      reset.current = setTimeout(() => setCopied(false), 1200);
+      setCopiedValue(value);
     } catch (error) {
       observeCaughtError(error, "dashboard/components/shared/DnsRecordsView");
     }
   }
-  return <Button type="button" variant="ghost" size="sm" onClick={copy} title={action} aria-label={action}
-    className={cn("h-auto min-h-7 gap-2 px-1.5 py-1 text-muted-foreground [&_svg]:size-3.5", className)}>
+  return <Button type="button" variant="ghost" size="sm" onClick={copy} data-copied={copied} data-copy-all={showLabel && copied || undefined} title={action} aria-label={action}
+    className={cn("h-auto min-h-7 gap-2 px-1.5 py-1 text-muted-foreground [&_svg]:size-3.5", copied && showLabel && "bg-success-bg text-success hover:bg-success-bg", className)}>
     <UiIcon name={copied ? "check" : "copy"} className={copied ? "text-success" : undefined} />
     <span role="status" className={showLabel ? undefined : "sr-only"}>
       {copied ? t.settings.common.copied : showLabel ? label : ""}

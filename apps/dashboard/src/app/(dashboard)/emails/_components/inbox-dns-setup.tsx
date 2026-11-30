@@ -17,13 +17,14 @@ export function InboxDnsSetup({
   stage,
   senderId,
   children,
+  refreshKey,
   onApplyingChange,
-}: InboxDnsRequest & { serviceId: string; children?: ReactNode; onApplyingChange?: (applying: boolean) => void }) {
+}: InboxDnsRequest & { serviceId: string; refreshKey?: number; children?: ReactNode; onApplyingChange?: (applying: boolean) => void }) {
   const input = { domain, stage, ...(senderId && { senderId }) };
   const reportApplying = useCallback((_: string, applying: boolean) => onApplyingChange?.(applying), [onApplyingChange]);
   return (
     <DnsSetup layout="methods" hostname={domain} {...inboxDnsProvider(serviceId, input)}
-      onApplyingChange={reportApplying}>
+      refreshKey={refreshKey} onApplyingChange={reportApplying}>
       {children}
     </DnsSetup>
   );

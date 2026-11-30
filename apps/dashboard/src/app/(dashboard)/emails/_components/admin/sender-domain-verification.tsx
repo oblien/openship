@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { senderMxValue, type SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
@@ -32,10 +33,15 @@ function displaySenderRecord(record: SendingDomainStatus["records"][number]) {
   return record.type === "MX" ? { ...record, ...senderMxValue(record.value) } : record;
 }
 
-export function SenderDomainVerification({ sender, disabled = false, onVerified, limit, children, title, view = "sending" }: {
+export function awaitingSenderActivation(sender: SendingDomainStatus) {
+  return sender.state === "verifying" && sender.records.length > 0 && sender.records.every(record => record.status === "verified");
+}
+
+export function SenderDomainVerification({ sender, disabled = false, onVerified, limit, children, title, dnsHref, view = "sending" }: {
   sender: SendingDomainStatus;
   view?: "sending" | "dns";
   title?: string;
+  dnsHref?: string;
   disabled?: boolean;
   onVerified(sender: SendingDomainStatus): void;
   limit?: ReactNode;
@@ -46,16 +52,16 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   const copy = t.emails.cloudClient.verification;
   const { busy, error, execute } = useScopedMutation();
   const [checkedAt, setCheckedAt] = useState<Date>();
+  const awaitingActivation = awaitingSenderActivation(sender);
   const stateLabel = {
     pending_dns: t.emails.cloudClient.awaitingDns,
-    verifying: copy.verifying,
+    verifying: awaitingActivation ? t.emails.cloudClient.activating : copy.verifying,
     ready: copy.ready,
     verification_failed: copy.failed,
     disabled: t.emailsAdmin.domains.disabled,
   }[sender.state];
   const confirmed = sender.records.filter(record => record.status === "verified").length;
   const pending = sender.state === "pending_dns" || sender.state === "verifying";
-  const awaitingActivation = sender.state === "verifying" && confirmed > 0 && confirmed === sender.records.length;
   const dnsHint = awaitingActivation ? t.emails.cloudClient.testDelivery.activating
     : sender.state === "pending_dns" ? t.emails.cloudClient.domainWizard.senderNext : copy.propagationHint;
 
@@ -78,19 +84,26 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   const setup = <SenderDnsSetup sender={sender} view={view} />;
 
   return (
-    <section className={dns ? "space-y-4" : "mt-4 space-y-4"}>
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="min-w-0 break-words text-lg font-medium">{dns ? title ?? t.emailsAdmin.dns.heading : sender.state === "pending_dns"
-          ? interpolate(t.emailsAdmin.domains.pendingTitle, { domain: sender.domain })
-          : sender.domain}</h2>
-        <StatusPill tone={stateTone[sender.state]}>{stateLabel}</StatusPill>
-        <div className="ms-auto">{dns ? verifyAction : limit}</div>
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
+          {!dns && <p className="mb-1 text-xs text-muted-foreground">{t.emails.cloudClient.senderDomain}</p>}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="min-w-0 break-words text-lg font-medium">{dns ? title ?? t.emailsAdmin.dns.heading : !dnsHref && sender.state === "pending_dns"
+              ? interpolate(t.emailsAdmin.domains.pendingTitle, { domain: sender.domain })
+              : <bdi>{sender.domain}</bdi>}</h2>
+            <StatusPill tone={stateTone[sender.state]}>{stateLabel}</StatusPill>
+          </div>
+        </div>
+        {dns ? verifyAction : limit}
       </div>
-      {!dns && <fieldset disabled={busy || disabled} className="flex flex-wrap gap-2">
-        {sender.state !== "ready" && verifyAction}
+      {!dns && <fieldset disabled={busy || disabled} className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
+        {dnsHref ? <Button asChild size="sm" variant="secondary"><Link href={dnsHref} scroll={false}>
+          <Icon name="file-text" />{t.emailsAdmin.overview.reviewDns}
+        </Link></Button> : sender.state !== "ready" && verifyAction}
         {children}
       </fieldset>}
-      {pending && !checkedAt && <p className="text-sm text-muted-foreground">
+      {!dnsHref && pending && !checkedAt && <p className="text-sm text-muted-foreground">
         {dns || awaitingActivation || sender.state === "pending_dns" ? dnsHint : t.emails.cloudClient.testDelivery.verifyFirst}
       </p>}
       <div role="status" aria-atomic="true" className={busy || error || !checkedAt ? "sr-only" : "text-sm"}>
@@ -106,14 +119,14 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
           </p>
         </>}
       </div>
-      {sender.reason && !busy && !error && <p className="text-sm text-muted-foreground">{sender.reason}</p>}
+      {!dnsHref && sender.reason && !busy && !error && <p className="text-sm text-muted-foreground">{sender.reason}</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      {sender.state === "ready" ? (
+      {!dnsHref && (!dns && sender.state === "ready" ? (
         <details>
           <DisclosureSummary className="text-sm text-muted-foreground">{t.emailsAdmin.dns.heading}</DisclosureSummary>
           <div className="mt-3 space-y-3">{!dns && verifyAction}{setup}</div>
         </details>
-      ) : setup}
+      ) : setup)}
     </section>
   );
 }

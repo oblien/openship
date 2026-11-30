@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiErrorMessage } from "@/lib/api/client";
+import { getApiErrorCode, getApiErrorMessage } from "@/lib/api/client";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 /**
@@ -46,7 +46,7 @@ function useAdminFormSubmission({ onSubmit, disabled, initialError }: Pick<FormM
   const { t } = useI18n();
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
-  const [error, setError] = useState<string | null>(initialError ?? null);
+  const [error, setError] = useState<{ message: string; code: string | null } | null>(initialError ? { message: initialError, code: null } : null);
 
   const handle = async (e: FormEvent) => {
     e.preventDefault();
@@ -57,19 +57,26 @@ function useAdminFormSubmission({ onSubmit, disabled, initialError }: Pick<FormM
     try {
       await onSubmit();
     } catch (err) {
-      setError(getApiErrorMessage(err, t.emailsAdmin.shared.actionFailed, t.issues?.messages));
+      setError({ code: getApiErrorCode(err), message: getApiErrorMessage(err, t.emailsAdmin.shared.actionFailed, t.issues?.messages) });
     } finally {
       inFlight.current = false;
       setSubmitting(false);
     }
   };
 
-  return { submitting, error, handle };
+  return { submitting, error: error?.message, code: error?.code, handle };
 }
 
-export function InlineAdminForm(props: FormModalContentProps) {
+export function InlineAdminForm(props: FormModalContentProps & {
+  status?: string;
+  pendingMessage?(code: string): string | undefined;
+  checkedAt?: string;
+}) {
   const { t } = useI18n();
-  const { submitting, error, handle } = useAdminFormSubmission(props);
+  const { submitting, error, code, handle } = useAdminFormSubmission(props);
+  const pending = code ? props.pendingMessage?.(code) : undefined;
+  const failed = !!error && !pending;
+  const message = pending ?? error ?? props.status;
   return (
     <form onSubmit={handle} aria-label={props.title} aria-busy={submitting} className="min-w-0 space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -87,7 +94,13 @@ export function InlineAdminForm(props: FormModalContentProps) {
           </Button>
         </div>
       </header>
-      {error && <p role="alert" className="rounded-xl bg-danger-bg px-4 py-3 text-sm text-danger">{error}</p>}
+      {message && !submitting && <div role={failed ? "alert" : "status"} className="flex items-start gap-2 text-sm text-muted-foreground">
+        <UiIcon name={failed ? "warning" : "clock"} className={cn("mt-0.5 size-4 shrink-0", failed && "text-danger")} />
+        <div className="min-w-0 break-words">
+          <p>{message}</p>
+          {!failed && props.checkedAt && <p className="mt-0.5 text-xs">{props.checkedAt}</p>}
+        </div>
+      </div>}
       <fieldset disabled={submitting} className="min-w-0 space-y-4">
         {props.children}
       </fieldset>
