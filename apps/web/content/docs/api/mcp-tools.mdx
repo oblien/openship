@@ -5,7 +5,7 @@ description: Generated tool descriptions, API mappings, availability, and intent
 
 This catalog is generated from the route metadata used by MCP discovery. Run `tools/list` against your instance for its current input schemas and the tools available to your credential. See [MCP setup](/docs/mcp), [protocol and arguments](/docs/api/mcp), and the [cluster/scaling workflow](/docs/guides/mcp-clusters-and-scaling).
 
-The current API has **580 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
+The current API has **582 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
 
 ## Tools
 
@@ -637,6 +637,7 @@ The current API has **580 unique tools**. Permission tags below describe the rou
 | `get_system_servers_by_id_containers_by_component_apply_session`<br />`GET /api/system/servers/:id/containers/:component/apply/session` | Read the active managed-container update or repair session for this server component. This only observes an existing operation. | `server:read` |
 | `get_system_servers_by_id_deletion_preview`<br />`GET /api/system/servers/:id/deletion-preview` | Preview which projects, apps and server-scoped records would be affected by deleting this server. Review this before removal; no resources are changed. | `server:read` |
 | `get_system_servers_by_id_edge_pages`<br />`GET /api/system/servers/:id/edge-pages` | Read this server's custom error pages and the fallback page served for unmatched hostnames or direct IP requests. | `server:read` |
+| `get_system_servers_by_id_firewall`<br />`GET /api/system/servers/:id/firewall` | Read the connected VM's provider ingress port rules. | `server:read` |
 | `get_system_servers_by_id_github`<br />`GET /api/system/servers/:id/github` | Read GitHub authentication status on this deployment server. This is the server’s clone identity, distinct from the controller’s GitHub connection. | `server:read`<br />Self-hosted |
 | `get_system_servers_by_id_github_connect_poll`<br />`GET /api/system/servers/:id/github/connect/poll` | Poll GitHub device authorization already started on this server. The user must complete the returned browser approval. | `server:read`<br />Self-hosted |
 | `get_system_servers_by_id_infrastructure`<br />`GET /api/system/servers/:id/infrastructure` | Read this server’s attached private networks and compute cluster, subject to fleet visibility. Use these resource IDs to inspect network or k3s readiness. | `server:read` |
@@ -658,6 +659,7 @@ The current API has **580 unique tools**. Permission tags below describe the rou
 | `get_system_servers_by_id_usage`<br />`GET /api/system/servers/:id/usage` | Read measured CPU, memory and disk usage plus accessible projects on this server. Purchased disk is capacity, not bytes used. Unavailable measurements are null. This never provisions or resumes a server. | `server:read` |
 | `get_system_servers_destinations`<br />`GET /api/system/servers/destinations` | Read accessible deployment servers and their capabilities. Use serverId to place a project on a connected or managed Cloud server. | `server:list` |
 | `get_system_servers_managed_available`<br />`GET /api/system/servers/managed/available` | List managed servers available through this installation's connected Cloud account. Does not create a server or copy projects. Use connectManaged to add a selected server to this organization. | `server:admin` |
+| `get_system_servers_purchase_providers`<br />`GET /api/system/servers/purchase-providers` | List server providers and regions available for purchase by this organization. | `server:read` |
 | `get_system_settings`<br />`GET /api/system/settings` | Read public instance settings and setup state, with secrets masked. | `settings:read`<br />Self-hosted |
 | `get_system_settings_email`<br />`GET /api/system/settings/email` | Read instance email-delivery configuration with credentials masked. | `settings:read`<br />Self-hosted |
 | `patch_system_compute_clusters_by_id`<br />`PATCH /api/system/compute-clusters/:id` | Update compute-cluster membership and network using the current revision. A runtime must be removed before changing its members; this is not live worker joining or draining. | `server:admin`<br />Self-hosted |
@@ -842,6 +844,8 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/billing/manage/checkout/resume` | Management billing changes require user confirmation. |
 | `POST /api/billing/manage/portal` | Paid management subscriptions are authorized in Billing → Your infrastructure. |
 | `POST /api/billing/manage/resume` | Paid management subscriptions are authorized in Billing → Your infrastructure. |
+| `POST /api/billing/namespace-link` | Single-use browser handoff for the signed-in workspace billing administrator. |
+| `POST /api/billing/namespace-purchase` | Server-to-server purchase for one namespace, authorized by a short-lived partner-issued order ticket. |
 | `POST /api/billing/oblien-webhook` | Oblien webhook — verified via X-Webhook-Signature, not user session |
 | `GET /api/billing/plans` | Public pricing endpoint — read by marketing site + signup flow before auth |
 | `POST /api/billing/portal` | Creates an account billing-portal session. Open Settings → Billing to manage payment details. |
@@ -1181,6 +1185,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/system/servers/:id/github/ssh-key` | Changes a deployment server’s GitHub credential mode. Configure tokens and deploy keys in the server’s GitHub settings. |
 | `PUT /api/system/servers/:id/github/token` | Changes a deployment server’s GitHub credential mode. Configure tokens and deploy keys in the server’s GitHub settings. |
 | `GET /api/system/servers/:id/security/runs/:runId/stream` | SSE transport for live progress. Read securityRuns for saved status and logs over MCP. |
+| `POST /api/system/servers/purchase-link` | Single-use hosted purchase handoff from the signed-in organization dashboard. |
 | `DELETE /api/system/settings` | Instance reset/recovery is an operator workflow in Settings, not a tenant automation operation. |
 | `PATCH /api/system/settings` | Instance identity and authentication settings are operator-controlled through Settings; workspace deployment preferences have dedicated MCP tools. |
 | `PUT /api/system/settings/email` | Instance-wide email identity and credentials are configured by the instance administrator in Settings. |
