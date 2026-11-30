@@ -76,8 +76,9 @@ Two consequences worth knowing:
 
 - A service whose `build:` directory has no Dockerfile fails with a clear error. It does not fall back
   to a Dockerfile elsewhere in the repo — that would build a different image under this service's name.
-- Compose `build.args` and `build.target` are not modelled. Build arguments come from the service's
-  environment variables instead (each is passed as a `--build-arg`).
+- Set `build.target` to select a named Dockerfile stage. For example, an API and a migration job can
+  share a build context and Dockerfile while each builds its own stage. Omit the target to build
+  the final stage. Use `build.args` for per-service build arguments.
 
 #### BuildKit
 

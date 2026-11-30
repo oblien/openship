@@ -209,6 +209,14 @@ describe("composeWritePatch keeps argv faithful across a string-only writer (#33
   });
 });
 
+describe("composeWritePatch — Dockerfile build target", () => {
+  it("clears a removed target on file sync and preserves it for older partial snapshots", () => {
+    const stored = { advanced: { buildTarget: "worker" } };
+    expect(composeWritePatch({ name: "api", build: "." }, stored, true).advanced?.buildTarget).toBeUndefined();
+    expect(composeWritePatch({ name: "api", build: "." }, stored).advanced?.buildTarget).toBe("worker");
+  });
+});
+
 /**
  * #575: `entrypoint` is COMPOSE-OWNED, so removing `entrypoint:` from the file has to
  * hand the image's own ENTRYPOINT back — the same reasoning as `networkMode`/`pidMode`,

@@ -9,6 +9,7 @@ import { parse as parseYaml } from "yaml";
 import {
   commandToArgv,
   composeBuildIssues,
+  readComposeBuildTarget,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
@@ -243,6 +244,7 @@ export function parseComposeFile(
     // and therefore still treats an omitted buildArgs field as "no opinion".
     const hasEnvironmentDeclaration = Object.hasOwn(svc, "environment");
     const hasBuildDeclaration = Object.hasOwn(svc, "build");
+    const buildTarget = readComposeBuildTarget(svc.build, (s) => interpolateComposeString(s, interpolationEnv));
     const advanced: ComposeAdvanced | undefined =
       parsedAdvanced ||
       imageTemplate ||
@@ -251,6 +253,7 @@ export function parseComposeFile(
       hasBuildDeclaration
         ? {
             ...(parsedAdvanced ?? {}),
+            ...(buildTarget && { buildTarget }),
             ...(imageTemplate && { imageTemplate }),
             ...(commandTemplate && { commandTemplate }),
             ...(hasEnvironmentDeclaration && {

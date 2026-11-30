@@ -2,6 +2,7 @@
  * Deployment validation schemas - Shared TypeBox operation contracts.
  */
 
+import { DOCKER_BUILD_STAGE_NAME } from "@repo/core";
 import { ComposeRevisionSchema } from "./compose-review";
 
 import { Type, type Static } from "@sinclair/typebox";
@@ -42,6 +43,8 @@ export const PublicEndpointInput = Type.Object({
   ),
 });
 
+export const ComposeBuildTargetSchema = Type.String({ pattern: DOCKER_BUILD_STAGE_NAME.source });
+
 /**
  * A service in a compose / multi-service deploy, as sent on the wire. This is a
  * subset of the pipeline's `DeployableService` (its extra compose-parser and
@@ -74,6 +77,7 @@ export const BuildServiceInput = Type.Object({
   advanced: Type.Optional(
     Type.Object(
       {
+        buildTarget: Type.Optional(ComposeBuildTargetSchema),
         buildArgTemplateKeys: Type.Optional(
           Type.Array(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })),
         ),

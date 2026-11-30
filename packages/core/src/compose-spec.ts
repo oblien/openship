@@ -27,6 +27,17 @@ import { isValidEnvKey } from "./utils";
 
 const asIs = (s: string) => s;
 
+/** Dockerfile FROM ... AS stage names, which BuildKit matches case-insensitively. */
+export const DOCKER_BUILD_STAGE_NAME = /^[A-Za-z][A-Za-z0-9_.-]*$/;
+
+export function readComposeBuildTarget(build: unknown, interpolate = asIs): string | undefined {
+  if (!build || typeof build !== "object" || !("target" in build) || typeof build.target !== "string") {
+    return undefined;
+  }
+  const target = interpolate(build.target);
+  return DOCKER_BUILD_STAGE_NAME.test(target) ? target : undefined;
+}
+
 /** A Compose `build:` declaration Openship cannot honor faithfully. Values are
  * deliberately never included: build args and SSH/secret configuration may be
  * sensitive even though Docker ARG itself is not a secret channel. */
@@ -51,8 +62,8 @@ function composeOptionRequestsSomething(value: unknown): boolean {
 /**
  * Validate the Compose build subsection shared by both importers.
  *
- * Openship currently models exactly `context`, `dockerfile`, and `args`. Every
- * other requested key fails closed: ignoring `target`, `additional_contexts`,
+ * Openship currently models `context`, `dockerfile`, `target`, and `args`. Every
+ * other requested key fails closed: ignoring `additional_contexts`,
  * `ssh`, `secrets`, architecture, network, cache/provenance, or a future Compose
  * key can produce a different artifact or silently omit a security contract.
  */
@@ -151,7 +162,11 @@ export function composeBuildIssues(
     }
   }
 
-  const modeled = new Set(["context", "dockerfile", "args"]);
+  if (value.target !== undefined && !readComposeBuildTarget(build, options.interpolate)) {
+    block("build.target", "build.target must resolve to a Dockerfile stage name.");
+  }
+
+  const modeled = new Set(["context", "dockerfile", "target", "args"]);
   for (const [key, optionValue] of Object.entries(value)) {
     if (modeled.has(key) || /^x-/i.test(key) || !composeOptionRequestsSomething(optionValue)) {
       continue;

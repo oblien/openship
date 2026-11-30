@@ -132,6 +132,8 @@ export function canRefreshServicePatch(service: Service, patch: Partial<ServiceI
     "outputDirectory",
     "buildImage",
   ] as const;
+  const target = patch.advanced?.buildTarget;
+  if (target !== undefined && target !== (service.advanced?.buildTarget ?? null)) return false;
   return sourceFields.every((key) => !(key in patch) || sameValue(service[key], patch[key]));
 }
 

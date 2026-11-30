@@ -721,9 +721,10 @@ async function resolveProjectBranch(ctx: RequestContext, project: Project, branc
 // Values and provenance travel together. This definition is shared by source
 // copying and change detection so a newly modeled field cannot be lost in one.
 const COMPOSE_SOURCE_FIELDS = {
-  image: { columns: ["image"], provenance: "imageTemplate" },
-  command: { columns: ["command", "commandArgv"], provenance: "commandTemplate" },
-  buildArgs: { columns: ["buildArgs"], provenance: "buildArgTemplateKeys" },
+  image: { columns: ["image"], advancedKey: "imageTemplate" },
+  command: { columns: ["command", "commandArgv"], advancedKey: "commandTemplate" },
+  buildArgs: { columns: ["buildArgs"], advancedKey: "buildArgTemplateKeys" },
+  buildTarget: { columns: [], advancedKey: "buildTarget" },
 } as const;
 type ComposeSourceField = keyof typeof COMPOSE_SOURCE_FIELDS;
 type ComposeSource = Pick<DeployableService, "image" | "command" | "commandArgv" | "buildArgs" | "advanced">;
@@ -737,17 +738,16 @@ function withComposeSourceFields(
   const advanced = { ...(service.advanced ?? {}) };
   const merged: DeployableService = { ...service, advanced };
   for (const field of fields) {
-    const { columns, provenance } = COMPOSE_SOURCE_FIELDS[field];
+    const { columns, advancedKey } = COMPOSE_SOURCE_FIELDS[field];
     for (const column of columns) {
       const value = column === "buildArgs" ? source.buildArgs ?? undefined : source[column];
       Object.assign(merged, { [column]: structuredClone(value) });
     }
-    const marker = source.advanced?.[provenance];
-    // An explicit empty build-arg marker is authoritative too.
-    if (marker || (field === "buildArgs" && Object.hasOwn(source.advanced ?? {}, provenance))) {
-      Object.assign(advanced, { [provenance]: structuredClone(marker ?? []) });
+    const value = source.advanced?.[advancedKey];
+    if (value !== undefined) {
+      Object.assign(advanced, { [advancedKey]: structuredClone(value) });
     } else {
-      delete advanced[provenance];
+      delete advanced[advancedKey];
     }
   }
   if (!Object.keys(advanced).length) merged.advanced = undefined;
@@ -763,7 +763,7 @@ function sameComposeSourceValues(a: ComposeSource, b: ComposeSource, field: Comp
 }
 
 function withComposeBuildSource(service: DeployableService, source: ComposeSource): DeployableService {
-  return withComposeSourceFields(service, source, ["image", "buildArgs"]);
+  return withComposeSourceFields(service, source, ["image", "buildArgs", "buildTarget"]);
 }
 
 /**
@@ -850,9 +850,9 @@ function sameComposeSource(a: DeployableService[], b: DeployableService[]): bool
     const other = b[index];
     return other?.name === service.name &&
       (Object.keys(COMPOSE_SOURCE_FIELDS) as ComposeSourceField[]).every((field) => {
-        const { provenance } = COMPOSE_SOURCE_FIELDS[field];
+        const { advancedKey } = COMPOSE_SOURCE_FIELDS[field];
         return sameComposeSourceValues(service, other, field) &&
-          composeValuesEqual(service.advanced?.[provenance] ?? null, other.advanced?.[provenance] ?? null);
+          composeValuesEqual(service.advanced?.[advancedKey] ?? null, other.advanced?.[advancedKey] ?? null);
       });
   });
 }

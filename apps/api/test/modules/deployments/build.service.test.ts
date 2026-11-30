@@ -1764,7 +1764,7 @@ describe("triggerDeployment", () => {
     ]);
     resolveProjectInfo.mockRejectedValueOnce(
       new ComposeConfigurationError(
-        "The Docker Compose file declares options Openship can't deploy faithfully: build.target",
+        "The Docker Compose file declares options Openship can't deploy faithfully: build.ssh",
       ),
     );
 
@@ -1778,7 +1778,7 @@ describe("triggerDeployment", () => {
       }),
     ).rejects.toMatchObject({
       statusCode: 400,
-      message: expect.stringContaining("build.target"),
+      message: expect.stringContaining("build.ssh"),
     });
 
     expect(repos.service.reconcileFromCompose).not.toHaveBeenCalled();
@@ -2565,6 +2565,16 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     scanFolderSession.mockResolvedValueOnce({ services: [refreshed] });
     await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId });
     expect(repos.service.syncFromCompose).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a target-only change from the uploaded Compose source", async () => {
+    const initial = { ...scannedServices[0], build: ".", advanced: { buildTarget: "dev" } };
+    const refreshed = { ...initial, advanced: { buildTarget: "release" } };
+    const uploadSessionId = seedSession({ services: [initial] });
+    repos.service.listByProject.mockResolvedValue([{ ...initial, id: "svc-api", projectId: "project-1", kind: "compose", enabled: true }]);
+    scanFolderSession.mockResolvedValueOnce({ services: [refreshed] });
+    await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId });
+    expect(repos.service.syncFromCompose.mock.calls.at(-1)?.[1]?.[0]?.advanced?.buildTarget).toBe("release");
   });
 
   it("refreshes command-only changes without a services payload", async () => {

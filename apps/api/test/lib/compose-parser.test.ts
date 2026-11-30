@@ -550,6 +550,20 @@ services:
     expect(service?.buildArgs).toEqual({ UNSET_MAP: null });
   });
 
+  it("resolves per-service build targets before import", () => {
+    const parsed = parseComposeFile(
+      'services:\n  api: { build: { context: ., target: "${API_STAGE}" } }\n  web: { build: . }',
+      { env: { API_STAGE: "api-prod" } },
+    );
+    expect(blockingComposeFields(parsed.unsupported)).toEqual([]);
+    expect(parsed.services.map((s) => s.advanced?.buildTarget)).toEqual(["api-prod", undefined]);
+  });
+
+  it.each(['""', "[]", "42", '"${MISSING_STAGE}"', '"two stages"'])("rejects invalid build target %s", (target) => {
+    const parsed = parseComposeFile(`services:\n  app: { build: { target: ${target} } }`);
+    expect(blockingComposeFields(parsed.unsupported).map((issue) => issue.field)).toEqual(["build.target"]);
+  });
+
   it("blocks Compose build behavior Openship cannot reproduce", () => {
     const parsed = parseComposeFile(`
 services:
@@ -567,7 +581,7 @@ services:
       blockingComposeFields(parsed.unsupported)
         .map((issue) => issue.field)
         .sort(),
-    ).toEqual(["build.secrets", "build.ssh", "build.target"]);
+    ).toEqual(["build.secrets", "build.ssh"]);
     expect(JSON.stringify(parsed.unsupported)).not.toContain("private-material");
   });
 

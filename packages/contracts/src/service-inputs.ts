@@ -15,7 +15,7 @@
  */
 
 import { Type, type Static } from "@sinclair/typebox";
-import { PublicEndpointInput } from "./deployment-inputs";
+import { ComposeBuildTargetSchema, PublicEndpointInput } from "./deployment-inputs";
 import { EnvironmentScopeSchema } from "./environment-scope";
 import {
   MAX_GENERATED_CONFIG_FILES,
@@ -192,6 +192,7 @@ const AdvancedSchema = Type.Object(
      * `container:` reference is resolved and re-validated at deploy — so a
      * hand-set value can shorten no check. `null` clears it.
      */
+    buildTarget: Type.Optional(Type.Union([ComposeBuildTargetSchema, Type.Null()])),
     networkMode: Type.Optional(Type.Union([Type.String({ maxLength: 200 }), Type.Null()])),
     pidMode: Type.Optional(Type.Union([Type.String({ maxLength: 200 }), Type.Null()])),
     extraHosts: Type.Optional(Type.Union([
@@ -410,7 +411,7 @@ export const SyncServicesBody = Type.Object({
         ),
         advanced: Type.Optional(
           Type.Object(
-            {},
+            { buildTarget: Type.Optional(ComposeBuildTargetSchema) },
             {
               additionalProperties: true,
               description: "Extended compose block stored as-is (healthcheck, files, ...).",

@@ -169,7 +169,7 @@ describe("remote docker build — declared build context (#634)", () => {
     const results = await runtime.buildImages(
       [
         spec(
-          serviceConfig(await makeRepo(), { buildArgs: { APP_PACKAGE: "@myorg/api" }, refreshBaseImages }),
+          serviceConfig(await makeRepo(), { buildArgs: { APP_PACKAGE: "@myorg/api" }, buildTarget: "api-release", refreshBaseImages }),
           new BuildLogger((entry) => logs.push(entry.message)),
         ),
       ],
@@ -188,6 +188,9 @@ describe("remote docker build — declared build context (#634)", () => {
     expect(buildCmd).not.toContain("svc/Dockerfile.api");
     expect(buildCmd.trimEnd().endsWith(" .")).toBe(true);
     expect(buildCmd).toContain("--build-arg 'APP_PACKAGE=@myorg/api'");
+    expect(buildCmd).toContain("--target 'api-release'");
+    expect(commands.some((command) => command.includes("OPENSHIP_BASES_PY"))).toBe(false);
+    expect(results[0]!.result.baseImages).toBeUndefined();
     expect(logs.join("\n")).toContain("values hidden");
     expect(logs.join("\n")).not.toContain("@myorg/api");
 

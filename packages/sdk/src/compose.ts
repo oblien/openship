@@ -21,6 +21,7 @@ export function normalizeComposeServices(
 import {
   commandToArgv,
   composeBuildIssues,
+  readComposeBuildTarget,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
@@ -158,7 +159,7 @@ export function mapComposeService(
   // `docker compose config` has already normalized local contexts to absolute
   // paths, so those are safe here (and are relativized back below). Everything
   // else follows the same fail-closed build policy as the API YAML importer:
-  // syncing must not silently discard a target, secret/SSH contract, malformed
+  // syncing must not silently discard a secret/SSH contract, malformed
   // arg, or another build option that can change the produced image.
   for (const issue of composeBuildIssues(build, { allowAbsoluteContext: true })) {
     if (issue.blocking) errors.push(`  ${name}: ${issue.reason}`);
@@ -197,6 +198,8 @@ export function mapComposeService(
   // object; this mapper simply never filled it, so a synced stack lost its shared
   // namespaces the same way it lost read-only mounts.
   const { advanced, errors: namespaceErrors } = mapNamespaces(name, d);
+  const buildTarget = readComposeBuildTarget(build);
+  if (buildTarget) advanced.buildTarget = buildTarget;
   errors.push(...namespaceErrors);
   const gpu = readComposeGpuConfig(d);
   Object.assign(advanced, gpu.config);

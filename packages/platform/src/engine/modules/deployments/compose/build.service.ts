@@ -898,6 +898,7 @@ export async function buildComposeImages(opts: {
               rootDirectory: context,
               buildContextDirectory,
               dockerfilePath: dockerfile ?? undefined,
+              buildTarget: service.advanced?.buildTarget,
               buildArgs: resolveComposeBuildArgs(
                 service.buildArgs,
                 buildEnvironment.get(service.id)!,

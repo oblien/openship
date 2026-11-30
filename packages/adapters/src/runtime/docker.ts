@@ -1993,7 +1993,9 @@ export class DockerRuntime implements RuntimeAdapter {
     const unknown = { restore: async () => {} };
     // An advisory receipt must not turn an ordinary cached build into a registry
     // update, or eagerly pull bases from stages the builder would never execute.
-    if (!config.refreshBaseImages) return unknown;
+    // The receipt scanner covers the whole Dockerfile. With a named target,
+    // only Docker knows which stages contributed to this particular image.
+    if (!config.refreshBaseImages || config.buildTarget) return unknown;
     const path = `${contextDir}/${dockerfileName}`;
     let selected: { original: string; pinned: Awaited<ReturnType<typeof pinDockerfileBaseImages>> } | undefined;
     try {
@@ -2095,6 +2097,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       .join(" ");
     const dockerfileFlag =
       dockerfileName && dockerfileName !== "Dockerfile" ? ` -f ${sq(dockerfileName)}` : "";
+    const targetFlag = config.buildTarget ? ` --target ${sq(config.buildTarget)}` : "";
     const pullFlag = config.refreshBaseImages ? " --pull" : "";
 
     if (!await this.remoteBuildKitAvailable())
@@ -2127,7 +2130,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       // Cache substitutions above are independently validated against the registry.
       // The exporter loads into Docker on this same host. Favor gzip speed over
       // archive size without changing image compatibility or recompressing bases.
-      `docker buildx build --builder ${sq(native ? "default" : worker.builderName)}${pullFlag}${native ? "" : " --output type=docker,compression=gzip,compression-level=1"} --progress=plain${software.args} -t ${sq(tag)}${dockerfileFlag} ${labelArgs} ${buildArgs} ${secretFlags} .`,
+      `docker buildx build --builder ${sq(native ? "default" : worker.builderName)}${pullFlag}${native ? "" : " --output type=docker,compression=gzip,compression-level=1"} --progress=plain${software.args} -t ${sq(tag)}${dockerfileFlag}${targetFlag} ${labelArgs} ${buildArgs} ${secretFlags} .`,
     ].join("\n");
     log.log(native
       ? "Builder: native Docker BuildKit (trusted host; image stays in the deployment engine)."
@@ -2693,6 +2696,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
         t: tag,
         pull: config.refreshBaseImages === true,
         dockerfile: buildContext.dockerfileName,
+        target: config.buildTarget,
         labels: this.labels({ projectId: config.projectId, sessionId: config.sessionId }),
         buildargs: resolveDockerBuildArgs(config, buildContext.usesRepositoryDockerfile),
         // Omitted entirely unless the project set a build cap — a self-hosted
