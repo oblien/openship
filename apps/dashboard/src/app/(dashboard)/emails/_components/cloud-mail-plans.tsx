@@ -100,7 +100,7 @@ export function CloudMailPlans({ choices, href, browseHref, instanceHref, billin
                 choice.state === "setup" || choice.state === "provisioning" ? t.dashboard.nav.mailSetup : copy.openDashboard}
             >
               {details && <p className="break-words text-sm text-muted-foreground">{details}</p>}
-              {choice.product === "dedicated" && !choice.serviceId && choice.state === "setup" && <p className="text-sm text-muted-foreground">{copy.webmailFirstDescription}</p>}
+              {choice.product === "dedicated" && !choice.serviceId && choice.state === "setup" && <p className="text-sm text-muted-foreground">{copy.inboxSetupDescription}</p>}
               {active && choice.serviceId && <MailboxCardUsage serviceId={choice.serviceId} limits={choice.limits} storageGB={choice.storageGB} />}
               {active && choice.product === "sending" && <SendingCardUsage configured={sendingConfigured} allowance={choice.limits?.recipients} />}
             </PlanCard>

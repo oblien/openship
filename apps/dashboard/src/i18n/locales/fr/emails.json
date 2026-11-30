@@ -116,7 +116,7 @@
     "manageWebmailAddress": "Gérer l’adresse du webmail",
     "webmailFirstTitle": "Configurer l’adresse du webmail",
     "webmailFirstDescription": "Choisissez l’adresse où votre équipe consultera ses e-mails. Vous pourrez ajouter les domaines de messagerie et configurer l’envoi plus tard.",
-    "chooseWebmailAddress": "Configurer l’adresse du webmail",
+    "setupWebmail": "Configurer le webmail",
     "webmailAddress": "Adresse du webmail",
     "webmailAddressHelp": "Choisissez l’adresse que votre équipe ouvrira dans son navigateur.",
     "saveAddress": "Enregistrer l’adresse",
@@ -132,7 +132,7 @@
       "running": "En cours d’exécution",
       "failed": "Échec du déploiement"
     },
-    "engineStates": {
+    "engineStates": { "ready": "Prêt",
       "connecting": "En attente de connexion à la VM",
       "access_denied": "Accès refusé au programme d’installation",
       "awaiting_domain": "En attente de vérification du domaine",

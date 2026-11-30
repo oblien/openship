@@ -1,5 +1,4 @@
 import { mailSendingPath } from "@repo/contracts/managed-mail";
-import type { WebmailAddress } from "@repo/core/managed-mail";
 import type {
   BillingPlanChange,
   MailPlanChangeQuote,
@@ -52,9 +51,10 @@ export function createManagedMailApi(serviceId?: string) {
     release: (id: string) => api.delete(scoped(senderPath(id))),
     summary: (serviceId?: string | null, scope: "service" | "plans" = "service") =>
       api.get<ManagedMailSummary>(serviceId ? "mail/managed/services/" + encodeURIComponent(serviceId) : scope === "plans" ? "mail/managed/plans" : "mail/managed"),
-    saveWebmailAddress: (id: string | null, address: WebmailAddress) =>
-      api.put<{ serviceId: string; address: WebmailAddress }>(
-        (id ? "mail/managed/services/" + encodeURIComponent(id) : "mail/managed/reservation") + "/webmail-address", address),
+    startDedicatedInbox: () => api.post<{ serviceId: string }>("mail/managed/reservation/inbox-setup"),
+    openWebmailApp: (id: string) =>
+      api.post<{ projectId: string; view: "installer" | "domains"; deploymentId?: string }>(
+        "mail/managed/services/" + encodeURIComponent(id) + "/webmail-app"),
     configureInboxDomain: (id: string, domain: string, draft?: true, senderId?: string) =>
       api.put<{ domain: string }>(inboxDomainPath(id), { domain, ...(draft && { draft }), ...(senderId && { senderId }) }),
     inboxDnsPlan: (id: string, input: InboxDnsRequest) =>

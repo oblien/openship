@@ -102,7 +102,7 @@ export const WebmailAddressInput = Type.Union([
 
 export interface DedicatedMailRuntime {
   webmail: "pending" | "starting" | "running" | "failed";
-  engine: "connecting" | "access_denied" | "awaiting_domain" | "installing";
+  engine: "connecting" | "access_denied" | "awaiting_domain" | "installing" | "ready";
 }
 
 export interface ManagedMailSummary {
@@ -139,7 +139,7 @@ export interface ManagedMailSummary {
   reservedHostingAvailable?: boolean;
   reservedGrant?: { plan: PaidMailPlan; serviceId?: string; limits?: ManagedMailSummary["limits"] };
   service:
-    | (MailboxHost & { id: string; webmailProjectId?: string; webmailSetup?: { runtime?: DedicatedMailRuntime; address?: WebmailAddress; hostname?: string; inboxDomainDraft?: string; inboxSenderId?: string; needsHostAssignment?: true }; customerDns?: { ipv6: string; domain?: string } } & (
+    | (MailboxHost & { id: string; webmailProjectId?: string; webmailSetup?: { needsInstall?: true; readyHostname?: string; runtime?: DedicatedMailRuntime; address?: WebmailAddress; hostname?: string; inboxDomainDraft?: string; inboxSenderId?: string; needsHostAssignment?: true }; customerDns?: { ipv6: string; domain?: string } } & (
           | { provisioning: "payment" | "vm" | "network" | "install" }
           | { provisioning?: undefined; hostname: string; webmailUrl: string | null }
         ))

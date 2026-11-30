@@ -116,7 +116,7 @@
     "manageWebmailAddress": "إدارة عنوان بريد الويب",
     "webmailFirstTitle": "إعداد عنوان بريد الويب",
     "webmailFirstDescription": "اختر العنوان الذي سيستخدمه فريقك لقراءة البريد. يمكنك إضافة نطاقات صناديق البريد وتفعيل الإرسال لاحقًا.",
-    "chooseWebmailAddress": "إعداد عنوان بريد الويب",
+    "setupWebmail": "إعداد بريد الويب",
     "webmailAddress": "عنوان بريد الويب",
     "webmailAddressHelp": "اختر العنوان الذي سيفتحه فريقك في المتصفح.",
     "saveAddress": "حفظ عنوان بريد الويب",
@@ -132,7 +132,7 @@
       "running": "قيد التشغيل",
       "failed": "فشل النشر"
     },
-    "engineStates": {
+    "engineStates": { "ready": "جاهز",
       "connecting": "في انتظار الاتصال بالجهاز الافتراضي",
       "access_denied": "رُفض وصول أداة التثبيت",
       "awaiting_domain": "في انتظار التحقق من النطاق",

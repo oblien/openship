@@ -53,6 +53,7 @@ import {
   type InstallAppRoute,
 } from "../../apps/app-install.service";
 import {
+  getAppProjectSettings,
   updateAppProjectSettings,
   type AppSettingChange,
 } from "../../apps/app-settings.service";
@@ -299,6 +300,35 @@ interface WebmailInstallPlan {
   hostBackend?: { hostname: string; local: boolean; dedicatedAssistant?: boolean };
 }
 
+async function configureWebmailHost(ctx: RequestContext, projectId: string, template: AppTemplate, backend: NonNullable<WebmailInstallPlan["hostBackend"]>) {
+  const service = (await repos.service.listByProject(projectId)).find(
+    (row) => row.name === webmailEndpoint(template).service,
+  );
+  if (!service) {
+    throw new AppError("The webmail service is missing. Refresh before deploying.", 409, "WEBMAIL_SERVICE_MISSING");
+  }
+  const previous = (service.advanced as ComposeAdvanced | null)?.extraHosts ?? {};
+  // An empty project-scoped volume reserves the VM-local opt-in socket. Webmail
+  // only reads it. The fleet operator installs the rootless engine separately.
+  const assistantMount = "mail_assistant_runtime:/run/openship-mail-assistants:ro";
+  const volumes = service.volumes ?? [];
+  const hasMount = volumes.includes(assistantMount);
+  const attachRuntime = backend.local && (backend.dedicatedAssistant ?? hasMount);
+  const aliases = { ...previous };
+  if (backend.local) aliases[backend.hostname] = "host-gateway";
+  else if (aliases[backend.hostname] === "host-gateway") {
+    delete aliases[backend.hostname];
+  }
+  const hostsChanged = JSON.stringify(aliases) !== JSON.stringify(previous);
+  if (hostsChanged || hasMount !== attachRuntime) {
+    await updateService(ctx, projectId, service.id, {
+      ...(hostsChanged && { advanced: { extraHosts: Object.keys(aliases).length ? aliases : null } }),
+      ...(hasMount !== attachRuntime && { volumes: attachRuntime
+        ? [...volumes, assistantMount] : volumes.filter(volume => volume !== assistantMount) }),
+    });
+  }
+}
+
 async function runWebmailInstall(
   ctx: RequestContext,
   template: AppTemplate,
@@ -351,34 +381,7 @@ async function runWebmailInstall(
   // the deploy as "deployed and running" (#566).
   await enableRestartLoopWatch(ctx, projectId, template);
 
-  if (plan.hostBackend) {
-    const service = (await repos.service.listByProject(projectId)).find(
-      (row) => row.name === webmailEndpoint(template).service,
-    );
-    if (!service) {
-      throw new AppError("The webmail service is missing. Refresh before deploying.", 409, "WEBMAIL_SERVICE_MISSING");
-    }
-    const previous = (service.advanced as ComposeAdvanced | null)?.extraHosts ?? {};
-    // An empty project-scoped volume reserves the VM-local opt-in socket. Webmail
-    // only reads it. The fleet operator installs the rootless engine separately.
-    const assistantMount = "mail_assistant_runtime:/run/openship-mail-assistants:ro";
-    const volumes = service.volumes ?? [];
-    const hasMount = volumes.includes(assistantMount);
-    const attachRuntime = plan.hostBackend.local && (plan.hostBackend.dedicatedAssistant ?? hasMount);
-    const aliases = { ...previous };
-    if (plan.hostBackend.local) aliases[plan.hostBackend.hostname] = "host-gateway";
-    else if (aliases[plan.hostBackend.hostname] === "host-gateway") {
-      delete aliases[plan.hostBackend.hostname];
-    }
-    const hostsChanged = JSON.stringify(aliases) !== JSON.stringify(previous);
-    if (hostsChanged || hasMount !== attachRuntime) {
-      await updateService(ctx, projectId, service.id, {
-        ...(hostsChanged && { advanced: { extraHosts: Object.keys(aliases).length ? aliases : null } }),
-        ...(hasMount !== attachRuntime && { volumes: attachRuntime
-          ? [...volumes, assistantMount] : volumes.filter(volume => volume !== assistantMount) }),
-      });
-    }
-  }
+  if (plan.hostBackend) await configureWebmailHost(ctx, projectId, template, plan.hostBackend);
 
   await plan.beforeDeploy?.(projectId);
   // The mail host's route, now that the link authorizing it exists. Same plan builder
@@ -468,6 +471,8 @@ export async function draftDedicatedWebmailApp(ctx: RequestContext, serverId: st
   const installed = await installApp(ctx, {
     templateId: WEBMAIL_TEMPLATE_ID, serverId, name: "Webmail " + serviceId,
     routes: address ? [{ ...webmailEndpoint(template), ...address }] : [],
+  }, {
+    async assertDraft(projectId) { await authorization.authorize(ctx, { resourceType: "project", resourceId: projectId, action: "write" }); },
   });
   if (installed.kind !== "template") throw new AppError("The Webmail App is unavailable.", 409);
   // Keep the order-specific slug for retries while giving the App a readable display name.
@@ -480,6 +485,29 @@ export async function setDraftWebmailRoute(ctx: RequestContext, project: Project
   await reapplyRouting(ctx, template, project, [{ ...webmailEndpoint(template), ...address }]);
 }
 
+/** Materialize the managed backend before the catalog installer can submit its first build. */
+export async function configureDedicatedWebmailDraft(ctx: RequestContext, project: Project, hostname: string) {
+  const template = await requireWebmailTemplate(ctx.organizationId);
+  const settings = managedMailWebmailSettings(webmailEndpoint(template).service, hostname.replace(/^mail\./, ""));
+  await configureWebmailHost(ctx, project.id, template, { hostname, local: true, dedicatedAssistant: true });
+  const { values } = await getAppProjectSettings(ctx, project.id);
+  // Early address-first drafts used loopback until their mail engine was installed.
+  const pendingHosts = values.filter(field => field.value === "127.0.0.1" &&
+    (field.key === WEBMAIL_SETTING_KEYS.imapHost || field.key === WEBMAIL_SETTING_KEYS.smtpHost));
+  if (pendingHosts.length) {
+    await updateAppProjectSettings(ctx, project.id, pendingHosts.map(({ service, key }) => ({ service, key, value: hostname })));
+  }
+  await updateAppProjectSettings(ctx, project.id, settings, { defaultsOnly: true });
+  await ensureGeneratedAppSecrets(project.id, template);
+  await enableRestartLoopWatch(ctx, project.id, template);
+}
+
+function pendingDedicatedBackend(template: AppTemplate) {
+  return webmailBackendSettings(webmailEndpoint(template).service, {
+    imapHost: "127.0.0.1", smtpHost: "127.0.0.1", imapPort: OUR_IMAP_PORT, smtpPort: OUR_SMTP_PORT,
+  });
+}
+
 /** Start the public client as soon as its owner has chosen a route. Until the
  * engine is bound, sign-in may only connect to the client's own loopback. */
 export async function launchDedicatedWebmail(ctx: RequestContext, project: Project) {
@@ -487,9 +515,7 @@ export async function launchDedicatedWebmail(ctx: RequestContext, project: Proje
   const template = await requireWebmailTemplate(ctx.organizationId);
   return runWebmailInstall(ctx, template, {
     ...target, name: project.name, reuse: project, preserveRouting: true, routes: [],
-    settings: webmailBackendSettings(webmailEndpoint(template).service, {
-      imapHost: "127.0.0.1", smtpHost: "127.0.0.1", imapPort: OUR_IMAP_PORT, smtpPort: OUR_SMTP_PORT,
-    }),
+    settings: pendingDedicatedBackend(template),
   });
 }
 

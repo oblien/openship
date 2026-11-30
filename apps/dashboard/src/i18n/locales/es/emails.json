@@ -116,7 +116,7 @@
     "manageWebmailAddress": "Gestionar la dirección del webmail",
     "webmailFirstTitle": "Configura tu dirección de correo web",
     "webmailFirstDescription": "Elige dónde leerá el correo tu equipo. Podrás añadir dominios de correo y configurar los envíos más adelante.",
-    "chooseWebmailAddress": "Configurar dirección de correo web",
+    "setupWebmail": "Configurar webmail",
     "webmailAddress": "Dirección de correo web",
     "webmailAddressHelp": "Elige la dirección que abrirá tu equipo en el navegador.",
     "saveAddress": "Guardar dirección",
@@ -132,7 +132,7 @@
       "running": "En ejecución",
       "failed": "Error de despliegue"
     },
-    "engineStates": {
+    "engineStates": { "ready": "Listo",
       "connecting": "Esperando la conexión con la máquina virtual",
       "access_denied": "Acceso denegado al instalador",
       "awaiting_domain": "Esperando la verificación del dominio",

@@ -13,7 +13,7 @@ import { getApiErrorMessage } from "@/lib/api";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { mailPlanLabel, mailServiceLabel } from "@/components/billing/plan-presentation";
 import { Icon } from "@repo/ui/icons";
-import { DedicatedWebmailSetup } from "./dedicated-webmail-setup";
+import { DedicatedInboxWelcome, WebmailInstallButton } from "./dedicated-webmail-setup";
 import { DedicatedInboxSetup } from "./dedicated-inbox-setup";
 import { CloudMailPlans, mailPlanChoices, type MailPlanChoice } from "./cloud-mail-plans";
 import { CloudMailSetup } from "./cloud-mail-setup";
@@ -244,8 +244,8 @@ function CloudMailService({ organizationId, instanceHref }: {
   const markSendingConfigured = () => setData(current => current && { ...current, sendingConfigured: true });
   const setup = service?.webmailSetup;
   const inboxDomain = service?.customerDns?.domain ?? setup?.inboxDomainDraft;
-  const canPrepareInbox = !!service?.provisioning && (!!service.customerDns?.domain ||
-    (setup ? !!(setup.address || setup.inboxDomainDraft) && (!setup.runtime || setup.runtime.engine === "awaiting_domain") : !!service.customerDns));
+  const canPrepareInbox = !!service?.provisioning && !setup?.readyHostname && (!!service.customerDns ||
+    (!!setup && setup.runtime?.engine !== "installing"));
   const domainQuery = new URLSearchParams(params.toString());
   for (const key of ["senderId", "senderView", "domain", "mailView"]) domainQuery.delete(key);
   if (inboxDomain) {
@@ -268,13 +268,7 @@ function CloudMailService({ organizationId, instanceHref }: {
       }} />
   ) : undefined;
   const provisioning = service?.provisioning && (service.webmailSetup ? (
-    <DedicatedWebmailSetup key={service.id} serviceId={service.id} {...service.webmailSetup} domainSetupHref={domainSetupHref}
-      inboxDomain={inboxDomain} projectId={service.webmailProjectId}
-      onSaved={(_, address) => {
-        setData(current => current?.service?.id === service.id ?
-          { ...current, service: { ...current.service, webmailSetup: { ...current.service.webmailSetup, address } } } : current);
-        setAttempt(n => n + 1);
-      }} />
+    <DedicatedInboxWelcome href={domainSetupHref} saved={!!inboxDomain} runtime={setup?.runtime} needsHostAssignment={setup?.needsHostAssignment} />
   ) : service.customerDns ? (
     <div className="space-y-3 rounded-2xl bg-card p-5">
       <Button asChild><Link href={domainSetupHref!}>{inboxDomain ? t.emailsAdmin.overview.reviewDns : copy.addMailboxDomain}</Link></Button>
@@ -328,7 +322,17 @@ function CloudMailService({ organizationId, instanceHref }: {
       <p role="status" className="text-sm text-muted-foreground">{copy.reservedDescription}</p>
       <Button disabled={busy} onClick={() => activate("dedicated")}>{busy ? copy.activating : copy.activate}</Button>
     </section>
-  ) : <DedicatedWebmailSetup serviceId={null} onSaved={id => go(serviceHref(id))} />);
+  ) : <DedicatedInboxWelcome busy={busy} onStart={async () => {
+    setBusy(true);
+    try {
+      const { serviceId } = await managedMailApi.startDedicatedInbox();
+      go(serviceHref(serviceId) + "&tab=domains&mailView=add-domain");
+    } catch (cause) {
+      setError(getApiErrorMessage(cause, copy.addMailboxDomain));
+    } finally {
+      setBusy(false);
+    }
+  }} />);
   const sendingServiceId = service?.id ?? (dedicatedSetup && pendingReservedPlan ? "reservation" : undefined);
   return (
     <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId}>
@@ -370,6 +374,7 @@ function CloudMailService({ organizationId, instanceHref }: {
                 </a>
               </Button>
             )}
+            {setup?.readyHostname && setup.needsInstall && service && <WebmailInstallButton serviceId={service.id} />}
             {webmailProject && (
               <Button asChild variant="secondary">
                 <Link href={projectEnvironmentHref(webmailProject, "overview")}>{copy.manageMailApp}</Link>
@@ -473,14 +478,14 @@ function CloudMailService({ organizationId, instanceHref }: {
             </Button>
           )}
         </>
-      ) : service?.provisioning === "payment" ? provisioning : service && !service.provisioning ? (
+      ) : service?.provisioning === "payment" ? provisioning : service && (!service.provisioning || setup?.readyHostname) ? (
         <MailAdminPanel
           key={service.id}
           managed
           limits={capacity}
           sendingConfigured={data?.sendingConfigured}
           serverId={service.id}
-          mailHost={service.hostname}
+          mailHost={service.provisioning ? setup?.readyHostname : service.hostname}
           status={{
             active: false,
             steps: [],
