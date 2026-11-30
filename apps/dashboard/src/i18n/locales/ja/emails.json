@@ -116,7 +116,7 @@
     "manageWebmailAddress": "ウェブメールのアドレスを管理",
     "webmailFirstTitle": "ウェブメールのアドレスを設定",
     "webmailFirstDescription": "チームがメールを読むためのアドレスを選択します。メール用ドメインの追加や送信設定は後から行えます。",
-    "chooseWebmailAddress": "ウェブメールのアドレスを設定",
+    "setupWebmail": "ウェブメールを設定",
     "webmailAddress": "ウェブメールのアドレス",
     "webmailAddressHelp": "チームがブラウザーで開くアドレスを選択してください。",
     "saveAddress": "アドレスを保存",
@@ -132,7 +132,7 @@
       "running": "稼働中",
       "failed": "デプロイに失敗しました"
     },
-    "engineStates": {
+    "engineStates": { "ready": "準備完了",
       "connecting": "VM への接続待ち",
       "access_denied": "インストーラーのアクセスが拒否されました",
       "awaiting_domain": "ドメインの確認待ち",

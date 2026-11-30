@@ -12,7 +12,7 @@ import { secureRouter } from "../../lib/secure-router";
 import * as mail from "./mail.controller";
 import * as admin from "./admin/admin.controller";
 import * as webmail from "./webmail/webmail.controller";
-import { bindWebmailHosting, hostingSchema, linkedWebmailSending, sendingSettingsSchema } from "./webmail/sending-settings";
+import { dedicatedSmtpSending, bindWebmailHosting, hostingSchema, linkedWebmailSending, sendingSettingsSchema } from "./webmail/sending-settings";
 import * as inbound from "./inbound/inbound.controller";
 import * as certificate from "./admin/certificate.controller";
 
@@ -35,6 +35,15 @@ r.put(
     return c.json(await bindWebmailHosting(c, c.req.param("serverId")!, input.data));
   },
 );
+const smtpPath = "/admin/:serverId/smtp/sending/:domain";
+const dedicatedRelayAccess = { tag: "mail_server:admin" as const, mcpExcluded: "Configures the dedicated worker's private SMTP relay." };
+r.get(smtpPath, dedicatedRelayAccess, async c =>
+  c.json(await dedicatedSmtpSending(c, c.req.param("serverId")!, c.req.param("domain")!)));
+r.put(smtpPath, dedicatedRelayAccess, async c => {
+  const settings = sendingSettingsSchema.safeParse(await c.req.json());
+  if (!settings.success) return c.json({ error: "Invalid sending settings" }, 400);
+  return c.json(await dedicatedSmtpSending(c, c.req.param("serverId")!, c.req.param("domain")!, settings.data));
+});
 for (const sendingPath of [
   "/admin/:serverId/webmail/sending/:domain",
   "/tenants/:mailTenant/admin/:serverId/webmail/sending/:domain",

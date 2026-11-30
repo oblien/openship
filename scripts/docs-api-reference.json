@@ -5342,6 +5342,16 @@
       "section": "Worker administration",
       "description": "Set the hosting placement for the linked webmail installation."
     },
+    "GET /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read the dedicated mail engine’s SMTP relay configuration for its installation domain."
+    },
+    "PUT /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Configure the dedicated engine to submit mail using a domain-scoped send key."
+    },
     "GET /api/mail/admin/:serverId/webmail/sending/:domain": {
       "page": "mail",
       "section": "Worker administration",
@@ -5382,6 +5392,16 @@
       "section": "Hosted mail",
       "description": "Read the selected mail service and its provisioning state."
     },
+    "POST /api/mail/managed/reservation/inbox-setup": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open mailbox domain setup for the dedicated grant. Repeated requests use the same mail service."
+    },
+    "POST /api/mail/managed/services/:serverId/webmail-app": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Once the dedicated mail engine is ready, open its Webmail App installer or manage its installed webmail address."
+    },
     "PUT /api/mail/managed/reservation/webmail-address": {
       "page": "mail",
       "section": "Hosted mail",
@@ -5390,7 +5410,7 @@
     "PUT /api/mail/managed/services/:serverId/webmail-address": {
       "page": "mail",
       "section": "Hosted mail",
-      "description": "Choose the dedicated Webmail App address before setting up mailbox domains."
+      "description": "Save or resume a webmail address on a legacy dedicated order. New installations choose their address in the Apps installer."
     },
     "PUT /api/mail/managed/services/:serverId/inbox-domain": {
       "page": "mail",

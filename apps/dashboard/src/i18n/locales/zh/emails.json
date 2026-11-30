@@ -116,7 +116,7 @@
     "manageWebmailAddress": "管理网页邮箱地址",
     "webmailFirstTitle": "设置网页邮箱地址",
     "webmailFirstDescription": "选择团队用于阅读邮件的网址。你可以稍后添加邮箱域名并配置发信。",
-    "chooseWebmailAddress": "设置网页邮箱地址",
+    "setupWebmail": "设置网页邮箱",
     "webmailAddress": "网页邮箱地址",
     "webmailAddressHelp": "选择团队在浏览器中打开的网址。",
     "saveAddress": "保存网址",
@@ -132,7 +132,7 @@
       "running": "运行中",
       "failed": "部署失败"
     },
-    "engineStates": {
+    "engineStates": { "ready": "就绪",
       "connecting": "等待连接虚拟机",
       "access_denied": "安装程序的访问请求被拒绝",
       "awaiting_domain": "等待域名验证",

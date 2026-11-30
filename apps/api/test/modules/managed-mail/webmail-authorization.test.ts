@@ -4,6 +4,7 @@ import { AppError } from "@repo/core";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   bindWebmailHosting,
+  dedicatedSmtpSending,
   linkedWebmailSending,
   sendingSettingsSchema,
 } from "../../../src/modules/mail/webmail/sending-settings";
@@ -24,7 +25,7 @@ vi.mock("../../../src/lib/request-context", () => ({
 vi.mock("../../../src/lib/permission", () => ({ permission: { assert: state.authorize } }));
 vi.mock("@repo/db", () => ({
   repos: {
-    mailServer: { get: async () => ({ webmailProjectId: state.appOnVm ? null : "webmail" }) },
+    mailServer: { get: async () => ({ domain: "private.test", webmailProjectId: state.appOnVm ? null : "webmail" }) },
     server: { getInOrganization: async () => ({ sshHost: "vm", workspaceId: null }) },
     service: { listByProject: async () => [{ name: "webmail", id: "service" }] },
     project: { getEnvMap: async () => ({ OPENSHIP_SENDING_ADMIN_TOKEN: "encrypted" }) },
@@ -194,5 +195,29 @@ it("binds a customer App through its VM with operator authority and rejects tena
   });
   expect(await (await app.request("/hosting", { method: "PUT", headers })).json()).toEqual({ bound: true, apiRelay: true });
   expect(state.exec).toHaveBeenCalledOnce();
+  expect(state.summary).not.toHaveBeenCalled();
+});
+
+it("configures the dedicated installation’s SMTP relay before its Webmail App exists", async () => {
+  const { cloudRuntimeTarget } = await import("@repo/core");
+  const apiOrigin = new URL(cloudRuntimeTarget.api).origin;
+  const namespace = "openship-mail-" + "a".repeat(32);
+  const settings = { apiOrigin, namespace, keyId: "fixture", key: "opsh_pat_fixture" };
+  const app = new Hono().onError((error, c) =>
+    c.json({}, error instanceof AppError && error.statusCode === 403 ? 403 : 409))
+    .put("/:domain", async c => c.json(await dedicatedSmtpSending(c, "server", c.req.param("domain"), settings)))
+    .get("/tenants/:mailTenant", async c => c.json(await dedicatedSmtpSending(c, "server", "private.test")));
+  const path = "/private.test?namespace=" + namespace;
+  expect((await app.request(path, { method: "PUT" })).status).toBe(409);
+  state.appOnVm = true;
+  expect((await app.request("/other.test?namespace=" + namespace, { method: "PUT" })).status).toBe(409);
+  expect((await app.request("/tenants/" + namespace)).status).toBe(403);
+  expect(state.apiRelay).not.toHaveBeenCalled();
+  state.apiRelay.mockResolvedValue({ keyId: settings.keyId });
+  const response = await app.request(path, { method: "PUT" });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ apiRelay: true, relayOrigin: apiOrigin,
+    sending: { apiOrigin, namespace, keyId: settings.keyId, relayKeyId: settings.keyId } });
+  expect(state.authorize).toHaveBeenCalledWith(expect.anything(), { resourceType: "server", resourceId: "server", action: "admin" });
   expect(state.summary).not.toHaveBeenCalled();
 });

@@ -116,7 +116,7 @@
     "manageWebmailAddress": "Web posta adresini yönet",
     "webmailFirstTitle": "Web posta adresinizi ayarlayın",
     "webmailFirstDescription": "Ekibinizin e-postalarını okuyacağı adresi seçin. Posta alan adlarını ve gönderimi daha sonra ayarlayabilirsiniz.",
-    "chooseWebmailAddress": "Web posta adresini ayarla",
+    "setupWebmail": "Web postasını ayarla",
     "webmailAddress": "Web posta adresi",
     "webmailAddressHelp": "Ekibinizin tarayıcıda açacağı adresi seçin.",
     "saveAddress": "Adresi kaydet",
@@ -132,7 +132,7 @@
       "running": "Çalışıyor",
       "failed": "Dağıtım başarısız"
     },
-    "engineStates": {
+    "engineStates": { "ready": "Hazır",
       "connecting": "Sanal makine bağlantısı bekleniyor",
       "access_denied": "Yükleyicinin erişimi reddedildi",
       "awaiting_domain": "Alan adı doğrulaması bekleniyor",

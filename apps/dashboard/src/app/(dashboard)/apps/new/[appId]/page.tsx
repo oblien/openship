@@ -17,8 +17,6 @@ import {
   getAppPrepareSteps,
   getAppFirstLogin,
   flattenSettingFields,
-  envToSettingValue,
-  settingToEnvValue,
   isFieldVisible,
   resolveLocalized,
   declaredServiceRoutes,
@@ -39,7 +37,7 @@ import {
   type InstallPhaseStatus,
 } from "@repo/core";
 import { appsApi, deployApi, servicesApi, projectsApi } from "@/lib/api";
-import type { AppHostFitView, InstallAppRoute } from "@/lib/api/apps";
+import type { AppHostFitView, AppSettingValue, InstallAppRoute } from "@/lib/api/apps";
 import { type Service } from "@/lib/api/services";
 import { connectionsApi } from "@/lib/api/connections";
 import { ApiError, getApiErrorMessage } from "@/lib/api/client";
@@ -47,6 +45,8 @@ import {
   AppSettingsForm,
   fk,
   withSettingDefaults,
+  seedFormValues,
+  buildChanges,
   type FormValue,
   type FormValidity,
 } from "@/components/app-settings/AppSettingsForm";
@@ -173,6 +173,10 @@ function rehydrateExpo(
     if (!svc) continue;
     if (e.kind === "http") {
       const stored = storedRouteFor(svc, e.port);
+      if (!stored && !getAppEndpointModes(e).includes("port")) {
+        out[endpointKey(e)] = defaultAppEndpointExposure(e, cloudConnected);
+        continue;
+      }
       out[endpointKey(e)] = stored
         ? {
             kind: "http",
@@ -536,13 +540,15 @@ export default function AppInstallPage() {
   const checkingCloudCapacity = cloudDestination && capacityLoading;
 
   const [draftRouting, setDraftRouting] = useState<
-    | { projectId: string; status: "ready"; slug: string | null }
+    | { projectId: string; status: "ready"; slug: string | null; initialSettings: Record<string, FormValue>; storedSettings: AppSettingValue[]; managed: boolean }
     | { projectId: string; status: "error" }
     | null
   >(null);
   const currentDraftRouting = draftRouting?.projectId === targetDraftId ? draftRouting : null;
+  const savedDraft = currentDraftRouting?.status === "ready" ? currentDraftRouting : null;
+  const managedSettings = savedDraft?.managed ? savedDraft.storedSettings : undefined;
   const draftRoutingReady =
-    !targetDraftId || !needsExposure || currentDraftRouting?.status === "ready";
+    !targetDraftId || (!needsExposure && !installFields.length) || !!savedDraft;
   const draftSlug = currentDraftRouting?.status === "ready" ? currentDraftRouting.slug : null;
   const configurationReady = catalogStatus === "ready" && draftRoutingReady;
   const exposureReady =
@@ -569,17 +575,22 @@ export default function AppInstallPage() {
   // would overwrite picker edits the operator had already made.
   useEffect(() => {
     if (!targetDraftId) {
+      if (draftRouting) setValues(withSettingDefaults(installFields));
       setDraftRouting(null);
       return;
     }
     if (draftRouting?.projectId === targetDraftId) return;
     let cancelled = false;
     void Promise.all([projectsApi.getInfo(targetDraftId), servicesApi.list(targetDraftId)])
-      .then(([info, svcRes]) => {
+      .then(async ([info, svcRes]) => {
         if (cancelled) return;
-        const project = info?.data?.project as { slug?: string; name?: string; workspaceId?: string; serverId?: string; serverName?: string; deployTarget?: string } | undefined;
+        const project = info?.data?.project as { managedMailServiceId?: string; slug?: string; name?: string; workspaceId?: string; serverId?: string; serverName?: string; deployTarget?: string } | undefined;
         if (!project || !Array.isArray(svcRes?.services))
           throw new Error("Incomplete draft response");
+        const settings = installFields.length ? (await appsApi.getSettings(targetDraftId)).data : undefined;
+        const initialSettings = settings ? seedFormValues(settings) : {};
+        if (cancelled) return;
+        setValues(initialSettings);
         if (template?.gpu) setGpuChoice(svcRes.services.some((service) => hasComposeGpuRequest(service.advanced)));
         if (project.deployTarget === "cloud" || project.workspaceId) {
           setDestination({ deployTarget: "cloud", workspaceId: project.workspaceId ?? undefined, serverId: project.serverId ?? undefined, serverName: project.serverName });
@@ -596,6 +607,7 @@ export default function AppInstallPage() {
           projectId: targetDraftId,
           status: "ready",
           slug: project.slug ?? (project.name ? slugify(project.name) : null),
+          initialSettings, storedSettings: settings?.values.filter(setting => setting.set) ?? [], managed: !!project.managedMailServiceId,
         });
       })
       .catch((diagnosticFailure) => {
@@ -605,7 +617,7 @@ export default function AppInstallPage() {
     return () => {
       cancelled = true;
     };
-  }, [targetDraftId, appEndpoints, draftRouting, cloudConnected, selfHosted]);
+  }, [targetDraftId, appEndpoints, draftRouting, cloudConnected, selfHosted, installFields, template?.gpu]);
 
   /**
    * The URL an endpoint is ACTUALLY reachable at, read back from the service rows
@@ -921,20 +933,10 @@ export default function AppInstallPage() {
   const setField = (f: AppSettingField, v: FormValue) =>
     setValues((prev) => ({ ...prev, [fk(f.service, f.key)]: v }));
 
-  /** Business-field changes vs the template defaults → the settings to persist.
-   *  Skips fields hidden by their `showIf` (their value shouldn't be applied). */
   const settingChanges = () => {
-    const valueGet = (service: string, key: string) => values[fk(service, key)];
-    const out: { service: string; key: string; value: string }[] = [];
-    for (const f of installFields) {
-      if (!isFieldVisible(f, valueGet)) continue;
-      const cur = values[fk(f.service, f.key)];
-      const def = envToSettingValue(f, undefined);
-      if (cur !== def && !(f.secret && cur === "")) {
-        out.push({ service: f.service, key: f.key, value: settingToEnvValue(f, cur ?? "") });
-      }
-    }
-    return out;
+    if (managedSettings) return [];
+    const visible = installFields.filter(field => isFieldVisible(field, (service, key) => values[fk(service, key)]));
+    return buildChanges(visible, values, savedDraft?.initialSettings ?? withSettingDefaults(installFields));
   };
 
   /** The routing decision, in the shape the install write takes. This is the ONLY
@@ -1659,7 +1661,28 @@ export default function AppInstallPage() {
         <div className="mt-6 grid grid-cols-1 items-start gap-6 @5xl/app-install:grid-cols-[minmax(0,1fr)_340px]">
           {/* LEFT — business settings + public URL */}
           <div className="min-w-0 space-y-5">
-            {(nameField || installFields.length > 0) && (
+            {managedSettings ? (
+              <section className="rounded-2xl bg-card p-5">
+                <h3 className="text-sm font-semibold">{t.projectSettings.appSettings.modeApp}</h3>
+                <dl className="mt-3 divide-y divide-border/50 text-sm">
+                  {installFields.map(field => {
+                    const value = managedSettings.find(item => item.service === field.service && item.key === field.key);
+                    return value && (
+                      <div key={fk(field.service, field.key)} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <dt className="text-muted-foreground">{field.label}</dt>
+                        <dd>{value.secret ? t.settings.email.configuredBadge : value.value}</dd>
+                      </div>
+                    );
+                  })}
+                  {template.configFields?.filter(field => field.generate && field.secret).map(field => (
+                    <div key={fk(field.service, field.key)} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <dt className="text-muted-foreground">{field.label}</dt>
+                      <dd>{t.settings.email.configuredBadge}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ) : (nameField || installFields.length > 0) && (!targetDraftId || draftRoutingReady) && (
               <div
                 className={
                   splitSettingsCards
@@ -1676,6 +1699,7 @@ export default function AppInstallPage() {
                     groups={groups}
                     values={values}
                     onChange={setField}
+                    isSet={field => savedDraft?.storedSettings.some(setting => setting.service === field.service && setting.key === field.key) ?? false}
                     secretSetLabel={t.projectSettings.appSettings.secretSet}
                     showAdvanced
                     filter={isInstallField}

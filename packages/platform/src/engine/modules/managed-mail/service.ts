@@ -216,19 +216,21 @@ async function summary(
   const project = customerApp?.projectId ? { webmailProjectId: customerApp.projectId } : {};
   if (row.provisioning) {
     const deployment = customerApp?.projectId && await repos.deployment.findLatestByProject(customerApp.projectId);
+    const readyHostname = row.engine && row.order?.readyMailHost === row.hostname ? row.hostname : null;
     const address = customerApp ? customerApp.address : row.order?.webmailAddress;
     return {
       id: row.id,
       ...project,
       ...(row.orderState === "funded" && row.order && (!row.order.reservedGrant || row.cloudServerId) &&
         { mailboxStorageMB: row.order.storageGB * 1024 }),
-      ...(row.orderState === "funded" && row.order?.webmailOwner === "customer" &&
-        (!row.engine || address || customerApp) && {
+      ...(row.orderState === "funded" && row.order?.webmailOwner === "customer" && {
           webmailSetup: {
+            ...(readyHostname && { readyHostname, ...((!customerApp?.installed || !address || row.order.webmailDraft &&
+              deployment && deployment.id === row.order.webmailPreviousDeploymentId) && { needsInstall: true as const }) }),
             runtime: {
               webmail: customerApp?.installed ? "running" : !deployment ? "pending" :
                 ["failed", "cancelled", "rejected", "partial_failure"].includes(deployment.status) ? "failed" : "starting",
-              engine: row.order.workerAccessDenied && !row.order.worker ? "access_denied" :
+              engine: readyHostname ? "ready" : row.order.workerAccessDenied && !row.order.worker ? "access_denied" :
                 row.engine || row.order.worker?.technicalDomain ? "installing" :
                 row.order.worker?.customerDns ? "awaiting_domain" : "connecting",
             },
@@ -305,7 +307,7 @@ export async function mailServiceSummary(
     plan: item.order?.plan,
     storageGB: item.order?.reservedGrant && !item.cloudServerId ? undefined : item.order?.storageGB,
     pendingCheckout: item.orderState === "checkout",
-    provisioning: item.provisioning,
+    provisioning: item.provisioning && !(item.hostname && item.order?.readyMailHost === item.hostname),
     ...(item.orderState === "funded" && item.provisioning && !item.engine &&
       item.order?.webmailOwner === "customer" && (!item.order.webmailAddress || item.order.worker?.customerDns) &&
       { needsSetup: true }),
@@ -493,7 +495,7 @@ export async function customerEngine(org: string, serviceId: string) {
   const row = await repos.managedMail.service(org, serviceId);
   if (!row || row.orderState === "closed")
     throw new AppError("Mail service not found", 404, "MAIL_NOT_FOUND");
-  if (row.provisioning)
+  if (row.provisioning && !(row.engine && row.hostname && row.order?.readyMailHost === row.hostname))
     throw new AppError("Your mail VM is being prepared.", 409, "MAIL_PROVISIONING");
   const engine = await boundEngine(org, row);
   return row.shared ? sharedMailTarget(engine, sendingNamespace(org), row.id) : { ...engine, tenant: undefined };

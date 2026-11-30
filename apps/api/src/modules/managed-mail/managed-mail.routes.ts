@@ -5,6 +5,7 @@ import {
   cancelMailChange,
 } from "@repo/platform/engine/modules/managed-mail/plan-change";
 import { configureInboxDomain, inboxDnsRecords } from "./inbox-domain";
+import { openCustomerWebmail } from "@repo/platform/engine/modules/managed-mail/customer-webmail";
 import { senderDnsRecords } from "./sender-dns";
 import { planRecords, provisionRecords } from "@repo/platform/engine/modules/dns/dns-credential.service";
 import type { DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
@@ -60,7 +61,8 @@ import {
 import { operationContext, operationData } from "../../lib/operation-context";
 import { getRequestContext } from "../../lib/request-context";
 import {
-  dedicatedCheckout,
+  dedicated, dedicatedCheckout,
+  ensureReservedMailOrder, orderLock, requireDedicatedSetupPlan,
   manageDedicatedOrder,
   saveWebmailAddress,
 } from "@repo/platform/engine/modules/managed-mail/dedicated";
@@ -124,6 +126,15 @@ async function serviceSummary(org: string, c: Context, scope: "service" | "plans
 cloudRoute("get", "/managed", { tag: "mail_server:list" }, serviceSummary);
 cloudRoute("get", "/managed/plans", { tag: "mail_server:list" }, (org, c) => serviceSummary(org, c, "plans"));
 cloudRoute("get", "/managed/services/:serverId", { tag: "mail_server:list" }, serviceSummary);
+cloudRoute("post", "/managed/services/:serverId/webmail-app", {
+  tag: "mail_server:admin", ids: { mail_server: "serverId" },
+}, (_org, c) => openCustomerWebmail(getRequestContext(c), c.req.param("serverId")!));
+cloudRoute("post", "/managed/reservation/inbox-setup", { tag: "billing:admin" }, org => orderLock(org).run(async () => {
+  const row = await ensureReservedMailOrder(org);
+  dedicated(row);
+  await requireDedicatedSetupPlan(row);
+  return { serviceId: row.id };
+}));
 cloudRoute("put", "/managed/services/:serverId/webmail-address", {
   tag: "mail_server:admin", ids: { mail_server: "serverId" }, body: WebmailAddressInput,
 }, async (org, c) => saveWebmailAddress(org, c.req.param("serverId")!, await c.req.json()));
@@ -426,7 +437,8 @@ for (const method of ["get", "post"] as const) {
       const { connectLinkedSending } = await import("./connect-sending");
       return c.json(await connectLinkedSending(c, serviceId, id));
     }
-    return c.json(await connectHostedSending(ctx, serviceId, id, target.engine, method === "post" ? "connect" : "status"));
+    const result = await connectHostedSending(ctx, serviceId, id, target.engine, method === "post" ? "connect" : "status");
+    return c.json({ configured: result.configured });
   });
 }
 export const managedMailRoutes = r.hono;
