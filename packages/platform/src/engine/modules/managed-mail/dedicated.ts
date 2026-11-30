@@ -256,7 +256,7 @@ export async function saveWebmailAddress(org: string, serviceId: string | null, 
 }
 
 /** A reservation grants the mail plan. Only the operator-designated, wallet-covered VM can run it. */
-async function grantCapacity(row: Order) {
+export async function grantCapacity(row: Order) {
   const grant = reservedMailGrant(row.organizationId);
   const vm = grant?.fundedVm;
   if (!grant || grant.plan !== row.order.plan || !vm || (row.cloudServerId &&
@@ -270,7 +270,7 @@ async function grantCapacity(row: Order) {
       capacity.billingMode !== "monthly" || !capacity.computeCovered || !(until.getTime() > Date.now()) ||
       capacity.capacity.workspaces !== 1 || capacity.capacity.vcpus < terms.cpuCores ||
       capacity.capacity.memoryMb < terms.memoryMB || capacity.capacity.diskGb < terms.diskGB) return null;
-  return { grant, vm, terms, until: new Date(Math.min(grant.until.getTime(), until.getTime())) };
+  return { entitlement, vm, terms, until: new Date(Math.min(grant.until.getTime(), until.getTime())) };
 }
 
 /** The saved order owns the namespace, financial terms and VM size for every renewal. */

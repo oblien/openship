@@ -2153,7 +2153,7 @@ it("saves a dedicated grant's webmail address before server enrollment and adopt
   });
   const vm = { namespace: "openship-mail-vm-" + crypto.randomUUID(), id: "vm-" + serviceId, storageGB: 100 };
   h.grants = JSON.stringify({ [owner.orgId]: { ...grant, fundedVm: vm } });
-  const entitlement = { namespace: vm.namespace, status: "active", computeCovered: true, periodEnd: until,
+  const entitlement = { namespace: vm.namespace, tierId: "capacity", status: "active", computeCovered: true, periodEnd: until,
     capacity: { namespace: vm.namespace, status: "active", billingMode: "monthly", computeCovered: true,
       provider: "wallet", capacity: { workspaces: 1, diskGb: 1000, vcpus: 8, memoryMb: 16384 } } };
   h.provider.getEntitlement.mockResolvedValueOnce({ ...entitlement, computeCovered: false }).mockResolvedValue(entitlement);
@@ -2173,7 +2173,15 @@ it("saves a dedicated grant's webmail address before server enrollment and adopt
   expect(await read()).toMatchObject({ cloudServerId: vm.id, billingNamespace: reservation.billingNamespace,
     order: { webmailAddress: address, fundedVmNamespace: vm.namespace } });
   expect((await repos.managedMail.orderByNamespace(vm.namespace))?.id).toBe(previous.id);
-  expect((await repos.cloudWorkspace.attachDedicatedMailVm(owner.orgId, serviceId, vm.id, "test-image")).namespace).toBe(vm.namespace);
+  const workspace = await repos.cloudWorkspace.attachDedicatedMailVm(owner.orgId, serviceId, vm.id, "test-image");
+  expect(workspace.namespace).toBe(vm.namespace);
+  const { findBillingOwnerByNamespace } = await import("@repo/platform/engine/modules/billing/billing-namespace-owner");
+  expect(await findBillingOwnerByNamespace(vm.namespace)).toEqual({ kind: "mail", organizationId: owner.orgId });
+  const { syncOblienEntitlement } = await import("@repo/platform/engine/modules/billing/billing-oblien-quota");
+  const sync = () => syncOblienEntitlement(owner.orgId, { syncResourceLimits: false, workspaceId: workspace.id });
+  expect(await sync()).toMatchObject({ subscription: null, resourceLimits: { max_workspaces: 1, max_vcpus: 2 } });
+  h.grants = "{}";
+  await expect(sync()).rejects.toThrow("grant is inactive");
   expect(h.vmCreate).not.toHaveBeenCalled();
   expect(h.provider.createCheckout).not.toHaveBeenCalled();
 });
