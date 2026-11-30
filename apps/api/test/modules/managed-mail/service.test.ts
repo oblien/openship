@@ -1447,9 +1447,17 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     connection: { user: "root", host: vm.id, bastion: "ssh.oblien.test" },
   }));
   const setKey = vi.fn();
+  let runtimeEnabled = false;
+  const enableRuntime = vi.fn(async () => {
+    runtimeEnabled = true;
+    return { enabled: true };
+  });
   const fingerprint = "SHA256:" + "a".repeat(43);
-  const issueSsh = vi.fn(async () => ({ delegated: true, expires_at: new Date(Date.now() + 3600_000).toISOString(),
-    ssh: { host: "ssh.oblien.test", username: vm.id, port: 22, password: "test-vm-ticket", host_key_fingerprint: fingerprint } }));
+  const issueSsh = vi.fn(async () => {
+    expect(runtimeEnabled).toBe(true);
+    return { delegated: true, expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      ssh: { host: "ssh.oblien.test", username: vm.id, port: 22, password: "test-vm-ticket", host_key_fingerprint: fingerprint } };
+  });
   const networkState = {
     supported: true, enabled: true, active: false, address: "2001:db8::123", revision: 1,
     tcp_ports: [8443], tcp_port_ranges: [{ start: 80, end: 81 }],
@@ -1467,6 +1475,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
       setFirewall: firewall,
       setPublicIPv6: expose,
     },
+    apiAccess: { status: async () => ({ enabled: runtimeEnabled }), enable: enableRuntime },
     ssh: { status: readSsh, setKey, connection: issueSsh },
   });
   h.fleet = JSON.stringify({
@@ -1571,6 +1580,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     expect(enrolled?.order?.worker).toEqual({ id: registeredId, origin: "https://worker.test", technicalDomain, sshExpiresAt: expect.any(String) });
     expect(enrolled?.order?.workerAccessDenied).toBeUndefined();
     expect(setKey).not.toHaveBeenCalled();
+    expect(enableRuntime).toHaveBeenCalledOnce();
     const { renewDedicatedWorkerAccess, dedicatedFleet } = await import("@repo/platform/engine/modules/managed-mail/dedicated-fleet");
     const before = new Date(Date.now() + 2 * 3600_000);
     expect((await repos.managedMail.workersDueForSshRenewal(before)).some(r => r.id === enrolled!.id)).toBe(true);
