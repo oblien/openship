@@ -466,8 +466,7 @@ export function ManagementPlan({
       )}
       {embedded && data.active && data.connectedServers >= data.serverLimit && (
         <p className="text-sm text-muted-foreground">
-          All {data.serverLimit} connected-server slots are in use. Increase the allowance below to
-          connect another server.
+          {interpolate(copy.externalSlotsFull, { count: String(data.serverLimit) })}
         </p>
       )}
       <div className="contents items-start gap-6 @min-[58rem]/management:grid @min-[58rem]/management:grid-cols-[minmax(0,1fr)_340px] [@media(max-height:30rem)]:contents">

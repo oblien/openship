@@ -30,6 +30,7 @@ import {
   subscriptionNeedsPayment,
 } from "@/lib/billing-presentation";
 import { cloudSpaceHref, type CloudPlanTab } from "@/lib/cloud-spaces";
+import { NamespaceDashboardLink } from "@/components/servers/NamespaceDashboardLink";
 import { CloudPlanPicker } from "./CloudPlanPicker";
 
 type PlanProps = {
@@ -115,6 +116,9 @@ function PlanContent({
     <div className="space-y-5">
       {header(
         state?.plan?.name ?? (server.planTierId === "free" ? pendingPurchase?.name : undefined),
+      )}
+      {state?.capabilities?.namespaceDashboard && (
+        <NamespaceDashboardLink key={workspaceId} workspaceId={workspaceId} />
       )}
       <PlanDetailTabs
         value={tab}

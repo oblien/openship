@@ -18,6 +18,7 @@ import {
 import { entitlementQuota, syncOblienEntitlement, fromOblienCredits } from "./billing-oblien-quota";
 import { cloudPlan, complimentaryCloudPlan } from "./billing-catalog";
 import { canStartCloudSubscription, canChangeCloudSubscription, canTopUpCloudSubscription, hasPendingSubscriptionChange, presentCloudSubscription } from "./billing-subscription";
+import { getOblienClient } from "../../lib/oblien-client";
 import { ensureNamespace } from "../../lib/openship-cloud";
 import { getBuildMinuteUsage, getFreeSubdomainUsage } from "@repo/platform/engine/lib/plan-guard";
 import { env } from "@repo/platform/engine/config/env";
@@ -176,6 +177,9 @@ export async function getBillingState(orgId: string, workspaceId?: CloudWorkspac
     complimentary: grant ? { id: grant.id, expiresAt: grant.expiresAt?.toISOString() ?? null } : null,
     capabilities: {
       portal: managed,
+      namespaceDashboard: managed && !mailBilled && env.CLOUD_MODE
+        && Boolean(env.OBLIEN_CLIENT_ID && env.OBLIEN_CLIENT_SECRET)
+        && typeof Reflect.get(getOblienClient().namespaces, "dashboardLink") === "function",
       cancellation: managed && subscription !== null && subscription.status !== "canceled" && !changingPlan,
       resumption: managed && subscription !== null && subscription.status !== "canceled" && subscription.cancelAtPeriodEnd && !changingPlan,
       subscriptionChange: managed && env.BILLING_ENABLED && !changingPlan && (canStartCloudSubscription(providerSubscription) || Boolean(owner.workspaceId && canChangeCloudSubscription(providerSubscription, entitlement))),

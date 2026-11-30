@@ -2,11 +2,10 @@ import { Icon } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 
-export function ManagementPlanStatus({ pending, error, onRetry, showConnectionHint = false }: {
+export function ManagementPlanStatus({ pending, error, onRetry }: {
   pending: boolean;
   error: string | null;
   onRetry: () => void;
-  showConnectionHint?: boolean;
 }) {
   const { t } = useI18n();
   const copy = t.billing.managementPlans;
@@ -21,9 +20,7 @@ export function ManagementPlanStatus({ pending, error, onRetry, showConnectionHi
         <p className="text-sm font-medium text-foreground">
           {pending ? copy.checkingAccess : copy.accessUnavailable}
         </p>
-        {pending ? showConnectionHint && (
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{copy.checkingAccessHint}</p>
-        ) : error && (
+        {!pending && error && (
           <p className="mt-0.5 break-words text-xs leading-relaxed text-muted-foreground">{error}</p>
         )}
       </div>

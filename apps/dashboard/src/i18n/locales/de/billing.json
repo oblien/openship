@@ -810,7 +810,7 @@
   "managementPlans": {
     "checkingAccess": "Zugriff auf die Serververwaltung wird geprüft…",
     "accessUnavailable": "Zugriff auf die Serververwaltung konnte nicht geprüft werden",
-    "checkingAccessHint": "Du kannst die SSH-Daten eingeben, während wir diesen Arbeitsbereich prüfen.",
+    "externalSlotsFull": "Alle {count} SSH-Serverplätze sind belegt. Erhöhe dein Limit, um einen weiteren SSH-Server hinzuzufügen.",
     "label": "Supportplan",
     "basic": "Basic",
     "priority": "Priority",

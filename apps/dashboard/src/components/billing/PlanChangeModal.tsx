@@ -12,12 +12,14 @@ export function PlanChangeModal({
   children,
   busy = false,
   width = 920,
+  zIndex,
   onClose,
   title,
 }: {
   children: ReactNode;
   busy?: boolean;
   width?: number;
+  zIndex?: number;
   onClose: () => void;
   title?: string;
 }) {
@@ -32,6 +34,7 @@ export function PlanChangeModal({
       isOpen
       onClose={close}
       closable={!busy}
+      zIndex={zIndex}
       showCloseButton={false}
       width={`min(${width}px, calc(100vw - 2rem))`}
       maxWidth="calc(100vw - 2rem)"

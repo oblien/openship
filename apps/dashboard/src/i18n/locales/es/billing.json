@@ -810,7 +810,7 @@
   "managementPlans": {
     "checkingAccess": "Comprobando el acceso a la gestión…",
     "accessUnavailable": "No se pudo comprobar el acceso a la gestión",
-    "checkingAccessHint": "Puedes introducir los datos de SSH mientras comprobamos este espacio de trabajo.",
+    "externalSlotsFull": "Las {count} plazas para servidores SSH están en uso. Aumenta tu límite para añadir otro servidor SSH.",
     "label": "Plan de soporte",
     "basic": "Básico",
     "priority": "Prioritario",

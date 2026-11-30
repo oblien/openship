@@ -843,6 +843,14 @@ shared storage before removing the cluster runtime.
 | Read this server’s patch and reboot run output and verification state. Requires server admin. | `servers.securityRuns(id)` | `GET /api/system/servers/:id/security/runs`<br />`server:admin` |
 | Subscribe to this server run’s saved steps, live logs and final verification. Reconnect only reads the existing run; requires server admin. | `servers.securityRunEvents(id, runId, options?)` | `GET /api/system/servers/:id/security/runs/:runId/stream`<br />`server:admin` |
 
+### Connected VMs
+
+| Operation | SDK | REST API |
+| --- | --- | --- |
+| Read the connected VM’s private, Edge and public TCP firewall rules, with its firewall revision. The VM owner must grant firewall read access. | `servers.getFirewall(id)` | `GET /api/system/servers/:id/firewall`<br />`server:read` |
+| List the providers and regions offering server checkout to the current organization. An empty list means this installation has no purchase provider. | HTTP only | `GET /api/system/servers/purchase-providers`<br />`server:read` |
+| Create a hosted checkout link for a listed provider and region. Requires an organization administrator using a signed-in browser session. | HTTP only | `POST /api/system/servers/purchase-link`<br />`billing:admin` |
+
 ### Legacy network URLs
 
 | Operation | SDK | REST API |

@@ -1,4 +1,28 @@
 {
+  "providerPicker": {
+    "includedManagement": "Oblien sanal makinelerinde yönetim dahildir.",
+    "viewOptions": "Sunucu seçeneklerini görüntüle",
+    "method": "Sunucu kurulumu",
+    "buy": "VM satın al",
+    "connect": "Mevcut sunucuyu bağla",
+    "provider": "Sağlayıcı",
+    "switchProvider": "Sağlayıcıyı değiştir",
+    "recommended": "Önerilen",
+    "purchaseHint": "İşlemci, bellek ve disk seçin.",
+    "connectHint": "Oblien hesabınızdan bir VM bağlayın.",
+    "region": "Bölge",
+    "returnHint": "Ödemeden sonra OpenShip’teki yeni sunucunuza dönersiniz.",
+    "consentHint": "Seçtiğiniz VM için erişim izinlerini Oblien’da inceleyeceksiniz.",
+    "authorized": "Daha önce yetkilendirilen VM’ler",
+    "continue": "{provider} ile devam et",
+    "choose": "Mevcut bir VM seç",
+    "catalogError": "Satın alma için sağlayıcılar yüklenemedi.",
+    "changed": "Satın alma hedefi değişti. Yeniden seçin.",
+    "expired": "Bağlantı isteğinin süresi doldu. Yeni bir istek başlatın.",
+    "buyFailed": "Ödeme sayfası açılamadı.",
+    "connectFailed": "Bu VM bağlanamadı.",
+    "cloudHint": "Uygulamalarınız ve derlemeleriniz için yönetilen bir ortam mı istiyorsunuz?"
+  },
   "resources": {
     "notFound": "Kaynaklar bulunamadı",
     "notFoundDescription": "Bu kaynaklar mevcut çalışma alanınızda kullanılamıyor. Kaldırılmış olabilir veya başka bir hesaba ait olabilir.",
@@ -245,6 +269,7 @@
   },
   "detail": {
     "tabs": {
+      "firewall": "Güvenlik duvarı",
       "overview": "Genel Bakış",
       "migrations": "Geçişler",
       "components": "Bileşenler",

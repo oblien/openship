@@ -625,7 +625,7 @@ check retryable before starting the move.
   at the opposite edge instead of reserving a separate icon row.
   A purchased Manage plan opens its own named detail page, with covered external servers
   in a card grid and its saved price, allowance, payment and cancellation controls beside
-  them. Exclude local hosts, Cloud allocations and migration sources from that grid, using
+  them. Exclude local hosts, Cloud allocations, OAuth-connected Oblien VMs and migration sources from that grid, using
   the shared destination inventory. An empty server list stays on the plan page. Add server
   opens the normal connection form while an allowance slot is available; at the limit it
   opens a quantity-only dialog showing additional slots, the verified monthly total and
@@ -643,10 +643,13 @@ check retryable before starting the move.
   Unscoped `/billing/plans` always starts a new purchase with no Cloud space switcher.
   Omit a Back to billing button from new purchases; an empty overview redirects here.
   Explicit workspace URLs retain scoped upgrades, recovery and checkout verification.
-- Add Server keeps connection setup in the main column and a compact **Add Cloud space**
-  action above guidance. On narrow screens, place the action before the form and guidance
-  after it. The existing acquisition dialog preserves the connection or deployment form
-  beneath it. Reuse Billing's preset and Custom plans, creating a workspace only after a
+- Add Server opens directly on the SSH form. Keep the optional provider picker in the right
+  column with **Add Cloud space** below it. On narrow screens and in the connection dialog,
+  render the SSH form first. The same form stays mounted while providers load or the user
+  switches between buying a VM and authorizing an existing one. Mark Oblien as recommended
+  when available for purchase. Place the provider’s dashboard mark immediately before its name, keep its
+  description to one line and show the selected provider’s regions.
+  Reuse Billing's preset and Custom plans, creating a workspace only after a
   plan is chosen. Disable acquisition switching while checkout is being prepared.
 - Destination settings use the normal page layout: server selection first, then visible
   runtime, resource and rollback sections, with a 340px preview/Continue sidebar. Keep the
@@ -854,11 +857,11 @@ check retryable before starting the move.
   fee. Use existing theme fills, selected checkmarks and controls, with no new product switch.
   Show the infrastructure summary once an allowance is active; an unpaid first visit does
   not need an empty server-usage card. Adapt comparison columns to the available container.
-- Add Server reuses Billing's Manage purchase component inline when a Cloud workspace has
-  no active allowance or all its slots are used. Share pricing, payment recovery and
-  subscription changes; do not send users elsewhere just to start checkout. Keep the
-  server form gated on the verified allowance, and reset the purchase state on account,
-  organization or instance changes. Self-hosted connection forms stay unchanged.
+- Keep Servers and its connection form available to members with server access. On hosted
+  Add server, show the shared Manage dialog if external SSH slots are full or inactive.
+  Offer a path to server options from the dialog. Every OAuth-connected Oblien VM includes
+  management. Show the same dialog on an SSH plan refusal and preserve the entered values
+  when the dialog closes. Reset form and purchase state when switching accounts or organizations.
 - Plans & billing is the account hub: one card per purchased compute plan, one for a
   purchased Manage subscription, plus Add plan. A saved unfinished checkout also appears
   as a pending plan card; merge its warning into an existing plan's card instead of
@@ -1179,9 +1182,9 @@ unpaid Cloud space when selecting a default.
 The dialog shows the project and branch and requires a ready selection to deploy. Catalog
 forms keep the same picker inline. Offer Add Server when no servers are connected.
 Keep loading and failed reads distinct from an empty list. Saved project destinations stay fixed.
-Hosted SSH setup shows the management check and retry in a compact status card above the form.
-Keep entered credentials while checking the same workspace and clear them on a workspace or
-account switch. A confirmed plan or server-slot requirement shows the existing purchase flow.
+Hosted SSH setup opens without a billing read. Testing or saving an SSH connection checks
+the current allowance on the API. Keep entered credentials when closing the Manage dialog
+and clear them when the workspace or account changes.
 
 ## Checking a change
 

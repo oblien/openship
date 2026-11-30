@@ -1,6 +1,6 @@
 import { streamCloudResourceUsage } from "../../lib/cloud-resource-usage";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { acquireServerExecution } from "../../lib/server-execution";
+import { acquireServerExecution, withServerExecution } from "../../lib/server-execution";
 /** Server setup sessions and monitoring, independent of HTTP stream lifetimes. */
 import type { ServerDependencies } from "../../../servers";
 import { OperationError, type DeploymentEvent } from "@repo/contracts";
@@ -14,13 +14,12 @@ import { createTaskGroup } from "../../../state/task-group";
 import { trackBackgroundWork } from "../../lib/background-work";
 import { authorization } from "../../lib/authorization";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
-import { sshManager } from "../../lib/ssh-manager";
 import { withPinnedEdgeImage } from "../../lib/edge-image";
 import { resolveEdgeProviderOptions } from "../../lib/edge-provider-options";
 import { ALLOWED_COMPONENTS, deliverEdgeBeforeInstall, installPrerequisites, dependencyFailureMessage, failSystem } from "./server-check.operations";
 import { refreshServerContainer } from "./server-containers.service";
 import { repos } from "@repo/db";
-import { withServerProvisioning } from "./server-provisioning";
+import { withComponentProvisioning } from "./server-provisioning";
 import {
   createSetupSession, getSetupSession, getActiveSetupSession, updateComponentProgress, appendSetupLog,
   finishSetupSession, subscribeSetupSession, promptSetupUser, respondToSetupPrompt, rejectPendingSetupPrompt, setupPromptState,
@@ -93,7 +92,7 @@ export const serverInstallationDependencies: NonNullable<ServerDependencies["ins
       accept = resolve;
       reject = fail;
     });
-    const work = withServerProvisioning(ctx, serverId, async (server) => {
+    const work = withComponentProvisioning(ctx, serverId, body.components, async (server) => {
       signal?.throwIfAborted();
       const componentMeta = installNames.map((name) => ({
         name,
@@ -186,7 +185,7 @@ export const serverInstallationDependencies: NonNullable<ServerDependencies["ins
             // reinstall it. Probe first and skip a healthy Docker daemon, even if
             // config.reinstall was intended for the requested Edge component.
             if (!explicitlyRequested.has(name)) {
-              const healthy = await sshManager.withExecutor(serverId, async (executor) => {
+              const healthy = await withServerExecution(ctx.organizationId, serverId, async (executor) => {
                 const statuses = await checkComponents(executor, [name]);
                 return statuses[0]?.healthy === true;
               });
@@ -197,12 +196,16 @@ export const serverInstallationDependencies: NonNullable<ServerDependencies["ins
               }
             }
 
+            if (server.oblienCredentialId && name !== "edge") {
+              throw new Error("Docker must be healthy on this VM before OpenShip Edge can be installed.");
+            }
+
             // Docker is now known ready (or its failed install skipped this Edge
             // step above), so it is safe to inspect the container-backed takeover
             // journal. Doing this before the dependency loop used Docker too early.
             if (name === "edge") {
               try {
-                await sshManager.withExecutor(serverId, (executor) =>
+                await withServerExecution(ctx.organizationId, serverId, (executor) =>
                   recoverInterruptedTakeover(executor, (l) =>
                     appendSetupLog(session.id, "edge", l.message, l.level),
                   ),
@@ -216,7 +219,7 @@ export const serverInstallationDependencies: NonNullable<ServerDependencies["ins
               }
             }
 
-            const result = await sshManager.withExecutor(serverId, async (executor) => {
+            const result = await withServerExecution(ctx.organizationId, serverId, async (executor) => {
               await deliverEdgeBeforeInstall(name, executor, onLog);
               // Single edge-prepare point: the installer raises the edge-conflict
               // consent prompt via promptUser; on "migrate", ensureEdge runs the
@@ -275,7 +278,7 @@ export const serverInstallationDependencies: NonNullable<ServerDependencies["ins
         // instead of repeating "is down". Edge only: it's the sole component here that
         // has a container row (mail is provisioned by its own wizard).
         if (installNames.includes("edge")) {
-          await refreshServerContainer(serverId, "edge", failures.get("edge"));
+          await refreshServerContainer(serverId, "edge", failures.get("edge"), ctx.organizationId);
         }
 
         done = true;

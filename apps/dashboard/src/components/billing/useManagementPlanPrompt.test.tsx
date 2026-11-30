@@ -4,13 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PRICING } from "@repo/core";
 import type { ManagementState } from "@repo/contracts";
-import { ManagementAccess } from "./ManagementAccess";
+import { useManagementPlanPrompt } from "./useManagementPlanPrompt";
 import { PlatformProvider } from "@/context/PlatformContext";
 import { ServerForm } from "@/components/servers/server-form";
-import { setActiveOrganizationId } from "@/lib/api/client";
+import { ApiError, setActiveOrganizationId } from "@/lib/api/client";
 import { baseDictionary } from "@/i18n";
 
 const h = vi.hoisted(() => ({
+  proceed: vi.fn(),
   user: "owner",
   org: "org-one",
   cloud: "cloud-one",
@@ -39,19 +40,20 @@ vi.mock("@/lib/api", async () => ({
 
 let root: Root, host: HTMLDivElement;
 let state: ManagementState;
-const render = (serverId?: string) =>
-  act(async () =>
-    root.render(
-      <ManagementAccess serverId={serverId}>
-        <form aria-label="Server connection">
-          <input aria-label="SSH host" />
-        </form>
-      </ManagementAccess>,
-    ),
-  );
+function Harness() {
+  const plan = useManagementPlanPrompt();
+  return <>
+    <form aria-label="Server connection"><input aria-label="SSH host" /></form>
+    <button onClick={() => plan.checkAdd(h.proceed)}>Add server</button>
+    {plan.dialog}
+  </>;
+}
+const render = () => act(async () => root.render(<Harness />));
+const open = async () => { await render(); await click("Add server"); };
+const dialog = () => document.querySelector('[role="dialog"]');
 const form = () => host.querySelector('form[aria-label="Server connection"]');
 function button(text: string) {
-  const result = [...host.querySelectorAll("button")].find(
+  const result = [...document.querySelectorAll("button")].find(
     (node) => node.textContent?.trim() === text,
   );
   expect(result, text).toBeDefined();
@@ -91,13 +93,16 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("offers the shared checkout inline without mounting the connection form or fetching twice", async () => {
+it("opens checkout on Add and preserves the form with one billing read", async () => {
   await render();
+  expect(h.get).not.toHaveBeenCalled();
+  expect(dialog()).toBeNull();
+  await click("Add server");
   expect(h.get).toHaveBeenCalledTimes(1);
-  expect(form()).toBeNull();
+  expect(form()).not.toBeNull();
   expect(host.querySelector('a[href="/billing/manage"]')).toBeNull();
-  expect(host.textContent).toContain("OpenShip Manage");
-  expect(host.textContent).not.toContain("Need dedicated hardware?");
+  expect(document.body.textContent).toContain("OpenShip Manage");
+  expect(document.body.textContent).not.toContain("Need dedicated hardware?");
   const redirect = vi.spyOn(window.location, "assign").mockImplementation(() => {});
   h.purchase.mockResolvedValue({ url: "https://checkout.stripe.com/inline" });
   await click("Continue to checkout");
@@ -107,38 +112,39 @@ it("offers the shared checkout inline without mounting the connection form or fe
     idempotencyKey: expect.any(String),
   });
   expect(redirect).toHaveBeenCalledWith("https://checkout.stripe.com/inline");
-  expect(form()).toBeNull();
+  expect(form()).not.toBeNull();
 });
 
 it("selects Priority through the shared plan and submits its identity without granting access", async () => {
-  await render();
-  expect(host.querySelector<HTMLInputElement>('input[type="radio"][value="basic"]')?.checked).toBe(true);
-  expect(host.textContent).toContain("Email support");
-  expect(host.textContent).toContain("Priority support");
-  expect(host.textContent).toContain("$20");
-  await act(async () => host.querySelector<HTMLInputElement>('input[type="radio"][value="priority"]')!.click());
+  await open();
+  expect(document.querySelector<HTMLInputElement>('input[type="radio"][value="basic"]')?.checked).toBe(true);
+  expect(document.body.textContent).toContain("Email support");
+  expect(document.body.textContent).toContain("Priority support");
+  expect(document.body.textContent).toContain("$20");
+  await act(async () => document.querySelector<HTMLInputElement>('input[type="radio"][value="priority"]')!.click());
   h.purchase.mockResolvedValue({ url: null, kind: "quote", monthlyCents: 2000, amountDueNow: 1500, quoteId: "priority-quote" });
   await click("Continue to checkout");
   expect(h.purchase).toHaveBeenCalledWith({ servers: 2, plan: "priority", idempotencyKey: expect.any(String) });
-  expect(form()).toBeNull();
+  expect(form()).not.toBeNull();
 });
 
 it.each([
-  { active: true, connected: 1, limit: 2, serverId: undefined, allowed: true },
-  { active: true, connected: 2, limit: 2, serverId: undefined, allowed: false },
-  { active: true, connected: 2, limit: 2, serverId: "existing", allowed: true },
-  { active: false, connected: 0, limit: 2, serverId: "existing", allowed: false },
-])(
-  "keeps allowance enforcement for $active / $connected of $limit / $serverId",
-  async ({ active, connected, limit, serverId, allowed }) => {
-    Object.assign(state, { active, connectedServers: connected, serverLimit: limit });
-    await render(serverId);
-    expect(!!form()).toBe(allowed);
-    if (active && !allowed)
-      expect(host.textContent).toContain("All 2 connected-server slots are in use");
-    expect(h.get).toHaveBeenCalledTimes(1);
-  },
-);
+  { active: true, connected: 1, limit: 2, available: true },
+  { active: true, connected: 2, limit: 2, available: false },
+  { active: false, connected: 0, limit: 0, available: false },
+])("checks the current SSH allowance only on Add ($connected / $limit)", async ({ active, connected, limit, available }) => {
+  Object.assign(state, { active, connectedServers: connected, serverLimit: limit });
+  await open();
+  expect(h.get).toHaveBeenCalledTimes(1);
+  expect(h.proceed).toHaveBeenCalledTimes(available ? 1 : 0);
+  expect(!!dialog()).toBe(!available);
+  if (!available) {
+    await click(baseDictionary.servers.providerPicker.viewOptions);
+    expect(h.proceed).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+    expect(h.purchase).not.toHaveBeenCalled();
+  }
+});
 
 it("resumes or cancels a saved checkout before offering another purchase", async () => {
   state.pendingCheckout = true;
@@ -148,51 +154,67 @@ it("resumes or cancels a saved checkout before offering another purchase", async
     state.pendingCheckout = false;
     return { canceled: true };
   });
-  await render();
-  expect(host.textContent).not.toContain("Continue to checkout");
+  await open();
+  expect(document.body.textContent).not.toContain("Continue to checkout");
   await click("Resume checkout");
   expect(redirect).toHaveBeenCalledWith("https://checkout.stripe.com/saved");
   await click("Cancel checkout");
   expect(h.cancelCheckout).toHaveBeenCalledTimes(1);
   expect(button("Continue to checkout").disabled).toBe(false);
-  expect(form()).toBeNull();
+  expect(form()).not.toBeNull();
 });
 
-it("waits for confirmed payment, then reveals the form and stops idle polling", async () => {
+it("waits for confirmed payment, then continues setup and stops polling", async () => {
   vi.useFakeTimers();
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   state.pendingCheckout = true;
-  await render();
-  expect(form()).toBeNull();
+  await open();
+  expect(form()).not.toBeNull();
   Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 2 });
   await act(async () => vi.advanceTimersByTimeAsync(5_000));
   expect(form()).not.toBeNull();
+  expect(h.proceed).toHaveBeenCalledTimes(1);
   expect(h.get).toHaveBeenCalledTimes(2);
   await act(async () => vi.advanceTimersByTimeAsync(60_000));
   expect(h.get).toHaveBeenCalledTimes(2);
 });
 
-it("keeps the SSH form and typed credentials through a slow plan check and retry", async () => {
-  let reject!: (error: Error) => void;
-  h.get.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
-  await render();
-  const { checkingAccess, checkingAccessHint } = baseDictionary.billing.managementPlans;
-  expect(host.querySelector('[role="status"]')?.textContent).toContain(checkingAccess);
-  expect(host.querySelector('[role="status"]')?.textContent).toContain(checkingAccessHint);
-  const input = form()?.querySelector("input");
-  expect(input).toBeDefined();
-  input!.value = "vps.example.test";
-  await act(async () => reject(new Error("Unable to check allowance")));
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Unable to check allowance");
-  expect(form()?.querySelector("input")).toBe(input);
-  let finish!: (value: ManagementState) => void;
-  h.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  await click("Try again");
-  expect(host.querySelector('[role="status"]')?.textContent).toContain(checkingAccess);
-  await act(async () => finish({ ...state, active: true, serverLimit: 2 }));
-  expect(host.querySelector('[role="alert"]')).toBeNull();
-  expect(form()?.querySelector("input")).toBe(input);
-  expect(input!.value).toBe("vps.example.test");
+it("lets a server admin open setup when they cannot read billing", async () => {
+  h.get.mockRejectedValue(new ApiError(403, "Forbidden", {}));
+  await open();
+  expect(h.proceed).toHaveBeenCalledOnce();
+  expect(dialog()).toBeNull();
+  expect(h.purchase).not.toHaveBeenCalled();
+});
+
+it.each([
+  { status: 402, code: "MANAGEMENT_PLAN_REQUIRED", prompt: true },
+  { status: 402, code: "OTHER_PLAN_REQUIRED", prompt: false },
+  { status: 403, code: "PERMISSION_DENIED", prompt: false },
+])("handles SSH refusal $code without losing entered credentials", async ({ status, code, prompt }) => {
+  h.saveServer.mockRejectedValue(new ApiError(status, "Refused", {code}));
+  await act(async () => root.render(<PlatformProvider selfHosted={false}><ServerForm onSaved={vi.fn()} /></PlatformProvider>));
+  const fill = async (placeholder: string, value: string) => {
+    const field = host.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    return field;
+  };
+  const ssh = await fill("123.45.67.89", "server.example.test");
+  const password = await fill("Enter server password", "test-only");
+  expect(h.get).not.toHaveBeenCalled();
+  await click(baseDictionary.servers.form.saveAndContinue);
+  expect(h.saveServer).toHaveBeenCalledOnce();
+  expect(!!dialog()).toBe(prompt);
+  expect(h.get).toHaveBeenCalledTimes(prompt ? 1 : 0);
+  if (prompt) {
+    await act(async () => dialog()!.querySelector<HTMLButtonElement>('button[aria-label]')!.click());
+    expect(dialog()).toBeNull();
+  }
+  expect(ssh.isConnected && ssh.value).toBe("server.example.test");
+  expect(password.isConnected && password.value).toBe("test-only");
 });
 
 it.each([
@@ -247,14 +269,14 @@ it.each(["user", "org", "cloud"] as const)(
         }),
     );
     const redirect = vi.spyOn(window.location, "assign").mockImplementation(() => {});
-    await render();
+    await open();
     await click("Continue to checkout");
     h[scope] = "another";
     await render();
     await act(async () => finish({ url: "https://checkout.stripe.com/previous" }));
     expect(redirect).not.toHaveBeenCalled();
-    expect(button("Continue to checkout").disabled).toBe(false);
-    expect(form()).toBeNull();
+    expect(dialog()).toBeNull();
+    expect(form()).not.toBeNull();
   },
 );
 
@@ -266,10 +288,10 @@ it("discards a previous workspace's late allowance response", async () => {
         finish = resolve;
       }),
   );
-  await render();
+  await open();
   h.org = "org-two";
   await render();
   await act(async () => finish({ ...state, active: true, serverLimit: 10 }));
-  expect(form()).toBeNull();
-  expect(button("Continue to checkout").disabled).toBe(false);
+  expect(h.proceed).not.toHaveBeenCalled();
+  expect(dialog()).toBeNull();
 });

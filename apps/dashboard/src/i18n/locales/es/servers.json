@@ -1,4 +1,28 @@
 {
+  "providerPicker": {
+    "includedManagement": "La gestión está incluida para las máquinas virtuales de Oblien.",
+    "viewOptions": "Ver opciones de servidor",
+    "method": "Configuración del servidor",
+    "buy": "Comprar una VM",
+    "connect": "Conectar existente",
+    "provider": "Proveedor",
+    "switchProvider": "Cambiar de proveedor",
+    "recommended": "Recomendado",
+    "purchaseHint": "Elige CPU, memoria y disco.",
+    "connectHint": "Vincula una VM de tu cuenta de Oblien.",
+    "region": "Región",
+    "returnHint": "Tras el pago, volverás a tu nuevo servidor en OpenShip.",
+    "consentHint": "Revisarás en Oblien el acceso a la VM seleccionada.",
+    "authorized": "VM autorizadas anteriormente",
+    "continue": "Continuar con {provider}",
+    "choose": "Elegir una VM existente",
+    "catalogError": "No se pudieron cargar los proveedores disponibles.",
+    "changed": "El destino de la compra ha cambiado. Vuelve a seleccionarlo.",
+    "expired": "La solicitud de conexión ha caducado. Inicia otra.",
+    "buyFailed": "No se pudo abrir la página de pago.",
+    "connectFailed": "No se pudo conectar esta VM.",
+    "cloudHint": "¿Prefieres un entorno administrado para tus aplicaciones y compilaciones?"
+  },
   "resources": {
     "notFound": "Recursos no encontrados",
     "notFoundDescription": "Estos recursos no están disponibles en tu espacio de trabajo actual. Puede que se hayan eliminado o pertenezcan a otra cuenta.",
@@ -233,6 +257,7 @@
   },
   "detail": {
     "tabs": {
+      "firewall": "Cortafuegos",
       "migrations": "Migraciones",
       "overview": "Resumen",
       "components": "Componentes",

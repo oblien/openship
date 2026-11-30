@@ -61,10 +61,15 @@ export async function assertWorkspaceCheckoutsSettled(owner: CloudWorkspace) {
 export async function createTrackedWorkspaceCheckout(
   owner: CloudWorkspace | undefined,
   request: OblienCheckout,
+  resumeMatchingSubscription = false,
 ) {
   const billing = getOblienBillingApi();
   if (!owner) return billing.createCheckout(request);
   const pending = await reconcileWorkspaceCheckouts(owner);
+  if (resumeMatchingSubscription && request.kind === "subscription") {
+    const match = pending.find(({ request: saved }) => isDeepStrictEqual(saved, { ...request, idempotencyKey: saved.idempotencyKey }));
+    if (match) request = workspaceCheckoutRequest(owner, match);
+  }
   const existing = pending.find((item) => item.request.idempotencyKey === request.idempotencyKey);
   request = preserveCheckoutReturnUrls(request, existing ? workspaceCheckoutRequest(owner, existing) : undefined, owner.organizationId);
   if (existing && !isDeepStrictEqual(existing.request, request))

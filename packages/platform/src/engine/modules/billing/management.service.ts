@@ -37,10 +37,6 @@ const key = (org: string, value: string) =>
   `manage:${createHash("sha256").update(`${org}:${value}`).digest("hex")}`;
 const unfinished = (status: string) =>
   !["applied", "canceled", "expired", "failed"].includes(status);
-const connected = async (org: string) =>
-  (await repos.server.listByOrganization(org, true)).filter(
-    (server) => !server.workspaceId && !server.isLocal && server.purpose !== "migration_source",
-  );
 type Account = NonNullable<Awaited<ReturnType<typeof repos.managementBilling.get>>>;
 
 function assertCloud() {
@@ -150,7 +146,7 @@ async function refresh(org: string) {
 async function state(org: string, refreshed = refresh(org)): Promise<ManagementState> {
   const [{ row, subscription }, servers, catalog] = await Promise.all([
     refreshed,
-    connected(org),
+    repos.server.listManagementSlots(org),
     getOblienBillingApi().getCatalog(),
   ]);
   const serverLimit = managementServerLimit(row.verified, row.cloudCoveredUntil);
@@ -200,7 +196,7 @@ async function assertSales() {
     );
 }
 async function assertServerCount(org: string, count: number) {
-  if ((await connected(org)).length > count)
+  if ((await repos.server.listManagementSlots(org)).length > count)
     throw new AppError(
       "Disconnect the servers you no longer want to manage before reducing this allowance",
       409,
@@ -491,8 +487,9 @@ const managementRequired = () =>
 
 export async function assertManagementAccess(org: string, serverId?: string) {
   if (!env.CLOUD_MODE) return;
+  if (serverId && await repos.server.hasOblienBinding(org, serverId)) return;
   const { row, limit } = await assertManagementActive(org);
-  const eligible = (await connected(org)).sort(
+  const eligible = (await repos.server.listManagementSlots(org)).sort(
     (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
   );
   // A scheduled reduction must not be undermined by connecting more servers

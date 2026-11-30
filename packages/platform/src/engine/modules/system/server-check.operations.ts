@@ -3,7 +3,7 @@ import { verifyCustomerSshConnection } from "../../lib/customer-ssh";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { withServerExecution } from "../../lib/server-execution";
 /** Retained server diagnostics and component installers behind shared authorization. */
-import { OperationError, type CreateServerInput, type ServerOperations } from "@repo/contracts";
+import { OperationError, type SshServerInput, type ServerOperations } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
 import type { ServerDependencies } from "../../../servers";
 import { env } from "../../config";
@@ -26,7 +26,7 @@ import { safeErrorMessage } from "@repo/core";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { assertNativeSshSettings, assertServerExecution, requireConnectedServer } from "./server-access";
 
-import { withServerProvisioning } from "./server-provisioning";
+import { withComponentProvisioning, withServerProvisioning } from "./server-provisioning";
 
 export const ALLOWED_COMPONENTS = new Set(SYSTEM_COMPONENTS.filter(component => component.installable).map(component => component.name));
 const REMOVABLE_COMPONENTS = new Set(Object.keys(COMPONENT_UNINSTALLERS));
@@ -73,9 +73,10 @@ function resolveInfraComponents(): string[] {
     .map((c) => c.name);
 }
 
-async function checkServerComponents(ctx: ExecutionContext, serverId: string, names: string[], managed = false) {
+async function checkServerComponents(ctx: ExecutionContext, serverId: string, names: string[], managed: boolean, connectedVm: boolean) {
   return withServerExecution(ctx.organizationId, serverId, async (executor) => {
     const components = await checkComponents(executor, names);
+    if (connectedVm) return components.map(component => ({ ...component, installable: component.name === "edge", removable: false }));
     if (managed) return components.map(component => ({ ...component, installable: false, removable: false }));
     if (await needsDockerGroupRefresh(executor, components)) {
       const fresh = await sshManager.refreshAuthentication(serverId, executor);
@@ -116,7 +117,7 @@ async function checkServerComponents(ctx: ExecutionContext, serverId: string, na
  * Shared by the authenticated `/test-connection` and the pre-auth first-run
  * `/onboarding/test-connection` so both behave identically.
  */
-export async function runEphemeralConnectionTest(body: CreateServerInput, scope: { organizationId?: string; localBootstrap?: boolean } = {}) {
+export async function runEphemeralConnectionTest(body: SshServerInput, scope: { organizationId?: string; localBootstrap?: boolean } = {}) {
   const startedAt = Date.now();
   const built = await buildEphemeralSshConfig(body, scope);
 
@@ -137,7 +138,7 @@ export async function runEphemeralConnectionTest(body: CreateServerInput, scope:
 }
 
 
-export async function testConnection(ctx: ExecutionContext, body: CreateServerInput) {
+export async function testConnection(ctx: ExecutionContext, body: SshServerInput) {
 
   // Gate to org owner/admin: this endpoint connects to an arbitrary SSH host
   // from the request body (onboarding/setup wizard flow). Even non-Hono
@@ -165,7 +166,7 @@ export async function testConnection(ctx: ExecutionContext, body: CreateServerIn
  * Build an ephemeral SshConfig from request-body credentials for a one-off
  * connectivity check. Returns the config, or a Response when validation fails.
  */
-async function buildEphemeralSshConfig(body: CreateServerInput, scope: { organizationId?: string; localBootstrap?: boolean }) {
+async function buildEphemeralSshConfig(body: SshServerInput, scope: { organizationId?: string; localBootstrap?: boolean }) {
   const host = (body.sshHost as string)?.trim();
   if (!host) {
     return failSystem({ ok: false, message: "SSH host is required" }, 400);
@@ -237,6 +238,8 @@ export async function checkServer(ctx: ExecutionContext, serverId: string, body:
   const server = await repos.server.getInOrganization(serverId, ctx.organizationId);
   if (!server || (env.CLOUD_MODE && server.isLocal)) return failSystem({ error: "Server not found" }, 404);
   const managed = !!server.workspaceId;
+  const connectedVm = !managed && !!server.oblienCredentialId;
+  const providerComponents = connectedVm ? ["docker", "git", "edge"] : ["docker", "git"];
   const startedAt = Date.now();
 
 
@@ -262,8 +265,8 @@ export async function checkServer(ctx: ExecutionContext, serverId: string, body:
     return failSystem({ error: "Invalid component names" }, 400);
   }
 
-  if (!managed) await requireConnectedServer(ctx, serverId);
-  if (managed && valid?.some(name => !["docker", "git"].includes(name)))
+  if (!managed && !connectedVm) await requireConnectedServer(ctx, serverId);
+  if ((managed || connectedVm) && valid?.some(name => !providerComponents.includes(name)))
     return failSystem({ error: "Host software is managed by Openship Cloud", code: "CAPABILITY_UNAVAILABLE" }, 409);
   try {
     systemDebug("system-check",
@@ -272,17 +275,17 @@ export async function checkServer(ctx: ExecutionContext, serverId: string, body:
 
     let components;
     if (valid) {
-      components = await checkServerComponents(ctx, serverId, valid, managed);
+      components = await checkServerComponents(ctx, serverId, valid, managed, connectedVm);
     } else {
       // Check core required + all infrastructure components
       // Remote requirements come from the shared system policy. DEPLOY_MODE is
       // how this control plane runs, not what this target server needs.
-      const required = managed ? ["docker", "git"] : [...REMOTE_SERVER_REQUIRED_COMPONENTS];
-      const infra = managed ? [] : resolveInfraComponents();
+      const required = managed || connectedVm ? providerComponents : [...REMOTE_SERVER_REQUIRED_COMPONENTS];
+      const infra = managed || connectedVm ? [] : resolveInfraComponents();
       const requiredSet = new Set<string>(required);
       const allToCheck = [...required, ...infra.filter((n) => !requiredSet.has(n))];
 
-      const allResults = await checkServerComponents(ctx, serverId, allToCheck, managed);
+      const allResults = await checkServerComponents(ctx, serverId, allToCheck, managed, connectedVm);
 
       // Required components always shown; infra only shown when installed
       components = allResults
@@ -308,7 +311,7 @@ export async function checkServer(ctx: ExecutionContext, serverId: string, body:
     };
   } catch (err) {
     if (err instanceof OperationError) throw err;
-    if (managed) return failSystem({ error: safeErrorMessage(err), code: "MANAGED_SERVER_UNAVAILABLE" }, 502);
+    if (managed || connectedVm) return failSystem({ error: safeErrorMessage(err), code: "MANAGED_SERVER_UNAVAILABLE" }, 502);
     const message =
       err instanceof Error ? err.message : "Failed to connect to server";
     systemDebug("system-check", `check:failed ${message} (${formatDuration(startedAt)})`);
@@ -425,10 +428,10 @@ export function dependencyFailureMessage(component: string, missing: string[]): 
  * Returns: { success: boolean, component: string, version?: string, error?: string }
  */
 export async function installComponent(ctx: ExecutionContext, serverId: string, body: Parameters<ServerOperations["installComponent"]>[1]) {
-  return withServerProvisioning(ctx, serverId, () => installComponentUnderLock(serverId, body));
+  return withComponentProvisioning(ctx, serverId, [body.component], () => installComponentUnderLock(ctx.organizationId, serverId, body));
 }
 
-async function installComponentUnderLock(serverId: string, body: Parameters<ServerOperations["installComponent"]>[1]) {
+async function installComponentUnderLock(organizationId: string, serverId: string, body: Parameters<ServerOperations["installComponent"]>[1]) {
 
 
   
@@ -450,7 +453,7 @@ async function installComponentUnderLock(serverId: string, body: Parameters<Serv
   // a success-only `logs` would drop exactly the diagnostic the operator needs.
   const logs: string[] = [];
   try {
-    const outcome = await sshManager.withExecutor(serverId, async (executor) => {
+    const outcome = await withServerExecution(organizationId, serverId, async (executor) => {
       // This gate must run before deliverEdgeBeforeInstall: in development that
       // delivery builds the Edge image on the target and therefore needs Docker
       // itself. The adapter installer keeps its own guard for non-API callers.
@@ -574,7 +577,7 @@ export async function scanExposedPorts(ctx: ExecutionContext, serverId: string) 
   const server = await repos.server.getInOrganization(serverId, organizationId);
   if (!server || (env.CLOUD_MODE && server.isLocal)) return failSystem({ error: "Server not found" }, 404);
 
-  if (!server.workspaceId) {
+  if (!server.workspaceId && !server.oblienCredentialId) {
     await assertServerExecution(server);
     const reachable = await sshManager.probeReachable(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server-check.operations"); return false; });
     if (!reachable) {

@@ -810,7 +810,7 @@
   "managementPlans": {
     "checkingAccess": "Sunucu yönetimi erişimi kontrol ediliyor…",
     "accessUnavailable": "Sunucu yönetimi erişimi kontrol edilemedi",
-    "checkingAccessHint": "Bu çalışma alanını kontrol ederken SSH bilgilerinizi girebilirsiniz.",
+    "externalSlotsFull": "SSH sunucuları için ayrılan {count} yuvanın tümü kullanımda. Başka bir SSH sunucusu eklemek için sınırınızı artırın.",
     "label": "Destek planı",
     "basic": "Temel",
     "priority": "Öncelikli",
