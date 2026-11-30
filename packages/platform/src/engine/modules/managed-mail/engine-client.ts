@@ -1,5 +1,5 @@
 import { TtlCache } from "../../../state/cache";
-import { CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
+import { CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_DEDICATED_VM_HEADER, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
 import { createHash } from "node:crypto";
 import { diagnostics } from "@repo/core/diagnostics";
 import { AppError } from "@repo/core";
@@ -60,6 +60,10 @@ export async function engineResponse(
       "content-type": "application/json",
       ...(engine.customerProjectId && engine.placement === "dedicated" && !engine.tenant && path.includes("/webmail/") && { [CUSTOMER_WEBMAIL_PROJECT_HEADER]: engine.customerProjectId }),
       ...(engine.serviceId && { [MAIL_SERVICE_HEADER]: engine.serviceId }),
+      ...(!engine.tenant && engine.placement === "dedicated" && engine.dedicatedServiceId && engine.providerVmId && {
+        [MAIL_SERVICE_HEADER]: engine.dedicatedServiceId,
+        [MAIL_DEDICATED_VM_HEADER]: engine.providerVmId,
+      }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => {

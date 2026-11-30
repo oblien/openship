@@ -75,7 +75,7 @@ export function enrolledMailEngine(row: Service, fleet = dedicatedFleet()): Mail
   const hostname = mailHostname(domain);
   const expiry = row.order.worker.sshExpiresAt;
   return {
-    ...(expiry && { ensureInstallerAccess: async () => {
+    ...(expiry && { dedicatedServiceId: row.id, ensureInstallerAccess: async () => {
       if (Date.parse(expiry) <= Date.now()) await renewDedicatedWorkerAccess(row, fleet, new Date(), true);
     } }),
     origin: fleet.origin,

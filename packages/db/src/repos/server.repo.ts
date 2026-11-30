@@ -131,7 +131,7 @@ export function createServerRepo(db: Database) {
     },
 
     /** Create a new server */
-    async create(data: Omit<NewServer, "id" | "createdAt" | "updatedAt">): Promise<Server> {
+    async create(data: Omit<NewServer, "createdAt" | "updatedAt">): Promise<Server> {
       const [row] = await db
         .insert(servers)
         .values(data)
@@ -140,9 +140,9 @@ export function createServerRepo(db: Database) {
     },
 
     /** Only write a renewed credential if this row still belongs to the same SSH destination. */
-    async renewPinnedSshPassword(server: Server, encryptedPassword: string) {
+    async renewPinnedSshPassword(server: Server, encryptedPassword: string, mailInstallerBinding?: string) {
       if (!server.organizationId || !server.sshHost || !server.sshUser || !server.sshPort || !server.sshHostKey) return;
-      const [updated] = await db.update(servers).set({ sshPassword: encryptedPassword, updatedAt: new Date() }).where(and(
+      const [updated] = await db.update(servers).set({ sshPassword: encryptedPassword, mailInstallerBinding, updatedAt: new Date() }).where(and(
         eq(servers.id, server.id), eq(servers.organizationId, server.organizationId), server.name === null ? isNull(servers.name) : eq(servers.name, server.name),
         eq(servers.sshHost, server.sshHost), eq(servers.sshPort, server.sshPort), eq(servers.sshUser, server.sshUser),
         eq(servers.sshHostKey, server.sshHostKey), eq(servers.sshAuthMethod, "password"), eq(servers.sshTransport, "direct"),

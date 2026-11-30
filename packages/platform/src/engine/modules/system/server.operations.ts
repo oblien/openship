@@ -1,5 +1,6 @@
 import { serverSecurityResources } from "./server-security.operations";
 import { assertManagementAccess } from "../billing/management.service";
+import { dedicatedMailInstallerBinding } from "../managed-mail/installer-binding";
 import { verifyCustomerSshConnection } from "../../lib/customer-ssh";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
@@ -282,7 +283,8 @@ async function createConnectedServer(ctx: ExecutionContext, body: CreateServerIn
 
   assertNativeSshSettings(body);
   await assertOperatorSshAccess(body, ctx.organizationId);
-  const server = await repos.server.create({
+  const registration = {
+    id: crypto.randomUUID(),
     organizationId: ctx.organizationId,
     sshHostKey,
     name: body.name?.trim() || null,
@@ -299,7 +301,9 @@ async function createConnectedServer(ctx: ExecutionContext, body: CreateServerIn
     sshJumpHost: body.sshJumpHost?.trim() || null,
     sshTransport: normalizeSshTransport(body.sshTransport),
     sshArgs: body.sshArgs?.trim() || null,
-  });
+  };
+  const mailInstallerBinding = body.sshHostFingerprint && dedicatedMailInstallerBinding(ctx, registration);
+  const server = await repos.server.create({ ...registration, mailInstallerBinding });
 
   sshManager.invalidate(server.id);
   await invalidateOpenRestyPaths(server.id);
@@ -323,6 +327,7 @@ async function createConnectedServer(ctx: ExecutionContext, body: CreateServerIn
       sshAuthMethod: server.sshAuthMethod,
       sshJumpHost: server.sshJumpHost,
       sshTransport: server.sshTransport,
+      ...(mailInstallerBinding && { dedicatedMailEnrolled: true }),
     },
   });
 
@@ -459,7 +464,7 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   }
 
   const updated = body.sshHostFingerprint
-    ? await repos.server.renewPinnedSshPassword(existing, patch.sshPassword as string)
+    ? await repos.server.renewPinnedSshPassword(existing, patch.sshPassword as string, dedicatedMailInstallerBinding(ctx, existing))
     : await repos.server.update(id, patch);
   if (!updated) return failServer({ error: "The registered SSH destination changed." }, 409);
   // Metadata-only edits must not terminate retained terminals, builds or deployments.
@@ -491,6 +496,7 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   if (body.sshArgs !== undefined) auditAfter.sshArgs = updated?.sshArgs ?? null;
   // Sentinels for credential rotation (no values).
   if (body.sshPassword !== undefined) auditAfter.sshPasswordChanged = true;
+  if (updated.mailInstallerBinding && updated.mailInstallerBinding !== existing.mailInstallerBinding) auditAfter.dedicatedMailEnrolled = true;
   if (body.sshPrivateKey !== undefined) auditAfter.sshPrivateKeyChanged = true;
   if (body.sshKeyPassphrase !== undefined) auditAfter.sshKeyPassphraseChanged = true;
 
