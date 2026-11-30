@@ -215,13 +215,14 @@ async function summary(
   const customerApp = row.order?.webmailProjectId ? await customerWebmailStatus(row) : null;
   const project = customerApp?.projectId ? { webmailProjectId: customerApp.projectId } : {};
   if (row.provisioning) {
+    const address = customerApp ? customerApp.address : row.order?.webmailAddress;
     return {
       id: row.id,
       ...project,
       ...(row.orderState === "funded" && row.order?.webmailOwner === "customer" &&
-        (!row.engine || row.order.webmailAddress) && {
+        (!row.engine || address || customerApp) && {
           webmailSetup: {
-            address: row.order.webmailAddress, hostname: customerApp?.hostname || undefined, inboxDomainDraft: row.order.inboxDomainDraft,
+            address, hostname: address && !row.order.webmailDraft && customerApp?.hostname || undefined, inboxDomainDraft: row.order.inboxDomainDraft, inboxSenderId: row.order.inboxSenderId,
             ...(row.order.reservedGrant && !row.cloudServerId && !reservedMailGrant(org)?.fundedVm && { needsHostAssignment: true as const }),
           },
         }),

@@ -92,6 +92,13 @@ export function createManagedMailRepo(db: Database) {
         .where(and(eq(services.organizationId, org), eq(services.id, id)));
       return row ?? null;
     },
+    async forWebmailProject(org: string, projectId: string) {
+      const [row] = await db.select().from(services).where(and(
+        eq(services.organizationId, org), eq(services.placement, "dedicated"), eq(services.orderState, "funded"),
+        sql`${services.order}->>'webmailProjectId' = ${projectId}`,
+      )).limit(1);
+      return row;
+    },
     async orders(org: string) {
       return db
         .select()

@@ -5395,7 +5395,7 @@
     "PUT /api/mail/managed/services/:serverId/inbox-domain": {
       "page": "mail",
       "section": "Hosted mail",
-      "description": "Save a mailbox domain draft with `draft: true`, or verify the ownership TXT and host AAAA to bind the domain to the dedicated VM."
+      "description": "Save a dedicated mailbox domain with `draft: true`. To enable sending, include its workspace `senderId` on both save and verification requests (requires `billing:admin`). Verification checks domain ownership, the host AAAA, and any requested sending records before installation."
     },
     "POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan": {
       "page": "mail",

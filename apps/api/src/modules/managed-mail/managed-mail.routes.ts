@@ -109,12 +109,17 @@ function cloudRoute(
 
 async function serviceSummary(org: string, c: Context, scope: "service" | "plans" = "service") {
   const ctx = getRequestContext(c);
-  return mailServiceSummary(
+  const summary = await mailServiceSummary(
     org,
     c.req.param("serverId"),
     id => checkPermissionOnResource(ctx, { resourceType: "mail_server", resourceId: id, action: "read" }),
     scope,
   );
+  const service = summary.service;
+  if (service?.webmailProjectId && !await checkPermissionOnResource(ctx, {
+    resourceType: "project", resourceId: service.webmailProjectId, action: "read",
+  })) delete service.webmailProjectId;
+  return summary;
 }
 cloudRoute("get", "/managed", { tag: "mail_server:list" }, serviceSummary);
 cloudRoute("get", "/managed/plans", { tag: "mail_server:list" }, (org, c) => serviceSummary(org, c, "plans"));
@@ -128,8 +133,9 @@ cloudRoute("put", "/managed/reservation/webmail-address", {
 cloudRoute("put", "/managed/services/:serverId/inbox-domain", {
   tag: "mail_server:admin", ids: { mail_server: "serverId" }, body: DedicatedInboxDomainInput, rateLimit: "billing-portal",
 }, async (org, c) => {
-  const { domain, draft } = await c.req.json<Static<typeof DedicatedInboxDomainInput>>();
-  return configureInboxDomain(org, c.req.param("serverId")!, domain, draft);
+  const { domain, draft, senderId } = await c.req.json<Static<typeof DedicatedInboxDomainInput>>();
+  if (senderId) await permission.assert(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
+  return configureInboxDomain(org, c.req.param("serverId")!, domain, draft, senderId);
 });
 // Linked consoles read records from their mail service, then use the DNS connection
 // belonging to the same workspace as their deployment DNS settings.
@@ -151,7 +157,7 @@ const inboxDnsSpec = { tag: "mail_server:admin", ids: { mail_server: "serverId" 
 const resolveInboxRecords = async (org: string, c: Context) => {
   const input = await c.req.json<Static<typeof InboxDnsInput>>();
   if (input.senderId) {
-    if (input.stage !== "ownership") throw new AppError("Sender records belong to domain verification.", 400);
+    if (input.stage === "receiving") throw new AppError("Sender records belong to domain verification.", 400);
     await permission.assert(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
   }
   const records = await inboxDnsRecords(org, c.req.param("serverId")!, input);

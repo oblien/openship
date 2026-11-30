@@ -208,6 +208,7 @@ export const ProjectDetailsSchema = Type.Object({
   project: Type.Intersect([
     ProjectSchema,
     Type.Object({
+      managedMailServiceId: Type.Optional(Type.String()),
       routingClaims: Type.Optional(Type.Array(ProjectRoutingClaimSchema)),
       routingRetry: Type.Optional(Type.Union([ProjectRoutingRetrySchema, Type.Null()])),
       serviceCount: Type.Integer({ minimum: 0 }),

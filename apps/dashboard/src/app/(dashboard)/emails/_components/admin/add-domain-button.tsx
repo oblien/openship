@@ -1,6 +1,6 @@
-import { type ComponentProps, useContext, useEffect, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { isValidCustomHostname } from "@repo/core";
-import { isManagedMailId, managedMailDomainProof, managedInboxMx, type SendingDomainStatus } from "@repo/contracts/managed-mail";
+import { dedicatedInboxRecords, isValidInboxDomain, isManagedMailId, managedMailDomainProof, managedInboxMx, type SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { DomainSetupLayout } from "./domain-setup-card";
 import { useSenderDomain } from "./sender-domain-form";
 import { SenderDomainDetailSkeleton } from "./sender-domain-skeleton";
@@ -71,7 +71,15 @@ type DomainFormProps = {
   serverId: string;
   storageLimitMB?: number;
   mailHost?: string;
-  onCancel: () => void;
+  installation?: {
+    draft?: string;
+    ipv6?: string;
+    allowSending: boolean;
+    hostStatus?: ReactNode;
+    saveDraft(domain: string, senderId?: string): Promise<void>;
+    verify(domain: string, senderId?: string): Promise<void>;
+  };
+  onCancel?: () => void;
   onCreated: (domain: string) => void;
 };
 
@@ -81,7 +89,7 @@ export function HostedDomainSetup({ senderId, ...form }: DomainFormProps & { sen
   if (senderId && sender.error) return <div role="alert" className="space-y-3">
     <p className="text-sm text-danger">{sender.error}</p>
     <Button size="sm" variant="secondary" onClick={sender.refresh}>{t.actions.retry}</Button>
-    <Button size="sm" variant="ghost" onClick={form.onCancel}>{t.chrome.window.back}</Button>
+    {form.onCancel && <Button size="sm" variant="ghost" onClick={form.onCancel}>{t.chrome.window.back}</Button>}
   </div>;
   if (senderId && !sender.data) return <SenderDomainDetailSkeleton dns />;
   return <CreateDomainForm {...form} initialSender={sender.data ?? undefined} />;
@@ -93,28 +101,32 @@ function CreateDomainForm({
   mailHost,
   onCancel,
   initialSender,
+  installation,
   onCreated,
 }: DomainFormProps & { initialSender?: SendingDomainStatus }) {
   const { showToast } = useToast();
   const { t } = useI18n();
-  const initialDomain = initialSender?.domain;
+  const initialDomain = initialSender?.domain ?? installation?.draft;
   const [domain, setDomain] = useState(initialDomain ?? "");
-  const [withSending, setWithSending] = useState(!initialDomain);
+  const existingSender = !!initialSender && !installation;
+  const canChooseSending = (installation?.allowSending ?? true) && !existingSender;
+  const [withSending, setWithSending] = useState(canChooseSending && (!initialDomain || !!initialSender));
   const [sender, setSender] = useState(initialSender);
-  const selectedSender = (initialSender || withSending) ? sender : undefined;
+
   const [inboxCreated, setInboxCreated] = useState(false);
   const organization = useRef(getActiveOrganizationId()).current;
   const [description, setDescription] = useState("");
   const [defaultQuotaGB, setDefaultQuotaGB] = useState("");
   const hostname = domain.trim().toLowerCase();
-  const managed = isManagedMailId(serverId);
+  const selectedSender = (withSending || existingSender) && sender?.domain === hostname ? sender : undefined;
+  const managed = !!installation || isManagedMailId(serverId);
   const Form = managed ? InlineAdminForm : FormModalContent;
-  const valid = !hostname.startsWith("*") && isValidCustomHostname(hostname);
+  const valid = installation ? isValidInboxDomain(hostname) : !hostname.startsWith("*") && isValidCustomHostname(hostname);
   const [review, setReview] = useState(!!initialDomain && managed && valid);
   const [applyingDns, setApplyingDns] = useState(false);
   const submitting = useRef(false);
   const { dialog, onKeyDown } = useDialogFocus(() => {
-    if (!submitting.current && !applyingDns) onCancel();
+    if (!submitting.current && !applyingDns) onCancel?.();
   }, !managed);
   const mounted = useRef(true);
   useEffect(() => {
@@ -125,19 +137,31 @@ function CreateDomainForm({
   const content = useRef<HTMLDivElement>(null);
   const copy = t.emails.cloudClient.domainWizard;
   const create = t.emailsAdmin.domains.create;
-  const title = review
-    ? t.emailsAdmin.overview.reviewDns
-    : initialDomain
-      ? t.emails.cloudClient.addInboxDomain
-      : create.title;
+  let title = create.title;
+  if (review) title = t.emailsAdmin.overview.reviewDns;
+  else if (installation) title = t.emails.cloudClient.addMailboxDomain;
+  else if (existingSender) title = t.emails.cloudClient.addInboxDomain;
   const needsProof = !selectedSender || selectedSender.state === "pending_dns";
+  let submitLabel = create.submit;
+  if (managed) submitLabel = t.emailsAdmin.overview.reviewDns;
+  if (review) submitLabel = needsProof ? copy.verifyAndAdd : copy.continueDns;
+  if (inboxCreated && selectedSender) {
+    submitLabel = selectedSender.state === "ready" ? t.emails.cloudClient.enableSending : t.emailsAdmin.dns.verify;
+  } else if (installation && review) {
+    submitLabel = installation.ipv6 ? "Verify and set up mail" : t.emailsAdmin.dns.verify;
+    if (!installation.ipv6 && !selectedSender) submitLabel = t.emails.cloudClient.mailboxDomainSaved;
+  }
   const reviewRecords: DisplayDnsRecord[] = selectedSender
     ? senderRecordRows(selectedSender, t.emails.cloudClient.verification.records)
     : [{ type: "TXT", ...managedMailDomainProof(serverId, hostname) }];
-  if (mailHost) reviewRecords.push({ ...managedInboxMx(hostname, mailHost), note: copy.cutover });
+  if (installation?.ipv6 && valid) {
+    const { aaaa, mx } = dedicatedInboxRecords(serverId, hostname, installation.ipv6);
+    reviewRecords.push(aaaa, { ...mx, note: copy.cutover });
+  } else if (mailHost) reviewRecords.push({ ...managedInboxMx(hostname, mailHost), note: copy.cutover });
   const awaitingSigning = selectedSender?.state === "pending_dns" && selectedSender.records.length === 1 && selectedSender.records[0].type === "TXT";
   const recordList = <>
     {reviewRecords.length > 0 && <DnsRecordsPanel domain={hostname} records={reviewRecords} />}
+    {installation && !installation.ipv6 && <p role="status" className="mt-3 text-sm text-muted-foreground">{t.emails.cloudClient.awaitingMailAddress}</p>}
     {awaitingSigning && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{copy.senderNext}</p>}
     {selectedSender && needsProof && !selectedSender.records.length &&
       <p role="status" className="text-sm text-muted-foreground">{interpolate(t.emailsAdmin.dns.noRecordsFor, { domain: hostname })}</p>}
@@ -148,9 +172,9 @@ function CreateDomainForm({
   }, [review, initialDomain]);
 
   const submit = async () => {
-    if (organization !== getActiveOrganizationId()) return onCancel();
+    if (organization !== getActiveOrganizationId()) return onCancel?.();
     const active = () => mounted.current && organization === getActiveOrganizationId();
-    if (!inboxCreated) {
+    if (!installation && !inboxCreated) {
       const res = await mailAdminApi.domains.create(serverId, {
         domain: hostname,
         ...(managed && selectedSender && { senderId: selectedSender.id }),
@@ -161,24 +185,38 @@ function CreateDomainForm({
       setInboxCreated(true);
       if (res.dnsWarning) showToast(res.dnsWarning, "error");
     }
-    if (managed && selectedSender) {
-      // Domain creation already checked ownership. Read the signing records it
-      // unlocked; ask the provider to verify again only on the next user action.
-      const result = selectedSender.state === "ready" ? selectedSender : inboxCreated
-        ? await managedMailApi.verify(selectedSender.id) : await managedMailApi.sender(selectedSender.id);
+    if (managed && selectedSender && selectedSender.state !== "ready") {
+      // Creating a hosted inbox checks ownership and can unlock signing records.
+      // Read that result before asking the provider to verify on a subsequent action.
+      const check = !!installation || inboxCreated;
+      let result: SendingDomainStatus;
+      try {
+        result = check ? await managedMailApi.verify(selectedSender.id) : await managedMailApi.sender(selectedSender.id);
+      } catch (error) {
+        if (active() && check) {
+          const latest = await managedMailApi.sender(selectedSender.id).catch(() => null);
+          if (active() && latest) setSender(latest);
+        }
+        throw error;
+      }
       if (!active()) return;
       setSender(result);
-      if (result.state !== "ready") return;
-      await managedMailApi.connect(serverId, result.id);
-      if (!active()) return;
+      if (result.state !== "ready") {
+        if (installation) throw new Error(t.emails.cloudClient.verification.propagationHint);
+        return;
+      }
     }
+    if (installation) await installation.verify(hostname, selectedSender?.id);
+    else if (managed && selectedSender) await managedMailApi.connect(serverId, selectedSender.id);
+    if (!active()) return;
     onCreated(hostname);
   };
 
   const fields = (
     <div className={managed ? "space-y-5 rounded-2xl bg-card p-5 sm:p-6" : "space-y-4"}>
-      <Field label={t.emailsAdmin.domains.create.domainLabel}>
+      <Field label={create.domainLabel} hint={managed ? create.domainHint : undefined}>
         <Input
+          name="domain"
           ref={input}
           variant="filled"
           type="text"
@@ -187,14 +225,14 @@ function CreateDomainForm({
           spellCheck={false}
           dir="ltr"
           required
-          readOnly={!!initialDomain}
+          readOnly={existingSender}
           value={domain}
           onChange={(e) => setDomain(e.target.value)}
           placeholder="acme.com"
         />
       </Field>
-      {managed && !initialDomain && (
-        <div className="flex items-center justify-between gap-4 border-b border-border/60 pb-4">
+      {managed && canChooseSending && (
+        <div className="flex items-center justify-between gap-4 not-last:border-b not-last:border-border/60 not-last:pb-4">
           <div><span className="flex items-center gap-2 text-sm">
             <Icon name="send" className="size-4 text-muted-foreground" />
             {t.emails.cloudClient.setupReplies}
@@ -208,7 +246,7 @@ function CreateDomainForm({
           />
         </div>
       )}
-      <details>
+      {!installation && <details>
         <DisclosureSummary className="text-sm text-muted-foreground">
           {t.emailsAdmin.panel.tabs.advanced}
         </DisclosureSummary>
@@ -230,7 +268,7 @@ function CreateDomainForm({
             onChange={setDefaultQuotaGB}
           />
         </div>
-      </details>
+      </details>}
     </div>
   );
 
@@ -248,14 +286,7 @@ function CreateDomainForm({
         key={review ? "verification" : "details"}
         title={title}
         description={review ? (selectedSender?.state === "ready" ? hostname + " · " + t.emails.cloudClient.ownershipVerified : undefined) : t.emailsAdmin.domains.description}
-        submitLabel={inboxCreated && selectedSender
-          ? (selectedSender.state === "ready" ? t.emails.cloudClient.enableSending : t.emailsAdmin.dns.verify)
-          : managed
-            ? review
-              ? (needsProof ? copy.verifyAndAdd : copy.continueDns)
-              : t.emailsAdmin.overview.reviewDns
-            : create.submit
-        }
+        submitLabel={submitLabel}
         submittingLabel={
           review
             ? t.emails.cloudClient.verification.checking
@@ -264,15 +295,20 @@ function CreateDomainForm({
               : create.submitting
         }
         onSubmit={async () => {
-          if (organization !== getActiveOrganizationId()) return onCancel();
+          if (organization !== getActiveOrganizationId()) return onCancel?.();
           submitting.current = true;
           try {
             if (managed && !review) {
-              if (withSending && !initialSender) {
-                const result = await managedMailApi.domain(hostname);
+              let identity = selectedSender;
+              if (withSending && !identity) {
+                identity = await managedMailApi.domain(hostname);
                 if (!mounted.current) return;
-                if (organization !== getActiveOrganizationId()) return onCancel();
-                setSender(result);
+                if (organization !== getActiveOrganizationId()) return onCancel?.();
+                setSender(identity);
+              }
+              if (installation) {
+                await installation.saveDraft(hostname, identity?.id);
+                if (!mounted.current || organization !== getActiveOrganizationId()) return;
               }
               setReview(true);
             } else {
@@ -284,22 +320,23 @@ function CreateDomainForm({
         }}
         onCancel={inboxCreated ? () => onCreated(hostname) : review ? () => setReview(false) : onCancel}
         cancelLabel={inboxCreated ? t.emailsAdmin.shared.close : review ? t.chrome.window.back : undefined}
-        disabled={applyingDns || (managed ? !valid : !hostname)}
+        disabled={applyingDns || (managed ? !valid : !hostname) || (!!installation && review && !installation.ipv6 && !selectedSender)}
         cancelDisabled={applyingDns}
       >
         {inboxCreated && selectedSender && selectedSender.state !== "ready" && (
           <p role="status" className="text-sm text-muted-foreground">{t.emails.cloudClient.verification.propagationHint}</p>
         )}
         {review ? (
-          needsProof || selectedSender?.records.length ? (
-            <InboxDnsSetup serviceId={serverId} domain={hostname} stage="ownership"
+          installation || needsProof || selectedSender?.records.length ? (
+            <InboxDnsSetup serviceId={serverId} domain={hostname} stage={installation ? "setup" : "ownership"}
               senderId={selectedSender?.id} onApplyingChange={setApplyingDns}>
               {recordList}
             </InboxDnsSetup>
           ) : recordList
         ) : (
-          managed ? <DomainSetupLayout mode="hosted" sending={withSending || !!initialSender}>{fields}</DomainSetupLayout> : fields
+          managed ? <DomainSetupLayout mode="hosted" sending={withSending || existingSender}>{fields}</DomainSetupLayout> : fields
         )}
+        {installation?.hostStatus && <div className="text-sm text-muted-foreground">{installation.hostStatus}</div>}
       </Form>
     </div>
   );

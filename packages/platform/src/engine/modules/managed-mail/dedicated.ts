@@ -248,8 +248,12 @@ export async function saveWebmailAddress(org: string, serviceId: string | null, 
     }
     dedicated(row);
     await requireDedicatedSetupPlan(row);
-    if (row.order.webmailProjectId || row.engine)
+    if (row.engine)
       throw new AppError("Setup has advanced. Refresh to manage the Webmail App address.", 409);
+    if (row.order.webmailProjectId) {
+      const { configureDraftWebmailRoute } = await import("./customer-webmail");
+      await configureDraftWebmailRoute(row, address);
+    }
     await repos.managedMail.updateOrder(org, row.id, { order: { ...row.order, webmailAddress: address } });
     return { serviceId: row.id, address };
   });

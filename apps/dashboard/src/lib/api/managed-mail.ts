@@ -52,8 +52,8 @@ export const managedMailApi = {
   saveWebmailAddress: (id: string | null, address: WebmailAddress) =>
     api.put<{ serviceId: string; address: WebmailAddress }>(
       (id ? "mail/managed/services/" + encodeURIComponent(id) : "mail/managed/reservation") + "/webmail-address", address),
-  configureInboxDomain: (id: string, domain: string, draft?: true) =>
-    api.put<{ domain: string }>(inboxDomainPath(id), { domain, ...(draft && { draft }) }),
+  configureInboxDomain: (id: string, domain: string, draft?: true, senderId?: string) =>
+    api.put<{ domain: string }>(inboxDomainPath(id), { domain, ...(draft && { draft }), ...(senderId && { senderId }) }),
   inboxDnsPlan: (id: string, input: InboxDnsRequest) =>
     api.post<{ data: DnsPlanResult }>(inboxDomainPath(id) + "/dns/plan", input),
   inboxDnsApply: (id: string, input: InboxDnsRequest) =>

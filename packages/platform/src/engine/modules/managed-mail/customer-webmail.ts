@@ -1,14 +1,15 @@
 import { CLOUD_DOCKER_IMAGE } from "@repo/adapters";
 import { AppError } from "@repo/core";
-import { dedicatedVmNamespace } from "@repo/core/managed-mail";
+import { dedicatedVmNamespace, type WebmailAddress } from "@repo/core/managed-mail";
 import { repos } from "@repo/db";
+import { resolveServicePublicEndpoints } from "../../lib/public-endpoints";
 import { buildBackgroundContext } from "../../lib/background-context";
 import { requireWorkspaceServer } from "../../lib/cloud-workspace-scope";
 import { resolveOrgOwner } from "../../lib/org-actor";
 import { requestBuildAccess } from "../deployments/build.service";
-import { draftDedicatedWebmailApp, installDedicatedWebmailApp, summarizeWebmailProject, WEBMAIL_TEMPLATE_ID } from "../mail/webmail/webmail-install.service";
+import { draftDedicatedWebmailApp, installDedicatedWebmailApp, setDraftWebmailRoute, summarizeWebmailProject, WEBMAIL_TEMPLATE_ID } from "../mail/webmail/webmail-install.service";
 import { dedicatedCoverage, orderLock } from "./dedicated";
-import { dedicated, type Binding, type Order } from "./dedicated-contract";
+import { customerOwnsWebmail, dedicated, type Binding, type Order } from "./dedicated-contract";
 
 async function assignedProject(row: Order) {
   const id = row.order.webmailProjectId;
@@ -29,14 +30,51 @@ async function assignedProject(row: Order) {
     ? project : null;
 }
 
+/** The reverse link uses the same organization, VM and Apps workspace checks as fulfillment. */
+export async function dedicatedServiceForProject(org: string, projectId: string) {
+  const row = await repos.managedMail.forWebmailProject(org, projectId);
+  if (!row) return;
+  dedicated(row);
+  if (await assignedProject(row)) return row.id;
+}
+
+async function appDraftAddress(project: NonNullable<Awaited<ReturnType<typeof assignedProject>>>): Promise<WebmailAddress | undefined> {
+  const services = await repos.service.listByProject(project.id);
+  for (const service of services) {
+    const endpoint = resolveServicePublicEndpoints(service, { projectSlug: project.slug }).find(route => !route.redirectTo);
+    if (endpoint?.domainType === "free" && endpoint.domain) return { mode: "free", domain: endpoint.domain };
+    if (endpoint?.customDomain) return { mode: "custom", customDomain: endpoint.customDomain };
+  }
+}
+
+export async function hasDedicatedWebmailAddress(row: Order) {
+  if (!row.order.webmailDraft) return !!row.order.webmailAddress;
+  const project = await assignedProject(row);
+  return !!project && !!await appDraftAddress(project);
+}
+
+export async function configureDraftWebmailRoute(row: Order, address: WebmailAddress) {
+  const project = row.order.webmailDraft && await assignedProject(row);
+  if (!project || project.activeDeploymentId || await repos.deployment.findLatestByProject(project.id))
+    throw new AppError("Manage this address in the Webmail App’s Domains tab.", 409);
+  const current = await appDraftAddress(project);
+  if (current) {
+    if (current.mode === address.mode && (current.mode === "free" ? address.mode === "free" && current.domain === address.domain :
+      address.mode === "custom" && current.customDomain === address.customDomain)) return;
+    throw new AppError("Manage this address in the Webmail App’s Domains tab.", 409);
+  }
+  await setDraftWebmailRoute(await webmailContext(row.organizationId), project, address);
+}
+
 export async function customerWebmailStatus(row: Binding) {
   dedicated(row);
   const project = await assignedProject(row);
   if (!project) return null;
-  return summarizeWebmailProject(project, row.hostname?.replace(/^mail\./, "") ?? null);
+  const summary = await summarizeWebmailProject(project, row.hostname?.replace(/^mail\./, "") ?? null);
+  return { ...summary, address: row.order.webmailDraft ? await appDraftAddress(project) : row.order.webmailAddress };
 }
 
-async function webmailContext(org: string) {
+export async function webmailContext(org: string) {
   const owner = await resolveOrgOwner(org, "throw");
   return buildBackgroundContext({ organizationId: org, userId: owner!.userId, membershipId: owner!.id, label: "dedicated-mail" });
 }
@@ -45,8 +83,8 @@ export async function prepareCustomerWebmailDraft(org: string, serviceId: string
   return orderLock(org).run(async () => {
     const row = await repos.managedMail.service(org, serviceId);
     dedicated(row);
-    if (!row.provisioning || row.orderState !== "funded" || !row.order.worker || !row.cloudServerId || row.engine ||
-        !row.order.webmailAddress || row.order.webmailProjectId || !await dedicatedCoverage(row)) return;
+    if (!row.provisioning || row.orderState !== "funded" || !row.cloudServerId || row.engine ||
+        !customerOwnsWebmail(row.order) || row.order.webmailProjectId || !await dedicatedCoverage(row)) return;
     const workspace = await repos.cloudWorkspace.attachDedicatedMailVm(org, row.id, row.cloudServerId, CLOUD_DOCKER_IMAGE);
     const server = await requireWorkspaceServer(org, workspace.id);
     const projectId = await draftDedicatedWebmailApp(await webmailContext(org), server.id, row.id, row.order.webmailAddress);

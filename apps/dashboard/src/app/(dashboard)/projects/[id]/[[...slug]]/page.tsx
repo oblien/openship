@@ -19,6 +19,7 @@ import { ProjectTopologyPage } from "@/components/topology/ProjectTopologyPage";
 import { DomainSection } from "../components/DomainSection";
 import { ProjectSidebar, ProjectMobileTabs } from "../components/ProjectSidebar";
 import { ProjectTabSections } from "../components/ProjectTabSections";
+import { DedicatedMailApp } from "../../../emails/_components/cloud-mail-client";
 import { DraftProjectView } from "../components/DraftProjectView";
 import { DeletionModal } from "../components/DeletionModal";
 import { environmentErrorMessage, environmentWizardHref } from "../components/environment-next";
@@ -1112,9 +1113,11 @@ const ProjectSettingsContent = () => {
     // has no activeDeploymentId — that's the discriminator vs. a live delete.
     (projectData.deletionInProgress && !projectData.activeDeploymentId) ||
     (status === "deleting" && !projectData.activeDeploymentId);
-  // Configured drafts can inspect their services in Topology before deploying.
-  // Other draft tabs keep the focused setup screen, including stale runtime links.
-  if (isNeverDeployed && activeTab !== "topology" && activeTab !== "actions") {
+  // A Webmail App owns its login route as soon as its catalog draft exists.
+  const webmailDomains = projectData.isApp && projectData.appTemplateId === "webmail" && activeTab === "domains" && !projectData.deletionInProgress && !projectData.deletedAt;
+  if (activeTab === "overview" && projectData.managedMailServiceId && !projectData.deletedAt && !projectData.deletionInProgress && !deletionNotice)
+    return <DedicatedMailApp projectId={id} serviceId={projectData.managedMailServiceId} />;
+  if (isNeverDeployed && !webmailDomains && activeTab !== "topology" && activeTab !== "actions") {
     return (
       <PageContainer className="@container/project-draft">
         {deletionNotice}

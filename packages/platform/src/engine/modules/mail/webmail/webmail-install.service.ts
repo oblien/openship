@@ -65,6 +65,7 @@ import { authorization } from "../../../lib/authorization";
 import { listProjectRouteRows } from "../../domains/project-route.service";
 import { MAIL_DOMAIN_OWNER } from "../../../lib/domain-ssl";
 import { resolveTargetPlatform, disposePlatform } from "../../../lib/deployment-runtime";
+import { updateProject } from "../../projects/project-crud.service";
 import { updateService } from "../../services/service.service";
 import { mutateState, readState, type MailServerState } from "../mail-state";
 
@@ -461,15 +462,22 @@ async function reapplyRouting(
 }
 
 /** Create the ordinary Apps draft so its Domains tab is available before mail installation. */
-export async function draftDedicatedWebmailApp(ctx: RequestContext, serverId: string, serviceId: string, address: WebmailAddress) {
+export async function draftDedicatedWebmailApp(ctx: RequestContext, serverId: string, serviceId: string, address?: WebmailAddress) {
   await webmailDeploymentTarget(ctx, { deployTarget: "cloud", serverId });
   const template = await requireWebmailTemplate(ctx.organizationId);
   const installed = await installApp(ctx, {
     templateId: WEBMAIL_TEMPLATE_ID, serverId, name: "Webmail " + serviceId,
-    routes: [{ ...webmailEndpoint(template), ...address }],
+    routes: address ? [{ ...webmailEndpoint(template), ...address }] : [],
   });
   if (installed.kind !== "template") throw new AppError("The Webmail App is unavailable.", 409);
+  // Keep the order-specific slug for retries while giving the App a readable display name.
+  await updateProject(installed.projectId, { name: "OpenShip Mail" }, ctx.organizationId);
   return installed.projectId;
+}
+
+export async function setDraftWebmailRoute(ctx: RequestContext, project: Project, address: WebmailAddress) {
+  const template = await requireWebmailTemplate(ctx.organizationId);
+  await reapplyRouting(ctx, template, project, [{ ...webmailEndpoint(template), ...address }]);
 }
 
 /** Fulfill a dedicated order through the same catalog, settings and deploy pipeline as Apps. */

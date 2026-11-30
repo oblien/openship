@@ -129,7 +129,7 @@ export interface ManagedMailSummary {
   reservedHostingAvailable?: boolean;
   reservedGrant?: { plan: PaidMailPlan; serviceId?: string };
   service:
-    | (MailboxHost & { id: string; webmailProjectId?: string; webmailSetup?: { address?: WebmailAddress; hostname?: string; inboxDomainDraft?: string; needsHostAssignment?: true }; customerDns?: { ipv6: string; domain?: string } } & (
+    | (MailboxHost & { id: string; webmailProjectId?: string; webmailSetup?: { address?: WebmailAddress; hostname?: string; inboxDomainDraft?: string; inboxSenderId?: string; needsHostAssignment?: true }; customerDns?: { ipv6: string; domain?: string } } & (
           | { provisioning: "payment" | "vm" | "network" | "install" }
           | { provisioning?: undefined; hostname: string; webmailUrl: string | null }
         ))
@@ -166,6 +166,7 @@ export const mailSenderId = Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" });
 export const DedicatedInboxDomainInput = Type.Object({
   ...SendingDomainInput.properties,
   draft: Type.Optional(Type.Literal(true)),
+  senderId: Type.Optional(mailSenderId),
 }, { additionalProperties: false });
 export const InboxDnsInput = Type.Object({
   ...SendingDomainInput.properties,
