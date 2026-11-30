@@ -18,6 +18,7 @@ import {
   MailChangeCancelInput,
   MailCheckoutInput,
   MailPlacementInput,
+  WebmailAddressInput,
   SendingDomainInput,
   InboxDnsInput,
   ManagedTestEmailInput,
@@ -60,6 +61,7 @@ import { getRequestContext } from "../../lib/request-context";
 import {
   dedicatedCheckout,
   manageDedicatedOrder,
+  saveWebmailAddress,
 } from "@repo/platform/engine/modules/managed-mail/dedicated";
 import { checkPermissionOnResource, permission } from "../../lib/permission";
 import type { PermissionSpec } from "../../lib/route-permission";
@@ -116,6 +118,12 @@ async function serviceSummary(org: string, c: Context, scope: "service" | "plans
 cloudRoute("get", "/managed", { tag: "mail_server:list" }, serviceSummary);
 cloudRoute("get", "/managed/plans", { tag: "mail_server:list" }, (org, c) => serviceSummary(org, c, "plans"));
 cloudRoute("get", "/managed/services/:serverId", { tag: "mail_server:list" }, serviceSummary);
+cloudRoute("put", "/managed/services/:serverId/webmail-address", {
+  tag: "mail_server:admin", ids: { mail_server: "serverId" }, body: WebmailAddressInput,
+}, async (org, c) => saveWebmailAddress(org, c.req.param("serverId")!, await c.req.json()));
+cloudRoute("put", "/managed/reservation/webmail-address", {
+  tag: "billing:admin", body: WebmailAddressInput,
+}, async (org, c) => saveWebmailAddress(org, null, await c.req.json()));
 cloudRoute("put", "/managed/services/:serverId/inbox-domain", {
   tag: "mail_server:admin", ids: { mail_server: "serverId" }, body: SendingDomainInput, rateLimit: "billing-portal",
 }, async (org, c) =>

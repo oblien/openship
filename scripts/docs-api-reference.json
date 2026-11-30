@@ -5382,6 +5382,16 @@
       "section": "Hosted mail",
       "description": "Read the selected mail service and its provisioning state."
     },
+    "PUT /api/mail/managed/reservation/webmail-address": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save the Webmail App address for the organization's dedicated mail grant."
+    },
+    "PUT /api/mail/managed/services/:serverId/webmail-address": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Choose the dedicated Webmail App address before setting up mailbox domains."
+    },
     "PUT /api/mail/managed/services/:serverId/inbox-domain": {
       "page": "mail",
       "section": "Hosted mail",

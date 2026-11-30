@@ -5,8 +5,8 @@ import { buildBackgroundContext } from "../../lib/background-context";
 import { requireWorkspaceServer } from "../../lib/cloud-workspace-scope";
 import { resolveOrgOwner } from "../../lib/org-actor";
 import { requestBuildAccess } from "../deployments/build.service";
-import { installDedicatedWebmailApp, summarizeWebmailProject, WEBMAIL_TEMPLATE_ID } from "../mail/webmail/webmail-install.service";
-import { orderLock } from "./dedicated";
+import { draftDedicatedWebmailApp, installDedicatedWebmailApp, summarizeWebmailProject, WEBMAIL_TEMPLATE_ID } from "../mail/webmail/webmail-install.service";
+import { dedicatedCoverage, orderLock } from "./dedicated";
 import { dedicated, type Binding, type Order } from "./dedicated-contract";
 
 async function assignedProject(row: Order) {
@@ -30,8 +30,26 @@ async function assignedProject(row: Order) {
 export async function customerWebmailStatus(row: Binding) {
   dedicated(row);
   const project = await assignedProject(row);
-  if (!project || !row.hostname) return null;
-  return summarizeWebmailProject(project, row.hostname.replace(/^mail\./, ""));
+  if (!project) return null;
+  return summarizeWebmailProject(project, row.hostname?.replace(/^mail\./, "") ?? null);
+}
+
+async function webmailContext(org: string) {
+  const owner = await resolveOrgOwner(org, "throw");
+  return buildBackgroundContext({ organizationId: org, userId: owner!.userId, membershipId: owner!.id, label: "dedicated-mail" });
+}
+
+export async function prepareCustomerWebmailDraft(org: string, serviceId: string) {
+  return orderLock(org).run(async () => {
+    const row = await repos.managedMail.service(org, serviceId);
+    dedicated(row);
+    if (!row.provisioning || row.orderState !== "funded" || !row.order.worker || !row.cloudServerId || row.engine ||
+        !row.order.webmailAddress || row.order.webmailProjectId || !await dedicatedCoverage(row)) return;
+    const workspace = await repos.cloudWorkspace.attachDedicatedMailVm(org, row.id, row.cloudServerId, CLOUD_DOCKER_IMAGE);
+    const server = await requireWorkspaceServer(org, workspace.id);
+    const projectId = await draftDedicatedWebmailApp(await webmailContext(org), server.id, row.id, row.order.webmailAddress);
+    await repos.managedMail.updateOrder(org, row.id, { order: { ...row.order, webmailProjectId: projectId, webmailDraft: true } });
+  });
 }
 
 /** Called under the fleet slot lock, after the worker observes a clean, running mail engine. */
@@ -39,9 +57,10 @@ export async function prepareCustomerWebmail(row: Binding) {
   dedicated(row);
   if (row.orderState !== "funded" || !row.cloudServerId || !row.hostname) return null;
   const org = row.organizationId;
-  const owner = await resolveOrgOwner(org, "throw");
-  const ctx = buildBackgroundContext({ organizationId: org, userId: owner!.userId, membershipId: owner!.id, label: "dedicated-mail" });
-  if (row.order.webmailProjectId) {
+  const ctx = await webmailContext(org);
+  const draft = row.order.webmailDraft ? await assignedProject(row) : null;
+  if (row.order.webmailDraft && !draft) return null;
+  if (row.order.webmailProjectId && !draft) {
     const project = await assignedProject(row);
     if (!project) return null;
     const state = await summarizeWebmailProject(project, row.hostname.replace(/^mail\./, ""));
@@ -58,13 +77,15 @@ export async function prepareCustomerWebmail(row: Binding) {
   await installDedicatedWebmailApp(ctx, {
     serverId: server.id,
     hostname: row.hostname,
+    draft: draft ?? undefined,
+    address: row.order.webmailAddress,
     beforeDeploy: projectId => orderLock(org).run(async () => {
       const latest = await repos.managedMail.service(org, row.id);
       dedicated(latest);
       if (!latest.provisioning || latest.orderState !== "funded" || latest.cloudServerId !== row.cloudServerId ||
           (latest.order.webmailProjectId && latest.order.webmailProjectId !== projectId))
         throw new AppError("The dedicated mail assignment changed during installation.", 409);
-      await repos.managedMail.updateOrder(org, row.id, { order: { ...latest.order, webmailProjectId: projectId } });
+      await repos.managedMail.updateOrder(org, row.id, { order: { ...latest.order, webmailProjectId: projectId, webmailDraft: undefined } });
     }),
   });
   return null;

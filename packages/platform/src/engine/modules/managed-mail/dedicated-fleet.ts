@@ -123,7 +123,7 @@ export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet)
   if (
     owned.id !== row.cloudServerId ||
     owned.namespace !== row.billingNamespace ||
-    owned.slug !== row.billingNamespace
+    (!row.order.reservedGrant && owned.slug !== row.billingNamespace)
   )
     throw new AppError("The mail VM identity could not be verified.", 409);
   if ((owned.provisioning as { state?: string } | undefined)?.state === "failed") {

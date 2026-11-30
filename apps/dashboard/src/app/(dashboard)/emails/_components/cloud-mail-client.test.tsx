@@ -48,6 +48,7 @@ const h = vi.hoisted(() => ({
   senderDnsPlan: vi.fn(),
   senderDnsApply: vi.fn(),
   configureInboxDomain: vi.fn(),
+  saveWebmailAddress: vi.fn(),
   sender: vi.fn(),
   verifySender: vi.fn(),
   testEmail: vi.fn(),
@@ -93,7 +94,7 @@ vi.mock("@/lib/api/managed-mail", () => ({
     identityUsage: h.identityUsage, setCap: h.setCap,
     inboxDnsPlan: h.inboxDnsPlan, inboxDnsApply: h.inboxDnsApply, configureInboxDomain: h.configureInboxDomain,
     senderDnsPlan: h.senderDnsPlan, senderDnsApply: h.senderDnsApply,
-    summary: h.summary,
+    summary: h.summary, saveWebmailAddress: h.saveWebmailAddress,
     order: h.order,
     activate: h.activate,
     checkout: h.checkout,
@@ -1307,16 +1308,37 @@ it("opens dedicated setup alongside an active shared mailbox and navigates to th
   expect(h.mailboxDomains).not.toHaveBeenCalled();
   await renderView(cards[1]!.search.slice(1));
   expect(container.querySelector('a[href="/emails?hosting=cloud"]')?.textContent).toBe("Emails");
-  expect(container.textContent).toContain("Your workspace needs a private server");
-  expect(container.querySelector('a[href="/support?new=1&topic=billing"]')?.textContent).toBe("Contact support");
+  expect(container.textContent).toContain("Set up your webmail address");
   expect(container.textContent).not.toContain("mail.pool.test");
   expect(h.stats.mock.calls).toEqual([[shared.id]]);
-  h.summary.mockResolvedValue({ ...summary, reservedHostingAvailable: true });
-  await act(async () => buttonNamed("Check availability").click());
-  h.activate.mockResolvedValue({ id: "private-mail", placement: "dedicated" });
-  await act(async () => buttonNamed("Activate mailboxes").click());
-  expect(h.activate).toHaveBeenCalledWith("dedicated", undefined);
+  await act(async () => buttonNamed("Set up webmail address").click());
+  h.saveWebmailAddress.mockResolvedValue({ serviceId: "private-mail", address: { mode: "free", domain: "webmail-test" } });
+  await act(async () => buttonNamed("Save webmail address").click());
+  expect(h.saveWebmailAddress).toHaveBeenCalledWith(null, { mode: "free", domain: expect.any(String) });
+  expect(h.activate).not.toHaveBeenCalled();
   expect(h.navigate).toHaveBeenLastCalledWith("/emails?hosting=cloud&serviceId=private-mail", { scroll: false });
+});
+
+it("opens a purchased Business plan before VM enrollment and resumes inbox setup after the address is saved", async () => {
+  const id = "paid-business";
+  const address = { mode: "custom", customDomain: "webmail.studio.test" };
+  const service = { id, placement: "dedicated", provisioning: "vm", webmailSetup: {} };
+  const result = { plan: "business", product: "dedicated", service, services: [{ ...service, plan: "business" }] };
+  h.summary.mockResolvedValue(result);
+  await renderView("serviceId=" + id);
+  expect(buttonNamed("Set up webmail address")).toBeDefined();
+  expect(container.textContent).not.toContain("Mailbox domain");
+  expect(h.activate).not.toHaveBeenCalled();
+  expect(h.checkout).not.toHaveBeenCalled();
+
+  h.summary.mockResolvedValue({ ...result, service: { ...service, provisioning: "network",
+    customerDns: { ipv6: "2001:db8::4" }, webmailSetup: { address } } });
+  await renderView("mailView=connect");
+  await renderView("serviceId=" + id);
+  expect(container.textContent).toContain(address.customDomain);
+  expect(h.configureInboxDomain).not.toHaveBeenCalled();
+  await act(async () => buttonNamed("Add mailbox domain").click());
+  expect(container.querySelector('input[name="domain"]')).toBeTruthy();
 });
 
 it("takes a single shared plan straight into its mailbox dashboard", async () => {

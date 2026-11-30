@@ -36,6 +36,7 @@ import {
   type AppTemplate,
   type ComposeAdvanced,
   type OpenshipReadiness, mailHostname } from "@repo/core";
+import type { WebmailAddress } from "@repo/core/managed-mail";
 import { repos, type Domain, type Project } from "@repo/db";
 import type { Platform } from "@repo/adapters";
 import type { MailWebmailRecoveryCandidate } from "@repo/contracts";
@@ -279,6 +280,7 @@ interface WebmailInstallPlan {
    * is why the generated-secret backfill cannot live in the else branch.
    */
   reuse?: Project;
+  preserveRouting?: boolean;
   /** Runs after the project exists and BEFORE the deploy is queued. */
   beforeDeploy?: (projectId: string) => Promise<void>;
   /**
@@ -308,7 +310,7 @@ async function runWebmailInstall(
     // a working webmail's routes or credentials, not after those writes land.
     await resolveSnapshotTarget(plan.reuse, { deployTarget: plan.deployTarget, serverId: plan.serverId });
     projectId = plan.reuse.id;
-    if (!plan.routeAfterLink) await reapplyRouting(ctx, template, plan.reuse, plan.routes);
+    if (!plan.routeAfterLink && !plan.preserveRouting) await reapplyRouting(ctx, template, plan.reuse, plan.routes);
   } else {
     // The generic installer owns everything about the app itself: project row,
     // service rows, declared volumes, and the FIRST write of the generated
@@ -458,10 +460,22 @@ async function reapplyRouting(
   }
 }
 
+/** Create the ordinary Apps draft so its Domains tab is available before mail installation. */
+export async function draftDedicatedWebmailApp(ctx: RequestContext, serverId: string, serviceId: string, address: WebmailAddress) {
+  await webmailDeploymentTarget(ctx, { deployTarget: "cloud", serverId });
+  const template = await requireWebmailTemplate(ctx.organizationId);
+  const installed = await installApp(ctx, {
+    templateId: WEBMAIL_TEMPLATE_ID, serverId, name: "Webmail " + serviceId,
+    routes: [{ ...webmailEndpoint(template), ...address }],
+  });
+  if (installed.kind !== "template") throw new AppError("The Webmail App is unavailable.", 409);
+  return installed.projectId;
+}
+
 /** Fulfill a dedicated order through the same catalog, settings and deploy pipeline as Apps. */
 export async function installDedicatedWebmailApp(
   ctx: RequestContext,
-  input: { serverId: string; hostname: string; beforeDeploy: (projectId: string) => Promise<void> },
+  input: { serverId: string; hostname: string; address?: WebmailAddress; draft?: Project; beforeDeploy: (projectId: string) => Promise<void> },
 ) {
   const target = await webmailDeploymentTarget(ctx, { deployTarget: "cloud", serverId: input.serverId });
   const template = await requireWebmailTemplate(ctx.organizationId);
@@ -469,7 +483,9 @@ export async function installDedicatedWebmailApp(
   return runWebmailInstall(ctx, template, {
     ...target,
     name: `Webmail ${input.hostname}`,
-    routes: [{ ...endpoint, mode: "free" }],
+    reuse: input.draft,
+    preserveRouting: !!input.draft,
+    routes: [{ ...endpoint, ...(input.address ?? { mode: "free" }) }],
     settings: managedMailWebmailSettings(endpoint.service, input.hostname.replace(/^mail\./, "")),
     hostBackend: { hostname: input.hostname, local: true, dedicatedAssistant: true },
     beforeDeploy: input.beforeDeploy,
@@ -792,7 +808,7 @@ export async function resolveWebmailSummary(
   return project ? summarizeWebmailProject(project, mailServer.domain) : undefined;
 }
 
-export async function summarizeWebmailProject(project: Project, installDomain: string): Promise<WebmailSummary> {
+export async function summarizeWebmailProject(project: Project, installDomain: string | null): Promise<WebmailSummary> {
   // `null`, not `[]`, on a failed read: the proxy variant is DERIVED from having no
   // route rows, so an unreadable list would otherwise be indistinguishable from an
   // unrouted project and this would hand back `mail.<domain>` for a self-hosted
@@ -820,7 +836,7 @@ export async function summarizeWebmailProject(project: Project, installDomain: s
   // card offers to deploy it again.
   const hostname =
     routed?.hostname ??
-    (proxied ? mailHostname(installDomain) : rows === null ? "" : await routedServiceHostname(project));
+    (proxied && installDomain ? mailHostname(installDomain) : rows === null ? "" : await routedServiceHostname(project));
 
   return {
     installed: (await findActiveDeployment(project).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service"); return null; }))?.status === "ready",

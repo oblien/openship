@@ -7,7 +7,7 @@ import {
   enrollDedicatedVm,
   publishDedicatedDkim,
 } from "./dedicated-fleet";
-import { prepareCustomerWebmail } from "./customer-webmail";
+import { prepareCustomerWebmail, prepareCustomerWebmailDraft } from "./customer-webmail";
 import { customerOwnsWebmail } from "./dedicated-contract";
 import { provisionDedicatedOrder } from "./dedicated";
 import { sendingNamespace } from "./billing";
@@ -110,6 +110,8 @@ export async function warmMailFleet() {
     for (const row of await repos.managedMail.preparingOrders()) {
       if (inventory.some((slot) => slot.providerVmId === row.cloudServerId)) continue;
       try {
+        if (row.order?.worker && row.order.webmailAddress && !row.order.webmailProjectId && !row.engine)
+          await prepareCustomerWebmailDraft(row.organizationId!, row.id);
         const enrolled = enrolledMailEngine(row, profile);
         if (enrolled) inventory.push(enrolled);
         else

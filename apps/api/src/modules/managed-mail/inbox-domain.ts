@@ -32,6 +32,9 @@ async function inboxSetup(org: string, serviceId: string, input: string) {
     !(await dedicatedCoverage(row))
   )
     throw new AppError("This dedicated server is not ready for domain setup.", 409);
+  if (row.provisioning && !dns.domain && row.order.webmailOwner === "customer" &&
+      !row.order.webmailAddress && !row.order.webmailProjectId)
+    throw new AppError("Choose your webmail address before setting up inboxes.", 409);
   return { row, order: row.order, worker, dns, domain, hostname };
 }
 

@@ -1,5 +1,5 @@
 import type { CloudSubscriptionChangeIntent, CloudWorkspaceOperation } from "./cloud-workspace";
-import type { MailPlacement, MailProduct, PaidMailPlan } from "@repo/core/managed-mail";
+import type { MailPlacement, MailProduct, PaidMailPlan, WebmailAddress } from "@repo/core/managed-mail";
 import {
   pgTable,
   primaryKey,
@@ -40,10 +40,13 @@ export type DedicatedMailOrder = {
   /** Kept after app deletion so fulfillment never recreates a customer-deleted project. */
   webmailProjectId?: string;
   webmailOwner?: "customer";
+  webmailAddress?: WebmailAddress;
+  webmailDraft?: boolean;
+  reservedGrant?: true;
 };
 
 export type MailChangeIntent = CloudSubscriptionChangeIntent & {
-  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner">;
+  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner" | "webmailAddress" | "webmailDraft" | "reservedGrant">;
   restartWorkloads?: CloudWorkspaceOperation["restartWorkloads"];
 };
 

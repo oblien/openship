@@ -57,3 +57,6 @@ export function emailPlansHref(
 export function changeMailPlanHref(target: string, organizationId?: string | null) {
   return emailPlansHref(null, organizationId) + "&changeMail=" + encodeURIComponent(target);
 }
+
+/** The public browser address chosen before the Webmail App is provisioned. */
+export type WebmailAddress = { mode: "free"; domain: string } | { mode: "custom"; customDomain: string };

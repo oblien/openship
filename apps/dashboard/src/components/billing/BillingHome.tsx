@@ -295,14 +295,14 @@ export function BillingPlanCards({
           illustration="mail" kind={t.emails.cloudClient.dedicatedTitle}
           title={mailPlanLabel(mail.reservedGrant.plan, t.emails.cloudClient.included)}
           footer={mail.reservedGrant.serviceId ? t.emails.cloudClient.openDashboard
-            : mail.reservedHostingAvailable ? t.dashboard.nav.mailSetup : t.billing.hub.viewPlan}
-          status={mail.reservedGrant.serviceId ? t.billing.hub.active : undefined}
+            : t.dashboard.nav.mailSetup}
+          status={t.billing.hub.active}
         >
-          <p className="text-sm">{mail.reservedGrant.serviceId || mail.reservedHostingAvailable
-            ? t.emails.cloudClient.reservedDescription : t.emails.cloudClient.reservedUnavailable}</p>
+          <p className="text-sm">{mail.reservedGrant.serviceId
+            ? t.emails.cloudClient.reservedDescription : t.emails.cloudClient.webmailFirstDescription}</p>
         </PlanCard>
       )}
-      {mail?.services?.filter(item => item.plan).map(item => (
+      {mail?.services?.filter(item => item.plan && item.id !== mail.reservedGrant?.serviceId).map(item => (
         <PlanCard key={item.id} href={item.pendingCheckout ? emailPlansHref(item.plan, organizationId, "dedicated", item.storageGB) :
           planResourceHref({ product: "email", serviceId: item.id, organizationId })}
           illustration="mail" kind={t.emails.cloudClient.dedicatedTitle} title={mailPlanLabel(item.plan, t.emails.cloudClient.included)}

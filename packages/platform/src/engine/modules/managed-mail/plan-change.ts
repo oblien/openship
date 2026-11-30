@@ -55,6 +55,7 @@ async function load(org: string, target: string) {
   }
   const row = await repos.managedMail.service(org, target);
   dedicated(row);
+  if (row.order.reservedGrant) throw new AppError("This dedicated plan is managed by your grant.", 409);
   if (row.orderState !== "funded")
     throw new AppError("Finish the dedicated mail purchase first.", 409);
   return {
@@ -345,6 +346,8 @@ export async function reconcileMailChange(org: string, target: string) {
           worker: owner.row.order.worker,
           webmailProjectId: owner.row.order.webmailProjectId,
           webmailOwner: owner.row.order.webmailOwner,
+          webmailAddress: owner.row.order.webmailAddress,
+          webmailDraft: owner.row.order.webmailDraft,
           purchase: owner.row.order.purchase ?? {
             plan: owner.row.order.plan,
             storageGB: owner.row.order.storageGB,

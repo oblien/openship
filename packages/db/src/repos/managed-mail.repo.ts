@@ -138,7 +138,7 @@ export function createManagedMailRepo(db: Database) {
       data: Partial<
         Pick<
           typeof services.$inferInsert,
-          "change" | "checkoutId" | "orderState" | "cloudServerId" | "order"
+          "change" | "checkoutId" | "orderState" | "cloudServerId" | "billingNamespace" | "order"
         >
       >,
     ) {

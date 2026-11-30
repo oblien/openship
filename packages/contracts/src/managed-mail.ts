@@ -6,6 +6,7 @@ import {
   PAID_MAIL_PLANS,
   MAIL_PLACEMENTS,
   MAIL_PRODUCTS,
+  type WebmailAddress,
   type MailProduct,
   type MailPlacement,
   type PaidMailPlan,
@@ -89,6 +90,11 @@ export function managedMailboxCapacity(
   return { storageMB, mailboxes };
 }
 
+export const WebmailAddressInput = Type.Union([
+  Type.Object({ mode: Type.Literal("free"), domain: Type.String({ minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" }) }, { additionalProperties: false }),
+  Type.Object({ mode: Type.Literal("custom"), customDomain: Type.String({ minLength: 3, maxLength: 253 }) }, { additionalProperties: false }),
+]);
+
 export interface ManagedMailSummary {
   services?: Array<{
     id: string;
@@ -98,6 +104,7 @@ export interface ManagedMailSummary {
     storageGB?: number;
     pendingCheckout?: boolean;
     provisioning?: boolean;
+    needsSetup?: boolean;
   }>;
   subscriptionTarget?: string;
   subscriptionPlan?: { plan: PaidMailPlan; product: Exclude<MailProduct, "dedicated"> };
@@ -122,7 +129,7 @@ export interface ManagedMailSummary {
   reservedHostingAvailable?: boolean;
   reservedGrant?: { plan: PaidMailPlan; serviceId?: string };
   service:
-    | (MailboxHost & { id: string; webmailProjectId?: string; customerDns?: { ipv6: string; domain?: string } } & (
+    | (MailboxHost & { id: string; webmailProjectId?: string; webmailSetup?: { address?: WebmailAddress; hostname?: string }; customerDns?: { ipv6: string; domain?: string } } & (
           | { provisioning: "payment" | "vm" | "network" | "install" }
           | { provisioning?: undefined; hostname: string; webmailUrl: string | null }
         ))
