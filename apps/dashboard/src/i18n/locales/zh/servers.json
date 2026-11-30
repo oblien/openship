@@ -1,5 +1,7 @@
 {
   "providerPicker": {
+    "includedManagement": "Oblien 虚拟机已包含管理服务。",
+    "viewOptions": "查看服务器选项",
     "method": "服务器设置",
     "buy": "购买虚拟机",
     "connect": "连接已有服务器",

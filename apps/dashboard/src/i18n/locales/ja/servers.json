@@ -1,5 +1,7 @@
 {
   "providerPicker": {
+    "includedManagement": "Oblien VM には管理機能が含まれます。",
+    "viewOptions": "サーバーの選択肢を表示",
     "method": "サーバーの設定方法",
     "buy": "VM を購入",
     "connect": "既存のサーバーを接続",

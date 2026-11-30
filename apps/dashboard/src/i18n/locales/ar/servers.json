@@ -1,5 +1,7 @@
 {
   "providerPicker": {
+    "includedManagement": "تشمل أجهزة Oblien الافتراضية خدمة الإدارة.",
+    "viewOptions": "عرض خيارات الخادم",
     "method": "إعداد الخادم",
     "buy": "شراء آلة افتراضية",
     "connect": "ربط خادم موجود",

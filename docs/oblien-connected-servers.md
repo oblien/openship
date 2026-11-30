@@ -6,7 +6,7 @@ The Servers screen manages individual machines. A connected Oblien VM appears al
 
 **Connect existing → Oblien → Choose an existing VM** opens the customer's Oblien account. The main form accepts SSH details for an existing host. The provider picker sits beside the form on wide screens and follows it on smaller screens. On self-hosted installations, **Buy a VM → Continue to Oblien** opens personal VM pricing before sign-in. Customers choose CPU, memory, and disk, then sign in or create an Oblien account to check out. After payment confirmation, the return page prepares the Docker VM and opens its access review. The customer chooses whether to grant OpenShip read and runtime access to that VM. If needed, its owner can explicitly enable the Runtime API. A running VM with a working Runtime API is required to attach. Docker deployments also require Docker installed on the VM.
 
-For a personal VM, the compute purchase, invoices and VM lifecycle belong to the customer in Oblien. The server counts against the organization's existing connected-server management allowance. Managed Cloud uses its existing purchase and deployment flow.
+For a personal VM, the compute purchase, invoices and VM lifecycle belong to the customer in Oblien. Every VM attached through verified Oblien OAuth includes OpenShip management, including VMs the customer already owns. Only external servers connected over SSH consume a Manage slot. These rules apply per server and organization. Managed Cloud uses its existing purchase and deployment flow.
 
 ## Configure the integration
 

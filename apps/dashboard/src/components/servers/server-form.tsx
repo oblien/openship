@@ -9,7 +9,8 @@ import type { ServerInfo, SshProbeInput } from "@/lib/api/system";
 import { useToast } from "@/context/ToastContext";
 import { useI18n } from "@/components/i18n-provider";
 import { usePlatform } from "@/context/PlatformContext";
-import { ManagementAccess } from "@/components/billing/ManagementAccess";
+import { useManagementPlanPrompt } from "@/components/billing/useManagementPlanPrompt";
+import { useResourceScope } from "@/hooks/use-scoped-resource";
 import { SshTransportField } from "./ssh-transport-field";
 import { Input, inputVariants } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -45,13 +46,11 @@ interface ServerFormProps {
 // differs (see `variant`). The surrounding page header and sidebars stay in the
 // pages.
 export function ServerForm(props: ServerFormProps) {
-  const { selfHosted } = usePlatform();
+  const scope = useResourceScope();
   if (props.server && (props.server.managed || props.server.isLocal)) {
-    return <ServerNameForm {...props} server={props.server} />;
+    return <ServerNameForm key={scope} {...props} server={props.server} />;
   }
-  return !selfHosted && !props.migrationSource
-    ? <ManagementAccess serverId={props.server?.id}><ConnectedServerForm {...props} /></ManagementAccess>
-    : <ConnectedServerForm {...props} />;
+  return <ConnectedServerForm key={scope} {...props} />;
 }
 
 /** Managed connections and the current host only allow a display-name edit. */
@@ -88,6 +87,7 @@ function ConnectedServerForm({
   const { showToast } = useToast();
   const { t } = useI18n();
   const { deployMode, selfHosted } = usePlatform();
+  const plan = useManagementPlanPrompt();
   const restrictedConnection = migrationSource || !selfHosted;
   const isEditing = !!server;
   // A workspace switch can update request headers before React replaces the form.
@@ -285,6 +285,7 @@ function ConnectedServerForm({
       onSaved({ server: saved, isEditing });
     } catch (err) {
       if (!isCurrentRequest(scope)) return;
+      if (!isEditing && !migrationSource && plan.onRefusal(err)) return;
       showToast(
         getApiErrorMessage(err, t.servers.form.toastSaveFailed),
         "error",
@@ -428,6 +429,7 @@ function ConnectedServerForm({
       // token - themes whose --card is translucent would bleed the page through.
       style={isModal ? { backgroundColor: "var(--th-card-bg-solid, var(--card))" } : undefined}
     >
+      {plan.dialog}
       <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-border/50">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-9 h-9 bg-info-bg rounded-xl flex items-center justify-center shrink-0">

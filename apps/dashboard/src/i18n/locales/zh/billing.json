@@ -810,7 +810,7 @@
   "managementPlans": {
     "checkingAccess": "正在检查服务器管理权限…",
     "accessUnavailable": "无法检查服务器管理权限",
-    "checkingAccessHint": "检查此工作区时，你可以继续填写 SSH 连接信息。",
+    "externalSlotsFull": "全部 {count} 个 SSH 服务器名额均已用完。请提高配额以添加另一台 SSH 服务器。",
     "label": "支持方案",
     "basic": "基础",
     "priority": "优先",

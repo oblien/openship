@@ -113,6 +113,7 @@ it("keeps a single SSH form editable while switching provider, region and connec
   expect(host.textContent).not.toContain("Unavailable provider");
   const provider = host.querySelector<HTMLButtonElement>(`button[aria-label="${c.switchProvider}"]`)!;
   expect(provider.textContent).toContain(c.recommended);
+  expect(host.textContent).toContain(c.includedManagement);
   const ssh = host.querySelector<HTMLInputElement>('input[aria-label="SSH host"]')!;
   expect(ssh.closest("aside")).toBeNull();
   expect(region()?.closest("aside")).toBeTruthy();
@@ -123,6 +124,7 @@ it("keeps a single SSH form editable while switching provider, region and connec
   expect(options[1]?.getAttribute("aria-selected")).toBe("true");
   await act(async () => options[0]!.click());
   expect(provider.textContent).toContain("Another provider");
+  expect(host.textContent).not.toContain(c.includedManagement);
   expect(region()?.textContent).toContain("South");
   await select(c.connect);
   expect(region()).toBeNull();

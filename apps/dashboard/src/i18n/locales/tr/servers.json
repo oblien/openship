@@ -1,5 +1,7 @@
 {
   "providerPicker": {
+    "includedManagement": "Oblien sanal makinelerinde yönetim dahildir.",
+    "viewOptions": "Sunucu seçeneklerini görüntüle",
     "method": "Sunucu kurulumu",
     "buy": "VM satın al",
     "connect": "Mevcut sunucuyu bağla",

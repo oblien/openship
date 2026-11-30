@@ -337,6 +337,36 @@ describe("hosted management lifecycle with real persistence and locks", () => {
       code: "MANAGEMENT_PLAN_REQUIRED",
     });
   });
+  it("includes each OAuth-connected VM without consuming SSH slots or granting an organization plan", async () => {
+    const ctx = await fixture();
+    const other = await fixture();
+    const included: string[] = [];
+    for (const vmId of ["personal-vm", "newly-purchased-vm"]) {
+      const grant = await repos.credential.create({
+        organizationId: ctx.organizationId, provider: "oblien", name: vmId,
+        publicFields: { authorization: "oauth", vmId }, secretsEnc: "test-only",
+      });
+      const server = await repos.server.attachOblienVm(ctx.organizationId, grant.id, vmId, vmId);
+      included.push(server.id);
+      await expect(assertManagementAccess(ctx.organizationId, server.id)).resolves.toBeUndefined();
+    }
+    expect(h.provider.getEntitlement).not.toHaveBeenCalled();
+    expect(await getManagement(ctx)).toMatchObject({ active: false, connectedServers: 0, serverLimit: 0 });
+    await expect(assertManagementAccess(other.organizationId, included[0])).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    await expect(assertManagementAccess(ctx.organizationId)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+
+    await paidSubscription(ctx);
+    await getManagement(ctx);
+    for (const sshHost of ["first.example.test", "second.example.test"]) {
+      await expect(assertManagementAccess(ctx.organizationId)).resolves.toBeUndefined();
+      await repos.server.create({ organizationId: ctx.organizationId, sshHost });
+    }
+    expect(await getManagement(ctx)).toMatchObject({ active: true, connectedServers: 2, serverLimit: 2 });
+    await expect(assertManagementAccess(ctx.organizationId)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    h.paid = false;
+    await getManagement(ctx);
+    for (const id of included) await expect(assertManagementAccess(ctx.organizationId, id)).resolves.toBeUndefined();
+  });
   it("includes two servers with Cloud, and expires access without modifying any server", async () => {
     const ctx = await fixture();
     h.covered = true;

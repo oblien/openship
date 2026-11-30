@@ -2,6 +2,7 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PRICING } from "@repo/core";
 import type { ClusterCapabilities, ServerCluster, ComputeCluster } from "@repo/contracts";
 import type { ManagedNetworkPreparation, ManagedNetworkPreparationSummary } from "@repo/core";
 import { I18nProvider } from "@/components/i18n-provider";
@@ -22,6 +23,7 @@ type OverviewSnapshot = {
 
 const h = vi.hoisted(() => ({
   search: "",
+  management: vi.fn(),
   replace: vi.fn(),
   push: vi.fn(),
   servers: vi.fn(),
@@ -34,6 +36,8 @@ const h = vi.hoisted(() => ({
   overview: { networks: [], preparations: [], computeClusters: [] } as OverviewSnapshot,
   receive: null as ((snapshot: OverviewSnapshot) => void) | null,
 }));
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
+vi.mock("@/lib/api/management", () => ({ managementApi: { get: h.management } }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: h.replace, push: h.push }),
   useSearchParams: () => new URLSearchParams(h.search),
@@ -137,6 +141,23 @@ async function click(label: string, scope: ParentNode = host) {
   expect(button, label).toBeDefined();
   await act(async () => button!.click());
 }
+
+it("leaves hosted Servers open and offers both Manage and server setup after Add", async () => {
+  h.management.mockResolvedValue({
+    pricing: PRICING.management, purchasesAvailable: true, cloudIncluded: false,
+    active: false, connectedServers: 0, serverLimit: 0, pendingCheckout: false,
+    subscription: null, change: null,
+  });
+  await render("cloud", false);
+  expect(h.management).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await click(baseDictionary.servers.list.addFirstServer);
+  const prompt = document.querySelector('[role="dialog"]');
+  expect(prompt?.textContent).toContain("OpenShip Manage");
+  expect(h.push).not.toHaveBeenCalled();
+  await click(baseDictionary.servers.providerPicker.viewOptions, prompt!);
+  expect(h.push).toHaveBeenCalledExactlyOnceWith("/servers/new");
+});
 
 describe("server cluster navigation", () => {
   it("shows separate groups for networks at the same provider and updates them through the shared stream", async () => {

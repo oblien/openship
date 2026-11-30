@@ -1,5 +1,7 @@
 {
   "providerPicker": {
+    "includedManagement": "Die Verwaltung ist für Oblien-VMs inklusive.",
+    "viewOptions": "Serveroptionen ansehen",
     "method": "Servereinrichtung",
     "buy": "VM kaufen",
     "connect": "Server verbinden",

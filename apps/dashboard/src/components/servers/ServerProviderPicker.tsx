@@ -198,7 +198,8 @@ function ScopedPicker({ onConnected }: PickerProps) {
           {!busy && <Icon name="arrow-up-right" />}
         </Button>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          {buying ? copy.returnHint : copy.consentHint}
+          {buying ? copy.returnHint : copy.consentHint}{" "}
+          {!selfHosted && selectedProvider.id === "oblien" && copy.includedManagement}
         </p>
       </div>
     </section>

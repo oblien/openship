@@ -1,5 +1,7 @@
 {
   "providerPicker": {
+    "includedManagement": "Management is included for Oblien VMs.",
+    "viewOptions": "View server options",
     "method": "Server setup",
     "buy": "Buy a VM",
     "connect": "Connect existing",

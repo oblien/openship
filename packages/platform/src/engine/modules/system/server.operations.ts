@@ -222,7 +222,6 @@ async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
     const { inspectOblienVm } = await import("../../lib/connected-oblien-vm");
     return withServerInventoryLock(ctx.organizationId, async () => {
       const existing = await repos.server.getByOblienCredential(ctx.organizationId, body.oblienCredentialId);
-      if (env.CLOUD_MODE) await assertManagementAccess(ctx.organizationId, existing?.id);
       if (existing) return serializeServer(existing);
       const vm = await inspectOblienVm(ctx.organizationId, body.oblienCredentialId);
       const { createProvisionLock } = await import("../../lib/provision-lock");

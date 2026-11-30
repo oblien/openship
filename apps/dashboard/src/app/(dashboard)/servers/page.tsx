@@ -4,6 +4,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useManagementPlanPrompt } from "@/components/billing/useManagementPlanPrompt";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { BlurIp } from "@/components/BlurIp";
@@ -81,6 +82,12 @@ function ServerInventoryPage() {
   const router = useRouter();
   const { selfHosted, deployMode, isServerHost, hostControlEnabled } = usePlatform();
   const { toast } = useToast();
+  const plan = useManagementPlanPrompt();
+  const addServer = () => {
+    const openSetup = () => router.push("/servers/new");
+    if (selfHosted) openSetup();
+    else plan.checkAdd(openSetup);
+  };
   const isDesktop = deployMode === "desktop";
   /** Managed edge/mail containers exist only where we operate the boxes. */
   const infraEnabled = true;
@@ -379,6 +386,7 @@ function ServerInventoryPage() {
 
   return (
     <PageContainer className="@container/server-list">
+      {plan.dialog}
       {/* Header — mb-6 to match the server DETAIL page's header gap exactly, so
           the tab strip sits at the same y on both pages (this was mb-5, which put
           the list's tabs 4px higher than the detail's). */}
@@ -407,7 +415,7 @@ function ServerInventoryPage() {
                   id: "remote",
                   label: t.servers.list.addRemoteServer,
                   icon: <UiIcon name="server" className="size-4" />,
-                  onClick: () => router.push("/servers/new"),
+                  onClick: addServer,
                 },
                 {
                   id: "this-machine",
@@ -419,7 +427,7 @@ function ServerInventoryPage() {
             />
           ) : (
             <button
-              onClick={() => router.push("/servers/new")}
+              onClick={addServer}
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25"
             >
               <UiIcon name="plus" className="size-4" />
@@ -498,7 +506,7 @@ function ServerInventoryPage() {
           // Empty state stands alone (no Quick Info card) and centers.
           <ServerEmptyState
             managed={false}
-            onAdd={() => router.push("/servers/new")}
+            onAdd={addServer}
             onAddThisMachine={canAddThisMachine ? () => void addThisMachine() : undefined}
           />
         ) : (

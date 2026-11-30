@@ -810,7 +810,7 @@
   "managementPlans": {
     "checkingAccess": "サーバー管理の利用権限を確認しています…",
     "accessUnavailable": "サーバー管理の利用権限を確認できませんでした",
-    "checkingAccessHint": "ワークスペースの確認中も SSH 接続情報を入力できます。",
+    "externalSlotsFull": "SSH サーバーの枠 {count} 件はすべて使用中です。別の SSH サーバーを追加するには上限を増やしてください。",
     "label": "サポートプラン",
     "basic": "ベーシック",
     "priority": "優先",

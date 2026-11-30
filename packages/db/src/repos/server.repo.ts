@@ -1,4 +1,4 @@
-import { eq, and, inArray, isNull, sql } from "drizzle-orm";
+import { eq, and, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { AppError } from "@repo/core";
 import type { Database } from "../client";
 import { servers } from "../schema";
@@ -128,6 +128,33 @@ export function createServerRepo(db: Database) {
       const out = new Map<string, Server>();
       for (const row of rows) out.set(row.id, row);
       return out;
+    },
+
+    /** Only remote SSH deployment servers consume a hosted Manage slot. */
+    async listManagementSlots(organizationId: string) {
+      return db
+        .select({ id: servers.id, createdAt: servers.createdAt })
+        .from(servers)
+        .where(and(
+          eq(servers.organizationId, organizationId),
+          eq(servers.purpose, "deployment"),
+          eq(servers.isLocal, false),
+          isNull(servers.workspaceId),
+          isNotNull(servers.sshHost),
+        ));
+    },
+
+    async hasOblienBinding(organizationId: string, serverId: string): Promise<boolean> {
+      const [binding] = await db
+        .select({ id: servers.id })
+        .from(servers)
+        .where(and(
+          eq(servers.organizationId, organizationId),
+          eq(servers.id, serverId),
+          isNotNull(servers.oblienCredentialId),
+          isNotNull(servers.oblienVmId),
+        ));
+      return !!binding;
     },
 
     async getByOblienCredential(organizationId: string, credentialId: string) {

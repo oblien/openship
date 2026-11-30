@@ -810,7 +810,7 @@
   "managementPlans": {
     "checkingAccess": "Vérification de l’accès à la gestion…",
     "accessUnavailable": "Impossible de vérifier l’accès à la gestion",
-    "checkingAccessHint": "Vous pouvez saisir vos informations SSH pendant la vérification de cet espace de travail.",
+    "externalSlotsFull": "Les {count} places pour serveurs SSH sont utilisées. Augmentez votre quota pour ajouter un autre serveur SSH.",
     "label": "Offre de support",
     "basic": "Basic",
     "priority": "Priorité",

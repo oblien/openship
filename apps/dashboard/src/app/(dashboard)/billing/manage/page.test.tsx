@@ -207,6 +207,7 @@ it("adds slots without a plan picker and confirms the exact quoted price only on
       server,
       { ...server, id: "cloud", name: "Cloud space", managed: { id: "cloud-plan" } },
       { ...server, id: "local", name: "Local host", isLocal: true },
+      { ...server, id: "included", name: "Included Oblien VM", connection: "oblien", sshHost: null },
       { ...server, id: "import", name: "Migration source", purpose: "migration_source" },
     ],
   });
@@ -231,7 +232,7 @@ it("adds slots without a plan picker and confirms the exact quoted price only on
   expect(host.querySelector('a[href="/servers/external"]')?.textContent).toContain(
     "Production server",
   );
-  expect(host.textContent).not.toMatch(/Cloud space|Local host|Migration source/);
+  expect(host.textContent).not.toMatch(/Cloud space|Local host|Migration source|Included Oblien VM/);
   expect(host.querySelector('[role="radiogroup"]')).toBeNull();
   expect(h.get).toHaveBeenCalledOnce();
   expect(h.destinations).toHaveBeenCalledOnce();
