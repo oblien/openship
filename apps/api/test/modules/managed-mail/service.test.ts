@@ -1642,7 +1642,9 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     expect((await configure(owner)).status).toBe(409);
     h.proof.mockResolvedValue([["openship-mail=" + row!.id]]);
     h.ipv6.mockResolvedValue(["2001:db8::1"]);
-    expect((await configure(owner)).status).toBe(409);
+    const awaitingAddress = await configure(owner);
+    expect(awaitingAddress.status).toBe(409);
+    expect(await awaitingAddress.json()).toMatchObject({ code: "MAIL_DNS_ADDRESS_PENDING" });
     h.ipv6.mockResolvedValue(["2001:db8:0:0:0:0:0:123"]);
     expect((await configure(owner)).status).toBe(200);
     expect((await configure(owner)).status).toBe(200);
@@ -2206,7 +2208,9 @@ it.each(["legacy", "address-first", "mail-first"])("installs the customer catalo
         expect(h.dnsPlan.mock.calls.at(-1)?.[2].map((r: { type: string }) => r.type)).toEqual(["TXT", "CNAME", "CNAME", "CNAME", "AAAA"]);
         const verify = () => call(owner, path + "/inbox-domain", { domain, senderId }, "PUT");
         h.mail.domains.list.mockResolvedValue({ data: [{ id: senderId, domain, ownership: "verified" }], nextCursor: null });
-        expect((await verify()).status).toBe(409);
+        const awaitingSending = await verify();
+        expect(awaitingSending.status).toBe(409);
+        expect(await awaitingSending.json()).toMatchObject({ code: "MAIL_DOMAIN_PENDING" });
         h.mail.domains.get.mockResolvedValue({ ...sender, state: "ready" });
         h.ipv6.mockResolvedValue([ipv6]);
         const verified = await verify();

@@ -25,6 +25,7 @@ export function DnsRecordsPanel({ domain, records, zone, children }: {
       description={interpolate(t.emailsAdmin.dns.recordsDesc, { domain })}
       icon="file-text"
       density="split"
+      className="transition-colors has-[[data-copy-all=true]]:bg-success-bg"
       action={rows.length ? <CopyDnsRecords records={rows} /> : undefined}
     >
       <div className="p-5">

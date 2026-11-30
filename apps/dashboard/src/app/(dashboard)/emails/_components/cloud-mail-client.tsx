@@ -256,11 +256,20 @@ function CloudMailService({ organizationId, instanceHref }: {
     domainQuery.set("mailView", "add-domain");
   }
   const domainSetupHref = canPrepareInbox ? "?" + domainQuery : undefined;
-  const inboxSetup = canPrepareInbox && service && (requestedView === "add-domain" ||
+  const addingDomain = requestedView === "add-domain";
+  const explicitSetupSender = addingDomain ? params.get("senderId") : null;
+  const setupSenderId = explicitSetupSender ?? setup?.inboxSenderId;
+  const inboxSetup = canPrepareInbox && service && (addingDomain ||
     (!!inboxDomain && params.get("tab") === "dns" && params.get("domain") === inboxDomain)) ? (
-    <DedicatedInboxSetup key={service.id + ":" + (params.get("senderId") ?? setup?.inboxSenderId ?? "")} serviceId={service.id} dns={service.customerDns} draft={setup?.inboxDomainDraft}
-      senderId={params.get("senderId") ?? setup?.inboxSenderId} allowSending={!!setup}
+    <DedicatedInboxSetup key={service.id + ":" + ((addingDomain ? explicitSetupSender : setupSenderId) ?? "")} serviceId={service.id} dns={service.customerDns} draft={setup?.inboxDomainDraft}
+      senderId={setupSenderId} allowSending={!!setup}
       hostStatus={setup?.needsHostAssignment && <Link className="underline" href="/support?new=1&topic=billing">{copy.requestMailHost}</Link>}
+      onDraftSaved={(domain, senderId) => {
+        setData(current => current?.service?.id === service.id && current.service.webmailSetup ? {
+          ...current, service: { ...current.service, webmailSetup: { ...current.service.webmailSetup, inboxDomainDraft: domain, inboxSenderId: senderId } },
+        } : current);
+        setAttempt(n => n + 1);
+      }}
       onBack={() => router.push(serviceHref(service.id) + "&tab=domains", { scroll: false })}
       onVerified={domain => {
         setAttempt(n => n + 1);
@@ -481,6 +490,7 @@ function CloudMailService({ organizationId, instanceHref }: {
       ) : service?.provisioning === "payment" ? provisioning : service && (!service.provisioning || setup?.readyHostname) ? (
         <MailAdminPanel
           key={service.id}
+          mailboxDomain={inboxDomain}
           managed
           limits={capacity}
           sendingConfigured={data?.sendingConfigured}
@@ -514,7 +524,7 @@ function CloudMailService({ organizationId, instanceHref }: {
             sendingHref={id => href("sending", id)}
             limits={dedicatedSetup ? data.reservedGrant?.limits : capacity}
             provisioning={grantSetup || provisioning}
-            inboxDomainSetup={inboxSetup} domainSetupHref={inboxDomain ? undefined : domainSetupHref}
+            mailboxDomain={inboxDomain} inboxDomainSetup={inboxSetup} domainSetupHref={inboxDomain ? undefined : domainSetupHref}
           />
         )
       )}
