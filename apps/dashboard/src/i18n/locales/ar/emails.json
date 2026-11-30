@@ -112,6 +112,7 @@
     "ownershipVerified": "تم التحقق من الملكية",
     "awaitingDns": "بانتظار سجلات DNS",
     "connectYourDomain": "اربط نطاقك",
+    "manageMailApp": "إدارة تطبيق البريد",
     "manageWebmailAddress": "إدارة عنوان بريد الويب",
     "webmailFirstTitle": "إعداد عنوان بريد الويب",
     "webmailFirstDescription": "اختر العنوان الذي سيستخدمه فريقك لقراءة البريد. يمكنك إضافة نطاقات صناديق البريد وتفعيل الإرسال لاحقًا.",
@@ -121,6 +122,23 @@
     "saveAddress": "حفظ عنوان بريد الويب",
     "editAddress": "تعديل عنوان بريد الويب",
     "addressSaveError": "تعذّر حفظ عنوان بريد الويب.",
+    "installation": "التثبيت",
+    "viewDeployments": "عرض عمليات النشر",
+    "webmailApp": "تطبيق بريد الويب",
+    "mailEngine": "محرك البريد",
+    "clientStates": {
+      "pending": "في انتظار النشر",
+      "starting": "جارٍ النشر",
+      "running": "قيد التشغيل",
+      "failed": "فشل النشر"
+    },
+    "engineStates": {
+      "connecting": "في انتظار الاتصال بالجهاز الافتراضي",
+      "access_denied": "رُفض وصول أداة التثبيت",
+      "awaiting_domain": "في انتظار التحقق من النطاق",
+      "installing": "جارٍ التثبيت على جهازك الافتراضي"
+    },
+    "workerDeniedHelp": "يجب على OpenShip استعادة صلاحية وصول أداة التثبيت إلى هذا الجهاز الافتراضي حتى تتمكن صناديق البريد من استقبال الرسائل.",
     "inboxSetupTitle": "إعداد صناديق البريد",
     "inboxSetupDescription": "أضف نطاق بريد عندما تكون مستعدًا لإنشاء عناوين بريد لفريقك.",
     "addMailboxDomain": "إضافة نطاق بريد",

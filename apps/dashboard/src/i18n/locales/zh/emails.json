@@ -112,6 +112,7 @@
     "ownershipVerified": "所有权已验证",
     "awaitingDns": "等待 DNS 记录",
     "connectYourDomain": "连接你的域名",
+    "manageMailApp": "管理邮件应用",
     "manageWebmailAddress": "管理网页邮箱地址",
     "webmailFirstTitle": "设置网页邮箱地址",
     "webmailFirstDescription": "选择团队用于阅读邮件的网址。你可以稍后添加邮箱域名并配置发信。",
@@ -121,6 +122,23 @@
     "saveAddress": "保存网址",
     "editAddress": "编辑网址",
     "addressSaveError": "无法保存网页邮箱地址。",
+    "installation": "安装",
+    "viewDeployments": "查看部署",
+    "webmailApp": "网页邮箱应用",
+    "mailEngine": "邮件引擎",
+    "clientStates": {
+      "pending": "等待部署",
+      "starting": "正在部署",
+      "running": "运行中",
+      "failed": "部署失败"
+    },
+    "engineStates": {
+      "connecting": "等待连接虚拟机",
+      "access_denied": "安装程序的访问请求被拒绝",
+      "awaiting_domain": "等待域名验证",
+      "installing": "正在虚拟机上安装"
+    },
+    "workerDeniedHelp": "OpenShip 需要恢复安装程序对此虚拟机的访问权限，邮箱才能接收邮件。",
     "inboxSetupTitle": "设置邮箱",
     "inboxSetupDescription": "准备好为团队创建邮箱地址时，添加邮箱域名。",
     "addMailboxDomain": "添加邮箱域名",

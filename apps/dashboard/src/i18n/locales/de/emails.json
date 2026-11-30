@@ -112,6 +112,7 @@
     "ownershipVerified": "Inhaberschaft bestätigt",
     "awaitingDns": "Warten auf DNS",
     "connectYourDomain": "Eigene Domain verbinden",
+    "manageMailApp": "Mail-App verwalten",
     "manageWebmailAddress": "Webmail-Adresse verwalten",
     "webmailFirstTitle": "Webmail-Adresse einrichten",
     "webmailFirstDescription": "Wähle die Adresse, unter der dein Team E-Mails liest. Postfach-Domains und Versand kannst du später einrichten.",
@@ -121,6 +122,23 @@
     "saveAddress": "Webmail-Adresse speichern",
     "editAddress": "Webmail-Adresse bearbeiten",
     "addressSaveError": "Die Webmail-Adresse konnte nicht gespeichert werden.",
+    "installation": "Installation",
+    "viewDeployments": "Deployments anzeigen",
+    "webmailApp": "Webmail-App",
+    "mailEngine": "Mail-Engine",
+    "clientStates": {
+      "pending": "Wartet auf Deployment",
+      "starting": "Deployment läuft",
+      "running": "Läuft",
+      "failed": "Deployment fehlgeschlagen"
+    },
+    "engineStates": {
+      "connecting": "Wartet auf die VM-Verbindung",
+      "access_denied": "Zugriff für das Installationsprogramm verweigert",
+      "awaiting_domain": "Wartet auf die Domainverifizierung",
+      "installing": "Installation auf deiner VM läuft"
+    },
+    "workerDeniedHelp": "OpenShip muss dem Installationsprogramm wieder Zugriff auf diese VM geben, damit die Postfächer E-Mails empfangen können.",
     "inboxSetupTitle": "Postfächer einrichten",
     "inboxSetupDescription": "Füge eine Domain hinzu, sobald du E-Mail-Adressen für dein Team erstellen möchtest.",
     "addMailboxDomain": "Postfach-Domain hinzufügen",
