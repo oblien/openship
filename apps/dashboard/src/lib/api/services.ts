@@ -6,6 +6,7 @@ import type {
   ServiceEnvironmentInput,
   MergeServiceEnvVarsInput,
   ServiceEnvironmentReview,
+  TComposeSettingsChangesBody,
   TUpdateServiceBody,
 } from "@repo/contracts";
 
@@ -288,11 +289,8 @@ export const servicesApi = {
   delete: (projectId: string | number, serviceId: string) =>
     api.delete<{ success: boolean }>(endpoints.services.delete(projectId, serviceId)),
 
-  /** Sync services from compose file parse result */
-  sync: (projectId: string | number, services: ServiceInput[]) =>
-    api.post<{ success: boolean; services: Service[] }>(endpoints.services.sync(projectId), {
-      services,
-    }),
+  saveComposeSettings: (projectId: string | number, changes: TComposeSettingsChangesBody) =>
+    api.post<{ success: boolean; services: Service[] }>(endpoints.services.sync(projectId), changes),
 
   /** Get active containers for all services */
   containers: (projectId: string | number) =>

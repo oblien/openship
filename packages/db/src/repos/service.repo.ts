@@ -1078,7 +1078,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
     async syncFromCompose(
       projectId: string,
       parsed: ParsedComposeService[],
-      opts?: { removeMissing?: boolean; composeAuthoritative?: boolean },
+      opts?: { removeMissing?: boolean; composeAuthoritative?: boolean; removeIds?: readonly string[] },
     ) {
       const removeMissing = opts?.removeMissing ?? true;
       // Default false: only a caller that just re-read the compose file may treat
@@ -1139,9 +1139,10 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
       // Remove stale compose services (not in the incoming compose YAML).
       // Monorepo sub-apps live in a different kind and were filtered out
       // above; they survive untouched.
-      if (removeMissing) {
+      if (removeMissing || opts?.removeIds?.length) {
+        const removeIds = new Set(opts?.removeIds);
         for (const ex of composeExisting) {
-          if (!incomingNames.has(ex.name) && !ex.archivedAt) {
+          if ((removeMissing || removeIds.has(ex.id)) && !incomingNames.has(ex.name) && !ex.archivedAt) {
             await updateFromCompose(ex, { archivedAt: new Date() });
           }
         }

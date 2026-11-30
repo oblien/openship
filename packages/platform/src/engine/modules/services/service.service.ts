@@ -1471,6 +1471,7 @@ export async function syncComposeServices(
      *  normalizeRoutingFields), so they're declared here to be gated below. */
     publicEndpoints?: NonNullable<Parameters<typeof normalizeRoutingFields>[0]["publicEndpoints"]>;
   }[],
+  settings?: { removed: readonly string[] },
 ) {
   const project = await repos.project.findById(projectId);
   assertResourceInOrg(project, "Project", ctx.organizationId, projectId);
@@ -1558,13 +1559,10 @@ export async function syncComposeServices(
     };
   });
 
-  // composeAuthoritative: this endpoint's contract is "the FULL service list from
-  // the compose file" — it already removes services missing from it. So an absent
-  // compose-owned key (a `network_mode` the author deleted) is a deletion here,
-  // not silence, and must not survive the sync.
-  const synced = await repos.service.syncFromCompose(projectId, reconciled, {
-    composeAuthoritative: true,
-  });
+  // Only a source import owns the Compose baseline. The settings editor sends
+  // saved configuration overrides and identifies removals by persisted id.
+  const synced = await repos.service.syncFromCompose(projectId, reconciled,
+    settings ? { removeMissing: false, removeIds: settings.removed } : { composeAuthoritative: true });
 
   // Mint a verifiable PENDING row for every custom hostname this sync persisted —
   // the same thing createService and updateService already do, and the reason they

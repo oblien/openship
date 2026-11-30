@@ -1,6 +1,6 @@
 "use client";
 
-import { DEFAULT_GIT_PROVIDER, hasProjectRepository, isServicesFramework } from "@repo/core";
+import { isServicesFramework } from "@repo/core";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import React, { useState } from "react";
 import Link from "next/link";
@@ -8,7 +8,7 @@ import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useI18n } from "@/components/i18n-provider";
 import { BuildCacheMigration } from "@/components/project-settings/DeploymentAutomation";
 import { projectApplication } from "@/lib/project-application";
-import { encodeLocalSlug, encodeProjectSlug, encodeRepoSlug } from "@/utils/repoSlug";
+import { projectConfigurationHref } from "@/utils/repoSlug";
 import { EnvVarsEditor } from "./EnvVarsEditor";
 import { ResourceSettings } from "./ResourceSettings";
 
@@ -63,22 +63,10 @@ export const BuildSettings = () => {
   const { projectData, servicesData, id } = useProjectSettings();
   const { t } = useI18n();
   const application = projectApplication(projectData, servicesData.services);
-  const composeConfigurationHref =
+  const showComposeConfiguration =
     !application &&
     !projectData.isApp &&
-    (Boolean(projectData.composePath?.trim()) || isServicesFramework(projectData.framework))
-      ? `/deploy/${
-          hasProjectRepository(projectData) && projectData.gitOwner && projectData.gitRepo
-            ? encodeRepoSlug(
-                projectData.gitOwner,
-                projectData.gitRepo,
-                projectData.gitProvider ?? DEFAULT_GIT_PROVIDER,
-              )
-            : projectData.localPath
-              ? encodeLocalSlug(projectData.localPath)
-              : encodeProjectSlug(id)
-        }?${new URLSearchParams({ projectId: id, mode: "config" }).toString()}`
-      : null;
+    (Boolean(projectData.composePath?.trim()) || isServicesFramework(projectData.framework));
 
   if (projectData.framework === "webmail") {
     return (
@@ -110,7 +98,7 @@ export const BuildSettings = () => {
           }
         />
       )}
-      {composeConfigurationHref && (
+      {showComposeConfiguration && (
         <SectionCard
           icon="sliders"
           iconTone="orange"
@@ -118,7 +106,7 @@ export const BuildSettings = () => {
           description={t.projectSettings.build.composeConfiguration.description}
           actions={
             <Link
-              href={composeConfigurationHref}
+              href={projectConfigurationHref(id)}
               className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
             >
               {t.importProject.composeDeployment.editConfiguration}

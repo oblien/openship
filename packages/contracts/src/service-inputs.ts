@@ -357,7 +357,7 @@ export const UpdateServiceBody = Type.Object(
  *
  * `services: []` is left to the handler, which rejects it with its own message.
  */
-export const SyncServicesBody = Type.Object({
+const ComposeSourceSyncBody = Type.Object({
   services: Type.Array(
     Type.Object(
       {
@@ -455,6 +455,15 @@ export const SyncServicesBody = Type.Object({
   ),
 });
 
+export const ComposeSettingsChangesBody = Type.Object({
+  changed: Type.Array(ComposeSourceSyncBody.properties.services.items),
+  removed: Type.Array(Type.String({ minLength: 1 }), { uniqueItems: true }),
+}, { additionalProperties: false });
+
+// Require a distinct payload so older servers cannot treat a partial settings
+// save as a complete source inventory and archive the omitted services.
+export const SyncServicesBody = Type.Union([ComposeSourceSyncBody, ComposeSettingsChangesBody]);
+
 export const SetServiceEnvVarsBody = Type.Object(
   {
     environment: EnvironmentScopeSchema,
@@ -476,5 +485,6 @@ export const SetServiceEnvVarsBody = Type.Object(
 
 export type TCreateServiceBody = Static<typeof CreateServiceBody>;
 export type TUpdateServiceBody = Static<typeof UpdateServiceBody>;
-export type TSyncServicesBody = Static<typeof SyncServicesBody>;
+export type TSyncServicesBody = Static<typeof ComposeSourceSyncBody>;
+export type TComposeSettingsChangesBody = Static<typeof ComposeSettingsChangesBody>;
 export type TSetServiceEnvVarsBody = Static<typeof SetServiceEnvVarsBody>;

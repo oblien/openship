@@ -84,8 +84,10 @@ export const serviceDependencies: ServiceDependencies = {
       return result;
     },
     async sync(ctx, id, input) {
-      await assertHostMountWriteAccess(ctx, input, id);
-      if (input.services.length === 0)
+      const settings = "services" in input ? undefined : input;
+      const services = "services" in input ? input.services : input.changed;
+      await assertHostMountWriteAccess(ctx, { services }, id);
+      if (services.length === 0 && !settings?.removed.length)
         throw new OperationError(
           "Refusing to sync an empty compose service list",
           400,
@@ -98,13 +100,15 @@ export const serviceDependencies: ServiceDependencies = {
         service.syncComposeServices(
           ctx,
           id,
-          input.services as Parameters<typeof service.syncComposeServices>[2],
+          services as Parameters<typeof service.syncComposeServices>[2],
+          settings && { removed: settings.removed },
         ),
       );
       record(ctx, "*", "write", {
         operation: "sync",
         projectId: id,
-        serviceNames: input.services.map((row) => row.name),
+        serviceNames: services.map((row) => row.name),
+        ...(settings?.removed.length ? { removedServiceIds: settings.removed } : {}),
       });
       return result;
     },

@@ -8,7 +8,6 @@ import { folderApi } from "@/lib/api/folder";
 import type {
   PrepareProjectResponse,
   PrepareProjectSource,
-  PrepareComposeService,
   PrepareMonorepoApp,
 } from "@/lib/api/deploy";
 import type { Service } from "@/lib/api/services";
@@ -33,6 +32,7 @@ import {
 } from "@repo/core";
 import type {
   BuildStrategy,
+  ComposeServiceInfo,
   DeploymentConfig,
   DeploymentModeSnapshot,
   MonorepoAppConfig,
@@ -53,6 +53,7 @@ import { normalizeSubdomain } from "@/utils/subdomain";
 import { useDefaultDomainType } from "@/context/CloudContext";
 
 import { monorepoAppFromScan, reconcileMonorepoApps, normalizeAppRoot } from "./monorepo-config";
+import { snapshotComposeServices } from "./compose-service-payload";
 
 type PersistedProject = Record<string, any> | null;
 
@@ -349,7 +350,7 @@ function buildComposeDefaults(
 function buildSavedProjectResponse(
   project: NonNullable<PersistedProject>,
   services: Service[],
-): PrepareProjectResponse {
+): PrepareProjectResponse & { services: ComposeServiceInfo[] } {
   // Derive the shape from the ACTUAL saved service rows (monorepo wins, then
   // compose), not the getInfo-provided `projectType` field — a compose project
   // whose rows exist must hydrate as "services" even if that derived field is
@@ -373,7 +374,7 @@ function buildSavedProjectResponse(
           .filter(Boolean)
       : [];
 
-  const composeServices: PrepareComposeService[] = composeRows.map(normalizeComposeService);
+  const composeServices = composeRows.map(normalizeComposeService);
 
   const monorepoApps: PrepareMonorepoApp[] = monorepoRows.map((s) => ({
     id: s.id,
@@ -1531,7 +1532,9 @@ export function useDeploymentConfig() {
         // env read fails initialization rather than masquerading as an empty env.
         const envState = loaded.envState!;
 
-        let response = buildSavedProjectResponse(project, serviceRows);
+        const savedResponse = buildSavedProjectResponse(project, serviceRows);
+        const savedComposeServices = snapshotComposeServices(projectId, savedResponse.services);
+        let response: PrepareProjectResponse = savedResponse;
         const repoName = project.gitRepo || project.name || "project";
         const branch = context?.branch || (typeof project.gitBranch === "string" ? project.gitBranch : "");
         if (context?.reviewCompose) {
@@ -1597,6 +1600,7 @@ export function useDeploymentConfig() {
               // stale rows here would turn a later save into unintended upserts.
               envVars: envState.rows,
               projectEnvBaseline: envState.baseline,
+              savedComposeServices: snapshotComposeServices(projectId, prev.services),
               ...savedPlacement,
             };
           }
@@ -1621,6 +1625,7 @@ export function useDeploymentConfig() {
             // env — overlay the saved values we fetched above.
             envVars: envState.rows,
             projectEnvBaseline: envState.baseline,
+            savedComposeServices,
             // Repo-less catalog app: deploys from its saved service rows with no
             // git source (the deploy guards treat this like local/upload).
             isApp: Boolean((project as { isApp?: boolean }).isApp),

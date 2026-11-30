@@ -99,6 +99,31 @@ describe("Compose sync preserves unchanged services (#986)", () => {
     expect(await rawService(before.id)).toEqual(rawBefore);
   });
 
+  it("preserves source review and other services when saving a settings edit", async () => {
+    const { project, before } = await fixture();
+    const otherProject = await fixture();
+    const [cache, worker] = await repos.service.syncFromCompose(project.id, [
+      { name: "cache", image: "redis:8" },
+      { name: "worker", image: "alpine:3" },
+    ], { removeMissing: false, composeAuthoritative: true });
+    const driftSpec = toComposeSpec({ ...database, image: "postgres:17-alpine" });
+    await repos.service.update(before.id, { driftSpec });
+
+    await repos.service.syncFromCompose(project.id, [{ ...database, command: "postgres -c max_connections=200" }], {
+      removeMissing: false,
+      removeIds: [cache!.id, otherProject.before.id],
+    });
+
+    expect(await repos.service.findById(before.id)).toMatchObject({
+      command: "postgres -c max_connections=200",
+      importedSpec: before.importedSpec,
+      driftSpec,
+    });
+    expect(await repos.service.findById(worker!.id)).toEqual(worker);
+    expect((await rawService(cache!.id))?.archivedAt).toBeInstanceOf(Date);
+    expect(await repos.service.findById(otherProject.before.id)).toEqual(otherProject.before);
+  });
+
   it.each<[string, Partial<ParsedComposeService>]>([
     ["image", { image: "postgres:17-alpine" }],
     ["build context", { build: "./database" }],

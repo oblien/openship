@@ -211,6 +211,25 @@ describe("build arguments through the native and HTTP SDK (#854)", () => {
     },
   );
 
+  it.each(["native", "http"] as const)("%s saves explicit Compose overrides without clearing pending drift", async (transport) => {
+    const { project, clients } = await setup();
+    const services = clients[transport].services;
+    const [web, database] = await services.sync(project.id, {
+      services: [{ name: "web", build: ".", buildArgs: { VERSION: "1" } }, { name: "db", image: "postgres:16" }],
+    });
+    const before = (await repos.service.findById(web.id))!;
+    const driftSpec = { ...before.importedSpec!, buildArgs: { VERSION: "2" } };
+    await repos.service.update(web.id, { driftSpec });
+
+    const [changed] = await services.sync(project.id, {
+      changed: [{ name: "web", build: ".", buildArgs: { VERSION: "3" } }],
+      removed: [],
+    });
+    expect(changed.buildArgs).toEqual({ VERSION: ENV_MASK });
+    expect(await repos.service.findById(web.id)).toMatchObject({ buildArgs: { VERSION: "3" }, importedSpec: before.importedSpec, driftSpec });
+    expect((await repos.service.findById(database.id))?.archivedAt).toBeNull();
+  });
+
   it("masks retained history, build status and drift without changing the rollback snapshots", async () => {
     const { project, clients, owner } = await setup();
     const created = await clients.native.services.create(project.id, {

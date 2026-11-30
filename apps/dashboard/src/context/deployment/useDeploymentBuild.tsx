@@ -20,7 +20,7 @@ import { useGit } from "@/context/GitContext";
 import type { BuildLog } from "@/utils/deploymentPhaseDetector";
 import { useBuildStream } from "@/hooks/useSSEConnection";
 import { deployApi, projectsApi, servicesApi } from "@/lib/api";
-import { serializeComposeService } from "./compose-service-payload";
+import { composeServiceSettingsChanges, serializeComposeService, snapshotComposeServices } from "./compose-service-payload";
 import { serviceEnvironmentChanges } from "@/lib/service-environment-editor";
 import { randomUUID } from "@/lib/random-uuid";
 import { redirectPayloadFields } from "@/lib/public-endpoint-payload";
@@ -815,8 +815,21 @@ export function useDeploymentBuild(
           }
           await persistProjectEnvDiff(projectId, envPlan.merge);
           if (usesServiceDeployment(config)) {
-            const synced = await servicesApi.sync(projectId, config.services.map(serializeComposeService));
-            if (!synced.success) throw new Error("Failed to save service configuration");
+            const saved = config.savedComposeServices;
+            if (saved?.projectId !== projectId) throw new Error("Reload the project before saving its services");
+            const changes = composeServiceSettingsChanges(config.services, saved);
+            if (changes.changed.length || changes.removed.length) {
+              const synced = await servicesApi.saveComposeSettings(projectId, changes);
+              if (!synced.success) throw new Error("Failed to save service configuration");
+              const serviceIds = new Map(synced.services.map((service) => [service.name, service.id]));
+              const savedComposeServices = snapshotComposeServices(projectId, config.services.map((service) => ({
+                ...service,
+                serviceId: serviceIds.get(service.name) ?? service.serviceId ?? saved.services.get(service.name)?.id,
+              })));
+              setConfig((prev) => prev.projectId === projectId && prev.savedComposeServices === saved
+                ? { ...prev, savedComposeServices }
+                : prev);
+            }
             await persistServiceEnvironmentDrafts(projectId, config.services);
           }
           if (config.actions) await actionsApi.updateProjectPolicy({ ...config.actions, projectId });

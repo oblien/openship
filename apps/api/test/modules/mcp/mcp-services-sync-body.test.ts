@@ -32,8 +32,8 @@ const cliPayload = {
   ],
 };
 
-/** The shape `servicesApi.sync` posts (apps/dashboard ServiceInput). */
-const dashboardPayload = {
+/** A complete import can carry app and routing fields as well as Compose fields. */
+const importPayload = {
   services: [
     {
       name: "api",
@@ -57,6 +57,8 @@ const dashboardPayload = {
   ],
 };
 
+const settingsPayload = { changed: importPayload.services, removed: ["retired-service"] };
+
 describe("POST /projects/:id/services/sync body schema", () => {
   it("advertises a body parameter on the MCP tool", () => {
     const tool = syncTool();
@@ -65,26 +67,25 @@ describe("POST /projects/:id/services/sync body schema", () => {
 
     const props = (tool!.inputSchema as { properties: Record<string, unknown> }).properties;
     expect(props.body).toBeDefined();
-    expect((props.body as { required?: string[] }).required).toEqual(["services"]);
+    expect(props.body).toEqual(SyncServicesBody);
   });
 
   it("accepts the payload the CLI builds from a compose file", () => {
     expect(Value.Check(SyncServicesBody, cliPayload)).toBe(true);
   });
 
-  it("accepts the payload the dashboard posts", () => {
-    expect(Value.Check(SyncServicesBody, dashboardPayload)).toBe(true);
+  it("accepts both a complete import and an explicit settings edit", () => {
+    expect(Value.Check(SyncServicesBody, importPayload)).toBe(true);
+    expect(Value.Check(SyncServicesBody, settingsPayload)).toBe(true);
+    expect(Value.Check(SyncServicesBody.anyOf[0], settingsPayload)).toBe(false);
+    expect(Value.Check(SyncServicesBody, { changed: settingsPayload.changed })).toBe(false);
   });
 
   it("advertises `commandArgv`, the only faithful way to send a list command (#332)", () => {
     // Without it the string was the sole option, and the string form of a list
     // command is a lossy join: `["sh","-c","a && b"]` → "sh -c a && b" → 5 words.
     // An MCP agent reads this schema to know what it may send.
-    const entry = (
-      SyncServicesBody as unknown as {
-        properties: { services: { items: { properties: Record<string, unknown> } } };
-      }
-    ).properties.services.items.properties;
+    const entry = SyncServicesBody.anyOf[0].properties.services.items.properties;
     expect(entry.commandArgv).toBeDefined();
 
     expect(
