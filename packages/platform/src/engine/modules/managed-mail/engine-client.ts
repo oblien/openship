@@ -47,6 +47,7 @@ export async function engineResponse(
   body?: unknown,
   timeout = 45_000,
 ) {
+  await engine.ensureInstallerAccess?.();
   const prefix = engine.tenant
     ? "/api/mail/tenants/" + encodeURIComponent(engine.tenant)
     : "/api/mail";

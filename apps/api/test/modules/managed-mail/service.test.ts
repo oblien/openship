@@ -1607,6 +1607,14 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     ]);
     const { enrolledMailEngine } = await import("@repo/platform/engine/modules/managed-mail/dedicated-fleet");
     expect(enrolledMailEngine(enrolled!)).toMatchObject({ hostname: host, providerVmId: vm.id });
+    await repos.managedMail.recordWorkerSshExpiry(org, row!.id, vm.id, worker, new Date(Date.now() - 1000).toISOString());
+    const expired = await repos.managedMail.service(org, row!.id);
+    const engine = enrolledMailEngine(expired!)!;
+    const { engineResponse } = await import("@repo/platform/engine/modules/managed-mail/engine-client");
+    const beforeReconnect = issueSsh.mock.calls.length;
+    await Promise.all([engineResponse(engine, "/status"), engineResponse(engine, "/status")]);
+    expect(issueSsh).toHaveBeenCalledTimes(beforeReconnect + 1);
+    expect(Date.parse((await repos.managedMail.service(org, row!.id))!.order!.worker!.sshExpiresAt!)).toBeGreaterThan(Date.now());
     return;
   }
   const providerDns = (actor: Owner, action: string, stage: string, name = domain) =>

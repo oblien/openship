@@ -193,6 +193,14 @@ export function createManagedMailRepo(db: Database) {
           ),
         );
     },
+    async recordWorkerSshExpiry(org: string, id: string, vmId: string, worker: { id: string; origin: string }, expiresAt: string) {
+      const [updated] = await db.update(services).set({
+        order: sql`jsonb_set(${services.order}, '{worker,sshExpiresAt}', to_jsonb(${expiresAt}::text))`,
+      }).where(and(eq(services.organizationId, org), eq(services.id, id), eq(services.cloudServerId, vmId),
+        eq(services.orderState, "funded"), sql`${services.order}->'worker'->>'id' = ${worker.id}`,
+        sql`${services.order}->'worker'->>'origin' = ${worker.origin}`)).returning({ id: services.id });
+      return !!updated;
+    },
     async workersDueForSshRenewal(before: Date) {
       return db.select().from(services).where(and(
         eq(services.orderState, "funded"), isNotNull(services.organizationId), isNotNull(services.cloudServerId),

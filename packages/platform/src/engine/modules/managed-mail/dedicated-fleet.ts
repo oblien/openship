@@ -4,7 +4,7 @@ import { AppError, mailHostname } from "@repo/core";
 import { dedicatedVmNamespace } from "@repo/core/managed-mail";
 import { repos } from "@repo/db";
 import { z } from "zod";
-import { tryWithProvisionLock } from "../../lib/provision-lock";
+import { createProvisionLock, tryWithProvisionLock } from "../../lib/provision-lock";
 import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
 import { resolveDnsProvider } from "../dns/registry";
@@ -73,7 +73,11 @@ export function enrolledMailEngine(row: Service, fleet = dedicatedFleet()): Mail
     (fleet.dns ? row.id + "." + fleet.dns.domain : undefined));
   if (!domain) return;
   const hostname = mailHostname(domain);
+  const expiry = row.order.worker.sshExpiresAt;
   return {
+    ...(expiry && { ensureInstallerAccess: async () => {
+      if (Date.parse(expiry) <= Date.now()) await renewDedicatedWorkerAccess(row, fleet, new Date(), true);
+    } }),
     origin: fleet.origin,
     token: fleet.token,
     serverId: row.order.worker.id,
@@ -120,24 +124,30 @@ async function fundedMailVm(row: Service) {
 }
 
 /** Renew even after installation, while this same order still covers the VM. */
-export async function renewDedicatedWorkerAccess(row: Service, fleet: DedicatedMailFleet, before: Date) {
-  if (!row.organizationId) return;
+export async function renewDedicatedWorkerAccess(row: Service, fleet: DedicatedMailFleet, before: Date, waitForAccess = false) {
   const org = row.organizationId;
-  await tryWithProvisionLock("managed-mail:enroll:" + row.id, async () => {
+  const assigned = row.order?.worker;
+  if (!org || !assigned?.sshExpiresAt) throw new AppError("Dedicated worker access is unavailable.", 409);
+  const renew = async () => {
     const latest = await repos.managedMail.service(org, row.id);
     const worker = latest?.order?.worker;
-    if (!latest || !worker?.sshExpiresAt || worker.origin !== fleet.origin || Date.parse(worker.sshExpiresAt) > before.getTime()) return;
+    if (!latest || latest.orderState !== "funded" || latest.cloudServerId !== row.cloudServerId ||
+        !worker?.sshExpiresAt || worker.id !== assigned.id || worker.origin !== fleet.origin)
+      throw new AppError("The dedicated VM assignment has changed.", 409);
+    if (Date.parse(worker.sshExpiresAt) > before.getTime()) return;
     const target = await fundedMailVm(latest);
-    if (!target) return;
-    const renewed = await connectDedicatedWorkerServer(fleet, row.id, target.owned.id, await target.vm.ssh.connection(), worker.id);
-    await orderLock(org).run(async () => {
-      const current = await repos.managedMail.service(org, row.id);
-      const currentWorker = current?.order?.worker;
-      if (current?.order && current.orderState === "funded" && current.cloudServerId === target.owned.id &&
-          currentWorker?.id === renewed.id && currentWorker.origin === fleet.origin)
-        await repos.managedMail.updateOrder(org, row.id, { order: { ...current.order, worker: { ...currentWorker, sshExpiresAt: renewed.expiresAt } } });
-    });
-  });
+    if (!target) throw new AppError("The dedicated mail VM is no longer covered.", 409);
+    const ticket = await target.vm.ssh.connection();
+    // The gateway may return the current ticket until it expires. Keep live connections in that case.
+    if (ticket.ssh.username === target.owned.id && ticket.expires_at === worker.sshExpiresAt &&
+        Date.parse(worker.sshExpiresAt) > Date.now()) return;
+    const renewed = await connectDedicatedWorkerServer(fleet, row.id, target.owned.id, ticket, worker.id);
+    if (!await repos.managedMail.recordWorkerSshExpiry(org, row.id, target.owned.id, worker, renewed.expiresAt))
+      throw new AppError("The dedicated VM assignment changed during renewal.", 409);
+  };
+  const key = "managed-mail:ssh-lease:" + row.id;
+  if (waitForAccess) await createProvisionLock(key).run(renew);
+  else await tryWithProvisionLock(key, renew);
 }
 
 export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet) {

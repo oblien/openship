@@ -52,6 +52,7 @@ const engineSchema = z
 type ConfiguredEngine = z.infer<typeof engineSchema>;
 export type MailEngine = Omit<ConfiguredEngine, "webmailUrl"> & {
   webmailUrl: string | null;
+  ensureInstallerAccess?: () => Promise<void>;
   customerProjectId?: string;
   customerDomain?: string;
 };
