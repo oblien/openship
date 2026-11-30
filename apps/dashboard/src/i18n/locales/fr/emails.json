@@ -112,6 +112,7 @@
     "ownershipVerified": "Propriété vérifiée",
     "awaitingDns": "En attente des enregistrements DNS",
     "connectYourDomain": "Connectez votre domaine",
+    "manageMailApp": "Gérer l’application de messagerie",
     "manageWebmailAddress": "Gérer l’adresse du webmail",
     "webmailFirstTitle": "Configurer l’adresse du webmail",
     "webmailFirstDescription": "Choisissez l’adresse où votre équipe consultera ses e-mails. Vous pourrez ajouter les domaines de messagerie et configurer l’envoi plus tard.",
@@ -121,6 +122,23 @@
     "saveAddress": "Enregistrer l’adresse",
     "editAddress": "Modifier l’adresse du webmail",
     "addressSaveError": "Impossible d’enregistrer l’adresse du webmail.",
+    "installation": "Installation",
+    "viewDeployments": "Voir les déploiements",
+    "webmailApp": "Application de webmail",
+    "mailEngine": "Moteur de messagerie",
+    "clientStates": {
+      "pending": "En attente du déploiement",
+      "starting": "Déploiement en cours",
+      "running": "En cours d’exécution",
+      "failed": "Échec du déploiement"
+    },
+    "engineStates": {
+      "connecting": "En attente de connexion à la VM",
+      "access_denied": "Accès refusé au programme d’installation",
+      "awaiting_domain": "En attente de vérification du domaine",
+      "installing": "Installation en cours sur votre VM"
+    },
+    "workerDeniedHelp": "OpenShip doit rétablir l’accès du programme d’installation à cette VM pour que les boîtes mail puissent recevoir des messages.",
     "inboxSetupTitle": "Configurer vos boîtes mail",
     "inboxSetupDescription": "Ajoutez un domaine quand vous serez prêt à créer des adresses pour votre équipe.",
     "addMailboxDomain": "Ajouter un domaine de messagerie",

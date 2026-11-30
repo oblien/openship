@@ -248,7 +248,7 @@ export async function saveWebmailAddress(org: string, serviceId: string | null, 
     }
     dedicated(row);
     await requireDedicatedSetupPlan(row);
-    if (row.engine)
+    if (row.engine && !(row.order.worker?.technicalDomain && row.order.webmailDraft))
       throw new AppError("Setup has advanced. Refresh to manage the Webmail App address.", 409);
     if (row.order.webmailProjectId) {
       const { configureDraftWebmailRoute } = await import("./customer-webmail");

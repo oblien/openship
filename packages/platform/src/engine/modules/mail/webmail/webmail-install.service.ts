@@ -480,6 +480,19 @@ export async function setDraftWebmailRoute(ctx: RequestContext, project: Project
   await reapplyRouting(ctx, template, project, [{ ...webmailEndpoint(template), ...address }]);
 }
 
+/** Start the public client as soon as its owner has chosen a route. Until the
+ * engine is bound, sign-in may only connect to the client's own loopback. */
+export async function launchDedicatedWebmail(ctx: RequestContext, project: Project) {
+  const target = await webmailDeploymentTarget(ctx, { deployTarget: "cloud", serverId: project.serverId! });
+  const template = await requireWebmailTemplate(ctx.organizationId);
+  return runWebmailInstall(ctx, template, {
+    ...target, name: project.name, reuse: project, preserveRouting: true, routes: [],
+    settings: webmailBackendSettings(webmailEndpoint(template).service, {
+      imapHost: "127.0.0.1", smtpHost: "127.0.0.1", imapPort: OUR_IMAP_PORT, smtpPort: OUR_SMTP_PORT,
+    }),
+  });
+}
+
 /** Fulfill a dedicated order through the same catalog, settings and deploy pipeline as Apps. */
 export async function installDedicatedWebmailApp(
   ctx: RequestContext,

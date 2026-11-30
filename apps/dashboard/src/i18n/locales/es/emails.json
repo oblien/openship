@@ -112,6 +112,7 @@
     "ownershipVerified": "Propiedad verificada",
     "awaitingDns": "Esperando los registros DNS",
     "connectYourDomain": "Conecta tu dominio",
+    "manageMailApp": "Gestionar la aplicación de correo",
     "manageWebmailAddress": "Gestionar la dirección del webmail",
     "webmailFirstTitle": "Configura tu dirección de correo web",
     "webmailFirstDescription": "Elige dónde leerá el correo tu equipo. Podrás añadir dominios de correo y configurar los envíos más adelante.",
@@ -121,6 +122,23 @@
     "saveAddress": "Guardar dirección",
     "editAddress": "Editar dirección",
     "addressSaveError": "No se pudo guardar la dirección de correo web.",
+    "installation": "Instalación",
+    "viewDeployments": "Ver despliegues",
+    "webmailApp": "Aplicación de correo web",
+    "mailEngine": "Motor de correo",
+    "clientStates": {
+      "pending": "Pendiente de despliegue",
+      "starting": "Desplegando",
+      "running": "En ejecución",
+      "failed": "Error de despliegue"
+    },
+    "engineStates": {
+      "connecting": "Esperando la conexión con la máquina virtual",
+      "access_denied": "Acceso denegado al instalador",
+      "awaiting_domain": "Esperando la verificación del dominio",
+      "installing": "Instalando en tu máquina virtual"
+    },
+    "workerDeniedHelp": "OpenShip debe restablecer el acceso del instalador a esta máquina virtual para que los buzones puedan recibir correo.",
     "inboxSetupTitle": "Configura tus buzones",
     "inboxSetupDescription": "Añade un dominio cuando quieras crear direcciones de correo para tu equipo.",
     "addMailboxDomain": "Añadir dominio de correo",

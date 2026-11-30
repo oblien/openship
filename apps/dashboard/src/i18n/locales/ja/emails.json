@@ -112,6 +112,7 @@
     "ownershipVerified": "所有権を確認済み",
     "awaitingDns": "DNS レコードの確認待ち",
     "connectYourDomain": "ドメインを接続",
+    "manageMailApp": "メールアプリを管理",
     "manageWebmailAddress": "ウェブメールのアドレスを管理",
     "webmailFirstTitle": "ウェブメールのアドレスを設定",
     "webmailFirstDescription": "チームがメールを読むためのアドレスを選択します。メール用ドメインの追加や送信設定は後から行えます。",
@@ -121,6 +122,23 @@
     "saveAddress": "アドレスを保存",
     "editAddress": "アドレスを編集",
     "addressSaveError": "ウェブメールのアドレスを保存できませんでした。",
+    "installation": "インストール",
+    "viewDeployments": "デプロイ一覧を表示",
+    "webmailApp": "ウェブメールアプリ",
+    "mailEngine": "メールエンジン",
+    "clientStates": {
+      "pending": "デプロイ待ち",
+      "starting": "デプロイ中",
+      "running": "稼働中",
+      "failed": "デプロイに失敗しました"
+    },
+    "engineStates": {
+      "connecting": "VM への接続待ち",
+      "access_denied": "インストーラーのアクセスが拒否されました",
+      "awaiting_domain": "ドメインの確認待ち",
+      "installing": "VM にインストール中"
+    },
+    "workerDeniedHelp": "メールボックスでメールを受信するには、OpenShip がこの VM に対するインストーラーのアクセス権を復旧する必要があります。",
     "inboxSetupTitle": "メールボックスを設定",
     "inboxSetupDescription": "チームのメールアドレスを作成するときに、メール用ドメインを追加してください。",
     "addMailboxDomain": "メール用ドメインを追加",

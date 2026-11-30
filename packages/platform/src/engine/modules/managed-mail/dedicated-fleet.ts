@@ -68,8 +68,8 @@ export function enrolledMailEngine(row: Service, fleet = dedicatedFleet()): Mail
   )
     return;
   const customerDns = row.order.worker.customerDns;
-  const domain = customerDns ? customerDns.domain : row.hostname?.replace(/^mail\./, "") ??
-    (fleet.dns ? row.id + "." + fleet.dns.domain : undefined);
+  const domain = row.order.worker.technicalDomain ?? (customerDns ? customerDns.domain : row.hostname?.replace(/^mail\./, "") ??
+    (fleet.dns ? row.id + "." + fleet.dns.domain : undefined));
   if (!domain) return;
   const hostname = mailHostname(domain);
   return {
@@ -165,12 +165,23 @@ export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet)
   const org = row.organizationId;
   await orderLock(org).run(async () => {
     const current = await repos.managedMail.service(org, row.id);
-    if (current?.order && !current.order.worker && current.cloudServerId === owned.id && current.orderState === "funded")
+    if (current?.order && !current.order.worker && current.cloudServerId === owned.id && current.orderState === "funded") {
+      let technicalDomain: string | undefined;
+      if (fleet.dns?.provisionTechnicalDomains && customerOwnsWebmail(current.order) && !current.order.inboxDomainDraft) {
+        technicalDomain = z.hostname().parse(row.id + "." + fleet.dns.domain);
+        const provider = resolveDnsProvider(fleet.dns.provider);
+        const auth = { apiToken: fleet.dns.token };
+        const host = mailHostname(technicalDomain);
+        await provider.upsertRecord(auth, fleet.dns.zoneId, { type: "AAAA", name: host, content: address, proxied: false });
+        await provider.upsertRecord(auth, fleet.dns.zoneId, { type: "MX", name: technicalDomain, content: host, priority: 10 });
+      }
       await repos.managedMail.updateOrder(org, row.id, {
         order: {
           ...current.order,
-          worker: { id: registered.id, origin: fleet.origin, customerDns: { ipv6: address } },
+          workerAccessDenied: undefined,
+          worker: { id: registered.id, origin: fleet.origin, ...(technicalDomain ? { technicalDomain } : { customerDns: { ipv6: address } }) },
         },
       });
+    }
   });
 }

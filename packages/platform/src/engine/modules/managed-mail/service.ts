@@ -215,13 +215,23 @@ async function summary(
   const customerApp = row.order?.webmailProjectId ? await customerWebmailStatus(row) : null;
   const project = customerApp?.projectId ? { webmailProjectId: customerApp.projectId } : {};
   if (row.provisioning) {
+    const deployment = customerApp?.projectId && await repos.deployment.findLatestByProject(customerApp.projectId);
     const address = customerApp ? customerApp.address : row.order?.webmailAddress;
     return {
       id: row.id,
       ...project,
+      ...(row.orderState === "funded" && row.order && (!row.order.reservedGrant || row.cloudServerId) &&
+        { mailboxStorageMB: row.order.storageGB * 1024 }),
       ...(row.orderState === "funded" && row.order?.webmailOwner === "customer" &&
         (!row.engine || address || customerApp) && {
           webmailSetup: {
+            runtime: {
+              webmail: customerApp?.installed ? "running" : !deployment ? "pending" :
+                ["failed", "cancelled", "rejected", "partial_failure"].includes(deployment.status) ? "failed" : "starting",
+              engine: row.order.workerAccessDenied && !row.order.worker ? "access_denied" :
+                row.engine || row.order.worker?.technicalDomain ? "installing" :
+                row.order.worker?.customerDns ? "awaiting_domain" : "connecting",
+            },
             address, hostname: address && !row.order.webmailDraft && customerApp?.hostname || undefined, inboxDomainDraft: row.order.inboxDomainDraft, inboxSenderId: row.order.inboxSenderId,
             ...(row.order.reservedGrant && !row.cloudServerId && !reservedMailGrant(org)?.fundedVm && { needsHostAssignment: true as const }),
           },
@@ -399,7 +409,16 @@ export async function mailServiceSummary(
       !!service ||
       slots.some((engine, index) => engine.placement === "standard" && !occupancy[index]),
     reservedGrant: reservation && (!grantHost || bindings.some(item => item.id === grantHost.id))
-      ? { plan: reservation.plan, serviceId: grantHost?.id }
+      ? {
+          plan: reservation.plan,
+          serviceId: grantHost?.id,
+          limits: grantHost ? undefined : {
+            ...managedMailboxCapacity(PRICING.mail.plans[reservation.plan], true, reservation.fundedVm
+              ? { placement: "dedicated", mailboxStorageMB: reservation.fundedVm.storageGB * 1024 } : null),
+            domains: PRICING.mail.plans[reservation.plan].domains,
+            recipients,
+          },
+        }
       : undefined,
     reservedHostingAvailable: !reservation?.fundedVm && slots.some(
       (engine, index) =>

@@ -8,7 +8,7 @@ import * as clipboard from "@/lib/clipboard";
 import { PlatformProvider } from "@/context/PlatformContext";
 import { ModalProvider } from "@/context/ModalContext";
 import { EmailPlans } from "@/components/billing/EmailPlans";
-import { DedicatedMailApp } from "./cloud-mail-client";
+import { DedicatedMailAppStatus } from "./dedicated-mail-installation";
 import { MailConsole } from "./mail-console";
 import { InstanceSending } from "./admin/instance-sending";
 import MailWizardPage from "../../apps/new/mail/page";
@@ -342,6 +342,12 @@ async function renderView(query = "") {
       </PlatformProvider>,
     ),
   );
+}
+
+async function openInboxSetup() {
+  const link = container.querySelector<HTMLAnchorElement>('a[href*="mailView=add-domain"]')!;
+  expect(link.textContent).toBe("Add mailbox domain");
+  await renderView(link.search.slice(1));
 }
 
 function buttonNamed(label: string) {
@@ -775,6 +781,7 @@ it("shows dedicated inbox DNS before offering the connected provider and defers 
   await renderView("serviceId=" + id);
   expect(container.textContent).toContain("Webmail gets an OpenShip address");
   expect(container.textContent).not.toContain("Manage webmail address");
+  await openInboxSetup();
   const input = container.querySelector<HTMLInputElement>('input[name="domain"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "example.org");
@@ -794,17 +801,52 @@ it("shows dedicated inbox DNS before offering the connected provider and defers 
   } });
   await act(async () => buttonNamed("Verify and set up mail").click());
   expect(h.configureInboxDomain).toHaveBeenCalledWith(id, "example.org");
-  expect(h.replace).toHaveBeenCalledWith("/projects/customer-app/overview");
-  h.query = "serviceId=unrelated";
-  await act(async () => root.render(<PlatformProvider selfHosted={false} deployMode="cloud" authMode="cloud">
-    <I18nProvider><ModalProvider><DedicatedMailApp projectId="customer-app" serviceId={id} /></ModalProvider></I18nProvider>
-  </PlatformProvider>));
-  expect(h.summary).toHaveBeenLastCalledWith(id, "service");
+  expect(h.replace).toHaveBeenCalledWith("/emails?serviceId=" + id + "&tab=dns&domain=example.org", { scroll: false });
+  await renderView("serviceId=" + id + "&tab=dns&domain=example.org");
+  expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Domains");
   expect(container.textContent).toContain("MX");
   expect(container.textContent).toContain("mail.example.org");
-  expect(container.querySelector('a[href="/projects/customer-app/domains"]')?.textContent).toBe("Manage webmail address");
-  expect(container.textContent).not.toContain("Webmail gets an OpenShip address");
+  expect(container.querySelector('a[href="/projects/customer-app/overview"]')?.textContent).toBe("Manage mail app");
+  expect(h.replace.mock.calls.some(([url]) => url.startsWith("/projects/"))).toBe(false);
   expect(h.inboxDnsApply).not.toHaveBeenCalled();
+});
+
+it("shows a deployed client and a blocked installer separately inside the dedicated App", async () => {
+  const id = "paid-business";
+  h.summary.mockResolvedValue({ plan: "business", product: "dedicated", service: {
+    id, placement: "dedicated", provisioning: "network", webmailProjectId: "customer-app",
+    webmailSetup: { address: { mode: "custom", customDomain: "webmail.studio.test" },
+      runtime: { webmail: "running", engine: "access_denied" } },
+  } });
+  await act(async () => root.render(<PlatformProvider selfHosted={false} deployMode="cloud" authMode="cloud">
+    <I18nProvider><ModalProvider><DedicatedMailAppStatus projectId="customer-app" serviceId={id} /></ModalProvider></I18nProvider>
+  </PlatformProvider>));
+  expect(container.querySelector("dl")?.textContent).toContain("Webmail AppRunning");
+  expect(container.querySelector("dl")?.textContent).toContain("Mail engineInstaller access denied");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("OpenShip");
+  expect(container.querySelector('a[href="/projects/customer-app/deployments"]')).toBeTruthy();
+  expect(container.querySelector('a[href="https://webmail.studio.test"]')).toBeNull();
+  expect(container.textContent).not.toContain("Add mailbox domain");
+});
+
+it.each([true, false])("keeps a dedicated plan and its mail tabs under Emails (provisioning %s)", async provisioning => {
+  const id = "managed-mail-private";
+  const service = { id, webmailProjectId: "customer-app", placement: "dedicated", ...(provisioning
+    ? { provisioning: "network", webmailSetup: { runtime: { webmail: "running", engine: "access_denied" }, address: { mode: "free", domain: "studio" } } }
+    : { hostname: "mail.studio.test", webmailUrl: "https://webmail.studio.test" }) };
+  h.summary.mockResolvedValue({ plan: "business", product: "dedicated", service, sendingConfigured: true,
+    limits: { domains: 100, mailboxes: null, storageMB: 204800, recipients: 75000 } });
+  await renderView("serviceId=" + id);
+  expect(container.textContent).toContain("200 GB");
+  for (const [tab, label] of [["overview", "Overview"], ["mailboxes", "Mailboxes"], ["domains", "Domains"], ["sending", "Sending"]]) {
+    const link = container.querySelector<HTMLAnchorElement>('a[href*="tab=' + tab + '"]')!;
+    expect(new URLSearchParams(link.search).get("serviceId")).toBe(id);
+    await renderView(link.search.slice(1));
+    expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe(label);
+    expect(container.querySelector('a[href="/projects/customer-app/overview"]')?.textContent).toBe("Manage mail app");
+  }
+  expect(h.replace.mock.calls.some(([url]) => url.startsWith("/projects/"))).toBe(false);
+  expect(h.stats.mock.calls).toEqual(provisioning ? [] : [[id, { inbox: true }]]);
 });
 
 it("resumes the selected checkout and recovers from a failed provisioning refresh", async () => {
@@ -1339,7 +1381,7 @@ it("opens a purchased Business plan before VM enrollment and resumes inbox setup
   h.summary.mockResolvedValue({ ...result, service: { ...service, webmailSetup: { address, needsHostAssignment: true } } });
   await renderView("mailView=connect");
   await renderView("serviceId=" + id);
-  await act(async () => buttonNamed("Add mailbox domain").click());
+  await openInboxSetup();
   expect(container.querySelector('a[href="/support?new=1&topic=billing"]')).toBeTruthy();
   const domainField = container.querySelector<HTMLInputElement>('input[name="domain"]')!;
   await act(async () => {
@@ -1363,7 +1405,7 @@ it("opens a purchased Business plan before VM enrollment and resumes inbox setup
   await renderView("serviceId=" + id);
   expect(container.textContent).toContain(address.customDomain);
   expect(h.configureInboxDomain).not.toHaveBeenCalled();
-  await act(async () => buttonNamed("Add mailbox domain").click());
+  await openInboxSetup();
   expect(container.querySelector('input[name="domain"]')).toBeTruthy();
 });
 

@@ -1321,7 +1321,7 @@ it.each(["slug", "id"] as const)("rejects an inconsistent provider namespace %s 
   expect(h.mail.domains.add).not.toHaveBeenCalled();
 });
 
-it.each(["legacy-config", "worker-only"])("requires customer DNS for new dedicated mail with %s and keeps shared inboxes", async mode => {
+it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated mail with %s and keeps shared inboxes", async mode => {
   const owner = await seedOwner(),
     other = await seedOwner();
   const org = owner.orgId;
@@ -1369,7 +1369,8 @@ it.each(["legacy-config", "worker-only"])("requires customer DNS for new dedicat
   const [row] = await repos.managedMail.orders(org);
   // A pending order from before customer Apps already has a worker-local Webmail.
   expect(row?.order?.webmailOwner).toBe("customer");
-  await repos.managedMail.updateOrder(org, row!.id, { order: { ...row!.order!, webmailOwner: undefined } });
+  if (mode !== "operator-dns")
+    await repos.managedMail.updateOrder(org, row!.id, { order: { ...row!.order!, webmailOwner: undefined } });
   const checkout = h.provider.createCheckout.mock.calls[0]![0];
   expect(checkout).toMatchObject({
     namespace: row!.billingNamespace,
@@ -1455,9 +1456,11 @@ it.each(["legacy-config", "worker-only"])("requires customer DNS for new dedicat
     origin: "https://worker.test",
     token: "fixture",
     sshPublicKey: "ssh-ed25519 Zml4dHVyZQ==",
-    ...(mode === "legacy-config" && { domain: "fleet.test", dnsProvider: "cloudflare", dnsToken: "fixture", zoneId: "fixture" }),
+    ...(mode !== "worker-only" && { domain: "fleet.test", dnsProvider: "cloudflare", dnsToken: "fixture", zoneId: "fixture" }),
+    ...(mode === "operator-dns" && { provisionTechnicalDomains: true }),
   });
   let registered: object | undefined;
+  let denyEnrollment = mode === "operator-dns";
   let installed = false;
   let acknowledged = false;
   const domain = mode + ".example";
@@ -1468,6 +1471,7 @@ it.each(["legacy-config", "worker-only"])("requires customer DNS for new dedicat
     vi.fn(async (url: URL, init: RequestInit) => {
       if (url.pathname === "/api/system/servers") {
         if (!init.body) return Response.json(registered ? [registered] : []);
+        if (denyEnrollment) return new Response(null, { status: 403 });
         const server = JSON.parse(String(init.body));
         expect(server).toMatchObject({
           name: row!.id,
@@ -1533,6 +1537,27 @@ it.each(["legacy-config", "worker-only"])("requires customer DNS for new dedicat
   expect(h.dnsWrite).not.toHaveBeenCalled();
   expect(setKey).not.toHaveBeenCalled();
   await warmMailFleet();
+  if (mode === "operator-dns") {
+    expect(await (await call(owner, selected)).json()).toMatchObject({
+      service: { webmailSetup: { runtime: { engine: "access_denied" } } },
+      limits: { storageMB: 200 * 1024, mailboxes: null },
+    });
+    expect(h.dnsWrite).not.toHaveBeenCalled();
+    denyEnrollment = false;
+    await warmMailFleet();
+    const enrolled = await repos.managedMail.service(org, row!.id);
+    const technicalDomain = row!.id + ".fleet.test";
+    expect(enrolled?.order?.worker).toEqual({ id: registeredId, origin: "https://worker.test", technicalDomain });
+    expect(enrolled?.order?.workerAccessDenied).toBeUndefined();
+    const host = "mail." + technicalDomain;
+    expect(h.dnsWrite.mock.calls.map(call => call[2])).toEqual([
+      { type: "AAAA", name: host, content: networkState.address, proxied: false },
+      { type: "MX", name: technicalDomain, content: host, priority: 10 },
+    ]);
+    const { enrolledMailEngine } = await import("@repo/platform/engine/modules/managed-mail/dedicated-fleet");
+    expect(enrolledMailEngine(enrolled!)).toMatchObject({ hostname: host, providerVmId: vm.id });
+    return;
+  }
   const providerDns = (actor: Owner, action: string, stage: string, name = domain) =>
     call(actor, selected + "/inbox-domain/dns/" + action, { domain: name, stage });
   const aaaa = { type: "AAAA", name: "mail." + domain, content: networkState.address, proxied: false };
@@ -2068,7 +2093,7 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
     for (const route of buildServiceRouteDomains({ project, service: service!, runtimeName: "docker", usesManagedRouting: true, certificateManagement: "provider" })) {
       await ensureRouteDomainRecord({ projectId: project.id, route, domainByHostname: new Map() });
     }
-    const deploymentId = "dep-" + id;
+    const deploymentId = "dep-" + crypto.randomUUID();
     await db.insert(schema.deployment).values({ id: deploymentId, organizationId: orgId, projectId: input.projectId, branch: "main", status: "ready" });
     await db.update(schema.project).set({ activeDeploymentId: deploymentId }).where(eq(schema.project.id, input.projectId));
     return { deployment_id: deploymentId } as Awaited<ReturnType<typeof builds.requestBuildAccess>>;
@@ -2097,10 +2122,23 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
         expect(await dedicatedServiceForProject(orgId, draftId!)).toBe(id);
         expect(await dedicatedServiceForProject("unrelated-workspace", draftId!)).toBeUndefined();
         expect((await repos.service.listByProject(draftId!))[0]?.exposed).toBe(false);
+        h.engines = "[]";
+        // A lost catalog draft used to strand the funded order on /emails.
+        await db.delete(schema.project).where(eq(schema.project.id, draftId!));
+        await warmMailFleet();
+        const restored = (await current()).order?.webmailProjectId;
+        expect(restored).toBeTruthy();
+        expect(restored).not.toBe(draftId);
+        draftId = restored;
         const saveAddress = () => call(owner, path + "/webmail-address", address, "PUT");
         expect((await saveAddress()).status).toBe(200);
         expect((await saveAddress()).status).toBe(200);
+        await warmMailFleet();
+        await warmMailFleet();
+        expect(build).toHaveBeenCalledTimes(1);
+        expect((await saveAddress()).status).toBe(200);
         expect((await current()).order?.webmailProjectId).toBe(draftId);
+        h.engines = JSON.stringify([worker]);
         const domain = host.slice(5);
         const sender = { id: senderId, domain, state: "pending_dns", records: [
           { type: "TXT", name: "_oblien-mail." + domain, value: "verify=claim" },
@@ -2131,12 +2169,12 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
         h.mail.tenants.getPolicy.mockResolvedValue({ revision: 1 });
       }
       expect((await current()).hostname).toBe(appFirst ? host : null);
-      expect(await customerWebmailStatus(await current())).toMatchObject({ projectId: draftId, installed: false });
+      expect(await customerWebmailStatus(await current())).toMatchObject({ projectId: draftId, installed: true });
       expect((await repos.service.listByProject(draftId!))[0]?.domain).toBe(address.domain);
-      expect(build).not.toHaveBeenCalled();
+      expect(build).toHaveBeenCalledTimes(1);
     }
     await warmMailFleet();
-    expect(build).not.toHaveBeenCalled();
+    expect(build).toHaveBeenCalledTimes(early ? 1 : 0);
     occupied = false;
     await warmMailFleet();
     await warmMailFleet();
@@ -2170,7 +2208,7 @@ it.each(["legacy", "address-first", "app-first"])("installs the customer catalog
     expect(await prepareCustomerWebmail(await current())).toBeNull();
     expect(await customerWebmailStatus(await current())).toBeNull();
     expect((await current()).cloudServerId).toBe(vm);
-    expect(build).toHaveBeenCalledTimes(1);
+    expect(build).toHaveBeenCalledTimes(early ? 2 : 1);
     expect(h.vmCreate).not.toHaveBeenCalled();
   } finally {
     build.mockRestore();

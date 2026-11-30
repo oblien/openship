@@ -36,12 +36,15 @@ export type DedicatedMailOrder = {
   memoryMB: number;
   diskGB: number;
   allowance?: { recipients: number; dailyRecipients: number; domains: number };
-  worker?: { id: string; origin: string; customerDns?: { ipv6: string; domain?: string } };
-  /** Kept after app deletion so fulfillment never recreates a customer-deleted project. */
+  worker?: { id: string; origin: string; technicalDomain?: string; customerDns?: { ipv6: string; domain?: string } };
+  /** Retain the assignment after setup. A missing initial draft can be replaced during provisioning. */
   webmailProjectId?: string;
   webmailOwner?: "customer";
   webmailAddress?: WebmailAddress;
   webmailDraft?: boolean;
+  /** A client started before engine setup cannot attest the final backend configuration. */
+  webmailPreviousDeploymentId?: string;
+  workerAccessDenied?: true;
   reservedGrant?: true;
   fundedVmNamespace?: string;
   /** User input only. Installation reads the verified worker.customerDns.domain. */
@@ -51,7 +54,7 @@ export type DedicatedMailOrder = {
 };
 
 export type MailChangeIntent = CloudSubscriptionChangeIntent & {
-  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner" | "webmailAddress" | "webmailDraft" | "reservedGrant" | "fundedVmNamespace" | "inboxDomainDraft" | "inboxSenderId">;
+  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner" | "webmailAddress" | "webmailDraft" | "webmailPreviousDeploymentId" | "workerAccessDenied" | "reservedGrant" | "fundedVmNamespace" | "inboxDomainDraft" | "inboxSenderId">;
   restartWorkloads?: CloudWorkspaceOperation["restartWorkloads"];
 };
 

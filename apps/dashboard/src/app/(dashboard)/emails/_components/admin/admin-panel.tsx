@@ -171,7 +171,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
                 configured={sendingConfigured} allowance={limits?.recipients} onConfigured={onRefresh} />}
         </div>}
         {setup && tab === "mailboxes" && setup.mailboxes}
-        {setup && !sendingOnly && (tab === "domains" || tab === "dns") && (
+        {setup && !sendingOnly && (tab === "domains" || tab === "dns") && (setup.inboxDomainSetup ??
           <SenderDomainsWorkspace {...setup.senderDomains} dnsDomain={tab === "dns" ? selectedDomain : undefined}
             allowance={limits?.recipients} listHref={sectionHref("domains", null)} dnsHref={domain => sectionHref("dns", domain)} />
         )}
