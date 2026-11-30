@@ -1442,14 +1442,23 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
   const vm = { id: "vm-" + mode, namespace: row!.billingNamespace, slug: row!.billingNamespace };
   h.vmCreate.mockResolvedValue(vm);
   h.vmRead.mockResolvedValue(vm);
+  let sshEnabled = false;
   const readSsh = vi.fn(async () => ({
-    ssh_enabled: true,
+    ssh_enabled: sshEnabled,
     connection: { user: "root", host: vm.id, bastion: "ssh.oblien.test" },
   }));
   const setKey = vi.fn();
+  let runtimeEnabled = false;
+  const enableRuntime = vi.fn(async () => {
+    runtimeEnabled = true;
+    return { enabled: true };
+  });
   const fingerprint = "SHA256:" + "a".repeat(43);
-  const issueSsh = vi.fn(async () => ({ delegated: true, expires_at: new Date(Date.now() + 3600_000).toISOString(),
-    ssh: { host: "ssh.oblien.test", username: vm.id, port: 22, password: "test-vm-ticket", host_key_fingerprint: fingerprint } }));
+  const issueSsh = vi.fn(async () => {
+    expect(sshEnabled && runtimeEnabled).toBe(true);
+    return { delegated: true, expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      ssh: { host: "ssh.oblien.test", username: vm.id, port: 22, password: "test-vm-ticket", host_key_fingerprint: fingerprint } };
+  });
   const networkState = {
     supported: true, enabled: true, active: false, address: "2001:db8::123", revision: 1,
     tcp_ports: [8443], tcp_port_ranges: [{ start: 80, end: 81 }],
@@ -1467,7 +1476,12 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
       setFirewall: firewall,
       setPublicIPv6: expose,
     },
-    ssh: { status: readSsh, setKey, connection: issueSsh },
+    apiAccess: { status: async () => ({ enabled: runtimeEnabled }), enable: enableRuntime },
+    ssh: { status: readSsh, setKey, connection: issueSsh, enable: async ({path}: {path:string}) => {
+      expect(runtimeEnabled).toBe(true);
+      expect(path).toBe("gateway");
+      sshEnabled = true;
+    } },
   });
   h.fleet = JSON.stringify({
     origin: "https://worker.test",
@@ -1571,6 +1585,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     expect(enrolled?.order?.worker).toEqual({ id: registeredId, origin: "https://worker.test", technicalDomain, sshExpiresAt: expect.any(String) });
     expect(enrolled?.order?.workerAccessDenied).toBeUndefined();
     expect(setKey).not.toHaveBeenCalled();
+    expect(enableRuntime).toHaveBeenCalledOnce();
     const { renewDedicatedWorkerAccess, dedicatedFleet } = await import("@repo/platform/engine/modules/managed-mail/dedicated-fleet");
     const before = new Date(Date.now() + 2 * 3600_000);
     expect((await repos.managedMail.workersDueForSshRenewal(before)).some(r => r.id === enrolled!.id)).toBe(true);
@@ -1592,6 +1607,14 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     ]);
     const { enrolledMailEngine } = await import("@repo/platform/engine/modules/managed-mail/dedicated-fleet");
     expect(enrolledMailEngine(enrolled!)).toMatchObject({ hostname: host, providerVmId: vm.id });
+    await repos.managedMail.recordWorkerSshExpiry(org, row!.id, vm.id, worker, new Date(Date.now() - 1000).toISOString());
+    const expired = await repos.managedMail.service(org, row!.id);
+    const engine = enrolledMailEngine(expired!)!;
+    const { engineResponse } = await import("@repo/platform/engine/modules/managed-mail/engine-client");
+    const beforeReconnect = issueSsh.mock.calls.length;
+    await Promise.all([engineResponse(engine, "/status"), engineResponse(engine, "/status")]);
+    expect(issueSsh).toHaveBeenCalledTimes(beforeReconnect + 1);
+    expect(Date.parse((await repos.managedMail.service(org, row!.id))!.order!.worker!.sshExpiresAt!)).toBeGreaterThan(Date.now());
     return;
   }
   const providerDns = (actor: Owner, action: string, stage: string, name = domain) =>
