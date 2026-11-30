@@ -124,7 +124,10 @@
     "inboxSetupTitle": "Configurer vos boîtes mail",
     "inboxSetupDescription": "Ajoutez un domaine quand vous serez prêt à créer des adresses pour votre équipe.",
     "addMailboxDomain": "Ajouter un domaine de messagerie",
-    "addressSavedWaiting": "Adresse enregistrée. La configuration des boîtes mail sera disponible dès que votre serveur dédié sera prêt.",
+    "requestMailHost": "Demander l’attribution d’un serveur dédié",
+    "awaitingMailAddress": "Publiez le TXT de vérification de propriété. L’enregistrement IPv6 du serveur apparaîtra ici dès sa disponibilité.",
+    "saveMailboxDomain": "Enregistrer le domaine de messagerie",
+    "mailboxDomainSaved": "Domaine de messagerie enregistré",
     "dedicatedWebmailHint": "Le webmail dispose d’une adresse OpenShip et fonctionne sur votre VM dédiée. Une fois l’application créée, vous pouvez connecter votre propre domaine.",
     "domainWizard": {
       "continueDns": "Continuer la configuration DNS",

@@ -124,7 +124,10 @@
     "inboxSetupTitle": "Set up your inboxes",
     "inboxSetupDescription": "Add a mailbox domain when you’re ready to create email addresses for your team.",
     "addMailboxDomain": "Add mailbox domain",
-    "addressSavedWaiting": "Address saved. Inbox setup opens once your dedicated server is ready.",
+    "requestMailHost": "Request a dedicated server assignment",
+    "awaitingMailAddress": "Publish the ownership TXT now. The server’s IPv6 record will appear here when it is available.",
+    "saveMailboxDomain": "Save mailbox domain",
+    "mailboxDomainSaved": "Mailbox domain saved",
     "dedicatedWebmailHint": "Webmail gets an OpenShip address on your dedicated VM. Once the App is created, you can connect a custom domain.",
     "domainWizard": {
       "continueDns": "Continue to DNS setup",

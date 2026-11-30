@@ -124,7 +124,10 @@
     "inboxSetupTitle": "Posta kutularınızı ayarlayın",
     "inboxSetupDescription": "Ekibiniz için e-posta adresleri oluşturmaya hazır olduğunuzda bir alan adı ekleyin.",
     "addMailboxDomain": "Posta alan adı ekle",
-    "addressSavedWaiting": "Adres kaydedildi. Ayrılmış sunucunuz hazır olduğunda posta kutularını ayarlayabilirsiniz.",
+    "requestMailHost": "Özel sunucu atanmasını iste",
+    "awaitingMailAddress": "Sahiplik doğrulaması için TXT kaydını yayınlayın. Sunucunun IPv6 kaydı hazır olduğunda burada görünecektir.",
+    "saveMailboxDomain": "Posta alan adını kaydet",
+    "mailboxDomainSaved": "Posta alan adı kaydedildi",
     "dedicatedWebmailHint": "Web posta, özel sanal makinenizde bir OpenShip adresiyle çalışır. Uygulama oluşturulduktan sonra kendi alan adınızı bağlayabilirsiniz.",
     "domainWizard": {
       "continueDns": "DNS kurulumuna devam et",

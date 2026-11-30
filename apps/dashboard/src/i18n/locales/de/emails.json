@@ -124,7 +124,10 @@
     "inboxSetupTitle": "Postfächer einrichten",
     "inboxSetupDescription": "Füge eine Domain hinzu, sobald du E-Mail-Adressen für dein Team erstellen möchtest.",
     "addMailboxDomain": "Postfach-Domain hinzufügen",
-    "addressSavedWaiting": "Adresse gespeichert. Sobald dein dedizierter Server bereit ist, kannst du Postfächer einrichten.",
+    "requestMailHost": "Zuweisung eines dedizierten Servers anfordern",
+    "awaitingMailAddress": "Veröffentliche jetzt den TXT-Eintrag für den Eigentumsnachweis. Der IPv6-Eintrag erscheint hier, sobald er verfügbar ist.",
+    "saveMailboxDomain": "Postfachdomain speichern",
+    "mailboxDomainSaved": "Postfachdomain gespeichert",
     "dedicatedWebmailHint": "Webmail erhält eine OpenShip-Adresse und läuft auf deiner dedizierten VM. Sobald die App erstellt ist, kannst du eine eigene Domain verbinden.",
     "domainWizard": {
       "continueDns": "Weiter zur DNS-Einrichtung",

@@ -124,7 +124,10 @@
     "inboxSetupTitle": "Configure suas caixas de e-mail",
     "inboxSetupDescription": "Adicione um domínio quando quiser criar endereços de e-mail para a equipe.",
     "addMailboxDomain": "Adicionar domínio de e-mail",
-    "addressSavedWaiting": "Endereço salvo. Você poderá configurar as caixas quando o servidor dedicado estiver pronto.",
+    "requestMailHost": "Solicitar a atribuição de um servidor dedicado",
+    "awaitingMailAddress": "Publique o registro TXT de propriedade. O registro IPv6 do servidor aparecerá aqui quando estiver disponível.",
+    "saveMailboxDomain": "Salvar domínio de e-mail",
+    "mailboxDomainSaved": "Domínio de e-mail salvo",
     "dedicatedWebmailHint": "O webmail é executado na sua VM dedicada com um endereço da OpenShip. Depois que o aplicativo for criado, você poderá conectar seu próprio domínio.",
     "domainWizard": {
       "continueDns": "Continuar para a configuração de DNS",

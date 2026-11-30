@@ -124,7 +124,10 @@
     "inboxSetupTitle": "Configura tus buzones",
     "inboxSetupDescription": "Añade un dominio cuando quieras crear direcciones de correo para tu equipo.",
     "addMailboxDomain": "Añadir dominio de correo",
-    "addressSavedWaiting": "Dirección guardada. Podrás configurar los buzones cuando tu servidor dedicado esté listo.",
+    "requestMailHost": "Solicitar la asignación de un servidor dedicado",
+    "awaitingMailAddress": "Publica el registro TXT de propiedad. El registro IPv6 del servidor aparecerá aquí cuando esté disponible.",
+    "saveMailboxDomain": "Guardar dominio de correo",
+    "mailboxDomainSaved": "Dominio de correo guardado",
     "dedicatedWebmailHint": "El webmail se ejecuta en tu máquina virtual dedicada con una dirección de OpenShip. Una vez creada la app, puedes conectar tu propio dominio.",
     "domainWizard": {
       "continueDns": "Continuar con la configuración DNS",

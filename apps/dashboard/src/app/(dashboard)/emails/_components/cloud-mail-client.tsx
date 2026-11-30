@@ -237,7 +237,7 @@ function CloudMailService({
   const go = (target: string) => router.push(target, { scroll: false });
   const markSendingConfigured = () => setData(current => current && { ...current, sendingConfigured: true });
   const provisioning = service?.provisioning && (service.webmailSetup ? (
-    <DedicatedWebmailSetup serviceId={service.id} address={service.webmailSetup.address} hostname={service.webmailSetup.hostname} dns={service.customerDns}
+    <DedicatedWebmailSetup key={service.id} serviceId={service.id} {...service.webmailSetup} dns={service.customerDns}
       projectId={service.webmailProjectId} onRefresh={() => setAttempt(n => n + 1)}
       onSaved={(_, address) => {
         setData(current => current?.service?.id === service.id ?

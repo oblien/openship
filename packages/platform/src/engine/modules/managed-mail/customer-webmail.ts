@@ -1,5 +1,6 @@
 import { CLOUD_DOCKER_IMAGE } from "@repo/adapters";
 import { AppError } from "@repo/core";
+import { dedicatedVmNamespace } from "@repo/core/managed-mail";
 import { repos } from "@repo/db";
 import { buildBackgroundContext } from "../../lib/background-context";
 import { requireWorkspaceServer } from "../../lib/cloud-workspace-scope";
@@ -12,9 +13,10 @@ import { dedicated, type Binding, type Order } from "./dedicated-contract";
 async function assignedProject(row: Order) {
   const id = row.order.webmailProjectId;
   if (!id || !row.cloudServerId) return null;
+  const namespace = dedicatedVmNamespace(row.order, row.billingNamespace);
   const [project, workspace] = await Promise.all([
     repos.project.findByIdInOrganization(id, row.organizationId),
-    repos.cloudWorkspace.findByNamespace(row.billingNamespace),
+    repos.cloudWorkspace.findByNamespace(namespace),
   ]);
   if (!project || project.deletedAt || project.deletionInProgress || !project.isApp || project.appTemplateId !== WEBMAIL_TEMPLATE_ID ||
       !workspace || workspace.organizationId !== row.organizationId || workspace.remote || workspace.deletionInProgress ||
@@ -23,7 +25,7 @@ async function assignedProject(row: Order) {
     requireWorkspaceServer(row.organizationId, workspace.id),
     repos.cloudDockerWorkspace.find({ ownerWorkspaceId: workspace.id }, row.organizationId),
   ]);
-  return project.serverId === server.id && vm?.workspaceId === row.cloudServerId && vm.namespace === row.billingNamespace
+  return project.serverId === server.id && vm?.workspaceId === row.cloudServerId && vm.namespace === namespace
     ? project : null;
 }
 

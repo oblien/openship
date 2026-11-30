@@ -43,10 +43,13 @@ export type DedicatedMailOrder = {
   webmailAddress?: WebmailAddress;
   webmailDraft?: boolean;
   reservedGrant?: true;
+  fundedVmNamespace?: string;
+  /** User input only. Installation reads the verified worker.customerDns.domain. */
+  inboxDomainDraft?: string;
 };
 
 export type MailChangeIntent = CloudSubscriptionChangeIntent & {
-  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner" | "webmailAddress" | "webmailDraft" | "reservedGrant">;
+  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner" | "webmailAddress" | "webmailDraft" | "reservedGrant" | "fundedVmNamespace" | "inboxDomainDraft">;
   restartWorkloads?: CloudWorkspaceOperation["restartWorkloads"];
 };
 

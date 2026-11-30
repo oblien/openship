@@ -220,7 +220,10 @@ async function summary(
       ...project,
       ...(row.orderState === "funded" && row.order?.webmailOwner === "customer" &&
         (!row.engine || row.order.webmailAddress) && {
-          webmailSetup: { address: row.order.webmailAddress, hostname: customerApp?.hostname || undefined },
+          webmailSetup: {
+            address: row.order.webmailAddress, hostname: customerApp?.hostname || undefined, inboxDomainDraft: row.order.inboxDomainDraft,
+            ...(row.order.reservedGrant && !row.cloudServerId && !reservedMailGrant(org)?.fundedVm && { needsHostAssignment: true as const }),
+          },
         }),
       placement: row.placement,
       ...(row.cloudServerId ? { cloudServerId: row.cloudServerId } : {}),
