@@ -1559,6 +1559,12 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
         return new Response("data: done\n\n", { headers: { "Content-Type": "text/event-stream" } });
       }
       if (url.pathname.endsWith("/domains")) return Response.json({ domains: [{ domain }] });
+      if (url.pathname === "/api/mail/admin/" + registeredId + "/stats") {
+        expect(url.searchParams.getAll("excludeMailbox").sort()).toEqual(["openship@" + domain, "postmaster@" + domain]);
+        expect(url.searchParams.has("excludeDomain")).toBe(false);
+        expect(url.searchParams.get("inbox")).toBe("1");
+        return Response.json({ mailboxes: { total: 0, active: 0 } });
+      }
       if (url.pathname.endsWith("/webmail/hosting")) {
         expect(JSON.parse(String(init.body))).toMatchObject({ namespace: sendingNamespace(owner.orgId), dedicated: true });
         return Response.json({ bound: true, apiRelay: true });
@@ -1684,6 +1690,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     expect(await (await call(owner, admin + "/domains")).json()).toEqual({ domains: [{ domain }] });
     expect((await call(owner, admin + "/domains/" + domain, undefined, "DELETE")).status).toBe(409);
     expect((await call(owner, admin + "/mailboxes/postmaster@" + domain, undefined, "DELETE")).status).toBe(404);
+    expect((await call(owner, admin + "/stats?inbox=1&excludeDomain=foreign.test&excludeMailbox=customer%40example.test")).status).toBe(200);
   }
   const dedicated = await (await call(owner, selected)).json();
   expect(dedicated).toMatchObject({

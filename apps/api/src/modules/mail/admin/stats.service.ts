@@ -27,19 +27,24 @@ interface StatsRow {
 
 export async function getMailServerStats(
   serverId: string,
-  excludeDomain?: string,
-  namespace?: string,
-  includeInbox = false,
+  { excludeDomain, excludeMailboxes = [], namespace, includeInbox = false }: {
+    excludeDomain?: string;
+    excludeMailboxes?: string[];
+    namespace?: string;
+    includeInbox?: boolean;
+  } = {},
 ): Promise<MailServerStats> {
   // bigint columns come back as strings from psql's JSON output (Postgres
   // serialises them as numeric strings to avoid the int53 trap). We coerce
   // to number at the edge - none of these will realistically exceed 2^53.
-  // Hosted accounts exclude the engine's bootstrap domain from every counter.
   const visible = [
     namespace !== undefined && `domain IN (${tenantDomainsSql(namespace)})`,
     excludeDomain && `domain <> ${q(excludeDomain)}`,
   ].filter(Boolean).join(" AND ") || "TRUE";
-  const scopedStorage = namespace !== undefined || excludeDomain
+  const visibleMailboxes = excludeMailboxes.length
+    ? `${visible} AND username NOT IN (${excludeMailboxes.map(q).join(", ")})`
+    : visible;
+  const scopedStorage = namespace !== undefined || excludeDomain || excludeMailboxes.length
     ? "WHERE username IN (SELECT username FROM visible_mailboxes)"
     : "";
   // The optional roster includes empty domains and uses the same rows as the
@@ -53,7 +58,7 @@ export async function getMailServerStats(
     ) d) AS inventory` : "";
   const row = await queryOne<StatsRow>(serverId, `
     WITH visible_domains AS (SELECT domain, active FROM domain WHERE ${visible}),
-         visible_mailboxes AS (SELECT domain, username, active${includeInbox ? ", created" : ""} FROM mailbox WHERE ${visible})
+         visible_mailboxes AS (SELECT domain, username, active${includeInbox ? ", created" : ""} FROM mailbox WHERE ${visibleMailboxes})
     SELECT ds.*, ms.*, usage.*,
       (SELECT COUNT(*)::int FROM forwardings WHERE ${visible} AND is_alias = 1 AND active = 1) AS "aliasesTotal"
       ${inventory}
@@ -79,6 +84,6 @@ export async function getMailServerStats(
     aliases: { total: row.aliasesTotal },
     storageBytes: Number(row.storageBytes ?? 0),
     messages: Number(row.messages ?? 0),
-    ...(row.inventory && { inbox: await inboxCounts(serverId, visible, row.inventory) }),
+    ...(row.inventory && { inbox: await inboxCounts(serverId, visibleMailboxes, row.inventory) }),
   };
 }
