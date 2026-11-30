@@ -13,13 +13,13 @@ import { Deployments } from "../components/Deployments";
 import { HealthTab } from "../components/HealthTab";
 import { MonitoringTab } from "../components/MonitoringTab";
 import { AdvancedSettings } from "../components/AdvancedSettings";
+import { DedicatedMailAppStatus } from "../../../emails/_components/dedicated-mail-installation";
 import { OverviewTab } from "../components/OverviewTab";
 import { ServicesTab } from "../components/ServicesTab";
 import { ProjectTopologyPage } from "@/components/topology/ProjectTopologyPage";
 import { DomainSection } from "../components/DomainSection";
 import { ProjectSidebar, ProjectMobileTabs } from "../components/ProjectSidebar";
 import { ProjectTabSections } from "../components/ProjectTabSections";
-import { DedicatedMailApp } from "../../../emails/_components/cloud-mail-client";
 import { DraftProjectView } from "../components/DraftProjectView";
 import { DeletionModal } from "../components/DeletionModal";
 import { environmentErrorMessage, environmentWizardHref } from "../components/environment-next";
@@ -930,8 +930,6 @@ const ProjectSettingsContent = () => {
 
   const renderTabContent = () => {
     switch (activeTab) {
-      case "overview":
-        return <OverviewTab />;
       case "topology":
         return (
           <ProjectTopologyPage
@@ -968,8 +966,13 @@ const ProjectSettingsContent = () => {
         return <BackupSettings />;
       case "advanced":
         return <AdvancedSettings onDeleteProject={handleDeleteProject} />;
+      case "overview":
       default:
-        return <OverviewTab />;
+        return <>
+          {projectData?.managedMailServiceId && !projectData.deletedAt && !projectData.deletionInProgress &&
+            <DedicatedMailAppStatus projectId={id} serviceId={projectData.managedMailServiceId} />}
+          <OverviewTab />
+        </>;
     }
   };
 
@@ -1115,9 +1118,8 @@ const ProjectSettingsContent = () => {
     (status === "deleting" && !projectData.activeDeploymentId);
   // A Webmail App owns its login route as soon as its catalog draft exists.
   const webmailDomains = projectData.isApp && projectData.appTemplateId === "webmail" && activeTab === "domains" && !projectData.deletionInProgress && !projectData.deletedAt;
-  if (activeTab === "overview" && projectData.managedMailServiceId && !projectData.deletedAt && !projectData.deletionInProgress && !deletionNotice)
-    return <DedicatedMailApp projectId={id} serviceId={projectData.managedMailServiceId} />;
-  if (isNeverDeployed && !webmailDomains && activeTab !== "topology" && activeTab !== "actions") {
+  const managedMailApp = projectData.managedMailServiceId && !projectData.deletedAt && !projectData.deletionInProgress && !deletionNotice;
+  if (isNeverDeployed && !managedMailApp && !webmailDomains && activeTab !== "topology" && activeTab !== "actions") {
     return (
       <PageContainer className="@container/project-draft">
         {deletionNotice}

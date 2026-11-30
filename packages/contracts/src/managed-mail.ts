@@ -95,6 +95,11 @@ export const WebmailAddressInput = Type.Union([
   Type.Object({ mode: Type.Literal("custom"), customDomain: Type.String({ minLength: 3, maxLength: 253 }) }, { additionalProperties: false }),
 ]);
 
+export interface DedicatedMailRuntime {
+  webmail: "pending" | "starting" | "running" | "failed";
+  engine: "connecting" | "access_denied" | "awaiting_domain" | "installing";
+}
+
 export interface ManagedMailSummary {
   services?: Array<{
     id: string;
@@ -127,9 +132,9 @@ export interface ManagedMailSummary {
   dedicated?: boolean;
   hostingAvailable?: boolean;
   reservedHostingAvailable?: boolean;
-  reservedGrant?: { plan: PaidMailPlan; serviceId?: string };
+  reservedGrant?: { plan: PaidMailPlan; serviceId?: string; limits?: ManagedMailSummary["limits"] };
   service:
-    | (MailboxHost & { id: string; webmailProjectId?: string; webmailSetup?: { address?: WebmailAddress; hostname?: string; inboxDomainDraft?: string; inboxSenderId?: string; needsHostAssignment?: true }; customerDns?: { ipv6: string; domain?: string } } & (
+    | (MailboxHost & { id: string; webmailProjectId?: string; webmailSetup?: { runtime?: DedicatedMailRuntime; address?: WebmailAddress; hostname?: string; inboxDomainDraft?: string; inboxSenderId?: string; needsHostAssignment?: true }; customerDns?: { ipv6: string; domain?: string } } & (
           | { provisioning: "payment" | "vm" | "network" | "install" }
           | { provisioning?: undefined; hostname: string; webmailUrl: string | null }
         ))

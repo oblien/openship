@@ -4,6 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { isValidCustomHostname } from "@repo/core";
 import type { WebmailAddress } from "@repo/core/managed-mail";
+import type { DedicatedMailRuntime } from "@repo/contracts/managed-mail";
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { usePlatform } from "@/context/PlatformContext";
@@ -11,25 +13,23 @@ import { RoutingSettingsCard } from "@/components/routing/RoutingSettingsCard";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api";
 import { managedMailApi } from "@/lib/api/managed-mail";
-import { DedicatedInboxSetup } from "./dedicated-inbox-setup";
 import { MailWelcomeCard } from "./cloud-mail-access";
 
-export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, inboxDomainDraft, inboxSenderId, needsHostAssignment, projectId, onSaved, onRefresh }: {
+export function DedicatedWebmailSetup({ serviceId, address, hostname, domainSetupHref, inboxDomain, needsHostAssignment, projectId, runtime, onSaved }: {
   serviceId: string | null;
   address?: WebmailAddress;
   hostname?: string;
-  inboxDomainDraft?: string;
-  inboxSenderId?: string;
+  domainSetupHref?: string;
+  inboxDomain?: string;
   needsHostAssignment?: boolean;
-  dns?: { ipv6: string; domain?: string };
   projectId?: string;
+  runtime?: DedicatedMailRuntime;
   onSaved: (id: string, address: WebmailAddress) => void;
-  onRefresh: () => void;
 }) {
   const { t } = useI18n();
   const copy = t.emails.cloudClient;
   const { baseDomain } = usePlatform();
-  const [step, setStep] = useState<"overview" | "address" | "inboxes">(inboxDomainDraft ? "inboxes" : "overview");
+  const [editing, setEditing] = useState(false);
   const [mode, setMode] = useState<"free" | "custom">(address?.mode ?? "free");
   const [label, setLabel] = useState(address?.mode === "free" ? address.domain : "");
   const [custom, setCustom] = useState(address?.mode === "custom" ? address.customDomain : "");
@@ -42,14 +42,12 @@ export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, inbox
   function edit() {
     if (!label) setLabel("webmail-" + crypto.randomUUID().slice(0, 8));
     setError("");
-    setStep("address");
+    setEditing(true);
   }
   const hostStatus = needsHostAssignment ? <Link className="underline" href="/support?new=1&topic=billing">{copy.requestMailHost}</Link> : null;
-  if (serviceId && (dns?.domain || step === "inboxes"))
-    return <DedicatedInboxSetup allowSending serviceId={serviceId} dns={dns} draft={inboxDomainDraft} senderId={inboxSenderId} hostStatus={hostStatus}
-      onBack={() => setStep("overview")} onVerified={onRefresh} />;
-
-  if (step === "address" && (!projectId || !address)) return (
+  const domainAction = inboxDomain ? t.emailsAdmin.overview.reviewDns : copy.addMailboxDomain;
+  const blocked = runtime?.engine === "access_denied";
+  if (editing) return (
     <section className="max-w-2xl space-y-6 rounded-2xl bg-card p-6 sm:p-8">
       <div>
         <h2 className="text-xl font-medium">{copy.webmailAddress}</h2>
@@ -65,7 +63,7 @@ export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, inbox
           try {
             const result = await managedMailApi.saveWebmailAddress(serviceId, mode === "free"
               ? { mode, domain: label } : { mode, customDomain: custom.trim().toLowerCase() });
-            setStep("inboxes");
+            setEditing(false);
             onSaved(result.serviceId, result.address);
           } catch (cause) {
             setError(getApiErrorMessage(cause, copy.addressSaveError));
@@ -73,8 +71,21 @@ export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, inbox
             setSaving(false);
           }
         }}>{saving ? t.actions.saving : copy.saveAddress}</Button>
-        <Button variant="secondary" disabled={saving} onClick={() => setStep("overview")}>{t.auth.back}</Button>
+        <Button variant="secondary" disabled={saving} onClick={() => setEditing(false)}>{t.auth.back}</Button>
       </div>
+    </section>
+  );
+
+  if (chosen && runtime) return (
+    <section className="space-y-2 rounded-2xl bg-card p-5">
+      <h2 className="font-medium">{copy.engineStates[runtime.engine]}</h2>
+      <p className="break-words text-sm text-muted-foreground">{copy.webmailAddress} · <bdi>{chosen}</bdi></p>
+      {blocked && <p role="alert" className="text-sm text-muted-foreground">{copy.workerDeniedHelp}</p>}
+      {(domainSetupHref || !projectId) && <div className="flex flex-wrap gap-2 pt-2">
+        {domainSetupHref && <Button asChild><Link href={domainSetupHref}>{domainAction}<Icon name="arrow-right" /></Link></Button>}
+        {!projectId && <Button variant="secondary" onClick={edit}>{copy.editAddress}</Button>}
+      </div>}
+      {hostStatus && <p className="text-sm text-muted-foreground">{hostStatus}</p>}
     </section>
   );
 
@@ -83,13 +94,15 @@ export function DedicatedWebmailSetup({ serviceId, address, hostname, dns, inbox
       description={chosen ? copy.inboxSetupDescription :
         copy.webmailFirstDescription}>
       {chosen && <p className="mt-4 break-all text-sm"><span className="text-muted-foreground">{copy.webmailAddress} · </span>{chosen}</p>}
+      {blocked && <p role="alert" className="mt-3 text-sm text-muted-foreground">{copy.workerDeniedHelp}</p>}
       <div className="mt-6 flex flex-wrap gap-2">
-        {!chosen ? <Button onClick={edit}>{copy.chooseWebmailAddress}<Icon name="arrow-right" /></Button> : <>
-          {serviceId && <Button onClick={() => setStep("inboxes")}>{copy.addMailboxDomain}<Icon name="arrow-right" /></Button>}
+        {!chosen ? (projectId ? <Button asChild><Link href={projectEnvironmentHref(projectId, "domains")}>{copy.chooseWebmailAddress}<Icon name="arrow-right" /></Link></Button> :
+          <Button onClick={edit}>{copy.chooseWebmailAddress}<Icon name="arrow-right" /></Button>) : <>
+          {domainSetupHref && <Button asChild><Link href={domainSetupHref}>{domainAction}<Icon name="arrow-right" /></Link></Button>}
           {!projectId && <Button variant="secondary" onClick={edit}>{copy.editAddress}</Button>}
         </>}
       </div>
-      {chosen && !dns && hostStatus && <p className="mt-3 text-sm text-muted-foreground">{hostStatus}</p>}
+      {chosen && hostStatus && <p className="mt-3 text-sm text-muted-foreground">{hostStatus}</p>}
     </MailWelcomeCard>
   );
 }

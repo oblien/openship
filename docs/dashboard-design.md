@@ -707,7 +707,8 @@ check retryable before starting the move.
 - The Cloud sidebar orders its sections as Main, Settings, then Infrastructure.
   Self-hosted instances keep Infrastructure before Settings, including when connected to Cloud.
   Actions follows Jobs under Infrastructure in every platform mode.
-  Backups belongs under Infrastructure beside Servers/Resources, Emails and Jobs, in every platform mode.
+  Cloud shows Emails directly below Apps in Main. Self-hosted instances keep Emails under Infrastructure.
+  Backups belongs under Infrastructure beside Servers and Jobs.
   Missing-edge warnings use the API's routing requirement, independently of the total project count.
   Private workloads and workers keep the optional install action without an outage/attention indicator.
   Cloud and Cloud-connected installations add Support as the final entry, under Help.
@@ -1254,6 +1255,9 @@ Dedicated checkout reviews one monthly total, itemizing the new VM, usable mailb
 sending allowance. Each dedicated purchase opens an independent service in the same Emails panel.
 Dedicated Webmail gets a managed App address. Once the project exists, **Manage webmail address**
 opens its standard Domains tab, where customers can connect a custom hostname and verify DNS.
+Opening a dedicated plan stays in Emails. Its Overview, Mailboxes, Domains and Sending tabs use the same components as shared mail, including during provisioning. **Manage mail app** opens the linked project for deployment and webmail configuration.
+During installation the App overview shows separate statuses for the Webmail deployment and the mail
+engine. Link to the App’s deployments and offer mailbox sign-in once the complete service is ready.
 For an existing paid subscription, **Change plan** in Emails and Billing opens the plan cards
 for that subscription. Use the shared billing review to show changed allowances, the prorated
 amount due and the next invoice before confirmation. A larger dedicated disk stays on the

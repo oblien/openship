@@ -10,7 +10,7 @@ import {
 import { prepareCustomerWebmail, prepareCustomerWebmailDraft, webmailContext } from "./customer-webmail";
 import { connectHostedSending } from "./hosted-sending";
 import { customerOwnsWebmail } from "./dedicated-contract";
-import { provisionDedicatedOrder } from "./dedicated";
+import { orderLock, provisionDedicatedOrder } from "./dedicated";
 import { sendingNamespace } from "./billing";
 import { repos } from "@repo/db";
 import { tryWithProvisionLock } from "../../lib/provision-lock";
@@ -109,7 +109,7 @@ export async function warmMailFleet() {
   const profile = dedicatedFleet();
   for (const row of await repos.managedMail.preparingOrders()) {
     // The catalog draft only needs the customer's funded Apps destination.
-    if (customerOwnsWebmail(row.order) && row.order && !row.order.webmailProjectId && !row.engine) {
+    if (customerOwnsWebmail(row.order) && row.order && (!row.order.webmailProjectId || row.order.webmailDraft)) {
       try {
         await prepareCustomerWebmailDraft(row.organizationId!, row.id);
       } catch {
@@ -126,6 +126,13 @@ export async function warmMailFleet() {
             if (latest) await enrollDedicatedVm(latest, profile);
           });
       } catch (error) {
+        if (error instanceof AppError && error.code === "MAIL_WORKER_ACCESS_DENIED" && !row.order?.workerAccessDenied) {
+          await orderLock(row.organizationId!).run(async () => {
+            const current = await repos.managedMail.service(row.organizationId!, row.id);
+            if (current?.order && !current.order.worker && current.orderState === "funded" && current.cloudServerId === row.cloudServerId)
+              await repos.managedMail.updateOrder(row.organizationId!, row.id, { order: { ...current.order, workerAccessDenied: true } });
+          });
+        }
         diagnostics.warn("managed-mail", "Dedicated worker enrollment will retry.", {
           serviceId: row.id,
           ...(error instanceof OblienError && { providerCode: error.code, requestId: error.requestId }),

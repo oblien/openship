@@ -348,6 +348,8 @@ export async function reconcileMailChange(org: string, target: string) {
           webmailOwner: owner.row.order.webmailOwner,
           webmailAddress: owner.row.order.webmailAddress,
           webmailDraft: owner.row.order.webmailDraft,
+          webmailPreviousDeploymentId: owner.row.order.webmailPreviousDeploymentId,
+          workerAccessDenied: owner.row.order.workerAccessDenied,
           purchase: owner.row.order.purchase ?? {
             plan: owner.row.order.plan,
             storageGB: owner.row.order.storageGB,

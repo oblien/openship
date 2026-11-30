@@ -28,7 +28,7 @@ import { mailHostname } from "@repo/core";
 
 import { SenderDomainsSummary, type SenderDomainsSetupProps } from "./sender-domains-workspace";
 
-export type MailSetupPanels = { hostingStatus: ReactNode; mailboxes: ReactNode; senderDomains: SenderDomainsSetupProps };
+export type MailSetupPanels = { hostingStatus: ReactNode; mailboxes: ReactNode; inboxDomainSetup?: ReactNode; senderDomains: SenderDomainsSetupProps };
 
 interface OverviewTabProps {
   managed?: boolean;

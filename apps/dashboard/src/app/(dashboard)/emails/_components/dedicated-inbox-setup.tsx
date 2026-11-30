@@ -23,7 +23,7 @@ export function DedicatedInboxSetup({
   allowSending?: boolean;
   hostStatus?: ReactNode;
   onBack?: () => void;
-  onVerified: () => void;
+  onVerified: (domain: string) => void;
 }) {
   // Restore a saved identity on entry. The form owns subsequent changes while the service polls.
   const [initialSenderId] = useState(senderId);

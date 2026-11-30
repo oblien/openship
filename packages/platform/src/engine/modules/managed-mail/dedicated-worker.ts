@@ -18,9 +18,10 @@ const operatorFleet = worker.extend({
   dnsProvider: z.enum(["cloudflare", "digitalocean"]),
   dnsToken: z.string().min(1),
   zoneId: z.string().min(1),
+  provisionTechnicalDomains: z.boolean().optional(),
   webmailIngressIPv4: z.ipv4().optional(),
-}).transform(({ domain, dnsProvider, dnsToken, zoneId, ...settings }) => ({
-  ...settings, dns: { domain, provider: dnsProvider, token: dnsToken, zoneId },
+}).transform(({ domain, dnsProvider, dnsToken, zoneId, provisionTechnicalDomains, ...settings }) => ({
+  ...settings, dns: { domain, provider: dnsProvider, token: dnsToken, zoneId, provisionTechnicalDomains },
 }));
 const config = z.union([operatorFleet, worker.transform(settings => ({ ...settings, dns: null }))]);
 export type DedicatedMailFleet = z.infer<typeof config>;
@@ -50,6 +51,8 @@ async function workerServers(fleet: DedicatedMailFleet, body?: object) {
     headers: { authorization: "Bearer " + fleet.token, "content-type": "application/json" },
     body: body && JSON.stringify(body),
   });
+  if (result.status === 401 || result.status === 403)
+    throw new AppError("The mail worker denied VM registration.", 503, "MAIL_WORKER_ACCESS_DENIED");
   if (!result.ok)
     throw new AppError("Could not register the dedicated VM with the mail worker.", 502);
   return result.json() as Promise<unknown>;
