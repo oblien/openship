@@ -249,6 +249,9 @@ export function validateReturnTo(input: string | null): string | null {
     isRepositoryDeploy ||
     /^\/apps\/new\/[A-Za-z0-9][A-Za-z0-9_-]*$/.test(pathOnly) ||
     pathOnly === "/billing/plans" ||
+    // Customer email links reopen the ticket form or the specified workspace's billing page.
+    input === "/support?new=1" ||
+    /^\/billing\/(?:payment|manage|overview)\?organizationId=[\w-]+(?:&workspaceId=[\w-]+)?$/.test(input) ||
     pathOnly === "/emails" ||
     input === "/library" ||
     pathOnly === "/library/migrate" ||
