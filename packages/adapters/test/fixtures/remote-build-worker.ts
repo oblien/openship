@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 
+import { buildCacheFilesystem } from "../../src/runtime/docker-build-cache";
 import type { DockerRuntime } from "../../src/runtime/docker";
 
 /** These tests exercise context/stream semantics; the real worker lifecycle is
@@ -14,7 +15,7 @@ export function stubProtectedBuildWorker(runtime: DockerRuntime, probe = true): 
       ? Promise.resolve(JSON.stringify({ OSType: "linux", SecurityOptions: ["name=seccomp"] }))
       : exec(command, options),
   );
-  host.buildCacheHostExecutor = vi.fn(async () => executor);
+  host.buildCacheHostExecutor = vi.fn(async () => buildCacheFilesystem(executor));
   host.startProtectedBuildWorker = vi.fn(async () => {});
   host.cleanupProtectedBuildWorker = vi.fn(async () => {});
   if (probe) host.remoteBuildKitAvailable = vi.fn(async () => true);

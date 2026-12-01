@@ -45,10 +45,10 @@ import { readSoftwareCache } from "./docker-software-cache";
 import { pinDockerfileBaseImages } from "./docker-base-images";
 import type { BaseImageReceipt } from "@repo/core";
 import {
-  DEFAULT_BUILD_CACHE_KEEP_BYTES, DOCKER_BUILD_STORAGE_COMMAND, parseBuildStorage,
+  DEFAULT_BUILD_CACHE_KEEP_BYTES, buildCacheFilesystem, parseBuildStorage,
   assertBuildStorage, buildKitCacheConfig, BUILD_STORAGE_GC_FREE_FRACTION,
   ensureProjectBuildCache, pruneManagedBuildCaches, touchProjectBuildCache,
-  type BuildStorage,
+  type BuildCacheFilesystem, type BuildStorage,
 } from "./docker-build-cache";
 import { AppError, assertLocalHostExecutionAllowed, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
 import { readServerStats } from "../system/server-stats";
@@ -1760,9 +1760,9 @@ export class DockerRuntime implements RuntimeAdapter {
     return executor;
   }
 
-  private buildCacheHostExecutor(executor: CommandExecutor): Promise<CommandExecutor> {
+  private buildCacheHostExecutor(executor: CommandExecutor): Promise<BuildCacheFilesystem> {
     return this.connectionOptions?.transport === "ssh" || this.transport?.kind === "ssh"
-      ? protectedBuildCacheHostExecutor(executor) : Promise.resolve(executor);
+      ? protectedBuildCacheHostExecutor(executor) : Promise.resolve(buildCacheFilesystem(executor));
   }
 
   /** Project teardown already owns admission and has removed its workloads.
@@ -1806,11 +1806,11 @@ export class DockerRuntime implements RuntimeAdapter {
    * Called under the same host lock as worker creation and cache collection. */
   private async checkManagedBuildStorage(executor: CommandExecutor, log?: BuildLogger): Promise<BuildStorage> {
     const host = await this.buildCacheHostExecutor(executor);
-    let storage = parseBuildStorage(await host.exec(DOCKER_BUILD_STORAGE_COMMAND));
+    let storage = parseBuildStorage(await host.readStorage());
     if (storage.freeBytes < Math.ceil(storage.totalBytes * BUILD_STORAGE_GC_FREE_FRACTION) || storage.freeInodes === 0) {
       const cleaned = await this.pruneManagedBuildState(executor);
       if (cleaned.spaceReclaimed) log?.log(`Build cache cleanup reclaimed ${cleaned.spaceReclaimed} bytes.\n`);
-      storage = parseBuildStorage(await host.exec(DOCKER_BUILD_STORAGE_COMMAND));
+      storage = parseBuildStorage(await host.readStorage());
     }
     assertBuildStorage(storage);
     return storage;
