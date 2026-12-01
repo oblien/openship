@@ -39,7 +39,9 @@ The SDK installs its supported native agent through `setup`, reports progress th
 
 ### Deployment setup (once per mail installation)
 
-Cloud shared mail disables the built-in assistant, including on older Cloud bindings without a dedicated placement. On dedicated mail, the fleet and worker check that webmail runs on the assigned mail VM. The dedicated deployment reserves a read-only, project-scoped volume for its assistant socket. It stays empty until the fleet operator enables the VM.
+In shared mailboxes, opening Assistant shows the dedicated plan upgrade. The server blocks built-in Assistant operations for shared mailboxes, including older Cloud bindings without a dedicated placement.
+
+In dedicated mailboxes, Assistant shows the runtime setup status until the VM is ready, then offers a provider connection. The fleet and worker check that webmail runs on the assigned mail VM. The dedicated deployment reserves a read-only, project-scoped volume for its assistant socket. It stays empty until the fleet operator enables the VM.
 
 On the dedicated Linux VM, prepare a separate rootless Docker engine under a Unix user reserved for mail assistants. Keep the mail host's system Docker running. For a packaged Docker installation, the assistant user can run `dockerd-rootless-setuptool.sh install --force` after the rootless prerequisites are installed. Delegate the CPU, memory and process controllers to the service and enable lingering so the engine starts after a reboot. [Docker rootless setup](https://docs.docker.com/engine/security/rootless/)
 
