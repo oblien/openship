@@ -200,6 +200,7 @@
     "zeroCap": "A limit of 0 blocks sending.",
     "capWindow": "Resets {date} (UTC). Other sending limits still apply.",
     "unattributedUsage": "Workspace recipients without a recorded identity: {accepted} accepted, {pending} pending. Older receipts with a known domain can also count toward sender limits on that domain.",
+    "fromPlanAllowance": "From plan allowance",
     "workspaceAllowance": "Plan sending allowance",
     "sharedAllowance": "Use plan allowance",
     "mailboxLimit": "Mailbox sending limit",

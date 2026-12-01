@@ -532,6 +532,7 @@ it.each(["senders", "domains"] as const)(
     const namespace = sendingNamespace(owner.orgId);
     await repos.managedMail.ensureAccount(owner.orgId, namespace);
     await repos.managedMail.updateAccount(owner.orgId, { sendingEnabled: true });
+    h.grants = JSON.stringify({ [owner.orgId]: { plan: "solo", until: new Date(Date.now() + 60_000).toISOString() } });
     const collection = h.mail[kind];
     const identity = kind === "senders" ? "alex@example.test" : "example.test";
     const row = { identity, monthlyCap: 100, accepted: 17, pending: 2 };
@@ -710,6 +711,9 @@ it("honors existing email PATs only on submission and only with their stored gra
   h.mail.domains.get.mockResolvedValue({ id: "existing", domain: "team.test", state: "ready" });
   h.mail.messages.send.mockResolvedValue({ id: "msg", state: "queued", reason: null });
   expect((await call(installation, "/sending/keys")).status).toBe(401);
+  expect((await call(installation, "/send", message)).status).toBe(403);
+  expect(h.mail.messages.send).not.toHaveBeenCalled();
+  h.grants = JSON.stringify({ [owner.orgId]: { plan: "solo", until: new Date(Date.now() + 60_000).toISOString() } });
   expect((await call(installation, "/send", message)).status).toBe(202);
   await repos.patGrant.createMany(row.id, [{ resourceType: "billing", resourceId: "*", permissions: ["admin"] }]);
   expect((await call(installation, "/send", message)).status).toBe(403);
@@ -2508,16 +2512,18 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   expect(await (await control(owner, "/sending/keys")).json()).toMatchObject({ data: [{ id: sharedKey.id }] });
   expect(await (await control(owner, "/sending/keys" + business)).json()).toMatchObject({ data: [{ id: dedicatedKey.id }] });
   expect((await control(owner, "/sending/keys/" + sharedKey.id + business, undefined, "DELETE")).status).toBe(404);
-  const submit = (key: string, domain: string, id: string, cc: string[] = []) =>
-    call({ ...owner, auth: { Authorization: "Bearer " + key } }, "/send", { from: "hello@" + domain, to: ["a@mail.test"],
+  const submit = (key: string, domain: string, id: string, cc: string[] = [], sender = "hello", bcc: string[] = []) =>
+    call({ ...owner, auth: { Authorization: "Bearer " + key } }, "/send", { from: sender + "@" + domain, bcc, to: ["a@mail.test"],
       cc, subject: "Fixture", text: "Fixture", idempotencyKey: id });
   let sequence = 0;
   const receipt = (id: string) => ({ id, state: "queued", reason: null, credits: { state: "held" }, createdAt: new Date().toISOString() });
   h.mail.messages.send.mockImplementation(async () => receipt("message-" + ++sequence));
   h.mail.messages.get.mockImplementation(async (_ns, id) => receipt(id));
-  const results = await Promise.all(["first", "second"].map(id => submit(sharedKey.key, "shared.test", id)));
+  const senders = ["support", "notifications"];
+  const results = await Promise.all(["first", "second"].map((id, i) => submit(sharedKey.key, "shared.test", id, [], senders[i])));
+  expect((await submit(sharedKey.key, "shared.test", "another-address", [], "sales")).status).toBe(429);
   expect(results.map(r => r.status).sort()).toEqual([202, 429]);
-  expect((await submit(sharedKey.key, "shared.test", results[0]!.ok ? "first" : "second")).status).toBe(202);
+  expect((await submit(sharedKey.key, "shared.test", results[0]!.ok ? "first" : "second", [], results[0]!.ok ? "support" : "notifications")).status).toBe(202);
   expect(sequence).toBe(1);
   expect((await submit(dedicatedKey.key, "shared.test", "wrong-from")).status).toBe(403);
   expect((await submit(dedicatedKey.key, "business.test", "first", ["b@mail.test"])).status).toBe(202);
@@ -2543,6 +2549,29 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   h.grants = JSON.stringify({ [org]: [{ plan: "business", dedicated: true, until }] });
   expect((await submit(sharedKey.key, "shared.test", "expired-plan")).status).toBe(403);
   expect((await submit(dedicatedKey.key, "business.test", "active-plan")).status).toBe(202);
+  // One recipient remains in this dedicated plan's rolling day. Concurrent
+  // submissions from separate addresses and keys must share that last slot.
+  const secondKey = await issue("dedicated", business);
+  const usage = await (await control(owner, "/sending/usage" + business)).json();
+  await repos.managedMail.reserveSubmission({
+    organizationId: org, serviceId: businessId,
+    requestId: "daily-usage", payloadHash: "fixture", status: "accepted",
+    recipients: usage.policy.daily - usage.used24h - usage.reserved24h - 1, createdAt: new Date(),
+  });
+  const callsBeforeBoundary = h.mail.messages.send.mock.calls.length;
+  expect((await submit(secondKey.key, "business.test", "two-recipients", [], "support", ["bcc@example.test"])).status).toBe(429);
+  const boundary = await Promise.all([
+    submit(dedicatedKey.key, "business.test", "last-slot-one", [], "billing"),
+    submit(secondKey.key, "business.test", "last-slot-two", [], "support"),
+  ]);
+  expect(boundary.map(result => result.status).sort()).toEqual([202, 429]);
+  expect((await control(owner, "/sending/domains/dedicated/test-email" + business, {
+    to: "reader@example.test", idempotencyKey: "dashboard-at-day-limit",
+  })).status).toBe(429);
+  expect(h.mail.messages.send.mock.calls.length).toBe(callsBeforeBoundary + 1);
+  const excessive = await control(owner, "/sending/caps/senders" + business,
+    { identity: "support@business.test", monthlyCap: usage.policy.period + 1 }, "PUT");
+  expect(excessive.status).toBe(400);
   expect(await repos.managedMail.account(local.orgId)).toBeUndefined();
   expect(await repos.managedMail.senderBindings(local.orgId)).toEqual([]);
   if (mode === "linked") {

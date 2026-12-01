@@ -259,7 +259,9 @@ it("opens hosted webmail after activation and offers client settings once a mail
   const edit = studio.querySelector<HTMLButtonElement>(
     '[aria-label="Edit sending limit for hello@studio.test"]',
   )!;
-  expect(edit.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("0");
+  expect(edit.querySelector('[role="meter"]')).toBeNull();
+  expect(edit.textContent).toContain("From plan allowance");
+  expect(activity.textContent).not.toContain("/ 500");
   await act(async () => edit.click());
   const drawer = document.querySelector<HTMLElement>(
     '[role="dialog"][aria-label="Mailbox sending limit"]',
@@ -1133,7 +1135,8 @@ it("recovers domain usage, edits its cap, and displays the shared allowance to a
   const domain = container.querySelector("li")!;
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not load domain usage");
   expect(domain.querySelector('[role="meter"]')).toBeNull();
-  expect(domain.textContent).toContain("— / 500");
+  expect(domain.textContent).toContain("—");
+  expect(domain.textContent).not.toContain("/ 500");
 
   h.identityUsage.mockResolvedValueOnce({ usage, canEdit: true });
   await act(async () => buttonNamed("Refresh").click());
@@ -1151,7 +1154,10 @@ it("recovers domain usage, edits its cap, and displays the shared allowance to a
   });
   await act(async () => drawer.querySelector<HTMLButtonElement>('[type="submit"]')!.click());
   expect(h.setCap).toHaveBeenCalledExactlyOnceWith("domains", "example.test", null);
-  expect(domain.textContent).toContain("19 / 500");
+  expect(domain.textContent).toContain("19");
+  expect(domain.textContent).toContain("From plan allowance");
+  expect(domain.textContent).not.toContain("/ 500");
+  expect(domain.querySelector('[role="meter"]')).toBeNull();
   expect(domain.querySelector(edit)).toBeNull();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });

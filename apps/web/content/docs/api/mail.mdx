@@ -28,6 +28,24 @@ Supply `text`, `html`, or both. Each recipient in `to`, `cc` and `bcc` counts to
 
 HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":null}`. A queued receipt means OpenShip has accepted the submission for processing. Delivery can occur later.
 
+### Sending limits
+
+Each mail plan has one outbound recipient allowance. All sender addresses, mailboxes, domains and API keys on that plan draw from it. Webmail, authenticated SMTP submission through the managed relay, the SDK, and dashboard test messages use the same sending budget. Receiving mail and reading it over IMAP use no sending credits.
+
+| Sending tier | Recipients per rolling 24 hours | Recipients per UTC calendar month |
+| --- | ---: | ---: |
+| Included with compute | 500 | 500 |
+| Solo | 1,000 | 5,000 |
+| Team | 2,500 | 25,000 |
+| Business | 7,500 | 75,000 |
+| Scale | 20,000 | 200,000 |
+
+The table shows standard allowances. For a purchased or customized plan, check its current policy in **Emails → Sending** or with `GET /api/mail/sending/usage` for that service. Pending recipients reserve capacity, accepted recipients count toward usage, and released reservations free capacity. The daily window rolls forward as submissions age out. The monthly window resets on the first of the month at 00:00 UTC.
+
+Mailbox and domain cards report their own usage. An administrator can set an optional monthly cap for a sender address or domain within the plan pool. A cap of zero blocks that identity. Clearing a cap returns the identity to the shared plan allowance. Adding a mailbox, rotating a key, or setting a cap never adds sending credits.
+
+If a send returns HTTP 429, check the selected plan's usage and any sender or domain cap. For a temporary throttle, retry with backoff using the same idempotency key and payload. For an exhausted allowance, wait until capacity becomes available.
+
 ### SDK example
 
 ```ts
