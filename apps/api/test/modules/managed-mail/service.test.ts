@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   runtime: undefined as AsyncLocalStorage<boolean> | undefined,
   billingEnabled: true,
   hostedEnrollmentEnabled: true,
+  sharedActivationEnabled: false,
   dedicatedPilotOrgs: "",
   sharedPilotOrgs: "",
   forward: vi.fn(),
@@ -76,6 +77,7 @@ vi.mock("@repo/platform/engine/config/env", async (original) => {
       get OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED() {
         return h.hostedEnrollmentEnabled;
       },
+      get OPENSHIP_MAIL_SHARED_ACTIVATION_ENABLED() { return h.sharedActivationEnabled; },
       get OPENSHIP_MAIL_SHARED_PILOT_ORGS() { return h.sharedPilotOrgs; },
       get OPENSHIP_MAIL_DEDICATED_PILOT_ORGS() { return h.dedicatedPilotOrgs; },
       get BILLING_ENABLED() {
@@ -162,6 +164,7 @@ beforeEach(() => {
   h.mail.usage.get.mockResolvedValue({ usedPeriod: 0, reservedPeriod: 0, used24h: 0, reserved24h: 0 });
   h.billingEnabled = true;
   h.hostedEnrollmentEnabled = true;
+  h.sharedActivationEnabled = false;
   h.dedicatedPilotOrgs = "";
   h.sharedPilotOrgs = "";
   h.engines = "[]";
@@ -777,9 +780,24 @@ it("lists every page of the organization's sending domains", async () => {
 });
 
 it("routes two Cloud organizations to one shared worker with different sending and mailbox scopes", async () => {
-  const owners = await Promise.all([seedOwner(), seedOwner()]);
-  const grant = { plan: "team", until: new Date(Date.now() + 60000).toISOString() };
-  h.grants = JSON.stringify(Object.fromEntries(owners.map((o) => [o.orgId, grant])));
+  const owners = await Promise.all([seedOwner(), seedOwner()] as const);
+  const [pilot, subscriber] = owners;
+  const periodStart = new Date(Date.now() - 60_000).toISOString();
+  const periodEnd = new Date(Date.now() + 86_400_000).toISOString();
+  h.grants = JSON.stringify({ [pilot.orgId]: { plan: "team", until: periodEnd } });
+  const namespace = "compute-" + subscriber.orgId;
+  const workspace = await repos.cloudWorkspace.create({ organizationId: subscriber.orgId, name: "Starter" });
+  await repos.cloudWorkspace.setNamespace(workspace.id, subscriber.orgId, namespace);
+  const offer = subscriptionOffer("starter", "monthly");
+  const subscription = {
+    tierId: "reseller", status: "active", billingInterval: "monthly", periodStart, periodEnd, offer,
+    metadata: subscriptionMetadata("starter", subscriber.orgId, namespace),
+  };
+  h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns, subscription: ns === namespace ? subscription : null }));
+  h.provider.getEntitlement.mockResolvedValue({
+    namespace, status: "active", tierId: "capacity", billingMode: "monthly", computeCovered: true, periodStart, periodEnd,
+    capacity: { namespace, provider: "stripe", billingMode: "monthly", computeCovered: true, periodStart, periodEnd, capacity: offer.capacity },
+  });
   const engine = {
     serverId: "shared",
     origin: "https://worker.pool.test",
@@ -849,7 +867,15 @@ it("routes two Cloud organizations to one shared worker with different sending a
   expect((await call(owners[1], "/managed", { placement: "standard" })).status).toBe(503);
   expect((await call(owners[0], "/managed", { placement: "dedicated" })).status).toBe(503);
   expect((await call(owners[0], "/managed/checkout", { plan: "team" })).status).toBe(503);
-  h.sharedPilotOrgs += ", " + owners[1].orgId;
+  h.sharedActivationEnabled = true;
+  expect(await (await call(subscriber, "/managed")).json()).toMatchObject({
+    mailboxPlan: "included", limits: { mailboxes: 10, recipients: 10000 },
+    hostedEnrollmentEnabled: false, dedicatedEnrollmentEnabled: false, hostingAvailable: true,
+  });
+  const unpaid = await seedOwner();
+  expect((await call(unpaid, "/managed", { placement: "standard" })).status).toBe(402);
+  expect((await call(owners[1], "/managed", { placement: "dedicated" })).status).toBe(503);
+  expect((await call(owners[1], "/managed/checkout", { plan: "team" })).status).toBe(503);
   const results = await Promise.all(
     owners.map((o) => call(o, "/managed", { placement: "standard" })),
   );

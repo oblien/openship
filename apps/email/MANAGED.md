@@ -2,7 +2,9 @@
 
 Openship Mail owns inbound SMTP, Dovecot IMAP, mailbox data and webmail. The Emails dashboard calls the same domains, mailboxes, aliases, DNS and statistics routes for all inbox placements. The control plane authorizes the requested service and resolves it to the instance, the shared worker under the organization’s namespace, or its dedicated VM. A connected instance can open the same Cloud dashboard. API sending uses the organization’s Oblien namespace independently of inbox placement. DNS automation uses the customer's connected DNS provider in either mode.
 
-New hosted mailbox purchases and first-time host assignments require `OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED=true` on the Cloud API. Leave it off for a sending-only rollout. Existing hosts, funded orders, Email API purchases and compute billing keep their normal lifecycle.
+Set `OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED=true` on the Cloud API to open public shared and dedicated mailbox purchases and first-time host assignments.
+
+To let subscribers activate shared mail already included with compute or a mailbox subscription while public purchases are closed, set `OPENSHIP_MAIL_SHARED_ACTIVATION_ENABLED=true`. Activation checks the workspace’s current mailbox entitlement and provisions it on an available shared worker using the workspace’s mail namespace. Leave both switches off for a sending-only rollout.
 
 For a dedicated pilot while public enrollment is closed, set `OPENSHIP_MAIL_DEDICATED_PILOT_ORGS` on the Cloud API to a comma-separated list of production workspace IDs. Those workspaces can buy and resume dedicated orders through the normal paid checkout. Shared mailbox checkout has its own release gate.
 
