@@ -32,9 +32,17 @@ HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":nu
 
 Each mail plan has one outbound recipient allowance. All sender addresses, mailboxes, domains and API keys on that plan draw from it. Webmail, authenticated SMTP submission through the managed relay, the SDK, and dashboard test messages use the same sending budget. Receiving mail and reading it over IMAP use no sending credits.
 
-| Sending tier | Recipients per rolling 24 hours | Recipients per UTC calendar month |
+Paid Cloud compute includes shared email at no extra charge on one domain you own. The organization receives the allowance of its highest eligible compute subscription. All included mailboxes share the storage and sending limits below, including when compute is billed yearly. A separate shared mailbox subscription supplies its own limits. A standalone Sending API subscription supplies the sending limit while compute continues to cover the mailboxes.
+
+| Compute plan | Free mailboxes | Shared storage | Recipients per rolling 24 hours | Recipients per UTC calendar month |
+| --- | ---: | ---: | ---: | ---: |
+| Hobby | 3 | 3 GB | 500 | 3,000 |
+| Starter | 10 | 10 GB | 1,500 | 10,000 |
+| Pro | 25 | 25 GB | 5,000 | 50,000 |
+| Scale | 50 | 50 GB | 10,000 | 100,000 |
+
+| Standalone sending tier | Recipients per rolling 24 hours | Recipients per UTC calendar month |
 | --- | ---: | ---: |
-| Included with compute | 500 | 500 |
 | Solo | 1,000 | 5,000 |
 | Team | 2,500 | 25,000 |
 | Business | 7,500 | 75,000 |

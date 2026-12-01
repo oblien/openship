@@ -8,6 +8,7 @@ import { db, repos, schema } from "@repo/db";
 import { initPlatform, resetPlatform, OblienError } from "@repo/adapters";
 import { hashPatToken, PAT_PREFIX } from "@repo/platform/engine/lib/pat";
 import { eq } from "drizzle-orm";
+import { presentCloudPlans, subscriptionOffer, subscriptionMetadata } from "@repo/platform/engine/modules/billing/billing-catalog";
 import { seedOwner } from "../jobs/_harness";
 import { managedMailRoutes } from "../../../src/modules/managed-mail/managed-mail.routes";
 import { mailAccountRoutes } from "../../../src/modules/mail/accounts.routes";
@@ -929,13 +930,79 @@ it("routes two Cloud organizations to one shared worker with different sending a
   }
 });
 
+it.each([
+  ["hobby", 3000, 500, 3],
+  ["starter", 10000, 1500, 10],
+  ["pro", 50000, 5000, 25],
+  ["team", 100000, 10000, 50],
+] as const)("enforces the published free email benefit for paid %s compute", async (tier, recipients, dailyRecipients, mailboxes) => {
+  const owner = await seedOwner(), other = await seedOwner();
+  const org = owner.orgId;
+  const compute = "compute-" + org;
+  await db.update(schema.organization).set({ oblienNamespace: compute }).where(eq(schema.organization.id, org));
+  const periodStart = new Date(Date.now() - 60000).toISOString(), periodEnd = new Date(Date.now() + 86400000).toISOString();
+  const offer = subscriptionOffer(tier, "monthly");
+  const subscription = { tierId: "reseller", status: "active", billingInterval: "monthly", periodStart, periodEnd, offer,
+    metadata: subscriptionMetadata(tier, org, compute) };
+  const entitlement = { namespace: compute, tierId: "capacity", status: "active", billingMode: "monthly", computeCovered: true,
+    periodStart, periodEnd, capacity: { namespace: compute, provider: "stripe", billingMode: "monthly", computeCovered: true,
+      periodStart, periodEnd, capacity: offer.capacity } };
+  h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns, subscription: ns === compute ? subscription : null }));
+  h.provider.getEntitlement.mockResolvedValue(entitlement);
+  const limits = { recipients, dailyRecipients, mailboxes, storageMB: mailboxes * 1024, domains: 1 };
+  expect(presentCloudPlans().plans.find(plan => plan.id === tier)?.includedMail).toEqual(limits);
+  expect(await (await call(owner, "/managed")).json()).toMatchObject({
+    plan: "included", limits: { recipients, mailboxes, storageMB: limits.storageMB, domains: 1 },
+  });
+  expect(await (await call(other, "/managed")).json()).toMatchObject({ plan: null });
+  const ns = sendingNamespace(org);
+  h.mail.tenants.ensure.mockResolvedValue({ namespace: ns, holds: [] });
+  h.mail.tenants.getPolicy.mockResolvedValue({ revision: 1 });
+  h.mail.domains.list.mockResolvedValue({ data: [], nextCursor: null });
+  h.mail.domains.add.mockResolvedValue({ id: "sender", domain: "customer.example" });
+  expect((await call(owner, "/sending/domains", { domain: "customer.example" })).status).toBe(200);
+  expect(h.mail.tenants.updatePolicy).toHaveBeenCalledWith(ns, expect.objectContaining({ period: recipients, daily: dailyRecipients, domains: 1 }));
+  h.provider.getEntitlement.mockResolvedValue({ ...entitlement, computeCovered: false });
+  expect(await (await call(owner, "/managed")).json()).toMatchObject({ plan: null });
+});
+
+it("uses the strongest funded compute workspace once and falls back when its coverage ends", async () => {
+  const { mailEntitlement } = await import("@repo/platform/engine/modules/managed-mail/billing");
+  const { orgId } = await seedOwner();
+  const main = "main-" + orgId, extra = "extra-" + orgId;
+  await db.update(schema.organization).set({ oblienNamespace: main }).where(eq(schema.organization.id, orgId));
+  const workspace = await repos.cloudWorkspace.create({ organizationId: orgId, name: "Second paid workspace" });
+  await repos.cloudWorkspace.setNamespace(workspace.id, orgId, extra);
+  const start = new Date(Date.now() - 86400000).toISOString();
+  const mainEnd = new Date(Date.now() + 86400000 * 7);
+  let extraEnd = new Date(Date.now() + 86400000);
+  const contract = (ns: string) => ({
+    tierId: ns === main ? "hobby" : "scale", status: "active", periodStart: start,
+    periodEnd: (ns === main ? mainEnd : extraEnd).toISOString(),
+  });
+  h.provider.getEntitlement.mockImplementation(async ns => ({ namespace: ns, ...contract(ns) }));
+  h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns, subscription: contract(ns) }));
+  expect(await mailEntitlement(orgId)).toMatchObject({
+    until: extraEnd, allowance: { recipients: 100000, mailboxes: 50 },
+  });
+  extraEnd = new Date(Date.now() - 60000);
+  expect(await mailEntitlement(orgId)).toMatchObject({
+    until: mainEnd, allowance: { recipients: 10000, mailboxes: 10 },
+  });
+  h.provider.getSubscription.mockResolvedValue({ namespace: main, subscription: null });
+  await expect(mailEntitlement(orgId)).rejects.toMatchObject({ code: "OBLIEN_ENTITLEMENT_MISMATCH" });
+});
+
 it("keeps a dedicated grant separate from compute mail through activation, retries and expiry", async () => {
   const { engineIdentity, requireMailEntitlement } = await import("@repo/platform/engine/modules/managed-mail/service");
   const owner = await seedOwner(), other = await seedOwner();
   const org = owner.orgId;
   const until = new Date(Date.now() + 86_400_000).toISOString();
   await db.update(schema.organization).set({ oblienNamespace: "compute-" + org }).where(eq(schema.organization.id, org));
-  h.provider.getEntitlement.mockResolvedValue({ tierId: "reseller", billingMode: "monthly", status: "active", periodEnd: until });
+  const period = { periodStart: new Date(Date.now() - 60000).toISOString(), periodEnd: until };
+  h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns,
+    subscription: ns === "compute-" + org ? { tierId: "enterprise", status: "active", ...period } : null }));
+  h.provider.getEntitlement.mockResolvedValue({ namespace: "compute-" + org, tierId: "enterprise", status: "active", ...period });
   const shared = {
     serverId: "shared-host", shared: true, placement: "standard" as const, origin: "https://pool.test",
     token: "test-token", hostname: "mail.grant-pool.test", webmailUrl: "https://mail.grant-pool.test", prepare: false,
@@ -1214,11 +1281,14 @@ it("sells the sender API at its own price, enforces its quota, and preserves com
   const periodStart = new Date(Date.now() - 10_000).toISOString();
   const periodEnd = new Date(Date.now() + 86_400_000).toISOString();
   const subscription = { ...request, status: "active", periodStart, periodEnd };
-  h.provider.getSubscription.mockResolvedValue({ subscription });
+  const computeSubscription = { tierId: "pro", status: "active", periodStart, periodEnd };
+  let mailSubscription = subscription;
+  h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns,
+    subscription: ns === namespace ? mailSubscription : computeSubscription }));
   h.provider.getEntitlement.mockImplementation(async (ns: string) => ({
     namespace: ns,
-    billingMode: ns === namespace ? "service" : "monthly",
-    tierId: "reseller",
+    billingMode: ns === namespace ? "service" : "payg",
+    tierId: ns === namespace ? "reseller" : "pro",
     status: "active",
     periodStart,
     periodEnd,
@@ -1264,11 +1334,9 @@ it("sells the sender API at its own price, enforces its quota, and preserves com
     plan: "scale",
     mailboxPlan: "included",
     accountPlans: { sending: "scale", mailboxes: "included" },
-    limits: { mailboxes: 1, recipients: 200000 },
+    limits: { mailboxes: 25, recipients: 200000 },
   });
-  h.provider.getSubscription.mockResolvedValue({
-    subscription: { ...subscription, status: "canceled" },
-  });
+  mailSubscription = { ...subscription, status: "canceled" };
   h.provider.getCheckout.mockResolvedValue({ checkout: { status: "complete", fulfilled: true } });
   const canceled = await (await call(owner, "/managed")).json();
   expect(canceled).toMatchObject({
@@ -1277,12 +1345,7 @@ it("sells the sender API at its own price, enforces its quota, and preserves com
     hasBillingAccount: true,
   });
   expect(canceled.pendingPlan).toBeUndefined();
-  h.provider.getSubscription.mockResolvedValue({
-    subscription: {
-      ...subscription,
-      metadata: { ...request.metadata, openship_mail_product: "mailboxes" },
-    },
-  });
+  mailSubscription = { ...subscription, metadata: { ...request.metadata, openship_mail_product: "mailboxes" } };
   await expect(paidEmailPlan(owner.orgId)).rejects.toThrow("does not match");
 });
 

@@ -123,6 +123,7 @@
     },
     {
       "id": "hobby",
+      "includedMail": { "domains": 1, "mailboxes": 3, "storageMB": 3072, "recipients": 3000, "dailyRecipients": 500 },
       "price": {
         "monthly": 1200,
         "annual": 12000
@@ -188,6 +189,7 @@
     },
     {
       "id": "starter",
+      "includedMail": { "domains": 1, "mailboxes": 10, "storageMB": 10240, "recipients": 10000, "dailyRecipients": 1500 },
       "price": {
         "monthly": 2400,
         "annual": 24000
@@ -251,6 +253,7 @@
     },
     {
       "id": "pro",
+      "includedMail": { "domains": 1, "mailboxes": 25, "storageMB": 25600, "recipients": 50000, "dailyRecipients": 5000 },
       "price": {
         "monthly": 4700,
         "annual": 46800
@@ -314,6 +317,7 @@
     },
     {
       "id": "team",
+      "includedMail": { "domains": 1, "mailboxes": 50, "storageMB": 51200, "recipients": 100000, "dailyRecipients": 10000 },
       "price": {
         "monthly": 11900,
         "annual": 118800

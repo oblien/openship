@@ -24,6 +24,7 @@ import {
   paidEmailPlan,
   mailCheckoutSummary,
   mailEntitlements,
+  mailEntitlementLimits,
   type MailEntitlement,
   reservedMailGrant,
   sharedMailActivationEnabled,
@@ -340,7 +341,7 @@ export async function mailServiceSummary(
     }
     if (row?.placement !== "dedicated" && (paid || account?.checkout?.id)) billed = await readSubscription();
     if (row && independentSendingService(row)) grant = mailboxGrant = await dedicatedSendingEntitlement(row);
-    recipients = grant ? (grant.allowance ?? PRICING.mail.plans[grant.plan]).recipients : 0;
+    recipients = grant ? mailEntitlementLimits(grant).recipients : 0;
   } catch (error) {
     if (!service && services.length === 0) throw error;
     return {
@@ -364,8 +365,8 @@ export async function mailServiceSummary(
   const checkout = row?.placement === "dedicated"
     ? {}
     : await mailCheckoutSummary(account, !!billed);
-  const plan = grant && PRICING.mail.plans[grant.plan];
-  const mailboxPlan = mailboxGrant && PRICING.mail.plans[mailboxGrant.plan];
+  const plan = grant && mailEntitlementLimits(grant);
+  const mailboxPlan = mailboxGrant && mailEntitlementLimits(mailboxGrant);
   return {
     service,
     services,
@@ -386,7 +387,7 @@ export async function mailServiceSummary(
     mailboxPlan: mailboxGrant?.plan ?? null,
     limits: plan
       ? {
-          domains: mailboxGrant?.allowance?.domains ?? mailboxPlan?.domains ?? plan.domains,
+          domains: mailboxPlan?.domains ?? plan.domains,
           recipients,
           ...(mailboxPlan
             ? managedMailboxCapacity(mailboxPlan, mailboxGrant?.dedicated, service)

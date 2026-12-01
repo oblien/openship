@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { AppError, mailMonthlyCents, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
 import { z } from "zod";
-import { paidComputeCoverage } from "../billing/compute-coverage";
+import { computeMailCoverage } from "../billing/compute-coverage";
 import type { MailPlan } from "@repo/contracts/managed-mail";
 import { PAID_MAIL_PLANS, type MailProduct, type PaidMailPlan } from "@repo/core/managed-mail";
 import { env, runtimeTarget } from "../../config/env";
@@ -144,19 +144,23 @@ export interface MailEntitlement {
   until: Date;
   dedicated: boolean;
   sendingOnly?: boolean;
-  allowance?: { recipients: number; dailyRecipients: number; domains: number };
+  allowance?: { recipients: number; dailyRecipients: number; domains: number; mailboxes?: number; storageMB?: number };
 }
+export function mailEntitlementLimits(grant: MailEntitlement) {
+  return { ...PRICING.mail.plans[grant.plan], ...grant.allowance };
+}
+
 /** Read provider billing once when resolving both capabilities for a workspace. */
 export function mailEntitlements(org: string, readSubscription = () => paidEmailPlan(org)) {
   let subscription: ReturnType<typeof paidEmailPlan> | undefined;
-  let compute: ReturnType<typeof paidComputeCoverage> | undefined;
+  let compute: ReturnType<typeof computeMailCoverage> | undefined;
   return async (capability: "sending" | "mailboxes"): Promise<MailEntitlement | null> => {
     const grant = configuredGrant(org, false);
     if (grant && (capability === "sending" || !grant.sendingOnly)) return grant;
     const paid = await (subscription ??= readSubscription());
     if (paid && (capability === "sending" || !paid.sendingOnly)) return paid;
-    const until = await (compute ??= paidComputeCoverage(org));
-    return until ? { plan: "included", until, dedicated: false } : null;
+    const benefit = await (compute ??= computeMailCoverage(org));
+    return benefit ? { plan: "included", ...benefit, dedicated: false } : null;
   };
 }
 

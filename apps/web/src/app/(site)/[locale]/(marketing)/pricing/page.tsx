@@ -172,7 +172,7 @@ export default async function PricingPage() {
   return (
     <>
       <Navbar />
-      <main className="pp-root">
+      <main className="pp-root site-container-wide">
         <CloudPricingSection showHeadline />
         <section className="pp-offering-section" aria-labelledby="management-title">
           <div className="site-container">

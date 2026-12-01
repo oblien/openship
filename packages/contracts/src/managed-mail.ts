@@ -19,6 +19,7 @@ const count = Type.Integer({ minimum: 1 });
 const cents = Type.Integer({ minimum: 0 });
 const productCopy = Type.Object({ name: Type.String(), description: Type.String() });
 export const MailPricingSchema = Type.Object({
+  sendingCentsPerThousand: Type.Optional(count),
   features: Type.Object({
     shared: Type.Array(Type.String()),
     dedicated: Type.Array(Type.String()),
