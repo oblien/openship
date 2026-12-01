@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isIPv4 } from "node:net";
-import { dedicatedAssistantBinary } from "./assistant-hosting";
 
 const clients = new Map<string, Mindwire>();
 const label = "io.openship.mail.assistant";
@@ -101,7 +100,6 @@ export function managedAssistant(owner: string, dedicatedSocket?: string): Mindw
           }
           const handle = await provisionDocker(engine as unknown as DockerodeLike, {
             ...(existing ? { container: name } : {}),
-            ...(dedicatedSocket && { daemonBin: dedicatedAssistantBinary(dedicatedSocket) }),
             image: runtimeImage,
             pull: "never",
             agent: "codex",

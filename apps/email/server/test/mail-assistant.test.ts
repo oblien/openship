@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Mindwire } from "mindwire";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { Hono } from "hono";
 import { trpcServer } from "@hono/trpc-server";
 import { createTRPCClient, httpBatchStreamLink } from "@trpc/client";
@@ -23,7 +23,6 @@ import {
 } from "../src/mail/assistant";
 import { authenticateGrant, createGrant } from "../src/mail/grants";
 import { assistantRuntime, assistantTarget } from "../src/mail/assistant-targets";
-import { dedicatedAssistantBinary } from "../src/mail/assistant-hosting";
 import { bindHostedSending, sharedHosting } from "../src/mail/sending-settings";
 import { mailMcpRoutes } from "../src/mail/mcp";
 import { listJobs } from "../src/mail/outbox";
@@ -292,8 +291,6 @@ describe("published Mindwire SDK mail integration", () => {
       expect(await api.assistant.availability()).toEqual({ placement: "dedicated", permitted: true, configured: false, enabled: false });
       await expect(api.assistant.prepare({ provider: "openai" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
       env.MAIL_MINDWIRE_DOCKER_SOCKET = socket;
-      expect((await api.assistant.availability()).configured).toBe(false);
-      writeFileSync(dedicatedAssistantBinary(socket), "daemon fixture");
       expect(await api.assistant.availability()).toEqual({ placement: "dedicated", permitted: true, configured: true, enabled: false });
       const previousMailbox = { ...alice, imapHost: "previous.example.test" };
       const stale = mailClient(previousMailbox);

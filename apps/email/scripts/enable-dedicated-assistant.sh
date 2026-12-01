@@ -2,10 +2,9 @@
 # Run on the dedicated mail VM after its assistant-only rootless Docker engine is ready.
 set -euo pipefail
 fail() { echo "$*" >&2; exit 1; }
-[[ $# == 3 && $(id -u) == 0 ]] || fail "Run as root: $0 WEBMAIL_CONTAINER /run/user/UID/docker.sock RELEASE_DIRECTORY"
+[[ ( $# == 2 || $# == 3 ) && $(id -u) == 0 ]] || fail "Run as root: $0 WEBMAIL_CONTAINER /run/user/UID/docker.sock"
 container=$1
 socket=$2
-release=$3
 [[ $container =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail "Invalid webmail container."
 [[ $socket =~ ^/run/user/([1-9][0-9]*)/docker\.sock$ && -S $socket ]] || fail "Supply the assistant user's rootless Docker socket."
 uid=$(stat -Lc '%u' "$socket")
@@ -21,11 +20,6 @@ volume=${BASH_REMATCH[1]}
 dir=$("${main[@]}" volume inspect --format '{{.Mountpoint}}' "$volume")
 [[ $dir =~ ^/[a-zA-Z0-9_./-]+$ && -d $dir && $(stat -Lc '%u:%a' "$dir") =~ ^0:(700|750|755)$ ]] ||
   fail "The runtime volume must have a root-owned private mountpoint."
-asset=$("${main[@]}" exec "$container" bun -e 'import { dedicatedAssistantAsset } from "/app/server/src/mail/assistant-hosting.ts"; console.log(dedicatedAssistantAsset)')
-[[ $asset =~ ^mindwired-v[0-9]+\.[0-9]+\.[0-9]+-linux-(amd64|arm64)$ && -f $release/$asset && -f $release/checksums.txt ]] ||
-  fail "Provide the matching Mindwire release file ($asset) and checksums.txt."
-expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$release/checksums.txt")
-[[ $expected =~ ^[[:xdigit:]]{64}$ ]] || fail "The release manifest has no unique checksum for $asset."
 [[ $("${ai[@]}" info --format '{{range .SecurityOptions}}{{println .}}{{end}}') == *name=rootless* ]] || fail "The assistant engine must be rootless."
 [[ $("${ai[@]}" info --format '{{.MemoryLimit}} {{.SwapLimit}} {{.CPUCfsQuota}} {{.PidsLimit}}') == "true true true true" ]] ||
   fail "Delegate memory, CPU and process limits to the assistant engine before enabling it."
@@ -45,11 +39,7 @@ if [[ -e $runtime || -L $runtime ]]; then
   [[ -L $runtime && $(readlink "$runtime") == "$dir" ]] || fail "A different runtime already uses $runtime."
 fi
 stage=$(mktemp -d)
-binary=$(mktemp -- "$dir/.mindwired-XXXXXXXX")
-trap 'rm -rf -- "$stage"; rm -f -- "$binary"' EXIT
-install -m 0444 -- "$release/$asset" "$binary"
-actual=$(sha256sum -- "$binary")
-[[ ${actual%% *} == "$expected" ]] || fail "Mindwire release checksum mismatch."
+trap 'rm -rf -- "$stage"' EXIT
 cat > "$stage/$unit.socket" <<EOF
 [Unit]
 Description=Dedicated OpenShip Mail assistant socket
@@ -75,7 +65,6 @@ for ext in socket service; do
   dest="/etc/systemd/system/$unit.$ext"
   [[ ! -e $dest ]] || cmp -s "$stage/$unit.$ext" "$dest" || fail "A different $dest already exists."
 done
-mv -fT -- "$binary" "$dir/$asset"
 [[ -L $runtime ]] || ln -s -- "$dir" "$runtime"
 for ext in socket service; do install -m 0644 "$stage/$unit.$ext" /etc/systemd/system/; done
 systemctl daemon-reload

@@ -45,20 +45,13 @@ In dedicated mailboxes, Assistant shows the runtime setup status until the VM is
 
 On the dedicated Linux VM, prepare a separate rootless Docker engine under a Unix user reserved for mail assistants. Keep the mail host's system Docker running. For a packaged Docker installation, the assistant user can run `dockerd-rootless-setuptool.sh install --force` after the rootless prerequisites are installed. Delegate the CPU, memory and process controllers to the service and enable lingering so the engine starts after a reboot. [Docker rootless setup](https://docs.docker.com/engine/security/rootless/)
 
-On a release machine with access to the Mindwire repository, download the Linux daemon and checksum manifest from the release matching webmail's pinned SDK. Use `arm64` or `amd64` for the mail VM's architecture. For SDK 0.1.61 on arm64, run
+Expose the separate engine to webmail once. On a systemd VM, run the following with the webmail container name and the assistant user's socket.
 
 ```sh
-gh release download v0.1.61 --repo oblien/mindwire --dir mindwire-release \
-  --pattern mindwired-v0.1.61-linux-arm64 --pattern checksums.txt
+sudo apps/email/scripts/enable-dedicated-assistant.sh "$webmail_container" /run/user/1001/docker.sock
 ```
 
-Copy that directory to the VM. Run the activation script with the webmail container name, the assistant user's socket and the copied directory.
-
-```sh
-sudo apps/email/scripts/enable-dedicated-assistant.sh "$webmail_container" /run/user/1001/docker.sock ./mindwire-release
-```
-
-The script verifies the dedicated hosting binding and the release checksum, stages the daemon and installs a systemd socket proxy in the reserved volume. Repeat activation when upgrading the pinned SDK. Webmail reaches each mailbox daemon through the VM's private Docker gateway. The assistant containers reach webmail's public HTTPS origin for mailbox tools. To close the VM connection, disable and stop `openship-mail-assistants.socket` and stop `openship-mail-assistants.service`. The rootless engine owns the runtime data.
+This command checks the dedicated binding and the engine's resource limits, then exposes its socket in the project's private volume. On first connection, the Mindwire SDK selects the Linux release for the mailbox container's architecture, verifies its checksum, and starts its daemon. The webmail image points the SDK at Mindwire's public release distribution. The rootless engine keeps the mailbox runtime data across webmail upgrades.
 
 After the VM is configured, sign in to a mailbox and open **Settings → AI & agents → Connect AI**. This starts setup for that mailbox. Reading the inbox, signing in and purchasing the plan do not start an AI container. Each mailbox connects its own provider. A provider sees the content submitted during its requests.
 
