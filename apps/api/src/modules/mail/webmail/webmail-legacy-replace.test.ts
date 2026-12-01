@@ -45,6 +45,7 @@ const LEGACY_PROJECT = {
 };
 
 const h = vi.hoisted(() => ({
+  webmailVolumes: [] as string[],
   /** The project `mail_servers.webmail_project_id` points at, if any. */
   linked: null as Record<string, unknown> | null,
   /** null = this instance's catalog has no webmail app. */
@@ -78,7 +79,7 @@ vi.mock("@repo/db", () => ({
       findById: vi.fn(async (id: string) => (h.linked?.id === id ? h.linked : null)),
       findFirstBySlug: vi.fn(async () => null),
     },
-    service: { listByProject: vi.fn(async () => [{ id: "svc1", name: "webmail" }]) },
+    service: { listByProject: vi.fn(async () => [{ id: "svc1", name: "webmail", volumes: h.webmailVolumes }]) },
     deployment: { findById: vi.fn(async () => ({ id: h.linked?.activeDeploymentId, projectId: h.linked?.id, organizationId: "org1", status: "ready" })) },
   },
 }));
@@ -126,6 +127,7 @@ const input = {
 };
 
 beforeEach(() => {
+  h.webmailVolumes = [];
   vi.clearAllMocks();
   h.linked = LEGACY_PROJECT;
   // The REAL catalog entry: the install derives the service + port from it, so a
@@ -234,16 +236,14 @@ describe("legacy webmail replace", () => {
     expect(h.requestBuildAccess).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    ["mail-1", true, true],
-    ["mail-1", false, false],
-    ["elsewhere", true, false],
-  ] as const)("reserves the runtime volume only for co-located dedicated webmail (%s, %s)", async (serverId, dedicatedAssistant, expected) => {
+  it.each([false, true])("deploys Webmail without an assistant engine socket (existing mount: %s)", async hasMount => {
     h.linked = WEBMAIL_PROJECT;
-    await startWebmailDeploy(ctx, { ...input, target: { kind: "self", serverId }, dedicatedAssistant });
-    const patch = expect.objectContaining({ volumes: ["mail_assistant_runtime:/run/openship-mail-assistants:ro"] });
-    if (expected) expect(h.updateService).toHaveBeenCalledWith(ctx, WEBMAIL_PROJECT.id, "svc1", patch);
-    else expect(h.updateService).not.toHaveBeenCalledWith(ctx, WEBMAIL_PROJECT.id, "svc1", patch);
+    const retained = "webmail_data:/data";
+    const socket = "mail_assistant_runtime:/run/openship-mail-assistants:ro";
+    h.webmailVolumes = hasMount ? [retained, socket] : [retained];
+    await startWebmailDeploy(ctx, { ...input, target: { kind: "self", serverId: "mail-1" }, dedicatedAssistant: true });
+    if (hasMount) expect(h.updateService).toHaveBeenCalledWith(ctx, WEBMAIL_PROJECT.id, "svc1", expect.objectContaining({ volumes: [retained] }));
+    else expect(h.updateService).not.toHaveBeenCalledWith(ctx, WEBMAIL_PROJECT.id, "svc1", expect.objectContaining({ volumes: expect.anything() }));
   });
 
   it("reports a legacy install as legacy so the UI can offer the replace", async () => {
