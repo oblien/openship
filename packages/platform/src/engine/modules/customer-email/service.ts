@@ -63,6 +63,7 @@ export class CustomerEmailService {
     if (row.kind === "signup")
       return {
         ...base,
+        sender: "support",
         replyTo: SUPPORT_EMAIL,
         ...signupWelcome(
           recipient.name,
@@ -95,6 +96,7 @@ export class CustomerEmailService {
     return row.kind === "purchase"
       ? {
           ...base,
+          sender: "support",
           replyTo: SUPPORT_EMAIL,
           ...purchaseWelcome(
             recipient.name,
