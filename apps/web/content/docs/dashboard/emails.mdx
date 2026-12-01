@@ -3,6 +3,10 @@ title: Emails
 description: Use a verified domain for send-only addresses in OpenShip Cloud, or set up and manage a self-hosted mail server.
 ---
 
+## Managed sending allowance
+
+On a managed plan, **Overview → Monthly sending** shows the combined recipient usage of every address on that plan. Each mailbox card shows its contribution. Set an optional lower cap from the mailbox card or the sender domain in **Sending**. The daily and monthly limits apply to outbound delivery. [Sending limits by plan](/docs/api/mail#sending-limits)
+
 ## Sending from OpenShip Cloud
 
 Open your plan under **Emails → Sending**, select a verified domain, and create an API key. Your app can use `noreply@example.com` as its From address without creating an inbox or using a mailbox slot. The key can send from any address at the verified domain.

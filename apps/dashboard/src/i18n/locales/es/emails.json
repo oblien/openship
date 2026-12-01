@@ -210,6 +210,7 @@
     "zeroCap": "Un límite de 0 bloquea el envío.",
     "capWindow": "Se restablece el {date} (UTC). Se siguen aplicando los demás límites de envío.",
     "unattributedUsage": "Destinatarios del espacio sin identidad registrada: {accepted} aceptados y {pending} pendientes. Los registros antiguos con un dominio conocido también pueden contar para los límites de sus remitentes.",
+    "fromPlanAllowance": "Del cupo del plan",
     "workspaceAllowance": "Cuota de envío del plan",
     "sharedAllowance": "Usar la cuota del plan",
     "mailboxLimit": "Límite de envío del buzón",

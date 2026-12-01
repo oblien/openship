@@ -210,6 +210,7 @@
     "zeroCap": "上限为 0 时将阻止发送。",
     "capWindow": "于 {date}（UTC）重置。其他发送限制仍然适用。",
     "unattributedUsage": "工作区中未记录身份的收件人：已接受 {accepted}，待处理 {pending}。已知域名的历史记录也可能计入该域名下的发件人上限。",
+    "fromPlanAllowance": "计入套餐共享额度",
     "workspaceAllowance": "套餐发送配额",
     "sharedAllowance": "使用套餐配额",
     "mailboxLimit": "邮箱发送限额",

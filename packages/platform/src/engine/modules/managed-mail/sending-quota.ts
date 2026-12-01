@@ -109,12 +109,12 @@ export async function submitForPlan(owner: SendingOwner, message: Message, reque
   // Serializes the historical snapshot with in-flight single-plan sends, and budget reservations across API replicas.
   return createProvisionLock("managed-mail:sending:" + owner.org).run(async () => {
     const baseline = (await repos.managedMail.account(owner.org))?.sendingBaseline;
+    const grant = await sendingEntitlement(owner);
+    if (!grant) throw new AppError("This mail plan is inactive.", 403);
     if (!baseline) {
       if (owner.serviceId) throw new AppError("Enable sending for this mail plan first.", 409);
       return provider.send(owner.namespace, message, { idempotencyKey: requestId });
     }
-    const grant = await sendingEntitlement(owner);
-    if (!grant) throw new AppError("This mail plan is inactive.", 403);
     const payloadHash = createHash("sha256").update(JSON.stringify(message, Object.keys(message).sort())).digest("hex");
     const previous = await repos.managedMail.submission(owner.org, requestId);
     if (previous && (previous.serviceId !== (owner.serviceId ?? null) || previous.payloadHash !== payloadHash))

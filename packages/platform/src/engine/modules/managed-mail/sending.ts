@@ -168,6 +168,13 @@ export async function updateSendingCap(
 ) {
   const binding = await repos.managedMail.senderByDomain(owner.org, identityDomain(kind, identity));
   assertOwner(owner, binding?.serviceId);
+  if (cap !== null) {
+    const grant = await sendingEntitlement(owner);
+    if (!grant) throw new AppError("An active email plan is required.", 402, "MAIL_PLAN_REQUIRED");
+    const limits = grant.allowance ?? PRICING.mail.plans[grant.plan];
+    if (cap > limits.recipients)
+      throw new AppError("The monthly cap exceeds this plan’s sending allowance.", 400, "MAIL_CAP_EXCEEDS_PLAN");
+  }
   const enabled = owner.enabled;
   if (!enabled && cap === null) return { success: true };
   const namespace = enabled ? owner.namespace : await activateSending(owner);
