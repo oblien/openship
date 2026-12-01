@@ -210,6 +210,7 @@
     "zeroCap": "Ein Limit von 0 sperrt den Versand.",
     "capWindow": "Zurücksetzung am {date} (UTC). Weitere Versandlimits gelten weiterhin.",
     "unattributedUsage": "Empfänger ohne erfasste Identität im Arbeitsbereich: {accepted} angenommen, {pending} ausstehend. Ältere Belege mit bekannter Domain können auch auf Absenderlimits dieser Domain angerechnet werden.",
+    "fromPlanAllowance": "Aus dem Plankontingent",
     "workspaceAllowance": "Sendekontingent des Tarifs",
     "sharedAllowance": "Tarifkontingent verwenden",
     "mailboxLimit": "Versandlimit des Postfachs",

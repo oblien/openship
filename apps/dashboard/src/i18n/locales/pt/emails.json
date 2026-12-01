@@ -210,6 +210,7 @@
     "zeroCap": "Um limite de 0 bloqueia o envio.",
     "capWindow": "Redefinido em {date} (UTC). Os demais limites de envio continuam válidos.",
     "unattributedUsage": "Destinatários sem identidade registrada no espaço de trabalho: {accepted} aceitos e {pending} pendentes. Registros antigos com domínio conhecido também podem contar para os limites dos remetentes desse domínio.",
+    "fromPlanAllowance": "Da franquia do plano",
     "workspaceAllowance": "Cota de envio do plano",
     "sharedAllowance": "Usar a cota do plano",
     "mailboxLimit": "Limite de envio da caixa",
