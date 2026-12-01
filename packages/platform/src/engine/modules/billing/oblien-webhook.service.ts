@@ -168,6 +168,12 @@ export async function handleOblienWebhook(
   if (!namespace) return { status: 400, payload: { error: "missing namespace" } };
   let orgId: string | undefined;
   try {
+    if (/^openship-mail-[a-f0-9]{32}-packs$/.test(namespace)) {
+      const checkoutId = payload.data?.checkoutId;
+      if (typeof checkoutId === "string") await repos.managedMail.queuePackReceipt(namespace, checkoutId);
+      await upsertWebhookEventProcessed(db, eventId, eventType);
+      return { status: 200, payload: { received: true } };
+    }
     const owner = await findBillingOwnerByNamespace(namespace);
     if (!owner) return { status: 200, payload: { received: true } };
     const organizationId = orgId = owner.organizationId;

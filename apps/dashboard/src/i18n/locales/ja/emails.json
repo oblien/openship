@@ -215,6 +215,10 @@
     "sharedAllowance": "プランの上限を使用",
     "mailboxLimit": "メールボックスの送信上限",
     "customLimit": "月間上限を設定",
+    "extraRecipients": "追加の宛先数",
+    "packTerms": "このプランの買い切りパックです。未使用分は当月末（UTC）に失効します。1日の送信上限は引き続き適用されます。",
+    "packAdded": "宛先数を {amount} 件追加しました。",
+    "packCheck": "支払い状況を確認",
     "recipientsLeft": "残り {amount} 宛先",
     "inboxUnavailable": "一部の受信件数を取得できません。更新して再試行してください。"
   },

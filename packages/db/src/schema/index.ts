@@ -133,4 +133,4 @@ export * from "./assistant-agents";
 
 export * from "./oauth-provider";
 
-export { managedMailService, managedMailAccount, managedMailSender, managedMailSubmission, managedMailHost, mailTenantAccess } from "./managed-mail";
+export { managedMailService, managedMailAccount, managedMailPack, managedMailSender, managedMailSubmission, managedMailHost, mailTenantAccess } from "./managed-mail";

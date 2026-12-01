@@ -215,6 +215,10 @@
     "sharedAllowance": "Usar la cuota del plan",
     "mailboxLimit": "Límite de envío del buzón",
     "customLimit": "Establecer un límite mensual",
+    "extraRecipients": "Destinatarios adicionales",
+    "packTerms": "Compra única para este plan. Los destinatarios sin usar caducan al finalizar el mes actual (UTC). Se mantiene el límite diario.",
+    "packAdded": "Se añadieron {amount} destinatarios.",
+    "packCheck": "Consultar el estado del pago",
     "recipientsLeft": "{amount} destinatarios restantes",
     "inboxUnavailable": "Algunos recuentos no están disponibles. Actualiza para volver a intentarlo."
   },

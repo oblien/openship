@@ -107,6 +107,7 @@ export function resolveMailPricing(locale: PricingLocale = "en") {
   const { plans, popularTier, features } = PRICING.mail;
   return {
     sendingCentsPerThousand: PRICING.mail.sendingCentsPerThousand,
+    recipientPacks: PRICING.mail.recipientPacks,
     features,
     products: COPY[locale].mailProducts ?? copyEn.mailProducts,
     dedicatedStorage: PRICING.mail.dedicated.storage,
@@ -117,7 +118,7 @@ export function resolveMailPricing(locale: PricingLocale = "en") {
         id, name: copy.name, description: copy.tagline, popular: id === popularTier,
         checkoutPlan: plan.checkoutAvailable ? id : null,
         monthlyCents: mailMonthlyCents(id, "mailboxes"), domains: plan.domains, mailboxes: plan.mailboxes,
-        storageMB: plan.storageMB, recipients: plan.recipients,
+        storageMB: plan.storageMB, recipients: plan.recipients, mailboxRecipients: plan.mailboxRecipients,
         sendingMonthlyCents: mailMonthlyCents(id, "sending"),
       };
     }),

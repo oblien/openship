@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { PaidMailPlan, MailProduct } from "@repo/core/managed-mail";
+import { mailTierRecipients, type PaidMailPlan, type MailProduct } from "@repo/core/managed-mail";
 import { AppError, PRICING } from "@repo/core";
 import type {
   MailChangeSelection,
@@ -137,7 +137,8 @@ function allowance(
   order?: DedicatedMailOrder,
 ): MailPlanAllowance {
   const limits = PRICING.mail.plans[plan];
-  const { domains, recipients } = order?.allowance ?? limits;
+  const domains = order?.allowance?.domains ?? limits.domains;
+  const recipients = order?.allowance?.recipients ?? mailTierRecipients(limits, product);
   return {
     domains,
     recipients,

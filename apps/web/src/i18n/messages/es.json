@@ -4,6 +4,7 @@
     "description": "Despliega aplicaciones, bases de datos y flujos de trabajo en OpenShip Cloud o en tus servidores. Código abierto, HTTPS automático y reversiones al instante."
   },
   "Copy": {
+    "m1eye2oz": "Cada 1.000 destinatarios adicionales cuestan {rate}. Los paquetes de pago único empiezan en {minimum}.",
     "md7c0bj": "Por separado",
     "m1pipfw6": "Ahorro incluido",
     "m73fcl9": "Cálculo basado en los precios por separado y el uso total de la cuota. Tu plan incluye ambos servicios.",

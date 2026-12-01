@@ -215,6 +215,10 @@
     "sharedAllowance": "Usar a cota do plano",
     "mailboxLimit": "Limite de envio da caixa",
     "customLimit": "Definir limite mensal",
+    "extraRecipients": "Destinatários adicionais",
+    "packTerms": "Compra única para este plano. O saldo não utilizado expira no fim do mês atual (UTC). O limite diário continua em vigor.",
+    "packAdded": "{amount} destinatários adicionais incluídos.",
+    "packCheck": "Verificar pagamento",
     "recipientsLeft": "{amount} destinatários restantes",
     "inboxUnavailable": "Algumas contagens estão indisponíveis. Atualize para tentar novamente."
   },

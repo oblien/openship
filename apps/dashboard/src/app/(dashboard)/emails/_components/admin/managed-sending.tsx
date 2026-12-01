@@ -15,6 +15,7 @@ import { managedMailApi } from "@/lib/api/managed-mail";
 import { useSendingApi } from "../mail-sending-context";
 import { SendingQuotaCard, useSendingUsage } from "./sending-usage";
 import { SendingLimitRow, SendingLimitSkeleton, useSendingLimits } from "./sending-limits";
+import { RecipientPacks } from "./recipient-packs";
 import { MailApiKeys, MailApiQuickstart } from "./mail-api-keys";
 import { SenderDomainVerification } from "./sender-domain-verification";
 import { SenderDomainDetailSkeleton } from "./sender-domain-skeleton";
@@ -209,6 +210,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
         <div className="min-w-0 space-y-4">
           <SendingQuotaCard usage={usage.data} allowance={allowance} inactive={!enabled && configured === false}
             loading={enabled && usage.loading} onRetry={usage.error ? usage.refresh : undefined} />
+          {usage.data?.recipientPacks && <RecipientPacks pricing={usage.data.recipientPacks} onFunded={usage.refresh} />}
           <MailApiQuickstart domain={status?.state === "ready" ? status.domain : undefined} />
         </div>
       </div>

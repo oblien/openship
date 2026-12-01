@@ -230,6 +230,7 @@ const actionsPricingSchema = z.object({
 
 const mailPlanSchema = z.object({
   checkoutAvailable: z.boolean(),
+  mailboxRecipients: positiveCount.optional(),
   monthlyCents: z.number().int().nonnegative(),
   ...mailLimits,
 }).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity");
@@ -243,6 +244,13 @@ const mailPricingSchema = z.object({
     storage: z.array(z.object({ storageGB: positiveCount, vmMonthlyCents: positiveCount })).nonempty(),
   }),
   sendingCentsPerThousand: positiveCount,
+  recipientPacks: z.object({
+    centsPerThousand: positiveCount,
+    thousands: z.array(positiveCount).nonempty(),
+  }).strict().refine(({ centsPerThousand, thousands }) => thousands.every((size, i) =>
+    (i === 0 || size > thousands[i - 1]!) && size * centsPerThousand >= 100 &&
+    size * centsPerThousand <= 1_000_000 && size * 1000 <= 2_147_483_647),
+    "Recipient packs must be ascending and within hosted checkout limits"),
 }).strict();
 
 export const pricingCatalogSchema = z

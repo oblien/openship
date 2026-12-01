@@ -215,6 +215,10 @@
     "sharedAllowance": "Plan kotasını kullan",
     "mailboxLimit": "Posta kutusu gönderim sınırı",
     "customLimit": "Aylık sınır belirle",
+    "extraRecipients": "Ek alıcılar",
+    "packTerms": "Bu plan için tek seferlik satın alma. Kullanılmayan haklar ay sonunda (UTC) sona erer. Günlük gönderim sınırı geçerlidir.",
+    "packAdded": "{amount} ek alıcı eklendi.",
+    "packCheck": "Ödeme durumunu kontrol et",
     "recipientsLeft": "Kalan alıcı sayısı: {amount}",
     "inboxUnavailable": "Bazı gelen kutusu sayıları kullanılamıyor. Tekrar denemek için yenileyin."
   },

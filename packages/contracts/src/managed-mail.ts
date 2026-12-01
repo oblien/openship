@@ -20,6 +20,7 @@ const cents = Type.Integer({ minimum: 0 });
 const productCopy = Type.Object({ name: Type.String(), description: Type.String() });
 export const MailPricingSchema = Type.Object({
   sendingCentsPerThousand: Type.Optional(count),
+  recipientPacks: Type.Optional(Type.Object({ centsPerThousand: count, thousands: Type.Array(count) })),
   features: Type.Object({
     shared: Type.Array(Type.String()),
     dedicated: Type.Array(Type.String()),
@@ -42,10 +43,12 @@ export const MailPricingSchema = Type.Object({
       mailboxes: count,
       storageMB: count,
       recipients: count,
+      mailboxRecipients: Type.Optional(count),
     }),
     { minItems: 1 },
   ),
 });
+export const MailRecipientPackInput = Type.Object({ thousands: count, purchaseId: Type.String({ pattern: "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$" }) }, { additionalProperties: false });
 export type MailPricing = Static<typeof MailPricingSchema>;
 /** Keep the Cloud plan separate from the server where a relay is installed. */
 export function mailSendingPath(path: string, serviceId?: string) {

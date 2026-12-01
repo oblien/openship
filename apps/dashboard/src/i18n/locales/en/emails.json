@@ -205,6 +205,10 @@
     "sharedAllowance": "Use plan allowance",
     "mailboxLimit": "Mailbox sending limit",
     "customLimit": "Set a monthly limit",
+    "extraRecipients": "Extra recipients",
+    "packTerms": "One-time purchase for this plan. Unused recipients expire at the end of the current UTC month. Daily sending limits still apply.",
+    "packAdded": "{amount} extra recipients added.",
+    "packCheck": "Check payment status",
     "recipientsLeft": "{amount} recipients left",
     "inboxUnavailable": "Some inbox counts are unavailable. Refresh to try again."
   },

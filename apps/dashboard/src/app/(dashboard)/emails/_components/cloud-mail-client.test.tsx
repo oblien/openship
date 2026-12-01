@@ -59,6 +59,7 @@ const h = vi.hoisted(() => ({
   issueKey: vi.fn(),
   revokeKey: vi.fn(),
   sendingUsage: vi.fn(),
+  buyRecipientPack: vi.fn(),
   identityUsage: vi.fn(),
   setCap: vi.fn(),
   destinations: vi.fn(),
@@ -91,7 +92,7 @@ vi.mock("@/components/billing/useCloudBilling", () => ({ useCloudPlans: h.catalo
 vi.mock("@/lib/api/managed-mail", () => {
   const managedMailApi = {
     hostedSending: async () => ({ configured: false }), webmailKey: h.webmailKey, connect: h.connectWebmail, enableApiRelay: h.enableApiRelay, disableApiRelay: h.disableApiRelay, apiRelay: h.apiRelay,
-    domains: h.sendingDomains, domain: h.connectDomain, sender: h.sender, verify: h.verifySender, keys: h.sendingKeys, usage: h.sendingUsage,
+    domains: h.sendingDomains, domain: h.connectDomain, sender: h.sender, verify: h.verifySender, keys: h.sendingKeys, usage: h.sendingUsage, buyRecipientPack: h.buyRecipientPack,
     testEmail: h.testEmail, message: h.message, issueKey: h.issueKey, revoke: h.revokeKey,
     identityUsage: h.identityUsage, setCap: h.setCap,
     inboxDnsPlan: h.inboxDnsPlan, inboxDnsApply: h.inboxDnsApply, configureInboxDomain: h.configureInboxDomain,
@@ -1968,4 +1969,28 @@ it("switches the linked server between Cloud mail plans and clears the previous 
   h.query = "tab=sending&sendingServiceId=deleted-plan";
   await render();
   expect(container.textContent).not.toContain("Sender domains");
+});
+
+
+it("shows pack price and expiry before opening checkout and reuses the intent on retry", async () => {
+  h.summary.mockResolvedValue({ plan: "team", sendingConfigured: true, sendingAllowance: 40000, service: null });
+  h.sendingUsage.mockResolvedValue({ usedPeriod: 40000, reservedPeriod: 0, policy: { period: 40000 },
+    recipientPacks: { centsPerThousand: 50, thousands: [2, 10, 50] } });
+  h.sendingDomains.mockResolvedValue({ data: [], nextCursor: null });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  h.buyRecipientPack.mockRejectedValue(new Error("Checkout unavailable"));
+  await renderView("mailView=sending");
+  const sizes = container.querySelector<HTMLSelectElement>('select[aria-label="Extra recipients"]')!;
+  expect(sizes?.textContent).toContain("2,000 · $1.00");
+  expect(container.textContent).toContain("expire at the end of the current UTC month");
+  expect(h.buyRecipientPack).not.toHaveBeenCalled();
+  await act(async () => {
+    sizes.value = "10";
+    sizes.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => buttonNamed("Buy").click());
+  await act(async () => buttonNamed("Buy").click());
+  const [first, second] = h.buyRecipientPack.mock.calls;
+  expect(first).toEqual([10, expect.any(String)]);
+  expect(second).toEqual(first);
 });

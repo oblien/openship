@@ -459,7 +459,7 @@ it("activates one private engine through the Cloud router and isolates its accou
   expect(await (await connect()).json()).toEqual({ configured: true });
   expect(h.mail.tenants.updatePolicy).toHaveBeenCalledWith(
     namespace,
-    expect.objectContaining({ period: 25000, daily: 2500, domains: 50, revision: 1 }),
+    expect.objectContaining({ period: 40000, daily: 2500, domains: 50, revision: 1 }),
   );
   expect(await (await connect()).json()).toEqual({ configured: true });
   expect(await repos.personalAccessToken.listMailSendKeys(owner.orgId)).toEqual([
@@ -2018,7 +2018,7 @@ it.each([["mailboxes", "mailboxes"], ["sending", "sending"], ["sending", "mailbo
     expect(quote).toMatchObject({
       id: "quote",
       amountDueNow: 100,
-      allowances: { current: { recipients: 5000 }, next: { recipients: 25000 } },
+      allowances: { current: { recipients: 5000 }, next: { recipients: nextProduct === "mailboxes" ? 40000 : 25000 } },
       ...(row ? { resize: { after: { diskMb: 225 * 1024 } } } : { resize: null }),
     });
     const { offer, metadata } = h.provider.previewPlanChange.mock.calls[0]![1];
@@ -2125,7 +2125,7 @@ it.each([["mailboxes", "mailboxes"], ["sending", "sending"], ["sending", "mailbo
       });
       expect(h.mail.tenants.updatePolicy).toHaveBeenCalledExactlyOnceWith(
         namespace,
-        expect.objectContaining({ period: 25000, revision: 41 }),
+        expect.objectContaining({ period: nextProduct === "mailboxes" ? 40000 : 25000, revision: 41 }),
       );
       expect(h.mail.keys.revoke).not.toHaveBeenCalled();
       h.provider.previewPlanChange.mockImplementationOnce(async (_, request) => ({
@@ -2628,8 +2628,60 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   expect((await replay()).status).toBe(202);
   expect(await (await control(owner, "/sending/usage" + business)).json()).toMatchObject({ reservedPeriod: 2 });
   expect((await control(owner, "/sending/domains/shared" + business + "&organizationId=" + other.orgId)).status).toBe(404);
+  // Checkout belongs to one plan, even when both draw from one upstream namespace.
+  const packPath = "/sending/recipient-packs";
+  const purchase = { thousands: 2, purchaseId: crypto.randomUUID() };
+  expect((await control(owner, packPath + shared, { ...purchase, thousands: 1 })).status).toBe(400);
+  const keyOnly = { ...owner, auth: { Authorization: "Bearer " + sharedKey.key } };
+  expect((await call(keyOnly, packPath, purchase)).status).toBe(401);
+  expect((await control(other, packPath + business, purchase)).status).toBe(404);
+  h.provider.createCheckout.mockResolvedValue({ checkoutId: "pack-" + org, url: "https://checkout.stripe.com/test" });
+  expect((await control(owner, packPath + shared, purchase)).status).toBe(200);
+  const [offer] = h.provider.createCheckout.mock.lastCall!;
+  expect(new URL(offer.successUrl).searchParams.get("serviceId")).toBe(sharedServiceId);
+  expect(offer).toMatchObject({ kind: "topup", allowPromotionCodes: false,
+    offer: { credits: 100, unitAmount: 100, currency: "usd" } });
+  const receiptPath = packPath + "/" + offer.metadata.orderId;
+  expect((await control(owner, packPath + business, purchase)).status).toBe(409);
+  expect((await control(owner, receiptPath + business)).status).toBe(404);
+  expect((await control(other, receiptPath)).status).toBe(404);
+  const payment = { id: "pack-" + org, kind: "topup", status: "open", fulfilled: false,
+    paymentStatus: "unpaid", fulfillmentStatus: "pending", namespaceCreditsGranted: 0 };
+  h.provider.getCheckout.mockImplementation(async () => ({ namespace: offer.namespace, checkout: payment }));
+  const readPack = () => control(owner, receiptPath + shared);
+  expect(await (await readPack()).json()).toMatchObject({ granted: 0 });
+  expect((await submit(sharedKey.key, "shared.test", "unpaid-pack")).status).toBe(429);
+  Object.assign(payment, { status: "complete", fulfilled: true, paymentStatus: "paid",
+    fulfillmentStatus: "completed", namespaceCreditsGranted: 100 });
+  h.provider.getCheckout.mockResolvedValueOnce({ namespace: "somewhere-else", checkout: payment });
+  expect((await readPack()).status).toBe(502);
+  expect((await submit(sharedKey.key, "shared.test", "invalid-receipt")).status).toBe(429);
+  h.mail.tenants.updatePolicy.mockRejectedValueOnce(new Error("Temporarily unavailable"));
+  expect((await readPack()).ok).toBe(false);
+  const replayed = await Promise.all([readPack(), readPack()]);
+  for (const result of replayed) expect(await result.json()).toMatchObject({ granted: 2000 });
+  expect(h.mail.tenants.updatePolicy).toHaveBeenLastCalledWith(namespace, expect.objectContaining({ period: 82000, daily: 8500 }));
+  expect(await (await control(owner, "/sending/usage" + business)).json()).toMatchObject({ policy: { period: 75000 } });
+  expect(await (await control(owner, "/sending/usage" + shared)).json()).toMatchObject({ policy: { period: 7000, daily: 1000 } });
+  expect((await control(owner, packPath + shared, purchase)).status).toBe(200);
+  expect(h.provider.createCheckout).toHaveBeenCalledTimes(1);
+  expect((await submit(sharedKey.key, "shared.test", "funded-pack")).status).toBe(202);
+  const sharedUsage = await (await control(owner, "/sending/usage" + shared)).json();
+  await repos.managedMail.reserveSubmission({ organizationId: org, requestId: "daily-pack-limit",
+    payloadHash: "fixture", status: "pending", recipients: sharedUsage.policy.daily - sharedUsage.used24h - sharedUsage.reserved24h });
+  expect((await submit(sharedKey.key, "shared.test", "daily-limit-with-pack")).status).toBe(429);
+  await repos.managedMail.updateSubmission(org, "daily-pack-limit", { status: "released" });
+  Object.assign(payment, { fulfillmentStatus: "partially_refunded", namespaceCreditsGranted: 50 });
+  expect(await (await readPack()).json()).toMatchObject({ granted: 1000 });
+  expect(await repos.managedMail.packAllowance(org, undefined, new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)))).toBe(0);
+  Object.assign(payment, { fulfillmentStatus: "refunded", namespaceCreditsGranted: 0 });
+  await repos.managedMail.queuePackReceipt(offer.namespace, payment.id);
+  const { reconcileRecipientPacks } = await import("@repo/platform/engine/modules/managed-mail/recipient-packs");
+  await reconcileRecipientPacks();
+  expect(await repos.managedMail.packAllowance(org, undefined, new Date())).toBe(0);
+  expect((await submit(sharedKey.key, "shared.test", "refunded-pack")).status).toBe(429);
   h.grants = JSON.stringify({ [org]: [{ plan: "team", until }, { plan: "business", dedicated: true, until }] });
-  expect(await (await control(owner, "/sending/usage" + shared)).json()).toMatchObject({ usedPeriod: 4998, reservedPeriod: 2, policy: { period: 25000 } });
+  expect(await (await control(owner, "/sending/usage" + shared)).json()).toMatchObject({ usedPeriod: 4998, reservedPeriod: 3, policy: { period: 40000 } });
   expect(await (await control(owner, "/sending/usage" + business)).json()).toMatchObject({ reservedPeriod: 2, policy: { period: 75000 } });
   h.grants = JSON.stringify({ [org]: [{ plan: "business", dedicated: true, until }] });
   expect((await submit(sharedKey.key, "shared.test", "expired-plan")).status).toBe(403);

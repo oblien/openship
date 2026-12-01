@@ -215,6 +215,10 @@
     "sharedAllowance": "Tarifkontingent verwenden",
     "mailboxLimit": "Versandlimit des Postfachs",
     "customLimit": "Monatliches Limit festlegen",
+    "extraRecipients": "Zusätzliche Empfänger",
+    "packTerms": "Einmaliger Kauf für diesen Tarif. Ungenutzte Empfänger verfallen am Monatsende (UTC). Das Tageslimit gilt weiterhin.",
+    "packAdded": "{amount} zusätzliche Empfänger hinzugefügt.",
+    "packCheck": "Zahlungsstatus prüfen",
     "recipientsLeft": "{amount} Empfänger übrig",
     "inboxUnavailable": "Einige Posteingangszahlen sind nicht verfügbar. Aktualisiere die Ansicht."
   },

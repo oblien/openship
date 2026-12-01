@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { OblienError } from "@repo/adapters";
-import { AppError, PRICING } from "@repo/core";
+import { AppError } from "@repo/core";
 import { repos } from "@repo/db";
 import { getOblienClient } from "../../lib/oblien-client";
 import { createProvisionLock } from "../../lib/provision-lock";
-import { sendingNamespace } from "./billing";
+import { mailEntitlementLimits, sendingNamespace } from "./billing";
 import { sendingEntitlement, type SendingOwner } from "./sending-owner";
 
 type Mail = ReturnType<typeof getOblienClient>["mail"];
@@ -85,11 +85,12 @@ export async function sendingUsage(owner: SendingOwner) {
   const baseline = (await repos.managedMail.account(owner.org))?.sendingBaseline;
   if (!baseline && !owner.serviceId) return getOblienClient().mail.usage.get(owner.namespace);
   const now = new Date();
-  const [usage, grant, reserved, upstream] = await Promise.all([
+  const [usage, grant, reserved, upstream, extra] = await Promise.all([
     planUsage(owner, baseline, now), sendingEntitlement(owner), repos.managedMail.outstandingRecipients(owner.org, owner.serviceId),
     baseline ? getOblienClient().mail.tenants.getPolicy(owner.namespace) : null,
+    repos.managedMail.packAllowance(owner.org, owner.serviceId, now),
   ]);
-  const limits = grant && (grant.allowance ?? PRICING.mail.plans[grant.plan]);
+  const limits = grant && mailEntitlementLimits(grant);
   const month = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
   const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
   const periodEnd = grant ? new Date(Math.min(nextMonth, +grant.until)).toISOString() : null;
@@ -99,7 +100,7 @@ export async function sendingUsage(owner: SendingOwner) {
     used24h: usage.day - usage.pendingDay, reserved24h: usage.pendingDay,
     nextDailyReset: usage.firstInDay ? new Date(Date.parse(usage.firstInDay) + 86400000).toISOString() : null,
     periodReset: periodEnd,
-    policy: { period: limits?.recipients ?? 0, daily: limits?.dailyRecipients ?? 0, domains: limits?.domains ?? 0,
+    policy: { period: limits ? limits.recipients + extra : 0, daily: limits?.dailyRecipients ?? 0, domains: limits?.domains ?? 0,
       keys: 0, burst: upstream?.burst ?? 0, revision: upstream?.revision ?? 0, periodStart: new Date(month).toISOString(), periodEnd },
   };
 }
@@ -127,10 +128,12 @@ export async function submitForPlan(owner: SendingOwner, message: Message, reque
     const holding = previous?.status === "pending";
     if (!holding || +previous.createdAt < dayStart || +previous.createdAt < monthStart) {
       const usage = await planUsage(owner, baseline, now);
-      const limits = grant.allowance ?? PRICING.mail.plans[grant.plan];
+      const limits = mailEntitlementLimits(grant);
       const addMonth = holding && +previous.createdAt >= monthStart ? 0 : recipients;
       const addDay = holding && +previous.createdAt >= dayStart ? 0 : recipients;
-      if (usage.accepted + usage.pending + addMonth > limits.recipients || usage.day + addDay > limits.dailyRecipients)
+      const needed = usage.accepted + usage.pending + addMonth - limits.recipients;
+      if (usage.day + addDay > limits.dailyRecipients ||
+          (needed > 0 && needed > await repos.managedMail.packAllowance(owner.org, owner.serviceId, now)))
         throw new AppError("This mail plan has reached its sending limit.", 429, "mail_quota_exhausted");
       if (previous) await repos.managedMail.updateSubmission(owner.org, requestId, { status: "pending", createdAt: now });
       else await repos.managedMail.reserveSubmission({ organizationId: owner.org, serviceId: owner.serviceId, requestId, payloadHash, recipients, createdAt: now });

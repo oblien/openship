@@ -215,6 +215,10 @@
     "sharedAllowance": "使用套餐配额",
     "mailboxLimit": "邮箱发送限额",
     "customLimit": "设置每月限额",
+    "extraRecipients": "额外收件人数",
+    "packTerms": "为此方案一次性购买。未使用的额度在本月月底（UTC）到期。每日发送上限仍然适用。",
+    "packAdded": "已增加 {amount} 个收件人名额。",
+    "packCheck": "查看付款状态",
     "recipientsLeft": "剩余 {amount} 个收件人名额",
     "inboxUnavailable": "部分收件箱的邮件数暂时不可用，请刷新重试。"
   },

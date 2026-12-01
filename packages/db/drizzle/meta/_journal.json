@@ -1709,6 +1709,13 @@
       "when": 1795223445982,
       "tag": "0243_dedicated_mail_installer_binding",
       "breakpoints": true
+    },
+    {
+      "idx": 244,
+      "version": "7",
+      "when": 1795223446982,
+      "tag": "0244_mail_recipient_packs",
+      "breakpoints": true
     }
   ]
 }

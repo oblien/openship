@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import { useFormatter } from "next-intl";
-import { MAIL_PRODUCTS, mailTierPrice, type MailProduct } from "@repo/core/managed-mail";
+import { MAIL_PRODUCTS, mailTierRecipients, mailTierPrice, type MailProduct } from "@repo/core/managed-mail";
 import { useCopy } from "@/i18n/use-copy";
 import { cloudEmailPlanHref } from "@/lib/cloud-links";
 import type { MailPricing } from "@/lib/pricing";
@@ -88,7 +88,7 @@ export function PublicMailPlans({
               <PlanFacts
                 checked
                 facts={[
-                  { label: "Monthly recipients", value: format.number(tier.recipients) },
+                  { label: "Monthly recipients", value: format.number(mailTierRecipients(tier, product)) },
                   { label: sending || product === "dedicated" ? "Sending domains" : "Mail domains", value: format.number(tier.domains) },
                   ...(sending
                     ? []
@@ -113,6 +113,12 @@ export function PublicMailPlans({
             </PlanCard>
           ))}
       </div>
+      {catalog.recipientPacks && (
+        <p className="mt-5 text-center text-sm text-muted-foreground">{copy("Extra recipients cost {rate} per 1,000. One-time packs start at {minimum}.", {
+          rate: format.number(catalog.recipientPacks.centsPerThousand / 100, { style: "currency", currency: "USD" }),
+          minimum: usd(Math.min(...catalog.recipientPacks.thousands) * catalog.recipientPacks.centsPerThousand),
+        })}</p>
+      )}
       {compare && <MailFeatureComparison mode={product} choices={choices} onSelect={select} includedFeatures={catalog.features} />}
     </>
   );

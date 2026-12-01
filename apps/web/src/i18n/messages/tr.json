@@ -4,6 +4,7 @@
     "description": "Uygulamaları, veritabanlarını ve iş akışlarını OpenShip Cloud veya kendi sunucularınızda dağıtın. Açık kaynak, otomatik HTTPS ve anında geri alma."
   },
   "Copy": {
+    "m1eye2oz": "Her 1.000 ek alıcı {rate} tutar. Tek seferlik paketler {minimum} tutarından başlar.",
     "md7c0bj": "Ayrı alımda",
     "m1pipfw6": "Plana dahil tasarruf",
     "m73fcl9": "Kotanın tamamı kullanıldığında hizmetlerin ayrı fiyatları üzerinden hesaplanır. Her iki hizmet de planınıza dahildir.",

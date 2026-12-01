@@ -160,7 +160,7 @@ function CloudMailService({ organizationId, instanceHref }: {
   const serviceHref = useCallback(
     (id?: string, view?: "dedicated", product?: "sending" | "mailboxes") => {
       const query = new URLSearchParams(params.toString());
-      for (const key of ["mailView", "tab", "domain", "serviceId", "senderId", "senderView", "mailProduct"]) query.delete(key);
+      for (const key of ["mailView", "tab", "domain", "serviceId", "senderId", "senderView", "mailProduct", "mailPack"]) query.delete(key);
       if (id) query.set("serviceId", id);
       if (view) query.set("mailView", view);
       if (product) query.set("mailProduct", product);
