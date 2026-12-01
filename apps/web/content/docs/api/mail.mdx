@@ -512,6 +512,8 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | List mail API keys for the selected plan. | HTTP only | `GET /api/mail/sending/keys`<br />`billing:admin` |
 | Revoke a mail API key. | HTTP only | `DELETE /api/mail/sending/keys/:id`<br />`billing:admin` |
 | Read a submitted message’s delivery receipt. | HTTP only | `GET /api/mail/sending/messages/:id`<br />`billing:admin` |
+| Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout. | HTTP only | `POST /api/mail/sending/recipient-packs`<br />`billing:admin` |
+| Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL. | HTTP only | `GET /api/mail/sending/recipient-packs/:id`<br />`billing:admin` |
 | Read the selected plan’s sending usage. | HTTP only | `GET /api/mail/sending/usage`<br />`billing:read` |
 | Read accepted and pending recipients and caps by domain. | HTTP only | `GET /api/mail/sending/usage/domains`<br />`billing:read` |
 | Read accepted and pending recipients and caps by sender. | HTTP only | `GET /api/mail/sending/usage/senders`<br />`billing:read` |
