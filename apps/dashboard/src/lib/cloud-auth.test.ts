@@ -99,7 +99,11 @@ it("preserves a landing-page plan purchase through login without allowing arbitr
 });
 
 it("only resumes the ticket form and scoped billing URLs used in customer email", () => {
-  for (const path of ["/support?new=1", "/billing/payment?organizationId=org_one&workspaceId=ws_two"]) {
+  for (const path of [
+    "/support?new=1", "/billing/payment?organizationId=org_one&workspaceId=ws_two",
+    "/resources?product=email&organizationId=org_one",
+    "/resources?product=email&serviceId=managed-mail-one&organizationId=org_one&tab=payment",
+  ]) {
     const login = new URL(authContinuationHref("/login", path), "https://app.openship.io");
     expect(getPostAuthRedirect(login.searchParams)).toBe(path);
   }
@@ -107,6 +111,9 @@ it("only resumes the ticket form and scoped billing URLs used in customer email"
     "/support?new=1&next=/settings", "/support?ticket=123",
     "/billing/payment?organizationId=", "/billing/payment?organizationId=a&next=/settings",
     "/billing/manage?organizationId=a%2Fb", "/billing/overview/extra?organizationId=a",
+    "/resources?product=email&serviceId=a%2Fb&organizationId=org_one",
+    "/resources?product=email&organizationId=org_one&next=/settings",
+    "/resources?product=email&organizationId=&tab=payment",
   ]) expect(validateReturnTo(path)).toBeNull();
 });
 

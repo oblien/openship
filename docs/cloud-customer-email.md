@@ -5,7 +5,7 @@ OpenShip Cloud sends four independent transactional messages:
 | Trigger                                                        | Message                                                                                                 | Sender                                                                            |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | A new signup verifies its email                                | Personal welcome, workspace link, and an invitation to reply or open a support ticket                   | `support@openship.io` |
-| A server subscription or managed-service purchase is confirmed | Purchase welcome, setup link, and an invitation to reply or open a support ticket                       | `support@openship.io` |
+| A server subscription, standalone mail subscription, or managed-service purchase is confirmed | Purchase welcome, setup link, and an invitation to reply or open a support ticket | `support@openship.io` |
 | A payment or renewal is confirmed                              | Separate invoice/receipt notice with the amount, payment reference, and scoped billing link             | `noreply@openship.io`                        |
 | Subscription cancellation is confirmed                         | Cancellation confirmation, scheduled end date when applicable, and an invitation to reply with feedback | `noreply@openship.io` (replies go to Support) |
 
@@ -13,7 +13,10 @@ The billing provider remains the invoice issuer. OpenShip does not create a seco
 tax invoice or invent invoice numbers. The email links to Payments & invoices,
 where the customer can open the provider's billing portal and download the official
 invoice or receipt. Stable application links avoid emailing expiring portal sessions.
-Actions funding remains on its independent payment-reconciliation path.
+For Shared mailboxes, Dedicated mail servers, and Sending API subscriptions,
+the link opens billing for the purchased mail plan. Each dedicated server has
+its own billing page. Compute-included email is covered by the compute invoice.
+Prepaid recipient packs and Actions funding have their own reconciliation paths.
 
 ## Delivery and ownership
 
