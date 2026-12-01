@@ -266,9 +266,7 @@ function pilotIncludes(list: string | undefined, org: string) {
 }
 
 export function sharedMailActivationEnabled(org: string) {
-  return env.OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED ||
-    env.OPENSHIP_MAIL_SHARED_ACTIVATION_ENABLED ||
-    pilotIncludes(env.OPENSHIP_MAIL_SHARED_PILOT_ORGS, org);
+  return env.OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED || pilotIncludes(env.OPENSHIP_MAIL_SHARED_PILOT_ORGS, org);
 }
 
 export function dedicatedMailEnrollmentEnabled(org: string) {
