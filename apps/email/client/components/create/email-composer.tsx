@@ -48,7 +48,7 @@ import pluralize from 'pluralize';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
-import { RecipientAutosuggest } from '@/components/ui/recipient-autosuggest';
+import { RecipientAutosuggest, type RecipientField } from '@/components/ui/recipient-autosuggest';
 import { ImageCompressionSettings } from './image-compression-settings';
 import { compressImages } from '@/lib/image-compression';
 import type { ImageQuality } from '@/lib/image-compression';
@@ -122,6 +122,9 @@ export function EmailComposer({
   const [showBcc, setShowBcc] = useState(initialBcc.length > 0);
   const [isSending, setIsSending] = useState(false);
   const sendInProgress = useRef(false);
+  const toField = useRef<RecipientField>(null);
+  const ccField = useRef<RecipientField>(null);
+  const bccField = useRef<RecipientField>(null);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [messageLength, setMessageLength] = useState(0);
@@ -331,7 +334,7 @@ export function EmailComposer({
     if (!editor) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement && e.target.hasAttribute('data-recipient-editing'))) {
         const hasContent = editor?.getText()?.trim().length > 0;
         if (hasContent && !draftId) {
           e.preventDefault();
@@ -390,6 +393,9 @@ export function EmailComposer({
   };
 
   const handleSend = async () => {
+    for (const field of [toField, ccField, bccField]) {
+      if (field.current && !field.current.commit()) return;
+    }
     const values = getValues();
     const messageText = editor.getText().toLowerCase();
     const hasAttachmentKeywords = attachmentKeywords.some((keyword) => {
@@ -636,6 +642,7 @@ export function EmailComposer({
             <div className="flex w-full items-center gap-2">
               <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">To:</p>
               <RecipientAutosuggest
+                ref={toField}
                 control={form.control}
                 name="to"
                 placeholder="Enter email address"
@@ -677,6 +684,7 @@ export function EmailComposer({
               <div className="flex items-center gap-2 px-3">
                 <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">Cc:</p>
                 <RecipientAutosuggest
+                  ref={ccField}
                   control={form.control}
                   name="cc"
                   placeholder="Enter email for Cc"
@@ -690,6 +698,7 @@ export function EmailComposer({
               <div className="flex items-center gap-2 px-3">
                 <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">Bcc:</p>
                 <RecipientAutosuggest
+                  ref={bccField}
                   control={form.control}
                   name="bcc"
                   placeholder="Enter email for Bcc"
@@ -789,8 +798,8 @@ export function EmailComposer({
                 <><Loader aria-hidden className="size-3.5 animate-spin" />{scheduleAt ? 'Scheduling…' : 'Sending…'}</>
               ) : (
                 <>Send <span className="flex h-5 items-center justify-center gap-1 rounded-sm bg-white/10 px-1 dark:bg-black/10">
-                  <Command className="h-3.5 w-3.5 text-white dark:text-black" />
-                  <CurvedArrow className="mt-1.5 h-4 w-4 fill-white dark:fill-black" />
+                  <Command className="h-3.5 w-3.5" />
+                  <CurvedArrow className="mt-1.5 h-4 w-4 fill-current" />
                 </span></>
               )}
             </Button>

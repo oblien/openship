@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
+import { FeatureIllustration } from "@repo/ui/illustrations";
 import { Icon, type IconName } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { ResourceRing } from "@/components/billing/ResourceMeter";
@@ -27,6 +28,19 @@ function Count({ label, icon, used, limit, loading }: {
   );
 }
 
+export function MailboxPlanSetup() {
+  const { t } = useI18n();
+  return (
+    <div className="flex items-center gap-4 rounded-xl bg-muted/40 p-4">
+      <FeatureIllustration name="domains-ssl" className="illustration-color w-12 shrink-0" />
+      <div className="min-w-0 space-y-1">
+        <p className="text-sm font-medium">{t.emails.cloudClient.connectYourDomain}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{t.emails.cloudClient.inboxSetupDescription}</p>
+      </div>
+    </div>
+  );
+}
+
 export function MailboxCardUsage({ serviceId, limits, storageGB }: {
   serviceId: string; limits?: ManagedMailSummary["limits"]; storageGB?: number;
 }) {
@@ -34,6 +48,7 @@ export function MailboxCardUsage({ serviceId, limits, storageGB }: {
   const copy = t.emailsAdmin.overview;
   const { data, loading, error } = useScopedResource(useCallback(() => mailAdminApi.stats.get(serviceId), [serviceId]));
   if (error) return <p className="text-sm text-muted-foreground">{t.billing.resourceOverview.unavailable}</p>;
+  if (data?.domains.total === 0 && data.mailboxes.total === 0) return <MailboxPlanSetup />;
   const capacityGB = storageGB ?? (limits ? limits.storageMB / 1024 : undefined);
   return (
     <dl className="grid grid-cols-2 gap-4 rounded-xl bg-muted/40 p-4" aria-label={copy.mailStats}>

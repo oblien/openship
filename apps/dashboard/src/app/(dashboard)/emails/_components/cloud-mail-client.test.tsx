@@ -248,6 +248,12 @@ it("opens hosted webmail after activation and offers client settings once a mail
   expect(activity.querySelectorAll("header")).toHaveLength(1);
   expect(activity.querySelector("header")?.textContent).toContain("20 Inbox messages");
   const studio = activity.querySelector('li[aria-label="hello@studio.test"]')!;
+  const actions = studio.querySelector<HTMLButtonElement>('[aria-label="Actions for hello@studio.test"]')!;
+  h.mailboxes.mockResolvedValueOnce({ mailboxes: [{ username: "hello@studio.test" }], readOnly: true });
+  await act(async () => actions.click());
+  expect(h.mailboxes).toHaveBeenLastCalledWith(service.id, "studio.test");
+  expect([...studio.querySelectorAll("button")].find(button => button.textContent === "Delete")?.disabled).toBe(true);
+  await act(async () => actions.click());
   expect(studio.querySelector("dd")?.textContent).toBe("7");
   expect(studio.querySelector("h3 a")?.getAttribute("href")).toContain("domain=studio.test");
   const edit = studio.querySelector<HTMLButtonElement>(
@@ -1432,6 +1438,7 @@ it("opens dedicated setup alongside an active shared mailbox and navigates to th
   ]);
   expect(cards[0]!.textContent).toContain("Included with compute");
   expect(cards[1]!.textContent).toContain("Business");
+  expect(cards[1]!.textContent).toContain("Connect your domain");
   expect(h.stats.mock.calls).toEqual([[shared.id]]);
   expect(cards[0]!.querySelector("dl")?.textContent).toContain("Storage14.4 KB / 1 GB");
   expect(cards[1]!.querySelector("dl")).toBeNull();
@@ -1553,7 +1560,8 @@ it("gives two dedicated orders on the same tier separate links and checkout stat
   await renderView("hosting=cloud");
   const cards = container.querySelectorAll<HTMLAnchorElement>('section[aria-label="Email plans"] a');
   expect(Array.from(cards, card => card.search)).toEqual(["?hosting=cloud&serviceId=first", "?hosting=cloud&serviceId=second"]);
-  expect(cards[0]!.textContent).toContain("mail.first.test");
+  expect(cards[0]!.textContent).not.toContain("mail.first.test");
+  expect(cards[0]!.getAttribute("aria-label")).not.toBe(cards[1]!.getAttribute("aria-label"));
   expect(cards[1]!.textContent).toContain("Resume checkout");
   expect(h.stats.mock.calls).toEqual([["first"]]);
   expect(cards[1]!.querySelector("dl")).toBeNull();
