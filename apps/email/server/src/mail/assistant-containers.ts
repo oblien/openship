@@ -1,5 +1,5 @@
 import Docker from "dockerode";
-import { Mindwire, provisionDocker, type DockerodeLike } from "mindwire";
+import { Mindwire, ensureDaemonBinary, provisionDocker, type DockerodeLike } from "mindwire";
 import { env } from "../env";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -72,8 +72,8 @@ export function managedAssistant(owner: string, dedicatedSocket?: string): Mindw
         // host gateway. The separate rootless engine publishes only to that interface.
         const gateway = dedicatedSocket && !env.MAIL_MINDWIRE_DOCKER_SOCKET ? privateMailGateway() : "127.0.0.1";
         try {
+          const info = await engine.info();
           if (dedicatedSocket) {
-            const info = await engine.info();
             if (!info.SecurityOptions?.includes("name=rootless") ||
                 !info.MemoryLimit || !info.SwapLimit || !info.CpuCfsQuota || !info.PidsLimit)
               throw new Error("Dedicated mail needs a rootless engine with memory, CPU and process limits.");
@@ -98,9 +98,18 @@ export function managedAssistant(owner: string, dedicatedSocket?: string): Mindw
               throw new Error("Mail assistant capacity reached.");
             await ensureRuntimeImage(engine, socket);
           }
+          const arch = { x86_64: "x64", amd64: "x64", aarch64: "arm64", arm64: "arm64" } as const;
+          const engineArch = arch[info.Architecture as keyof typeof arch];
+          if (!engineArch) throw new Error("The mailbox runtime needs an amd64 or arm64 engine.");
+          // Resolve with the SDK here so its release mirror and version pin also apply to Docker targets.
+          const daemonBin = await ensureDaemonBinary({
+            platform: "linux", arch: engineArch, exactVersion: true,
+            releaseBaseUrl: process.env.MINDWIRE_RELEASE_BASE_URL ?? "https://github.com/oblien/mindwire-dist/releases/download",
+          });
           const handle = await provisionDocker(engine as unknown as DockerodeLike, {
             ...(existing ? { container: name } : {}),
             image: runtimeImage,
+            daemonBin,
             pull: "never",
             agent: "codex",
             agentCwd: "/root",

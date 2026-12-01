@@ -96,8 +96,7 @@ COPY --from=builder /out ./
 #
 # PORT is 4080, not the server's own 3030 default: 4080 is what the release
 # README documents and what the catalog's endpoint declares.
-ENV MINDWIRE_RELEASE_BASE_URL=https://github.com/oblien/mindwire-dist/releases/download \
-    NODE_ENV=production \
+ENV NODE_ENV=production \
     PORT=4080 \
     CLIENT_BUILD_DIR=/app/client \
     SQLITE_PATH=/data/zero.db \
