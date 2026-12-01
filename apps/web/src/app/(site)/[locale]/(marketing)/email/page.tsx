@@ -12,7 +12,7 @@ const DESCRIPTION =
 const metadata: Metadata = {
   title: "Mail",
   description: DESCRIPTION,
-  alternates: { canonical: "/mail" },
+  alternates: { canonical: "/email" },
   keywords: [
     "self-hosted email",
     "transactional email",
@@ -28,7 +28,7 @@ const metadata: Metadata = {
   openGraph: {
     title: TITLE,
     description: DESCRIPTION,
-    url: "/mail",
+    url: "/email",
     type: "website",
   },
   twitter: {
@@ -56,7 +56,7 @@ const serviceLd = {
     url: "https://openship.io",
   },
   description: DESCRIPTION,
-  url: "https://openship.io/mail",
+  url: "https://openship.io/email",
   areaServed: "Worldwide",
   audience: {
     "@type": "Audience",
@@ -69,7 +69,7 @@ const breadcrumbLd = {
   "@type": "BreadcrumbList",
   itemListElement: [
     { "@type": "ListItem", position: 1, name: "Home", item: "https://openship.io" },
-    { "@type": "ListItem", position: 2, name: "Mail", item: "https://openship.io/mail" },
+    { "@type": "ListItem", position: 2, name: "Mail", item: "https://openship.io/email" },
   ],
 };
 

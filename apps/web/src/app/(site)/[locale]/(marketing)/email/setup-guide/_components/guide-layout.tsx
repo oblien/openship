@@ -2,7 +2,7 @@
 import { useCopy } from "@/i18n/use-copy";
 
 /**
- * Shared layout for /mail/setup-guide/<client>/ pages on the public web.
+ * Shared layout for /email/setup-guide/<client>/ pages on the public web.
  *
  * Pure content pages - no auth, no server-side state, no per-server
  * settings rail. Operators reading these are expected to have their
@@ -38,7 +38,7 @@ export function GuideLayout({ icon: Icon, title, subtitle, children }: GuideLayo
       <main data-section="dark" className="relative min-h-screen bg-[#0F0F0F] text-white">
         <div className="mx-auto max-w-3xl px-4 pt-28 pb-24 sm:px-6">
           <Link
-            href="/mail"
+            href="/email"
             className="mb-8 inline-flex items-center gap-1.5 text-sm text-white/60 transition-colors hover:text-white"
           >
             <ArrowLeft className="size-3.5" />
@@ -73,7 +73,7 @@ export function GuideLayout({ icon: Icon, title, subtitle, children }: GuideLayo
               {OTHER_GUIDES.map((g) => (
                 <Link
                   key={g.slug}
-                  href={`/mail/setup-guide/${g.slug}`}
+                  href={`/email/setup-guide/${g.slug}`}
                   className="rounded-full border border-white/10 bg-[#141414] px-3 py-1.5 text-sm text-white/70 transition-colors hover:border-white/20 hover:text-white"
                 >
                   {copy(g.label)}

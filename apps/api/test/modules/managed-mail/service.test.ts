@@ -1421,7 +1421,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
   await warmMailFleet();
   expect(h.vmCreate).not.toHaveBeenCalled();
   h.provider.getSubscription.mockResolvedValue({ subscription });
-  h.provider.getEntitlement.mockResolvedValue({
+  const entitlement = {
     namespace: row!.billingNamespace,
     tierId: "capacity",
     status: "active",
@@ -1438,7 +1438,8 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
       periodEnd,
       capacity: checkout.offer.capacity,
     },
-  });
+  } as const;
+  h.provider.getEntitlement.mockResolvedValue(entitlement);
   if (mode === "operator-dns") {
     // Existing address-first installations retain their operator-managed technical domain.
     await repos.managedMail.updateOrder(org, row!.id, { order: { ...row!.order!, webmailAddress: { mode: "free", domain: "legacy-webmail" } } });
@@ -1714,6 +1715,27 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
   expect(await (await call(owner, "/managed/checkout", purchase)).json()).toEqual({
     url: checkout.successUrl,
   });
+  // Exercise the same customer's next billing period through the normal service endpoint.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date(Date.parse(periodEnd) + 1000));
+    expect(await (await call(owner, selected)).json()).toMatchObject({ plan: null });
+
+    const renewedPeriod = {
+      periodStart: periodEnd,
+      periodEnd: new Date(Date.parse(periodEnd) + 30 * 86400000).toISOString(),
+    };
+    h.provider.getSubscription.mockResolvedValue({ subscription: { ...subscription, ...renewedPeriod } });
+    h.provider.getEntitlement.mockResolvedValue({
+      ...entitlement, ...renewedPeriod, capacity: { ...entitlement.capacity, ...renewedPeriod },
+    });
+    expect(await (await call(owner, selected)).json()).toMatchObject({
+      plan: "team", service: { id: row!.id }, limits: { recipients: 25000, storageMB: 200 * 1024 },
+    });
+    expect(h.vmCreate).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
   h.provider.getSubscription.mockResolvedValue({
     subscription: { ...subscription, status: "canceled" },
   });

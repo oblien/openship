@@ -4,6 +4,17 @@
     "description": "Deploy applications, databases and workflows on OpenShip Cloud or your own servers. Open source, with automatic HTTPS and instant rollbacks."
   },
   "Copy": {
+    "m10b748s": "Preview the mail control panel",
+    "m1p9vg1u": "Hosted inboxes",
+    "mp61sdf": "Your own VM",
+    "mfzwhfd": "Outbound only",
+    "m17k3e75": "Included mailboxes",
+    "ml09l0n": "Mail domains",
+    "m1o0wjrt": "Free {suffix} subdomains",
+    "m13wuxqc": "Sending domains",
+    "mva24qo": "VM capacity",
+    "m13mbeo1": "Your organization’s included mailbox can send to {count, number} recipients per month. Connect a domain you own.",
+    "m80zong": "Free compute includes {count, number} {suffix} subdomains and no hosted mailbox.",
     "m1016xof": "Your workflow, your interface.",
     "m104k1kf": "What we collect",
     "m1051o8n": "A separate routing decision",

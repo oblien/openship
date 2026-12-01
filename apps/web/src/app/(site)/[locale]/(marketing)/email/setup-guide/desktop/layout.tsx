@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 const TITLE = "Desktop Mail Setup";
 const DESCRIPTION =
   "Set up your OpenShip mailbox in Thunderbird, Outlook, Spark, or K-9. Standard IMAP/SMTP fields that match almost every desktop client.";
-const PATH = "/mail/setup-guide/desktop";
+const PATH = "/email/setup-guide/desktop";
 
 const metadata: Metadata = {
   title: TITLE,

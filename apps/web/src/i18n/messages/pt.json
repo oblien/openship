@@ -4,6 +4,17 @@
     "description": "Implante aplicativos, bancos de dados e fluxos de trabalho no OpenShip Cloud ou nos seus servidores. Código aberto, HTTPS automático e reversões instantâneas."
   },
   "Copy": {
+    "m10b748s": "Ver o painel de controle de e-mail",
+    "m1p9vg1u": "Caixas hospedadas",
+    "mp61sdf": "Sua própria VM",
+    "mfzwhfd": "Apenas envio",
+    "m17k3e75": "Caixas de correio incluídas",
+    "ml09l0n": "Domínios de e-mail",
+    "m1o0wjrt": "Subdomínios {suffix} gratuitos",
+    "m13wuxqc": "Domínios de envio",
+    "mva24qo": "Conforme a capacidade da VM",
+    "m13mbeo1": "A caixa de correio incluída para sua organização pode enviar mensagens a {count, number} destinatários por mês. Conecte um domínio próprio.",
+    "m80zong": "O plano de computação gratuito inclui {count, number} subdomínios {suffix} e nenhuma caixa de correio hospedada.",
     "m1016xof": "Seu fluxo de trabalho, sua interface.",
     "m104k1kf": "O que coletamos",
     "m1051o8n": "Uma decisão de roteamento separada",

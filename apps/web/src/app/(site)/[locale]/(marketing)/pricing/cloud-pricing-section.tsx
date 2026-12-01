@@ -2,7 +2,7 @@ import { useCopy } from "@/i18n/use-copy";
 import { getLocale } from "next-intl/server";
 import { getCopy } from "@/i18n/copy-server";
 import { ArrowRight, Check, ChevronDown } from "lucide-react";
-import { formatMemoryMb, resolveStandard } from "@repo/core";
+import { formatMemoryMb, PRICING, resolveStandard } from "@repo/core";
 import { IllustratedLink } from "@/components/marketing/illustrated-link";
 import { CLOUD_SLA, cloudSlaPlanSummary, cloudSlaUptimePercent } from "@/lib/cloud-service";
 import {
@@ -42,6 +42,16 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
     },
   ];
   const facts = [
+    {
+      label: copy("Included mailboxes"),
+      value: formatPlanCount(PRICING.mail.plans.included.mailboxes),
+      href: "/email#mail-pricing",
+    },
+    { label: copy("Mail domains"), value: formatPlanCount(PRICING.mail.plans.included.domains) },
+    {
+      label: copy("Free {suffix} subdomains", { suffix: PRICING.freeDomainSuffix }),
+      value: formatPlanCount(plan.limits.freeSubdomains),
+    },
     { label: copy("Projects"), value: formatPlanCount(plan.limits.maxProjects) },
     { label: copy("Running services"), value: formatPlanCount(plan.limits.runningServices) },
     { label: copy("Concurrent builds"), value: formatPlanCount(plan.limits.concurrentBuilds) },
@@ -152,6 +162,18 @@ async function CloudPlans({
           );
         })}
       </div>
+      <p className="pp-compute-mail-note">
+        {copy(
+          "Your organization’s included mailbox can send to {count, number} recipients per month. Connect a domain you own.",
+          { count: PRICING.mail.plans.included.recipients },
+        )}
+        {typeof pricing.freeTier?.limits.freeSubdomains === "number" && (
+          <> {copy("Free compute includes {count, number} {suffix} subdomains and no hosted mailbox.", {
+            count: pricing.freeTier.limits.freeSubdomains,
+            suffix: PRICING.freeDomainSuffix,
+          })}</>
+        )}
+      </p>
       <div className="pp-billing-note">
         <p>
           {plans.every((plan) => plan.billingMode === "monthly")

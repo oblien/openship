@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 const TITLE = "Android Mail Setup";
 const DESCRIPTION =
   "Add your OpenShip mailbox to the Gmail app on Android as a third-party IMAP account. Works on Android 12–15 across OEM skins.";
-const PATH = "/mail/setup-guide/android";
+const PATH = "/email/setup-guide/android";
 
 const metadata: Metadata = {
   title: TITLE,

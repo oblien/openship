@@ -4,10 +4,10 @@ import type { Metadata, ResolvingMetadata } from "next";
 import { inheritSocialImages } from "@/lib/social-metadata";
 import type { ReactNode } from "react";
 
-const TITLE = "iOS & macOS Mail Setup";
+const TITLE = "Send Mail via Code (Nodemailer / SMTP)";
 const DESCRIPTION =
-  "Add your OpenShip mailbox to Apple Mail on iPhone, iPad, or Mac. Step-by-step IMAP/SMTP setup — identical across all three devices.";
-const PATH = "/mail/setup-guide/ios";
+  "Send transactional email from your app over SMTP. A Node.js / Nodemailer example — the same credentials and fields work in any language.";
+const PATH = "/email/setup-guide/nodemailer";
 
 const metadata: Metadata = {
   title: TITLE,

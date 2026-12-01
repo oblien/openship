@@ -4,6 +4,17 @@
     "description": "Déployez applications, bases de données et workflows sur OpenShip Cloud ou vos serveurs. Code ouvert, HTTPS automatique et retours arrière instantanés."
   },
   "Copy": {
+    "m10b748s": "Voir le panneau de gestion du courrier",
+    "m1p9vg1u": "Boîtes hébergées",
+    "mp61sdf": "Votre propre VM",
+    "mfzwhfd": "Envoi seul",
+    "m17k3e75": "Boîtes mail incluses",
+    "ml09l0n": "Domaines de messagerie",
+    "m1o0wjrt": "Sous-domaines {suffix} gratuits",
+    "m13wuxqc": "Domaines d’envoi",
+    "mva24qo": "Selon la capacité de la VM",
+    "m13mbeo1": "La boîte mail incluse pour votre organisation peut envoyer des messages à {count, number} destinataires par mois. Connectez un domaine qui vous appartient.",
+    "m80zong": "L’offre de calcul gratuite comprend {count, number} sous-domaines {suffix}, sans boîte mail hébergée.",
     "m1016xof": "Votre flux de travail, votre interface.",
     "m104k1kf": "Ce que nous collectons",
     "m1051o8n": "Une décision de routage distincte",

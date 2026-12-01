@@ -291,7 +291,7 @@ function MailServerCard({
 function SetupGuidesBanner() {
   const { t } = useI18n();
   const guideHref = (client: string) =>
-    `${getMarketingOrigin()}/mail/setup-guide/${client}`;
+    `${getMarketingOrigin()}/email/setup-guide/${client}`;
 
   return (
     <div className="bg-gradient-to-br from-primary/5 via-primary/3 to-transparent rounded-2xl border border-primary/15 p-5">

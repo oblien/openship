@@ -4,6 +4,17 @@
     "description": "Uygulamaları, veritabanlarını ve iş akışlarını OpenShip Cloud veya kendi sunucularınızda dağıtın. Açık kaynak, otomatik HTTPS ve anında geri alma."
   },
   "Copy": {
+    "m10b748s": "Posta yönetim panelini önizle",
+    "m1p9vg1u": "Barındırılan posta",
+    "mp61sdf": "Size özel VM",
+    "mfzwhfd": "Yalnızca gönderim",
+    "m17k3e75": "Dahil olan posta kutuları",
+    "ml09l0n": "Posta alan adları",
+    "m1o0wjrt": "Ücretsiz {suffix} alt alan adları",
+    "m13wuxqc": "Gönderim alan adları",
+    "mva24qo": "Sanal makine kapasitesi",
+    "m13mbeo1": "Kuruluşunuza dahil olan posta kutusundan ayda {count, number} alıcıya e-posta gönderebilirsiniz. Sahip olduğunuz bir alan adını bağlayın.",
+    "m80zong": "Ücretsiz işlem planına {count, number} adet {suffix} alt alan adı dahildir. Barındırılan posta kutusu dahil değildir.",
     "m1016xof": "İş akışınız, arayüzünüz.",
     "m104k1kf": "Ne topluyoruz",
     "m1051o8n": "Ayrı bir yönlendirme kararı",

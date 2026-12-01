@@ -1,16 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useFormatter } from "next-intl";
-import { Inbox, Server, Code, Check } from "lucide-react";
 import { MAIL_PRODUCTS, mailTierPrice, type MailProduct } from "@repo/core/managed-mail";
 import { useCopy } from "@/i18n/use-copy";
 import { cloudEmailPlanHref } from "@/lib/cloud-links";
 import type { MailPricing } from "@/lib/pricing";
 import { PlanCard, PlanFacts } from "./plan-card";
 import { MailFeatureComparison } from "./mail-pricing-picker";
-
-const icons = { mailboxes: Inbox, dedicated: Server, sending: Code };
 
 export function PublicMailPlans({
   catalog,
@@ -20,8 +17,14 @@ export function PublicMailPlans({
   compare?: boolean;
 }) {
   const [product, select] = useState<MailProduct>("mailboxes");
+  const pickerId = useId();
   const storage = catalog.dedicatedStorage[0]!;
   const copy = useCopy();
+  const choices = {
+    mailboxes: { name: copy("Shared"), description: copy("Hosted inboxes") },
+    dedicated: { name: copy("Dedicated"), description: copy("Your own VM") },
+    sending: { name: catalog.products.sending.name, description: copy("Outbound only") },
+  };
   const format = useFormatter();
   const usd = (cents: number) =>
     format.number(cents / 100, {
@@ -33,21 +36,29 @@ export function PublicMailPlans({
   const sending = product === "sending";
   return (
     <>
-      <div className="pp-mail-products" role="group" aria-label={copy("OpenShip Mail plans")}>
+      <fieldset className="pp-mail-products">
+        <legend className="sr-only">{copy("OpenShip Mail plans")}</legend>
         {MAIL_PRODUCTS.map((id) => {
-          const Icon = icons[id];
+          const choice = choices[id];
+          const nameId = `${pickerId}-${id}`;
+          const descriptionId = `${nameId}-description`;
           return (
-            <button type="button" key={id} aria-pressed={product === id} onClick={() => select(id)}>
-              <Icon size={22} aria-hidden="true" />
-              <span>
-                <strong>{catalog.products[id].name}</strong>
-                <small>{catalog.products[id].description}</small>
-              </span>
-              {id === product && <Check size={16} aria-hidden="true" />}
-            </button>
+            <label key={id} className="pp-mail-choice">
+              <input
+                type="radio"
+                name={pickerId}
+                value={id}
+                checked={product === id}
+                onChange={() => select(id)}
+                aria-labelledby={nameId}
+                aria-describedby={descriptionId}
+              />
+              <span className="pp-mail-choice-name" id={nameId}>{choice.name}</span>
+              <span className="pp-mail-choice-description" id={descriptionId}>{choice.description}</span>
+            </label>
           );
         })}
-      </div>
+      </fieldset>
       <div className="pp-plans">
         {catalog.tiers
           .filter((tier) => tier.checkoutPlan)
@@ -78,13 +89,14 @@ export function PublicMailPlans({
                 checked
                 facts={[
                   { label: "Monthly recipients", value: format.number(tier.recipients) },
-                  { label: "Domains", value: format.number(tier.domains) },
+                  { label: sending || product === "dedicated" ? "Sending domains" : "Mail domains", value: format.number(tier.domains) },
                   ...(sending
                     ? []
                     : [
-                        ...(product === "dedicated"
-                          ? []
-                          : [{ label: "Mailboxes", value: format.number(tier.mailboxes) }]),
+                        {
+                          label: "Mailboxes",
+                          value: product === "dedicated" ? "VM capacity" : format.number(tier.mailboxes),
+                        },
                         {
                           label: "Storage",
                           value: format.number(
@@ -101,7 +113,7 @@ export function PublicMailPlans({
             </PlanCard>
           ))}
       </div>
-      {compare && <MailFeatureComparison mode={product} includedFeatures={catalog.features} />}
+      {compare && <MailFeatureComparison mode={product} choices={choices} onSelect={select} includedFeatures={catalog.features} />}
     </>
   );
 }

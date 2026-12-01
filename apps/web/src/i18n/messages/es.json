@@ -4,6 +4,17 @@
     "description": "Despliega aplicaciones, bases de datos y flujos de trabajo en OpenShip Cloud o en tus servidores. Código abierto, HTTPS automático y reversiones al instante."
   },
   "Copy": {
+    "m10b748s": "Ver el panel de control de correo",
+    "m1p9vg1u": "Buzones alojados",
+    "mp61sdf": "Tu propia VM",
+    "mfzwhfd": "Solo envío",
+    "m17k3e75": "Buzones incluidos",
+    "ml09l0n": "Dominios de correo",
+    "m1o0wjrt": "Subdominios {suffix} gratuitos",
+    "m13wuxqc": "Dominios de envío",
+    "mva24qo": "Según la capacidad de la VM",
+    "m13mbeo1": "El buzón incluido para tu organización puede enviar correo a {count, number} destinatarios al mes. Conecta un dominio propio.",
+    "m80zong": "El plan de cómputo gratuito incluye {count, number} subdominios {suffix} y ningún buzón alojado.",
     "m1016xof": "Su flujo de trabajo, su interfaz.",
     "m104k1kf": "lo que recopilamos",
     "m1051o8n": "Una decisión de ruta separada",

@@ -1,11 +1,9 @@
 import Image from 'next/image';
+import { ArrowUpRight, ChevronDown, Expand } from 'lucide-react';
 import { useLocale } from 'next-intl';
 import { Link } from '@/i18n/Link';
 import { useCopy } from '@/i18n/use-copy';
 import { MAIL_FEATURES } from '@/lib/mail-features';
-import { ArrowRight, Bell, Folder, GroupPeople, LockIcon, Mail, Tag } from '../icons';
-
-const guideIcons: Record<string, typeof Mail> = { accounts: GroupPeople, aliases: Tag, delivery: Mail, health: LockIcon, backups: Folder, notifications: Bell };
 
 export function MailHosting() {
   const copy = useCopy();
@@ -36,33 +34,35 @@ export function MailHosting() {
 export function MailAdministration() {
   const copy = useCopy();
   const locale = useLocale();
+
+  const screenshot = `/screenshots/${locale}/mail-overview.webp`;
+
   return (
     <section id="control-panel" aria-labelledby="control-panel-title" className="mail-wide-section mail-admin">
       <div className="mail-admin-copy">
         <h2 id="control-panel-title" className="mail-heading mail-delivery-title">{copy("Your team’s mail, in one place.")}</h2>
-        <p className="mt-4 max-w-md leading-relaxed text-[#b7b7b7]">{copy("Add an address, forward mail to a teammate, or back up your mail server.")}</p>
+        <p>{copy("Add an address, forward mail to a teammate, or back up your mail server.")}</p>
+        <details className="mail-admin-guides">
+          <summary>{copy("Setup guides")} <ChevronDown size={15} aria-hidden="true" /></summary>
+          <ul>
+            {MAIL_FEATURES.map(({ id, title, href }) => (
+              <li key={id}>
+                <Link href={href}>{copy(title)} <ArrowUpRight size={13} aria-hidden="true" /></Link>
+              </li>
+            ))}
+          </ul>
+        </details>
       </div>
-      <div className="mail-admin-preview">
+      <a className="mail-admin-capture" href={screenshot} aria-label={copy("Preview the mail control panel")}>
         <Image
-          src={`/screenshots/${locale}/mail-control-panel-dark.webp`}
+          src={screenshot}
           alt={copy("OpenShip Mail control panel showing mailbox accounts, quotas, and administration tabs.")}
-          width={2400}
-          height={1520}
-          sizes="(min-width: 1280px) 720px, (min-width: 960px) 56vw, 94vw"
-          className="block h-auto w-full rounded-lg"
+          width={2560}
+          height={1480}
+          sizes="(max-width: 520px) 480px, (max-width: 760px) 91vw, (min-width: 1282px) 685px, 55vw"
         />
-      </div>
-      <ul className="mail-admin-guides">
-        {MAIL_FEATURES.map(({ id, title, href }) => {
-          const Icon = guideIcons[id] ?? Mail;
-          return (
-            <li key={id}><Link href={href} className="group flex h-full items-center gap-2.5 rounded-lg px-2.5 py-3 text-sm hover:bg-white/5">
-              <Icon className="size-4 shrink-0 fill-[#aaa]" />
-              <span>{copy(title)}</span><ArrowRight className="ms-auto hidden size-3 shrink-0 opacity-45 group-hover:opacity-100 sm:block rtl:rotate-180" />
-            </Link></li>
-          );
-        })}
-      </ul>
+        <span className="mail-admin-expand"><Expand size={16} aria-hidden="true" /></span>
+      </a>
     </section>
   );
 }

@@ -65,7 +65,7 @@ export default function HomeContent() {
             <div className="flex flex-col gap-1 border-b border-[#303030] p-4 md:border-b-0 md:border-e">
               <p className="px-2 pb-2 text-sm text-[#aaa]">{copy("Setup guides")}</p>
               {guides.map(({ title, slug, Icon }) => (
-                <Link key={slug} href={`/mail/setup-guide/${slug}`} className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-white/5">
+                <Link key={slug} href={`/email/setup-guide/${slug}`} className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-white/5">
                   <span className="grid size-9 place-items-center rounded-lg bg-[#242424]"><Icon className="size-5 fill-white" /></span>
                   {copy(title)} <ArrowRight className="ms-auto size-3.5 fill-[#999] rtl:rotate-180" />
                 </Link>
@@ -88,7 +88,7 @@ await client.mail.send({
   idempotencyKey: "welcome-user-123",
 });`}</code></pre>
               <div className="flex flex-wrap gap-4 text-sm">
-                <Link href="/mail/setup-guide/nodemailer" className="mail-inline-link">{copy("Nodemailer")} <ArrowRight className="size-3.5 fill-current rtl:rotate-180" /></Link>
+                <Link href="/email/setup-guide/nodemailer" className="mail-inline-link">{copy("Nodemailer")} <ArrowRight className="size-3.5 fill-current rtl:rotate-180" /></Link>
                 <Link href="/docs/api/mail" className="mail-inline-link">{copy("Mail API")} <ArrowRight className="size-3.5 fill-current rtl:rotate-180" /></Link>
               </div>
             </div>

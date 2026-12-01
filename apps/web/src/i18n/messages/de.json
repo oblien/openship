@@ -4,6 +4,17 @@
     "description": "Stelle Anwendungen, Datenbanken und Workflows in OpenShip Cloud oder auf eigenen Servern bereit. Open Source, automatisches HTTPS und sofortige Rollbacks."
   },
   "Copy": {
+    "m10b748s": "Vorschau der Mailverwaltung",
+    "m1p9vg1u": "Gehostete Postfächer",
+    "mp61sdf": "Eigene VM",
+    "mfzwhfd": "Nur Versand",
+    "m17k3e75": "Enthaltene Postfächer",
+    "ml09l0n": "E-Mail-Domains",
+    "m1o0wjrt": "Kostenlose {suffix}-Subdomains",
+    "m13wuxqc": "Versanddomains",
+    "mva24qo": "Nach VM-Kapazität",
+    "m13mbeo1": "Mit dem enthaltenen Postfach kann Ihre Organisation pro Monat an {count, number} Empfänger senden. Verbinden Sie eine eigene Domain.",
+    "m80zong": "Der kostenlose Compute-Tarif umfasst {count, number} Subdomains unter {suffix} und kein gehostetes Postfach.",
     "m1016xof": "Ihr Workflow, Ihre Schnittstelle.",
     "m104k1kf": "Was wir sammeln",
     "m1051o8n": "Eine separate Routing-Entscheidung",

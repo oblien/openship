@@ -22,7 +22,7 @@ export default function MailFooter() {
       </div>
       <div className="mail-footer-links">
         <div>
-          <Link href="/mail" className="inline-flex items-center gap-3 text-xl font-medium">
+          <Link href="/email" className="inline-flex items-center gap-3 text-xl font-medium">
             <span aria-hidden="true" className="mail-footer-mark size-8 rounded-full border-[3px]" />{copy("OpenShip Mail")}
           </Link>
           <div className="mt-4 flex gap-2">

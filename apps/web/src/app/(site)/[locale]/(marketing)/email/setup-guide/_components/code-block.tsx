@@ -22,7 +22,7 @@ export function CodeBlock({ language, filename, children }: CodeBlockProps) {
     } catch (error) {
       reportCaughtError(
         error,
-        "web/app/(site)/(marketing)/mail/setup-guide/_components/code-block",
+        "web/app/(site)/(marketing)/email/setup-guide/_components/code-block",
       );
       /* clipboard unavailable on http */
     }
