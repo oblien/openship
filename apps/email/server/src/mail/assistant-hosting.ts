@@ -1,4 +1,3 @@
-import { statSync } from "node:fs";
 import { env } from "../env";
 import type { MailboxIdentity } from "./identity";
 import { mailHostingPlacement } from "./sending-settings";
@@ -9,7 +8,6 @@ export function mailboxAssistantPermitted(mailbox: MailboxIdentity, placement = 
     mailbox.imapPort === env.DEFAULT_IMAP_PORT);
 }
 
-export function dedicatedAssistantSocket() {
-  const path = env.MAIL_MINDWIRE_DOCKER_SOCKET ?? "/run/openship-mail-assistants/docker.sock";
-  return statSync(path, { throwIfNoEntry: false })?.isSocket() ? path : undefined;
+export function usesEmbeddedAssistant(placement = mailHostingPlacement()) {
+  return placement === "dedicated" || (placement === "standalone" && env.MAIL_LOCAL_ASSISTANT);
 }

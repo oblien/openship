@@ -98,6 +98,8 @@ export interface Env {
 
   SQLITE_PATH: string;
   MAIL_PUBLIC_URL: string | undefined;
+  MAIL_LOCAL_ASSISTANT: boolean;
+  MAIL_ASSISTANT_PROVIDER_URLS: string[];
   MAIL_MINDWIRE_TARGETS: string;
   /** Dedicated mail runtime engine. Never inherited from the control plane. */
   MAIL_MINDWIRE_DOCKER_SOCKET: string | undefined;
@@ -158,6 +160,8 @@ export const env: Env = {
 
   SQLITE_PATH: optional('SQLITE_PATH', './data/zero.db'),
   MAIL_PUBLIC_URL: process.env.MAIL_PUBLIC_URL?.trim() || undefined,
+  MAIL_LOCAL_ASSISTANT: process.env.MAIL_LOCAL_ASSISTANT === 'true',
+  MAIL_ASSISTANT_PROVIDER_URLS: (process.env.MAIL_ASSISTANT_PROVIDER_URLS ?? '').split(',').map(value => value.trim().replace(/\/+$/, "")).filter(Boolean),
   MAIL_MINDWIRE_TARGETS: optional('MAIL_MINDWIRE_TARGETS', '{}'),
   MAIL_MINDWIRE_DOCKER_SOCKET: process.env.MAIL_MINDWIRE_DOCKER_SOCKET,
   MAIL_MINDWIRE_DOCKER_NETWORK: process.env.MAIL_MINDWIRE_DOCKER_NETWORK,
