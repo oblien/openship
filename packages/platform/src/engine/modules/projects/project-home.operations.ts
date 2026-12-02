@@ -103,7 +103,7 @@ export async function getProjectHome(ctx: ExecutionContext) {
   let otherOrgs: Array<{ organizationId: string; name: string; projectCount: number }> = [];
   // Never surface cross-org hints to a scoped token — it must see nothing
   // outside the projects it owns, including counts in the user's other orgs.
-  if (accountView && result.total === 0) {
+  if (accountView && !restricted && result.total === 0) {
     try {
       const memberships = await repos.member.listByUser(userId);
       const otherOrgIds = memberships
@@ -116,9 +116,14 @@ export async function getProjectHome(ctx: ExecutionContext) {
       const orgsById = new Map(orgs.map((o) => [o.id, o]));
       otherOrgs = await Promise.all(
         otherOrgIds.map(async (otherOrgId) => {
-          const context = await authorization.authorize({ ...ctx, organizationId: otherOrgId, scopeMode: "fixed" }, {
-            resourceType: "project", resourceId: "*", action: "read", scope: "list",
-          });
+          // A restricted membership without a wildcard grant rejects here;
+          // skip that org's hint instead of losing every org's hint.
+          const context = await authorization
+            .authorize({ ...ctx, organizationId: otherOrgId, scopeMode: "fixed" }, {
+              resourceType: "project", resourceId: "*", action: "read", scope: "list",
+            })
+            .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-home.operations"); return null; });
+          if (!context) return { organizationId: otherOrgId, name: orgsById.get(otherOrgId)?.name ?? otherOrgId, projectCount: 0 };
           const countResult = await projectService
             .listProjects(otherOrgId, {
               page: 1, perPage: 1,
