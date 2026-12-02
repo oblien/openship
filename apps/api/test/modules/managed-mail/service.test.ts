@@ -183,7 +183,8 @@ it.each([true, false])("uses the workspace DNS provider for authoritative sender
   const sender = { id: "sender", domain, state: "pending_dns", records: [
     { type: "TXT", name: domain, value: "verify=sending" },
     { type: "CNAME", name: "key._domainkey." + domain, value: "dkim.provider.test" },
-    { type: "MX", name: "bounce." + domain, value: "15 feedback.provider.test." },
+    { type: "MX", name: "openship-bounce." + domain, value: "15 feedback.provider.test." },
+    { type: "TXT", name: "openship-bounce." + domain, value: "v=spf1 include:provider.test ~all" },
   ] };
   const source = cloud ? h.mail.domains.get : h.forward;
   source.mockResolvedValue(sender);
@@ -192,7 +193,8 @@ it.each([true, false])("uses the workspace DNS provider for authoritative sender
   const records = [
     { type: "TXT", name: domain, content: "verify=sending", append: true },
     { type: "CNAME", name: "key._domainkey." + domain, content: "dkim.provider.test", proxied: false },
-    { type: "MX", name: "bounce." + domain, content: "feedback.provider.test", priority: 15 },
+    { type: "MX", name: "openship-bounce." + domain, content: "feedback.provider.test", priority: 15 },
+    { type: "TXT", name: "openship-bounce." + domain, content: "v=spf1 include:provider.test ~all" },
   ];
   expect((await call(owner, path + "/plan", undefined, "POST")).status).toBe(200);
   if (cloud) expect(source).toHaveBeenCalledWith(sendingNamespace(owner.orgId), "sender");
@@ -1372,8 +1374,20 @@ it("an API-only grant authorizes sending independently of hosted mailbox capacit
   h.namespaces.get.mockResolvedValue({ data: { slug: ns, id: "provider-namespace-id" } });
   h.mail.tenants.getPolicy.mockResolvedValue({ revision: 1 });
   h.mail.domains.list.mockResolvedValue({ data: [], nextCursor: null });
-  h.mail.domains.add.mockResolvedValue({ id: "sender", domain: "customer.example" });
-  expect((await call(owner, "/sending/domains", { domain: "customer.example" })).status).toBe(200);
+  const longDomain = Array(4).fill("a".repeat(61)).join(".");
+  expect((await call(owner, "/sending/domains", { domain: longDomain })).status).toBe(400);
+  expect(h.mail.domains.add).not.toHaveBeenCalled();
+  expect(await repos.managedMail.senderByDomain(owner.orgId, longDomain)).toBeUndefined();
+  const domain = "notify.customer.example";
+  const sender = { id: "sender", domain };
+  h.mail.domains.add.mockResolvedValue(sender);
+  expect((await call(owner, "/sending/domains", { domain: domain.toUpperCase() })).status).toBe(200);
+  expect(h.mail.domains.add).toHaveBeenCalledWith(ns, { domain, returnPath: "openship-bounce.notify.customer.example" });
+  h.mail.domains.list.mockResolvedValue({ data: [sender], nextCursor: null });
+  h.mail.domains.get.mockResolvedValue(sender);
+  expect((await call(owner, "/sending/domains", { domain })).status).toBe(200);
+  expect(h.mail.domains.add).toHaveBeenCalledTimes(1);
+  expect(h.mail.domains.remove).not.toHaveBeenCalled();
   expect(await (await call(owner, "/managed")).json()).toMatchObject({ sendingConfigured: true });
   h.grants = "{}";
   expect(await (await call(owner, "/managed")).json()).toMatchObject({
@@ -2570,6 +2584,7 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   expect((await add()).status).toBe(409);
   expect(h.mail.domains.add).not.toHaveBeenCalled();
   expect((await add()).status).toBe(200);
+  expect(h.mail.domains.add).toHaveBeenCalledWith(namespace, { domain: dedicatedDomain.domain, returnPath: "openship-bounce.business.test" });
   expect(h.prepare).not.toHaveBeenCalled();
   expect(h.mail.tenants.updatePolicy).toHaveBeenLastCalledWith(namespace, expect.objectContaining({ period: 80000 }));
   expect(await (await control(owner, "/sending/domains")).json()).toMatchObject({ data: [sharedDomain] });

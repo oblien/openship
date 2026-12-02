@@ -240,6 +240,9 @@ export async function prepareSendingDomain(owner: SendingOwner, domain: string) 
     const existing = all.find(item => item.domain === domain);
     // Previously registered domains without a service binding belong to the account plan.
     if (existing || binding) assertOwner(owner, binding?.serviceId);
+    const returnPath = `openship-bounce.${domain}`;
+    if (!existing && returnPath.length > 253)
+      throw new AppError("Choose a shorter sending domain so its bounce hostname fits the DNS limit.", 400);
     if (!existing && (!binding || binding.released)) {
       const grant = await sendingEntitlement(owner);
       if (!grant) throw new AppError("An active email plan is required.", 402);
@@ -253,7 +256,9 @@ export async function prepareSendingDomain(owner: SendingOwner, domain: string) 
     await repos.managedMail.reserveSender({ organizationId: owner.org, serviceId: owner.serviceId, domain });
     let result;
     try {
-      result = existing ? await mail.domains.get(namespace, existing.id) : await mail.domains.add(namespace, { domain });
+      result = existing
+        ? await mail.domains.get(namespace, existing.id)
+        : await mail.domains.add(namespace, { domain, returnPath });
     } catch (error) {
       if (!existing && !binding && error instanceof OblienError && [400, 403, 404, 422, 429].includes(error.status ?? 0))
         await repos.managedMail.discardPendingSender(owner.org, domain);
