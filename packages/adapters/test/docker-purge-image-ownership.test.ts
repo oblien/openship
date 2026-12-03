@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DockerRuntime, ownsBuiltImage } from "../src/runtime/docker";
+import { DockerRuntime, isPinnedImageDigest, ownsBuiltImage } from "../src/runtime/docker";
 
 /**
  * `purge()` deletes a deployment row's image by TAG. That is only safe for tags
@@ -43,6 +43,25 @@ describe("ownsBuiltImage", () => {
   });
 });
 
+describe("isPinnedImageDigest", () => {
+  const digest = "a".repeat(64);
+
+  it("claims only exact repo@sha256 references", () => {
+    expect(isPinnedImageDigest(`ghcr.io/acme/api@sha256:${digest}`)).toBe(true);
+    expect(isPinnedImageDigest(`postgres@sha256:${digest}`)).toBe(true);
+  });
+
+  it("disclaims tags, bare image ids, and malformed digests", () => {
+    expect(isPinnedImageDigest("ghcr.io/acme/api:v1")).toBe(false);
+    expect(isPinnedImageDigest("postgres:17")).toBe(false);
+    // A bare image id is not re-pullable and may be an operator's local image.
+    expect(isPinnedImageDigest(`sha256:${digest}`)).toBe(false);
+    expect(isPinnedImageDigest("ghcr.io/acme/api@sha256:abc")).toBe(false);
+    expect(isPinnedImageDigest(`@sha256:${digest}`)).toBe(false);
+    expect(isPinnedImageDigest(`ghcr.io/acme/api@sha256:${"A".repeat(64)}`)).toBe(false);
+  });
+});
+
 describe("DockerRuntime.purge() image ownership", () => {
   /** Runtime with destroy/removeImage stubbed, recording what purge attempted. */
   async function runtimeSpy() {
@@ -82,6 +101,35 @@ describe("DockerRuntime.purge() image ownership", () => {
 
     // The row's own container is still reclaimed — only the shared tag survives.
     expect(calls.destroyed).toEqual(["app-id"]);
+    expect(calls.removed).toEqual([]);
+  });
+
+  it("removes a release image pinned by registry digest", async () => {
+    const { runtime, calls } = await runtimeSpy();
+    const ref = `ghcr.io/acme/api@sha256:${"a".repeat(64)}`;
+
+    await runtime.purge({
+      id: "dep1",
+      projectId: "proj1",
+      imageRef: ref,
+      containerId: "app-id",
+    } as any);
+
+    // The digest names exactly one image content and re-pulls on rollback, so
+    // retention can reclaim it once the caller's keep-set lets go.
+    expect(calls.removed).toEqual([ref]);
+  });
+
+  it("leaves a bare image id alone", async () => {
+    const { runtime, calls } = await runtimeSpy();
+
+    await runtime.purge({
+      id: "dep1",
+      projectId: "proj1",
+      imageRef: `sha256:${"b".repeat(64)}`,
+      containerId: "app-id",
+    } as any);
+
     expect(calls.removed).toEqual([]);
   });
 

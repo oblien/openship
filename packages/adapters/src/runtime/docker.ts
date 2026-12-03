@@ -128,6 +128,24 @@ export function ownsBuiltImage(imageRef: string): boolean {
   return /^openship\/[a-z0-9][a-z0-9._-]*:bld_[A-Za-z0-9_-]+$/.test(imageRef);
 }
 
+/**
+ * Is this reference pinned to one immutable registry digest (`repo@sha256:…`)?
+ *
+ * A digest names exactly one image content, so removing it cannot strand a
+ * mutable tag the way deleting `postgres:17` by row could — and a release
+ * purged by digest re-pulls that same digest if it is ever restored. This is
+ * the reference a registry-pulled release records as its artifact, so it is
+ * safe to reclaim once the caller's keep-set lets go, with Docker's own
+ * in-use refusal as the backstop.
+ *
+ * A bare image id (`sha256:…`) deliberately does not qualify: it is not
+ * re-pullable and may be an operator's locally built image that no registry
+ * can restore.
+ */
+export function isPinnedImageDigest(imageRef: string): boolean {
+  return /^[^@\s]+@sha256:[a-f0-9]{64}$/.test(imageRef);
+}
+
 /** Clamp a terminal window dimension to a sane min/max with default. */
 function clampShellWindow(
   value: number | undefined,
@@ -5091,7 +5109,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     if (deployment.containerId) {
       await this.destroy(deployment.containerId).catch((err: unknown) => { observeCaughtError(err, "adapters/runtime/docker"); return failures.push(err); });
     }
-    if (deployment.imageRef && ownsBuiltImage(deployment.imageRef)) {
+    if (deployment.imageRef && (ownsBuiltImage(deployment.imageRef) || isPinnedImageDigest(deployment.imageRef))) {
       await this.removeImage(deployment.imageRef).catch((err: unknown) => { observeCaughtError(err, "adapters/runtime/docker"); return failures.push(err); });
     }
     if (failures.length === 1) throw failures[0];

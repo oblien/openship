@@ -594,6 +594,7 @@ async function pruneUnlocked(
         for (const row of serviceRows) {
           try {
             const serviceImage = usableRef(row.imageRef);
+            const serviceDigest = usableRef(row.imageDigest);
             const serviceContainer = usableRef(row.containerId);
             if (isArtifactRef(serviceImage) && !keep.images.has(serviceImage!)) {
               await runtime.destroy(serviceImage!);
@@ -602,13 +603,19 @@ async function pruneUnlocked(
               // Compose's deployment row is a sentinel; its per-service images
               // and containers are the actual artifacts. Reclaim them before
               // clearing the row, using the same protection as single apps.
+              // A pulled service is reclaimed by its exact digest: its tag is
+              // mutable and shared, so it is never the removal target.
+              const purgeImage = serviceDigest && !keep.images.has(serviceDigest)
+                ? serviceDigest
+                : serviceImage && !isArtifactRef(serviceImage) && !keep.images.has(serviceImage)
+                  ? serviceImage
+                  : null;
               await runtime.purge({
                 id: dep.id,
                 projectId: dep.projectId,
                 containerId: serviceContainer && !keep.containers.has(serviceContainer) &&
                   serviceContainer !== serviceImage ? serviceContainer : null,
-                imageRef: serviceImage && !isArtifactRef(serviceImage) &&
-                  !keep.images.has(serviceImage) ? serviceImage : null,
+                imageRef: purgeImage,
               });
             }
           } catch (err) {

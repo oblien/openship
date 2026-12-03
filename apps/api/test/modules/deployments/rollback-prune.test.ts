@@ -23,7 +23,7 @@ const h = vi.hoisted(() => ({
   project: null as Record<string, unknown> | null,
   ready: [] as Array<Record<string, unknown>>,
   /** deploymentId → service_deployment rows (per-service images). */
-  serviceRows: {} as Record<string, Array<{ imageRef: string | null; containerId?: string | null; serviceName?: string | null }>>,
+  serviceRows: {} as Record<string, Array<{ imageRef: string | null; imageDigest?: string | null; containerId?: string | null; serviceName?: string | null }>>,
   purged: [] as Array<{ id: string; imageRef: string | null }>,
   purgedContainers: [] as Array<string | null>,
   /** Per-service artifact refs the prune asked the runtime to destroy. */
@@ -334,6 +334,40 @@ describe("prune — never deletes an image another retained release needs", () =
     h.serviceRows = { d5: [{ serviceName: "web", imageRef: "openship/app-web:bld_1" }] };
     await prune("p1");
     expect(h.purged).toEqual([{ id: "d1", imageRef: null }]);
+  });
+
+  it("purges a pulled service image by its recorded digest, not its mutable tag", async () => {
+    const digest = `ghcr.io/acme/api@sha256:${"a".repeat(64)}`;
+    h.ready = [
+      dep({ id: "d5", imageRef: "compose" }),
+      dep({ id: "d4", imageRef: "compose" }),
+      dep({ id: "d3", imageRef: "compose" }),
+      dep({ id: "d1", imageRef: "compose" }), // overflow
+    ];
+    h.serviceRows = {
+      d1: [{ serviceName: "api", imageRef: "ghcr.io/acme/api:v1", imageDigest: digest }],
+    };
+    await prune("p1");
+    // The tag is shared and stays; the exact digest is the release artifact.
+    expect(h.purged).toContainEqual({ id: "d1", imageRef: digest });
+    expect(h.retainedCleared).toEqual(["d1"]);
+  });
+
+  it("keeps a pulled service digest a retained release still references", async () => {
+    const digest = `ghcr.io/acme/api@sha256:${"a".repeat(64)}`;
+    h.ready = [
+      dep({ id: "d5", imageRef: "compose" }),
+      dep({ id: "d4", imageRef: "compose" }),
+      dep({ id: "d3", imageRef: "compose" }),
+      dep({ id: "d1", imageRef: "compose" }), // overflow
+    ];
+    h.serviceRows = {
+      d5: [{ serviceName: "api", imageRef: "ghcr.io/acme/api:v2", imageDigest: digest }],
+      d1: [{ serviceName: "api", imageRef: "ghcr.io/acme/api:v1", imageDigest: digest }],
+    };
+    await prune("p1");
+    expect(h.purged).not.toContainEqual({ id: "d1", imageRef: digest });
+    expect(h.retainedCleared).toEqual(["d1"]);
   });
 });
 
