@@ -129,6 +129,59 @@ describe("serviceIncident repo", () => {
     expect(await repo.listOpen()).toHaveLength(0);
   });
 
+  it("resolves every open incident of a deleted server and nothing else", async () => {
+    const repo = await freshRepo();
+    const box = {
+      organizationId: "org-1",
+      projectId: null,
+      serviceId: null,
+      serviceKey: "server:srv-1",
+      serviceName: "box-1",
+      serverId: "srv-1",
+      kind: "server_unreachable" as const,
+    };
+    const serverIncident = await repo.open(box);
+    const projectIncident = await repo.open({ ...workload, confirmations: 1 });
+    const otherBox = await repo.open({ ...box, serviceKey: "server:srv-2", serverId: "srv-2" });
+    const alreadyResolved = await repo.open({ ...workload, serviceKey: "svc-db", serviceName: "db" });
+    await repo.resolve(alreadyResolved!.id, new Date("2026-01-01T00:00:00Z"));
+
+    const at = new Date("2026-06-01T00:00:00Z");
+    // Both the box's own row and the workload row it hosted: the FK nulls server_id on
+    // delete, so whatever stays open here can never be matched to its server again.
+    expect(await repo.resolveOpenForServer("srv-1", at)).toBe(2);
+
+    expect(await repo.findById(serverIncident!.id)).toMatchObject({ status: "resolved", resolvedAt: at });
+    expect(await repo.findById(projectIncident!.id)).toMatchObject({ status: "resolved", resolvedAt: at });
+    expect(await repo.findById(otherBox!.id)).toMatchObject({ status: "open" });
+    // An already-closed row keeps its original resolution time.
+    expect((await repo.findById(alreadyResolved!.id))?.resolvedAt).toEqual(new Date("2026-01-01T00:00:00Z"));
+    expect(await repo.resolveOpenForServer("srv-1", at)).toBe(0);
+  });
+
+  it("resolves only orphaned server_unreachable incidents", async () => {
+    const repo = await freshRepo();
+    const box = {
+      organizationId: "org-1",
+      projectId: null,
+      serviceId: null,
+      serviceKey: "server:srv-1",
+      serviceName: "box-1",
+      serverId: null,
+      kind: "server_unreachable" as const,
+    };
+    const orphan = await repo.open(box);
+    const liveBox = await repo.open({ ...box, serviceKey: "server:srv-2", serverId: "srv-2" });
+    const serverlessWorkload = await repo.open({ ...workload, serverId: null, confirmations: 1 });
+
+    expect(await repo.resolveOrphanedServerIncidents()).toBe(1);
+
+    expect(await repo.findById(orphan!.id)).toMatchObject({ status: "resolved" });
+    expect(await repo.findById(liveBox!.id)).toMatchObject({ status: "open" });
+    expect(await repo.findById(serverlessWorkload!.id)).toMatchObject({ status: "open" });
+    expect(await repo.resolveOrphanedServerIncidents()).toBe(0);
+  });
+
   it("resolves exactly once, so only one recovery notification can fire", async () => {
     const repo = await freshRepo();
     const incident = await repo.open({ ...workload, confirmations: 1 });

@@ -310,6 +310,42 @@ export function createServiceIncidentRepo(db: Database) {
       return rows.length > 0;
     },
 
+    /**
+     * Close every open incident attached to a server that is being deleted.
+     *
+     * Must run BEFORE the server row goes: `server_id` is `ON DELETE SET NULL`, so
+     * afterwards nothing ties these rows to the box, and only a health sweep of that
+     * (now gone) server would ever have resolved them. No notification follows — the
+     * box was removed, not recovered.
+     */
+    async resolveOpenForServer(serverId: string, at = new Date()): Promise<number> {
+      const rows = await db
+        .update(serviceIncident)
+        .set({ status: "resolved", resolvedAt: at, lastSeenAt: at, updatedAt: at })
+        .where(and(eq(serviceIncident.serverId, serverId), eq(serviceIncident.status, "open")))
+        .returning();
+      return rows.length;
+    },
+
+    /**
+     * Self-heal: close open `server_unreachable` incidents whose server row is gone
+     * (`server_id` and `project_id` both NULL). Nothing can ever sweep such a row
+     * again, so left alone it stays open — and counted — forever.
+     */
+    async resolveOrphanedServerIncidents(at = new Date()): Promise<number> {
+      const rows = await db
+        .update(serviceIncident)
+        .set({ status: "resolved", resolvedAt: at, lastSeenAt: at, updatedAt: at })
+        .where(and(
+          eq(serviceIncident.status, "open"),
+          eq(serviceIncident.kind, "server_unreachable"),
+          isNull(serviceIncident.projectId),
+          isNull(serviceIncident.serverId),
+        ))
+        .returning();
+      return rows.length;
+    },
+
     /** Record that a notification went out for this incident's current state. */
     async markNotified(id: string): Promise<void> {
       await db
