@@ -16,6 +16,10 @@ vi.mock("@/lib/api", () => ({
   settingsApi: {},
   GITHUB_SOURCES_CHANGED_EVENT: "openship:github-sources-changed",
 }));
+vi.mock("@/lib/api/git", async (original) => ({
+  ...await original<typeof import("@/lib/api/git")>(),
+  gitApi: () => ({ getUserRepos: h.getUserRepos }),
+}));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: h.showToast }) }));
 
 const state: GitHubConnectionState = {
