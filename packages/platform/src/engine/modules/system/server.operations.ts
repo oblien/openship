@@ -779,13 +779,6 @@ async function deleteServerUnderLock(
     };
   }
 
-  // Close this box's open incidents while `server_id` still names it: the FK nulls
-  // it on delete, and only a health sweep of this (now gone) server would ever have
-  // resolved them — the Monitoring badge would count them forever. Silent: the box
-  // was removed, not recovered. Best-effort; the watcher reaps orphans as a backstop.
-  await repos.serviceIncident
-    .resolveOpenForServer(id)
-    .catch((err: unknown) => errorDiagnostics.error("platform/engine/modules/system/server.operations", "[server.delete] incident cleanup failed:", err));
   await repos.server.delete(id);
   // Server is hard-deleted — purge any per-server resource grants so
   // they don't linger as orphan rows. Mail-server grants on the same

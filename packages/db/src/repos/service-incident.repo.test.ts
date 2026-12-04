@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import { createServerRepo } from "./server.repo";
 import * as schema from "../schema";
 import { createServiceIncidentRepo, incidentSeverity } from "./service-incident.repo";
 
@@ -26,12 +27,16 @@ const MIGRATIONS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../d
  *
  * Running the real migrations also asserts 0083 applies forward.
  */
-async function freshRepo() {
+async function freshDb() {
   const client = new PGlite("memory://");
   const db = drizzle(client, { schema });
   await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
   await client.exec("SET session_replication_role = replica;"); // skip org/project FK seeding
-  return createServiceIncidentRepo(db);
+  return db;
+}
+
+async function freshRepo() {
+  return createServiceIncidentRepo(await freshDb());
 }
 
 const workload = {
@@ -130,7 +135,12 @@ describe("serviceIncident repo", () => {
   });
 
   it("resolves every open incident of a deleted server and nothing else", async () => {
-    const repo = await freshRepo();
+    const db = await freshDb();
+    const repo = createServiceIncidentRepo(db);
+    await db.insert(schema.organization).values({ id: "org-1", name: "Test organization" });
+    await db.insert(schema.projectGroup).values({ id: "group-1", organizationId: "org-1", name: "Test group", slug: "test" });
+    await db.insert(schema.project).values({ id: "proj-1", organizationId: "org-1", groupId: "group-1", name: "Test project", slug: "test" });
+    await db.insert(schema.servers).values({ id: "srv-1", sshHost: "localhost" });
     const box = {
       organizationId: "org-1",
       projectId: null,
@@ -146,17 +156,17 @@ describe("serviceIncident repo", () => {
     const alreadyResolved = await repo.open({ ...workload, serviceKey: "svc-db", serviceName: "db" });
     await repo.resolve(alreadyResolved!.id, new Date("2026-01-01T00:00:00Z"));
 
-    const at = new Date("2026-06-01T00:00:00Z");
+    await db.execute("SET session_replication_role = origin");
     // Both the box's own row and the workload row it hosted: the FK nulls server_id on
     // delete, so whatever stays open here can never be matched to its server again.
-    expect(await repo.resolveOpenForServer("srv-1", at)).toBe(2);
+    await createServerRepo(db).delete("srv-1");
 
-    expect(await repo.findById(serverIncident!.id)).toMatchObject({ status: "resolved", resolvedAt: at });
-    expect(await repo.findById(projectIncident!.id)).toMatchObject({ status: "resolved", resolvedAt: at });
+    expect(await repo.findById(serverIncident!.id)).toMatchObject({ status: "resolved", serverId: null });
+    expect(await repo.findById(projectIncident!.id)).toMatchObject({ status: "resolved", serverId: null });
     expect(await repo.findById(otherBox!.id)).toMatchObject({ status: "open" });
     // An already-closed row keeps its original resolution time.
     expect((await repo.findById(alreadyResolved!.id))?.resolvedAt).toEqual(new Date("2026-01-01T00:00:00Z"));
-    expect(await repo.resolveOpenForServer("srv-1", at)).toBe(0);
+    expect(await createServerRepo(db).get("srv-1")).toBeUndefined();
   });
 
   it("resolves only orphaned server_unreachable incidents", async () => {
