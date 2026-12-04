@@ -86,7 +86,7 @@ import {
   edgeContainerRealIpConf,
   isCloudFrontedHost,
 } from "./edge-real-ip";
-import { EDGE_UPSTREAM_DOWN_HANDLER } from "./edge-upstream-down";
+import { EDGE_UPSTREAM_DOWN_HANDLER, EDGE_UPSTREAM_DOWN_LOCATION_NAME } from "./edge-upstream-down";
 import { sq } from "../system/local-shell";
 import { lstatFile } from "../system/file-stat";
 import type { RootChecked } from "../system/privilege";
@@ -2177,6 +2177,27 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // its own, so the upstream/root is validated above (the destination is kept so
     // dropping the redirect restores a serving route) but never emitted.
     const hostRedirect = renderHostRedirect(route);
+    // A second connection can recover a reset before response headers. Only the
+    // adopted panel's root proxy opts in. Preserve the literal primary proxy_pass
+    // so route recovery and the host-port ownership inventory still see it.
+    const dashboard = !hostRedirect && "controlPlaneDashboard" in route && route.controlPlaneDashboard
+      ? new URL(route.targetUrl) : null;
+    const retryPanel = dashboard && isLoopbackHost(dashboard.hostname) &&
+      dashboard.pathname === "/" && !dashboard.search && !dashboard.hash;
+    const retryErrors = retryPanel ? `
+        recursive_error_pages on;
+        error_page 502 = @osh_retry_dashboard;
+        error_page 504 ${EDGE_UPSTREAM_DOWN_LOCATION_NAME};` : "";
+    const retryLocation = retryPanel ? `
+
+    location @osh_retry_dashboard {
+        # API callbacks, WebSockets and writes must never be replayed.
+        if ($request_method !~ ^(GET|HEAD)$) { return 502; }
+        if ($uri ~ ^/api(?:/|$)) { return 502; }
+        if ($http_upgrade != "") { return 502; }
+        proxy_pass ${dashboard.origin};
+        ${PROXY_HEADERS}
+    }` : "";
     const locationBody = hostRedirect
       ? hostRedirect
       : route.notFound
@@ -2186,7 +2207,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
         index index.html;
         ${renderStaticTryFiles(route)}`
           : `proxy_pass ${(route as { targetUrl: string }).targetUrl};
-        ${PROXY_HEADERS}`;
+        ${PROXY_HEADERS}${retryErrors}`;
 
     // `cleanUrls` / `trailingSlash` redirects. They live INSIDE `location /` so they
     // never see an internal rewrite or an ACME challenge — see renderUrlShape.
@@ -2290,7 +2311,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // `location /` for a block that serves the app.
     const serveLocation = `    location / {
         ${redirectRules}${urlShape}${locationBody}
-    }${staticFallback}${upstreamDown}`;
+    }${staticFallback}${upstreamDown}${retryLocation}`;
 
     // `location /` for the :80 block of a route that has a real cert: send the
     // visitor to https — unless a CDN already terminated TLS and reached us on
@@ -2306,7 +2327,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
       ? serveLocation
       : `    location / {
         ${HTTPS_UPGRADE}${redirectRules}${urlShape}${locationBody}
-    }${staticFallback}${upstreamDown}`;
+    }${staticFallback}${upstreamDown}${retryLocation}`;
 
     // Everything both server blocks share, after the per-block preamble.
     const maintenance = renderMaintenanceGuard(route.edgePages);

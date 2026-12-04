@@ -212,6 +212,13 @@ describeDockerE2E("password-protected routes through the real edge", () => {
       listen 127.0.0.1:39482;
       header_filter_by_lua_block { }
       body_filter_by_lua_block { }
+      location ~ ^/(?:api/)?panel-reset/ {
+        content_by_lua_block {
+          local n = ngx.shared.route_auth_limits:incr("panel:" .. ngx.var.uri, 1, 0)
+          if n == 1 or ngx.var.uri == "/panel-reset/down" then return ngx.exit(444) end
+          ngx.print(ngx.var.request_method .. " " .. ngx.var.request_uri)
+        }
+      }
       location = /api/connection {
         return 200 "$http_connection|$http_upgrade";
       }
@@ -303,6 +310,29 @@ describeDockerE2E("password-protected routes through the real edge", () => {
         await container.remove({ force: true, v: true });
       }
     }
+  });
+
+  it("retries one dashboard page reset and preserves write, upgrade and API semantics", async () => {
+    await nginx.registerRoute({ domain: "panel.test", tls: false, targetUrl: "http://127.0.0.1:39482", controlPlaneDashboard: true });
+    await settleReload();
+    const options = { host: "panel.test", http: true };
+    const page = await ask("/panel-reset/login?returnTo=projects", options);
+    expect(page.status).toBe(200);
+    expect(page.body).toBe("GET /panel-reset/login?returnTo=projects");
+    for (const [path, extra] of [
+      ["/panel-reset/write", { method: "POST", body: "save" }],
+      ["/panel-reset/ws", { headers: { Connection: "upgrade", Upgrade: "websocket" } }],
+      ["/api/panel-reset/callback", {}],
+    ] as const) {
+      expect((await ask(path, { ...options, ...extra })).status).toBe(502);
+      // The fixture only resets its first request. A replay would have consumed it.
+      expect((await ask(path, options)).status).toBe(200);
+    }
+    const down = await ask("/panel-reset/down", options);
+    expect(down.status).toBe(502);
+    expect(down.body).toContain("openship-edge-upstream-down");
+    const appError = await ask("/api/error", options);
+    expect(appError.body).toContain("original app response");
   });
 
   it("sends the upstream upgrade header only for protocol upgrades", async () => {
