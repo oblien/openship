@@ -57,7 +57,7 @@ const importPayload = {
   ],
 };
 
-const settingsPayload = { changed: importPayload.services, removed: ["retired-service"] };
+const settingsPayload = { changed: importPayload.services, removed: ["retired-service"], expected: { "retired-service": "2026-01-01T00:00:00.000Z" } };
 
 describe("POST /projects/:id/services/sync body schema", () => {
   it("advertises a body parameter on the MCP tool", () => {
@@ -72,12 +72,14 @@ describe("POST /projects/:id/services/sync body schema", () => {
 
   it("accepts the payload the CLI builds from a compose file", () => {
     expect(Value.Check(SyncServicesBody, cliPayload)).toBe(true);
+    expect(Value.Check(SyncServicesBody, { ...cliPayload, clientVersion: "1.0" })).toBe(true);
   });
 
   it("accepts both a complete import and an explicit settings edit", () => {
     expect(Value.Check(SyncServicesBody, importPayload)).toBe(true);
     expect(Value.Check(SyncServicesBody, settingsPayload)).toBe(true);
     expect(Value.Check(SyncServicesBody.anyOf[0], settingsPayload)).toBe(false);
+    expect(Value.Check(SyncServicesBody, { ...importPayload, ...settingsPayload })).toBe(false);
     expect(Value.Check(SyncServicesBody, { changed: settingsPayload.changed })).toBe(false);
   });
 

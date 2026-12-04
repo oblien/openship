@@ -10,6 +10,7 @@ import {
 export async function assertServiceRedirects(
   project: Pick<Project, "id" | "slug">,
   changes: Array<ServiceRoutingPatch & { id?: string; name: string; ports?: string[] | null }>,
+  removedIds: readonly string[] = [],
 ): Promise<void> {
   // Do this before the read normalizer can coerce an invalid status.
   for (const service of changes) {
@@ -20,7 +21,8 @@ export async function assertServiceRedirects(
     repos.service.listByProject(project.id),
   ]);
   const names = new Set(changes.map((service) => service.name));
-  const replacedIds = new Set(changes.flatMap((service) => (service.id ? [service.id] : [])));
+  const replacedIds = new Set(removedIds);
+  for (const service of changes) if (service.id) replacedIds.add(service.id);
   for (const service of stored) {
     if (names.has(service.name)) replacedIds.add(service.id);
   }

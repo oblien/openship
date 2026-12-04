@@ -109,10 +109,14 @@ describe("Compose sync preserves unchanged services (#986)", () => {
     const driftSpec = toComposeSpec({ ...database, image: "postgres:17-alpine" });
     await repos.service.update(before.id, { driftSpec });
 
-    await repos.service.syncFromCompose(project.id, [{ ...database, command: "postgres -c max_connections=200" }], {
-      removeMissing: false,
-      removeIds: [cache!.id, otherProject.before.id],
-    });
+    const current = (await repos.service.findById(before.id))!;
+    const changed = [{ ...database, command: "postgres -c max_connections=200" }];
+    const expected = { [before.id]: current.updatedAt.toISOString(), [cache!.id]: cache!.updatedAt.toISOString() };
+    await expect(repos.service.saveComposeSettings(project.id, changed, {
+      removed: [cache!.id, otherProject.before.id], expected,
+    })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await repos.service.findById(before.id)).toEqual(current);
+    await repos.service.saveComposeSettings(project.id, changed, { removed: [cache!.id], expected });
 
     expect(await repos.service.findById(before.id)).toMatchObject({
       command: "postgres -c max_connections=200",
@@ -122,6 +126,33 @@ describe("Compose sync preserves unchanged services (#986)", () => {
     expect(await repos.service.findById(worker!.id)).toEqual(worker);
     expect((await rawService(cache!.id))?.archivedAt).toBeInstanceOf(Date);
     expect(await repos.service.findById(otherProject.before.id)).toEqual(otherProject.before);
+  });
+
+  it("rolls back earlier changes when a later service fails validation", async () => {
+    const { project, before } = await fixture();
+    await expect(repos.service.saveComposeSettings(project.id, [
+      { ...database, image: "postgres:17-alpine" },
+      { name: "invalid", advanced: { resources: { swapDisabled: true, memoryMb: 0 } } },
+    ], { removed: [], expected: { [before.id]: before.updatedAt.toISOString() } })).rejects.toThrow();
+    expect(await repos.service.findById(before.id)).toEqual(before);
+    expect(await repos.service.listByProject(project.id)).toHaveLength(1);
+  });
+
+  it("protects a service used by another project and permits an unshared removal-only save", async () => {
+    const { project, before } = await fixture();
+    const consumer = await fixture();
+    const changes = { removed: [before.id], expected: { [before.id]: before.updatedAt.toISOString() } };
+    const [link] = await repos.projectConnection.saveBindings(consumer.project.id, "production", [{
+      connection: { organizationId: "org", sourceProjectId: project.id, sourceServiceId: before.id,
+        targetProjectId: consumer.project.id, outputId: "db:url", envKey: "DATABASE_URL", mode: "internal" },
+      encryptedValue: "test-value",
+    }]);
+    await expect(repos.service.saveComposeSettings(project.id, [], changes)).rejects.toThrow(/Disconnect/);
+    expect(await repos.service.findById(before.id)).toEqual(before);
+    await connection.db.delete(schema.projectConnection).where(eq(schema.projectConnection.id, link!.id));
+    await repos.service.saveComposeSettings(project.id, [], changes);
+    expect(await repos.service.listByProject(project.id)).toHaveLength(0);
+    expect(await repos.service.findById(before.id)).toMatchObject({ archivedAt: expect.any(Date), importedSpec: before.importedSpec });
   });
 
   it.each<[string, Partial<ParsedComposeService>]>([

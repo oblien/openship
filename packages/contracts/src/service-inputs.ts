@@ -359,6 +359,9 @@ export const UpdateServiceBody = Type.Object(
  * `services: []` is left to the handler, which rejects it with its own message.
  */
 const ComposeSourceSyncBody = Type.Object({
+  changed: Type.Optional(Type.Never()),
+  removed: Type.Optional(Type.Never()),
+  expected: Type.Optional(Type.Never()),
   services: Type.Array(
     Type.Object(
       {
@@ -459,6 +462,9 @@ const ComposeSourceSyncBody = Type.Object({
 export const ComposeSettingsChangesBody = Type.Object({
   changed: Type.Array(ComposeSourceSyncBody.properties.services.items),
   removed: Type.Array(Type.String({ minLength: 1 }), { uniqueItems: true }),
+  expected: Type.Record(Type.String(), Type.String({ minLength: 1 }), {
+    description: "Updated-at timestamps keyed by service ID for every existing service being edited or retired. New services have no entry.",
+  }),
 }, { additionalProperties: false });
 
 // Require a distinct payload so older servers cannot treat a partial settings

@@ -221,13 +221,72 @@ describe("build arguments through the native and HTTP SDK (#854)", () => {
     const driftSpec = { ...before.importedSpec!, buildArgs: { VERSION: "2" } };
     await repos.service.update(web.id, { driftSpec });
 
-    const [changed] = await services.sync(project.id, {
-      changed: [{ name: "web", build: ".", buildArgs: { VERSION: "3" } }],
-      removed: [],
-    });
+    const current = await services.get(project.id, web.id);
+    const edit = { changed: [{ name: "web", build: ".", buildArgs: { VERSION: "3" } }], removed: [],
+      expected: { [web.id]: current.updatedAt } };
+    const [changed] = await services.sync(project.id, edit);
+    await expect(services.sync(project.id, {
+      ...edit, changed: [{ name: "another", image: "redis:8" }, ...edit.changed],
+    })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await repos.service.findByName(project.id, "another")).toBeUndefined();
+    await expect(services.sync(project.id, {
+      services: [{ name: "only" }], ...edit,
+    } as typeof edit)).rejects.toThrow();
+
     expect(changed.buildArgs).toEqual({ VERSION: ENV_MASK });
     expect(await repos.service.findById(web.id)).toMatchObject({ buildArgs: { VERSION: "3" }, importedSpec: before.importedSpec, driftSpec });
     expect((await repos.service.findById(database.id))?.archivedAt).toBeNull();
+  });
+
+  it.each(["native", "http"] as const)("%s preserves hidden Compose expressions during a settings edit", async (transport) => {
+    const { project, clients } = await setup();
+    const services = clients[transport].services;
+    const advanced = {
+      imageTemplate: { expression: "app:${TAG}", unresolvedVariables: [] },
+      commandTemplate: { expression: "run ${MODE}", unresolvedVariables: [] },
+      buildTarget: "release", buildTargetTemplate: { expression: "${STAGE}" },
+      environmentTemplateKeys: ["URL"],
+    };
+    const [saved] = await services.sync(project.id, { services: [{
+      name: "web", image: "app:1", build: ".", command: "run prod", advanced,
+      environment: { URL: "${HOST}", LITERAL: "${KEEP_LITERAL}" },
+    }] });
+    expect(saved.advanced).not.toHaveProperty("buildTargetTemplate");
+    const entry = { name: "web", image: "app:1", build: ".", command: "run prod", restart: "always",
+      environment: saved.environment!, advanced: { buildTarget: "release" } };
+    const [edited] = await services.sync(project.id, {
+      changed: [entry], removed: [], expected: { [saved.id]: saved.updatedAt },
+    });
+    expect((await repos.service.findById(saved.id))?.advanced).toMatchObject(advanced);
+    await services.sync(project.id, {
+      changed: [{ ...entry, image: "app:2", command: "run dev", advanced: { buildTarget: "debug" } }],
+      removed: [], expected: { [edited.id]: edited.updatedAt },
+    });
+    const literal = (await repos.service.findById(saved.id))!;
+    expect(literal.advanced?.imageTemplate).toBeUndefined();
+    expect(literal.advanced?.commandTemplate).toBeUndefined();
+    expect(literal.advanced?.buildTargetTemplate).toBeUndefined();
+    expect(literal.advanced?.environmentTemplateKeys).toEqual(["URL"]);
+  });
+
+  it("keeps the target of a saved redirect until its alias is retired too", async () => {
+    const { project, clients } = await setup();
+    const services = clients.http.services;
+    const domain = "target.example.com";
+    const [target, alias] = await services.sync(project.id, { services: [
+      { name: "target", image: "nginx:alpine", exposed: true,
+        publicEndpoints: [{ port: 80, domainType: "custom", customDomain: domain }] },
+      { name: "alias", image: "nginx:alpine", exposed: true,
+        publicEndpoints: [{ domainType: "custom", customDomain: "alias.example.com", redirectTo: domain, redirectStatus: 308 }] },
+    ] });
+    await expect(services.sync(project.id, {
+      changed: [], removed: [target.id], expected: { [target.id]: target.updatedAt },
+    })).rejects.toThrow(/redirect/);
+    expect(await repos.service.listByProject(project.id)).toHaveLength(2);
+    await services.sync(project.id, {
+      changed: [], removed: [target.id, alias.id], expected: { [target.id]: target.updatedAt, [alias.id]: alias.updatedAt },
+    });
+    expect(await repos.service.listByProject(project.id)).toHaveLength(0);
   });
 
   it("masks retained history, build status and drift without changing the rollback snapshots", async () => {
@@ -323,6 +382,9 @@ describe("build arguments through the native and HTTP SDK (#854)", () => {
     await expect(
       reader.services.update(project.id, service.id, { buildArgs: { TOKEN: "changed" } }),
     ).rejects.toMatchObject({ code: "TOKEN_READ_ONLY" });
+    await expect(reader.services.sync(project.id, {
+      changed: [], removed: [service.id], expected: { [service.id]: service.updatedAt },
+    })).rejects.toMatchObject({ code: "TOKEN_READ_ONLY" });
     const foreign = await setup();
     const foreignService = await foreign.clients.native.services.create(foreign.project.id, {
       name: "web",
@@ -338,6 +400,9 @@ describe("build arguments through the native and HTTP SDK (#854)", () => {
       await expect(
         client.services.get(foreign.project.id, foreignService.id),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(client.services.sync(foreign.project.id, {
+        changed: [], removed: [foreignService.id], expected: { [foreignService.id]: foreignService.updatedAt },
+      })).rejects.toMatchObject({ code: "NOT_FOUND" });
       await expect(client.services.get(project.id, foreignService.id)).rejects.toMatchObject({
         code: "NOT_FOUND",
       });

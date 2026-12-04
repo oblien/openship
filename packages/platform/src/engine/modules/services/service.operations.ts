@@ -84,8 +84,9 @@ export const serviceDependencies: ServiceDependencies = {
       return result;
     },
     async sync(ctx, id, input) {
-      const settings = "services" in input ? undefined : input;
-      const services = "services" in input ? input.services : input.changed;
+      const [services, settings] = "services" in input
+        ? [input.services, undefined] as const
+        : [input.changed, input] as const;
       await assertHostMountWriteAccess(ctx, { services }, id);
       if (services.length === 0 && !settings?.removed.length)
         throw new OperationError(
@@ -100,8 +101,8 @@ export const serviceDependencies: ServiceDependencies = {
         service.syncComposeServices(
           ctx,
           id,
-          services as Parameters<typeof service.syncComposeServices>[2],
-          settings && { removed: settings.removed },
+          services,
+          settings,
         ),
       );
       record(ctx, "*", "write", {

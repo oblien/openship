@@ -4,6 +4,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import { useState, useCallback, useEffect, useRef } from "react";
 import type { EnvironmentVariable, FrameworkId } from "@/components/import-project/types";
 import { deployApi, projectsApi, servicesApi, serviceKind } from "@/lib/api";
+import { hasComposeSource } from "@/lib/project-application";
 import { folderApi } from "@/lib/api/folder";
 import type {
   PrepareProjectResponse,
@@ -361,7 +362,7 @@ function buildSavedProjectResponse(
   const composeRows = services.filter((s) => serviceKind(s) === "compose");
   const projectType: PrepareProjectResponse["projectType"] = monorepoRows.length
     ? "monorepo"
-    : composeRows.length
+    : composeRows.length || hasComposeSource(project)
       ? "services"
       : (project.projectType as PrepareProjectResponse["projectType"]) || "app";
   const opts = project.options ?? {};
@@ -1526,14 +1527,15 @@ export function useDeploymentConfig() {
         // derives the shape from them). Fetching for a plain app is a cheap empty
         // list and removes any dependency on the getInfo-derived projectType.
         const svcRes = await servicesApi.list(projectId);
-        const serviceRows: Service[] = svcRes?.services ?? [];
+        if (!Array.isArray(svcRes?.services) || svcRes.success === false) throw new Error("Failed to load project services");
+        const serviceRows = svcRes.services;
 
         // The shared loader makes this a data-loss-sensitive boundary: a failed
         // env read fails initialization rather than masquerading as an empty env.
         const envState = loaded.envState!;
 
         const savedResponse = buildSavedProjectResponse(project, serviceRows);
-        const savedComposeServices = snapshotComposeServices(projectId, savedResponse.services);
+        const savedComposeServices = snapshotComposeServices(projectId, savedResponse.services, serviceRows);
         let response: PrepareProjectResponse = savedResponse;
         const repoName = project.gitRepo || project.name || "project";
         const branch = context?.branch || (typeof project.gitBranch === "string" ? project.gitBranch : "");
@@ -1600,7 +1602,10 @@ export function useDeploymentConfig() {
               // stale rows here would turn a later save into unintended upserts.
               envVars: envState.rows,
               projectEnvBaseline: envState.baseline,
-              savedComposeServices: snapshotComposeServices(projectId, prev.services),
+              // A build snapshot can render the editor while service rows lag.
+              // Never recreate previously persisted rows from a masked draft.
+              savedComposeServices: prev.services.some(service => service.serviceId) || prev.savedComposeServices?.services.size
+                ? undefined : savedComposeServices,
               ...savedPlacement,
             };
           }

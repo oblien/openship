@@ -416,10 +416,14 @@ describe("permanent configuration ownership", () => {
     }
   });
 
-  it("links Compose project Settings to the configuration wizard", async () => {
+  it.each([
+    { framework: "docker-compose", composePath: "compose.yml" },
+    { framework: "unknown", composePath: null },
+  ])("links $framework Compose project Settings to the configuration wizard", async ({ framework, composePath }) => {
     api.services.mockResolvedValue({ success: true, services: [{ id: "cache", name: "redis", kind: "compose" }] });
-    await mountProject("docker-compose", <BuildSettings />, {
-      composePath: "compose.yml",
+    await mountProject(framework, <BuildSettings />, {
+      projectType: "services",
+      composePath,
       gitOwner: "acme",
       gitRepo: "stack",
       gitProvider: "github",

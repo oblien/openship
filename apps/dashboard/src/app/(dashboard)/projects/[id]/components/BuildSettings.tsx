@@ -1,6 +1,5 @@
 "use client";
 
-import { isServicesFramework } from "@repo/core";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import React, { useState } from "react";
 import Link from "next/link";
@@ -63,10 +62,8 @@ export const BuildSettings = () => {
   const { projectData, servicesData, id } = useProjectSettings();
   const { t } = useI18n();
   const application = projectApplication(projectData, servicesData.services);
-  const showComposeConfiguration =
-    !application &&
-    !projectData.isApp &&
-    (Boolean(projectData.composePath?.trim()) || isServicesFramework(projectData.framework));
+  const showComposeConfiguration = !application && !projectData.isApp &&
+    !servicesData.services.some(service => service.kind === "monorepo");
 
   if (projectData.framework === "webmail") {
     return (

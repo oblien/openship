@@ -1,5 +1,6 @@
 import { eq, and, asc, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
+  ConflictError,
   commandToArgv,
   generateId,
   redactUrlCredentials,
@@ -13,6 +14,7 @@ import {
 } from "@repo/core";
 import type { Database } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
+import { createProjectConnectionRepo } from "./project-connection.repo";
 import { assertServiceSwapResources } from "./service-swap-resources";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
 import { deployment, project, service, serviceDeployment } from "../schema";
@@ -1111,6 +1113,8 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
       const composeExisting = all.filter((s) => s.kind === "compose" || s.kind === null);
       const existingByName = composeRowsByName(composeExisting);
       const incomingNames = new Set(composeParsed.map((s) => s.name));
+      // A partial edit has no inventory order; append new definitions after the existing rows.
+      const sortOffset = opts?.removeIds ? all.reduce((next, row) => Math.max(next, row.sortOrder + 1), 0) : 0;
 
       // Create or update
       const results: Service[] = [];
@@ -1144,7 +1148,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
             ...routing,
             ...(importedSpec ? { importedSpec } : {}),
             enabled: true,
-            sortOrder: i,
+            sortOrder: sortOffset + i,
           });
           results.push(svc);
         }
@@ -1163,6 +1167,43 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
       }
 
       return results;
+    },
+
+    /** A settings form holds a masked snapshot. Compare only its touched rows
+     * under the project write lock before merging them, so another editor's
+     * changes survive and a rejected batch leaves every service intact. */
+    async saveComposeSettings(
+      projectId: string,
+      parsed: ParsedComposeService[],
+      settings: { removed: readonly string[]; expected: Record<string, string> },
+    ): Promise<Service[]> {
+      return withProjectConfigurationWrite(db, eq(project.id, projectId), async (tx) => {
+        const repo = createServiceRepo(tx, encryption);
+        const names = new Set(parsed.map(row => row.name));
+        const removed = new Set(settings.removed);
+        const expected = new Map(Object.entries(settings.expected));
+        const touched = await tx.select({ name: service.name, id: service.id, kind: service.kind, updatedAt: service.updatedAt })
+          .from(service).where(and(
+            eq(service.projectId, projectId), isNull(service.archivedAt),
+            or(inArray(service.name, [...names]), inArray(service.id, [...removed])),
+          ));
+        if (
+          parsed.some(row => row.kind && row.kind !== "compose") ||
+          names.size !== parsed.length ||
+          touched.some(row => (row.kind && row.kind !== "compose") || (removed.has(row.id) && names.has(row.name)))
+        ) {
+          throw new ConflictError("Settings changes must identify distinct Compose services.");
+        }
+        if (
+          expected.size !== touched.length ||
+          settings.removed.some(id => !expected.has(id)) ||
+          touched.some(row => expected.get(row.id) !== row.updatedAt.toISOString())
+        ) {
+          throw new ConflictError("Service configuration changed. Reload the project and review your edits.");
+        }
+        await createProjectConnectionRepo(tx).assertServicesNotShared(settings.removed);
+        return repo.syncFromCompose(projectId, parsed, { removeMissing: false, removeIds: settings.removed });
+      });
     },
 
     /**

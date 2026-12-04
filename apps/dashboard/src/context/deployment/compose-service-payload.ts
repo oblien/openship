@@ -37,30 +37,47 @@ export function serializeComposeService(service: ComposeServiceInfo) {
 
 type ComposeServicePayload = ReturnType<typeof serializeComposeService>;
 
+type SavedComposeService = { id: string; updatedAt?: string; configuration: string };
+
 export interface SavedComposeServices {
   projectId: string;
-  services: ReadonlyMap<string, { id?: string; configuration: string }>;
+  services: ReadonlyMap<string, SavedComposeService>;
 }
 
 const serviceConfiguration = (service: ComposeServicePayload) => JSON.stringify(sortJsonKeys(service));
 
-export function snapshotComposeServices(projectId: string, services: ComposeServiceInfo[]): SavedComposeServices {
-  return {
-    projectId,
-    services: new Map(services.map((service) => [service.name, {
-      id: service.serviceId,
+export function snapshotComposeServices(
+  projectId: string,
+  services: ComposeServiceInfo[],
+  persisted: { name: string; id: string; updatedAt?: string }[],
+  previous?: SavedComposeServices,
+): SavedComposeServices {
+  const rows = new Map(persisted.map(row => [row.name, row]));
+  const snapshot = new Map<string, SavedComposeService>();
+  for (const service of services) {
+    const row = rows.get(service.name) ?? previous?.services.get(service.name);
+    if (row) snapshot.set(service.name, {
+      id: row.id,
+      updatedAt: row.updatedAt,
       configuration: serviceConfiguration(serializeComposeService(service)),
-    }])),
-  };
+    });
+  }
+  return { projectId, services: snapshot };
 }
 
 export function composeServiceSettingsChanges(services: ComposeServiceInfo[], saved: SavedComposeServices) {
-  const names = new Set(services.map((service) => service.name));
-  const changed = services.map(serializeComposeService).filter((service) =>
+  const names = new Set(services.map(service => service.name));
+  const changed = services.map(serializeComposeService).filter(service =>
     saved.services.get(service.name)?.configuration !== serviceConfiguration(service),
   );
-  const removed = [...saved.services].flatMap(([name, service]) =>
-    !names.has(name) && service.id ? [service.id] : [],
-  );
-  return { changed, removed };
+  const edited = new Set(changed.map(service => service.name));
+  const removed: string[] = [];
+  const expected: Record<string, string> = {};
+  for (const [name, row] of saved.services) {
+    if (names.has(name) && !edited.has(name)) continue;
+    if (!row.updatedAt) throw new Error("Reload the project before saving its services");
+    expected[row.id] = row.updatedAt;
+    if (!names.has(name)) removed.push(row.id);
+  }
+  return { changed, removed, expected };
 }

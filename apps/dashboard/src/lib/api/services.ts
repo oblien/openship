@@ -77,6 +77,7 @@ export function serviceCanStartWithoutBuild(
 
 export interface Service {
   id: string;
+  updatedAt?: string;
   /** Server-resolved primary application; never infer ownership from its name. */
   applicationMode?: "project" | "service";
   /** Discriminator. "compose" (default) or "monorepo" sub-app. */

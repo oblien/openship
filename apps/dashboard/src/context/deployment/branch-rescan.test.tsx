@@ -102,7 +102,9 @@ vi.mock("@/app/(dashboard)/(deployment)/deploy/[slug]/components/BuildSummary", 
   default: () => null,
 }));
 
+const updatedAt = "2026-01-01T00:00:00.000Z";
 const services = ["web", "db", "cache"].map((name) => ({
+  updatedAt,
   name,
   image: `${name}:1`,
   ports: [],
@@ -342,6 +344,7 @@ describe("deploy branch detection", () => {
         advanced: { environmentTemplateKeys: ["BASE_URL"] },
       })],
       removed: ["svc-cache"],
+      expected: { "svc-web": updatedAt, "svc-cache": updatedAt },
     });
     expect(api.syncServices).not.toHaveBeenCalled();
     expect(api.buildAccess).not.toHaveBeenCalled();
@@ -361,8 +364,45 @@ describe("deploy branch detection", () => {
     await act(async () => { await build.startDeployment({ saveConfigOnly: true }); });
     expect(api.saveComposeSettings).toHaveBeenCalledExactlyOnceWith("project-1", {
       changed: [expect.objectContaining({ publicEndpoints: [expect.any(Object), expect.objectContaining(redirect)] })],
-      removed: [],
+      removed: [], expected: { "svc-web": updatedAt },
     });
+  });
+
+  it("opens a saved Compose file in service mode before any service rows exist", async () => {
+    api.listServices.mockResolvedValueOnce({ services: [] });
+    await act(async () => { await current.initializeFromProject("draft-project"); });
+    expect(current.config).toMatchObject({ projectType: "services", composePath: "infra/compose.yml", services: [] });
+    await act(async () => { expect(await build.startDeployment({ saveConfigOnly: true })).toBe("draft-project"); });
+    expect(api.saveComposeSettings).not.toHaveBeenCalled();
+    expect(api.buildAccess).not.toHaveBeenCalled();
+  });
+
+  it("saves a restored unsaved stack once and uses the new service IDs on the next edit", async () => {
+    await act(async () => current.updateConfig({
+      services: current.config.services.map(service => ({ ...service, serviceId: undefined })),
+      savedComposeServices: undefined,
+    }));
+    api.listServices.mockResolvedValueOnce({ services: [] });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    api.saveComposeSettings.mockResolvedValueOnce({ success: true,
+      services: services.map(service => ({ ...service, id: `new-${service.name}` })),
+    });
+    await act(async () => { expect(await build.startDeployment({ saveConfigOnly: true })).toBe("project-1"); });
+    expect(api.saveComposeSettings).toHaveBeenCalledExactlyOnceWith("project-1", {
+      changed: services.map(({ name }) => expect.objectContaining({ name })), removed: [], expected: {},
+    });
+    expect(current.config.services[0]?.serviceId).toBe("new-web");
+    await act(async () => { await build.startDeployment({ saveConfigOnly: true }); });
+    expect(api.saveComposeSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks a stale saved stack before writing project options or environment", async () => {
+    api.listServices.mockResolvedValueOnce({ services: [] });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    await act(async () => { expect(await build.startDeployment({ saveConfigOnly: true })).toBeNull(); });
+    expect(api.setOptions).not.toHaveBeenCalled();
+    expect(api.saveComposeSettings).not.toHaveBeenCalled();
+    expect(api.buildAccess).not.toHaveBeenCalled();
   });
 
   it("blocks cancel and duplicate saves while configuration is being saved", async () => {
