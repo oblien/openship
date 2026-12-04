@@ -25,7 +25,7 @@ import {
   type RoutingProvider,
   type RuntimeAdapter,
 } from "@repo/adapters";
-import { safeErrorMessage, withTimeout } from "@repo/core";
+import { safeErrorMessage } from "@repo/core";
 import { platform } from "../../lib/platform-config";
 import {
   disposeRuntime,
