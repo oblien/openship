@@ -8,6 +8,7 @@ import type { inferRouterOutputs } from '@trpc/server';
 import { serializeFiles } from '@/lib/schemas';
 
 export type EmailData = {
+  fromName?: string;
   to: string[];
   cc?: string[];
   bcc?: string[];

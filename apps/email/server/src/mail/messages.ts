@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import addresses from "email-addresses";
+import { senderDisplayNameSchema } from "../lib/schemas";
+import { eq } from "drizzle-orm";
+import { db, schema } from "../db";
 import { getThread, send as driverSend, normalizeFolderSlug } from "../lib/imap-driver";
 import { mailboxAuth, type MailboxCredentials } from "./identity";
 
@@ -20,7 +23,7 @@ export const mailAttachment = z.object({
     .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
 });
 const address = header.refine(
-  (value) => addresses.parseOneAddress(value)?.type === "mailbox",
+  (value) => addresses.parseOneAddress({ input: value, rfc6532: true })?.type === "mailbox",
   "Invalid email address",
 );
 const senderInput = z.union([address, z.object({ email: z.email(), name: header.optional() })]);
@@ -30,6 +33,10 @@ function senderToAddress(s: SenderInput): string {
   return s.name ? `${JSON.stringify(s.name)} <${s.email}>` : s.email;
 }
 
+function cleanDisplayName(name?: string | null) {
+  return name?.replace(/[<>\p{Cc}\u2028\u2029]/gu, "").trim() ?? "";
+}
+
 export function formatFromAddress(
   fromEmail: string | undefined,
   sessionEmail: string,
@@ -37,8 +44,23 @@ export function formatFromAddress(
 ): string {
   const raw = fromEmail || sessionEmail;
   if (raw.includes("<")) return raw;
-  const name = sessionName?.replace(/[<>"\r\n\0]/g, "").trim();
-  return name ? `"${name}" <${raw.trim()}>` : raw;
+  const name = cleanDisplayName(sessionName);
+  return name ? `${JSON.stringify(name)} <${raw.trim()}>` : raw;
+}
+
+export function mailboxSender(mailbox: Pick<MailboxCredentials, "email" | "name">) {
+  const email = mailbox.email.toLowerCase();
+  const prefs = db.select({ settings: schema.userSettings.settings })
+    .from(schema.userSettings).where(eq(schema.userSettings.email, email)).get();
+  const name = prefs?.settings.senderDisplayName ?? cleanDisplayName(mailbox.name);
+  return { email, name, primary: true };
+}
+
+export function mailboxFromAddress(mailbox: MailboxCredentials, from?: string | null, fromName?: string) {
+  requireMailboxSender(from, mailbox.email);
+  if (fromName !== undefined) return formatFromAddress(undefined, mailbox.email, fromName);
+  const sender = mailboxSender(mailbox);
+  return formatFromAddress(from ?? undefined, sender.email, sender.name);
 }
 
 /** Injectable seam for route-level tests; production uses the real IMAP/SMTP drivers. */
@@ -60,6 +82,7 @@ export const sendInput = z
     body: z.string().max(256_000).optional(),
     attachments: z.array(mailAttachment).max(100).optional(),
     fromEmail: address.optional(),
+    fromName: senderDisplayNameSchema.optional(),
     draftId: z.string().optional(),
     threadId: z.string().nullable().optional(),
     isForward: z.boolean().optional(),
@@ -81,10 +104,9 @@ export async function prepareMessage(
   mailbox: MailboxCredentials,
   input: z.infer<typeof sendInput>,
 ) {
-  requireMailboxSender(input.fromEmail, mailbox.email);
+  const fromAddress = mailboxFromAddress(mailbox, input.fromEmail, input.fromName);
   const refsHeader = input.headers?.References;
   const inReplyToHeader = input.headers?.["In-Reply-To"];
-  const fromAddress = formatFromAddress(input.fromEmail, mailbox.email, mailbox.name);
 
   let originalHtml = input.originalMessage;
   let forwardedAttachments: typeof input.attachments;
@@ -138,7 +160,7 @@ export async function prepareMessage(
 }
 
 export function requireMailboxSender(from: string | null | undefined, mailbox: string) {
-  const parsed = addresses.parseOneAddress(from || mailbox);
+  const parsed = addresses.parseOneAddress({ input: from || mailbox, rfc6532: true });
   if (
     !parsed ||
     parsed.type !== "mailbox" ||

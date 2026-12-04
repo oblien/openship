@@ -27,7 +27,7 @@ function withFolder<T extends { folder?: string }>(input: T) {
   return { ...input, folder: normalizeFolderSlug(input.folder) };
 }
 import { sanitizeMailHtml, blockRemoteContent } from '../../lib/sanitize';
-import { sendInput, prepareMessage, mailRouteInternals } from '../../mail/messages';
+import { sendInput, prepareMessage, mailRouteInternals, mailboxSender } from '../../mail/messages';
 import { enqueueSend, cancelJob, sendingInSent, snooze, unsnooze } from '../../mail/outbox';
 export { formatFromAddress, mailRouteInternals } from '../../mail/messages';
 
@@ -183,9 +183,7 @@ export const mailRouter = router({
   // Aliases come from Postfix's virtual_alias_maps, which live in the
   // vmail.forwardings table on the mail VPS. For now, return just
   // the primary address - the admin panel manages aliases server-side.
-  getEmailAliases: protectedProcedure.query(({ ctx }): Array<{ email: string; name: string; primary: boolean }> => [
-    { email: ctx.session.email, name: ctx.session.name ?? '', primary: true },
-  ]),
+  getEmailAliases: protectedProcedure.query(({ ctx }) => [mailboxSender(ctx.session)]),
 
   getMessageAttachments: protectedProcedure
     .input(z.object({ messageId: z.string().min(1), folder: folderInput }))

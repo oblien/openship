@@ -13,6 +13,12 @@ Open your plan under **Emails → Sending**, select a verified domain, and creat
 
 For a two-way address such as `support@example.com`, create a mailbox or an alias that forwards to an inbox, and point the domain’s MX at the receiving mail server. You can also direct replies from a send-only address to that support inbox. [See the SDK and HTTP examples](/docs/api/mail#send-from-an-address-without-an-inbox).
 
+## Sender names in webmail
+
+In **Settings → General → Sender name**, enter the name recipients should see and choose **Save changes**. For example, the composer shows `Alex from Support <alex@example.com>`. Leave the field blank to use just the address. Each mailbox has its own setting on shared, dedicated, and self-hosted webmail. To change the name for one message, click the pen beside **From** in Compose. **Recipients will see** previews the result. Choose **Use mailbox default** to restore your usual name. A one-message edit leaves your default in place for the next message. Scheduled messages keep the name chosen when they were queued.
+
+To check a delivered message in Gmail, open **More → Show original** and look at the `From` header. Apps can set the same name using the [sending API or SDK](/docs/api/mail).
+
 ## Self-hosted mail servers
 
 The **Email Server** screen (route `/emails`) is where you stand up a complete, self-hosted mail
