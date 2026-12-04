@@ -73,6 +73,10 @@ describe("DockerRuntime.purge() image ownership", () => {
     runtime.removeImage = async (ref: string) => {
       calls.removed.push(ref);
     };
+    runtime.collectUnusedRegistryDigest = async (ref: string) => {
+      calls.removed.push(ref);
+      return true;
+    };
     return { runtime, calls };
   }
 

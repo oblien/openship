@@ -122,3 +122,23 @@ export function registryConfigKeys(registry: string): string[] {
   if (host === DOCKER_HUB_REGISTRY) return [...DOCKER_HUB_ALIASES];
   return [host, `https://${host}`, `https://${host}/`, `${host}/`, `http://${host}`];
 }
+
+export function imageRepository(ref: string): string {
+  const withoutDigest = ref.trim().split("@")[0]!;
+  const colon = withoutDigest.lastIndexOf(":");
+  const slash = withoutDigest.lastIndexOf("/");
+  const name = colon > slash ? withoutDigest.slice(0, colon) : withoutDigest;
+  const registry = normalizeRegistryHost(registryForImage(name));
+  const first = name.split("/")[0]!;
+  const qualified =
+    name.includes("/") && (first.includes(".") || first.includes(":") || first === "localhost");
+  let path = qualified ? name.slice(name.indexOf("/") + 1) : name;
+  if (registry === "docker.io" && !path.includes("/")) path = `library/${path}`;
+  return `${registry}/${path}`;
+}
+
+/** Same Docker repository and content, including short Hub names and tag@digest aliases. */
+export function canonicalRegistryDigest(ref: string): string | undefined {
+  const match = /^[^@\s]+@(sha256:[a-f0-9]{64})$/.exec(ref);
+  return match ? `${imageRepository(ref)}@${match[1]}` : undefined;
+}

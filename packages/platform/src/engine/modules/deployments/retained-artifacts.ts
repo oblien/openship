@@ -1,5 +1,5 @@
 import { repos, type Deployment, type Project } from "@repo/db";
-import { deploymentBelongsToProject } from "@repo/core";
+import { canonicalRegistryDigest, deploymentBelongsToProject } from "@repo/core";
 import { activeDeploymentForProject } from "../../lib/active-deployment";
 import { isArtifactRef, usableRef } from "../../lib/container-ref";
 import { resolveRollbackWindow, type RollbackWindowProject } from "./release-retention";
@@ -118,6 +118,10 @@ export async function retainedArtifactReferences(
       const digest = usableRef(row.imageDigest);
       if (digest) images.add(digest);
     }
+  }
+  for (const image of images) {
+    const canonical = canonicalRegistryDigest(image);
+    if (canonical) images.add(canonical);
   }
   return { images, containers, services };
 }

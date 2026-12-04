@@ -41,8 +41,8 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import { repos, type Deployment, type Project } from "@repo/db";
-import { BareRuntime, DockerRuntime, ownsBuiltImage, isPinnedImageDigest, sharedMountExecutor, type DeploymentRef, type ResourceConfig, type RuntimeAdapter } from "@repo/adapters";
-import { AppError, safeErrorMessage, withTimeout } from "@repo/core";
+import { BareRuntime, DockerRuntime, CloudDockerRuntime, ownsBuiltImage, isPinnedImageDigest, sharedMountExecutor, type DeploymentRef, type ResourceConfig, type RuntimeAdapter } from "@repo/adapters";
+import { AppError, canonicalRegistryDigest, safeErrorMessage, withTimeout } from "@repo/core";
 import { isArtifactRef, usableRef } from "../../../lib/container-ref";
 import { acquireLocalHostExecutor, resolveDeploymentRuntime, resolveDeploymentRuntimeForRead } from "../../../lib/deployment-runtime";
 import { LOCAL_HOST_PORT_TARGET } from "../../../lib/host-port-target";
@@ -542,23 +542,34 @@ async function pruneUnlocked(
   project: Project,
   keep?: Awaited<ReturnType<typeof retainedArtifacts>>,
   runtimeOverride?: RuntimeAdapter,
+  sweepExpiredRegistryImages = false,
 ): Promise<{ purged: number; failed: number }> {
   keep ??= await retainedArtifacts(project);
   const keptImages = keep.images;
   const deferredImages = new Set<string>();
   async function removableImage(image: string | null) {
-    if (!image || keptImages.has(image) || deferredImages.has(image)) return null;
+    if (!image) return null;
+    const key = canonicalRegistryDigest(image) ?? image;
+    if (keptImages.has(key) || deferredImages.has(key)) return null;
     if (isPinnedImageDigest(image)) {
       const others = await repos.deployment.otherProjectsReferencingImage(project.id, image);
       for (const other of others) {
         if ((await repos.deployment.listInFlightByProject(other.id)).length ||
-            (await retainedArtifacts(other)).images.has(image)) {
-          deferredImages.add(image);
+            (await retainedArtifacts(other)).images.has(key)) {
+          deferredImages.add(key);
           return null;
         }
       }
     }
     return image;
+  }
+  async function purgeArtifact(runtime: RuntimeAdapter, ref: DeploymentRef) {
+    try {
+      await runtime.purge(ref);
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== "REGISTRY_IMAGE_STILL_REFERENCED") throw error;
+      await repos.deployment.queueRegistryCleanup(project.id, ref.id);
+    }
   }
   let purged = 0;
   let failed = 0;
@@ -600,7 +611,7 @@ async function pruneUnlocked(
         const sharedUnit = container && keep.containers.has(container) &&
           (runtime.supports("unitRestore") || isArtifactRef(container));
         if (runtime.supports("rollback") && !sharedUnit) {
-          await runtime.purge({
+          await purgeArtifact(runtime, {
             ...ref,
             containerId: container && !keep.containers.has(container) ? container : null,
             imageRef: await removableImage(image),
@@ -624,7 +635,7 @@ async function pruneUnlocked(
               const purgeImage = serviceDigest && isPinnedImageDigest(serviceDigest)
                 ? serviceDigest
                 : !isArtifactRef(serviceImage) ? serviceImage : null;
-              await runtime.purge({
+              await purgeArtifact(runtime, {
                 id: dep.id,
                 projectId: dep.projectId,
                 containerId: serviceContainer && !keep.containers.has(serviceContainer) &&
@@ -644,13 +655,57 @@ async function pruneUnlocked(
       // A peer may use the same digest on another daemon. Its eventual cleanup
       // cannot be assumed to reclaim this copy. Revisit this release after the
       // peer lets go; removing its already-expired containers is idempotent.
-      if (deferredImages.has(dep.imageRef ?? "") ||
-          serviceRows.some(row => deferredImages.has(row.imageDigest ?? "") || deferredImages.has(row.imageRef ?? ""))) continue;
+      const isDeferred = (ref?: string | null) => ref && deferredImages.has(canonicalRegistryDigest(ref) ?? ref);
+      if (isDeferred(dep.imageRef) || serviceRows.some(row => isDeferred(row.imageDigest) || isDeferred(row.imageRef))) continue;
       await repos.deployment.setArtifactRetainedAt(dep.id, null);
       purged += 1;
     } catch (err) {
       failed += 1;
       errorDiagnostics.error("platform/engine/modules/deployments/rollback/rollback-orchestrator", `[rollback-orchestrator] Failed to purge ${dep.id}:`, err);
+    }
+  }
+  if (sweepExpiredRegistryImages) {
+    const retainedIds = new Set(keep.retained.map(dep => dep.id));
+    for (const dep of await repos.deployment.pendingRegistryCleanup(project.id)) {
+      let retry = true;
+      try {
+        if (dep.organizationId !== project.organizationId || dep.projectId !== project.id ||
+            dep.artifactRetainedAt || dep.pinned || retainedIds.has(dep.id)) continue;
+        const snapshot = (dep.meta ?? {}) as DeploymentConfigSnapshot;
+        // A legacy implicit target can resolve to a different host after reconfiguration.
+        if (snapshot.managedServer || snapshot.managedWorkspaceId || snapshot.clusterId ||
+            (snapshot.deployTarget && !["local", "server"].includes(snapshot.deployTarget))) {
+          retry = false;
+          continue;
+        }
+        const { runtime, hostPortTarget, serverId } = await resolveDeploymentRuntimeForRead(dep);
+        try {
+          // An implicit server alias can point somewhere new after reconfiguration.
+          const recordedHost = serverId ? serverId === snapshot.serverId :
+            !snapshot.serverId && snapshot.deployTarget !== "server" && hostPortTarget?.targetKey === LOCAL_HOST_PORT_TARGET.targetKey;
+          if (!(runtime instanceof DockerRuntime) || runtime instanceof CloudDockerRuntime || !recordedHost) {
+            retry = false;
+            continue;
+          }
+          if (!hostPortTarget?.stable) continue;
+          const rows = await repos.service.listByDeployment(dep.id);
+          const refs = new Set([dep.imageRef, ...rows.flatMap(row => [row.imageRef, row.imageDigest])]);
+          let held = false;
+          for (const ref of refs) {
+            if (!ref || !isPinnedImageDigest(ref)) continue;
+            if (!await removableImage(ref) || !await runtime.collectUnusedRegistryDigest(ref)) held = true;
+          }
+          retry = held;
+        } finally {
+          await runtime.dispose?.();
+        }
+      } catch (error) {
+        failed++;
+        errorDiagnostics.error("platform/engine/modules/deployments/rollback/rollback-orchestrator",
+          `[image-gc] Could not collect registry images for expired release ${dep.id}`, error);
+      } finally {
+        await repos.deployment.settleRegistryCleanup(dep.id, retry);
+      }
     }
   }
   if (purged > 0) console.log(`[rollback-orchestrator] project ${project.id}: reclaimed artifacts for ${purged} past release(s)`);
@@ -659,9 +714,9 @@ async function pruneUnlocked(
 
 /** Reconcile the row, its artifacts, and leftover build tags under one lock.
  * Used by deploy completion, settings, unpinning, and the scheduled backstop. */
-export async function reconcileProjectRetention(projectId: string) {
+export async function reconcileProjectRetention(projectId: string, options?: { sweepExpiredRegistryImages: boolean }) {
   return await withRetentionLock(projectId, async (project) => {
-    const result = await pruneUnlocked(project);
+    const result = await pruneUnlocked(project, undefined, undefined, options?.sweepExpiredRegistryImages);
     // A failed purge keeps its retry marker; don't let a second collector
     // remove more of that release while its cleanup is incomplete.
     if (result.failed) return { purged: result.purged, removed: 0, bytes: 0, skippedInUse: 0, errors: result.failed };

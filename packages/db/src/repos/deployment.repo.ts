@@ -5,7 +5,7 @@ import { DEFAULT_GIT_PROVIDER, generateId, AppError, redactUrlCredentials, summa
 import { isDeepStrictEqual } from "node:util";
 import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
-import { deployment, buildSession, project, service, serviceDeployment, cloudBuildActivity, cloudWorkspace, pullRequestPreview } from "../schema";
+import { deployment, deploymentRegistryCleanup, buildSession, project, service, serviceDeployment, cloudBuildActivity, cloudWorkspace, pullRequestPreview } from "../schema";
 import { actionDeployment, actionProject, actionRun, actionWorkflow } from "../schema/actions";
 import { settleAutomaticDeploymentDeliveries } from "./automatic-deployment-deliveries";
 import { detailOf } from "./storable-detail";
@@ -1470,21 +1470,40 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     // — they only do the DB work. Decisions (when to archive, when to
     // purge, pin limits) live in the orchestrator.
 
+    async queueRegistryCleanup(projectId: string, deploymentId: string) {
+      await db.insert(deploymentRegistryCleanup).values({ projectId, deploymentId }).onConflictDoNothing();
+    },
+
+    async pendingRegistryCleanup(projectId: string) {
+      const rows = await db.select({ dep: deployment }).from(deploymentRegistryCleanup)
+        .innerJoin(deployment, eq(deployment.id, deploymentRegistryCleanup.deploymentId))
+        .where(and(eq(deploymentRegistryCleanup.projectId, projectId), eq(deployment.projectId, projectId),
+          lte(deploymentRegistryCleanup.nextCheck, new Date())))
+        .orderBy(asc(deploymentRegistryCleanup.nextCheck), asc(deployment.id)).limit(32);
+      return rows.map(row => codec.openDeployment(row.dep));
+    },
+
+    async settleRegistryCleanup(deploymentId: string, retry: boolean) {
+      const condition = eq(deploymentRegistryCleanup.deploymentId, deploymentId);
+      if (retry) await db.update(deploymentRegistryCleanup).set({ nextCheck: sql`now() + interval '1 day'` }).where(condition);
+      else await db.delete(deploymentRegistryCleanup).where(condition);
+    },
+
     /** Include historical service rows: a newer partial deployment can inherit
      * its image from an older release whose retention marker has expired. */
     async otherProjectsReferencingImage(projectId: string, digest: string) {
+      const content = digest.split("@")[1];
+      if (!content) return [];
+      const releases = db.select({ id: deployment.id }).from(deployment)
+        .where(sql`split_part(${deployment.imageRef}, '@', 2) = ${content}`);
+      const services = db.select({ id: serviceDeployment.deploymentId }).from(serviceDeployment)
+        .where(sql`split_part(${serviceDeployment.imageRef}, '@', 2) = ${content}
+          OR split_part(${serviceDeployment.imageDigest}, '@', 2) = ${content}`);
       return db.selectDistinct({
-        id: project.id,
-        organizationId: project.organizationId,
-        activeDeploymentId: project.activeDeploymentId,
-        rollbackWindow: project.rollbackWindow,
-      }).from(deployment)
-        .innerJoin(project, eq(project.id, deployment.projectId))
-        .leftJoin(serviceDeployment, eq(serviceDeployment.deploymentId, deployment.id))
-        .where(and(
-          ne(deployment.projectId, projectId),
-          or(eq(deployment.imageRef, digest), eq(serviceDeployment.imageRef, digest), eq(serviceDeployment.imageDigest, digest)),
-        ));
+        id: project.id, organizationId: project.organizationId,
+        activeDeploymentId: project.activeDeploymentId, rollbackWindow: project.rollbackWindow,
+      }).from(deployment).innerJoin(project, eq(project.id, deployment.projectId))
+        .where(and(ne(deployment.projectId, projectId), inArray(deployment.id, releases.union(services))));
     },
 
     /** Successful/unverified releases plus artifacts still awaiting cleanup. Partial

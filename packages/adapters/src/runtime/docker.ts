@@ -50,7 +50,7 @@ import {
   ensureProjectBuildCache, pruneManagedBuildCaches, touchProjectBuildCache,
   type BuildStorage,
 } from "./docker-build-cache";
-import { AppError, assertLocalHostExecutionAllowed, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
+import { AppError, canonicalRegistryDigest, assertLocalHostExecutionAllowed, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
 import { readServerStats } from "../system/server-stats";
 import { CUTOVER_SHARED_VOLUMES_ENV, decideCutover, newcomerName, parseSharedVolumeOptIn } from "./cutover";
 import { dockerServiceCutover, type DockerServiceCutover } from "./docker-service-cutover";
@@ -131,19 +131,15 @@ export function ownsBuiltImage(imageRef: string): boolean {
 /**
  * Is this reference pinned to one immutable registry digest (`repo@sha256:…`)?
  *
- * A digest names exactly one image content, so removing it cannot strand a
- * mutable tag the way deleting `postgres:17` by row could — and a release
- * purged by digest re-pulls that same digest if it is ever restored. This is
- * the reference a registry-pulled release records as its artifact, so it is
- * safe to reclaim once the caller's keep-set lets go, with Docker's own
- * in-use refusal as the backstop.
+ * A release can re-pull this exact content. The caller checks retention and
+ * collectUnusedRegistryDigest checks daemon aliases and containers before removal.
  *
  * A bare image id (`sha256:…`) deliberately does not qualify: it is not
  * re-pullable and may be an operator's locally built image that no registry
  * can restore.
  */
 export function isPinnedImageDigest(imageRef: string): boolean {
-  return /^[^@\s]+@sha256:[a-f0-9]{64}$/.test(imageRef);
+  return canonicalRegistryDigest(imageRef) !== undefined;
 }
 
 /** Clamp a terminal window dimension to a sane min/max with default. */
@@ -4841,6 +4837,26 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     return result;
   }
 
+  /** An old database receipt is only authority for the exact, still untagged
+   * registry artifact. Docker can untag a digest with another local alias. */
+  async collectUnusedRegistryDigest(ref: string): Promise<boolean> {
+    if (!isPinnedImageDigest(ref)) throw new Error("Registry cleanup requires an exact digest");
+    try {
+      const image = await this.inspectDeploymentImage(ref);
+      if (!matchingRegistryDigest(ref, image.RepoDigests) ||
+          image.RepoTags?.some(tag => tag !== "<none>:<none>" && canonicalRegistryDigest(tag) !== canonicalRegistryDigest(ref))) return false;
+      const containers = await this.docker.listContainers({ all: true, filters: { ancestor: [image.Id] } });
+      if (containers.length) return false;
+      await this.removeImage(ref);
+      return true;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (isDockerNotFoundError(error)) return true;
+      if ((error as { statusCode?: number }).statusCode === 409) return false;
+      throw error;
+    }
+  }
+
   async removeImage(imageRef: string): Promise<void> {
     // A path is not an image. Guarding at the verb — not only at the callers that
     // classify — is what makes issue #640 unrepeatable: dockerode would happily
@@ -5109,8 +5125,15 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     if (deployment.containerId) {
       await this.destroy(deployment.containerId).catch((err: unknown) => { observeCaughtError(err, "adapters/runtime/docker"); return failures.push(err); });
     }
-    if (deployment.imageRef && (ownsBuiltImage(deployment.imageRef) || isPinnedImageDigest(deployment.imageRef))) {
-      await this.removeImage(deployment.imageRef).catch((err: unknown) => { observeCaughtError(err, "adapters/runtime/docker"); return failures.push(err); });
+    if (deployment.imageRef) {
+      try {
+        if (ownsBuiltImage(deployment.imageRef)) await this.removeImage(deployment.imageRef);
+        else if (isPinnedImageDigest(deployment.imageRef) && !await this.collectUnusedRegistryDigest(deployment.imageRef)) {
+          throw new AppError("A local tag or container still uses this registry image.", 409, "REGISTRY_IMAGE_STILL_REFERENCED");
+        }
+      } catch (error) {
+        failures.push(error);
+      }
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {

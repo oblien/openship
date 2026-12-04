@@ -236,6 +236,7 @@ export const deployment = pgTable(
       .where(sql`status IN ('queued', 'building', 'deploying')`),
     // Org scoping for the build-minute sum (which joins build_session → deployment
     // and filters here) and for org-wide deployment listings. See migration 0107.
+    index("deployment_registry_digest").on(sql`split_part(${t.imageRef}, '@', 2)`),
     index("idx_deployment_org").on(t.organizationId),
     index("idx_deployment_role_handover_pending")
       .on(t.projectId)
@@ -244,6 +245,13 @@ export const deployment = pgTable(
       ),
   ],
 );
+
+/** One-time backlog of expired releases from before registry images were collected. */
+export const deploymentRegistryCleanup = pgTable("deployment_registry_cleanup", {
+  deploymentId: text("deployment_id").primaryKey().references(() => deployment.id, { onDelete: "cascade" }),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  nextCheck: timestamp("next_check").notNull().defaultNow(),
+}, t => [index("deployment_registry_cleanup_due").on(t.projectId, t.nextCheck)]);
 
 // ─── Build sessions ──────────────────────────────────────────────────────────
 

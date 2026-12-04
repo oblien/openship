@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "../schema";
@@ -98,6 +100,14 @@ describe("effectiveImagesAsOf", () => {
     await seedRow({ deploymentId: "older", service: "api", imageRef: "api:v1", imageDigest: digest, minutesAgo: 5 });
     await seedRow({ deploymentId: "newer", service: "api", status: "skipped", minutesAgo: 1 });
     expect(await repo.otherProjectsReferencingImage("different-project", digest)).toMatchObject([{ id: PROJECT }]);
+    expect(await repo.otherProjectsReferencingImage("different-project", digest.replace("@", ":prod@"))).toMatchObject([{ id: PROJECT }]);
+    const backfill = readFileSync(resolve(MIGRATIONS_DIR, "0245_expired_registry_images.sql"), "utf8").split("--> statement-breakpoint").at(-1)!;
+    await ctx.db.execute(sql.raw(backfill));
+    expect((await repo.pendingRegistryCleanup(PROJECT)).map(row => row.id)).toEqual(["older"]);
+    await repo.settleRegistryCleanup("older", true);
+    expect(await repo.pendingRegistryCleanup(PROJECT)).toEqual([]);
+    await repo.settleRegistryCleanup("older", false);
+    expect(await ctx.db.select().from(schema.deploymentRegistryCleanup)).toEqual([]);
     expect(await repo.otherProjectsReferencingImage(PROJECT, digest)).toEqual([]);
     expect(await repo.otherProjectsReferencingImage("different-project", "unrelated")).toEqual([]);
   });
