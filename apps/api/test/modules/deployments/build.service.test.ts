@@ -8,6 +8,8 @@ import { join } from "node:path";
 
 const {
   assertGitHubRepoAccess,
+  canUseGitHubRepo,
+  githubFetch,
   getCommitByRef,
   getForwardGitToServer,
   getLatestCommit,
@@ -27,6 +29,8 @@ const {
   syncProjectRouteState,
 } = vi.hoisted(() => ({
   assertGitHubRepoAccess: vi.fn(),
+  canUseGitHubRepo: vi.fn(),
+  githubFetch: vi.fn(),
   getCommitByRef: vi.fn(),
   getForwardGitToServer: vi.fn(),
   getLatestCommit: vi.fn(),
@@ -130,6 +134,12 @@ vi.mock("@repo/platform/engine/modules/domains/project-route.service", () => ({
 
 vi.mock("@repo/platform/engine/modules/github/github-access", () => ({
   assertGitHubRepoAccess,
+  canUseGitHubRepo,
+}));
+
+vi.mock("@repo/platform/engine/modules/github/github.auth", async (original) => ({
+  ...await original<typeof import("@repo/platform/engine/modules/github/github.auth")>(),
+  githubFetch,
 }));
 
 vi.mock("@repo/platform/engine/modules/github/github.service", () => ({
@@ -657,6 +667,44 @@ describe("buildConfigSnapshot: roles", () => {
 });
 
 describe("triggerDeployment", () => {
+  it.each(["wizard", "deploy", "redeploy"] as const)("resolves an unpinned private prebuilt release for %s", async (entry) => {
+    const releaseSource: ReleaseSource = {
+      mode: "github", artifactKind: "image", repo: "acme/app", imageTemplate: "ghcr.io/acme/app:{tag}",
+    };
+    repos.project.findById.mockResolvedValue(baseProject({
+      gitProvider: "release", releaseSource, localPath: null, framework: "node",
+    }));
+    resolveServicePipelineMode.mockResolvedValue({
+      useServicePipeline: false, servicePreflightServices: [], useSingleAppPipeline: true,
+    });
+    syncProjectRouteState.mockResolvedValueOnce({ publicEndpoints: [] });
+    canUseGitHubRepo.mockResolvedValueOnce(true);
+    githubFetch.mockResolvedValueOnce({ tag_name: "v1.2.3" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
+    try {
+      if (entry === "wizard") await requestBuildAccess(ctx, { projectId: "project-1" });
+      if (entry === "deploy") await triggerDeployment(ctx, { projectId: "project-1" });
+      if (entry === "redeploy") {
+        repos.deployment.findById.mockResolvedValueOnce({
+          id: "dep-old", projectId: "project-1", organizationId: "org-1", branch: "main",
+          environment: "production", meta: releaseSnapshot({ releaseImageRef: "ghcr.io/acme/app:v1.0.0" }),
+        });
+        await redeployBuildSession(ctx, "dep-old");
+      }
+      expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({
+        meta: expect.objectContaining({
+          releaseImageRef: "ghcr.io/acme/app:v1.2.3", releaseTag: "v1.2.3",
+          source: "image", build: "prebuilt", hasBuild: false,
+        }),
+      }));
+      expect(githubFetch).toHaveBeenCalledOnce();
+      expect(githubFetch).toHaveBeenCalledWith(expect.objectContaining({ ctx, owner: "acme", repo: "app" }));
+      expect(getCommitByRef).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reviews a source edit then deploys only the exact revision accepted in the modal", async () => {
     repos.project.findById.mockResolvedValue(baseProject({
       composePath: "compose.yml", localPath: null,
