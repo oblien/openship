@@ -5144,6 +5144,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
           throw new AppError("A local tag or container still uses this registry image.", 409, "REGISTRY_IMAGE_STILL_REFERENCED");
         }
       } catch (error) {
+        observeCaughtError(error, "adapters/runtime/docker");
         failures.push(error);
       }
     }
