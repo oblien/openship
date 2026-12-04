@@ -132,21 +132,13 @@ export interface AnalyticsData {
   domain: string;
   summary: {
     totalRequests: number;
-    /**
-     * @deprecated Never was unique IPs — it's the non-static request count, which
-     * `pageRequests` now names correctly. Kept only so OverviewTab's existing card
-     * keeps rendering; new surfaces should read `pageRequests` (page views) or
-     * `uniqueVisitors` / `useAnalyticsGeo().visitors` (people).
-     */
-    uniqueIPs: number;
-    /** Non-static ("page") requests. Honest name for the old `uniqueIPs`. */
     pageRequests: number;
     /** Real distinct visitors when the source dedups, else null — see the response
      *  type. `useAnalyticsGeo().visitors` is the self-hosted answer. */
     uniqueVisitors: number | null;
     uniqueRequests: number;
     totalIPs: number;
-    uniqueIPsPercentage: string;
+    pageRequestsPercentage: string;
     firstRequest: string;
     lastRequest: string;
     timeRangeHours: number;
@@ -642,10 +634,6 @@ export function mapAnalyticsData(
     1,
     Math.ceil((new Date(lastRequest).getTime() - new Date(firstRequest).getTime()) / 3_600_000),
   );
-  // Legacy `uniqueIPs` = page requests, which is what it always actually was.
-  // Preserved (rather than switched to the real visitor count) so OverviewTab's
-  // existing card keeps showing the same number it always showed instead of
-  // silently changing meaning; only its LABEL was ever wrong.
   const pageRequests = summary.pageRequests ?? 0;
   const totalRequests = summary.totalRequests;
   return {
@@ -653,12 +641,11 @@ export function mapAnalyticsData(
     domain,
     summary: {
       totalRequests,
-      uniqueIPs: pageRequests,
       pageRequests,
       uniqueVisitors: summary.uniqueVisitors ?? null,
       uniqueRequests: totalRequests,
       totalIPs: totalRequests,
-      uniqueIPsPercentage:
+      pageRequestsPercentage:
         totalRequests > 0 ? ((pageRequests / totalRequests) * 100).toFixed(1) : "0.0",
       firstRequest,
       lastRequest,

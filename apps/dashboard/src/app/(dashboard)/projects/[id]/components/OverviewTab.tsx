@@ -117,11 +117,11 @@ export const OverviewTab = () => {
       }),
     },
     ...(detailedTraffic ? [{
-      label: t.projects.stats.uniqueIPs,
-      value: formatNumber(analyticsData?.summary?.uniqueIPs ?? 0),
-      icon: <UiIcon name="users" className="size-4" />,
-      subtext: interpolate(t.projects.stats.uniqueIPsSubtext, {
-        pct: String(analyticsData?.summary?.uniqueIPsPercentage ?? 0),
+      label: t.projects.stats.pageRequests,
+      value: formatNumber(analyticsData?.summary?.pageRequests ?? 0),
+      icon: <UiIcon name="file-text" className="size-4" />,
+      subtext: interpolate(t.projects.stats.pageRequestsSubtext, {
+        pct: String(analyticsData?.summary?.pageRequestsPercentage ?? 0),
       }),
     }] : []),
     {
