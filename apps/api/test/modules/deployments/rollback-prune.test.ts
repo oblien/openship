@@ -367,6 +367,11 @@ describe("prune — never deletes an image another retained release needs", () =
     h.serviceRows["p2-active"] = [{ imageRef: "ghcr.io/acme/api:v1", imageDigest: digest }];
     await prune("p1");
     expect(h.purged).not.toContainEqual({ id: "d1", imageRef: digest });
+    expect(h.retainedCleared).not.toContain("d1");
+    h.otherProjects = [];
+    await prune("p1");
+    expect(h.purged).toContainEqual({ id: "d1", imageRef: digest });
+    expect(h.retainedCleared).toContain("d1");
   });
 
   it("keeps a pulled service digest a retained release still references", async () => {

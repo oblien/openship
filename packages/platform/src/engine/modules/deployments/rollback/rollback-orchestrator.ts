@@ -545,13 +545,17 @@ async function pruneUnlocked(
 ): Promise<{ purged: number; failed: number }> {
   keep ??= await retainedArtifacts(project);
   const keptImages = keep.images;
+  const deferredImages = new Set<string>();
   async function removableImage(image: string | null) {
-    if (!image || keptImages.has(image)) return null;
+    if (!image || keptImages.has(image) || deferredImages.has(image)) return null;
     if (isPinnedImageDigest(image)) {
       const others = await repos.deployment.otherProjectsReferencingImage(project.id, image);
       for (const other of others) {
-        if ((await repos.deployment.listInFlightByProject(other.id)).length) return null;
-        if ((await retainedArtifacts(other)).images.has(image)) return null;
+        if ((await repos.deployment.listInFlightByProject(other.id)).length ||
+            (await retainedArtifacts(other)).images.has(image)) {
+          deferredImages.add(image);
+          return null;
+        }
       }
     }
     return image;
@@ -637,6 +641,11 @@ async function pruneUnlocked(
       } finally {
         if (!runtimeOverride) await runtime.dispose?.();
       }
+      // A peer may use the same digest on another daemon. Its eventual cleanup
+      // cannot be assumed to reclaim this copy. Revisit this release after the
+      // peer lets go; removing its already-expired containers is idempotent.
+      if (deferredImages.has(dep.imageRef ?? "") ||
+          serviceRows.some(row => deferredImages.has(row.imageDigest ?? "") || deferredImages.has(row.imageRef ?? ""))) continue;
       await repos.deployment.setArtifactRetainedAt(dep.id, null);
       purged += 1;
     } catch (err) {
