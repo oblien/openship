@@ -7,6 +7,7 @@ import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi } from "../mail-sending-context";
 import { usePlatform } from "@/context/PlatformContext";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { DataTable, RowActionsMenu } from "./_shared/data-table";
@@ -26,6 +27,7 @@ export function MailApiKeys({ domain, domainId, keys, loading, canCreate, onChan
   onChanged(): void;
   refreshAction: ReactNode;
 }) {
+  const sendingApi = useSendingApi();
   const { t, locale } = useI18n();
   const c = t.emails.cloudClient;
   const [issued, setIssued] = useState<IssuedKey | null>(null);
@@ -39,7 +41,7 @@ export function MailApiKeys({ domain, domainId, keys, loading, canCreate, onChan
 
   async function create() {
     if (!canCreate || domain?.state !== "ready") return;
-    const result = await execute(() => managedMailApi.issueKey(domain.id));
+    const result = await execute(() => sendingApi.issueKey(domain.id));
     if (result) {
       setIssued(result);
       onChanged();
@@ -81,7 +83,7 @@ export function MailApiKeys({ domain, domainId, keys, loading, canCreate, onChan
           ]}
           rowActions={key => <RowActionsMenu label={interpolate(t.emailsAdmin.shared.rowActions, { name: key.prefix })}
             actions={[{ id: "revoke", label: t.settings.tokens.revoke, variant: "danger", icon: <Icon name="trash" className="size-4" />, disabled: busy,
-              onClick: () => void execute(async () => { await managedMailApi.revoke(key.id); onChanged(); }),
+              onClick: () => void execute(async () => { await sendingApi.revoke(key.id); onChanged(); }),
             }]} />} />
       ) : (
         <div className="flex items-center gap-3 rounded-xl bg-card p-4">

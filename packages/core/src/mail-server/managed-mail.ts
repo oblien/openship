@@ -8,6 +8,11 @@ export type MailProduct = (typeof MAIL_PRODUCTS)[number];
 export const MAIL_PLACEMENTS = ["standard", "dedicated"] as const;
 export type MailPlacement = (typeof MAIL_PLACEMENTS)[number];
 
+/** An operator-funded VM can have its own namespace, independently of the grant order. */
+export function dedicatedVmNamespace(order: { reservedGrant?: true; fundedVmNamespace?: string }, billingNamespace: string) {
+  return (order.reservedGrant && order.fundedVmNamespace) || billingNamespace;
+}
+
 export const MAIL_PRODUCT_ICONS = {
   mailboxes: "mail",
   dedicated: "server",
@@ -24,6 +29,10 @@ export interface MailStorageOption {
 }
 export function dedicatedMailMonthlyCents(vmMonthlyCents: number, sendingMonthlyCents: number) {
   return vmMonthlyCents + sendingMonthlyCents;
+}
+
+export function mailTierRecipients(tier: { recipients: number; mailboxRecipients?: number }, product: MailProduct) {
+  return product === "mailboxes" ? tier.mailboxRecipients ?? tier.recipients : tier.recipients;
 }
 
 export function mailTierPrice(
@@ -57,3 +66,6 @@ export function emailPlansHref(
 export function changeMailPlanHref(target: string, organizationId?: string | null) {
   return emailPlansHref(null, organizationId) + "&changeMail=" + encodeURIComponent(target);
 }
+
+/** The public browser address chosen before the Webmail App is provisioned. */
+export type WebmailAddress = { mode: "free"; domain: string } | { mode: "custom"; customDomain: string };

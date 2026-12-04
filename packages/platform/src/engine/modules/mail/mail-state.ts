@@ -242,9 +242,9 @@ export interface PersistedDnsRecord {
  */
 export interface DnsRecordSet {
   mx: PersistedDnsRecord;
-  spf: PersistedDnsRecord;
+  spf?: PersistedDnsRecord;
   dkim?: PersistedDnsRecord;
-  dmarc: PersistedDnsRecord;
+  dmarc?: PersistedDnsRecord;
   /**
    * Extra records beyond the fixed set — the outbound-relay send-hop records
    * (SES DKIM CNAMEs + MAIL FROM) when this domain routes through the relay.

@@ -176,6 +176,20 @@ or `dig A app.example.com`. If your own lookup doesn't return the new value yet,
 that's a propagation delay, not an Openship problem.
 </Callout>
 
+## HTTP-01 returns 502 during certificate issuance
+
+With the Compose installation, OpenResty receives the validation request on public port 80.
+It forwards the challenge to Certbot on `127.0.0.1:49180` inside the edge's network namespace.
+Certbot opens that listener only while answering a challenge. A request to a made-up token
+between orders can therefore return 502 on a healthy installation.
+
+If a real order fails, open its certificate error and compare the hostname, IP and time with
+the request in `docker logs --since 5m openship-edge`. During a retry, check the listener
+from the edge with `docker exec openship-edge netstat -ltn`. If Certbot reports a bind conflict,
+identify the process using the port on the deployment server. Publishing port 49180 on the API
+would occupy the address Certbot needs. If the order never reaches the edge, check both the A
+and AAAA records and any proxy in front of the server.
+
 ## SSL stuck on "Provisioning" (or no certificate issued)
 
 <Callout type="error" title="Symptom / what you see">

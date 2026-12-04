@@ -142,7 +142,19 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   ];
 
   // ── Advanced fields (hidden behind toggle) ───────────────────────
+  const runtimeImageSupported = supportsRuntimeImageOverride({ ...config, workloadType: workload });
+  const generatedSubApp = config.projectType === "monorepo" && config.framework !== "docker" &&
+    supportsRuntimeImageOverride({ ...config, projectType: "app", workloadType: workload });
   const advancedFields: InputField[] = [
+    ...(runtimeImageSupported || generatedSubApp ? [{
+      key: 'runtimeInstallCommand',
+      label: bs.runtimeInstallCommandLabel,
+      placeholder: 'apt-get update && apt-get install -y postgresql-client',
+      description: bs.runtimeInstallCommandDesc,
+      type: 'text' as const,
+      optional: true,
+      icon: <UiIcon name="terminal" className="size-4" />,
+    }] : []),
     {
       key: 'rootDirectory',
       label: bs.sourceFolderLabel,
@@ -199,7 +211,6 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
     icon: <UiIcon name="select" className="size-4" />,
     source: 'config',
   };
-  const runtimeImageSupported = supportsRuntimeImageOverride({ ...config, workloadType: workload });
   const hasRuntimeOverrides = config?.runtimeVersion != null || config?.runtimeImage != null;
   const runtimeImageField: InputField = {
     key: 'runtimeImage',

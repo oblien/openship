@@ -105,6 +105,7 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
   const [packageManager, setPackageManager] = useState("");
   const [buildImage, setBuildImage] = useState("");
   const [installCommand, setInstallCommand] = useState("");
+  const [runtimeInstallCommand, setRuntimeInstallCommand] = useState("");
   const [buildCommand, setBuildCommand] = useState("");
   const [startCommand, setStartCommand] = useState("");
   const [outputDirectory, setOutputDirectory] = useState("");
@@ -140,6 +141,7 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
     setPackageManager(service.packageManager ?? "");
     setBuildImage(service.buildImage ?? "");
     setInstallCommand(service.installCommand ?? "");
+    setRuntimeInstallCommand(service.runtimeInstallCommand ?? "");
     setBuildCommand(service.buildCommand ?? "");
     setStartCommand(service.startCommand ?? "");
     setOutputDirectory(service.outputDirectory ?? "");
@@ -238,6 +240,7 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
           packageManager: packageManager.trim() || undefined,
           buildImage: buildImage.trim() || undefined,
           installCommand: installCommand.trim() || undefined,
+          runtimeInstallCommand: runtimeInstallCommand.trim(),
           buildCommand: buildCommand.trim() || undefined,
           startCommand: startCommand.trim() || undefined,
           outputDirectory: outputDirectory.trim() || undefined,
@@ -366,6 +369,14 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
                 value={installCommand}
                 onChange={(event) => setInstallCommand(event.target.value)}
                 placeholder="pnpm install --frozen-lockfile"
+                className={`${INPUT} font-mono`}
+              />
+            </Field>
+            <Field label={t.importProject.buildSettings.runtimeInstallCommandLabel}>
+              <input
+                value={runtimeInstallCommand}
+                onChange={(event) => setRuntimeInstallCommand(event.target.value)}
+                maxLength={1000}
                 className={`${INPUT} font-mono`}
               />
             </Field>

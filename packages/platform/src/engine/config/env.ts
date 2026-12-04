@@ -369,10 +369,13 @@ const envSchema = z.object({
 
   /* ---------- Oblien Cloud ---------- */
   OPENSHIP_MAIL_DEDICATED_FLEET: z.string().optional(),
+  OPENSHIP_MAIL_DEDICATED_PROVISIONER_TOKEN_ID: z.string().min(1).optional(),
   OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED: envBool("false"),
+  OPENSHIP_MAIL_SHARED_PILOT_ORGS: z.string().optional(),
   OPENSHIP_MAIL_DEDICATED_PILOT_ORGS: z.string().optional(),
   OPENSHIP_MAIL_ENGINES: z.string().optional(),
   OPENSHIP_MAIL_PLAN_GRANTS: z.string().optional(),
+  OPENSHIP_SYSTEM_MAIL_API_KEY: z.string().min(1).optional(),
   OBLIEN_CLIENT_ID: z.string().optional(),
   OBLIEN_CLIENT_SECRET: z.string().optional(),
   /** Control-plane endpoint. Override only for an Oblien staging installation. */

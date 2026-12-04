@@ -5,6 +5,7 @@
 
 # Dependencies + build output (rebuilt in-image)
 **/node_modules
+apps/email/server/mindwire/mindwire.tgz
 **/.next
 **/dist
 **/release-dist

@@ -488,6 +488,9 @@
       "composeOther": "{count} 个 compose 服务",
       "both": "{subApps} 和 {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "编辑 Compose 文件和项目构建设置。更改将在下次部署时生效。"
+    },
     "runtime": {
       "title": "运行时配置",
       "description": "在此保存配置。更改将在下次部署时生效。",

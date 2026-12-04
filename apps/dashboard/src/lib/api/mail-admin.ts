@@ -13,7 +13,7 @@ import type { RelayProviderId, MailCertificateStatus } from "@repo/core";
 import type { MailFail2banStatus, MailFail2banAction } from "@repo/contracts";
 import { api } from "./client";
 import { endpoints } from "./endpoints";
-import type { DnsRecords, DnsRecord, MailComponentStatus } from "./mail";
+import type { DnsRecords, MailComponentStatus } from "./mail";
 import type { DnsPlanResult, DnsProvisionResult } from "./dns";
 import type { BackupRun } from "./backups";
 
@@ -75,6 +75,7 @@ export type AdminDomain = Static<typeof MailDomainSchema>;
 
 export interface CreateDomainPayload {
   domain: string;
+  senderId?: string;
   description?: string;
   maxMailboxes?: number;
   maxAliases?: number;
@@ -105,12 +106,7 @@ export interface DomainDependents {
  */
 export interface AdditionalDomainDnsState {
   domain: string;
-  records: {
-    mx: DnsRecord;
-    spf: DnsRecord;
-    dkim: DnsRecord;
-    dmarc: DnsRecord;
-  };
+  records: DnsRecords;
   acknowledgedAt: string | null;
   createdAt: string;
 }

@@ -836,7 +836,12 @@ export async function getStatsHandler(c: Context) {
     return c.json({ error: "Server not found" }, 404);
   }
   try {
-    const stats = await getMailServerStats(serverId, c.req.query("excludeDomain"), workerTenant(c), c.req.query("inbox") === "1");
+    const stats = await getMailServerStats(serverId, {
+      excludeDomain: c.req.query("excludeDomain"),
+      excludeMailboxes: c.req.queries("excludeMailbox"),
+      namespace: workerTenant(c),
+      includeInbox: c.req.query("inbox") === "1",
+    });
     return c.json(stats);
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/admin.controller");

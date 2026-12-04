@@ -1,3 +1,4 @@
+import { withMailDatabaseTenant } from "@repo/platform/engine/modules/mail/tenant-session";
 import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { repos } from "@repo/db";
@@ -17,6 +18,7 @@ import type { Context } from "hono";
 import { AppError } from "@repo/core";
 import { ensureTenantDatabase } from "@repo/platform/engine/modules/mail/admin/tenant-database";
 import { assertTenantDomain, reserveVerifiedMailDomain } from "@repo/platform/engine/modules/mail/admin/tenant-domains";
+import { createDomainHandler } from "./admin/admin.controller";
 import { getAlias } from "./admin/aliases.service";
 import { getRequestContext } from "../../lib/request-context";
 import { permission } from "../../lib/permission";
@@ -29,7 +31,7 @@ const binding = z
   })
   .strict();
 
-export async function issueTenantAccess(c: Context) {
+async function operatorToken(c: Context) {
   const serverId = c.req.param("serverId")!;
   await permission.assert(getRequestContext(c), {
     resourceType: "mail_server",
@@ -40,14 +42,23 @@ export async function issueTenantAccess(c: Context) {
   const parent = parseBearerToken(c);
   if (ctx.principalKind !== "pat" || !ctx.sessionId.startsWith("pat:") || !parent)
     throw new AppError("Worker enrollment requires an operator access token.", 403);
+  return parent;
+}
+
+function tenantCredential(parent: string, serverId: string, namespace: string, serviceId: string) {
+  return MAIL_TENANT_TOKEN_PREFIX + createHmac("sha256", parent)
+    .update(JSON.stringify(["openship/shared-mail/v1", serverId, namespace, serviceId]))
+    .digest("base64url");
+}
+
+export async function issueTenantAccess(c: Context) {
+  const serverId = c.req.param("serverId")!;
+  const ctx = getRequestContext(c);
+  const parent = await operatorToken(c);
   const input = binding.safeParse(await readMailRequestBody(c));
   if (!input.success) throw new AppError("Invalid shared mail binding.", 400);
   const { namespace, serviceId, imapHost } = input.data;
-  const token =
-    MAIL_TENANT_TOKEN_PREFIX +
-    createHmac("sha256", parent)
-      .update(JSON.stringify(["openship/shared-mail/v1", serverId, namespace, serviceId]))
-      .digest("base64url");
+  const token = tenantCredential(parent, serverId, namespace, serviceId);
   const tokenHash = hashPatToken(token);
   await createProvisionLock("mail:tenant-enrollment:" + serverId).run(async () => {
     if (await repos.managedMail.tenantAccess(tokenHash)) {
@@ -70,6 +81,23 @@ export async function issueTenantAccess(c: Context) {
   });
   c.header("Cache-Control", "no-store");
   return c.json({ token });
+}
+
+/** An enrolled operator can confirm a provider-verified domain for its exact tenant.
+ * Reserve and create it under the same database policies as the ordinary TXT path. */
+export async function createVerifiedTenantDomain(c: Context) {
+  const server = c.req.param("serverId")!;
+  const namespace = workerTenant(c)!;
+  const parent = await operatorToken(c);
+  const hash = hashPatToken(tenantCredential(parent, server, namespace, c.req.param("serviceId")!));
+  const grant = await repos.managedMail.tenantAccess(hash);
+  if (!grant || grant.organizationId !== getRequestContext(c).organizationId)
+    throw new AppError("Mail service not found.", 404);
+  const { domain } = await c.req.json();
+  return withMailDatabaseTenant(namespace, async () => {
+    await reserveVerifiedMailDomain(server, namespace, domain);
+    return createDomainHandler(c);
+  });
 }
 
 /** Called only on the owning worker, after route authentication. A tenant

@@ -38,6 +38,7 @@ export interface MonorepoSubAppFields {
   rootDirectory?: string;
   /** Run after the shared workspace install. */
   installCommand?: string;
+  runtimeInstallCommand?: string;
   /** The build step for this sub-app. */
   buildCommand?: string;
   /** Long-running workload entrypoint. */

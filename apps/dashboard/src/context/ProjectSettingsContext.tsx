@@ -64,6 +64,7 @@ interface ProjectOptions {
   /** What a deploy would actually mount (declaration OR framework default). */
   resolvedVolumes?: string[];
   installCommand?: string;
+  runtimeInstallCommand?: string;
   startCommand?: string;
   productionPort?: string;
   rootDirectory?: string;
@@ -73,6 +74,7 @@ interface ProjectOptions {
 }
 
 interface BasicProjectData extends ProjectGitSource {
+  managedMailServiceId?: string;
   environmentType?: "production" | "preview" | "development";
   id: string;
   slug: string;
@@ -185,6 +187,7 @@ interface BuildData {
   volumes: string[] | null;
   resolvedVolumes: string[];
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   productionPort: string;
   buildImage: string;

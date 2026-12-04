@@ -2,6 +2,7 @@
 
 import { PlatformProvider } from "@/context/PlatformContext";
 import { MailAdminPanel } from "@/app/(dashboard)/emails/_components/admin/admin-panel";
+import { CloudMailClient } from "@/app/(dashboard)/emails/_components/cloud-mail-client";
 import type { MailSetupStatus } from "@/lib/api";
 
 // Real administration components with fictional domains and accounts. Mounted
@@ -15,7 +16,15 @@ const status: MailSetupStatus = {
 };
 const noop = () => {};
 
-export default function Preview() {
+export default function Preview({ managed }: { managed: boolean }) {
+  if (managed) return (
+    <PlatformProvider selfHosted={false} deployMode="cloud" authMode="cloud">
+      <div data-mail-capture className="bg-background text-foreground">
+        <CloudMailClient />
+      </div>
+    </PlatformProvider>
+  );
+
   return (
     <PlatformProvider selfHosted deployMode="desktop" authMode="none" hostDomain="opsh.io">
       <div className="min-h-[760px] bg-background p-8 text-foreground" data-mail-capture>

@@ -7,6 +7,7 @@ import { defaultUserSettings } from "../lib/schemas";
 import { unsnoozeThreads, snoozeThreads, type SendMailInput } from "../lib/imap-driver";
 import { mailboxAuth, mailboxCredentials, mailboxId, type MailboxCredentials } from "./identity";
 import { liveGrant, purgeExpiredGrants } from "./grants";
+import { SendRejected } from "../lib/outbound";
 import { mailRouteInternals } from "./messages";
 import { blockRemoteContent, sanitizeMailHtml } from "../lib/sanitize";
 
@@ -162,7 +163,7 @@ export function enqueueSend(
   const settings = { ...defaultUserSettings, ...prefs };
   const delay = settings.undoSendEnabled ? settings.undoSendTime * 1000 : 0;
   const job = insertJob(mailbox, "send", message, () => scheduledTime(scheduleAt, delay), options);
-  return { messageId: job.id, sendAt: job.dueAt, state: job.state };
+  return { messageId: job.id, sendAt: job.dueAt, state: job.state, error: job.error };
 }
 
 function sentMessageId(mailbox: MailboxCredentials, jobId: string) {
@@ -174,7 +175,7 @@ export function sendingInSent(mailbox: MailboxCredentials) {
   // Future deliveries and items awaiting approval belong in Scheduled.
   const jobs = schema.mailJob;
   const rows = db
-    .select({ id: jobs.id, mailboxId: jobs.mailboxId, payload: jobs.payload, state: jobs.state })
+    .select({ id: jobs.id, mailboxId: jobs.mailboxId, payload: jobs.payload, state: jobs.state, error: jobs.error, createdAt: jobs.createdAt })
     .from(jobs)
     .where(and(
       eq(jobs.mailboxId, mailboxId(mailbox)),
@@ -190,8 +191,19 @@ export function sendingInSent(mailbox: MailboxCredentials) {
     .all();
   return rows.map((row) => {
     const { message } = JSON.parse(decryptSecret(row.payload, context(row, "payload"))) as PreparedMessage;
-    return { messageId: sentMessageId(mailbox, row.id), subject: message.subject, state: row.state };
+    return {
+      messageId: sentMessageId(mailbox, row.id), subject: message.subject, to: message.to, sender: mailbox.email,
+      state: row.state, error: row.error, createdAt: row.createdAt,
+    };
   });
+}
+
+export function jobStatus(mailbox: MailboxCredentials, id: string) {
+  const jobs = schema.mailJob;
+  const status = db.select({ state: jobs.state, error: jobs.error }).from(jobs)
+    .where(and(eq(jobs.mailboxId, mailboxId(mailbox)), eq(jobs.id, id))).get();
+  if (!status) throw new TRPCError({ code: "NOT_FOUND", message: "Scheduled item not found" });
+  return status;
 }
 
 export function readJob(mailbox: MailboxCredentials, id: string) {
@@ -462,14 +474,20 @@ export async function runOutboxPass(now = Date.now()) {
           });
         } else throw new Error("Invalid job payload");
       }
-    } catch {
-      state = dispatched ? (row.kind === "send" ? "uncertain" : "pending") : "failed";
-      message =
-        state === "uncertain"
-          ? "Delivery could not be confirmed. Check Sent or the recipient before sending again."
-          : state === "pending"
-            ? "Could not wake these messages. We will retry when the mailbox is available."
-            : "Could not complete this item. Sign in again and retry from your mailbox.";
+    } catch (cause) {
+      if (row.kind === "send" && cause instanceof SendRejected) {
+        state = "failed";
+        message = cause.message;
+      } else if (dispatched && row.kind === "send") {
+        state = "uncertain";
+        message = "Delivery could not be confirmed. Check Sent or the recipient before sending again.";
+      } else if (dispatched) {
+        state = "pending";
+        message = "Could not wake these messages. We will retry when the mailbox is available.";
+      } else {
+        state = "failed";
+        message = "Could not complete this item. Sign in again and retry from your mailbox.";
+      }
     }
     db.update(schema.mailJob)
       .set({

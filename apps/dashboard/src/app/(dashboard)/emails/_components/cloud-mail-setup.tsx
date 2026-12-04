@@ -7,8 +7,9 @@ import { useI18n } from "@/components/i18n-provider";
 import { MailAdminPanel } from "./admin/admin-panel";
 import { MailWelcomeCard } from "./cloud-mail-access";
 
-export function CloudMailSetup({ data, busy, availabilityCheck, onActivate, onRetry, onDomainConnected, sendingHref, provisioning }: {
+export function CloudMailSetup({ data, limits, busy, availabilityCheck, onActivate, onRetry, onDomainConnected, sendingHref, provisioning, inboxDomainSetup, domainSetupHref, mailboxDomain }: {
   data: ManagedMailSummary;
+  limits?: ManagedMailSummary["limits"];
   busy: boolean;
   availabilityCheck: "idle" | "checking" | "checked";
   onActivate(placement: MailPlacement): void;
@@ -16,11 +17,14 @@ export function CloudMailSetup({ data, busy, availabilityCheck, onActivate, onRe
   onDomainConnected(nextHref: string): void;
   sendingHref(id?: string): string;
   provisioning?: ReactNode;
+  inboxDomainSetup?: ReactNode;
+  domainSetupHref?: string;
+  mailboxDomain?: string;
 }) {
   const { t } = useI18n();
   const copy = t.emails.cloudClient;
   const shared = data.hostingAvailable !== false;
-  const reserved = data.reservedHostingAvailable;
+  const reserved = !data.reservedGrant && data.reservedHostingAvailable;
   const unavailable = !shared && !reserved;
   const checking = availabilityCheck === "checking";
   const availability = availabilityCheck === "checked" ? copy.sharedStillUnavailable : copy.sharedUnavailable;
@@ -51,11 +55,11 @@ export function CloudMailSetup({ data, busy, availabilityCheck, onActivate, onRe
     </section>
   );
   return (
-    <MailAdminPanel managed limits={data.limits} sendingConfigured={data.sendingConfigured} onRefresh={onRetry}
+    <MailAdminPanel managed mailboxDomain={mailboxDomain} limits={limits} sendingConfigured={data.sendingConfigured} onRefresh={onRetry}
       setup={{
         hostingStatus,
-        mailboxes: <MailWelcomeCard title={copy.inboxOfferTitle} description={copy.includedInboxDescription}>
-          {provisioning ? <div className="mt-5 w-full">{provisioning}</div> : <>
+        inboxDomainSetup,
+        mailboxes: provisioning ?? <MailWelcomeCard title={copy.inboxOfferTitle} description={copy.includedInboxDescription}>
             {unavailable && <p role="status" aria-busy={checking} className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warning" />{availability}
             </p>}
@@ -65,9 +69,8 @@ export function CloudMailSetup({ data, busy, availabilityCheck, onActivate, onRe
                 <Link href={sendingHref()} scroll={false}>{copy.manageSending}<Icon name="arrow-right" className="rtl:rotate-180" /></Link>
               </Button>}
             </div>
-          </>}
         </MailWelcomeCard>,
-        senderDomains: { configured: !!data.sendingConfigured, sendingHref, onDomainConnected },
+        senderDomains: { configured: !!data.sendingConfigured, sendingHref, onDomainConnected, domainSetupHref },
       }} />
   );
 }

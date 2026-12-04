@@ -2,9 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { AppError, mailMonthlyCents, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
 import { z } from "zod";
-import { paidComputeCoverage } from "../billing/compute-coverage";
+import { computeMailCoverage } from "../billing/compute-coverage";
 import type { MailPlan } from "@repo/contracts/managed-mail";
-import { PAID_MAIL_PLANS, type MailProduct, type PaidMailPlan } from "@repo/core/managed-mail";
+import { mailTierRecipients, PAID_MAIL_PLANS, type MailProduct, type PaidMailPlan } from "@repo/core/managed-mail";
 import { env, runtimeTarget } from "../../config/env";
 import { getOblienBillingApi } from "../../lib/oblien-client";
 import { ensureCloudNamespace } from "../../lib/oblien-namespace";
@@ -14,6 +14,22 @@ import { createProvisionLock } from "../../lib/provision-lock";
 const paidPlan = z.enum(PAID_MAIL_PLANS);
 export const sendingNamespace = (org: string) =>
   "openship-mail-" + createHash("sha256").update(org).digest("hex").slice(0, 32);
+export function ensureMailNamespace(namespace: string) {
+  return ensureCloudNamespace({
+    name: "Openship Mail",
+    slug: namespace,
+    resource_limits: {
+      max_vms: 0,
+      max_vcpus: 0,
+      max_ram_mb: 0,
+      max_disk_gb: 0,
+      max_total_vcpus: 0,
+      max_total_ram_mb: 0,
+      max_total_disk_gb: 0,
+    },
+  });
+}
+
 export async function ensureMailAccount(org: string) {
   const namespace = sendingNamespace(org);
   await repos.managedMail.ensureAccount(org, namespace);
@@ -21,19 +37,7 @@ export async function ensureMailAccount(org: string) {
   if (!row || row.namespace !== namespace)
     throw new AppError("Unexpected mail account owner.", 409);
   if (!row.namespaceReady) {
-    await ensureCloudNamespace({
-      name: "Openship Mail",
-      slug: namespace,
-      resource_limits: {
-        max_vms: 0,
-        max_vcpus: 0,
-        max_ram_mb: 0,
-        max_disk_gb: 0,
-        max_total_vcpus: 0,
-        max_total_ram_mb: 0,
-        max_total_disk_gb: 0,
-      },
-    });
+    await ensureMailNamespace(namespace);
     await repos.managedMail.updateAccount(org, { namespaceReady: true });
   }
   return row;
@@ -104,36 +108,65 @@ export async function paidEmailPlan(
   return { plan, until, dedicated: false, sendingOnly: product.data === "sending" };
 }
 
-const grantSchema = z.record(
-  z.string(),
-  z
-    .object({
-      plan: paidPlan,
-      until: z.iso.datetime(),
-      dedicated: z.boolean().optional(),
-      sendingOnly: z.boolean().optional(),
-    })
-    .strict(),
-);
+const planGrant = z.object({
+  plan: paidPlan,
+  until: z.iso.datetime(),
+  dedicated: z.boolean().optional(),
+  fundedVm: z.object({
+    id: z.string().min(1),
+    namespace: z.string().regex(/^openship-mail-vm-[a-z0-9-]+$/),
+    storageGB: z.number().int().positive(),
+  }).strict().optional(),
+  sendingOnly: z.boolean().optional(),
+}).strict();
+
+function isReservedGrant(grant: z.infer<typeof planGrant>) {
+  return !!grant.dedicated && !grant.sendingOnly;
+}
+
+const grantSchema = z.record(z.string(), z.union([
+  planGrant,
+  z.array(planGrant).min(1).max(2).refine(
+    grants => new Set(grants.map(isReservedGrant)).size === grants.length,
+    "Each mail placement can have only one grant.",
+  ),
+])).refine(entries => {
+  const ids = new Set<string>();
+  const namespaces = new Set<string>();
+  for (const grant of Object.values(entries).flat()) {
+    const vm = grant.fundedVm;
+    if (!vm) continue;
+    if (!isReservedGrant(grant) || ids.has(vm.id) || namespaces.has(vm.namespace)) return false;
+    ids.add(vm.id);
+    namespaces.add(vm.namespace);
+  }
+  return true;
+}, "Funded VMs must be unique to one dedicated grant.");
 
 export interface MailEntitlement {
   plan: MailPlan;
   until: Date;
   dedicated: boolean;
   sendingOnly?: boolean;
-  allowance?: { recipients: number; dailyRecipients: number; domains: number };
+  allowance?: { recipients: number; dailyRecipients: number; domains: number; mailboxes?: number; storageMB?: number };
 }
+export function mailEntitlementLimits(grant: MailEntitlement) {
+  const plan = PRICING.mail.plans[grant.plan];
+  const product = grant.dedicated ? "dedicated" : grant.sendingOnly ? "sending" : "mailboxes";
+  return { ...plan, recipients: mailTierRecipients(plan, product), ...grant.allowance };
+}
+
 /** Read provider billing once when resolving both capabilities for a workspace. */
 export function mailEntitlements(org: string, readSubscription = () => paidEmailPlan(org)) {
   let subscription: ReturnType<typeof paidEmailPlan> | undefined;
-  let compute: ReturnType<typeof paidComputeCoverage> | undefined;
+  let compute: ReturnType<typeof computeMailCoverage> | undefined;
   return async (capability: "sending" | "mailboxes"): Promise<MailEntitlement | null> => {
-    const grant = configuredGrant(org, capability);
-    if (grant) return grant;
+    const grant = configuredGrant(org, false);
+    if (grant && (capability === "sending" || !grant.sendingOnly)) return grant;
     const paid = await (subscription ??= readSubscription());
     if (paid && (capability === "sending" || !paid.sendingOnly)) return paid;
-    const until = await (compute ??= paidComputeCoverage(org));
-    return until ? { plan: "included", until, dedicated: false } : null;
+    const benefit = await (compute ??= computeMailCoverage(org));
+    return benefit ? { plan: "included", ...benefit, dedicated: false } : null;
   };
 }
 
@@ -141,26 +174,29 @@ export function mailEntitlement(org: string, capability: "sending" | "mailboxes"
   return mailEntitlements(org)(capability);
 }
 
-function configuredGrant(org: string, capability: "sending" | "mailboxes"): MailEntitlement | null {
+function configuredGrant(org: string, dedicated: boolean) {
   let grants: z.infer<typeof grantSchema>;
   try {
     grants = grantSchema.parse(JSON.parse(env.OPENSHIP_MAIL_PLAN_GRANTS ?? "{}"));
   } catch {
     throw new AppError("Managed mail plan grants are misconfigured.", 503, "MAIL_PLAN_CONFIG");
   }
-  const grant = grants[org];
-  if (
-    grant &&
-    Date.parse(grant.until) > Date.now() &&
-    !(grant.sendingOnly && capability === "mailboxes")
-  )
+  const entry = grants[org];
+  if (!entry) return null;
+  const grant = (Array.isArray(entry) ? entry : [entry]).find(item => isReservedGrant(item) === dedicated);
+  if (grant && Date.parse(grant.until) > Date.now())
     return {
       plan: grant.plan,
       until: new Date(grant.until),
-      dedicated: !!grant.dedicated,
+      dedicated,
       sendingOnly: grant.sendingOnly,
+      ...(dedicated && grant.fundedVm && { fundedVm: grant.fundedVm }),
     };
   return null;
+}
+
+export function reservedMailGrant(org: string) {
+  return configuredGrant(org, true);
 }
 
 function emailReturnUrl(org: string) {
@@ -225,9 +261,16 @@ export async function mailCheckoutSummary(
   return { pendingPlan: intent.plan, pendingProduct: intent.product ?? "mailboxes" };
 }
 
+function pilotIncludes(list: string | undefined, org: string) {
+  return list?.split(",").some(id => id.trim() === org) === true;
+}
+
+export function sharedMailActivationEnabled(org: string) {
+  return env.OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED || pilotIncludes(env.OPENSHIP_MAIL_SHARED_PILOT_ORGS, org);
+}
+
 export function dedicatedMailEnrollmentEnabled(org: string) {
-  return env.OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED ||
-    !!env.OPENSHIP_MAIL_DEDICATED_PILOT_ORGS?.split(",").some(id => id.trim() === org);
+  return env.OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED || pilotIncludes(env.OPENSHIP_MAIL_DEDICATED_PILOT_ORGS, org);
 }
 
 export function assertHostedMailEnrollment(dedicatedOrg?: string) {

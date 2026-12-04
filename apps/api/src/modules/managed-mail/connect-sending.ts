@@ -19,7 +19,7 @@ export async function connectLinkedSending(
   return createProvisionLock("managed-mail:delivery:" + serviceId).run(async () => {
     const ctx = getRequestContext(c);
     if (!(await isServerInOrg(ctx, serviceId))) throw new AppError("Mail server not found.", 404);
-    const request = await linkedMailRequest(ctx);
+    const request = await linkedMailRequest(ctx, c.req.query("serviceId"));
     const remote = <T>(suffix: string, method = "GET") =>
       request<T>("/sending/" + suffix, { method });
     const domain = await remote<{ domain: string; state: string; disabled?: boolean }>(
@@ -78,7 +78,7 @@ export async function linkedApiRelayState(
 ) {
   const ctx = getRequestContext(c);
   if (!(await isServerInOrg(ctx, serverId))) throw new AppError("Mail server not found.", 404);
-  const request = await linkedMailRequest(ctx);
+  const request = await linkedMailRequest(ctx, c.req.query("serviceId"));
   const { domain } = await request<{ domain: string }>(
     "/sending/domains/" + encodeURIComponent(domainId),
   );

@@ -9,6 +9,7 @@ import { useTRPC } from "@/providers/query-provider";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AssistantHostingNotice } from "@/components/assistant/assistant-hosting-notice";
 import { ConnectAiDialog } from "@/components/settings/connect-ai-dialog";
 import { ConnectMailAgentDialog } from "@/components/settings/connect-mail-agent-dialog";
 
@@ -49,7 +50,7 @@ export default function AgentsPage() {
         <h1 className="text-xl font-semibold tracking-tight">AI & agents</h1>
       </header>
       {assistant.isPending && <Skeleton className="h-28 rounded-xl" />}
-      {(assistant.data?.permitted || assistant.isError) && <section aria-labelledby="assistant-heading" className="space-y-4">
+      {(assistant.data || assistant.isError) && <section aria-labelledby="assistant-heading" className="space-y-4">
         <div className="flex items-center gap-2">
           <MailIcon name="assistant" className="text-iconLight dark:text-iconDark" />
           <h2 id="assistant-heading" className="font-medium">
@@ -67,9 +68,7 @@ export default function AgentsPage() {
             </Button>
           </div>
         ) : !assistant.data.configured && !connected ? (
-          <p className="text-muted-foreground text-[13px]">
-            Ask your mail administrator to set up the assistant runtime on your mail server.
-          </p>
+          <AssistantHostingNotice {...assistant.data} />
         ) : (
           <div className="overflow-hidden rounded-xl border">
             <div className="flex flex-wrap items-center justify-between gap-4 p-4">

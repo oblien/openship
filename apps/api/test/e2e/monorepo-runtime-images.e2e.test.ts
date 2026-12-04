@@ -66,6 +66,7 @@ describeDockerE2E("monorepo service build and runtime toolchains", () => {
         runtimeImage: "ubuntu:22.04",
         localPath: dir,
         installCommand: "",
+        runtimeInstallCommand: "test ! -f /run/secrets/openship-build-env && printf ready > /usr/local/share/openship-runtime-tool",
         buildCommand: "",
         startCommand: "",
         outputDirectory: "",
@@ -81,7 +82,7 @@ describeDockerE2E("monorepo service build and runtime toolchains", () => {
         dep: { branch: "main", trigger: "manual" } as Deployment,
         snapshot,
         sessionId: id,
-        envVars: {},
+        envVars: { TEST_BUILD_VALUE: "fixture" },
         resources: UNLIMITED_RESOURCES,
         overrides: {
           ...resolveSubAppImages(service, snapshot),
@@ -128,6 +129,8 @@ describeDockerE2E("monorepo service build and runtime toolchains", () => {
         env: dockerEnv,
       });
       expect(npm.stdout.trim()).toMatch(/^\d+\./);
+      const tool = await exec("docker", ["exec", deployed.containerId!, "cat", "/usr/local/share/openship-runtime-tool"], { env: dockerEnv });
+      expect(tool.stdout).toBe("ready");
     },
   );
 });

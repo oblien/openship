@@ -13,6 +13,7 @@ import { ApplicationSettingsForm } from "@/components/project-settings/Applicati
 import { ProjectStatusBadge } from "@/components/shared/ProjectStatusBadge";
 import { RuntimeRoleConfigurationControl } from "@/components/services/RuntimeRoleConfiguration";
 import { RuntimeRolesCard } from "@/components/services/RuntimeRoles";
+import { useRuntimeRoles } from "@/hooks/useRuntimeRoles";
 import { canConfigureRuntimeRoles } from "@/lib/runtime-roles";
 import { applicationServiceRoute, projectApplication } from "@/lib/project-application";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
@@ -55,6 +56,7 @@ export function ProjectApplicationPanel({
   const [settingsBusy, setSettingsBusy] = useState(false);
   const busy = envBusy || settingsBusy;
   const [refreshing, setRefreshing] = useState(false);
+  const roles = useRuntimeRoles(id, projectData.activeDeploymentId, activeTab === "overview");
   useEffect(() => {
     setActiveTab(supported.includes(requested) ? requested : "overview");
     // The route can change through browser history without remounting the app.
@@ -73,7 +75,7 @@ export function ProjectApplicationPanel({
     setRefreshing(true);
     try {
       invalidateProjectCaches(id);
-      await onRefresh?.();
+      await Promise.all([onRefresh?.(), activeTab === "overview" && roles.refresh()]);
     } finally {
       setRefreshing(false);
     }
@@ -134,11 +136,13 @@ export function ProjectApplicationPanel({
             <Button
               variant="ghost"
               size="icon"
-              disabled={busy || refreshing}
+              className="size-8"
+              title={t.projects.services.refresh}
+              disabled={busy || refreshing || roles.loading}
               onClick={() => void refresh()}
               aria-label={t.projects.services.refresh}
             >
-              <Icon name="refresh" className={refreshing ? "animate-spin" : undefined} />
+              <Icon name="refresh" className={refreshing || roles.loading ? "motion-safe:animate-spin" : undefined} />
             </Button>
           </>
         }
@@ -170,7 +174,7 @@ export function ProjectApplicationPanel({
               ))}
             </dl>
           </section>
-          <RuntimeRolesCard projectId={id} deploymentId={projectData.activeDeploymentId} />
+          <RuntimeRolesCard projectId={id} runtime={roles} />
         </>
       )}
       {(envVisited || activeTab === "env") && (

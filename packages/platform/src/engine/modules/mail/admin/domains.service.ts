@@ -11,13 +11,14 @@
  * authoritative `mailbox` / `forwardings` tables.
  */
 
+import { managedInboxMx } from "@repo/contracts/managed-mail";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { validateMailDomain as validateDomain } from "../mail-domain";
 import { sshManager } from "../../../lib/ssh-manager";
 import { readState } from "../mail-state";
 import { provisionDomainDkim, genSecret } from "../mail.service";
 import { execute, queryOne, queryRows, q, qInt } from "./psql-runner";
-import { safeErrorMessage } from "@repo/core";
+import { publishedMailHostname, safeErrorMessage } from "@repo/core";
 import {
   buildDomainDnsRecords,
   recordDomainDns,
@@ -146,13 +147,6 @@ export async function createDomain(
   // records are about external senders finding the MX target and passing
   // SPF/DKIM/DMARC alignment.
   //
-  // The `mail.<installDomain>` MX target is the only hostname with an SSL
-  // cert + iRedMail config, so every additional domain shares it.
-  //
-  // DKIM provisioning is best-effort: if it fails, we still record the
-  // MX/SPF/DMARC banner so the operator can publish those, and the
-  // dnsWarning toast tells them what to fix.
-  // Self-hosted operators can request a postmaster for an additional domain.
   // On shared workers each mailbox is provisioned explicitly against the customer's plan.
   let postmasterPassword: string | undefined;
   let postmasterWarning: string | undefined;
@@ -180,71 +174,33 @@ export async function createDomain(
 
   let dnsWarning: string | undefined;
   try {
-    const { installDomain, dkimValue, dkimError, ipv4, ipv6, relayInclude } =
-      await sshManager.withExecutor(serverId, async (exec) => {
-        const state = await readState(exec);
-        const installDomain = state?.domain ?? null;
-        // A domain added while the relay routes ALL domains (scope="all", or a
-        // legacy relay with no scope) inherits the relay provider's SPF include
-        // so it can send through the relay immediately. "selected"-scope relays
-        // don't auto-enroll new domains — the operator adds them in the Sending
-        // tab, and that path republishes DNS via `applyRelayToState`.
-        const relay = state?.outboundRelay;
-        const relayInclude =
-          relay?.enabled && relay.scope !== "selected" ? relaySpfInclude(relay) : undefined;
-        // Pull the same IPs step 11 detected for the primary install so
-        // additional domains publish identical SPF shape: `mx ip4:… ip6:… -all`.
-        // Falling back to mx-only SPF (no IPs) still passes, but the explicit
-        // IPs make receivers skip an MX→A lookup and stay aligned during
-        // brief MX-resolution hiccups.
-        const records = (state?.dnsRecords ?? null) as Record<
-          string,
-          { value?: string } | undefined
-        > | null;
-        const ipv4 = typeof records?.a?.value === "string" ? records.a.value : null;
-        const ipv6 =
-          typeof records?.aaaa?.value === "string" ? records.aaaa.value : null;
-        if (!installDomain) {
-          return {
-            installDomain: null,
-            dkimValue: undefined,
-            dkimError: undefined,
-            ipv4,
-            ipv6,
-            relayInclude,
-          };
-        }
-        try {
-          const dkimValue = await provisionDomainDkim(exec, domain);
-          return { installDomain, dkimValue, dkimError: undefined, ipv4, ipv6, relayInclude };
-        } catch (err) {
-          observeCaughtError(err, "platform/engine/modules/mail/admin/domains.service");
-          return {
-            installDomain,
-            dkimValue: undefined,
-            dkimError: safeErrorMessage(err),
-            ipv4,
-            ipv6,
-            relayInclude,
-          };
-        }
-      });
-    if (!installDomain) {
-      dnsWarning =
-        "Mail state file is missing the primary install domain - DNS records for the new domain were not generated. Re-run the mail install or contact support.";
-    } else {
-      const records = buildDomainDnsRecords(
-        installDomain,
-        domain,
-        dkimValue,
-        ipv4,
-        ipv6,
-        { spfInclude: relayInclude },
-      );
-      await recordDomainDns(serverId, domain, records, postmasterPassword);
-      if (dkimError) {
-        dnsWarning = `Domain added, but DKIM provisioning failed: ${dkimError}. MX/SPF/DMARC records are still in the banner - DKIM can be added later.`;
+    const { records, dkimError } = await sshManager.withExecutor(serverId, async (exec) => {
+      const state = await readState(exec);
+      if (!state?.domain) throw new Error("The mail server has no installation domain.");
+      const mailHost = publishedMailHostname(state.domain, state.dnsRecords);
+      if (namespace !== undefined) {
+        // Shared inboxes receive here. The tenant's sending provider owns its signing keys.
+        return { records: { mx: managedInboxMx(domain, mailHost) } };
       }
+      const hostRecords = state.dnsRecords as Record<string, { value?: string }> | undefined;
+      const relay = state.outboundRelay;
+      const spfInclude = relay?.enabled && relay.scope !== "selected" ? relaySpfInclude(relay) : undefined;
+      let dkimValue: string | undefined;
+      let dkimError: string | undefined;
+      try {
+        dkimValue = await provisionDomainDkim(exec, domain);
+      } catch (err) {
+        observeCaughtError(err, "platform/engine/modules/mail/admin/domains.service");
+        dkimError = safeErrorMessage(err);
+      }
+      return {
+        records: buildDomainDnsRecords(mailHost, domain, dkimValue, hostRecords?.a?.value, hostRecords?.aaaa?.value, { spfInclude }),
+        dkimError,
+      };
+    });
+    await recordDomainDns(serverId, domain, records, postmasterPassword);
+    if (dkimError) {
+      dnsWarning = `Domain added, but DKIM provisioning failed: ${dkimError}. MX/SPF/DMARC records are still in the banner - DKIM can be added later.`;
     }
   } catch (err) {
     const message = safeErrorMessage(err);

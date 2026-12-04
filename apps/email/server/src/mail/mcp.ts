@@ -21,6 +21,10 @@ import { prepareMessage, sendInput } from "./messages";
 import { enqueueSend } from "./outbox";
 
 const requests = createRateLimiter({ windowMs: 60_000, max: 60 });
+export function takeMailMcpRequest(owner: string) {
+  return requests.hit(owner);
+}
+
 const folder = z
   .enum([
     "inbox",
@@ -189,7 +193,7 @@ mailMcpRoutes.all("/", async (c) => {
     c.header("WWW-Authenticate", 'Bearer realm="OpenShip Mail"');
     return c.json({ error: "A mailbox agent token is required" }, 401);
   }
-  const limit = requests.hit(access.grant.mailboxId);
+  const limit = takeMailMcpRequest(access.grant.mailboxId);
   if (!limit.ok) {
     c.header("Retry-After", String(limit.retryAfter));
     return c.json({ error: "Mailbox request limit reached" }, 429);

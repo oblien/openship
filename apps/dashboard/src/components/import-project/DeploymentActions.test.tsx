@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { baseDictionary } from "@/i18n";
 import { DEFAULT_CONFIG, INITIAL_STATE, createPublicEndpoint, normalizeComposeService, type DeploymentContextType } from "@/context/deployment/types";
-import { decodeSlug, encodeLocalSlug } from "@/utils/repoSlug";
+import { decodeSlug, encodeProjectSlug } from "@/utils/repoSlug";
 import { DeploymentActions, DeploymentConfigurationAction } from "./DeploymentActions";
 import { DeploymentHeader } from "./DeploymentHeader";
 import { getDeploymentSites } from "./deployment-sites";
@@ -64,15 +64,11 @@ function compose() {
 }
 
 describe("deployment destinations", () => {
-  it.each(["fixture", "release"])("preserves a %s source when reopening configuration", async (provider) => {
+  it.each(["fixture", "release"])("reopens configuration by project for a %s source", async (provider) => {
     Object.assign(deployment.config, { gitProvider: provider, owner: "group/team", repo: "app" });
     await act(async () => root.render(<DeploymentConfigurationAction />));
     const url = new URL(host.querySelector("a")!.href, "http://localhost");
-    expect(decodeSlug(url.pathname.slice("/deploy/".length))).toEqual(
-      provider === "release"
-        ? { kind: "project", projectId: "project" }
-        : { kind: "repo", provider, owner: "group/team", repo: "app" },
-    );
+    expect(decodeSlug(url.pathname.slice("/deploy/".length))).toEqual({ kind: "project", projectId: "project" });
   });
   it("shows Live · Verifying with published links and Stop, without allowing a competing redeploy", async () => {
     deployment.deploymentStatus = "verifying";
@@ -289,6 +285,6 @@ describe("shared deployment controls", () => {
     expect(host.querySelector('header nav a')?.getAttribute("href")).toBe("/projects/project/deployments");
     expect(host.querySelector("header")?.textContent).not.toContain("undefined/");
     await act(async () => root.render(<DeploymentConfigurationAction />));
-    expect(host.querySelector(`a[href^="/deploy/${encodeLocalSlug('/workspace/example')}"]`)).not.toBeNull();
+    expect(host.querySelector(`a[href^="/deploy/${encodeProjectSlug("project")}"]`)).not.toBeNull();
   });
 });

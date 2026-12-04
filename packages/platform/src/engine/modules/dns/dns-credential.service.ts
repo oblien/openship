@@ -329,7 +329,9 @@ async function classifyRecord(
   zone: DnsZone,
   desired: DnsRecordInput,
 ): Promise<{ action: RecordPlanAction; current?: string }> {
-  if (desired.append && !normalizeName(desired.name).endsWith(`.${normalizeName(zone.name)}`)) {
+  const name = normalizeName(desired.name);
+  const zoneName = normalizeName(zone.name);
+  if (desired.append && name !== zoneName && !name.endsWith(`.${zoneName}`)) {
     return { action: "conflict", current: "Outside the connected DNS zone" };
   }
   const existing = await provider.listRecords(credentials, zone.id, {
@@ -337,10 +339,13 @@ async function classifyRecord(
     type: desired.type,
   });
   const content = provider.formatContent?.(desired.type, desired.content) ?? desired.content;
-  const { target, conflict } = selectDnsRecord(existing, content, desired.append === true);
+  const { target, conflict } = selectDnsRecord(existing, content, desired);
   if (conflict) return { action: "conflict", current: `${existing.length} existing records` };
   if (!target) return { action: "create" };
-  if (target.content === content) return { action: "in-sync", current: target.content };
+  if (target.content === content && (desired.append || (
+    (desired.proxied === undefined || target.proxied === desired.proxied) &&
+    (desired.priority === undefined || target.priority === desired.priority)
+  ))) return { action: "in-sync", current: target.content };
   return { action: isOpenshipManaged(target) ? "update" : "adopt", current: target.content };
 }
 

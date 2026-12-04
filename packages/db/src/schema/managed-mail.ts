@@ -1,6 +1,7 @@
 import type { CloudSubscriptionChangeIntent, CloudWorkspaceOperation } from "./cloud-workspace";
-import type { MailPlacement, MailProduct, PaidMailPlan } from "@repo/core/managed-mail";
+import type { MailPlacement, MailProduct, PaidMailPlan, WebmailAddress } from "@repo/core/managed-mail";
 import {
+  index, integer, timestamp,
   pgTable,
   primaryKey,
   text,
@@ -36,14 +37,29 @@ export type DedicatedMailOrder = {
   memoryMB: number;
   diskGB: number;
   allowance?: { recipients: number; dailyRecipients: number; domains: number };
-  worker?: { id: string; origin: string };
-  /** Kept after app deletion so fulfillment never recreates a customer-deleted project. */
+  worker?: { id: string; origin: string; sshExpiresAt?: string; technicalDomain?: string; customerDns?: { ipv6: string; domain?: string } };
+  /** Retain the assignment after setup. A missing initial draft can be replaced during provisioning. */
   webmailProjectId?: string;
   webmailOwner?: "customer";
+  /** Recorded after the worker confirms a healthy, isolated mail engine and any requested SMTP relay. */
+  readyMailHost?: string;
+  bootstrapRelayKeyId?: string;
+  webmailAddress?: WebmailAddress;
+  /** An Apps installer draft waits for the user to confirm its first deployment. */
+  webmailDraft?: boolean | "apps";
+  /** A client started before engine setup cannot attest the final backend configuration. */
+  webmailPreviousDeploymentId?: string;
+  workerAccessDenied?: true;
+  reservedGrant?: true;
+  fundedVmNamespace?: string;
+  /** User input only. Installation reads the verified worker.customerDns.domain. */
+  inboxDomainDraft?: string;
+  /** Billing-authorized sender to connect when the installation is ready. */
+  inboxSenderId?: string;
 };
 
 export type MailChangeIntent = CloudSubscriptionChangeIntent & {
-  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner">;
+  nextOrder?: Omit<DedicatedMailOrder, "worker" | "purchase" | "webmailProjectId" | "webmailOwner" | "webmailAddress" | "webmailDraft" | "webmailPreviousDeploymentId" | "workerAccessDenied" | "reservedGrant" | "fundedVmNamespace" | "inboxDomainDraft" | "inboxSenderId">;
   restartWorkloads?: CloudWorkspaceOperation["restartWorkloads"];
 };
 
@@ -70,6 +86,7 @@ export const managedMailService = pgTable(
     engine: text("engine"),
     hostname: text("hostname"),
     shared: boolean("shared").notNull().default(false),
+    sendingEnabled: boolean("sending_enabled").notNull().default(false),
     provisioning: boolean("provisioning").notNull().default(false),
     cloudServerId: text("cloud_server_id").unique("managed_mail_service_cloud_server_id_key"),
     billingNamespace: text("billing_namespace").unique(),
@@ -80,8 +97,9 @@ export const managedMailService = pgTable(
     placement: text("placement").$type<MailPlacement>().notNull(),
   },
   (table) => [
-    uniqueIndex("managed_mail_default_service")
-      .on(table.organizationId)
+    unique("managed_mail_service_owner").on(table.organizationId, table.id),
+    uniqueIndex("managed_mail_placement_service")
+      .on(table.organizationId, table.placement)
       .where(sql`${table.billingNamespace} IS NULL`),
     uniqueIndex("managed_mail_pending_order")
       .on(table.organizationId)
@@ -121,6 +139,7 @@ export const managedMailAccount = pgTable("managed_mail_account", {
   namespaceReady: boolean("namespace_ready").notNull().default(false),
   sendingEnabled: boolean("sending_enabled").notNull().default(false),
   change: jsonb("subscription_change").$type<MailChangeIntent>(),
+  sendingBaseline: jsonb("sending_baseline").$type<{ at: string; month: number; pending: number; day: number; pendingDay?: number; outstanding?: number }>(),
   checkout: jsonb("checkout").$type<{
     key: string;
     plan: PaidMailPlan;
@@ -128,3 +147,51 @@ export const managedMailAccount = pgTable("managed_mail_account", {
     id?: string;
   }>(),
 });
+
+/** Shared is represented by a null service ID, including pre-isolation provider domains. */
+export const managedMailSender = pgTable("managed_mail_sender", {
+  organizationId: text("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  domain: text("domain").notNull(),
+  serviceId: text("service_id"),
+  providerId: text("provider_id"),
+  released: boolean("released").notNull().default(false),
+}, t => [primaryKey({ columns: [t.organizationId, t.domain] }), unique().on(t.organizationId, t.providerId),
+  foreignKey({ columns: [t.organizationId, t.serviceId], foreignColumns: [managedMailService.organizationId, managedMailService.id] })]);
+
+export const managedMailSubmission = pgTable("managed_mail_submission", {
+  organizationId: text("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  requestId: text("request_id").notNull(),
+  serviceId: text("service_id"),
+  payloadHash: text("payload_hash").notNull(),
+  recipients: integer("recipients").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  receiptId: text("receipt_id"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  status: text("status").$type<"pending" | "accepted" | "released">().notNull().default("pending"),
+}, t => [primaryKey({ columns: [t.organizationId, t.requestId] }), unique().on(t.organizationId, t.receiptId),
+  foreignKey({ columns: [t.organizationId, t.serviceId], foreignColumns: [managedMailService.organizationId, managedMailService.id] }),
+  check("managed_mail_submission_recipients", sql`${t.recipients} > 0`),
+  check("managed_mail_submission_status", sql`${t.status} IN ('pending', 'accepted', 'released')`),
+  index("managed_mail_submission_pending").on(t.checkedAt).where(sql`${t.status} = 'pending' AND ${t.receiptId} IS NOT NULL`),
+  index("managed_mail_submission_usage").on(t.organizationId, t.serviceId, t.createdAt)]);
+
+/** One immutable payment intent per owner and request, independent of subscription renewals. */
+export const managedMailPack = pgTable("managed_mail_pack", {
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  serviceId: text("service_id"),
+  requestId: text("request_id").notNull(),
+  namespace: text("namespace").notNull(),
+  returnUrl: text("return_url").notNull(),
+  recipients: integer("recipients").notNull(),
+  priceCents: integer("price_cents").notNull(),
+  checkoutId: text("checkout_id").unique(),
+  granted: integer("granted").notNull().default(0),
+  month: text("month"),
+  policyPending: boolean("policy_pending").notNull().default(false),
+  nextCheck: timestamp("next_check", { withTimezone: true }).defaultNow(),
+}, t => [unique().on(t.organizationId, t.requestId),
+  foreignKey({ columns: [t.organizationId, t.serviceId], foreignColumns: [managedMailService.organizationId, managedMailService.id] }),
+  check("managed_mail_pack_amount", sql`${t.priceCents} > 0 AND ${t.recipients} > 0 AND ${t.granted} BETWEEN 0 AND ${t.recipients}`),
+  index("managed_mail_pack_due").on(t.nextCheck),
+  index("managed_mail_pack_owner").on(t.organizationId, t.serviceId, t.month)]);
