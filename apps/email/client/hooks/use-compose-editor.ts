@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { useEditor, type KeyboardShortcutCommand, Extension, generateJSON } from '@tiptap/react';
 import { AutoComplete } from '@/components/create/editor-autocomplete';
 import { defaultExtensions } from '@/components/create/extensions';
@@ -148,6 +149,13 @@ const useComposeEditor = ({
   };
   autofocus?: boolean;
 }) => {
+  // TipTap installs its keymap for the editor's lifetime, while the composer
+  // can change the sender, recipients and schedule on every render.
+  const sendShortcut = useRef(onModEnter);
+  useLayoutEffect(() => {
+    sendShortcut.current = onModEnter;
+  }, [onModEnter]);
+
   const extensions = [
     ...defaultExtensions,
     Markdown,
@@ -202,13 +210,7 @@ const useComposeEditor = ({
       myInfo,
       sender,
     }),
-    ...(onModEnter
-      ? [
-          CustomModEnter((props) => {
-            return onModEnter(props);
-          }),
-        ]
-      : []),
+    ...(onModEnter ? [CustomModEnter((props) => sendShortcut.current?.(props) ?? false)] : []),
     ...(onTab
       ? [
           CustomModTab((props) => {
