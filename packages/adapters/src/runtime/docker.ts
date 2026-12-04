@@ -50,12 +50,13 @@ import {
   ensureProjectBuildCache, pruneManagedBuildCaches, touchProjectBuildCache,
   type BuildStorage,
 } from "./docker-build-cache";
-import { AppError, assertLocalHostExecutionAllowed, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
+import { AppError, canonicalRegistryDigest, assertLocalHostExecutionAllowed, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
 import { readServerStats } from "../system/server-stats";
 import { CUTOVER_SHARED_VOLUMES_ENV, decideCutover, newcomerName, parseSharedVolumeOptIn } from "./cutover";
 import { dockerServiceCutover, type DockerServiceCutover } from "./docker-service-cutover";
 import { generatedBuildIgnore } from "./docker-recipes/cache";
 import { createGzip } from "node:zlib";
+import { recordComponentImage } from "../system/component-image-retention";
 import { prepareProtectedBuildKitImage, requireProtectedBuildHost, PROTECTED_BUILDKIT_DRIVER_OPTIONS } from "./docker-buildkit-image";
 import { protectedBuildCacheHostExecutor } from "./docker-build-cache-executor";
 import { StringDecoder } from "node:string_decoder";
@@ -126,6 +127,20 @@ export function ownsBuiltImage(imageRef: string): boolean {
   // Docker Hub image such as `openship/agent:v1` as ours and allow cleanup to
   // untag registry content that this deployment never built.
   return /^openship\/[a-z0-9][a-z0-9._-]*:bld_[A-Za-z0-9_-]+$/.test(imageRef);
+}
+
+/**
+ * Is this reference pinned to one immutable registry digest (`repo@sha256:…`)?
+ *
+ * A release can re-pull this exact content. The caller checks retention and
+ * collectUnusedRegistryDigest checks daemon aliases and containers before removal.
+ *
+ * A bare image id (`sha256:…`) deliberately does not qualify: it is not
+ * re-pullable and may be an operator's locally built image that no registry
+ * can restore.
+ */
+export function isPinnedImageDigest(imageRef: string): boolean {
+  return canonicalRegistryDigest(imageRef) !== undefined;
 }
 
 /** Clamp a terminal window dimension to a sane min/max with default. */
@@ -1955,6 +1970,7 @@ export class DockerRuntime implements RuntimeAdapter {
           throw Object.assign(new AppError("The protected build worker could not start. Check rootful Linux Docker and IPv4/IPv6 packet-filter support; no repository build commands ran.",
             503, "BUILD_METADATA_PROTECTION_UNAVAILABLE"), { cause });
         }
+        if (this.transport.kind !== "cloud") await recordComponentImage(executor, "buildkit", buildWorker.containerName);
         await touchProjectBuildCache(cacheHost, config.projectId);
         log.log("Build metadata protection is active inside the project worker.\n");
         log.log(reused ? "Persistent build cache restored.\n" : "Starting a new persistent build cache.\n");
@@ -4823,6 +4839,26 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     return result;
   }
 
+  /** An old database receipt is only authority for the exact, still untagged
+   * registry artifact. Docker can untag a digest with another local alias. */
+  async collectUnusedRegistryDigest(ref: string): Promise<boolean> {
+    if (!isPinnedImageDigest(ref)) throw new Error("Registry cleanup requires an exact digest");
+    try {
+      const image = await this.inspectDeploymentImage(ref);
+      if (!matchingRegistryDigest(ref, image.RepoDigests) ||
+          image.RepoTags?.some(tag => tag !== "<none>:<none>" && canonicalRegistryDigest(tag) !== canonicalRegistryDigest(ref))) return false;
+      const containers = await this.docker.listContainers({ all: true, filters: { ancestor: [image.Id] } });
+      if (containers.length) return false;
+      await this.removeImage(ref);
+      return true;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (isDockerNotFoundError(error)) return true;
+      if ((error as { statusCode?: number }).statusCode === 409) return false;
+      throw error;
+    }
+  }
+
   async removeImage(imageRef: string): Promise<void> {
     // A path is not an image. Guarding at the verb — not only at the callers that
     // classify — is what makes issue #640 unrepeatable: dockerode would happily
@@ -5091,8 +5127,15 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     if (deployment.containerId) {
       await this.destroy(deployment.containerId).catch((err: unknown) => { observeCaughtError(err, "adapters/runtime/docker"); return failures.push(err); });
     }
-    if (deployment.imageRef && ownsBuiltImage(deployment.imageRef)) {
-      await this.removeImage(deployment.imageRef).catch((err: unknown) => { observeCaughtError(err, "adapters/runtime/docker"); return failures.push(err); });
+    if (deployment.imageRef) {
+      try {
+        if (ownsBuiltImage(deployment.imageRef)) await this.removeImage(deployment.imageRef);
+        else if (isPinnedImageDigest(deployment.imageRef) && !await this.collectUnusedRegistryDigest(deployment.imageRef)) {
+          throw new AppError("A local tag or container still uses this registry image.", 409, "REGISTRY_IMAGE_STILL_REFERENCED");
+        }
+      } catch (error) {
+        failures.push(error);
+      }
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {

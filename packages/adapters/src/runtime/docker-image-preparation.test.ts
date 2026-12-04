@@ -174,6 +174,13 @@ describe("registry provenance", () => {
     const canonical = `docker.io/library/postgres@sha256:${"c".repeat(64)}`;
     expect(matchingRegistryDigest(ref, [canonical])).toBe(canonical);
   });
+  it("selects the requested digest when one repository has multiple digests", () => {
+    const older = `redis@sha256:${"a".repeat(64)}`;
+    const newer = `docker.io/library/redis@sha256:${"b".repeat(64)}`;
+    const ref = newer.replace("docker.io/library/redis@", "redis:7@");
+    expect(matchingRegistryDigest(ref, [older, newer])).toBe(newer);
+    expect(matchingRegistryDigest(ref, [older])).toBeUndefined();
+  });
   it("keeps registry ports and repository namespaces distinct", () => {
     const canonical = `localhost:5000/team/api@sha256:${"c".repeat(64)}`;
     expect(matchingRegistryDigest("localhost:5000/team/api:latest", [canonical])).toBe(canonical);

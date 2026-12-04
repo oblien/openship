@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { buildCatalog } from "../packages/core/scripts/gen-catalog";
+import { buildPublicUrlLookup, resolvePublicUrlPlaceholders } from "../packages/core/src/service-routing";
 import { runAppPrepareCommand } from "../packages/platform/src/engine/modules/deployments/compose/app-prepare";
 
 const run = promisify(execFile);
@@ -24,7 +25,15 @@ export async function smokeMinio(): Promise<void> {
   const marker = randomUUID();
   const platform = process.env.CATALOG_TEST_PLATFORM;
   let volumeCreated = false;
-  const start = async () => {
+  const start = async (consoleUrl?: string) => {
+    const routes = new Map([[9000, "https://minio-s3.example.com"]]);
+    if (consoleUrl) routes.set(9001, consoleUrl);
+    const urls = buildPublicUrlLookup([{ name: service.name, primaryPort: 9001, routedUrls: routes }]);
+    const env = resolvePublicUrlPlaceholders(service.environment ?? {}, (name, port) =>
+      urls.get(port === undefined ? name : `${name}:${port}`),
+    );
+    if ((env.MINIO_BROWSER_REDIRECT_URL || undefined) !== consoleUrl)
+      throw new Error("The MinIO redirect URL must follow the console route");
     await docker(
       "run",
       "-d",
@@ -49,6 +58,7 @@ export async function smokeMinio(): Promise<void> {
       "OPENSHIP_BUCKET=uploads",
       "-e",
       "OPENSHIP_SMOKE_MARKER=" + marker,
+      ...Object.entries(env).filter(([, value]) => value !== "").flatMap(([key, value]) => ["-e", `${key}=${value}`]),
       service.image!,
       ...service.commandArgv!,
     );
@@ -65,6 +75,12 @@ export async function smokeMinio(): Promise<void> {
     await docker("exec", name, "sh", "-c", "mc ready local >/dev/null");
     // Test the web console as well as S3: a running container is not sufficient.
     await docker("exec", name, "sh", "-c", "wget -q -O /dev/null http://127.0.0.1:9001/");
+    const s3BrowserResponse = await docker(
+      "exec", name, "sh", "-c",
+      "wget -S -T 5 -O /dev/null -U 'Mozilla/5.0' http://127.0.0.1:9000/ 2>&1 || true",
+    );
+    if (!/HTTP\/\S+ 403\b/.test(s3BrowserResponse) || /HTTP\/\S+ 3\d\d/.test(s3BrowserResponse))
+      throw new Error("An anonymous browser request to S3 did not return Access Denied without redirecting");
   };
   try {
     await docker("pull", ...(platform ? ["--platform", platform] : []), service.image!);
@@ -79,7 +95,7 @@ export async function smokeMinio(): Promise<void> {
       "printf '%s' \"$OPENSHIP_SMOKE_MARKER\" | mc pipe local/uploads/persist.txt >/dev/null",
     );
     await docker("rm", "-f", name);
-    await start();
+    await start("https://minio-console.example.com");
     if ((await docker("exec", name, "sh", "-c", "mc cat local/uploads/persist.txt")) !== marker)
       throw new Error("Object did not survive container replacement");
     console.log("MinIO: catalog setup, console, authenticated S3 and persisted object passed");

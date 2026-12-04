@@ -26,6 +26,8 @@ export * from "./mail-image-ref";
 export {
   buildImageRef,
   isMutableImageRef,
+  imageRepository,
+  canonicalRegistryDigest,
   type BaseImageReceipt,
   type RuntimeImageReceipts,
   DOCKER_HUB_REGISTRY,
