@@ -47,6 +47,7 @@ import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { resolveOrgOwner } from "@repo/platform/engine/lib/org-actor";
 import { assertResourceInOrg } from "@repo/platform/engine/lib/resource-access";
 import { mapWithLimit } from "@repo/platform/engine/lib/map-with-limit";
+import { resolvePrivateGitHubImageRelease } from "@repo/platform/engine/lib/release-dist";
 import {
   driftMode,
   evaluateDrift,
@@ -579,7 +580,15 @@ export async function getProjectDrift(
   if (!hasDeployedSide(project)) return { supported: false };
   const deadline = Date.now() + FEED_BUDGET_MS;
   return withTimeout(
-    pollUpstream(ctx, project).then((upstream) => currentDrift(ctx, project, upstream, deadline)),
+    pollUpstream(ctx, project).then(async (upstream) => {
+      const source = project.releaseSource;
+      if (upstream.supported && upstream.mode === "release" && !upstream.pinned &&
+        upstream.latestVersion === null && source) {
+        const release = await resolvePrivateGitHubImageRelease(source, ctx);
+        if (release) return currentDrift(ctx, project, { ...upstream, latestVersion: release.version }, deadline);
+      }
+      return currentDrift(ctx, project, upstream, deadline);
+    }),
     FEED_BUDGET_MS,
     "Project update check timed out",
   ).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/updates/updates.service"); return ({ supported: false }); });

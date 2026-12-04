@@ -578,7 +578,7 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
 export async function applyReleaseSourceToSnapshot(
   project: Project,
   snapshot: DeploymentConfigSnapshot,
-  opts?: { version?: string },
+  opts?: { version?: string; ctx?: RequestContext },
 ): Promise<string> {
   const source = (project.releaseSource as ReleaseSource | null) ?? null;
   if (!source) {
@@ -591,7 +591,9 @@ export async function applyReleaseSourceToSnapshot(
 
   let release: Awaited<ReturnType<typeof resolveReleaseVersion>>;
   try {
-    release = await resolveReleaseVersion(source, { version: opts?.version });
+    release = await resolveReleaseVersion(source, opts?.ctx?.organizationId === project.organizationId
+      ? opts
+      : { version: opts?.version });
   } catch (err) {
     if (err instanceof ReleaseVersionUnavailableError) {
       throw new AppError(err.message, 424, "RELEASE_VERSION_UNAVAILABLE");
@@ -2077,7 +2079,7 @@ export async function requestBuildAccess(
   // (no build). Runs here, not in the sync buildConfigSnapshot, because the
   // cache-miss path downloads. Everything downstream sees a plain localPath deploy.
   if (isReleaseProvider(project.gitProvider)) {
-    await applyReleaseSourceToSnapshot(project, snapshot);
+    await applyReleaseSourceToSnapshot(project, snapshot, { ctx });
   }
 
   // Caller-supplied endpoints win. If the caller omitted them (an MCP/API deploy)
@@ -2580,6 +2582,7 @@ export async function redeployBuildSession(
     const canReplayFrozenImage = opts?.useExistingCommit && Boolean(frozenMeta?.releaseImageRef);
     if (!canReplayFrozenImage) {
       await applyReleaseSourceToSnapshot(project, meta, {
+        ctx,
         version: opts?.useExistingCommit
           ? (frozenMeta?.releaseTag ?? frozenMeta?.releaseVersion)
           : undefined,
@@ -3088,7 +3091,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // → prebuilt dist dir → snapshot.localPath, no build. A reused (rollback)
   // snapshot already froze its localPath + releaseVersion, so leave it untouched.
   if (!reuse && isReleaseProvider(project.gitProvider)) {
-    await applyReleaseSourceToSnapshot(project, snapshot, { version: data.releaseVersion });
+    await applyReleaseSourceToSnapshot(project, snapshot, { version: data.releaseVersion, ctx });
   }
 
   {

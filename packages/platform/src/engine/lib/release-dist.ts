@@ -25,6 +25,7 @@ export {
   resolveLatestReleaseTag,
   resolveLatestReleaseVersion,
   resolveLatestVersion,
+  resolvePrivateGitHubImageRelease,
   resolveReleaseVersion,
   ReleaseVersionUnavailableError,
   type ReleaseDistSpec,
