@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { repos } from "@repo/db";
+import { repos, type Project } from "@repo/db";
 
 /**
  * Record-only ("Remove from Openship only") delete contract.
@@ -24,12 +24,19 @@ import { repos } from "@repo/db";
  */
 
 const h = vi.hoisted(() => ({
+  cloud: false,
+  server: null as Record<string, unknown> | null,
   project: null as Record<string, unknown> | null,
   activeDeployments: [] as Array<{ id: string; status: string }>,
   activeDeploymentReadError: null as Error | null,
   keepDeploymentsActive: false,
   activeBackupRuns: [] as Array<{ id: string; status: string }>,
-  activeMigration: null as { id: string; status: string } | null,
+  activeMigration: null as {
+    id: string;
+    status: string;
+    executionStartedAt?: Date;
+    executionFinishedAt?: Date;
+  } | null,
   // Serves the active list once, then empty — so the quiesce poll converges
   // instead of burning the 5s timeout.
   listByProjectCalls: 0,
@@ -55,8 +62,10 @@ const h = vi.hoisted(() => ({
   ),
 
   claimDeletion: vi.fn(async () => true),
+  beginDeletionCleanup: vi.fn(async () => true),
   deleteHard: vi.fn(async () => {}),
   clearDeletionInProgress: vi.fn(async () => {}),
+  markDeletionFailed: vi.fn(async (_id: string, _error: string) => {}),
   listByGroup: vi.fn(async () => [{ id: "p1" }]),
   softDeleteGroup: vi.fn(async () => {}),
   orphanCreate: vi.fn(async (_row: Record<string, unknown>) => ({ id: "orphan-created" })),
@@ -85,12 +94,16 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@repo/db", () => ({
   repos: {
+    server: { getInOrganization: vi.fn(async () => h.server) },
     clusterDatabase: { list: vi.fn(async () => []) },
     project: {
       findById: vi.fn(async () => h.project),
+      findByGitRepo: vi.fn(async () => []),
       claimDeletion: h.claimDeletion,
+      beginDeletionCleanup: h.beginDeletionCleanup,
       deleteHard: h.deleteHard,
       clearDeletionInProgress: h.clearDeletionInProgress,
+      markDeletionFailed: h.markDeletionFailed,
       listByGroup: h.listByGroup,
     },
     projectGroup: { softDelete: h.softDeleteGroup },
@@ -106,7 +119,10 @@ vi.mock("@repo/db", () => ({
       transition: h.transitionBackupRun,
     },
     backupRestore: { listInFlightByProject: vi.fn(async () => []) },
-    dockerMigrationRun: { findActiveForProject: vi.fn(async () => h.activeMigration) },
+    dockerMigrationRun: {
+      findActiveForProject: vi.fn(async () => h.activeMigration),
+      findById: vi.fn(async () => h.activeMigration),
+    },
     orphanedResource: {
       create: h.orphanCreate,
       delete: h.orphanDelete,
@@ -127,6 +143,7 @@ vi.mock("@repo/platform/engine/modules/projects/project-cleanup.service", () => 
   hasPendingTimedOutCleanup: vi.fn(() => false),
 }));
 vi.mock("@repo/platform/engine/lib/project-runtime-lock", () => ({
+  withProjectStateLock: async (_id: string, work: () => Promise<unknown>) => work(),
   withProjectRuntimeLock: async (_projectId: string, run: () => Promise<unknown>) => run(),
 }));
 vi.mock("@repo/platform/engine/lib/openship-manifest-sync", () => ({
@@ -142,7 +159,7 @@ vi.mock("@repo/platform/engine/modules/github/github.service", () => ({ deleteWe
 vi.mock("@repo/platform/engine/modules/mail/webmail/webmail-install.service", () => ({
   cleanupWebmailInstall: h.cleanupWebmailInstall,
 }));
-vi.mock("@repo/platform/engine/config/index", () => ({ env: { CLOUD_MODE: false } }));
+vi.mock("@repo/platform/engine/config/index", () => ({ env: { get CLOUD_MODE() { return h.cloud; } } }));
 
 import { teardownProject, type TeardownStep } from "@repo/platform/engine/modules/projects/project-teardown";
 
@@ -155,7 +172,7 @@ const projectFixture = (over: Record<string, unknown> = {}) => ({
   slug: "app",
   framework: "nextjs",
   appTemplateId: null,
-  cloudWorkspaceId: null,
+  workspaceId: null,
   webhookId: null,
   gitOwner: null,
   gitRepo: null,
@@ -168,10 +185,13 @@ const stepOf = (steps: TeardownStep[], name: string) => steps.find((s) => s.step
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.cloud = false;
+  h.server = null;
   h.project = projectFixture();
   h.activeDeployments = [];
   h.activeDeploymentReadError = null;
   h.keepDeploymentsActive = false;
+  h.beginDeletionCleanup.mockResolvedValue(true);
   h.activeBackupRuns = [];
   h.activeMigration = null;
   h.listByProjectCalls = 0;
@@ -179,6 +199,17 @@ beforeEach(() => {
 });
 
 describe("teardownProject — dependency inspection", () => {
+  it("disconnects a hosted Manage project without touching customer containers, volumes or routes", async () => {
+    h.cloud = true;
+    h.project = projectFixture({ serverId: "customer-host" });
+    h.server = { id: "customer-host", organizationId: "org1", workspaceId: null, isLocal: false, purpose: "deployment" };
+    const result = await teardownProject(ctx, "p1", { force: false, recordOnly: true });
+    expect(result.rowDeleted).toBe(true);
+    expect(h.executeCleanup).not.toHaveBeenCalled();
+    expect(h.collectProjectManifest).not.toHaveBeenCalled();
+    expect(h.removeProjectFromServerManifests).not.toHaveBeenCalled();
+    expect(h.orphanCreate).not.toHaveBeenCalled();
+  });
   it.each([false, true])("keeps the project when its stored-data guard cannot be checked (recordOnly=%s)", async recordOnly => {
     vi.mocked(repos.project.findById).mockRejectedValueOnce(new Error("Database unavailable"));
     await expect(teardownProject(ctx, "p1", { force: true, recordOnly })).rejects.toThrow("Database unavailable");
@@ -188,8 +219,22 @@ describe("teardownProject — dependency inspection", () => {
   });
 });
 
-describe("teardownProject — the GitHub webhook step vs. repo write access", () => {
-  const linkedToRepo = { webhookId: 99, gitOwner: "acme", gitRepo: "production-api" };
+describe("teardownProject — repository webhooks", () => {
+  const linkedToRepo = { webhookId: "99", gitOwner: "acme", gitRepo: "production-api" };
+
+  it.each(["github", "gitlab"])("preserves a %s hook shared with another environment", async (gitProvider) => {
+    h.project = projectFixture({ ...linkedToRepo, gitProvider });
+    vi.mocked(repos.project.findByGitRepo).mockResolvedValueOnce([
+      { ...h.project, id: "staging" } as Project,
+    ]);
+    const result = await teardownProject(ctx, "p1", { force: true });
+    expect(repos.project.findByGitRepo).toHaveBeenCalledWith({
+      provider: gitProvider, namespace: "acme", name: "production-api",
+    });
+    expect(stepOf(result.steps, "github_webhook")?.details).toMatch(/shared/);
+    expect(h.deleteGitHubWebhook).not.toHaveBeenCalled();
+    expect(result.rowDeleted).toBe(true);
+  });
 
   it("a denial from the GitHub access gate is a SKIP, not a failed teardown", async () => {
     // Deleting the PROJECT is `project:admin`, which a member holds; deleting the
@@ -430,6 +475,39 @@ describe("teardownProject — force-orphan contract", () => {
     expect(res.canForceOrphan).toBe(true);
   });
 
+  it("keeps failed Cloud cleanup retryable without offering a forbidden force-orphan action", async () => {
+    h.project = projectFixture({ workspaceId: "ws1" });
+    h.collectProjectManifest.mockResolvedValueOnce({
+      projectId: "p1",
+      resources: [{ type: "route", ref: "app.opsh.io", label: "app route" }],
+    } as never);
+    h.executeCleanup.mockResolvedValueOnce({
+      total: 1,
+      succeeded: 0,
+      failed: [{ label: "app route", error: "provider unavailable" }],
+    } as never);
+
+    const result = await teardownProject(ctx, "p1", { force: false });
+
+    expect(result.rowDeleted).toBe(false);
+    expect(result.canForceOrphan).toBe(false);
+    expect(h.deleteHard).not.toHaveBeenCalled();
+    expect(h.orphanCreate).not.toHaveBeenCalled();
+    expect(h.clearDeletionInProgress).not.toHaveBeenCalled();
+    expect(h.markDeletionFailed).toHaveBeenCalled();
+    expect(stepOf(result.steps, "runtime_cleanup")?.error).toContain("provider unavailable");
+
+    h.collectProjectManifest.mockResolvedValueOnce({
+      projectId: "p1",
+      resources: [{ type: "route", ref: "app.opsh.io", label: "app route" }],
+    } as never);
+    h.executeCleanup.mockResolvedValueOnce({ total: 1, succeeded: 1, failed: [] });
+    const retried = await teardownProject(ctx, "p1", { force: false });
+    expect(retried.rowDeleted).toBe(true);
+    expect(h.executeCleanup).toHaveBeenCalledTimes(2);
+    expect(h.orphanCreate).not.toHaveBeenCalled();
+  });
+
   it("does not offer force-orphan when manifest collection itself fails", async () => {
     h.collectProjectManifest.mockRejectedValueOnce(new Error("deployment metadata unavailable"));
 
@@ -518,7 +596,7 @@ describe("teardownProject — record-only delete touches nothing on the server",
   });
 
   it("ignores recordOnly for a cloud project — Oblien resources must be reclaimed", async () => {
-    h.project = projectFixture({ cloudWorkspaceId: "ws1" });
+    h.project = projectFixture({ workspaceId: "ws1" });
 
     await teardownProject(ctx, "p1", { force: false, recordOnly: true });
 
@@ -555,7 +633,7 @@ describe("teardownProject — cluster namespace cleanup", () => {
         resources: hasWorkloads
           ? [{ type: "container", ref: "k8s:release", label: "application" }]
           : [],
-        runtimes: [{ name: "kubernetes", cleanupProject: vi.fn() }],
+        runtimes: [{ name: "kubernetes", supports: (cap: string) => cap === "clusterStatus", cleanupProject: vi.fn() }],
       };
       h.collectProjectManifest.mockResolvedValueOnce(manifest as never);
 
@@ -575,7 +653,7 @@ describe("teardownProject — cluster namespace cleanup", () => {
       organizationId: "org1",
       projectCleanup: true,
       resources: [],
-      runtimes: [{ name: "kubernetes", cleanupProject: vi.fn() }],
+      runtimes: [{ name: "kubernetes", supports: (cap: string) => cap === "clusterStatus", cleanupProject: vi.fn() }],
     } as never);
     h.executeCleanup.mockResolvedValueOnce({
       total: 1,
@@ -589,7 +667,8 @@ describe("teardownProject — cluster namespace cleanup", () => {
     expect(result.canForceOrphan).toBe(false);
     expect(stepOf(result.steps, "runtime_cleanup")?.error).toContain("Persistent storage remains");
     expect(h.deleteHard).not.toHaveBeenCalled();
-    expect(h.clearDeletionInProgress).toHaveBeenCalled();
+    expect(h.clearDeletionInProgress).not.toHaveBeenCalled();
+    expect(h.markDeletionFailed).toHaveBeenCalled();
   });
 });
 
@@ -866,6 +945,105 @@ describe("teardownProject — deferred multi-target cleanup", () => {
     );
     expect(h.deleteHard).not.toHaveBeenCalled();
     expect(h.orphanDelete).toHaveBeenCalledWith("tracked-before-failure");
-    expect(h.clearDeletionInProgress).toHaveBeenCalledWith("p1");
+    expect(h.clearDeletionInProgress).not.toHaveBeenCalled();
+    expect(h.markDeletionFailed).toHaveBeenCalled();
   });
 });
+
+describe("teardownProject — durable deletion intent", () => {
+  it("does not remove resources if the cleanup fence could not be persisted", async () => {
+    h.beginDeletionCleanup.mockResolvedValueOnce(false);
+    await expect(teardownProject(ctx, "p1", { force: false })).rejects.toMatchObject({
+      code: "PROJECT_CLEANUP_NOT_CLAIMED",
+    });
+    expect(h.executeCleanup).not.toHaveBeenCalled();
+    expect(h.deleteGitHubWebhook).not.toHaveBeenCalled();
+    expect(h.deleteHard).not.toHaveBeenCalled();
+    expect(h.clearDeletionInProgress).toHaveBeenCalledWith("p1");
+  });
+
+  it("does not infer failure recovery policy from the presence of a validation callback", async () => {
+    h.collectProjectManifest.mockRejectedValueOnce(new Error("cleanup unavailable"));
+    const result = await teardownProject(ctx, "p1", {
+      force: false,
+      validateConfiguration: async () => {},
+    });
+    expect(result.rowDeleted).toBe(false);
+    expect(h.clearDeletionInProgress).not.toHaveBeenCalled();
+    expect(h.markDeletionFailed).toHaveBeenCalledWith(
+      "p1",
+      expect.stringContaining("cleanup unavailable"),
+    );
+  });
+
+  it("keeps failed cleanup fenced and a later retry can finish", async () => {
+    h.project = projectFixture({ activeDeploymentId: "ready-release" });
+    h.collectProjectManifest.mockResolvedValueOnce({
+      projectId: "p1",
+      resources: [{ type: "container", ref: "c1", label: "container c1" }],
+    } as never);
+    h.executeCleanup.mockResolvedValueOnce({
+      total: 1,
+      succeeded: 0,
+      failed: [{ label: "Project storage", error: "cache in use" }],
+    } as never);
+    const failed = await teardownProject(ctx, "p1", { force: false });
+    expect(failed.rowDeleted).toBe(false);
+    expect(h.clearDeletionInProgress).not.toHaveBeenCalled();
+    expect(h.markDeletionFailed).toHaveBeenCalledWith(
+      "p1",
+      expect.stringContaining("cache in use"),
+    );
+    h.project = projectFixture({
+      deletionInProgress: true,
+      lifecycleOperation: { kind: "delete", status: "failed", error: "cache in use" },
+    });
+    const retry = await teardownProject(ctx, "p1", { force: false });
+    expect(retry.rowDeleted).toBe(true);
+    expect(h.deleteHard).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { kind: "delete", status: "running" },
+    { kind: "delete", status: "failed", error: "cleanup interrupted" },
+  ])(
+    "does not reopen a $status cleanup when a retry preflight fails",
+    async (lifecycleOperation) => {
+      h.project = projectFixture({ deletionInProgress: true, lifecycleOperation });
+      h.activeDeploymentReadError = new Error("work table unavailable");
+      await expect(teardownProject(ctx, "p1", { force: false })).rejects.toThrow(
+        "work table unavailable",
+      );
+      expect(h.clearDeletionInProgress).not.toHaveBeenCalled();
+      expect(h.markDeletionFailed).toHaveBeenCalledWith("p1", "work table unavailable");
+    },
+  );
+});
+
+it.each(["partial", "awaiting_cutover", "cutover"])(
+  "rejects a parked %s migration immediately without selecting a retention policy",
+  async (status) => {
+    vi.useFakeTimers();
+    try {
+      h.activeMigration = {
+        id: "migration-parked",
+        status,
+        executionStartedAt: new Date(0),
+        executionFinishedAt: new Date(1000),
+      };
+      const res = await teardownProject(ctx, "p1", { force: true, wipeVolumes: true });
+      expect(res.rejection).toBe("active_work");
+      expect(res.rowDeleted).toBe(false);
+      expect(stepOf(res.steps, "cancel_in_flight")?.error).toMatch(/Settings → Advanced/);
+      expect(stepOf(res.steps, "cancel_in_flight")?.error).not.toMatch(/Timed out/);
+      expect(h.cancelMigration).not.toHaveBeenCalled();
+      expect(h.beginDeletionCleanup).not.toHaveBeenCalled();
+      expect(h.collectProjectManifest).not.toHaveBeenCalled();
+      expect(h.executeCleanup).not.toHaveBeenCalled();
+      expect(h.orphanCreate).not.toHaveBeenCalled();
+      expect(h.clearDeletionInProgress).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

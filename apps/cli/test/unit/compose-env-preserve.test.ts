@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
@@ -21,6 +22,7 @@ const h = vi.hoisted(() => ({
   existing: new Set<string>(),
   written: new Map<string, string>(),
   composeCalls: [] as string[][],
+  failHealthWait: false,
   /** `docker ps` rows for the port query: "<config_files>\t<published ports>". */
   dockerPsPorts: "",
   /** Postgres data volumes this box already has, by full volume name. */
@@ -69,7 +71,10 @@ vi.mock("node:child_process", () => ({
   execFile: (_c: unknown, _a: unknown, cb: (e: null, o: { stdout: string }) => void) =>
     cb(null, { stdout: "" }),
   spawnSync: (cmd: string, args: string[] = []) => {
-    if (cmd === "docker" && args[0] === "compose") h.composeCalls.push(args);
+    if (cmd === "docker" && args[0] === "compose") {
+      h.composeCalls.push(args);
+      if (h.failHealthWait && args.includes("--wait")) return { status: 1, stdout: "", stderr: "service unhealthy" };
+    }
     // `docker volume inspect <name>`. Empty by default, so the password-reconcile path
     // stays out of the compose sequences most of these tests assert on.
     if (cmd === "docker" && args[0] === "volume") {
@@ -267,6 +272,7 @@ beforeEach(() => {
   h.existing = new Set([DOCKER_SOCK]);
   h.written = new Map();
   h.composeCalls = [];
+  h.failHealthWait = false;
   h.dockerPsPorts = "";
   h.dbVolumes = new Set();
   h.volumeInspectError = null;
@@ -789,7 +795,8 @@ describe("compose port resolution", () => {
     expect(file).toContain(
       "${OPENSHIP_BIND_ADDR:-127.0.0.1}:${DASHBOARD_PORT:-3001}:${DASHBOARD_PORT:-3001}",
     );
-    expect(file).not.toContain("0.0.0.0");
+    const spec = parseYaml(file);
+    expect([...spec.services.api.ports, ...spec.services.dashboard.ports].join(" ")).not.toContain("0.0.0.0");
     // A local install leaves the key out entirely → the loopback fallback applies.
     expect(writtenEnv().OPENSHIP_BIND_ADDR).toBeUndefined();
   });
@@ -899,6 +906,83 @@ describe("composeUp — operator-set variables survive a re-run (#485)", () => {
   });
 });
 
+/**
+ * The `.env` is read the way Docker Compose reads it, because Compose is what the stack
+ * actually runs with. Compose accepts CRLF line endings (a file saved by a Windows editor)
+ * and lowercase keys (`http_proxy`, `no_proxy`, the spelling most tools look for), so a
+ * reader that skipped either one treated a working install as half-configured: `up`
+ * deleted the lowercase keys on the next regenerate, and a CRLF file read as empty.
+ */
+describe("the .env is read like Docker Compose reads it", () => {
+  /** Seed the exact bytes of `.env`, line endings included. */
+  const seedRawEnv = (text: string) => {
+    h.written.set(composePaths.env, text);
+    h.existing.add(composePaths.env);
+    h.existing.add(composePaths.file);
+  };
+  const crlf = (env: Record<string, string>) =>
+    Object.entries(env)
+      .map(([k, v]) => `${k}=${v}\r\n`)
+      .join("");
+
+  it("keeps lowercase operator keys across a re-run (#485)", async () => {
+    seedEnv({
+      ...CONFIGURED,
+      http_proxy: "http://proxy.internal:3128",
+      no_proxy: "localhost,127.0.0.1",
+    });
+    expect((await composeUp({})).ok).toBe(true);
+
+    // Raw text, not writtenEnv(): that helper only parses uppercase keys.
+    const lines = (h.written.get(composePaths.env) ?? "").split("\n");
+    expect(lines).toContain("http_proxy=http://proxy.internal:3128");
+    expect(lines).toContain("no_proxy=localhost,127.0.0.1");
+  });
+
+  it("reads the configured ports from a CRLF .env", async () => {
+    seedRawEnv(crlf(CONFIGURED));
+    expect(composeEnvPorts()).toEqual({ api: 4100, dashboard: 3100 });
+  });
+
+  it("keeps the secrets of a CRLF .env instead of refusing to rotate them", async () => {
+    seedRawEnv(crlf(CONFIGURED));
+    h.dbVolumes.add("openship_postgres_data");
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await composeUp({});
+    err.mockRestore();
+
+    expect(res.ok).toBe(true);
+    const env = writtenEnv();
+    expect(env.POSTGRES_PASSWORD).toBe("pg-secret");
+    expect(env.BETTER_AUTH_SECRET).toBe("auth-secret");
+    expect(env.INTERNAL_TOKEN).toBe("internal-secret");
+    expect(env.API_PORT).toBe("4100");
+    // No stray carriage return carried into a value.
+    expect(h.written.get(composePaths.env)).not.toContain("\r");
+  });
+
+  it("lists preserved operator settings without exposing their values in the dry-run plan", () => {
+    seedEnv({
+      ...CONFIGURED,
+      http_proxy: "http://fixture-user:fixture-password@proxy.internal:3128",
+      registry_password: "fixture-registry-password",
+      aws_secret_access_key: "fixture-access-key",
+      CUSTOM_OPTION: "fixture-operator-value",
+    });
+    const plan = composePlan({});
+    expect(plan.settings).toEqual(
+      expect.arrayContaining([
+        { key: "http_proxy", value: "<preserved>" },
+        { key: "registry_password", value: "<preserved>" },
+        { key: "aws_secret_access_key", value: "<preserved>" },
+        { key: "CUSTOM_OPTION", value: "<preserved>" },
+        { key: "API_PORT", value: "4100" },
+      ]),
+    );
+    expect(plan.newSecrets).toEqual([]);
+  });
+});
+
 describe("composeUpdate", () => {
   it("repins the version, regenerates both files, and keeps the config", async () => {
     seedEnv(CONFIGURED);
@@ -914,6 +998,37 @@ describe("composeUpdate", () => {
     // New images + a recreate, in that order.
     expect(verbs()).toContainEqual(["pull"]);
     expect(verbs().at(-1)?.slice(0, 3)).toEqual(["up", "-d", "--force-recreate"]);
+  });
+  it("recreates only application services and waits for readiness when the target env is already saved", async () => {
+    seedEnv({ ...CONFIGURED, OPENSHIP_VERSION: "0.4.6" });
+    expect(await composeUpdate("0.4.6")).toEqual({ applied: true, refused: false });
+    const up = verbs().at(-1)!;
+    expect(up).toContain("--force-recreate");
+    expect(up).toContain("--wait");
+    expect(up).toContain("--wait-timeout");
+    expect(up.slice(-3)).toEqual(["api", "dashboard", "edge"]);
+    expect(up).not.toContain("postgres");
+    expect(up).not.toContain("redis");
+    const spec = parseYaml(h.written.get(composePaths.file)!);
+    expect(spec.services.dashboard.environment.HOSTNAME).toBe("0.0.0.0");
+    expect(spec.services.dashboard.healthcheck.test).toContain("node");
+    expect(spec.services.edge.depends_on).toEqual({
+      api: { condition: "service_healthy" },
+      dashboard: { condition: "service_healthy" },
+    });
+  });
+
+  it("does not report an applied update when the new services fail readiness", async () => {
+    seedEnv(CONFIGURED);
+    h.failHealthWait = true;
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await composeUpdate("0.4.6")).toEqual({ applied: false, refused: false });
+      expect(writtenEnv().POSTGRES_PASSWORD).toBe(CONFIGURED.POSTGRES_PASSWORD);
+      expect(writtenEnv().BETTER_AUTH_SECRET).toBe(CONFIGURED.BETTER_AUTH_SECRET);
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("is a no-op when there's no compose install", async () => {
@@ -1715,10 +1830,13 @@ describe("composeUp — the host channel is provisioned out loud (#509)", () => 
     seedHostKey();
     h.channelAuth = () => ({ status: 0, stdout: "openship-sudo=refused\n", stderr: "" });
 
-    await composeUp({});
+    // Select a non-root session explicitly: the test runner may itself be root,
+    // whose SSH login already has privilege and needs no sudo warning.
+    await composeUp({ hostSshUser: "ops" });
 
     // A working channel, so it IS written — just one with no route to root.
     expect(writtenEnv().OPENSHIP_HOST_SSH_HOST).toBe("host.docker.internal");
+    expect(writtenEnv().OPENSHIP_HOST_SSH_USER).toBe("ops");
     expect(warned.join("\n")).toContain("no route to it");
   });
 

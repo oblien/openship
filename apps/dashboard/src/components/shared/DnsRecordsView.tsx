@@ -1,22 +1,12 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-/**
- * Shared DNS-records grid. Renders the 4 required records (MX/SPF/DKIM/
- * DMARC) plus optional A/AAAA host records.
- *
- * Used in two places:
- *   - The DKIM hold banner (`/emails` page) while the install is paused.
- *   - The Mail tab's ProvisionedView (server detail page) as a permanent
- *     reference card - so the user can re-copy a record they botched at
- *     publication time without SSHing to the VPS to read the state file.
- *
- * Same component, same UX in both places (Type chip, short-form Name,
- * copy buttons).
- */
-
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/clipboard";
+import { cn } from "@/lib/utils";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { DnsRecord, DnsRecords } from "@/lib/api";
 
@@ -55,9 +45,11 @@ export function recordsToList(records: DnsRecords): DnsRecord[] {
 
 // ─── Components ──────────────────────────────────────────────────────────────
 
+export type DisplayDnsRecord = DnsRecord & { badge?: ReactNode; note?: ReactNode };
+
 interface DnsRecordsViewProps {
-  records: DnsRecords;
-  domain: string;
+  records: DnsRecords | DisplayDnsRecord[];
+  domain?: string;
   /** Grid columns at lg+. Default 2; pass 1 for a tighter sidebar layout. */
   columns?: 1 | 2;
 }
@@ -71,14 +63,17 @@ export function DnsRecordsView({
   domain,
   columns = 2,
 }: DnsRecordsViewProps) {
-  const rows = recordsToList(records);
+  const { t } = useI18n();
+  const rows: DisplayDnsRecord[] = Array.isArray(records) ? records : recordsToList(records);
   const colsClass = columns === 1 ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-2";
   return (
-    <div className={`grid ${colsClass} gap-3`}>
-      {rows.map((rec, i) => (
-        <DnsRecordCard key={i} rec={rec} domain={domain} />
+    <ul aria-label={t.emailsAdmin.dns.heading} className={`grid ${colsClass} gap-3`}>
+      {rows.map(rec => (
+        <li key={recordKey(rec)} className="grid min-w-0">
+          <DnsRecordCard rec={rec} domain={domain} />
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 
@@ -86,24 +81,12 @@ export function DnsRecordCard({
   rec,
   domain,
 }: {
-  rec: DnsRecord;
-  domain: string;
+  rec: DisplayDnsRecord;
+  /** DNS zone for relative names. Omit when the authoritative zone is unknown. */
+  domain?: string;
 }) {
   const { t } = useI18n();
   const w = t.widgets.shared.dnsRecords;
-  const [copied, setCopied] = useState<"name" | "value" | null>(null);
-  const displayedName = displayDnsName(rec.name, domain);
-
-  const copy = async (which: "name" | "value", text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(which);
-      setTimeout(() => setCopied(null), 1200);
-    } catch {
-      // Non-HTTPS context - silently no-op.
-    }
-  };
-
   return (
     <div className="bg-card rounded-xl border border-border/60 p-4">
       <div className="flex items-center gap-2 mb-3">
@@ -120,22 +103,32 @@ export function DnsRecordCard({
             {w.recommended}
           </span>
         )}
+        {rec.badge && <span className="ms-auto">{rec.badge}</span>}
       </div>
 
-      <div className="space-y-2 font-mono text-[12px]">
-        <DnsRecordField
-          fieldLabel={w.name}
-          value={displayedName}
-          copied={copied === "name"}
-          onCopy={() => copy("name", displayedName)}
-        />
-        <DnsRecordField
-          fieldLabel={w.value}
-          value={rec.value}
-          copied={copied === "value"}
-          onCopy={() => copy("value", rec.value)}
-        />
-      </div>
+      <DnsRecordFields rec={rec} domain={domain} />
+      {rec.note && <p className="mt-3 text-xs text-muted-foreground">{rec.note}</p>}
+    </div>
+  );
+}
+
+export function DnsRecordFields({ rec, domain, stacked = false }: { rec: DnsRecord; domain?: string; stacked?: boolean }) {
+  const { t } = useI18n();
+  const w = t.widgets.shared.dnsRecords;
+  const displayedName = domain ? displayDnsName(rec.name, domain) : rec.name;
+
+  return (
+    <div className={stacked ? "divide-y divide-border/60 rounded-xl border border-border/60 bg-background/40" : "space-y-2 font-mono text-[12px]"}>
+      <DnsRecordField
+        stacked={stacked}
+        fieldLabel={w.name}
+        value={displayedName}
+      />
+      <DnsRecordField
+        stacked={stacked}
+        fieldLabel={w.value}
+        value={rec.value}
+      />
     </div>
   );
 }
@@ -143,34 +136,68 @@ export function DnsRecordCard({
 function DnsRecordField({
   fieldLabel,
   value,
-  copied,
-  onCopy,
+  stacked,
 }: {
   fieldLabel: string;
   value: string;
-  copied: boolean;
-  onCopy: () => void;
+  stacked: boolean;
 }) {
-  const { t } = useI18n();
   return (
-    <div className="flex items-start gap-2">
-      <span className="text-xs text-muted-foreground/70 font-sans w-10 shrink-0 mt-0.5">
+    <div className={stacked ? "rounded-lg transition-colors has-[[data-copied=true]]:bg-success-bg grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3" : "group/dns-field flex items-start gap-2"}>
+      <span className={stacked ? "text-xs text-muted-foreground" : "text-xs text-muted-foreground/70 font-sans w-10 shrink-0 mt-0.5"}>
         {fieldLabel}
       </span>
-      <div className="flex-1 min-w-0 bg-muted/40 rounded-md px-2 py-1.5 text-foreground/90 break-all">
+      <div dir="ltr" className={stacked ? "col-start-1 break-all text-start font-mono text-[13px] leading-relaxed text-foreground" : "flex-1 min-w-0 bg-muted/40 transition-colors group-has-[[data-copied=true]]/dns-field:bg-success-bg rounded-md px-2 py-1.5 text-foreground/90 break-all"}>
         {value}
       </div>
-      <button
-        onClick={onCopy}
-        className="text-muted-foreground/70 hover:text-foreground transition-colors p-1.5"
-        title={t.widgets.shared.dnsRecords.copy}
-      >
-        {copied ? (
-          <UiIcon name="check" className="size-3.5 text-success" />
-        ) : (
-          <UiIcon name="copy" className="size-3.5" />
-        )}
-      </button>
+      <RecordCopy value={value} label={fieldLabel} className="col-start-2 row-start-1 row-span-2" />
     </div>
   );
+}
+
+function RecordCopy({ value, label, showLabel = false, className }: {
+  value: string;
+  label: string;
+  showLabel?: boolean;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const [copiedValue, setCopiedValue] = useState<string>();
+  const copied = copiedValue === value;
+  const action = showLabel ? label : t.widgets.shared.dnsRecords.copy + " · " + label;
+  async function copy() {
+    try {
+      await copyText(value);
+      setCopiedValue(value);
+    } catch (error) {
+      observeCaughtError(error, "dashboard/components/shared/DnsRecordsView");
+    }
+  }
+  return <Button type="button" variant="ghost" size="sm" onClick={copy} data-copied={copied} data-copy-all={showLabel && copied || undefined} title={action} aria-label={action}
+    className={cn("h-auto min-h-7 gap-2 px-1.5 py-1 text-muted-foreground [&_svg]:size-3.5", copied && showLabel && "bg-success-bg text-success hover:bg-success-bg", className)}>
+    <UiIcon name={copied ? "check" : "copy"} className={copied ? "text-success" : undefined} />
+    <span role="status" className={showLabel ? undefined : "sr-only"}>
+      {copied ? t.settings.common.copied : showLabel ? label : ""}
+    </span>
+  </Button>;
+}
+
+export function recordKey(record: DnsRecord) {
+  return JSON.stringify([record.type, record.name, record.value, record.priority]);
+}
+
+export function CopyDnsRecords({ records }: { records: DnsRecord[] }) {
+  const { t } = useI18n();
+  const labels = t.deploy.dns.record;
+  const dns = t.widgets.shared.dnsRecords;
+  const withPriority = records.some(record => record.priority !== undefined);
+  const clipboardRows = [
+    [labels.fieldType, labels.fieldName, labels.fieldValue, ...(withPriority ? [dns.priorityLabel] : [])],
+    ...records.map(record => [record.type, record.name, record.value, ...(withPriority ? [String(record.priority ?? "")] : [])]),
+  ];
+  const clipboard = clipboardRows.map(cells => cells.map(cell =>
+    /["\t\n\r]/.test(cell) ? '"' + cell.replaceAll('"', '""') + '"' : cell
+  ).join("\t")).join("\n");
+
+  return <RecordCopy value={clipboard} label={dns.copyAll} showLabel />;
 }

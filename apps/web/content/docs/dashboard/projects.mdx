@@ -1,19 +1,19 @@
 ---
 title: Projects
-description: The Projects list and the nine-tab project detail screen — where you find every app you've deployed and manage its domains, deploys, config, logs, and backups.
+description: Find deployed apps and manage their domains, deployments, workflows, configuration, logs, and backups.
 ---
 
-A **project** is one app Openship knows how to build and run. This is where you find every app
+A **project** groups an application or a multi-service stack with its environments, deployments and domains. This is where you find every app
 you've deployed and go into any one of them to change how it runs. There are two screens: the
-**Projects list** (everything at a glance) and the **project detail** screen (one project, nine
-tabs).
+**Projects list** (everything at a glance) and the **project detail** screen (one project and
+its management tabs).
 
 ## The Projects list
 
 Open **Projects** from the left nav. This screen is a single scannable list of every project in
 your workspace — one row per project.
 
-Each row shows, left to right: the app's icon (its favicon, or the framework logo), the **name**
+Each row shows, left to right: the project icon (set in **Settings → Project Info**), or its app/framework logo, the **name**
 and its live version badge, the primary **domain**, the detected **framework**, where it's hosted
 (**Cloud**, a **Server** by name, or **Local**), its source (a GitHub repo or a local folder),
 the build shape (**Services**, **Static**, or **Standalone**), how long ago it changed, and a
@@ -65,7 +65,7 @@ Send Feedback, Documentation, Join Community. The actions that change a project 
 delete it) live on the **Advanced** tab, described below.
 </Callout>
 
-## The nine tabs
+## Project tabs
 
 Each tab has its own URL under `/projects/{id}/…`, so you can link straight to one. A
 **services-only** project (multiple compose services, no single app) hides the **Configuration**
@@ -80,9 +80,18 @@ deploy" screen here instead. See [Logs & monitoring](/docs/guides/logs-monitorin
 
 ### Services
 
-`…/services` — for multi-service (docker-compose / monorepo) projects. Lists each service and
-lets you start, stop, restart, and configure them individually. See [Compose &
+`…/services` — the applications and services in the project. A single application uses the same
+runtime management flow as services in a Compose stack: inspect status and logs, edit environment
+and resource settings, and apply supported service actions. See [Compose &
 multi-service](/docs/guides/compose-multi-service).
+
+### Topology
+
+The project topology shows the current environment's applications, services, routes and connections
+as a graph. Select a resource to inspect it and open the same configuration and operation panels used
+elsewhere in the project. Available actions depend on the resource and runtime, including replica
+changes, database operations and shared-volume management. Moving a card changes the view, not the
+deployment or its data.
 
 ### Domains
 
@@ -96,11 +105,25 @@ API](/docs/api/domains).
 controls to **redeploy** the latest or **roll back** to an earlier one. See [Rollback &
 redeploy](/docs/guides/rollback-redeploy).
 
+### Actions
+
+`…/actions` — workflows linked to this project, their runs, and its deployment rules.
+Add a workflow using the same setup as **Actions → New workflow**: select a repository
+file or standalone YAML, preview the job topology, then choose runners and triggers.
+
+Choose **Manual**, **On push**, or **After Actions pass** for automatic deployment.
+The last option waits for all selected required workflows to pass for the exact commit
+and deployment branch. Failed checks remain visible here with retry and cancel controls;
+a manual deployment remains available in **Deployments**. Repository push rules need
+a reachable control plane, and required checks need its connected GitHub App.
+See [Openship Actions](/docs/guides/actions) for inputs, schedules and authenticated webhooks.
+
 ### Source
 
 `…/source` — the connected git repository: which repo and branch it deploys from, recent commits,
-and the **Auto-deploy** switch that rebuilds on every push. Upload/local projects show a "connect
-a repository" prompt here instead. See [Auto-deploy on push](/docs/guides/auto-deploy).
+and automatic deployment settings. Open **Actions** to select workflows that must pass before
+a push deploys. Upload/local projects show a "connect a repository" prompt here instead.
+See [Auto-deploy on push](/docs/guides/auto-deploy).
 
 ### Configuration
 

@@ -24,13 +24,16 @@ import { ModalProvider } from "@/context/ModalContext";
 // contexts it sees in the app — a provider missing only here would show up as a
 // crash that no user can hit.
 import { DashboardProviders } from "../../providers";
+import ServerDetailPage from "./page";
+import { baseDictionary } from "@/i18n";
 
 // React 19 requires this flag before act() will drive updates.
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let searchParams = new URLSearchParams();
+const router = { push: () => {}, replace: vi.fn(), back: () => {}, refresh: () => {} };
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: () => {}, replace: () => {}, back: () => {}, refresh: () => {} }),
+  useRouter: () => router,
   usePathname: () => "/servers/srv_1",
   useSearchParams: () => searchParams,
 }));
@@ -40,6 +43,9 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/hooks/useMonitorStream", () => ({
   useMonitorStream: () => ({
     stats: null,
+    usage: null,
+    history: [],
+    paused: false,
     isConnected: false,
     error: null,
     reconnect: () => {},
@@ -128,8 +134,9 @@ const CHECK_FAILURES: Array<{ name: string; status: number; body: unknown }> = [
   { name: "opaque gateway error", status: 502, body: "<html>502 Bad Gateway</html>" },
 ];
 
-function stubFetch(checkFailure: { status: number; body: unknown }) {
-  return vi.fn(async (input: unknown) => {
+function stubFetch(checkFailure: { status: number; body: unknown }, server: Record<string, unknown> = OFFLINE_SERVER) {
+  let hasServerKey = true;
+  return vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(
       typeof input === "string" ? input : (input as Request)?.url ?? input,
     );
@@ -142,8 +149,17 @@ function stubFetch(checkFailure: { status: number; body: unknown }) {
           });
 
     if (url.includes("system/check")) return json(checkFailure.body, checkFailure.status);
-    if (/system\/servers\/srv_1(\?|$)/.test(url)) return json(OFFLINE_SERVER);
+    if (/system\/servers\/srv_1(\?|$)/.test(url)) return json(server);
+    if (url.endsWith("/system/servers/srv_1/github")) {
+      if (init?.method === "DELETE") {
+        hasServerKey = false;
+        return json({ ok: true });
+      }
+      return json({ mode: hasServerKey ? "ssh-server-key" : null, connected: hasServerKey, deployKeyCount: 0 });
+    }
+    if (url.includes("system/servers/destinations")) return json({ servers: [OFFLINE_SERVER] });
     if (url.includes("system/servers")) return json([OFFLINE_SERVER]);
+    if (url.includes("auth/get-session")) return json(null);
     if (url.includes("system/install/session")) return json({ active: false });
     if (url.includes("migration")) return json({ runs: [] });
     // Every other call the mounted subtree makes: answer, don't hang.
@@ -156,6 +172,7 @@ let root: Root | undefined;
 let errors: unknown[] = [];
 
 beforeEach(() => {
+  router.replace.mockClear();
   errors = [];
   searchParams = new URLSearchParams();
   container = document.createElement("div");
@@ -163,16 +180,22 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (root) act(() => root!.unmount());
+  // Auth stores defer their last-subscriber cleanup. Run those unmount timers
+  // while this fixture still owns its window and network stubs.
+  vi.useFakeTimers();
+  try {
+    if (root) act(() => root!.unmount());
+    act(() => vi.runOnlyPendingTimers());
+  } finally {
+    vi.useRealTimers();
+  }
   root = undefined;
   container.remove();
   vi.unstubAllGlobals();
 });
 
-async function mountOfflineServer(checkFailure: { status: number; body: unknown }) {
-  vi.stubGlobal("fetch", stubFetch(checkFailure));
-  // Imported lazily so the vi.mock factories above are installed first.
-  const { default: ServerDetailPage } = await import("./page");
+async function mountOfflineServer(checkFailure: { status: number; body: unknown }, server?: Record<string, unknown>, deployMode = "docker") {
+  vi.stubGlobal("fetch", stubFetch(checkFailure, server));
 
   await act(async () => {
     root = createRoot(container, {
@@ -181,7 +204,13 @@ async function mountOfflineServer(checkFailure: { status: number; body: unknown 
     });
     root.render(
       <I18nProvider>
-        <DashboardProviders selfHosted deployMode="docker" authMode="local" cloudAuthUrl="" cloudApiUrl="">
+        <DashboardProviders
+          selfHosted={deployMode !== "cloud"}
+          deployMode={deployMode}
+          authMode={deployMode === "cloud" ? "cloud" : "local"}
+          cloudAuthUrl=""
+          cloudApiUrl=""
+        >
           <ToastProvider>
             <ModalProvider>
               <ServerDetailPage params={Promise.resolve({ serverId: "srv_1" })} />
@@ -199,6 +228,105 @@ async function mountOfflineServer(checkFailure: { status: number; body: unknown 
   }
   return container.textContent ?? "";
 }
+
+describe("GitHub on a customer-connected SSH server", () => {
+  it.each(["cloud", "docker", "desktop"])("uses credentials supported by the %s controller", async mode => {
+    searchParams = new URLSearchParams({ tab: "github" });
+    await mountOfflineServer(CHECK_FAILURES[0]!, { ...OFFLINE_SERVER, connection: "ssh" }, mode);
+    const requests = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    const status = "/api/system/servers/srv_1/github";
+    expect(router.replace).toHaveBeenCalledWith("/settings?tab=git");
+    expect(container.querySelector('a[href*="tab=github"]')).toBeNull();
+    expect(requests().some(url => url.includes(status))).toBe(false);
+
+    // Managing a self-hosted server credential remains an explicit operator action.
+    const actions = container.querySelector<HTMLButtonElement>(`button[aria-label="${baseDictionary.actions.title}"]`)!;
+    await act(async () => actions.click());
+    const credentials = [...container.querySelectorAll("button")].find(button =>
+      button.textContent?.trim() === baseDictionary.servers.github.title);
+    if (mode === "cloud") {
+      expect(credentials).toBeUndefined();
+      expect(requests().some(url => url.includes(status))).toBe(false);
+    } else {
+      expect(credentials).toBeDefined();
+      await act(async () => credentials!.click());
+      expect(requests().some(url => url.endsWith(status))).toBe(true);
+      const disconnect = [...document.querySelectorAll("button")].find(button =>
+        button.textContent?.trim() === baseDictionary.servers.github.disconnect);
+      expect(disconnect).toBeDefined();
+      const revoked = () => vi.mocked(fetch).mock.calls.some(([url, init]) =>
+        String(url).endsWith(status) && init?.method === "DELETE");
+      expect(revoked()).toBe(false);
+      await act(async () => disconnect!.click());
+      expect(revoked()).toBe(true);
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
+it("opens project recovery from a connected Desktop server", async () => {
+  await mountOfflineServer({ status: 200, body: { ok: true, components: [] } }, {
+    ...OFFLINE_SERVER,
+    connection: "ssh",
+  }, "desktop");
+
+  const actions = container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${baseDictionary.actions.title}"]`,
+  )!;
+  await act(async () => actions.click());
+  const recover = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent?.trim() === baseDictionary.migration.entry.tab,
+  );
+  expect(recover).toBeDefined();
+
+  const requestCount = vi.mocked(fetch).mock.calls.length;
+  await act(async () => recover!.click());
+  expect(router.replace).toHaveBeenCalledWith("/servers/srv_1?tab=migrations", { scroll: false });
+  expect(vi.mocked(fetch).mock.calls.slice(requestCount).some(([url, init]) =>
+    String(url).includes("/reimport") && init?.method === "POST",
+  )).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+describe("managed resources on retained server links", () => {
+  it.each(["desktop", "docker"])("shows the named plan instead of a requested host terminal in %s", async deployMode => {
+    searchParams = new URLSearchParams({ tab: "terminal" });
+    const text = await mountOfflineServer(CHECK_FAILURES[0]!, {
+      ...OFFLINE_SERVER, connection: "cloud",
+      capabilities: { terminal: true, exec: true, monitor: true, networkSettings: true, hostConfiguration: false },
+      managed: { id: "workspace-a", serverId: "srv_1", name: "Production", state: "running",
+        subscriptionStatus: "active", planTierId: "starter", resources: { cpuCores: 2, memoryMb: 8192, diskMb: 32768 },
+        projectCount: 0, operation: null, createdAt: "2026-10-01T00:00:00Z" },
+    }, deployMode);
+    expect(errors).toEqual([]);
+    expect(container.querySelector("h1")?.textContent).toBe("Starter");
+    expect(text).toContain(baseDictionary.servers.resources.capacity);
+    expect(text).not.toContain(baseDictionary.servers.detail.tabs.terminal);
+    const calls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(calls.some(url => /terminal|managed\/(ssh|runtime-api|outbound|workloads)|system\/check|tunnels/.test(url))).toBe(false);
+  });
+});
+
+describe("linked Cloud server connection recovery", () => {
+  it.each(["ssh", "networking", "settings", "overview"])("shows sign-in and skips server control reads on %s", async tab => {
+    searchParams = new URLSearchParams({ tab, remove: "true" });
+    const text = await mountOfflineServer(CHECK_FAILURES[0]!, {
+      ...OFFLINE_SERVER, connection: "cloud", capabilities: { networkSettings: true, hostConfiguration: false },
+      managed: { id: "link", serverId: "srv_1", name: "Production", state: "unreachable",
+        connectionIssue: "not_connected", subscriptionStatus: "unavailable", planTierId: "unknown", resources: null,
+        projectCount: 0, operation: null, createdAt: "2026-10-01T00:00:00Z" },
+    });
+    expect(errors).toEqual([]);
+    const copy = baseDictionary.servers.managedControls.cloudConnection;
+    expect(text).toContain(copy.labels.not_connected);
+    expect(text).toContain(copy.titles.not_connected);
+    expect(text).not.toContain(baseDictionary.billing.workspaces.deleteHint);
+    expect(text).not.toContain(baseDictionary.billing.workspaces.provisioned);
+    expect(container.querySelector('[aria-label="Remove server"]')).toBeNull();
+    const requests = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
+    expect(requests.filter(url => /\/managed\/|\/usage(?:\?|$)/.test(url))).toEqual([]);
+  });
+});
 
 describe("server detail page with an unreachable server", () => {
   for (const failure of CHECK_FAILURES) {
@@ -245,7 +373,7 @@ describe("server detail page with an unreachable server", () => {
    * these mount entirely different subtrees (component/module update cards, the
    * terminal, exposed ports) against a host that cannot answer.
    */
-  for (const tab of ["components", "migrations", "security", "terminal", "github"]) {
+  for (const tab of ["components", "migrations", "security", "terminal"]) {
     it(`survives ?tab=${tab} while the server is down`, async () => {
       searchParams = new URLSearchParams({ tab });
       const text = await mountOfflineServer(CHECK_FAILURES[0]!);

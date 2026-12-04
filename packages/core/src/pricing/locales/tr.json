@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "Paylaşımlı posta kutuları",
+      "description": "OpenShip tarafından barındırılan ekip posta kutuları."
+    },
+    "dedicated": {
+      "name": "Özel posta sunucusu",
+      "description": "Posta kutularınız için yönetilen gönderim dahil yeni, özel bir VM."
+    },
+    "sending": {
+      "name": "Gönderim API’si",
+      "description": "Doğrulanmış bir alan adıyla uygulamanızdan işlem e-postaları gönderin."
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "Solo",
+      "tagline": "Kişisel projeler için."
+    },
+    "team": {
+      "name": "Team",
+      "tagline": "Küçük ekipler için."
+    },
+    "business": {
+      "name": "Business",
+      "tagline": "Birden fazla marka yöneten ekipler için."
+    },
+    "scale": {
+      "name": "Scale",
+      "tagline": "Müşterilere hizmet veren platformlar için."
+    }
+  },
   "plans": {
     "free": {
       "name": "Free",
@@ -22,7 +54,7 @@
     },
     "hobby": {
       "name": "Hobby",
-      "tagline": "Hafif geliştirme ve ara sıra kullanılan uygulamalar için sınırlı kullanım kredisi."
+      "tagline": "Kişisel projeler ve günlük uygulamalar için küçük bir yönetilen sunucu."
     }
   },
   "features": {
@@ -31,9 +63,9 @@
     "anyWorkload": "Her şeyi çalıştırın — container, Compose, worker, Postgres, Redis",
     "runningServices": "{runningServices} çalışan uygulama, veritabanı veya worker",
     "buildMinutes": "Ayda {buildMinutes} build dakikası",
+    "sharedBuilds": "Derlemeler sunucunuzu paylaşır; aylık süre sınırı yoktur",
     "power": "Uygulama başına en fazla {powerCpu} vCPU ve {powerRamGb} GB RAM",
     "projects": "{maxProjects} proje",
-    "projectsUnlimited": "Sınırsız proje",
     "freeSubdomains": "{freeSubdomains} ücretsiz {freeDomainSuffix} alt alan adı",
     "freeSubdomainsUnlimited": "Sınırsız ücretsiz {freeDomainSuffix} alt alan adı",
     "gitDeploys": "GitHub, GitLab veya herhangi bir Git uzak deposundan dağıtın",
@@ -54,10 +86,8 @@
     "selfHostedServices": "Tüm yönetilen servisler — Postgres, Redis, posta",
     "selfHostedClients": "CLI, web ve masaüstü — tek backend",
     "selfHostedFreeSubdomains": "Cloud'a bağlandığınızda {freeSubdomains} ücretsiz {freeDomainSuffix} alt alan adı",
-    "usageCredits": "Ayda {credits} kullanım kredisi",
-    "namespaceCapacity": "Toplam: {namespaceCpu} vCPU, {namespaceRamGb} GB RAM, {namespaceDiskGb} GB disk",
-    "finiteUsage": "Kesintisiz barındırma ek kredi yüklemesi gerektirebilir.",
-    "oneRunningService": "1 çalışan uygulama, veritabanı veya worker"
+    "monthlyCoverage": "Ödenen dönem boyunca CPU, RAM ve depolama dahildir",
+    "namespaceCapacity": "Toplam: {namespaceCpu} vCPU, {namespaceRamGb} GB RAM, {namespaceDiskGb} GB disk"
   },
   "selfHosted": {
     "name": "Kendi sunucunuzda",

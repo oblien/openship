@@ -30,6 +30,26 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.npm_release_run == ''
     uses: ./.github/workflows/release-gate.yml
 
+  # Observe the existing parallel image workflow; do not dispatch another build.
+  # Named npm-only resumes retain their separately verified historical source.
+  images-ready:
+    name: Verify published Docker images
+    if: github.event_name == 'push' || inputs.npm_release_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Verify the matching image publication receipt
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun scripts/docker-images-ready.ts
+
   build-openship:
     name: Build openship release artifact
     if: github.event_name == 'push'
@@ -73,6 +93,10 @@ jobs:
       - name: Install dependencies
         if: steps.resume.outputs.reused != 'true'
         run: bun install --frozen-lockfile
+
+      - name: Prepare installed Actions worker assets
+        if: steps.resume.outputs.reused != 'true'
+        uses: ./.github/actions/actions-runner
 
       - name: Build openship release
         if: steps.resume.outputs.reused != 'true'
@@ -263,7 +287,7 @@ jobs:
 
   build-cli-payload:
     name: Build CLI runtime payload (downloaded by scripts/install.sh)
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.npm_release_run == ''
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -316,6 +340,10 @@ jobs:
       # tsup + stage-server (Bun.build) → dist/, then stage-cli-payload stages the
       # arch-independent prod closure and tars openship-cli-<TAG>.tar.gz. The tag
       # is taken from GITHUB_REF_NAME by the staging script.
+      - name: Prepare installed Actions worker assets
+        if: steps.resume.outputs.reused != 'true'
+        uses: ./.github/actions/actions-runner
+
       - name: Build CLI payload
         if: steps.resume.outputs.reused != 'true'
         run: bun run --cwd apps/cli build:payload
@@ -335,6 +363,43 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  installed-cli-update:
+    name: Installed CLI update (${{ matrix.runner }}, Node ${{ matrix.node }})
+    if: github.event_name == 'push' || inputs.npm_release_run == ''
+    needs: [images-ready, build-cli-payload]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        node: ['22', '24']
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: openship-cli-release
+          path: cli-payload
+      - name: Exercise the installed updater before publication
+        env:
+          OPENSHIP_TEST_ISOLATED_VPS: '1'
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p 'require("./apps/cli/package.json").version')"
+          export OPENSHIP_E2E_CLI_PAYLOAD="$PWD/cli-payload/openship-cli-v${VERSION}.tar.gz"
+          export OPENSHIP_E2E_NEW_API_IMAGE="ghcr.io/oblien/openship-api:${VERSION}"
+          export OPENSHIP_E2E_NEW_DASHBOARD_IMAGE="ghcr.io/oblien/openship-dashboard:${VERSION}"
+          export OPENSHIP_E2E_NEW_EDGE_IMAGE="ghcr.io/oblien/openship-edge:${VERSION}"
+          node scripts/verify-vps-cli-update.mjs
+
   build-desktop:
     name: Build desktop installer (${{ matrix.label }})
     if: github.event_name == 'push'
@@ -346,7 +411,9 @@ jobs:
             label: Windows x64
             find: "-name *.zip"
             asset: Openship-win32-x64.zip
-          - os: ubuntu-latest
+          # Keep the installer toolchain stable. Ubuntu 26.04's RPM 6 changes
+          # the build directory layout expected by electron-installer-redhat.
+          - os: ubuntu-24.04
             label: Linux x64
             find: "-name *.AppImage -o -name *.deb -o -name *.rpm"
             asset: Openship.AppImage
@@ -413,6 +480,10 @@ jobs:
       - name: Install AppImage build deps (Linux)
         if: steps.resume.outputs.reused != 'true' && (runner.os == 'Linux')
         run: sudo apt-get update && sudo apt-get install -y libfuse2
+
+      - name: Prepare installed Actions worker assets
+        if: steps.resume.outputs.reused != 'true'
+        uses: ./.github/actions/actions-runner
 
       - name: Build installer
         if: steps.resume.outputs.reused != 'true'
@@ -509,15 +580,11 @@ jobs:
   build-desktop-macos:
     name: Build desktop installers (macOS arm64 + x64)
     if: github.event_name == 'push'
-    runs-on: macos-14
-    # Apple signing/notarization creds (repo secrets). All optional: when unset,
-    # the signing + notarization steps below are skipped and the build is
-    # unsigned (same as before). See forge.config.js osxSign.
+    runs-on: macos-15
+    # Signing stays with the build; Apple's asynchronous processing has its own
+    # jobs so a network failure cannot discard successfully built installers.
     env:
       APPLE_IDENTITY: ${{ secrets.APPLE_IDENTITY }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
     steps:
@@ -534,7 +601,7 @@ jobs:
           job-name: Build desktop installers (macOS arm64 + x64)
           workflow: .github/workflows/release.yml
           job-id: build-desktop-macos
-          artifact: desktop-macos
+          artifact: macos-signed
 
       - name: Read bun version
         if: steps.resume.outputs.reused != 'true'
@@ -570,6 +637,10 @@ jobs:
       # Import the Developer ID cert into a throwaway keychain so `electron-forge
       # make` can sign (osxSign in forge.config.js activates when APPLE_IDENTITY
       # is set). Skipped entirely when the secret is absent → unsigned build.
+      - name: Prepare installed Actions worker assets
+        if: steps.resume.outputs.reused != 'true'
+        uses: ./.github/actions/actions-runner
+
       - name: Import Apple signing certificate
         if: steps.resume.outputs.reused != 'true' && (env.APPLE_IDENTITY != '')
         run: |
@@ -604,29 +675,15 @@ jobs:
           bunx electron-forge make --arch=arm64
           bunx electron-forge make --arch=x64
 
-      # Sign the disk image itself, then notarize + staple. notarytool scans the
-      # DMG contents so the signed app inside is notarized too; signing the DMG
-      # (not just the app) makes Gatekeeper's open-assessment on the downloaded
-      # image pass cleanly, and stapling attaches the ticket for offline checks.
-      # Gated on APPLE_ID (the notary credential), separate from signing: set
-      # APPLE_IDENTITY only → signed-but-not-notarized (downloads still warn);
-      # add APPLE_ID/PASSWORD/TEAM_ID → clean notarized download.
-      - name: Sign, notarize + staple DMGs
-        if: steps.resume.outputs.reused != 'true' && (env.APPLE_ID != '')
+      - name: Sign DMGs
+        if: steps.resume.outputs.reused != 'true' && (env.APPLE_IDENTITY != '')
         run: |
           set -euo pipefail
           for arch in arm64 x64; do
             dmg="apps/desktop/out/make/Openship-${arch}.dmg"
             echo "▸ signing ${dmg}"
             codesign --force --timestamp --sign "$APPLE_IDENTITY" "${dmg}"
-            echo "▸ notarizing ${dmg}"
-            xcrun notarytool submit "${dmg}" \
-              --apple-id "$APPLE_ID" \
-              --password "$APPLE_PASSWORD" \
-              --team-id "$APPLE_TEAM_ID" \
-              --wait
-            xcrun stapler staple "${dmg}"
-            xcrun stapler validate "${dmg}"
+            codesign --verify --strict "${dmg}"
           done
 
       - name: Collect dmgs
@@ -648,12 +705,96 @@ jobs:
         if: steps.resume.outputs.reused != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: desktop-macos
+          # Keep unfinished installers out of publish's desktop-* pattern.
+          name: macos-signed
           path: |
             dist/Openship-arm64.dmg
             dist/Openship-arm64.dmg.sha256
             dist/Openship-x64.dmg
             dist/Openship-x64.dmg.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  submit-desktop-macos:
+    name: Submit macOS notarization (${{ matrix.arch }})
+    if: github.event_name == 'push'
+    needs: build-desktop-macos
+    runs-on: macos-15
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    env:
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-signed
+          path: dist
+      - name: Submit the signed installer without waiting
+        if: env.APPLE_ID != ''
+        run: |
+          set -euo pipefail
+          (cd dist && shasum -a 256 -c "Openship-${{ matrix.arch }}.dmg.sha256")
+          bun scripts/macos-notarization.ts submit "dist/Openship-${{ matrix.arch }}.dmg"
+      - name: Save the Apple submission receipt
+        if: env.APPLE_ID != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-notary-${{ matrix.arch }}
+          path: dist/Openship-${{ matrix.arch }}.dmg.notary.json
+          if-no-files-found: error
+          retention-days: 7
+
+  notarize-desktop-macos:
+    name: Finish macOS notarization (${{ matrix.arch }})
+    if: github.event_name == 'push'
+    needs: submit-desktop-macos
+    runs-on: macos-15
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    env:
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-signed
+          path: dist
+      - uses: actions/download-artifact@v8
+        if: env.APPLE_ID != ''
+        with:
+          name: macos-notary-${{ matrix.arch }}
+          path: dist
+      - name: Verify the saved installer
+        run: cd dist && shasum -a 256 -c "Openship-${{ matrix.arch }}.dmg.sha256"
+      - name: Resume Apple processing and validate the ticket
+        if: env.APPLE_ID != ''
+        run: bun scripts/macos-notarization.ts finish "dist/Openship-${{ matrix.arch }}.dmg"
+      - name: Checksum the finished installer
+        run: cd dist && shasum -a 256 "Openship-${{ matrix.arch }}.dmg" > "Openship-${{ matrix.arch }}.dmg.sha256"
+      - name: Upload the finished installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-macos-${{ matrix.arch }}
+          path: |
+            dist/Openship-${{ matrix.arch }}.dmg
+            dist/Openship-${{ matrix.arch }}.dmg.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -674,11 +815,11 @@ jobs:
     # checkout and again before publication. It builds the original tested source;
     # only the package verifier comes from this workflow's maintenance revision.
     # An ordinary dispatch still requires a fresh gate.
-    needs: [gate, publish]
+    needs: [gate, publish, images-ready, installed-cli-update]
     if: >-
       always() &&
-      ((needs.gate.result == 'success' &&
-        (github.event_name == 'workflow_dispatch' || needs.publish.result == 'success')) ||
+      ((needs.gate.result == 'success' && needs.installed-cli-update.result == 'success' &&
+        ((github.event_name == 'workflow_dispatch' && needs.images-ready.result == 'success') || needs.publish.result == 'success')) ||
        (github.event_name == 'workflow_dispatch' && inputs.npm_release_run != ''))
     env:
       NPM_SOURCE_ROOT: ${{ inputs.npm_release_run != '' && format('{0}/release-source', github.workspace) || github.workspace }}
@@ -752,6 +893,11 @@ jobs:
         working-directory: ${{ env.NPM_SOURCE_ROOT }}
         run: bun install --frozen-lockfile
 
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.9'
+          cache: false
+
       - name: Build SDK and CLI package
         working-directory: ${{ env.NPM_SOURCE_ROOT }}
         run: bun run --cwd packages/openship build
@@ -817,7 +963,7 @@ jobs:
   publish:
     name: Publish GitHub release
     if: github.event_name == 'push'
-    needs: [gate, build-openship, build-email, build-dashboard, build-cli-payload, build-desktop, build-desktop-macos]
+    needs: [gate, images-ready, installed-cli-update, build-openship, build-email, build-dashboard, build-cli-payload, build-desktop, notarize-desktop-macos]
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -932,7 +1078,7 @@ jobs:
             fi
           else
             gh release create "${TAG}" \
-              --title "Openship ${TAG}" \
+              --title "OpenShip ${TAG}" \
               --notes-file "${NOTES_FILE}" \
               ${PRERELEASE_FLAG} \
               "${CORE_ASSETS[@]}"

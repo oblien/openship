@@ -1,3 +1,5 @@
+import { runOutboxPass } from '../src/mail/outbox';
+import { db, schema } from '../src/db';
 import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import type { AppContext } from '../src/ctx';
 import { mailRouteInternals, mailRouter } from '../src/trpc/routes/mail';
@@ -36,6 +38,7 @@ const send = spyOn(mailRouteInternals, 'send');
 const caller = mailRouter.createCaller(ctx);
 
 beforeEach(() => {
+  db.delete(schema.mailJob).run();
   getThread.mockReset();
   send.mockReset();
 });
@@ -46,6 +49,31 @@ afterAll(() => {
 });
 
 describe('attachment byte routes', () => {
+  it('quotes the original reply body and keeps the signature and thread headers', async () => {
+    send.mockResolvedValueOnce({ messageId: 'reply-message' });
+
+    await caller.send({
+      to: [{ email: 'recipient@example.com' }],
+      subject: 'Re: report',
+      message: '<p>Reply</p><p>Sender signature</p>',
+      originalMessage: '<p>Original report</p>',
+      headers: { 'In-Reply-To': '<original@example.com>', References: '<original@example.com>' },
+    });
+
+    await runOutboxPass(Date.now() + 30_000);
+    expect(send).toHaveBeenCalledWith(
+      ctx.smtp,
+      ctx.imap,
+      '"Sender" <sender@example.com>',
+      expect.objectContaining({
+        html: '<p>Reply</p><p>Sender signature</p><blockquote><p>Original report</p></blockquote>',
+        inReplyTo: '<original@example.com>',
+        references: ['<original@example.com>'],
+      }),
+    );
+    expect(send.mock.calls[0]![3].attachments).toBeUndefined();
+  });
+
   it('loads download bytes from the requested mailbox', async () => {
     getThread.mockResolvedValueOnce({ latest: { attachments: [attachment] } } as never);
 
@@ -76,6 +104,7 @@ describe('attachment byte routes', () => {
     expect(getThread).toHaveBeenCalledWith(ctx.imap, 'message-1', 'archive', undefined, {
       includeAttachmentBytes: true,
     });
+    await runOutboxPass(Date.now() + 30_000);
     expect(send).toHaveBeenCalledWith(
       ctx.smtp,
       ctx.imap,
@@ -123,6 +152,7 @@ describe('attachment byte routes', () => {
       originalFolder: 'sent',
     });
 
+    await runOutboxPass(Date.now() + 30_000);
     expect(send).toHaveBeenCalledWith(
       ctx.smtp,
       ctx.imap,

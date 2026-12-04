@@ -23,6 +23,7 @@
  * Pure read. Never mutates the box.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { CommandExecutor } from "../../types";
 import { MAIL_CONTAINER } from "../../infra/mail-container";
 import { detectMailContainer, verifyMailEngine } from "./ensure-container-mail";
@@ -56,18 +57,14 @@ export const HOST_MAIL_UNITS = ["postfix", "dovecot"] as const;
  * pointing the admin panel at the host DB would read a stale copy. A stopped
  * container is reported `running: false`, which the caller surfaces as a repair.
  *
- * Neither probe throws: an unreachable Docker daemon or a box with no systemd at
- * all reads as "not that flavor", and both failing reads as `none`.
+ * `none` requires confirmed absence. Transport, daemon and incomplete probe
+ * failures throw, so callers can preserve unknown state without offering repair.
  */
 export async function detectMailEngine(
   executor: CommandExecutor,
   container = MAIL_CONTAINER,
 ): Promise<MailEngineProbe> {
-  const detected = await detectMailContainer(executor, container).catch(() => ({
-    running: false,
-    image: null as string | null,
-    exists: false,
-  }));
+  const detected = await detectMailContainer(executor, container);
   if (detected.exists) {
     return {
       flavor: "container",
@@ -103,7 +100,28 @@ async function probeHostUnits(
   const script = HOST_MAIL_UNITS.map(
     (u) => `echo "## ${u}"; systemctl show ${u} -p LoadState -p ActiveState 2>/dev/null || true`,
   ).join("; ");
-  const raw = await executor.exec(`{ ${script} ; } 2>/dev/null || true`).catch(() => "");
+  const raw = await executor.exec(
+    `if ! command -v systemctl >/dev/null 2>&1; then
+       echo __OPENSHIP_NO_SYSTEMCTL__
+     elif [ ! -d /run/systemd/system ] && [ -r /proc/1/comm ] && [ "$(cat /proc/1/comm)" != systemd ]; then
+       if command -v postfix >/dev/null 2>&1 || command -v dovecot >/dev/null 2>&1 || [ -e /etc/iredmail-release ]; then
+         echo 'Native mail installation found without a running systemd manager' >&2
+         exit 1
+       fi
+       echo __OPENSHIP_OFFLINE_SYSTEMD__
+     else
+       ${script}
+     fi`,
+  );
+  if (raw.trim() === "__OPENSHIP_NO_SYSTEMCTL__") return { installed: false, active: false };
+  if (raw.trim() === "__OPENSHIP_OFFLINE_SYSTEMD__") {
+    // systemctl is installed in the Docker VM image, but PID 1 is not systemd.
+    // Enumerate offline so a stopped native installation is never adopted as an empty VM.
+    const units = await executor.exec("systemctl --root=/ list-unit-files --type=service --no-legend --no-pager");
+    if (/^\s*(?:postfix|dovecot)\.service\s/m.test(units))
+      throw new Error("Native mail service files found without a running systemd manager");
+    return { installed: false, active: false };
+  }
 
   const states = new Map<string, { load: string; active: string }>();
   let current: string | null = null;
@@ -125,6 +143,10 @@ async function probeHostUnits(
   // is a legacy install someone disabled, not the absence of one.
   const loaded = (u: string) => ["loaded", "masked"].includes(states.get(u)?.load ?? "");
   const active = (u: string) => states.get(u)?.active === "active";
+  if (HOST_MAIL_UNITS.some((unit) => {
+    const state = states.get(unit);
+    return !state || !["loaded", "masked", "not-found"].includes(state.load) || !state.active;
+  })) throw new Error("The mail service probe did not return a complete systemd state");
   return {
     installed: HOST_MAIL_UNITS.some(loaded),
     active: HOST_MAIL_UNITS.every(active),
@@ -151,7 +173,7 @@ export async function startHostMail(
   for (const unit of HOST_MAIL_UNITS) {
     // Best-effort per unit: report the outcome from the port check below, not from
     // systemctl's exit code (a unit already running exits non-zero on some builds).
-    await executor.exec(`systemctl start ${unit} 2>&1 || true`).catch(() => "");
+    await executor.exec(`systemctl start ${unit} 2>&1 || true`).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/mail/detect-engine"); return ""; });
   }
 
   const verified = await verifyMailEngine(executor, opts);
@@ -160,7 +182,7 @@ export async function startHostMail(
     log(`Could not start the host mail engine: ${reason}`, "error");
     const status = await executor
       .exec(`systemctl status ${HOST_MAIL_UNITS.join(" ")} --no-pager -l 2>&1 | tail -40 || true`)
-      .catch(() => "");
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/mail/detect-engine"); return ""; });
     if (status.trim()) log(`Host mail unit status:\n${status}`, "error");
     return { started: false, reason };
   }

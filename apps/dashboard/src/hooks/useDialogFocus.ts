@@ -3,15 +3,29 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 
 /** Keyboard behavior for custom content mounted inside the shared Modal. */
-export function useDialogFocus(onClose: () => void) {
+export function useDialogFocus(onClose: () => void, enabled = true) {
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (!enabled) return;
     const previousFocus = document.activeElement as HTMLElement | null;
-    dialog.current?.focus();
+    // Shared Modal mounts its portal after this effect. A single animation
+    // frame can run before that commit and leave focus behind the backdrop.
+    // Observe only until the ref is attached, then release the observer.
+    let observer: MutationObserver | undefined;
+    if (dialog.current) dialog.current.focus();
+    else {
+      observer = new MutationObserver(() => {
+        if (!dialog.current) return;
+        observer?.disconnect();
+        dialog.current.focus();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
     return () => {
+      observer?.disconnect();
       if (previousFocus?.isConnected) previousFocus.focus();
     };
-  }, []);
+  }, [enabled]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.defaultPrevented) return;

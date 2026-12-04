@@ -1,5 +1,7 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { isManagedMailId } from "@repo/contracts/managed-mail";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 /**
@@ -10,13 +12,14 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * domain mirrors to the URL (`?domain=…`).
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useContext, useState } from "react";
 import {
   getApiErrorMessage,
   mailAdminApi,
   type AdminDomain,
   type AdminMailbox,
 } from "@/lib/api";
+import { MailboxQuotaField, HostedMailboxContext, mailboxQuotaMB } from "./mailbox-quota-field";
 import { useModal } from "@/context/ModalContext";
 import {
   DataTable,
@@ -31,10 +34,17 @@ import {
   inputClassName,
 } from "./_shared/form-modal-content";
 import { useI18n, interpolate } from "@/components/i18n-provider";
+import { MailWelcomeCard } from "../cloud-mail-access";
+import { AddDomainButton } from "./add-domain-button";
+import { MailboxAvatar } from "./mailbox-avatar";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { useMailRailOwnsTabs } from "../../_lib/mail-section";
 
 interface MailboxesTabProps {
+  onOpenDomains?: () => void;
+  onReviewDns?: (domain: string) => void;
   serverId: string;
   primaryDomain: string;
   selectedDomain: string;
@@ -42,22 +52,27 @@ interface MailboxesTabProps {
 }
 
 export function MailboxesTab({
+  onOpenDomains,
+  onReviewDns,
   serverId,
   primaryDomain,
   selectedDomain,
   onSelectDomain,
 }: MailboxesTabProps) {
+  const { storageMB: storageLimitMB } = useContext(HostedMailboxContext);
   const { showModal, hideModal } = useModal();
   const { t } = useI18n();
   // Heading lives in the page header in mail view — see ../../_lib/mail-section.
   const hoisted = useMailRailOwnsTabs(serverId);
   const [domains, setDomains] = useState<AdminDomain[]>([]);
-  const [mailboxes, setMailboxes] = useState<AdminMailbox[]>([]);
+  const activeDomain = selectedDomain || primaryDomain || domains[0]?.domain || "";
+  const [inventory, setInventory] = useState<Awaited<ReturnType<typeof mailAdminApi.mailboxes.list>>>();
+  const mailboxes = inventory?.mailboxes ?? [];
+  const readOnly = inventory?.readOnly === true;
   const [loadingDomains, setLoadingDomains] = useState(true);
   const [loadingMailboxes, setLoadingMailboxes] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const activeDomain = selectedDomain || primaryDomain;
   const activeDomainRow = useMemo(
     () => domains.find((d) => d.domain === activeDomain),
     [domains, activeDomain],
@@ -95,74 +110,38 @@ export function MailboxesTab({
     };
   }, [serverId, selectedDomain, primaryDomain, onSelectDomain]);
 
-  const reloadMailboxes = useCallback(async () => {
-    if (!activeDomain) return;
-    setLoadingMailboxes(true);
-    setError(null);
-    try {
-      const res = await mailAdminApi.mailboxes.list(serverId, activeDomain);
-      setMailboxes(res.mailboxes);
-    } catch (err) {
-      setError(getApiErrorMessage(err, t.emailsAdmin.mailboxes.loadFailed));
-    } finally {
-      setLoadingMailboxes(false);
-    }
-  }, [serverId, activeDomain]);
-
+  const [revision, refresh] = useState(0);
   useEffect(() => {
-    void reloadMailboxes();
-  }, [reloadMailboxes]);
+    let current = true;
+    setInventory(undefined);
+    setLoadingMailboxes(!!activeDomain);
+    if (activeDomain) {
+      setError(null);
+      mailAdminApi.mailboxes.list(serverId, activeDomain).then(result => {
+        if (current) setInventory(result);
+      }).catch(err => {
+        if (current) setError(getApiErrorMessage(err, t.emailsAdmin.mailboxes.loadFailed));
+      }).finally(() => { if (current) setLoadingMailboxes(false); });
+    }
+    return () => { current = false; };
+  }, [serverId, activeDomain, revision, t.emailsAdmin.mailboxes.loadFailed]);
 
   const openCreate = () => {
     if (!activeDomain) return;
     const id = showModal({
-      maxWidth: "560px",
+      width: "42rem",
+      maxWidth: "100%",
       showCloseButton: false,
       customContent: (
         <CreateMailboxForm
+          storageLimitMB={storageLimitMB}
           serverId={serverId}
           domain={activeDomain}
           defaultQuotaMB={activeDomainRow?.defaultQuotaMB ?? 0}
           onCancel={() => hideModal(id)}
           onCreated={() => {
             hideModal(id);
-            void reloadMailboxes();
-          }}
-        />
-      ),
-    });
-  };
-
-  const openEdit = (row: AdminMailbox) => {
-    const id = showModal({
-      maxWidth: "560px",
-      showCloseButton: false,
-      customContent: (
-        <EditMailboxForm
-          serverId={serverId}
-          row={row}
-          onCancel={() => hideModal(id)}
-          onSaved={() => {
-            hideModal(id);
-            void reloadMailboxes();
-          }}
-        />
-      ),
-    });
-  };
-
-  const openDelete = (row: AdminMailbox) => {
-    const id = showModal({
-      maxWidth: "520px",
-      showCloseButton: false,
-      customContent: (
-        <DeleteMailboxConfirm
-          serverId={serverId}
-          row={row}
-          onCancel={() => hideModal(id)}
-          onDeleted={() => {
-            hideModal(id);
-            void reloadMailboxes();
+            refresh(n => n + 1);
           }}
         />
       ),
@@ -180,7 +159,7 @@ export function MailboxesTab({
           onCancel={() => hideModal(id)}
           onRotated={() => {
             hideModal(id);
-            void reloadMailboxes();
+            refresh(n => n + 1);
           }}
         />
       ),
@@ -194,11 +173,7 @@ export function MailboxesTab({
       width: "minmax(240px, 2fr)",
       cell: (r) => (
         <div className="flex items-center gap-3 min-w-0">
-          <div className="size-9 rounded-xl bg-muted/50 flex items-center justify-center shrink-0">
-            <UiIcon name="user"
-              className="size-4 text-muted-foreground"
-            />
-          </div>
+          <MailboxAvatar address={r.username} />
           <div className="min-w-0">
             <p className="text-sm font-medium text-foreground truncate">
               {r.name || r.username.split("@")[0]}
@@ -229,7 +204,7 @@ export function MailboxesTab({
     {
       key: "status",
       header: t.emailsAdmin.mailboxes.colStatus,
-      width: "180px",
+      width: "96px",
       cell: (r) => (
         <div className="flex items-center gap-1.5 flex-wrap">
           {r.active ? (
@@ -252,6 +227,16 @@ export function MailboxesTab({
     },
   ];
 
+  if (isManagedMailId(serverId) && onOpenDomains && !loadingDomains && !error && !activeDomain) {
+    return (
+      <MailWelcomeCard title={t.emails.cloudClient.inboxOfferTitle} description={t.emailsAdmin.domains.create.description}>
+        <div className="mt-6">
+          <AddDomainButton serverId={serverId} onCreated={onOpenDomains} />
+        </div>
+      </MailWelcomeCard>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div
@@ -266,23 +251,17 @@ export function MailboxesTab({
           </div>
         )}
         <div className="flex items-center gap-2 flex-wrap justify-end">
-          {activeDomain.toLowerCase() === primaryDomain.toLowerCase() && (
-            <button
-              onClick={openRotatePlatform}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-muted text-foreground text-sm font-medium rounded-xl hover:bg-muted/80 border border-border transition-colors shrink-0"
-            >
-              <UiIcon name="key" className="size-4" />
-              {t.emailsAdmin.mailboxes.rotateAction}
-            </button>
+          {primaryDomain && activeDomain.toLowerCase() === primaryDomain.toLowerCase() && (
+            <Button size="sm" variant="secondary" onClick={openRotatePlatform}>
+              <UiIcon name="key" />{t.emailsAdmin.mailboxes.rotateAction}
+            </Button>
           )}
-          <button
-            onClick={openCreate}
-            disabled={!activeDomain}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25 disabled:opacity-50 disabled:hover:shadow-none shrink-0"
-          >
-            <UiIcon name="plus" className="size-4" />
-            {t.emailsAdmin.mailboxes.addMailbox}
-          </button>
+          {!!mailboxes.length && activeDomain && onReviewDns && (
+            <Button size="sm" variant="secondary" onClick={() => onReviewDns(activeDomain)}>{t.emailsAdmin.overview.reviewDns}</Button>
+          )}
+          {activeDomain && <Button size="sm" disabled={!inventory || readOnly} onClick={openCreate}>
+            <UiIcon name="plus" />{t.emailsAdmin.mailboxes.addMailbox}
+          </Button>}
         </div>
       </div>
 
@@ -303,6 +282,7 @@ export function MailboxesTab({
           </span>
         )}
       </DomainPicker>
+      {readOnly && <p className="text-sm text-muted-foreground">{t.emailsAdmin.mailboxes.readOnlyServer}</p>}
 
       {error && (
         <div className="rounded-xl border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger">
@@ -314,47 +294,107 @@ export function MailboxesTab({
         columns={columns}
         rows={mailboxes}
         rowKey={(r) => r.username}
-        loading={loadingMailboxes}
-        rowActions={(row) =>
-          row.isPlatform ? null : (
-            <RowActionsMenu
-              label={interpolate(t.emailsAdmin.shared.rowActions, { name: row.username })}
-              actions={[
-                {
-                  id: "edit",
-                  label: t.emailsAdmin.mailboxes.editAction,
-                  icon: <UiIcon name="edit" className="size-4" />,
-                  onClick: () => openEdit(row),
-                },
-                { id: "sep", divider: true },
-                {
-                  id: "delete",
-                  label: t.emailsAdmin.mailboxes.deleteAction,
-                  icon: <UiIcon name="trash" className="size-4" />,
-                  variant: "danger",
-                  onClick: () => openDelete(row),
-                },
-              ]}
-            />
-          )
-        }
+        loading={loadingDomains || loadingMailboxes}
+        rowActionsWidth="7rem"
+        rowActions={row => row.isPlatform ? null : (
+          <MailboxActionsMenu serverId={serverId} primaryDomain={primaryDomain} username={row.username}
+            domain={row.domain} row={row} readOnly={readOnly} onChanged={() => refresh(n => n + 1)} />
+        )}
         empty={{
           icon: "user",
-          title: t.emailsAdmin.mailboxes.emptyTitle,
-          description: interpolate(t.emailsAdmin.mailboxes.emptyDesc, { domain: activeDomain }),
-          action: (
-            <button
-              onClick={openCreate}
-              disabled={!activeDomain}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-colors disabled:opacity-50"
-            >
-              <UiIcon name="plus" className="size-4" />
-              {t.emailsAdmin.mailboxes.addMailbox}
-            </button>
-          ),
+          title: activeDomain ? t.emailsAdmin.mailboxes.emptyTitle : t.emailsAdmin.domains.emptyTitle,
+          description: activeDomain ? interpolate(t.emailsAdmin.mailboxes.emptyDesc, { domain: activeDomain }) : t.emailsAdmin.domains.emptyDesc,
+          action: !error && !activeDomain && onOpenDomains ? (
+            <Button size="sm" variant="secondary" onClick={onOpenDomains}>{t.emailsAdmin.domains.heading}</Button>
+          ) : undefined,
         }}
       />
     </div>
+  );
+}
+
+export function MailboxActionsMenu({
+  serverId, primaryDomain, username, domain, row, readOnly, onChanged,
+}: {
+  serverId: string;
+  primaryDomain: string;
+  username: string;
+  domain: string;
+  row?: AdminMailbox;
+  readOnly?: boolean;
+  onChanged: () => void;
+}) {
+  const { t } = useI18n();
+  const copy = t.emailsAdmin.mailboxes;
+  const { showModal, hideModal } = useModal();
+  const { storageMB: storageLimitMB } = useContext(HostedMailboxContext);
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<{ mailbox?: AdminMailbox; readOnly?: boolean; error?: string }>();
+
+  // Overview has inbox counts only. Read the same domain inventory and permissions
+  // as the Mailboxes tab when opening a card's menu.
+  useEffect(() => {
+    if (!open || row) return;
+    let current = true;
+    mailAdminApi.mailboxes.list(serverId, domain).then(result => {
+      if (current) setDetail({ mailbox: result.mailboxes.find(item => item.username === username), readOnly: result.readOnly });
+    }).catch(error => {
+      if (current) setDetail({ error: getApiErrorMessage(error, copy.loadFailed) });
+    });
+    return () => { current = false; };
+  }, [open, row, serverId, domain, username, copy.loadFailed]);
+
+  const openMailboxAction = (row: AdminMailbox, action: "settings" | "password" | "delete") => {
+    const cancel = () => hideModal(id);
+    const saved = () => {
+      cancel();
+      onChanged();
+    };
+    const id = showModal({
+      maxWidth: action === "settings" ? "560px" : "520px",
+      showCloseButton: false,
+      customContent:
+        action === "delete" ? (
+          <DeleteMailboxConfirm
+            serverId={serverId}
+            primaryDomain={primaryDomain}
+            row={row}
+            onCancel={cancel}
+            onDeleted={saved}
+          />
+        ) : action === "password" ? (
+          <ChangeMailboxPassword
+            serverId={serverId}
+            username={row.username}
+            onCancel={cancel}
+            onSaved={saved}
+          />
+        ) : (
+          <EditMailboxForm storageLimitMB={storageLimitMB} serverId={serverId} row={row} onCancel={cancel} onSaved={saved} />
+        ),
+    });
+  };
+
+  const mailbox = row ?? detail?.mailbox;
+  const disabled = readOnly || detail?.readOnly || mailbox?.isPlatform;
+  return (
+    <RowActionsMenu
+      label={interpolate(t.emailsAdmin.shared.rowActions, { name: username })}
+      triggerText={row ? copy.manageAction : undefined}
+      onOpenChange={row ? undefined : value => {
+        setDetail(undefined);
+        setOpen(value);
+      }}
+      actions={mailbox ? [
+        { id: "edit", label: copy.editAction, icon: <UiIcon name="edit" className="size-4" />, disabled,
+          onClick: () => openMailboxAction(mailbox, "settings") },
+        { id: "password", label: copy.changePassword, icon: <UiIcon name="key" className="size-4" />, disabled,
+          onClick: () => openMailboxAction(mailbox, "password") },
+        { id: "sep", divider: true },
+        { id: "delete", label: copy.deleteAction, icon: <UiIcon name="trash" className="size-4" />, variant: "danger", disabled,
+          onClick: () => openMailboxAction(mailbox, "delete") },
+      ] : [{ id: "status", label: detail ? detail.error ?? copy.loadFailed : copy.loading, disabled: true }]}
+    />
   );
 }
 
@@ -404,12 +444,14 @@ function formatQuota(mb: number): string {
 // ─── Create form ─────────────────────────────────────────────────────────────
 
 function CreateMailboxForm({
+  storageLimitMB,
   serverId,
   domain,
   defaultQuotaMB,
   onCancel,
   onCreated,
 }: {
+  storageLimitMB?: number;
   serverId: string;
   domain: string;
   defaultQuotaMB: number;
@@ -421,9 +463,8 @@ function CreateMailboxForm({
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [quotaGB, setQuotaGB] = useState(
-    defaultQuotaMB > 0 ? String(defaultQuotaMB / 1024) : "",
+    !isManagedMailId(serverId) && defaultQuotaMB > 0 ? String(defaultQuotaMB / 1024) : "",
   );
-  const [showPassword, setShowPassword] = useState(false);
 
   const submit = async () => {
     await mailAdminApi.mailboxes.create(serverId, {
@@ -431,11 +472,66 @@ function CreateMailboxForm({
       domain,
       password,
       name: name.trim() || undefined,
-      quotaMB: quotaGB ? Math.round(Number(quotaGB) * 1024) : 0,
+      quotaMB: mailboxQuotaMB(quotaGB),
     });
     onCreated();
   };
 
+  return (
+    <FormModalContent
+      className="@container flex max-h-[90dvh] flex-col [overflow-wrap:anywhere] sm:p-8"
+      scrollBody
+      title={interpolate(t.emailsAdmin.mailboxes.create.title, { domain })}
+      submitLabel={t.emailsAdmin.mailboxes.create.submit}
+      submittingLabel={t.emailsAdmin.mailboxes.create.submitting}
+      onSubmit={submit}
+      onCancel={onCancel}
+      disabled={!localPart.trim() || password.length < 8}
+    >
+      <Field label={t.emailsAdmin.mailboxes.create.localPartLabel} hint={t.emailsAdmin.mailboxes.create.localPartHint}>
+        <div dir="ltr" className="flex items-center rounded-xl bg-[var(--th-input-bg)] focus-within:ring-2 focus-within:ring-[color:var(--th-input-bd-focus)]/40">
+          <Input
+            variant="filled"
+            type="text"
+            autoFocus
+            autoCapitalize="none"
+            spellCheck={false}
+            value={localPart}
+            onChange={(e) => setLocalPart(e.target.value)}
+            placeholder="alice"
+            className="min-w-0 flex-1 bg-transparent focus:bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"
+          />
+          <span className="max-w-[60%] break-all border-s border-border px-3.5 py-1 text-sm text-muted-foreground">
+            @{domain}
+          </span>
+        </div>
+      </Field>
+      <MailboxPasswordField value={password} setPassword={setPassword} label={t.emailsAdmin.mailboxes.create.passwordLabel} />
+      <div className="grid gap-4 border-t border-border/60 pt-5 @min-[30rem]:grid-cols-2">
+        <Field label={t.emailsAdmin.mailboxes.create.fullNameLabel} hint={t.emailsAdmin.mailboxes.create.fullNameHint}>
+          <Input variant="filled" value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Carter" />
+        </Field>
+        <MailboxQuotaField label={t.emailsAdmin.mailboxes.create.quotaLabel}
+          hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.mailboxes.create.quotaHint} limitMB={storageLimitMB}
+          value={quotaGB} onChange={setQuotaGB}
+          placeholder={defaultQuotaMB > 0 ? String(Math.min(defaultQuotaMB, storageLimitMB ?? defaultQuotaMB) / 1024) : undefined} />
+      </div>
+    </FormModalContent>
+  );
+}
+
+function MailboxPasswordField({
+  value,
+  setPassword,
+  label,
+}: {
+  value: string;
+  setPassword: (value: string) => void;
+  label: string;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  const [visible, setVisible] = useState(false);
   const generatePassword = () => {
     const bytes = new Uint8Array(18);
     crypto.getRandomValues(bytes);
@@ -446,140 +542,128 @@ function CreateMailboxForm({
         .replace(/=/g, "")
         .slice(0, 20),
     );
-    setShowPassword(true);
+    setVisible(true);
   };
 
-  return (
-    <FormModalContent
-      title={interpolate(t.emailsAdmin.mailboxes.create.title, { domain })}
-      description={t.emailsAdmin.mailboxes.create.description}
-      submitLabel={t.emailsAdmin.mailboxes.create.submit}
-      submittingLabel={t.emailsAdmin.mailboxes.create.submitting}
-      onSubmit={submit}
-      onCancel={onCancel}
-      disabled={!localPart.trim() || password.length < 8}
-    >
-      <Field label={t.emailsAdmin.mailboxes.create.localPartLabel} hint={t.emailsAdmin.mailboxes.create.localPartHint}>
-        <div className="flex items-stretch rounded-xl border border-border bg-background focus-within:ring-2 focus-within:ring-primary/40 focus-within:border-primary/60 transition-colors">
-          <input
-            type="text"
-            autoFocus
-            value={localPart}
-            onChange={(e) => setLocalPart(e.target.value)}
-            placeholder="alice"
-            className="flex-1 px-3 py-2 text-sm bg-transparent text-foreground placeholder:text-muted-foreground/60 focus:outline-none rounded-s-xl"
-          />
-          <span className="px-3 py-2 text-sm text-muted-foreground border-s border-border bg-muted/40 rounded-e-xl whitespace-nowrap">
-            @{domain}
-          </span>
-        </div>
-      </Field>
-      <Field label={t.emailsAdmin.mailboxes.create.fullNameLabel} hint={t.emailsAdmin.mailboxes.create.fullNameHint}>
-        <input
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Alice Carter"
-          className={inputClassName}
-        />
-      </Field>
-      <Field label={t.emailsAdmin.mailboxes.create.passwordLabel} hint={t.emailsAdmin.mailboxes.create.passwordHint}>
-        <div className="flex gap-2">
-          <input
-            type={showPassword ? "text" : "password"}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className={inputClassName}
-          />
-          <button
-            type="button"
-            onClick={generatePassword}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-xl bg-muted text-foreground hover:bg-muted/80 border border-border transition-colors whitespace-nowrap"
-          >
-            <UiIcon name="key" className="size-3.5" />
-            {t.emailsAdmin.mailboxes.create.generate}
-          </button>
-        </div>
-        {password && (
-          <PasswordPreview
-            value={password}
-            visible={showPassword}
-            onToggle={() => setShowPassword((v) => !v)}
-          />
-        )}
-      </Field>
-      <Field label={t.emailsAdmin.mailboxes.create.quotaLabel} hint={t.emailsAdmin.mailboxes.create.quotaHint}>
-        <input
-          type="number"
-          min={0}
-          step={0.5}
-          value={quotaGB}
-          onChange={(e) => setQuotaGB(e.target.value)}
-          placeholder="5"
-          className={inputClassName}
-        />
-      </Field>
-    </FormModalContent>
-  );
-}
-
-function PasswordPreview({
-  value,
-  visible,
-  onToggle,
-}: {
-  value: string;
-  visible: boolean;
-  onToggle: () => void;
-}) {
-  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(
+        diagnosticFailure,
+        "dashboard/app/(dashboard)/emails/_components/admin/mailboxes-tab",
+      );
       /* HTTP fallback */
     }
   };
   return (
-    <div className="mt-2 flex items-center gap-2 px-3 py-2 rounded-xl bg-muted/40 border border-border/50">
-      <span className="text-[13px] text-foreground flex-1 truncate">
-        {visible ? value : "•".repeat(Math.min(value.length, 24))}
-      </span>
-      <button
-        type="button"
-        onClick={onToggle}
-        className="text-xs text-muted-foreground hover:text-foreground"
-      >
-        {visible ? t.emailsAdmin.mailboxes.create.hide : t.emailsAdmin.mailboxes.create.show}
-      </button>
-      <button
-        type="button"
-        onClick={copy}
-        className="p-1 text-muted-foreground hover:text-foreground"
-        title={t.emailsAdmin.mailboxes.create.copy}
-        aria-label={t.emailsAdmin.mailboxes.create.copyPassword}
-      >
-        {copied ? (
-          <UiIcon name="check" className="size-3.5 text-success" />
-        ) : (
-          <UiIcon name="copy" className="size-3.5" />
+    <div>
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium">
+        {label}
+      </label>
+      <div className="flex items-center gap-2">
+        <Input
+          variant="filled"
+          id={id}
+          type={visible ? "text" : "password"}
+          autoComplete="new-password"
+          aria-describedby={id + "-hint"}
+          minLength={8}
+          required
+          value={value}
+          onChange={(event) => {
+            setPassword(event.target.value);
+            setCopied(false);
+          }}
+          className="min-w-0 flex-1"
+        />
+        <Button type="button" variant="secondary" className="h-11 shrink-0" onClick={generatePassword}>
+          <UiIcon name="key" />
+          {t.emailsAdmin.mailboxes.create.generate}
+        </Button>
+      </div>
+      <div className="mt-1.5 flex items-center gap-2">
+        <p id={id + "-hint"} className="me-auto text-xs text-muted-foreground">
+          {t.emailsAdmin.mailboxes.create.passwordHint}
+        </p>
+        {value && (
+          <>
+            <button
+              type="button"
+              onClick={() => setVisible(!visible)}
+              className="text-xs text-muted-foreground hover:text-foreground"
+            >
+              {visible ? t.emailsAdmin.mailboxes.create.hide : t.emailsAdmin.mailboxes.create.show}
+            </button>
+            <button
+              type="button"
+              onClick={copy}
+              className="p-1 text-muted-foreground hover:text-foreground"
+              title={t.emailsAdmin.mailboxes.create.copy}
+              aria-label={t.emailsAdmin.mailboxes.create.copyPassword}
+            >
+              {copied ? (
+                <UiIcon name="check" className="size-3.5 text-success" />
+              ) : (
+                <UiIcon name="copy" className="size-3.5" />
+              )}
+            </button>
+          </>
         )}
-      </button>
+      </div>
     </div>
+  );
+}
+
+function ChangeMailboxPassword({
+  serverId,
+  username,
+  onCancel,
+  onSaved,
+}: {
+  serverId: string;
+  username: string;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const { t } = useI18n();
+  const [password, setPassword] = useState("");
+  const copy = t.emailsAdmin.mailboxes;
+  return (
+    <FormModalContent
+      title={copy.changePassword}
+      description={username}
+      submitLabel={copy.changePassword}
+      submittingLabel={copy.editForm.submitting}
+      disabled={password.length < 8}
+      onCancel={onCancel}
+      onSubmit={async () => {
+        await mailAdminApi.mailboxes.update(serverId, username, { password });
+        onSaved();
+      }}
+    >
+      <MailboxPasswordField
+        value={password}
+        setPassword={setPassword}
+        label={copy.editForm.newPasswordLabel}
+      />
+    </FormModalContent>
   );
 }
 
 // ─── Edit form ───────────────────────────────────────────────────────────────
 
 function EditMailboxForm({
+  storageLimitMB,
   serverId,
   row,
   onCancel,
   onSaved,
 }: {
+  storageLimitMB?: number;
   serverId: string;
   row: AdminMailbox;
   onCancel: () => void;
@@ -587,25 +671,26 @@ function EditMailboxForm({
 }) {
   const { t } = useI18n();
   const [name, setName] = useState(row.name);
-  const [password, setPassword] = useState("");
   const [quotaGB, setQuotaGB] = useState(
     row.quotaMB > 0 ? String(row.quotaMB / 1024) : "",
   );
   const [active, setActive] = useState(row.active);
 
+  const quotaMB = mailboxQuotaMB(quotaGB);
+  const patch = {
+    ...(name !== row.name && { name }),
+    ...(quotaMB !== row.quotaMB && { quotaMB }),
+    ...(active !== row.active && { active }),
+  };
   const submit = async () => {
-    await mailAdminApi.mailboxes.update(serverId, row.username, {
-      name,
-      password: password ? password : undefined,
-      quotaMB: quotaGB ? Math.round(Number(quotaGB) * 1024) : 0,
-      active,
-    });
+    await mailAdminApi.mailboxes.update(serverId, row.username, patch);
     onSaved();
   };
 
   return (
     <FormModalContent
       title={interpolate(t.emailsAdmin.mailboxes.editForm.title, { username: row.username })}
+      disabled={Object.keys(patch).length === 0}
       submitLabel={t.emailsAdmin.mailboxes.editForm.submit}
       submittingLabel={t.emailsAdmin.mailboxes.editForm.submitting}
       onSubmit={submit}
@@ -619,28 +704,9 @@ function EditMailboxForm({
           className={inputClassName}
         />
       </Field>
-      <Field
-        label={t.emailsAdmin.mailboxes.editForm.newPasswordLabel}
-        hint={t.emailsAdmin.mailboxes.editForm.newPasswordHint}
-      >
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="••••••••"
-          className={inputClassName}
-        />
-      </Field>
-      <Field label={t.emailsAdmin.mailboxes.editForm.quotaLabel} hint={t.emailsAdmin.mailboxes.editForm.quotaHint}>
-        <input
-          type="number"
-          min={0}
-          step={0.5}
-          value={quotaGB}
-          onChange={(e) => setQuotaGB(e.target.value)}
-          className={inputClassName}
-        />
-      </Field>
+      <MailboxQuotaField label={t.emailsAdmin.mailboxes.editForm.quotaLabel}
+        hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.mailboxes.editForm.quotaHint} limitMB={storageLimitMB}
+        value={quotaGB} onChange={setQuotaGB} />
       <button type="button" onClick={() => setActive(!active)} aria-pressed={active} className="flex w-full items-start gap-3 cursor-pointer p-3 -mx-1 rounded-xl text-start hover:bg-muted/30 transition-colors">
         <Checkbox checked={active} className="pointer-events-none mt-0.5" />
         <span>
@@ -660,18 +726,23 @@ function EditMailboxForm({
 
 function DeleteMailboxConfirm({
   serverId,
+  primaryDomain,
   row,
   onCancel,
   onDeleted,
 }: {
   serverId: string;
+  primaryDomain: string;
   row: AdminMailbox;
   onCancel: () => void;
   onDeleted: () => void;
 }) {
   const { t } = useI18n();
   const [hardDelete, setHardDelete] = useState(false);
-  const isPostmaster = row.username.startsWith("postmaster@");
+  // Hosted lists exclude the worker’s install domain. On an instance, only
+  // that domain’s postmaster has the engine’s hard-delete protection.
+  const isPostmaster = !isManagedMailId(serverId) && row.username.startsWith("postmaster@") &&
+    (!primaryDomain || row.domain.toLowerCase() === primaryDomain.toLowerCase());
 
   const submit = async () => {
     if (hardDelete && !isPostmaster) {

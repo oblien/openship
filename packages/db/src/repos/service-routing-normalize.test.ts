@@ -10,6 +10,18 @@ import {
 import type { Database } from "../client";
 
 const testEncryption = createEncryption("repository-test-secret");
+
+describe("Compose dependency condition ownership", () => {
+  const stored = { advanced: { dependsOnConditions: { db: "service_healthy" as const } } };
+  it("keeps conditions when an older deployment snapshot omits them", () => {
+    expect(composeWritePatch({ name: "app", dependsOn: ["db"] }, stored).advanced.dependsOnConditions)
+      .toEqual(stored.advanced.dependsOnConditions);
+  });
+  it("removes an old health condition when the actual file returns to short syntax", () => {
+    expect(composeWritePatch({ name: "app", dependsOn: ["db"] }, stored, true).advanced.dependsOnConditions)
+      .toBeUndefined();
+  });
+});
 const configuration = createConfigurationSecrets(testEncryption);
 
 /** Record the resulting row, including columns a partial update preserves. */
@@ -17,6 +29,10 @@ function recordingServiceDatabase(initial: Record<string, unknown>) {
   let row = initial;
   const writes: Array<Record<string, unknown>> = [];
   const db = {
+    transaction: async (run: (tx: Database) => Promise<unknown>) => run(db),
+    select: () => ({ from: () => ({ where: () => ({ orderBy: () => ({
+      for: async () => [{ deletionInProgress: false, cloudPromotion: null }],
+    }) }) }) }),
     query: { service: { findMany: async () => [row] } },
     update: () => ({
       set: (data: Record<string, unknown>) => ({
@@ -39,6 +55,36 @@ const multiRoute = [
 ];
 
 describe("normalizeRoutingFields", () => {
+  it("keeps distinct free and custom hostnames on the same port", () => {
+    const endpoints = [
+      { port: 4000, domainType: "free" as const, domain: "web" },
+      { port: 4000, domainType: "custom" as const, customDomain: "app.example.com" },
+      { port: 4000, domainType: "custom" as const, customDomain: "alias.example.com" },
+    ];
+    expect(normalizeRoutingFields({ publicEndpoints: endpoints })).toMatchObject({
+      exposed: true,
+      exposedPort: "4000",
+      domain: "web",
+      customDomain: null,
+      publicEndpoints: endpoints,
+    });
+  });
+
+  it("deduplicates normalized hostnames instead of their target ports", () => {
+    expect(
+      normalizeRoutingFields({
+        publicEndpoints: [
+          { port: 4000, domainType: "custom", customDomain: "https://APP.example.com/" },
+          { port: 5000, domainType: "custom", customDomain: "app.example.com" },
+          { port: 4000, domainType: "custom", customDomain: "alias.example.com" },
+        ],
+      }).publicEndpoints,
+    ).toEqual([
+      { port: 4000, domainType: "custom", customDomain: "app.example.com" },
+      { port: 4000, domainType: "custom", customDomain: "alias.example.com" },
+    ]);
+  });
+
   it("pauses without erasing on an explicit exposed:false, array notwithstanding", () => {
     // `exposed:false` is authoritative over a non-empty array (which used to flip
     // the row back to exposed:true, so it could never be paused) — but the route

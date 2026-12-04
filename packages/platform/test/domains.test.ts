@@ -121,7 +121,7 @@ describe("organization-scoped DNS operations", () => {
     const dns = createDnsOperations(authorization, { operations: { addCredential } as never, requireAdmin });
     const input = { provider: "cloudflare" as const, name: "Production", apiToken: "private" };
     state.members.set("org-a:alice", { id: "member-a", role: "member" });
-    await expect(dns.addCredential(ctx, input)).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
+    await expect(dns.addCredential(ctx, input)).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(addCredential).not.toHaveBeenCalled();
     state.members.set("org-a:alice", { id: "member-a", role: "owner" });
     const identity = { ...alice, tokenScope: { tokenId: "token" }, credential: { organizationId: "org-a", readOnly: false } };
@@ -138,4 +138,20 @@ describe("organization-scoped DNS operations", () => {
     });
     await expect(dns.getCredential(ctx, "dns-a")).rejects.toMatchObject({ code: "INVALID_OPERATION_RESPONSE" });
   });
+});
+
+describe("managed ingress administrator gate",()=>{
+ const cases=[
+  ["discoverIngress",{credentialId:"cred_one"}],
+  ["connectIngress",{serverId:"server-a",credentialId:"cred_one",accountId:"account",name:"Tunnel",connector:"existing",defaultForDomains:true}],
+  ["updateIngress",{id:"connection",defaultForDomains:false,defaultAccessPolicyId:null}],
+  ["retryIngress","connection"],["removeIngress","connection"],
+  ["setDomainIngress",{domainId:"domain-a",connectionId:null}],
+ ] as const;
+ it.each(cases)("requires actual admin membership before %s",async(method,input)=>{
+  const operation=vi.fn(),requireAdmin=vi.fn(async()=>{throw new AppError("Requires admin role",403,"INSUFFICIENT_ROLE");});
+  const dns=createDnsOperations(createAuthorization(state),{requireAdmin,operations:{[method]:operation} as never});
+  await expect((dns[method] as any)(ctx,input)).rejects.toMatchObject({code:"INSUFFICIENT_ROLE"});
+  expect(requireAdmin).toHaveBeenCalledOnce();expect(operation).not.toHaveBeenCalled();
+ });
 });

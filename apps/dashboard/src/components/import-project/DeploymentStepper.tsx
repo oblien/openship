@@ -20,7 +20,7 @@ export function DeploymentStepper() {
         {steps.map((step, index) => {
           const atCurrent = index === state.currentStepIndex;
           const completed = deploymentStatus === "ready" || index < state.currentStepIndex;
-          const active = atCurrent && !finished;
+          const active = atCurrent && !finished && !state.queue;
           const failed = atCurrent && deploymentStatus === "failed";
           const cancelled = atCurrent && deploymentStatus === "cancelled";
           const tone = completed
@@ -37,7 +37,7 @@ export function DeploymentStepper() {
               : cancelled
                 ? copy.status.cancelled
                 : active
-                  ? copy.title.deploying
+                  ? deploymentStatus === "verifying" ? copy.status.verifying : copy.title.deploying
                   : t.importProject.serviceStatus.pending;
 
           return (
@@ -57,25 +57,25 @@ export function DeploymentStepper() {
               {/* An opaque ring cuts the track away from the icon in every theme. */}
               <span
                 aria-hidden="true"
-                className={`relative z-10 inline-flex size-6 shrink-0 items-center justify-center rounded-full ring-2 ring-[var(--th-card-on-page)] ${tone}`}
+                className={`relative z-10 inline-flex size-8 shrink-0 items-center justify-center rounded-full ring-4 ring-[var(--th-card-on-page)] ${tone}`}
               >
                 {completed ? (
-                  <UiIcon name="check" className="size-3.5" />
+                  <UiIcon name="check" className="size-5" />
                 ) : failed ? (
-                  <UiIcon name="close" className="size-3.5" />
+                  <UiIcon name="close" className="size-5" />
                 ) : cancelled ? (
-                  <UiIcon name="minus" className="size-3.5" />
+                  <UiIcon name="minus" className="size-5" />
                 ) : active ? (
-                  <UiIcon name="spinner" className="size-3.5 motion-safe:animate-spin" />
+                  <UiIcon name="spinner" className="size-5 motion-safe:animate-spin" />
                 ) : (
-                  <UiIcon name={step.icon} className="size-3.5" />
+                  <UiIcon name={step.icon} className="size-4.5" />
                 )}
               </span>
             </li>
           );
         })}
       </ol>
-      {steps[currentIndex] && (
+      {!state.queue && steps[currentIndex] && (
         <p aria-hidden="true" className="mt-3 flex items-center justify-between gap-3 text-sm">
           <span className={deploymentStatus === "failed" ? "text-danger" : "text-foreground"}>
             {steps[currentIndex].label}

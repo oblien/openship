@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { baseDictionary } from "@/i18n";
 import { DeploymentsContent } from "./DeploymentsContent";
+import { CloudResourceContext } from "@/context/CloudResourceContext";
 
 const h = vi.hoisted(() => ({ project: vi.fn(), all: vi.fn() }));
 const navigationListeners = new Set<() => void>();
@@ -27,7 +28,6 @@ vi.mock("@/components/i18n-provider", () => ({
 }));
 vi.mock("./DeploymentMenu", () => ({ DeploymentMenu: () => null }));
 vi.mock("./CommitDetailsModal", () => ({ CommitDetailsModal: () => null }));
-vi.mock("@/components/import-project/Frameworks", () => ({ getFrameworkConfig: () => ({}) }));
 
 function pageResponse(page = 1, total = 45, projectId = "project") {
   return {
@@ -65,6 +65,7 @@ afterEach(async () => {
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function render(projectId: string | undefined = "project") {
@@ -164,6 +165,27 @@ it("also pages global deployment history", async () => {
   expect(h.project).not.toHaveBeenCalled();
 });
 
+it("refreshes history on a Cloud account change and discards the previous response", async () => {
+  let finish!: (value: ReturnType<typeof pageResponse>) => void;
+  h.all.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(pageResponse(1, 1, "second-account"));
+  const showAccount = (account: string) => act(async () => root.render(
+    <CloudResourceContext.Provider value={account}>
+      <DeploymentsContent hideHeader hideSidebar />
+    </CloudResourceContext.Provider>,
+  ));
+
+  await showAccount("first-account");
+  const signal = h.all.mock.calls[0]![1] as AbortSignal;
+  await showAccount("second-account");
+  await act(async () => finish(pageResponse(1, 1, "first-account")));
+
+  expect(signal.aborted).toBe(true);
+  expect(h.all).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toContain("second-account");
+  expect(container.textContent).not.toContain("first-account");
+});
+
 it("can select a project whose history is older than the first page", async () => {
   const projects = [{ id: "project", name: "Recent project" }, { id: "old-project", name: "Older project" }];
   h.all.mockResolvedValueOnce({ ...pageResponse(), projects });
@@ -174,4 +196,66 @@ it("can select a project whose history is older than the first page", async () =
   expect(h.all.mock.lastCall?.[0]).toMatchObject({ projectId: "old-project", page: 1 });
   expect(container.textContent).toContain("1–1 of 1 deployments");
   expect(container.textContent).toContain("Older project");
+});
+
+it("refreshes running rows without replacing them with skeletons, then stops polling", async () => {
+  vi.useFakeTimers();
+  const response = pageResponse(1, 1);
+  h.project.mockResolvedValueOnce({ ...response, data: [{ ...response.data[0], status: "building", isActive: false }] });
+  await render();
+  expect(container.textContent).toContain("Building");
+  let finish!: (value: ReturnType<typeof pageResponse>) => void;
+  h.project.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(h.project).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toContain("Release 1");
+  expect(container.textContent).toContain("Building");
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(h.project).toHaveBeenCalledTimes(2);
+  await act(async () => finish(response));
+  expect(container.textContent).toContain("Deployed");
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(h.project).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes settled history once on return and deduplicates browser resume events", async () => {
+  vi.useFakeTimers();
+  await render();
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(h.project).toHaveBeenCalledTimes(1);
+  const updated = pageResponse(1, 1);
+  updated.data[0]!.commitMessage = "Completed while away";
+  h.project.mockResolvedValueOnce(updated);
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(h.project).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toContain("Completed while away");
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(h.project).toHaveBeenCalledTimes(2);
+});
+
+it("does not poll or refresh history while hidden or offline", async () => {
+  vi.useFakeTimers();
+  const response = pageResponse(1, 1);
+  h.project.mockResolvedValueOnce({ ...response, data: [{ ...response.data[0], status: "queued" }] });
+  await render();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(h.project).toHaveBeenCalledTimes(1);
+  visibility.mockReturnValue("visible");
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(h.project).toHaveBeenCalledTimes(1);
+  online.mockReturnValue(true);
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(h.project).toHaveBeenCalledTimes(2);
 });

@@ -1,5 +1,6 @@
 {
   "title": "API",
+  "icon": "code",
   "pages": [
     "index",
     "sdk",
@@ -7,12 +8,14 @@
     "http",
     "auth",
     "health",
+    "diagnostics",
     "---Applications---",
     "projects",
     "sources",
     "deployments",
     "services",
     "apps",
+    "git",
     "github",
     "---Networking---",
     "domains",
@@ -25,6 +28,7 @@
     "issues",
     "updates",
     "jobs",
+    "actions",
     "backups",
     "backup-destinations",
     "notifications",
@@ -37,6 +41,8 @@
     "settings",
     "mcp",
     "mcp-tools",
+    "assistant",
+    "chat-apps",
     "---Infrastructure---",
     "servers",
     "system",
@@ -48,6 +54,7 @@
     "---Cloud---",
     "cloud",
     "billing",
+    "referrals",
     "support"
   ]
 }

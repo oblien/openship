@@ -1,3 +1,4 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { execFile } from "node:child_process";
 import { shellQuote } from "@repo/core";
 import { basename } from "node:path";
@@ -78,10 +79,17 @@ async function execFileText(
 }
 
 export async function hasLocalCommand(command: string): Promise<boolean> {
+  // SSH transports also need this lookup in Cloud. The name is data, and the
+  // probe never invokes the executable it finds.
   try {
-    await execFileText("sh", ["-c", `command -v ${command} >/dev/null 2>&1 && echo ok`], 4_000);
+    await execFileText(
+      "sh",
+      ["-c", 'command -v "$1" >/dev/null 2>&1 && echo ok', "openship-command-check", command],
+      4_000,
+    );
     return true;
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "adapters/system/local-shell");
     return false;
   }
 }

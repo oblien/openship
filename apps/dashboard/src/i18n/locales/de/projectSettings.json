@@ -1,6 +1,138 @@
 {
   "appInstall": {
-    "exposeTitle": "Domains und Routing"
+    "configurationLoading": "App-Konfiguration wird geladen…",
+    "catalogLoadFailed": "Die App-Details konnten nicht geladen werden. Versuche es vor der Installation erneut.",
+    "routingLoadFailed": "Die gespeicherten Routing-Einstellungen konnten nicht geladen werden. Versuche es vor der Installation erneut.",
+    "retryConfiguration": "Erneut versuchen",
+    "hostFitHint": "Du kannst fortfahren. Die Leistung auf diesem Rechner kann eingeschränkt sein.",
+    "cloudFitTitle": "Diese App benötigt einen größeren Cloud-Tarif",
+    "upgradePlan": "Tarif upgraden",
+    "checkingCapacity": "Kapazität wird geprüft…",
+    "checkCapacityAgain": "Erneut prüfen",
+    "cloudFitUnavailable": "Die Kapazität konnte nicht geprüft werden. Sie wird beim Deployment erneut geprüft.",
+    "withoutDomainsTitle": "Ohne Domains fortfahren?",
+    "withoutDomainsBody": "Diese Web-Endpunkte sind nur über ihre veröffentlichten Ports erreichbar. Du kannst später im Projekt Domains hinzufügen.",
+    "withoutDomainsCloudBody": "Diese Web-Endpunkte haben auf Cloud keine öffentliche URL. Andere Dienste dieser App können sie weiterhin erreichen. Du kannst später im Projekt Domains hinzufügen.",
+    "addDomains": "Domains hinzufügen",
+    "continueWithoutDomains": "Ohne Domains fortfahren",
+    "generatedDomainsTitle": "Kostenlose Domains verwenden?",
+    "generatedDomainsBody": "Diese Endpunkte erhalten kostenlose öffentliche URLs. Du kannst die Namen vor der Installation selbst wählen.",
+    "useGeneratedDomains": "Kostenlose Domains nutzen",
+    "editDomains": "Domains bearbeiten",
+    "routePortCloudDesc": "Nur innerhalb dieses Cloud-Workspaces erreichbar. Füge eine Domain für eine öffentliche URL hinzu.",
+    "exposeTitle": "Domains und Routing",
+    "install": "Installieren",
+    "installing": "Wird installiert…",
+    "advanced": "Erweiterte Bereitstellungsoptionen",
+    "nameLabel": "Name",
+    "nameHint": "Wie diese App in OpenShip angezeigt wird.",
+    "domainTitle": "Wo soll sie erreichbar sein?",
+    "domainFree": "Kostenlose Subdomain",
+    "domainFreeHint": "Eine kostenlose Subdomain auf {domain}",
+    "domainCustom": "Eigene Domain",
+    "domainCustomPlaceholder": "app.beispiel.de",
+    "domainNone": "Keine öffentliche URL",
+    "domainNoneHint": "Nur intern — keine öffentliche Adresse.",
+    "customRequired": "Geben Sie Ihre Domain ein oder wählen Sie eine andere Option.",
+    "progressPreparing": "Wird vorbereitet…",
+    "progressDeploying": "Wird bereitgestellt…",
+    "progressLive": "Ihre App ist online",
+    "openApp": "App öffnen",
+    "goToApp": "Zur App",
+    "installFailed": "Installation fehlgeschlagen",
+    "installFailedBody": "Der Vorgang wurde gestoppt, bevor alles lief. Die technischen Details enthalten das vollständige Build-Protokoll.",
+    "installCancelledSelf": "Sie haben diese Installation abgebrochen.",
+    "installCancelledBody": "Die erstellten Container und Images wurden entfernt, und Daten-Volumes wurden beibehalten — eine erneute Installation verwendet sie wieder. Alles, was bereits aktiv war, blieb unberührt.",
+    "settledAtPhase": "Gestoppt bei {phase}",
+    "viewDetails": "Technische Details anzeigen",
+    "showLogs": "Logs anzeigen",
+    "hideLogs": "Logs ausblenden",
+    "deployLogs": "Deployment-Logs",
+    "logsWaiting": "Warte auf Ausgabe…",
+    "logsEmpty": "Keine Ausgabe erfasst.",
+    "back": "Zurück",
+    "phaseImages": "Images vorbereiten",
+    "phaseServices": "Dienste starten",
+    "phaseAppSetup": "Einrichtung abschließen",
+    "phaseReady": "Aktiv",
+    "phaseQueued": "In Warteschlange…",
+    "stepperTitle": "Installationsschritte",
+    "firstLoginTitle": "Erstanmeldung",
+    "firstLoginUser": "Benutzername",
+    "firstLoginPassword": "Passwort",
+    "destinationTitle": "Ziel der Installation",
+    "destinationHint": "Wählen Sie den Server oder die Cloud, auf dem diese App ausgeführt wird.",
+    "descMore": "Mehr",
+    "descLess": "Weniger",
+    "needsTitle": "Ressourcenbedarf",
+    "needsMemory": "{value} RAM",
+    "needsCpu": "{value}",
+    "hostFitTitle": "Dieser Server ist kleiner als für {app} erforderlich",
+    "hostFitMemory": "Benötigt {needed} RAM — dieser verfügt über {available}",
+    "hostFitCpu": "Benötigt {needed} — dieser verfügt über {available}",
+    "routePortLabel": "Nur Port (keine Domain)",
+    "routePortDesc": "Über Hostadresse und Port erreichbar — keine Domain oder Cloud erforderlich.",
+    "routeFreeLabel": "Kostenlose Subdomain",
+    "routeFreeDesc": "Eine kostenlose Subdomain auf {domain}, weitergeleitet über OpenShip Cloud.",
+    "routeFreeNeedsCloud": "Verbinden Sie OpenShip Cloud, um eine kostenlose Subdomain zu nutzen.",
+    "routeCustomLabel": "Eigene Domain",
+    "routeCustomDesc": "Leiten Sie eine eigene Domain auf diese App weiter.",
+    "routeDomainLabel": "Domain",
+    "routeDomainDesc": "Über eine Domain erreichbar — eine kostenlose Subdomain oder Ihre eigene.",
+    "httpBadge": "Web",
+    "tcpBadge": "Datenbank",
+    "tcpPublishLabel": "Port veröffentlichen",
+    "tcpPublishDesc": "Auf dem Host veröffentlichen, damit externe Tools eine Verbindung herstellen können.",
+    "tcpInternalLabel": "Nur intern",
+    "tcpInternalDesc": "Nur andere Dienste in dieser App können darauf zugreifen.",
+    "tcpFirewallNote": "Öffnen Sie Port {port} in der Firewall Ihres Servers für externe Verbindungen.",
+    "desktopReachNote": "Auf dem Desktop können Sie sie über localhost öffnen — oder den Port unter Server → Ports für einen Remote-Server weiterleiten.",
+    "statusInstalling": "Wird installiert",
+    "statusLive": "Online",
+    "statusCancelled": "Abgebrochen",
+    "statusFailed": "Fehlgeschlagen",
+    "stopInstall": "Installation abbrechen",
+    "stopping": "Wird gestoppt…",
+    "installCancelled": "Installation abgebrochen",
+    "startOver": "Neu beginnen",
+    "breadcrumbApps": "Apps",
+    "appEyebrow": "App",
+    "stopFailed": "Installation konnte nicht abgebrochen werden",
+    "progressStep": "Schritt {current} von {total}",
+    "progressServicesReady": "{done} von {total} Diensten bereit",
+    "summaryTitle": "Konfiguration",
+    "summaryDestination": "Ziel",
+    "summaryServices": "Dienste",
+    "mail": {
+      "title": "E-Mail einrichten",
+      "subtitle": "Stellen Sie Webmail auf Ihrer eigenen Domain bereit oder verbinden Sie ein bestehendes Postfach.",
+      "chooseSelf": "Eigenen Mailserver hosten",
+      "chooseSelfDesc": "Vollständiges SMTP/IMAP + Webmail (iRedMail) auf Ihrem Server — wir richten alles ein.",
+      "chooseConnect": "Bestehendes Postfach verbinden",
+      "chooseConnectDesc": "Nur die Webmail-Oberfläche bereitstellen, angebunden an einen externen SMTP/IMAP-Anbieter — Amazon SES, Oracle Cloud, Gmail, Fastmail und weitere.",
+      "provider": "Anbieter",
+      "presets": {
+        "custom": "Benutzerdefiniert",
+        "ses": "Amazon SES",
+        "gmail": "Gmail",
+        "fastmail": "Fastmail"
+      },
+      "sendOnlyNote": "{provider} sendet nur E-Mails — enthält keine Postfächer. IMAP muss dorthin verweisen, wo Ihre E-Mails tatsächlich gespeichert sind.",
+      "sendOnlyNoInbox": "Noch kein Posteingang? Richten Sie hier einen Mailserver ein und leiten Sie den Versand über {provider} weiter →",
+      "imapOnOurServer": "Postfächer lesen von {host} — dem eigenen Mailserver dieser Instanz. Nur der Versand läuft über {provider}.",
+      "relayNote": "Diese Instanz betreibt bereits einen Mailserver. Wenn die Postfächer darauf liegen, leiten Sie den Versand stattdessen über den Tab Zustellung → Versand weiter: IMAP bleibt lokal und nur der Versand geht an {provider}, pro Domain oder pro Adresse, und das eigene Webmail funktioniert weiterhin.",
+      "relayCta": "Stattdessen Relay konfigurieren →",
+      "hostname": "Webmail-Adresse",
+      "hostnameHint": "Die öffentliche URL zum Lesen von E-Mails, z. B. mail.example.com.",
+      "imapHost": "IMAP-Host",
+      "imapPort": "IMAP-Port",
+      "smtpHost": "SMTP-Host",
+      "smtpPort": "SMTP-Port",
+      "deploy": "Webmail bereitstellen",
+      "deploying": "Wird bereitgestellt…",
+      "hostnameRequired": "Geben Sie die Webmail-Adresse ein.",
+      "hostsRequired": "Geben Sie sowohl IMAP- als auch SMTP-Host ein."
+    }
   },
   "settingSection": {
     "edit": "Bearbeiten",
@@ -125,7 +257,7 @@
     },
     "statusActive": "Aktiv",
     "statusDisabled": "Deaktiviert",
-    "hostedCloud": "Openship Cloud",
+    "hostedCloud": "OpenShip Cloud",
     "hostedServer": "Server",
     "hostedLocal": "Lokal",
     "projectStatus": {
@@ -146,7 +278,7 @@
       "currentServer": "Aktueller Server",
       "migrate": "Migrieren",
       "noOtherServers": "Füge einen zweiten Server hinzu, um dieses Projekt dorthin zu verschieben.",
-      "cloudLater": "Von Server zu Server. Verschieben zu oder von Openship Cloud ist noch nicht möglich.",
+      "cloudLater": "Docker-Workloads auf verbundenen oder verwalteten Servern. Worker-Rollen und Cluster-Workloads benötigen ihren eigenen Deployment-Ablauf.",
       "startFailed": "Migration konnte nicht gestartet werden",
       "confirmTitle": "{project} auf {server} verschieben",
       "confirmSubtitle": "Es ändert sich nichts, bis du die Migration startest.",
@@ -159,11 +291,11 @@
       "intentMove": "Verschieben",
       "intentCopy": "Duplizieren",
       "intentMoveHint": "Das Projekt zieht um. Container und Volumes werden nach deiner Bestätigung vom alten Server entfernt.",
-      "intentCopyHint": "Das Original läuft weiter. Auf dem neuen Server entsteht ein zweites Projekt mit einer Kopie der Daten.",
+      "intentCopyHint": "Ein zweites Projekt mit eigenen Daten und Einstellungen wird erstellt. Kopien teilen weder Verkehr noch laufende Synchronisierung.",
       "confirmTitleCopy": "{project} auf {server} duplizieren",
       "confirmStartCopy": "Duplizieren starten",
-      "downtimeNoteCopy": "Das Projekt ist kurz offline, während die Daten kopiert werden — die Volumes müssen dafür ruhen. Auf dem alten Server startet es direkt nach der Kopie wieder.",
-      "copyNoDomainsNote": "Die Kopie startet ohne Domains — die bestehenden bleiben beim Projekt, das sie ausliefert.",
+      "downtimeNoteCopy": "Ausgewählte Dienste pausieren während der Datenkopie und starten vor dem Deployment der Kopie wieder. Ohne gespeicherte Daten läuft das Original weiter.",
+      "copyNoDomainsNote": "Die Kopie startet ohne Domains. Vor dem Hinzufügen einer Domain die Verbindungseinstellungen prüfen.",
       "fromLabel": "Von",
       "toLabel": "Nach",
       "modeLabel": "Modus",
@@ -172,7 +304,15 @@
       "scopeHintAll": "Alle Dienste samt Daten.",
       "scopeHintSome": "{count} Dienst(e) — der Rest bleibt nur im Original.",
       "sourceServices": "{count} Dienst(e)",
-      "runningStatus": "Läuft — {status}"
+      "runningStatus": "Läuft — {status}",
+      "copyName": "Name der Kopie",
+      "retry": "Erneut versuchen",
+      "loadingServices": "Dienste werden geladen…",
+      "servicesFailed": "Dienste konnten nicht geladen werden.",
+      "singleApplication": "Die gesamte Anwendung wird kopiert.",
+      "dependenciesRequired": "Diese Abhängigkeiten mitkopieren: {services}.",
+      "selectService": "Mindestens einen vorhandenen Dienst zum Kopieren auswählen.",
+      "sameServerHint": "Benannte Volumes werden separat kopiert und Host-Ports neu vergeben. Host-Pfade erfordern einen anderen Server."
     },
     "cache": {
       "title": "Docker-Build-Cache",
@@ -194,7 +334,7 @@
       "anotherServer": "Ein anderer Server",
       "targetLocal": "Lokaler Rechner",
       "targetServer": "Selbst gehosteter Server",
-      "targetCloud": "Openship Cloud"
+      "targetCloud": "OpenShip Cloud"
     },
     "danger": {
       "title": "Gefahrenzone",
@@ -243,6 +383,10 @@
         "failed": "Interner Hostname konnte nicht aktualisiert werden",
         "invalid": "Gib mindestens einen Buchstaben oder eine Ziffer ein"
       }
+    },
+    "export": {
+      "title": "Projekt exportieren",
+      "description": "Alle Projekteinstellungen, Umgebungswerte und Anmeldedaten als JSON herunterladen."
     }
   },
   "backup": {
@@ -346,7 +490,7 @@
     },
     "runtime": {
       "title": "Laufzeitkonfiguration",
-      "description": "Schreibgeschützt. Bearbeiten Sie über den Deploy-Assistenten, damit jede Änderung als neue Version ausgeliefert wird.",
+      "description": "Konfiguration hier speichern. Änderungen werden bei der nächsten Bereitstellung wirksam.",
       "framework": "Framework",
       "packageManager": "Paketmanager",
       "runtimeIsolation": "Laufzeit-Isolation",
@@ -362,7 +506,11 @@
       "modeSandboxed": "Sandbox (Container)",
       "modeDirect": "Direkt (Host-Prozess)",
       "modeDefault": "Standard (beim Deploy aufgelöst)",
-      "modeStatic": "Keine – als statische Dateien ausgeliefert"
+      "modeStatic": "Keine – als statische Dateien ausgeliefert",
+      "saved": "Konfiguration gespeichert. Stelle die App bereit, um die Änderungen anzuwenden.",
+      "saveFailed": "Die Konfiguration konnte nicht gespeichert werden. Deine Änderungen bleiben im Formular erhalten.",
+      "projectSettingsHint": "Die gemeinsame Umgebung und Ressourcenlimits werden in den Projekteinstellungen verwaltet.",
+      "invalidPort": "Gib einen Port zwischen 1 und 65535 ein."
     },
     "storage": {
       "title": "Dauerhafter Speicher",
@@ -402,8 +550,9 @@
       "appliesOnDeploy": "Wird beim nächsten Deploy angewendet."
     },
     "env": {
-      "title": "Projektumgebung (Build und gemeinsame Laufzeit)",
-      "description": "Wird für Image-Builds und als gemeinsame Laufzeiteingabe verwendet. Compose-Werte und dienstspezifische Laufzeitwerte haben zur Laufzeit Vorrang. Geheimnisse bleiben verborgen.",
+      "title": "Projektumgebung",
+      "sharedTitle": "Gemeinsame Projektumgebung",
+      "description": "Gemeinsame Standardwerte für Image-Builds und Laufzeit. Dienstwerte haben Vorrang. Geheimnisse bleiben verborgen.",
       "edit": "Bearbeiten"
     }
   },
@@ -411,6 +560,8 @@
     "cancel": "Abbrechen",
     "saveChanges": "Änderungen speichern",
     "close": "Schließen",
+    "rebuildTitle": "Neu bauen und bereitstellen",
+    "rebuildText": "Gespeichert. Baue die App neu, um diese Umgebungsvariablen anzuwenden.",
     "applyTitle": "Ohne Neubau anwenden",
     "applyText": "Gespeichert. Neustarten, um Laufzeitänderungen anzuwenden. Erneut bauen und bereitstellen, um beim Image-Build verwendete Werte anzuwenden.",
     "applyButton": "Anwenden (Neustart, kein Neubau)",
@@ -445,21 +596,28 @@
     "linkedManaged": "über {app}",
     "linkedTitle": "Verknüpfte Integration",
     "linkedBody": "Dieser Wert stammt aus der {app}-Verbindung. Verwalte ihn in dieser App — hier vorgenommene Änderungen bleiben nicht erhalten.",
-    "unlink": "Verbindung entfernen"
+    "unlink": "Verbindung entfernen",
+    "reload": "Gespeicherte Werte neu laden",
+    "buildHint": "Neu bauen und bereitstellen, um beim Build verwendete Werte anzuwenden.",
+    "runtimeHint": "Anwenden verwendet gespeicherte Laufzeitwerte und startet ohne neuen Build neu. Für Build-Werte ist ein neuer Build nötig.",
+    "sharedHint": "Diese Variablen werden mit den Diensten dieses Projekts geteilt. Das Anwenden kann betroffene Dienste neu starten.",
+    "firstDeployHint": "Gespeicherte Variablen werden bei der ersten Bereitstellung verwendet.",
+    "applyProject": "Auf Projekt anwenden",
+    "updateStarted": "Umgebungsaktualisierung gestartet. Fortschritt unter Bereitstellungen verfolgen."
   },
   "gitInfo": {
     "autoDeploy": "Auto-Deploy"
   },
   "git": {
     "connectFirst": {
-      "title": "Zuerst GitHub verbinden",
-      "description": "Verknüpfen Sie Ihr GitHub-Konto, um ein Repository mit diesem Projekt zu verbinden.",
+      "title": "Zuerst {provider} verbinden",
+      "description": "Verknüpfen Sie Ihr {provider}-Konto, um ein Repository mit diesem Projekt zu verbinden.",
       "connecting": "Wird verbunden…",
-      "connect": "GitHub verbinden"
+      "connect": "{provider} verbinden"
     },
     "link": {
       "title": "Repository verknüpfen",
-      "description": "Verbinden Sie ein GitHub-Repository, um durch Webhooks ausgelöste Deployments zu ermöglichen.",
+      "description": "Verbinden Sie ein {provider}-Repository, um durch Webhooks ausgelöste Deployments zu ermöglichen.",
       "select": "Repository auswählen"
     },
     "picker": {
@@ -469,19 +627,25 @@
     },
     "appBanner": {
       "title": "GitHub App nicht installiert",
-      "description": "Installieren Sie die Openship GitHub App in Ihrem Konto oder Ihrer Organisation, um Auto-Deploy und durch Webhooks ausgelöste Deployments für Cloud-Projekte zu ermöglichen.",
+      "description": "Installieren Sie die OpenShip GitHub App in Ihrem Konto oder Ihrer Organisation, um Auto-Deploy und durch Webhooks ausgelöste Deployments für Cloud-Projekte zu ermöglichen.",
       "install": "GitHub App installieren"
     },
     "webhookBanner": {
       "summary": "Öffentlicher Endpunkt erforderlich",
       "title": "Auto-Deploy aktivieren",
-      "description": "Auto-Deploy benötigt einen direkten Webhook-Endpunkt. Stellen Sie diese Openship API unter einer öffentlichen URL bereit oder konfigurieren Sie eine verifizierte Webhook-Domain für die direkte Zustellung."
+      "description": "Auto-Deploy benötigt einen direkten Webhook-Endpunkt. Stellen Sie diese OpenShip API unter einer öffentlichen URL bereit oder konfigurieren Sie eine verifizierte Webhook-Domain für die direkte Zustellung."
     },
     "source": {
       "title": "Quell-Repository",
       "description": "Git-Integration, Deployment-Auslöser und Repository-Zustand",
       "repository": "Repository",
       "open": "Öffnen"
+    },
+    "branch": {
+      "label": "Deployment-Branch",
+      "description": "Wird für künftige Deployments in dieser Umgebung verwendet. Speichern löst kein neues Deployment aus.",
+      "saved": "Deployment-Branch gespeichert",
+      "saveFailed": "Deployment-Branch konnte nicht gespeichert werden"
     },
     "webhookEndpoint": {
       "title": "Webhook-Endpunkt",
@@ -490,6 +654,11 @@
       "updating": "Wird aktualisiert...",
       "select": "Domain auswählen...",
       "clear": "Auswahl aufheben"
+    },
+    "buildQueue": {
+      "label": "Überholte Builds abbrechen",
+      "description": "Nur den neuesten ausstehenden Push behalten. Wenn aktiviert, bricht ein neuer Push auch einen älteren automatischen Build vor den Release-Schritten ab. Manuelle Deployments und Rollbacks bleiben erhalten.",
+      "saveFailed": "Einstellung zum Build-Abbruch konnte nicht gespeichert werden"
     },
     "autoDeployCard": {
       "title": "Auto-Deploy",
@@ -505,7 +674,7 @@
       "active": "Aktiv",
       "inactive": "Inaktiv",
       "descDirect": "Ereignisse werden direkt über {domain} zugestellt",
-      "descActive": "Repository-Ereignisse erreichen Openship",
+      "descActive": "Repository-Ereignisse erreichen OpenShip",
       "descInactive": "Webhook wurde nicht konfiguriert oder antwortet nicht"
     },
     "rollbackStrategy": {
@@ -530,13 +699,15 @@
       "increaseAria": "Rollback-Verlauf erhöhen",
       "sizeEach": "~{size} pro Image, einschließlich gemeinsam genutzter Schichten",
       "diskFree": "{size} frei",
-      "autoBadge": "automatisch bemessen",
+      "autoBadge": "Automatisch",
       "manualBadge": "manuell gesetzt",
       "kindFiles": "gebaute Dateien auf der Platte",
       "kindImages": "Images auf dem Host",
       "descGitFiles": "Die Dateien aktueller Versionen bleiben ohnehin erhalten, sodass ein Rollback den Build überspringen kann.",
       "retentionHint": "Artefakte neuerer Bereitstellungen für ein schnelles Rollback aufbewahren.",
       "retentionDescription": "Maximale Anzahl aufzubewahrender früherer Versionen. Aktive und angeheftete Versionen zählen zusätzlich. Ältere Artefakte werden entfernt; der Bereitstellungsverlauf bleibt verfügbar. Bei 0 bleiben nur aktive und angeheftete Versionen erhalten.",
+      "automaticValue": "Bis zu {count} Versionen",
+      "automaticDescription": "Behält höchstens die standardmäßig festgelegte Anzahl früherer Versionen. Bei wenig Speicherplatz können wiederherstellbare Artefakte früher entfernt werden. Aktive und angeheftete Versionen zählen zusätzlich. Commit- und Konfigurationsverlauf bleiben erhalten; ein Rollback kann einen erneuten Build erfordern.",
       "defaultBadge": "Instanzstandard",
       "loadFailed": "Rollback-Einstellungen konnten nicht geladen werden."
     },
@@ -601,7 +772,7 @@
   },
   "resources": {
     "title": "Maschinenleistung",
-    "description": "CPU- und Speichergrenzen für die Container dieses Projekts.",
+    "description": "Projekte teilen diesen Server. CPU- oder RAM-Limits nur bei Bedarf setzen.",
     "loading": "Zielmaschine wird gelesen …",
     "unavailable": "Maschinenleistung nicht verfügbar",
     "loadFailed": "Maschinenleistung konnte nicht geladen werden",
@@ -611,9 +782,9 @@
     "appliesOnNextDeploy": "Grenzen werden beim Neuerstellen des Containers angewendet – für eine Änderung neu deployen.",
     "tiers": {
       "unlimited": {
-        "name": "Keine Grenzen",
-        "description": "Die ganze Maschine nutzen (Standard)",
-        "spec": "Maschinenkapazität"
+        "name": "Volle Kapazität",
+        "description": "Verfügbare CPU und RAM des Servers nutzen (Standard)",
+        "spec": "Mit anderen Projekten geteilt"
       },
       "micro": {
         "name": "Micro",
@@ -655,6 +826,10 @@
       "updated": "Maschinenleistung aktualisiert",
       "updateFailed": "Maschinenleistung konnte nicht aktualisiert werden",
       "invalidValues": "CPU und Speicher müssen 0 oder eine positive Zahl sein"
+    },
+    "customized": {
+      "name": "Angepasst",
+      "description": "Voreinstellung wählen oder eigene Limits festlegen"
     }
   },
   "sleep": {
@@ -707,7 +882,12 @@
     "linkedTitleOne": "{count} Projekt ist mit dieser App verbunden",
     "linkedTitleOther": "{count} Projekte sind mit dieser App verbunden",
     "linkedNote": "Sie laufen mit unveränderten Daten weiter – nur diese Verbindung entfällt. Deploye sie neu, damit das greift.",
-    "linkedNoteRecordOnly": "Sie laufen weiter, aber die Verknüpfung verschwindet mit dem Eintrag – ein späterer Re-Import stellt sie nicht wieder her."
+    "linkedNoteRecordOnly": "Sie laufen weiter, aber die Verknüpfung verschwindet mit dem Eintrag – ein späterer Re-Import stellt sie nicht wieder her.",
+    "recordOnlyLabel": "Nur aus OpenShip entfernen",
+    "recordOnlyDesc": "Lässt die App und ihre Daten auf Ihrem Server weiterlaufen — nur der OpenShip-Eintrag wird entfernt. Sie können sie später wieder importieren.",
+    "recordOnlyReversible": "Umkehrbar — die App bleibt auf Ihrem Server.",
+    "recordOnlyNote": "Auf dem Server wird nichts verändert — die App läuft mit ihren Daten weiter. Nur der Eintrag in OpenShip wird entfernt und kann später erneut importiert werden.",
+    "confirmRecordOnly": "Eintrag entfernen"
   },
   "routing": {
     "title": "Routing",
@@ -737,13 +917,16 @@
       "provisioning": "Wartet auf Zertifikat",
       "expired": "Abgelaufen",
       "error": "Fehler",
-      "inactive": "Inaktiv"
+      "inactive": "Inaktiv",
+      "unknown": "Unbekannt",
+      "external": "Externes TLS",
+      "manual": "Manuelles Zertifikat"
     },
     "typeCustom": "Benutzerdefinierte Domain",
     "typeFree": "Kostenlose Subdomain",
     "primaryDomainTitle": "Primäre Domain",
     "domainNTitle": "Domain {n}",
-    "portLabel": "Port {port}",
+    "portLabel": "Port: {port}",
     "noPortSelected": "Kein Port ausgewählt",
     "meta": {
       "accessTitle": "Zugriffs-URL",
@@ -786,7 +969,13 @@
       "includeWwwDesc": "Auch Einträge für www.{domain} erzeugen",
       "includeWwwFallback": "ihredomain.de",
       "adding": "Wird hinzugefügt...",
-      "submit": "Domain hinzufügen"
+      "submit": "Domain hinzufügen",
+      "noWww": "Diese Domain ist diesem Projekt bereits hinzugefügt.",
+      "servesPath": "Bereitstellungspfad",
+      "servesPathHint": "Anfragen an diese Domain werden von diesem Pfad in Ihrer Build-Ausgabe bedient.",
+      "servesPathRedeploy": "Neue Pfade werden bei Ihrem nächsten Deployment wirksam.",
+      "externalIngress": "Externer Ingress & TLS",
+      "externalIngressDesc": "TLS terminiert an Ihrem Reverse-Proxy (Cloudflare Tunnel, Nginx Proxy Manager oder ein Load-Balancer). Die Domain muss nicht auf diesen Server zeigen, und OpenShip stellt kein Zertifikat aus."
     },
     "dns": {
       "title": "DNS-Einträge",
@@ -838,7 +1027,8 @@
       "title": "Route bearbeiten",
       "internalOnly": "Nur intern",
       "close": "Schließen",
-      "disabledWarning": "Der Dienst ist deaktiviert – Routen sind inaktiv, bis der Dienst wieder aktiviert wird."
+      "disabledWarning": "Der Dienst ist deaktiviert – Routen sind inaktiv, bis der Dienst wieder aktiviert wird.",
+      "save": "Änderungen speichern"
     },
     "menu": {
       "editRoute": "Route bearbeiten",
@@ -849,7 +1039,8 @@
       "renewing": "Wird erneuert...",
       "renewSsl": "SSL erneuern",
       "rechecking": "Wird erneut geprüft...",
-      "recheckSsl": "SSL erneut prüfen"
+      "recheckSsl": "SSL erneut prüfen",
+      "uploadCert": "Zertifikat hochladen"
     },
     "toast": {
       "enterPort": "Geben Sie den Port ein, an den diese Domain weiterleiten soll (1–65535).",
@@ -880,7 +1071,11 @@
       "enterPortShort": "Geben Sie den Port ein, an den diese Domain weiterleiten soll.",
       "noServicePort": "Kein Dienst veröffentlicht Port {port}. Fügen Sie diesen Port zuerst einem Dienst hinzu.",
       "enterCustom": "Geben Sie eine benutzerdefinierte Domain ein.",
-      "enterSubdomain": "Geben Sie eine Subdomain ein."
+      "enterSubdomain": "Geben Sie eine Subdomain ein.",
+      "certUploaded": "Zertifikat für {hostname} installiert.",
+      "certUploadFailed": "Installation des Zertifikats für {hostname} fehlgeschlagen.",
+      "publishing": "Veröffentlichung läuft — Deployment zur Installation des Edge und Anwendung Ihrer Domain…",
+      "publishFailed": "Domain gespeichert, aber Deployment wurde nicht gestartet — erneut deployen, um sie zu veröffentlichen."
     },
     "edge": {
       "setUp": "Edge einrichten",
@@ -907,15 +1102,20 @@
         "deployment": "Diese Route wartet auf eine Bereitstellung. Stelle das Projekt bereit, um sie anzuwenden.",
         "disabled": "Dieses Projekt oder dieser Dienst ist deaktiviert. Aktiviere es vor der Routenprüfung.",
         "removing": "Diese Domain wird entfernt. Es ist keine Prüfung geplant.",
-        "manual_certificate": "Diese Domain verwendet ein hochgeladenes Zertifikat. Lade einen gültigen Ersatz hoch und prüfe ihn erneut. Openship erneuert es nicht automatisch.",
-        "managed_certificate": "TLS wird von deinem externen Proxy oder Openship Cloud verwaltet. Prüfe die Konfiguration dieses Anbieters.",
+        "manual_certificate": "Diese Domain verwendet ein hochgeladenes Zertifikat. Lade einen gültigen Ersatz hoch und prüfe ihn erneut. OpenShip erneuert es nicht automatisch.",
+        "managed_certificate": "TLS wird von deinem externen Proxy oder OpenShip Cloud verwaltet. Prüfe die Konfiguration dieses Anbieters.",
         "route_missing": "Diese konfigurierte Route wurde noch nicht angewendet. Wiederhole die Routing-Aktion. Es ist kein automatischer Routing-Versuch geplant.",
-        "manual_dns": "Dieses Zertifikat verwendet die manuelle TXT-Verifizierung. Öffne die HTTPS-Einrichtung, um einen neuen TXT-Eintrag zu bestätigen, oder wähle einen verbundenen DNS-Anbieter für die automatische Erneuerung."
+        "manual_dns": "Dieses Zertifikat verwendet die manuelle TXT-Verifizierung. Öffne die HTTPS-Einrichtung, um einen neuen TXT-Eintrag zu bestätigen, oder wähle einen verbundenen DNS-Anbieter für die automatische Erneuerung.",
+        "managed_owner": "Dieser Hostname und sein Zertifikat werden vom zugehörigen Dienst verwaltet. Prüfe die Domain-Einstellungen dieses Dienstes."
       }
     },
     "records": {
       "failed": "Die DNS-Einträge für diese Domain konnten nicht geladen werden.",
-      "retry": "Erneut versuchen"
+      "retry": "Erneut versuchen",
+      "toggle": "DNS-Einträge",
+      "hint": "Fügen Sie diese bei Ihrem DNS-Anbieter hinzu und klicken Sie dann auf Überprüfen.",
+      "loading": "Einträge werden geladen…",
+      "none": "Keine Einträge für diese Domain hinzuzufügen."
     },
     "outputHint": {
       "body": "Keine Build-Ausgabe unter {path} gefunden — prüfen Sie Ihr Ausgabeverzeichnis und deployen Sie erneut.",
@@ -928,8 +1128,8 @@
       "notice": "Wildcard-HTTPS erfordert eine DNS-Verifizierung. Verbinde nach dem Speichern einen DNS-Anbieter oder füge den TXT-Eintrag aus der HTTPS-Einrichtung hinzu.",
       "automatic": "Automatischer Anbieter",
       "manual": "TXT manuell",
-      "automaticHint": "Verbinde Cloudflare unter Einstellungen → DNS, um Zertifikatsnachweise zu erstellen und HTTPS automatisch zu erneuern.",
-      "manualHint": "Füge bei deinem DNS-Anbieter einen temporären TXT-Eintrag hinzu. Jede Erneuerung benötigt einen neuen TXT-Eintrag; Openship zeigt an, wann sie fällig ist.",
+      "automaticHint": "Verbinde einen DNS-Anbieter unter Einstellungen → Zugangsdaten, um Zertifikatsnachweise zu erstellen und HTTPS automatisch zu erneuern.",
+      "manualHint": "Füge bei deinem DNS-Anbieter einen temporären TXT-Eintrag hinzu. Jede Erneuerung benötigt einen neuen TXT-Eintrag; OpenShip zeigt an, wann sie fällig ist.",
       "routing": "1. Die Domain auf diesen Server verweisen",
       "certificate": "2. HTTPS aktivieren",
       "startAutomatic": "HTTPS automatisch aktivieren",
@@ -958,6 +1158,32 @@
         "cancelled": "Verifizierung abgebrochen",
         "expired": "TXT-Verifizierung abgelaufen"
       }
+    },
+    "verifyMissing": {
+      "both": "Weder der CNAME- noch der TXT-Eintrag wird bisher aufgelöst — fügen Sie die Einträge unten hinzu, warten Sie auf die DNS-Verteilung und prüfen Sie erneut.",
+      "cname": "Der CNAME-Eintrag wird noch nicht aufgelöst — fügen Sie ihn unten hinzu, warten Sie auf die DNS-Verteilung und prüfen Sie erneut.",
+      "txt": "Der TXT-Verifizierungseintrag wird noch nicht aufgelöst — fügen Sie ihn unten hinzu, warten Sie auf die DNS-Verteilung und prüfen Sie erneut."
+    },
+    "portHint": {
+      "body": "Auf Port {port} hat nichts geantwortet — Anfragen liefern möglicherweise 502, bis die App diesen Port überwacht.",
+      "bodyService": "Dienst „{service}“: Auf Port {port} hat nichts geantwortet — Anfragen liefern möglicherweise 502, bis der Dienst diesen Port überwacht."
+    },
+    "certUpload": {
+      "title": "Zertifikat hochladen",
+      "desc": "TLS mit eigenem Zertifikat (Bring-Your-Own oder Cloudflare Origin CA) anstelle von Let's Encrypt bereitstellen. Verwenden Sie dies, wenn ein vorgeschalteter Proxy vor dieser Domain liegt und der Origin dennoch ein echtes Zertifikat benötigt (Cloudflare Full-strict). Certbot wird für diese Domain deaktiviert, sobald ein Zertifikat hochgeladen wurde — erneuern Sie es durch Hochladen eines neuen Zertifikats.",
+      "certLabel": "Zertifikat (Fullchain-PEM)",
+      "certPlaceholder": "-----BEGIN CERTIFICATE-----",
+      "keyLabel": "Privater Schlüssel (PEM)",
+      "keyPlaceholder": "-----BEGIN PRIVATE KEY-----",
+      "submit": "Zertifikat installieren",
+      "submitting": "Wird installiert…",
+      "close": "Abbrechen"
+    },
+    "removeRoute": {
+      "title": "Route entfernen",
+      "description": "Die App läuft weiter — nur diese Route und ihre Edge-Registrierung werden entfernt. Sie können sie jederzeit wieder hinzufügen.",
+      "confirm": "Route entfernen",
+      "removing": "Wird entfernt…"
     }
   },
   "serviceEnvironment": {
@@ -967,5 +1193,264 @@
     "buildArguments": "Build-Argumente werden in der Compose-Datei oder der Quellkonfiguration festgelegt und erfordern einen erneuten Build.",
     "projectLink": "Gemeinsame Projektumgebung bearbeiten",
     "loadFailed": "Die Namen der Projektvariablen konnten nicht zum Prüfen von Überschreibungen geladen werden."
+  },
+  "cloudStaticHosting": {
+    "title": "Statisches Hosting",
+    "description": "Wähle, wo die erstellten Dateien ausgeliefert werden.",
+    "pages": "Cloud Pages (Standard)",
+    "pagesDescription": "Dateien über die Cloud-Edge ausliefern, ohne laufenden App-Container.",
+    "server": "Verwalteter Server",
+    "serverDescription": "Dateien aus einem nginx-Container auf deinem verwalteten Server ausliefern.",
+    "nextDeploy": "Gespeicherte Hosting-Änderungen gelten ab dem nächsten Deployment."
+  },
+  "deploymentChecks": {
+    "title": "GitHub-Deployment-Checks",
+    "description": "Ergebnisse von Deployment und Diensten am bereitgestellten Commit anzeigen.",
+    "customize": "Checks anpassen",
+    "deployment": "Deployment-Ergebnis",
+    "services": "Alle Dienste, auch neue",
+    "selectedServices": "Dienste auswählen",
+    "includeErrors": "Fehlerdetails einschließen",
+    "errorsHint": "Bereinigte Fehlerzusammenfassungen werden für Personen mit Lesezugriff auf dieses Repository sichtbar.",
+    "emptySelection": "Mindestens einen Check auswählen oder die Berichterstattung ausschalten.",
+    "connectionHint": "Erfordert eine GitHub App mit Schreibzugriff auf Checks.",
+    "connection": "GitHub-Verbindung",
+    "deliveryFailed": "Checks konnten nicht übermittelt werden",
+    "saveFailed": "GitHub-Check-Einstellungen konnten nicht gespeichert werden."
+  },
+  "appSource": {
+    "title": "Quelle",
+    "description": "Diese App wird aus einem Release bereitgestellt — es gibt kein Repo zum Pushen; Updates erscheinen als neue Versionen.",
+    "sourceType": "Quelle",
+    "kindRelease": "Release",
+    "kindImage": "Container-Image",
+    "current": "Aktuelle Version",
+    "latest": "Neueste Version",
+    "repository": "Repository",
+    "notChecked": "Noch nicht geprüft",
+    "unverified": "Der Image-Aktualisierungsstatus konnte nicht überprüft werden",
+    "upToDate": "Aktuell",
+    "updateAvailable": "Update verfügbar",
+    "checkForUpdates": "Nach Updates suchen",
+    "checkFailed": "Updates konnten nicht geprüft werden",
+    "update": "Aktualisieren",
+    "updateTo": "Auf {version} aktualisieren",
+    "updating": "Wird aktualisiert…",
+    "updateFailed": "Aktualisierung fehlgeschlagen",
+    "toastTitle": "Quelle",
+    "cliManaged": "Dies ist die Steuerungsebene von OpenShip — sie aktualisiert sich selbst. Führen Sie „openship update“ auf dem Host aus, um sie zu aktualisieren; hier gibt es nichts zu ändern."
+  },
+  "routeRules": {
+    "title": "Routenregeln",
+    "description": "Rate-Limiting-, Sperr- und Zulassen/Ablehnen-Regeln auf Edge-Ebene — sofort wirksam, kein Redeploy.",
+    "loading": "Regeln werden geladen…",
+    "empty": "Noch keine Routenregeln. Fügen Sie unten eine hinzu.",
+    "allHosts": "Alle Hostnamen",
+    "allPaths": "Alle Pfade",
+    "addTitle": "Regel hinzufügen",
+    "pathLabel": "Pfad-Präfix (optional)",
+    "rps": "Anfragen / Sek.",
+    "burst": "Burst",
+    "methods": "Nur Methoden zulassen",
+    "banIps": "IPs / CIDRs sperren",
+    "banCountries": "Länder sperren (ISO)",
+    "allowCountries": "Nur Länder zulassen (ISO)",
+    "denyCidrs": "CIDRs ablehnen",
+    "allowReferers": "Hotlinking: Erlaubte Referrer",
+    "banUserAgents": "User-Agents sperren (Teilzeichenkette)",
+    "blockEmptyUa": "Leere User-Agents blockieren",
+    "blockStatus": "Antwort-Code bei Blockierung",
+    "add": "Regel hinzufügen",
+    "remove": "Entfernen",
+    "enabled": "Aktiviert",
+    "disabled": "Deaktiviert",
+    "saved": "Regel gespeichert",
+    "saveFailed": "Regel konnte nicht gespeichert werden",
+    "loadFailed": "Regeln konnten nicht geladen werden"
+  },
+  "runtimeUpdates": {
+    "options": "Optionen zur erneuten Bereitstellung",
+    "refresh": "Images aktualisieren und erneut bereitstellen",
+    "refreshing": "Images werden aktualisiert…",
+    "check": "Image-Updates prüfen",
+    "title": "Image-Updates",
+    "failed": "Die Image-Aktualisierung konnte nicht gestartet werden.",
+    "uncertain": "Die Anfrage hat das Zeitlimit überschritten. Prüfe vor einem erneuten Versuch den Bereitstellungsverlauf.",
+    "available": "Image-Updates verfügbar",
+    "current": "Die Image-Digests entsprechen den zuletzt beobachteten Registry-Digests.",
+    "checkUnavailable": "Für den Image-Vergleich sind erfasste Digests und Zugriff auf die Registry erforderlich.",
+    "checkFailed": "Image-Updates konnten nicht geprüft werden.",
+    "pinned": "Images sind per Digest fixiert. Bearbeite die konfigurierte Referenz, um sie zu aktualisieren."
+  },
+  "securityAdvisories": {
+    "applyPatch": "Sicherheitspatch anwenden",
+    "runtimePatchDescription": "{runtime} {current} → {target}. Speichert Laufzeit- und Build-Images für künftige Bereitstellungen.",
+    "bunRuntimePatchDescription": "Die gewählte Bun-Version gilt auch für die Installation der Abhängigkeiten und überschreibt Versionsvorgaben im Repository.",
+    "checksEnabled": "Sicherheitshinweise prüfen",
+    "checksDescription": "Deaktivieren pausiert Laufzeit- und Host-Prüfungen, neue Hinweise und Sicherheits-Patches für diesen Arbeitsbereich. Bisherige Daten und Projektzustimmungen bleiben erhalten.",
+    "checksDisabled": "Sicherheitsprüfungen sind für diesen Arbeitsbereich deaktiviert.",
+    "manageChecks": "Sicherheitsprüfungen verwalten",
+    "retrySettings": "Erneut versuchen",
+    "bannerSettings": "Einstellungen für Sicherheitsbanner",
+    "hideBanners": "Sicherheitsbanner ausblenden",
+    "showBanners": "Sicherheitsbanner anzeigen",
+    "bannerDescription": "Sicherheitshinweise für Apps und Server oben im Dashboard dieses Browsers und Arbeitsbereichs anzeigen. Prüfungen und Benachrichtigungskanäle werden separat gesteuert.",
+    "manualReviewRequired": "Überprüfung erforderlich",
+    "manualReviewDescription": "Prüfe anhand der Hinweise, ob dieses Advisory zutrifft. Ändere nur etwas, wenn seine Bedingungen vorliegen.",
+    "manualReviewUnverified": "Die Anwendbarkeit ist ungeprüft. Konfiguration oder Anwendung müssen geprüft werden, um eine Betroffenheit zu bestätigen.",
+    "openRuntimeConfiguration": "Laufzeitkonfiguration prüfen",
+    "severity": {
+      "critical": "Kritisch",
+      "high": "Hoch",
+      "moderate": "Mittel",
+      "low": "Niedrig"
+    },
+    "sourceRedeployRequired": "Erstelle diese App aus ihrer gespeicherten Quelle neu, bevor du ihre Laufzeit aktualisierst. Das aktuelle Image hat keine verifizierte Quellrevision. Eine erneute Bereitstellung aus der Quelle kann neueren Code enthalten. Prüfe ihn unter „Bereitstellungen“ und überprüfe diesen Hinweis anschließend erneut.",
+    "openSourceRedeploy": "Bereitstellung aus Quelle öffnen",
+    "reviewApps": "Betroffene Apps prüfen ({count})",
+    "pendingApps": "Prüfungen für {count} Apps stehen aus. Ergebnisse erscheinen automatisch.",
+    "checkAgain": "Erneut prüfen",
+    "checking": "Wird geprüft…",
+    "title": "Sicherheitshinweise",
+    "unavailable": "Sicherheitsprüfungen sind nicht verfügbar oder veraltet. Bisherige Hinweise bleiben sichtbar.",
+    "affected": "Ergebnisse für Apps und Server, auf die Sie in diesem Arbeitsbereich zugreifen können.",
+    "noMatches": "Keine passenden Hinweise in den geprüften Daten. Dies ist kein vollständiger Schwachstellenscan.",
+    "partial": "Einige Laufzeitumgebungen konnten nicht geprüft werden.",
+    "guidance": "Hinweis lesen",
+    "automatic": "Verifizierte Sicherheitsupdates automatisch anwenden",
+    "automaticDescription": "Standardmäßig aus. Nur Image-Dienste mit einer signierten Korrektur unter ihrem bestehenden Tag werden automatisch aktualisiert. Quellcode-Builds, festgelegte Images und Versionswechsel erfordern eine Prüfung. Normale Deployment- und Zustandsprüfungen gelten weiterhin.",
+    "notifications": "Sicherheitshinweise sind standardmäßig für Benachrichtigungskanäle aktiv. Jeden Kanal kannst du unter Einstellungen → Benachrichtigungen ändern.",
+    "publicFeed": "Öffentlichen Feed ansehen",
+    "checked": "Nachweise geprüft",
+    "possible": "Das Image-Tag stimmt überein; die bereitgestellte Version muss geprüft werden.",
+    "tab": "Sicherheit",
+    "monitoring": "In Monitoring anzeigen",
+    "persistent": "Aktive Befunde bleiben hier sichtbar, auch wenn das Banner geschlossen wird.",
+    "otherApps": "Weitere Apps ({count})",
+    "details": "Details und Hinweise",
+    "refreshFailed": "Das Sicherheitsupdate ist fehlgeschlagen. Prüfe die Bereitstellung vor einem erneuten Versuch.",
+    "refreshAwaitingActions": "Prüfe die ausstehenden Bereitstellungsaktionen, um das Sicherheitsupdate fortzusetzen.",
+    "refreshInProgress": "Sicherheitsupdate läuft. Die Laufzeit wird geprüft, bevor die Warnung als behoben gilt.",
+    "viewRefresh": "Update anzeigen"
+  },
+  "hostSecurity": {
+    "title": "Serversicherheit",
+    "reviewPatch": "Patch prüfen",
+    "applyPatch": "Geprüften Patch anwenden",
+    "patchDetails": "Serverpatch prüfen",
+    "interruption": "Die aufgeführten Pakete werden installiert; Dienste können neu starten. Prüfen Sie alle Änderungen. Bereits laufende Dienste müssen eventuell manuell neu gestartet werden.",
+    "rebootRequired": "Neustart erforderlich. Der laufende Kernel muss danach geprüft werden.",
+    "manual": "Manuelle Prüfung erforderlich",
+    "runs": "Ausführungen",
+    "noRuns": "Noch keine Sicherheitspatches ausgeführt.",
+    "scanTask": "Sicherheitsprüfung",
+    "scanHint": "Läuft nach dem gespeicherten Zeitplan. Ergebnisse laufen ab; fehlgeschlagene Prüfungen werden mit zunehmendem Abstand wiederholt.",
+    "schedulerPaused": "Geplante Prüfungen sind pausiert.",
+    "checkPending": "Eine Prüfung steht aus. Zwischengespeicherte Daten können veraltet sein.",
+    "verified": "Versionsprüfung bestanden",
+    "needsReview": "Prüfung erforderlich",
+    "nextCheck": "Nächste Prüfung",
+    "notSupported": "Host-Patches sind für selbst verwaltete Ubuntu-Server verfügbar. Vom Anbieter verwaltete Infrastruktur hat einen eigenen Wartungsprozess.",
+    "package": "Paket",
+    "current": "Installiert",
+    "target": "Geplante Version",
+    "reviewResources": "Betroffene Ressourcen prüfen ({count})",
+    "openRuns": "Serverausführungen öffnen",
+    "lastRun": "Letzte Prüfung",
+    "appOpen": "Läuft, solange OpenShip geöffnet ist.",
+    "scanStates": {
+      "pending": "Ausstehend",
+      "running": "Läuft",
+      "completed": "Abgeschlossen",
+      "partial": "Teilweise geprüft",
+      "interrupted": "Unterbrochen"
+    },
+    "reviewReboot": "Neustart prüfen",
+    "applyReboot": "Neustart planen",
+    "rebooting": "Neustart geplant; Kernel-Prüfung ausstehend",
+    "rebootInterruption": "Der Server startet in einer Minute neu und unterbricht alle Workloads. OpenShip prüft den laufenden Kernel, sobald der Host wieder erreichbar ist."
+  },
+  "sourceImageUpdate": {
+    "github_access_required": "Erlaube in deiner GitHub-Verbindung Lese- und Schreibzugriff auf Inhalte und Pull Requests dieses Repositorys. Ein Inhaber muss eventuell die neuen App-Berechtigungen bestätigen.",
+    "workspace_access_required": "Bitte den Workspace-Inhaber um Schreibzugriff auf dieses Projekt und die Quelldatei.",
+    "repository_read_only": "Dieses Repository ist archiviert oder deaktiviert. Aktualisiere es in GitHub, bevor du einen PR erstellst.",
+    "manageConnection": "GitHub-Verbindung verwalten",
+    "checkAccess": "Zugriff erneut prüfen",
+    "finishPr": "PR in GitHub abschließen",
+    "open": "Image-Update vorschlagen",
+    "title": "Image im Quellcode aktualisieren",
+    "hint": "Dockerfile- und Compose-Images werden im Repository festgelegt. Prüfe die Änderung und erstelle einen Pull-Request-Entwurf.",
+    "noRepository": "Dieses Projekt benötigt ein verbundenes GitHub-Repository und einen Deployment-Branch. Ändere das Image in der Quelle und deploye die neue Version.",
+    "file": "Quelldatei",
+    "format": "Dateiformat",
+    "browse": "Repository durchsuchen",
+    "load": "Images lesen",
+    "reference": "Image-Referenz",
+    "image": "Neues Image",
+    "preview": "Änderung prüfen",
+    "diff": "Quellcode-Diff",
+    "review": "Prüfe Kompatibilität und CI vor dem Merge. Nur eine Referenz wird geändert; andere Stufen und Abhängigkeiten brauchen eventuell separate Änderungen. Diese Aktion startet kein Deployment.",
+    "createPr": "PR-Entwurf erstellen",
+    "viewPr": "Pull Request öffnen",
+    "created": "Merge den geprüften PR und deploye seinen Commit wie gewohnt. Prüfe die laufende Runtime erneut, um die Behebung des Sicherheitshinweises zu bestätigen.",
+    "manual": "Keine bearbeitbare direkte Image-Referenz gefunden. Öffne die Quelldatei, um Variablen, geerbte Images oder eigene Build-Logik anzupassen.",
+    "working": "Wird bearbeitet…",
+    "failed": "Das Quellcode-Update konnte nicht vorbereitet werden."
+  },
+  "responseRoutes": {
+    "empty": "Noch keine virtuellen Routen",
+    "title": "Virtuelle Routen",
+    "description": "Inhalte an einem Pfad dieser Domain direkt am Edge zurückgeben.",
+    "add": "Route hinzufügen",
+    "edit": "Route bearbeiten",
+    "staticResponse": "Statische Antwort",
+    "loading": "Routen werden geladen",
+    "loadFailed": "Virtuelle Routen konnten nicht geladen werden.",
+    "retry": "Erneut versuchen",
+    "saveFailed": "Die Route konnte nicht gespeichert werden.",
+    "duplicateHeader": "Jeder Antwort-Header muss einen eindeutigen Namen haben.",
+    "enabled": "Aktiviert",
+    "disabled": "Deaktiviert",
+    "enable": "Aktivieren",
+    "disable": "Deaktivieren",
+    "remove": "Entfernen",
+    "removeHint": "Diese Antwort entfernen? Anfragen verwenden dann die übrigen Domain-Routen.",
+    "cancel": "Abbrechen",
+    "close": "Schließen",
+    "path": "Pfad",
+    "match": "Abgleich",
+    "exact": "Exakter Pfad",
+    "prefix": "Pfadpräfix",
+    "exactHint": "Gilt nur für diesen Pfad. Abfrageparameter werden ignoriert.",
+    "prefixHint": "Gilt für diesen Pfad und seine Unterpfade. Der spezifischste Pfad hat Vorrang.",
+    "status": "Statuscode",
+    "contentType": "Inhaltstyp",
+    "plainText": "Klartext",
+    "custom": "Benutzerdefiniert",
+    "customContentType": "Benutzerdefinierter Inhaltstyp",
+    "body": "Antwortinhalt",
+    "bodyPlaceholder": "Zurückzugebenden Inhalt eingeben…",
+    "bodyHint": "Unveränderter Inhalt, bis zu 64 KiB.",
+    "headers": "Antwort-Header",
+    "addHeader": "Header hinzufügen",
+    "headerName": "Header-Name",
+    "headerValue": "Header-Wert",
+    "removeHeader": "Header entfernen",
+    "methods": "Anfragemethoden",
+    "methodsHint": "Kommagetrennte Methoden. Leer lassen für alle Methoden. GET schließt HEAD ein.",
+    "preview": "Antwortvorschau",
+    "applyHint": "Wird ohne erneutes Bereitstellen der App angewendet.",
+    "save": "Antwort speichern",
+    "saved": "Gespeichert und am Edge angewendet.",
+    "pending": "Gespeichert. Anwendung am Edge steht aus. Edge aktualisieren oder verbinden und Routing erneut versuchen.",
+    "bytes": "Bytes",
+    "emptyBodyHint": "Dieser Status erfordert einen leeren Antwortinhalt.",
+    "headersHint": "Cache-, CORS- oder andere Antwortheader hinzufügen."
+  },
+  "icon": {
+    "change": "Symbol ändern",
+    "label": "URL des Projektsymbols",
+    "hint": "Verwende eine HTTP- oder HTTPS-Bild-URL. Leere sie, um das Standardsymbol zu verwenden.",
+    "reset": "Standardsymbol verwenden"
   }
 }

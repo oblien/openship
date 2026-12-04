@@ -10,11 +10,11 @@
  * defense-in-depth - if somehow mounted in cloud, they refuse to run.
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { getSetup as readSetup, validateAuthModeChange } from "@repo/platform/engine/modules/system/settings.operations";
 import { operationContext, operationData } from "../../lib/operation-context";
 import type { Context } from "hono";
-import { setSignedCookie } from "hono/cookie";
 import { db, repos, schema, eq, and } from "@repo/db";
 import { assertSshSettings, generateId, normalizeRollbackWindow, normalizeSshTransport, safeErrorMessage } from "@repo/core";
 import { hashPassword } from "better-auth/crypto";
@@ -35,7 +35,7 @@ import { encryptSecretField } from "@repo/platform/engine/lib/credential-encrypt
 import { ensureLocalUser, invalidateLocalUserCache } from "../../lib/local-user";
 import { ensureLocalServer } from "@repo/platform/engine/lib/startup/self-server";
 import { provisionUser } from "@repo/platform/engine/lib/provision-user";
-import { COOKIE_PREFIX } from "@repo/platform/engine/lib/auth";
+import { setSessionCookie } from "../../lib/session-cookie";
 import { mintSession } from "../../lib/cloud-auth-proxy";
 import { invalidatePlatformTransport } from "@repo/platform/engine/lib/mail";
 
@@ -57,6 +57,7 @@ export async function setup(c: Context) {
     sshTransport = normalizeSshTransport(body.sshTransport);
     if (body.sshHost) assertSshSettings(body);
   } catch (error) {
+    observeCaughtError(error, "api/modules/system/setup.controller");
     return c.json({ error: safeErrorMessage(error) }, 400);
   }
 
@@ -71,8 +72,10 @@ export async function setup(c: Context) {
     tunnelProvider: body.tunnelProvider || null,
     tunnelToken: body.tunnelToken || null,
     defaultBuildMode: body.defaultBuildMode || "auto",
-    defaultRollbackWindow: normalizeRollbackWindow(body.defaultRollbackWindow),
   };
+  if (body.defaultRollbackWindow !== undefined) {
+    settingsPatch.defaultRollbackWindow = normalizeRollbackWindow(body.defaultRollbackWindow);
+  }
   if (body.authMode !== undefined) {
     const validation = validateAuthModeChange(body);
     if (!validation.ok) return c.json(validation.body, validation.status);
@@ -315,7 +318,7 @@ export async function bootstrapAdmin(c: Context) {
   // was listed under Apps. Best-effort: a failure here must not fail the bootstrap,
   // since the boot hook will still catch it on the next restart.
   await ensureLocalServer().catch((err) =>
-    console.warn("[setup] local server registration deferred to next boot:", safeErrorMessage(err)),
+    errorDiagnostics.warn("api/modules/system/setup.controller", "[setup] local server registration deferred to next boot:", safeErrorMessage(err), err),
   );
 
   audit.recordAsync(auditContextFrom(c, `org_${localUser.id}`, localUser.id), {
@@ -355,7 +358,7 @@ export async function resetAdminPassword(c: Context) {
   // multi-user box the reset never lands on an arbitrary member row.
   const admin = await repos.user.findFoundingAdmin();
   if (!admin) {
-    return c.json({ error: "No admin account exists yet — run `openship` to create one." }, 409);
+    return c.json({ error: "No admin account exists yet — run `openship` and choose Create first admin, or run `openship up --non-interactive --admin-email <email>` with OPENSHIP_ADMIN_PASSWORD set." }, 409);
   }
 
   const email =
@@ -410,7 +413,7 @@ export async function resetAdminPassword(c: Context) {
   // bootstrap-admin 409s and the CLI falls back to this endpoint. Hanging
   // registration off bootstrap alone is what left those boxes with no server.
   await ensureLocalServer().catch((err) =>
-    console.warn("[setup] local server registration deferred to next boot:", safeErrorMessage(err)),
+    errorDiagnostics.warn("api/modules/system/setup.controller", "[setup] local server registration deferred to next boot:", safeErrorMessage(err), err),
   );
 
   // The admin's personal org (org_<id>) is created by provisionUser, so record
@@ -461,7 +464,7 @@ export async function upgradeToAuth(c: Context) {
   // non-loopback peer can never bootstrap the first admin.
   const gate = await zeroAuthAllowed(c);
   if (!gate.ok) {
-    console.warn(`[upgradeToAuth] refused: ${gate.reason}`);
+    errorDiagnostics.warn("api/modules/system/setup.controller", `[upgradeToAuth] refused: ${gate.reason}`);
     return c.json(
       { error: "Auth upgrade is only available from a loopback zero-auth (desktop) instance." },
       400,
@@ -559,7 +562,7 @@ export async function upgradeToAuth(c: Context) {
         invalidatePlatformTransport();
       }
     } catch (err) {
-      console.warn("[upgradeToAuth] platform mailbox warm-up failed:", err);
+      errorDiagnostics.warn("api/modules/system/setup.controller", "[upgradeToAuth] platform mailbox warm-up failed:", err);
     }
   }
 
@@ -581,19 +584,7 @@ export async function upgradeToAuth(c: Context) {
     ipAddress,
     userAgent,
   });
-  await setSignedCookie(
-    c,
-    `${COOKIE_PREFIX}.session_token`,
-    session.token,
-    env.BETTER_AUTH_SECRET,
-    {
-      httpOnly: true,
-      secure: false,
-      sameSite: "Lax",
-      path: "/",
-      expires: session.expiresAt,
-    },
-  );
+  await setSessionCookie(c, session.token);
 
   return c.json({
     ok: true,

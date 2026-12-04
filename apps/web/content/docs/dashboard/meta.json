@@ -1,4 +1,17 @@
 {
   "title": "Dashboard",
-  "pages": ["index", "projects", "deploy-wizard", "library", "servers", "emails", "backups", "settings", "billing"]
+  "icon": "dashboard",
+  "pages": [
+    "index",
+    "projects",
+    "deploy-wizard",
+    "library",
+    "servers",
+    "emails",
+    "backups",
+    "assistant",
+    "chat-apps",
+    "settings",
+    "billing"
+  ]
 }

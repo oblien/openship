@@ -20,6 +20,7 @@
  * same fetch as the minute series.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import React, { useMemo, useState } from "react";
 import { TrafficChart, TopPaths } from "./general";
 import { MonitoringView } from "@/components/monitoring/MonitoringView";
@@ -33,7 +34,7 @@ import {
   useAnalyticsData,
   useAnalyticsGeo,
   useProjectUsageHistory,
-  invalidateProjectCaches,
+  retryProjectRequests,
 } from "@/hooks/useProjectEndpoints";
 import { useProjectUsageStream } from "@/hooks/useProjectUsageStream";
 import { MOCK_VARIANTS, type MockVariant } from "@/components/monitoring/fixtures";
@@ -112,16 +113,25 @@ export const MonitoringTab = () => {
   // module-level caches shared with OverviewTab, so both tabs make one request each.
   // Hooks always run — calling them conditionally would break the hook order. The
   // mock swaps their RESULTS, and passes `null` id so no request is made.
+  const detailedTraffic = Boolean(mock) || projectData.deployTarget !== "cloud";
   const liveId = mock ? null : id;
+  const trafficId = projectData.id === id && projectData.activeDeploymentId ? liveId : null;
   const {
     data: liveAnalytics,
     isLoading: isLoadingAnalytics,
     error: liveAnalyticsError,
-  } = useAnalyticsData(liveId, domainScope);
-  const { data: liveGeo, isLoading: isLoadingGeo } = useAnalyticsGeo(liveId, domainScope);
+    isRefreshing: isRefreshingAnalytics,
+  } = useAnalyticsData(trafficId, domainScope);
+  const {
+    data: liveGeo,
+    isLoading: isLoadingGeo,
+    error: geoError,
+    isRefreshing: isRefreshingGeo,
+  } = useAnalyticsGeo(detailedTraffic ? trafficId : null, domainScope);
   const {
     usage: liveUsage,
     isConnected,
+    isConnecting,
     error: usageError,
     reconnect,
   } = useProjectUsageStream(liveId);
@@ -129,8 +139,13 @@ export const MonitoringTab = () => {
   /** Scope for the history read. Held here rather than in the view because it keys the
    *  fetch — the view raises changes through `onServiceKeyChange`. */
   const [serviceKey, setServiceKey] = React.useState<string | null>(null);
-  const { data: liveHistory, isLoading: isLoadingHistory } = useProjectUsageHistory(
-    liveId,
+  const {
+    data: liveHistory,
+    isLoading: isLoadingHistory,
+    error: historyError,
+    isRefreshing: isRefreshingHistory,
+  } = useProjectUsageHistory(
+    isDesktop ? null : liveId,
     serviceKey,
     isDesktop ? undefined : USAGE_HISTORY_POLL_MS,
   );
@@ -149,7 +164,7 @@ export const MonitoringTab = () => {
   const [liveOn, setLiveOn] = useState(false);
   const hits = useLiveHits();
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
-  useRequestLogStream({
+  const { reconnect: reconnectRequests } = useRequestLogStream({
     projectId: id,
     domain: domainScope,
     // When no single domain is scoped (default All), fan out across every route so the map
@@ -158,10 +173,10 @@ export const MonitoringTab = () => {
     // Never while a fixture is driving the page: the preview must not open a socket, and
     // real ripples over mock aggregates would be two different projects on one map. The
     // preview gets simulated hits instead — see below.
-    enabled: liveOn && !mock,
+    enabled: detailedTraffic && liveOn && !mock,
     onEntry: (e) => hits.push({ country: e.country, path: e.path, statusCode: e.statusCode }),
     onStatus: (st) =>
-      setLiveStatus(st.state === "error" || st.state === "unavailable" ? st.state : null),
+      setLiveStatus(st.state === "open" || st.state === "idle" ? null : st.state),
   });
 
   // Turning it off, or changing which domain is in scope, clears the counter and the feed —
@@ -172,9 +187,10 @@ export const MonitoringTab = () => {
   const setLive = React.useCallback(
     (on: boolean) => {
       resetHits();
+      setLiveStatus(on && !mock ? "connecting" : null);
       setLiveOn(on);
     },
-    [resetHits],
+    [resetHits, mock],
   );
   React.useEffect(() => {
     resetHits();
@@ -294,7 +310,8 @@ export const MonitoringTab = () => {
           enabled,
         });
         setPathsOverride(enabled);
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/MonitoringTab");
         // Leave the card as it was — pretending it flipped would misreport what the edge
         // is actually doing to every request.
       } finally {
@@ -323,6 +340,7 @@ export const MonitoringTab = () => {
 
   return (
     <MonitoringView
+      detailedTraffic={detailedTraffic}
       analytics={analytics}
       isLoadingAnalytics={fixture ? false : isLoadingAnalytics}
       geo={geo}
@@ -334,10 +352,20 @@ export const MonitoringTab = () => {
       historySupported={fixture ? true : !isDesktop}
       usage={usage}
       isUsageConnected={fixture ? true : isConnected}
+      isUsageConnecting={fixture ? false : isConnecting}
       usageError={fixture ? null : usageError}
       onReconnectUsage={reconnect}
       analyticsError={fixture ? null : liveAnalyticsError}
-      onRetryAnalytics={() => id && invalidateProjectCaches(id)}
+      geoError={fixture ? null : geoError}
+      historyError={fixture ? null : historyError}
+      isRefreshingData={
+        !fixture && !!(
+          (liveAnalyticsError && isRefreshingAnalytics) ||
+          (geoError && isRefreshingGeo) ||
+          (historyError && isRefreshingHistory)
+        )
+      }
+      onRetryAnalytics={() => id && retryProjectRequests(id)}
       serviceKey={serviceKey}
       onServiceKeyChange={setServiceKey}
       // Shown on the traffic block's fold line, so a collapsed block still states the
@@ -384,6 +412,7 @@ export const MonitoringTab = () => {
         ripples: hits.ripples,
         feed: hits.feed,
         status: liveStatus,
+        onReconnect: reconnectRequests,
       }}
       onDomainScopeChange={setDomainScope}
     />

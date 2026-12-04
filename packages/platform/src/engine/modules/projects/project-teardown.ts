@@ -31,6 +31,7 @@
  * domain, backup_policy) does the dependent-row sweep in one statement.
  */
 
+import { observedAllSettled, reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos, type Project } from "@repo/db";
 import { AppError, safeErrorMessage } from "@repo/core";
 import {
@@ -41,11 +42,12 @@ import {
 import { removeProjectFromServerManifests } from "../../lib/openship-manifest-sync";
 import { cancelBuildSession } from "../deployments/build.service";
 import { restoreOrchestrator } from "../backups/restore.orchestrator";
-import { deleteWebhook as deleteGitHubWebhook } from "../github/github.service";
+import { projectRepositoryRef, repositoryWebhooks } from "../git/provider";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { env } from "../../config/index";
 import { cleanupWebmailInstall } from "../mail/webmail/webmail-install.service";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
+import { readActiveProjectWork } from "./project-active-work";
 
 // ─── Public types ─────────────────────────────────────────────────────────────
 
@@ -154,6 +156,12 @@ export interface TeardownOptions {
    * runtime + rows but must NOT delete the webhook.
    */
   preserveWebhook?: boolean;
+  /** Protect configuration writes and validate a confirmed transfer snapshot
+   * after the deletion claim, before any destructive cleanup. */
+  validateConfiguration?: () => Promise<void>;
+  /** Receipt-managed transfers can release their claim for source review on failure.
+   * Ordinary deletion retains its intent once cleanup starts. */
+  failurePolicy?: "retain_intent" | "release_claim";
   /**
    * Record-only ("soft") delete: drop just the Openship DB record and LEAVE the
    * server workload + data + on-server manifest intact, so the project can be
@@ -181,12 +189,7 @@ const QUIESCE_POLL_MS = 250;
 export async function getActiveProjectState(projectId: string): Promise<PreflightActiveState> {
   // Every query is exact and fail-closed. An unreadable work table is NOT proof
   // of quiescence; letting an error propagate retains the row via `finally`.
-  const [activeDeployments, runs, restores, migration] = await Promise.all([
-    repos.deployment.listInFlightByProject(projectId),
-    repos.backupRun.listInFlightByProject(projectId),
-    repos.backupRestore.listInFlightByProject(projectId),
-    repos.dockerMigrationRun.findActiveForProject(projectId),
-  ]);
+  const { activeDeployments, runs, restores, migration } = await readActiveProjectWork(projectId);
 
   const parts: string[] = [];
   if (activeDeployments.length > 0) {
@@ -240,7 +243,7 @@ async function teardownProjectLocked(
   if (preload?.organizationId === ctx.organizationId && preload.clusterId)
     await (
       await import("../../lib/project-storage-guard")
-    ).assertProjectStorageEmpty(ctx.organizationId, projectId, preload.clusterId);
+    ).assertProjectStorageEmpty(ctx.organizationId, projectId, preload.clusterId, {deletingProject: true});
   if (preload?.appTemplateId === "openship") {
     push({
       step: "guard_control_plane",
@@ -254,12 +257,15 @@ async function teardownProjectLocked(
   // The advisory lock is the real owner; this boolean is an admission signal for
   // DB/runtime writers. Re-setting an old `true` is intentional crash recovery:
   // no live teardown can own it while this caller holds the advisory lock.
-  const claimed = await repos.project.claimDeletion(projectId);
+  const claimed = opts.validateConfiguration
+    ? await repos.project.claimDeletion(projectId, { protectConfiguration: true })
+    : await repos.project.claimDeletion(projectId);
   if (!claimed) {
     let existing: Project | undefined;
     try {
       existing = await repos.project.findById(projectId);
     } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
       push({ step: "claim_lock", status: "failed", error: safeErrorMessage(err) });
       return finalize(steps, false);
     }
@@ -282,19 +288,17 @@ async function teardownProjectLocked(
     return finalize(steps, false);
   }
 
-  // Everything past the claim runs UNDER the lock. Release it in `finally`
-  // on ANY exit — throw, early return, or normal completion — UNLESS the row
-  // was deleted (then there's no row to unlock). This is what stops a thrown
-  // step from leaving the project permanently stuck at "Another delete is
-  // already running". Runtime adapters own their command deadlines; if this
-  // process dies, Postgres releases the advisory lock and the next caller safely
-  // reclaims the stale boolean while holding that lock.
+  // The advisory lock owns execution; the boolean also fences new work after
+  // partial destruction. Retrying reclaims it, including after a process crash.
   let rowDeleted = false;
+  let destructiveStarted = false;
+  let unexpectedFailure: string | undefined;
   try {
     let project: Project | undefined;
     try {
       project = await repos.project.findById(projectId);
     } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
       push({ step: "load_project", status: "failed", error: safeErrorMessage(err) });
     }
 
@@ -341,7 +345,8 @@ async function teardownProjectLocked(
         });
         return finalize(steps, false);
       }
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-teardown");
       push({
         step: "load_project",
         status: "failed",
@@ -350,11 +355,16 @@ async function teardownProjectLocked(
       return finalize(steps, false);
     }
 
-    // Record-only ("soft") delete: keep the server workload + data, drop just
-    // the Openship record. NEVER honored for a cloud project — its resources
-    // live on Oblien and must be reclaimed; this is the security boundary, not
-    // the UI toggle. (CLOUD_MODE = the SaaS itself, where nothing is "kept".)
-    const recordOnly = !!opts.recordOnly && !project.cloudWorkspaceId && !env.CLOUD_MODE;
+    // Provider-owned resources must be reclaimed. Hosted Manage has the same
+    // disconnect contract as self-hosting: customer workloads stay untouched,
+    // including after their management subscription has expired.
+    let recordOnly = !!opts.recordOnly && !project.workspaceId;
+    if (recordOnly && env.CLOUD_MODE) {
+      const server = project.serverId ? await repos.server.getInOrganization(project.serverId, ctx.organizationId) : null;
+      if (!server || server.isLocal || server.purpose === "migration_source")
+        throw new AppError("Cannot verify the server to disconnect. No resources were removed.", 409, "SERVER_CONNECTION_MISSING");
+      recordOnly = !server.workspaceId;
+    }
 
     // ── Step 1: Cancel in-flight work (force=true or forceOrphan). ───────
     // Cancellation only requests/records the stop here. Runtime cleanup happens
@@ -372,7 +382,9 @@ async function teardownProjectLocked(
           status: "skipped",
           details: "kept: in-flight work did not quiesce",
         });
-        return finalize(steps, false);
+        return finalize(steps, false, "active_work", {
+          active: await getActiveProjectState(projectId),
+        });
       }
     } else {
       // Authoritative graceful gate, deliberately INSIDE the deletion lock.
@@ -395,6 +407,16 @@ async function teardownProjectLocked(
       }
       push({ step: "cancel_in_flight", status: "skipped", details: "nothing in flight" });
     }
+
+    await opts.validateConfiguration?.();
+
+    if (!(await repos.project.beginDeletionCleanup(projectId)))
+      throw new AppError(
+        "Could not fence project cleanup. No resources were removed.",
+        409,
+        "PROJECT_CLEANUP_NOT_CLAIMED",
+      );
+    destructiveStarted = true;
 
     // ── Step 2: Unregister GitHub webhook (unless preserving it). ────────
     // promote-to-cloud keeps the webhook: the cloud copy auto-deploys via the
@@ -431,14 +453,16 @@ async function teardownProjectLocked(
       // Best-effort: drop this project from each server's .openship manifest so a
       // later recover-from-server scan doesn't re-list it. Desktop-only inside;
       // never gates the delete (reconcile's running-container check is the guard).
-      await removeProjectFromServerManifests(project).catch(() => {});
+      await removeProjectFromServerManifests(project).catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-teardown");
+      });
 
       // ── ATOMICITY GATE: never drop the DB row while the SOURCE is dirty. ──
       // If runtime cleanup (containers / images / volumes / cloud workspace /
       // routes) or webmail teardown FAILED, KEEP the project row so the leaked
       // resources still have a record to retry against. The `finally` below
-      // releases the lock (rowDeleted stays false), so the next delete attempt
-      // re-runs cleanup. The returned result carries the failed steps
+      // keeps admission fenced; a retry takes the runtime lock and re-runs
+      // cleanup. The returned result carries the failed steps
       // (finalize → ok:false, unrecoverable) so the UI shows what blocked it.
       // GitHub-webhook unregister is best-effort (external state, not a host
       // resource leak) and deliberately does NOT gate the delete.
@@ -476,6 +500,7 @@ async function teardownProjectLocked(
           });
         }
       } catch (err) {
+        observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
         // Dropping the project without a durable retry record would turn a
         // reachable-later vhost/workload into an untracked permanent orphan.
         // Keep the row and deletion lock semantics intact so the whole operation
@@ -510,10 +535,34 @@ async function teardownProjectLocked(
     rowDeleted = await stepDeleteRow(projectId, project.groupId, push);
 
     return finalize(steps, rowDeleted, undefined, { orphaned, unlinked: unlink.unlinked });
+  } catch (error) {
+    unexpectedFailure = safeErrorMessage(error);
+    throw error;
   } finally {
-    // Lock released on every non-deleting exit so a retry is always possible.
     if (!rowDeleted) {
-      await repos.project.clearDeletionInProgress(projectId).catch(() => {});
+      // Promotion uses its confirmed receipt to preserve/review both copies;
+      // release that operation's transient configuration fence on failure.
+      // It must not reopen a prior ordinary deletion, including after a crash.
+      const retainIntent =
+        (destructiveStarted && opts.failurePolicy !== "release_claim") ||
+        (preload?.organizationId === ctx.organizationId && preload.deletionInProgress &&
+          (preload.lifecycleOperation?.kind === "delete" || !preload.cloudPromotion?.cleanupInProgress));
+      const failure =
+        unexpectedFailure ||
+        steps
+          .filter((step) => step.status === "failed")
+          .map((step) => step.error || step.details || step.step)
+          .join("; ") ||
+        (preload?.lifecycleOperation?.status === "failed"
+          ? preload.lifecycleOperation.error
+          : undefined) ||
+        "Cleanup was interrupted. Retry deletion to finish removing this project.";
+      const persist = retainIntent
+        ? repos.project.markDeletionFailed(projectId, failure.slice(0, 4000))
+        : repos.project.clearDeletionInProgress(projectId);
+      await persist.catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-teardown");
+      });
     }
   }
 }
@@ -619,6 +668,27 @@ async function stepCancelInFlight(
     return true;
   }
 
+  // A parked migration is waiting for an explicit data-retention decision,
+  // not a cancellable writer. Refuse before cancelling any other work. A live
+  // worker still uses the quiescence gate below; never infer it stopped from FSM
+  // status alone or auto-select source destruction/restart during deletion.
+  for (const id of before.activeMigrationIds) {
+    const migration = await repos.dockerMigrationRun.findById(id);
+    if (
+      migration &&
+      ["partial", "awaiting_cutover", "cutover"].includes(migration.status) &&
+      (!migration.executionStartedAt || migration.executionFinishedAt)
+    ) {
+      push({
+        step: "cancel_in_flight",
+        status: "failed",
+        details: before.summary,
+        error: `Migration ${id} requires a decision (${migration.status}). Open Settings → Advanced and finish or resume the migration before deleting this project. No resources were removed.`,
+      });
+      return false;
+    }
+  }
+
   // Diagnostic notes are surfaced only if work remains after the grace window.
   // A capture may finish naturally (or a restore may acknowledge cooperatively),
   // in which case confirmed quiescence is success even if a request raced.
@@ -639,6 +709,7 @@ async function stepCancelInFlight(
       // stronger promise that server resources are kept.
       await cancelBuildSession(depId, { keepProvisioned: true });
     } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
       cancellationNotes.push(`deployment ${depId}: ${safeErrorMessage(err)}`);
     }
   }
@@ -661,6 +732,7 @@ async function stepCancelInFlight(
         );
       }
     } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
       cancellationNotes.push(`backup_run ${runId}: ${safeErrorMessage(err)}`);
     }
   }
@@ -685,6 +757,7 @@ async function stepCancelInFlight(
         );
       }
     } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
       cancellationNotes.push(`backup_restore ${restoreId}: ${safeErrorMessage(err)}`);
     }
   }
@@ -694,8 +767,8 @@ async function stepCancelInFlight(
   // writes a terminal row only after source restoration/target cleanup. Request
   // that cooperative rollback, then let the shared poll below require the
   // durable terminal acknowledgement. Parked partial/cutover states may refuse
-  // cancellation; in that case deletion safely times out and tells the operator
-  // to resolve the migration first.
+  // cancellation; parked decisions are rejected above. A worker still unwinding
+  // must acknowledge completion through the shared quiescence gate.
   if (before.activeMigrationIds.length > 0) {
     const { migrationOrchestrator } = await import("../migration/migration.orchestrator");
     for (const migrationId of before.activeMigrationIds) {
@@ -705,6 +778,7 @@ async function stepCancelInFlight(
           cancellationNotes.push(`migration ${migrationId}: ${outcome.error}`);
         }
       } catch (err) {
+        observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
         cancellationNotes.push(`migration ${migrationId}: ${safeErrorMessage(err)}`);
       }
     }
@@ -759,9 +833,16 @@ async function stepDeleteWebhook(
     return;
   }
   try {
-    await deleteGitHubWebhook(ctx, project.gitOwner, project.gitRepo, project.webhookId);
+    const ref = projectRepositoryRef(project);
+    const linked = await repos.project.findByGitRepo(ref);
+    if (linked.some((other) => other.id !== project.id && other.webhookId === project.webhookId)) {
+      push({ step: "github_webhook", status: "skipped", details: "hook shared with another project" });
+      return;
+    }
+    await repositoryWebhooks(ctx, ref).delete(String(project.webhookId));
     push({ step: "github_webhook", status: "ok", details: `hook ${project.webhookId}` });
   } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
     // GitHub returns 404 when the hook is already gone — treat as a
     // skip, not a failure. Anything else (auth, network) bubbles up.
     const msg = safeErrorMessage(err);
@@ -774,7 +855,8 @@ async function stepDeleteWebhook(
     // credential to do it anyway is the escalation GHSA-hp2g-hw7g-f3vm reported.
     // Not touching their repo is the correct outcome, so report it as a skip with
     // the reason rather than failing the teardown into a 207.
-    if ((err as { code?: unknown } | null)?.code === "GITHUB_ACCESS_DENIED") {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === "GITHUB_ACCESS_DENIED" || code === "GIT_ACCESS_DENIED") {
       push({
         step: "github_webhook",
         status: "skipped",
@@ -836,6 +918,7 @@ async function stepRuntimeCleanup(
   try {
     manifest = await collectProjectManifest(project, { wipeVolumes });
   } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
     push({
       step: "runtime_cleanup",
       status: "failed",
@@ -844,6 +927,10 @@ async function stepRuntimeCleanup(
     return { orphans, forceOrphanEligible: false };
   }
 
+  // The recovery action offered to clients must use the same policy as its
+  // execution guard. Managed resources stay tracked until cleanup succeeds.
+  const forceOrphanEligible =
+    !project.workspaceId && !manifest.runtimes?.some((runtime) => runtime.supports("clusterStatus"));
   const needsProjectCleanup =
     manifest.projectCleanup && manifest.runtimes?.some((runtime) => !!runtime.cleanupProject);
   if (
@@ -862,13 +949,13 @@ async function stepRuntimeCleanup(
   // else goes through the normal destroy path.
   const unreachable = manifest.resources.filter((r) => r.type === "unreachable");
   const destroyable = manifest.resources.filter((r) => r.type !== "unreachable");
-  if (forceOrphan && manifest.runtimes?.some((runtime) => runtime.name === "kubernetes")) {
+  if (forceOrphan && !forceOrphanEligible) {
     disposeManifestRuntimes(manifest);
     push({
       step: "runtime_cleanup",
       status: "failed",
       error:
-        "Cluster workloads require confirmed cleanup. Retry deletion with the cluster reachable instead of orphaning its resources.",
+        "Managed workloads require confirmed cleanup. Retry deletion with the workspace or cluster reachable instead of orphaning its resources.",
     });
     return { orphans, forceOrphanEligible: false };
   }
@@ -878,7 +965,7 @@ async function stepRuntimeCleanup(
       serverId: r.serverId ?? null,
       targetKey: r.targetKey ?? null,
       resourceType:
-        r.deferredResourceType ?? (r.runtimeMode === "cloud" ? "cloud_workspace" : "container"),
+        r.deferredResourceType ?? "container",
       ref: r.ref,
       label: r.label,
       runtimeMode: r.runtimeMode ?? null,
@@ -999,13 +1086,11 @@ async function stepRuntimeCleanup(
         label: r.label,
         runtimeMode:
           r.runtimeMode ??
-          (r.runtime?.name === "cloud"
-            ? "cloud"
-            : r.runtime?.name === "bare"
-              ? "bare"
-              : r.runtime?.name === "docker"
-                ? "docker"
-                : (legacyTarget?.runtimeMode ?? null)),
+          (r.runtime?.name === "bare"
+            ? "bare"
+            : r.runtime?.name === "docker"
+              ? "docker"
+              : (legacyTarget?.runtimeMode ?? null)),
         payload: r.payload ?? null,
       });
     }
@@ -1031,6 +1116,7 @@ async function stepRuntimeCleanup(
   try {
     volumeCheckpointIds = await checkpointVolumeCleanup(project, destroyable);
   } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
     disposeManifestRuntimes(manifest);
     push({
       step: "runtime_cleanup",
@@ -1052,7 +1138,7 @@ async function stepRuntimeCleanup(
     `${result.succeeded}/${result.total} ok` + (wipeVolumes ? " (volumes wiped)" : "") + orphanNote;
 
   if (realFailures.length === 0) {
-    await Promise.allSettled(volumeCheckpointIds.map((id) => repos.orphanedResource.delete(id)));
+    await observedAllSettled(volumeCheckpointIds.map((id) => repos.orphanedResource.delete(id)), "platform/engine/modules/projects/project-teardown");
     push({ step: "runtime_cleanup", status: "ok", details });
     return { orphans, forceOrphanEligible: false };
   }
@@ -1069,7 +1155,7 @@ async function stepRuntimeCleanup(
   });
   return {
     orphans,
-    forceOrphanEligible: !manifest.runtimes?.some((runtime) => runtime.name === "kubernetes"),
+    forceOrphanEligible,
   };
 }
 
@@ -1116,7 +1202,7 @@ async function checkpointVolumeCleanup(
     }
     return checkpointIds;
   } catch (err) {
-    await Promise.allSettled(createdIds.map((id) => repos.orphanedResource.delete(id)));
+    await observedAllSettled(createdIds.map((id) => repos.orphanedResource.delete(id)), "platform/engine/modules/projects/project-teardown");
     throw err;
   }
 }
@@ -1128,7 +1214,7 @@ async function resolvePrimaryTarget(
 ): Promise<{ serverId: string | null; runtimeMode: string | null }> {
   const res = await repos.deployment
     .listByProject(projectId, { perPage: 1 })
-    .catch(() => ({ rows: [] as Array<{ meta?: unknown }> }));
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-teardown"); return ({ rows: [] as Array<{ meta?: unknown }> }); });
   const meta = (res.rows[0]?.meta ?? {}) as { serverId?: string; runtimeMode?: string };
   return { serverId: meta.serverId ?? null, runtimeMode: meta.runtimeMode ?? null };
 }
@@ -1169,7 +1255,8 @@ async function persistOrphans(
       existingKeys.add(orphanCandidateKey(c));
       out.push({ ref: c.ref, label: c.label, serverId: c.serverId });
     } catch (err) {
-      await Promise.allSettled(createdIds.map((id) => repos.orphanedResource.delete(id)));
+      observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
+      await observedAllSettled(createdIds.map((id) => repos.orphanedResource.delete(id)), "platform/engine/modules/projects/project-teardown");
       throw new Error(`Failed to record deferred cleanup for ${c.label}: ${safeErrorMessage(err)}`);
     }
   }
@@ -1197,6 +1284,7 @@ async function stepWebmailTeardown(
         : { step: "webmail", status: "skipped", details: "nothing webmail-specific" },
     );
   } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
     push({ step: "webmail", status: "failed", error: safeErrorMessage(err) });
   }
 }
@@ -1216,14 +1304,17 @@ async function stepDeleteRow(
     // for other orgs (theoretical) would CASCADE-drop, but the app row
     // is org-scoped so leaving it soft-deleted keeps audit history
     // intact for the org.
-    const remaining = await repos.project.listByGroup(groupId).catch(() => []);
+    const remaining = await repos.project.listByGroup(groupId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-teardown"); return []; });
     if (remaining.length === 0) {
-      await repos.projectGroup.softDelete(groupId).catch(() => {});
+      await repos.projectGroup.softDelete(groupId).catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-teardown");
+      });
     }
 
     push({ step: "delete_db_row", status: "ok" });
     return true;
   } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
     push({ step: "delete_db_row", status: "failed", error: safeErrorMessage(err) });
     return false;
   }

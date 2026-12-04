@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "Caixas de e-mail compartilhadas",
+      "description": "Caixas de e-mail da equipe hospedadas pela OpenShip."
+    },
+    "dedicated": {
+      "name": "Servidor de e-mail dedicado",
+      "description": "Uma nova VM privada para suas caixas, com envio gerenciado incluso."
+    },
+    "sending": {
+      "name": "API de envio",
+      "description": "Envie e-mails transacionais do seu aplicativo usando um domínio verificado."
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "Solo",
+      "tagline": "Para projetos pessoais."
+    },
+    "team": {
+      "name": "Team",
+      "tagline": "Para equipes pequenas."
+    },
+    "business": {
+      "name": "Business",
+      "tagline": "Para equipes com várias marcas."
+    },
+    "scale": {
+      "name": "Scale",
+      "tagline": "Para plataformas que atendem clientes."
+    }
+  },
   "plans": {
     "free": {
       "name": "Free",
@@ -22,7 +54,7 @@
     },
     "hobby": {
       "name": "Hobby",
-      "tagline": "Para desenvolvimento leve e aplicações ocasionais, com saldo de utilização limitado."
+      "tagline": "Um pequeno servidor gerenciado para projetos pessoais e aplicativos do dia a dia."
     }
   },
   "features": {
@@ -31,9 +63,9 @@
     "anyWorkload": "Execute qualquer coisa: contêineres, Compose, workers, Postgres, Redis",
     "runningServices": "{runningServices} apps, bancos de dados ou workers em execução",
     "buildMinutes": "{buildMinutes} minutos de build por mês",
+    "sharedBuilds": "Os builds compartilham seu servidor, sem limite de tempo mensal",
     "power": "Até {powerCpu} vCPU e {powerRamGb} GB de RAM por app",
     "projects": "{maxProjects} projetos",
-    "projectsUnlimited": "Projetos ilimitados",
     "freeSubdomains": "{freeSubdomains} subdomínios {freeDomainSuffix} gratuitos",
     "freeSubdomainsUnlimited": "Subdomínios {freeDomainSuffix} gratuitos e ilimitados",
     "gitDeploys": "Faça deploy do GitHub, GitLab ou qualquer remoto Git",
@@ -54,10 +86,8 @@
     "selfHostedServices": "Todos os serviços gerenciados: Postgres, Redis, e-mail",
     "selfHostedClients": "CLI, web e desktop: um único backend",
     "selfHostedFreeSubdomains": "{freeSubdomains} subdomínios {freeDomainSuffix} gratuitos ao conectar à Cloud",
-    "usageCredits": "{credits} créditos de uso por mês",
-    "namespaceCapacity": "Total: {namespaceCpu} vCPU, {namespaceRamGb} GB RAM, {namespaceDiskGb} GB de disco",
-    "finiteUsage": "A hospedagem contínua pode exigir recargas de créditos.",
-    "oneRunningService": "1 aplicação, banco de dados ou worker em execução"
+    "monthlyCoverage": "CPU, RAM e armazenamento incluídos durante o período pago",
+    "namespaceCapacity": "Total: {namespaceCpu} vCPU, {namespaceRamGb} GB RAM, {namespaceDiskGb} GB de disco"
   },
   "selfHosted": {
     "name": "Auto-hospedado",

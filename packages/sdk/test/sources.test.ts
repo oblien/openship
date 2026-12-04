@@ -46,6 +46,12 @@ function server(scanOverrides: Record<string, unknown> = {}) {
 }
 
 describe("SDK source deployments", () => {
+  it("preserves the scanned PHP version through project creation", async () => {
+    const s = server({ runtimeImage: "custom/runtime:83", runtimeVersion: "8.3", stack: "laravel", projectType: "app", packageManager: "composer", installCommand: "composer install", buildImage: "php:8.3-cli-bookworm", services: [] });
+    await s.client.deploy({ source: { type: "files", files: { "composer.json": "{}" } } });
+    expect(s.commands.find(command => command.path === "/api/projects/ensure")?.body)
+      .toMatchObject({ runtimeImage: "custom/runtime:83", runtimeVersion: "8.3", buildImage: "php:8.3-cli-bookworm", hasBuild: true });
+  });
   it.each([{ releaseCommands: ["node migrate.js"] }, { releaseCommands: [] }])("preserves declared release commands when creating a project: %j", async ({ releaseCommands }) => {
     const s = server({ releaseCommands });
     await s.client.deploy({ source: { type: "files", files: { "index.js": "" } } });
@@ -116,10 +122,10 @@ describe("SDK source deployments", () => {
     expect(s.tar()).toContain("initial-content");
     expect(s.tar()).toContain("published-site");
     expect(s.commands[2]?.body).toMatchObject({
-      projectId: "existing", serverId: "server-a", name: "detected", deploymentEnvironment: "preview",
+      projectId: "existing", serverId: "server-a", name: "app", deploymentEnvironment: "preview",
     });
     expect(s.commands[3]?.body).toMatchObject({
-      projectId: "project-a", uploadSessionId: "session/opaque", deployTarget: "server", serverId: "server-a",
+      projectId: "project-a", uploadSessionId: "session/opaque", serverId: "server-a",
       serviceIds: ["web"], environment: "preview", services: [{ name: "web", image: "node:22", ports: [], dependsOn: [], environment: {}, volumes: [] }],
     });
   });
@@ -135,6 +141,17 @@ describe("SDK source deployments", () => {
     expect(s.tar()).toContain("static-site-marker");
     expect(s.tar()).not.toContain("dependency-marker");
     expect(s.tar()).not.toContain("git-credential-marker");
+  });
+
+  it("uses the scanned managed server for creation and deployment without forcing an SSH target", async () => {
+    const s = server({ serverId: "managed-server", workspaceId: "billing-owner" });
+    await s.client.deploy({ source: { type: "files", files: { "index.js": "" } } });
+    const creation = s.commands.find(command => command.path === "/api/projects/ensure")!.body;
+    const deployment = s.commands.find(command => command.path === "/api/deployments/build/access")!.body;
+    expect(creation.serverId).toBe("managed-server");
+    expect(deployment.serverId).toBe("managed-server");
+    expect(creation).not.toHaveProperty("workspaceId");
+    expect(deployment).not.toHaveProperty("deployTarget");
   });
 
   it.each(["../escape", "/absolute", "C:/absolute", "a/../b", "a\\b", "a//b"])(

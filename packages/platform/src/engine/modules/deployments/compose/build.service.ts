@@ -6,6 +6,7 @@
  * resolved directly without a build step.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
@@ -17,8 +18,8 @@ import type {
   BuildResult,
   BuildConfig,
 } from "@repo/adapters";
-import { BuildLogger, CloudDockerRuntime, STATIC_RELEASE_BASE } from "@repo/adapters";
-import { composeBuildIssues, hasRelativeVolumeMounts, validateImageReference, type ComposeAdvanced } from "@repo/core";
+import { BuildLogger, DockerRuntime, CloudDockerRuntime, STATIC_RELEASE_BASE } from "@repo/adapters";
+import { composeBuildIssues, hasRelativeVolumeMounts, slugify, validateImageReference, type BaseImageReceipt, type ComposeAdvanced } from "@repo/core";
 import { repos, type Deployment, type Project, type Service } from "@repo/db";
 
 import {
@@ -35,6 +36,7 @@ import {
   isStaticService,
   hasSourceBuildRecipe,
   resolveSubAppRecipe,
+  resolveSubAppImages,
 } from "../../../lib/deployable-service";
 import { normalizeProjectRootDirectory } from "../../../lib/project-root-detector";
 import {
@@ -43,6 +45,10 @@ import {
 } from "../../../lib/compose-parser";
 import { resolveServicePort } from "./domain-helpers";
 import { ServiceBuildDnsDiagnostics } from "./build-service-dns";
+import { loadServiceDeployEnvironment } from "./required-env-preflight";
+import { decryptEnvMap } from "../../../lib/encryption";
+import { listActiveServiceDeployments } from "../../../lib/active-deployment";
+import { ComposeImagePreparation } from "./image-preparation";
 
 function sanitizeComposeImageName(value: string): string {
   return (
@@ -175,7 +181,9 @@ async function materializeInlineBuildContexts(buildable: Service[], inMemory = f
   const root = inMemory ? undefined : await mkdtemp(join(tmpdir(), "openship-catalog-build-"));
   const files: NonNullable<BuildConfig["inlineSourceFiles"]> = [];
   const cleanup = async () => {
-    if (root) await rm(root, { recursive: true, force: true }).catch(() => {});
+    if (root) await rm(root, { recursive: true, force: true }).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/compose/build.service");
+    });
   };
   const write = async (path: string, content: string) => {
     if (root) {
@@ -309,9 +317,11 @@ export function resolveComposeBuildContext(composeDirectory: string, context: st
  * The DB invariant is that monorepo rows MAY have null columns even when the
  * project-level fields are populated - e.g. the workspace shares a package
  * manager and root build image. We accept the inheritance for legitimately
- * shared fields (framework, buildImage, packageManager, outputDirectory) and
+ * shared fields (framework, packageManager, outputDirectory) and
  * for the command fields (install/build/start) where the user hasn't bothered
  * to set a per-app override.
+ * Image pairs use resolveSubAppImages so a different toolchain cannot inherit
+ * the parent runtime, and missing images receive the effective stack defaults.
  *
  * `logger` receives a one-line warning whenever a COMMAND falls back to the
  * project-level value. Commands are the most common per-app misconfiguration
@@ -335,6 +345,9 @@ interface SubAppOverrideInputs {
     BuildConfigSnapshotLike,
     | "framework"
     | "buildImage"
+    | "runtimeImage"
+    | "runtimeImageOverride"
+    | "runtimeVersion"
     | "packageManager"
     | "installCommand"
     | "buildCommand"
@@ -346,7 +359,10 @@ interface SubAppOverrideInputs {
 
 function resolveSubAppOverrides(opts: SubAppOverrideInputs): {
   stack: string | undefined;
-  buildImage: string | undefined;
+  buildImage: string;
+  runtimeImage: string;
+  runtimeImageOverride: boolean;
+  runtimeVersion: string | undefined;
   packageManager: string | undefined;
   installCommand: string | undefined;
   buildCommand: string | undefined;
@@ -385,7 +401,7 @@ function resolveSubAppOverrides(opts: SubAppOverrideInputs): {
 
   return {
     stack: recipe.framework ?? undefined,
-    buildImage: service.buildImage ?? snapshot.buildImage ?? undefined,
+    ...resolveSubAppImages(service, snapshot),
     packageManager: service.packageManager ?? snapshot.packageManager ?? undefined,
     installCommand,
     buildCommand,
@@ -396,6 +412,10 @@ function resolveSubAppOverrides(opts: SubAppOverrideInputs): {
 
 export interface ComposeBuildImagesResult {
   imageRefs: Map<string, string>;
+  /** Registry pulls settled alongside the source builds; cutover reuses their receipts. */
+  imagePreparation?: ComposeImagePreparation;
+  /** Bases selected by each successful source build; absent on older adapters. */
+  baseImages?: Map<string, BaseImageReceipt[]>;
   /** Exact service/image pairs that are already available on the deploy target
    * because they were built now or explicitly pinned by an internal workflow. */
   preparedLocalImages: Map<string, string>;
@@ -409,6 +429,7 @@ export interface ComposeBuildImagesResult {
    * Needed when a refresh reuses the prior deployment's host artifact. */
   staticServiceIds: Set<string>;
   buildFailures: Map<string, string>;
+  buildErrorCauses?: unknown[];
   /** Count of image-only (external) services included in imageRefs */
   externalCount: number;
   /**
@@ -433,6 +454,7 @@ export async function buildComposeImages(opts: {
   buildEnvVars: Record<string, string>;
   buildResources: ResourceConfig;
   gitToken?: string;
+  gitTokenRepositories?: string[];
   /** Relay helper path on the build host — desktop clone-on-server credential. */
   gitCredentialHelperPath?: string;
   /** Per-server SSH clone credential (ssh-server-key / deploy-key mode). */
@@ -449,12 +471,15 @@ export async function buildComposeImages(opts: {
    *  their existing image, so they're excluded from the build here. */
   refreshServiceIds?: Set<string>;
   signal?: AbortSignal;
+  /** Freeze the image phase before temporary build-context cleanup, including throws. */
+  onBuildMeasured?: (durationMs: number) => void;
 }): Promise<ComposeBuildImagesResult> {
   const services = await repos.service.listByProject(opts.project.id);
   const enabled = services.filter((service) => service.enabled);
   const serviceNames = new Set(enabled.map((service) => service.name));
   const buildDnsDiagnostics = new Map<string, ServiceBuildDnsDiagnostics>();
   const imageRefs = new Map<string, string>();
+  const baseImages = new Map<string, BaseImageReceipt[]>();
   const preparedLocalImages = new Map<string, string>();
   const builtImageRefs = new Map<string, string>();
   const staticArtifactRefs = new Map<string, string>();
@@ -464,8 +489,19 @@ export async function buildComposeImages(opts: {
       .map((service) => service.id),
   );
   const buildFailures = new Map<string, string>();
+  const buildErrorCauses: unknown[] = [];
   const cancelledServices = new Set<string>();
   const startedAt = Date.now();
+  let durationMs = 0;
+  let measured = false;
+  const measureBuild = () => {
+    if (measured) return;
+    measured = true;
+    durationMs = Math.max(0, Date.now() - startedAt);
+    opts.onBuildMeasured?.(durationMs);
+  };
+  let imagePreparation: ComposeImagePreparation | undefined;
+  let prepareImages: ((signal: AbortSignal) => Promise<void>) | undefined;
 
   // Buildable = anything that needs a per-service image build.
   //   - Compose rows with a Dockerfile context (service.build set).
@@ -554,7 +590,18 @@ export async function buildComposeImages(opts: {
   const contextServices = cloudDocker
     ? [...new Map([...buildable, ...mountedInlineSources].map(service => [service.id, service])).values()]
     : buildable;
-  const inlineBuilds = await materializeInlineBuildContexts(contextServices, Boolean(cloudDocker));
+  // A service's total lifecycle includes image preparation. Runtime outcome
+  // writers finish this same clock; carried/unchanged services never start one.
+  await Promise.all(buildable.map(async (service) => {
+    try {
+      await repos.service.startServiceDeploymentTiming({
+        deploymentId: opts.dep.id, serviceId: service.id, serviceName: service.name,
+      });
+    } catch (error) {
+      observeCaughtError(error, "platform/engine/modules/deployments/compose/build.service");
+    }
+  }));
+  const inlineBuilds = await materializeInlineBuildContexts(contextServices, Boolean(cloudDocker) || env.CLOUD_MODE);
 
   try {
     if (cloudDocker && (buildable.length > 0 || sourceMounted.length > 0)) {
@@ -574,6 +621,7 @@ export async function buildComposeImages(opts: {
       // Select that source after the shared planner has chosen the services.
       await (opts.signal ? cloudDocker.executor.runWithAbortSignal(opts.signal, prepare) : prepare());
     }
+
     // This seeds the UI check-list immediately so users see every service.
     for (const service of enabled) {
       sessionManager.broadcastServiceStatus(opts.dep.id, {
@@ -587,7 +635,9 @@ export async function buildComposeImages(opts: {
       const pinned = pinnedImageForService(opts.snapshot, service.name);
       if (!pinned) continue;
       imageRefs.set(service.id, pinned);
-      preparedLocalImages.set(service.id, pinned);
+      // A force-pull refresh acquires registry artifacts before cutover. Retained
+      // rollback/migration artifacts are already prepared locally.
+      if (!opts.snapshot.forcePullImages) preparedLocalImages.set(service.id, pinned);
       if (pinned.startsWith("/") && staticServiceIds.has(service.id)) {
         staticArtifactRefs.set(service.id, pinned);
       }
@@ -612,6 +662,7 @@ export async function buildComposeImages(opts: {
           status: "built",
         });
       } catch (err) {
+        observeCaughtError(err, "platform/engine/modules/deployments/compose/build.service");
         const failureMessage =
           err instanceof Error ? err.message : `Invalid image for service "${service.name}"`;
         buildFailures.set(service.id, failureMessage);
@@ -627,6 +678,38 @@ export async function buildComposeImages(opts: {
           error: failureMessage,
         });
       }
+    }
+
+    // Acquire selected registry images alongside the source builds.
+    // Untargeted services retain the deployer's existing carry/revive decision.
+    const registryServices = external.filter(service =>
+      !isNewerThanRelease(service) &&
+      (!opts.targetServiceIds || opts.targetServiceIds.has(service.id)) &&
+      imageRefs.has(service.id),
+    );
+    if (opts.runtime instanceof DockerRuntime && buildable.length > 0 && registryServices.length > 0) {
+      const preparation = imagePreparation = new ComposeImagePreparation(
+        opts.runtime, opts.dep, opts.logger, opts.snapshot.forcePullImages, opts.signal,
+      );
+      prepareImages = async (signal) => {
+        try {
+          const building = new Set(buildable.map(service => service.id));
+          const refreshing = new Set(registryServices.map(service => service.id));
+          const previous = new Map((await listActiveServiceDeployments(opts.project))
+            .map(row => [row.serviceId, row.imageRef]));
+          // A retained sibling can name the same mutable tag under another alias.
+          // Capture all possible retained refs before refreshing any registry tag.
+          const retained = [...preparedLocalImages.values(), ...enabled
+            .filter(service => !building.has(service.id) && !refreshing.has(service.id))
+            .flatMap(service => [imageRefs.get(service.id), previous.get(service.id), service.image])]
+            .filter((ref): ref is string => typeof ref === "string" && ref.length > 0 && !ref.startsWith("/"));
+          await preparation.prefetch(registryServices.map(service => imageRefs.get(service.id)!), retained, signal);
+        } catch (error) {
+          // Cutover revalidates the live cohort and reads the same receipts,
+          // including failed pulls. A failed speculative lookup may be outside it.
+          observeCaughtError(error, "platform/engine/modules/deployments/compose/build.service");
+        }
+      };
     }
 
     if (buildable.length > 0) {
@@ -645,6 +728,22 @@ export async function buildComposeImages(opts: {
       // Pull-only app (the common catalog case): no image to build → show the phase
       // complete instantly rather than briefly "active".
       sessionManager.broadcastInstallPhase(opts.dep.id, { id: "images", status: "skipped" });
+    }
+
+    // Source builds use the same saved service scope as activation. A sibling's
+    // database credentials must not become another app's build environment.
+    const buildEnvironment = new Map<string, Record<string, string>>();
+    const frozenEnv = decryptEnvMap((opts.dep.envVars ?? {}) as Record<string, string>);
+    for (const service of buildable) {
+      const layered = await loadServiceDeployEnvironment({
+        projectId: opts.project.id,
+        dep: opts.dep,
+        service,
+        projectEnv: opts.composeInterpolationEnv,
+        frozenEnv,
+        logger: opts.logger,
+      });
+      buildEnvironment.set(service.id, { ...opts.buildEnvVars, ...layered.env });
     }
 
     // Prepare a build spec per service: constructs the per-service BuildConfig +
@@ -719,7 +818,7 @@ export async function buildComposeImages(opts: {
         (data, streamId) => dnsDiagnostics?.observe(data, streamId),
       );
 
-      if (opts.runtime.name === "cloud" && !opts.project.localPath) {
+      if (opts.project.workspaceId != null && !opts.project.localPath) {
         opts.logger.log(
           `Resolving Dockerfile for compose service "${service.name}" from the build source checkout.\n`,
           "info",
@@ -734,15 +833,22 @@ export async function buildComposeImages(opts: {
       //   - Monorepo sub-app (source build)      → createMonorepoSourceBuildConfig
       //     keeps the sub-app's stack/installCommand/buildCommand/startCommand/
       //     outputDirectory so the runtime synthesizes a Dockerfile from them.
-      const buildSlug = `${sanitizeComposeImageName(opts.project.slug ?? opts.project.name)}-${sanitizeComposeImageName(service.name)}`;
+      const projectName = opts.project.slug ?? opts.project.name;
+      const imageSlug = `${sanitizeComposeImageName(projectName)}-${sanitizeComposeImageName(service.name)}`;
+      const buildSlug = validateImageReference(`openship/${imageSlug}`)
+        ? `${slugify(projectName) || "project"}-${slugify(service.name) || "service"}`
+        : imageSlug;
+      // Docker builds these services sequentially on one host. Reuse the
+      // resolved host budget, including measured headroom on managed servers.
+      const resources = opts.buildResources;
       const buildConfig = isMonorepo
         ? createMonorepoSourceBuildConfig({
             project: opts.project,
             dep: opts.dep,
             snapshot: opts.snapshot,
             sessionId: `${opts.buildSessionId}-${service.id}`,
-            envVars: opts.buildEnvVars,
-            resources: opts.buildResources,
+            envVars: buildEnvironment.get(service.id)!,
+            resources,
             gitToken: opts.gitToken,
             overrides: {
               slug: buildSlug,
@@ -765,7 +871,7 @@ export async function buildComposeImages(opts: {
                 ? {
                     isStatic: true,
                     hasServer: false,
-                    ...(opts.runtime.name === "cloud"
+                    ...(opts.project.workspaceId != null
                       ? {}
                       : {
                           staticExtractOnly: true,
@@ -780,8 +886,8 @@ export async function buildComposeImages(opts: {
             dep: opts.dep,
             snapshot: opts.snapshot,
             sessionId: `${opts.buildSessionId}-${service.id}`,
-            envVars: opts.buildEnvVars,
-            resources: opts.buildResources,
+            envVars: buildEnvironment.get(service.id)!,
+            resources,
             gitToken: opts.gitToken,
             overrides: {
               slug: buildSlug,
@@ -794,7 +900,7 @@ export async function buildComposeImages(opts: {
               dockerfilePath: dockerfile ?? undefined,
               buildArgs: resolveComposeBuildArgs(
                 service.buildArgs,
-                opts.buildEnvVars,
+                buildEnvironment.get(service.id)!,
                 service.advanced?.buildArgTemplateKeys,
               ),
               // Inline catalog build: the source IS the materialized root, so
@@ -811,18 +917,26 @@ export async function buildComposeImages(opts: {
       // own ambient credentials, or the token already on buildConfig.gitToken.
       // Never for an inline build — cloning on the host replaces the shared tree,
       // so the materialized context would never reach the build.
-      if (opts.cloneOnServer && !inlineBuild) buildConfig.cloneOnServer = true;
+      if (opts.cloneOnServer && (!inlineBuild || inlineBuilds.files)) buildConfig.cloneOnServer = true;
       if (opts.gitCredentialHelperPath) {
         buildConfig.gitCredentialHelperPath = opts.gitCredentialHelperPath;
       }
       if (opts.gitSsh) buildConfig.gitSsh = opts.gitSsh;
       if (opts.gitAmbient) buildConfig.gitAmbient = opts.gitAmbient;
+      buildConfig.gitTokenRepositories = opts.gitTokenRepositories;
 
       return { service, buildConfig, serviceLogger };
     };
 
+    const cacheReceipts: Array<{ serviceId: string; result: BuildResult }> = [];
     // Record a per-service build result: image refs / failures + status broadcast.
     const applyBuildResult = (service: Service, buildResult: BuildResult) => {
+      if (buildResult.status === "deploying" && buildResult.managedCacheTargets?.length) cacheReceipts.push({ serviceId: service.id, result: buildResult });
+      const previousDuration = opts.project.buildCacheReceipts?.[service.id]?.durationMs;
+      if (buildResult.status === "deploying" && buildResult.durationMs && previousDuration) {
+        const difference = (buildResult.durationMs - previousDuration) / 1000;
+        opts.logger.log(`Build time for ${service.name}: ${(buildResult.durationMs / 1000).toFixed(1)}s; ${Math.abs(difference).toFixed(1)}s ${difference < 0 ? "faster" : "slower"} than its previous successful managed build.\n`, "info", { serviceId: service.id, serviceName: service.name });
+      }
       const dnsDiagnostics = buildDnsDiagnostics.get(service.id);
       buildDnsDiagnostics.delete(service.id);
       // Cancelled ≠ failed: tracked separately so the pipeline can stop without
@@ -844,6 +958,7 @@ export async function buildComposeImages(opts: {
       }
 
       if (buildResult.status === "failed" || !buildResult.imageRef) {
+        if (buildResult.errorCause) buildErrorCauses.push(buildResult.errorCause);
         const originalFailure =
           buildResult.errorMessage ?? `Failed to build service "${service.name}"`;
         const hint = dnsDiagnostics?.finish(originalFailure);
@@ -864,6 +979,7 @@ export async function buildComposeImages(opts: {
       }
 
       imageRefs.set(service.id, buildResult.imageRef);
+      baseImages.set(service.id, buildResult.baseImages ?? []);
       preparedLocalImages.set(service.id, buildResult.imageRef);
       builtImageRefs.set(service.id, buildResult.imageRef);
       if (buildResult.imageRef.startsWith("/") && staticServiceIds.has(service.id)) {
@@ -882,10 +998,17 @@ export async function buildComposeImages(opts: {
     };
 
     const specs = buildable.map(buildSpecFor);
+    let remainingBuilds = specs.length;
+    const onResult = (service: Service, result: BuildResult) => {
+      applyBuildResult(service, result);
+      // Registry downloads may outlast compilation. Measure the source phase
+      // before the runtime drains downloads and tears down its shared worker.
+      if (--remainingBuilds === 0) measureBuild();
+    };
 
     if (typeof opts.runtime.buildImages === "function") {
       // Docker: clone + prune the shared repo ONCE (transfer once for SSH), then
-      // build every image from that single tree — sequentially — no per-service
+      // build every image from that single tree with host-bounded concurrency, no per-service
       // re-clone. Per-service status/imageRef is applied via onResult the moment
       // each build settles (not after the whole batch), so the UI follows the one
       // service that's currently building and each tab streams its own output.
@@ -902,12 +1025,13 @@ export async function buildComposeImages(opts: {
               serviceId: spec.service.id,
               status: "building",
             }),
-          onResult: (result) => applyBuildResult(spec.service, result),
+          onResult: (result) => onResult(spec.service, result),
         })),
         opts.logger,
+        prepareImages ? { prepareImages } : undefined,
       );
     } else {
-      // Runtimes without a batch build (e.g. cloud — each service is a separate
+      // Runtimes without a batch build (each service is a separate
       // instance): build per service, as before.
       await Promise.all(
         specs.map(async (spec) => {
@@ -916,13 +1040,15 @@ export async function buildComposeImages(opts: {
             serviceId: spec.service.id,
             status: "building",
           });
-          applyBuildResult(
+          onResult(
             spec.service,
             await opts.runtime.build(spec.buildConfig, spec.serviceLogger),
           );
         }),
       );
     }
+
+    for (const { serviceId, result } of cacheReceipts) await repos.project.recordBuildCacheReceipt(opts.project.id, serviceId, { targets: result.managedCacheTargets!, deploymentId: opts.dep.id, completedAt: new Date().toISOString(), durationMs: result.durationMs });
 
     // Non-empty only for services derived from `buildable`, so it implies there was
     // something to build.
@@ -969,18 +1095,23 @@ export async function buildComposeImages(opts: {
       }
     }
   } finally {
+    measureBuild();
     await inlineBuilds.cleanup();
   }
 
   return {
     imageRefs,
+    imagePreparation,
+    baseImages,
     preparedLocalImages,
     builtImageRefs,
     staticArtifactRefs,
     staticServiceIds,
     buildFailures,
+    buildErrorCauses,
     externalCount: external.length,
     cancelled: cancelledServices.size > 0,
-    durationMs: Date.now() - startedAt,
+    durationMs,
   };
 }
+import { env } from "../../../config/env";

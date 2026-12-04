@@ -57,7 +57,7 @@
     "deployments.redeploy": {
       "page": "deployments",
       "section": "Submit",
-      "description": "Submit a new deployment based on an existing release.",
+      "description": "Rebuild an existing release, or retry a failed attempt with its retained completed Docker images using reuseBuild.",
       "route": "POST /api/deployments/:id/redeploy"
     },
     "deployments.pin": {
@@ -438,6 +438,12 @@
       "description": "Upsert and delete named environment variables.",
       "route": "PATCH /api/projects/:id/env"
     },
+    "projects.revealEnv": {
+      "page": "projects",
+      "section": "Environments and settings",
+      "description": "Reveal explicitly requested shared environment values after authorization.",
+      "route": "POST /api/projects/:id/env-reveal"
+    },
     "projects.getResources": {
       "page": "projects",
       "section": "Environments and settings",
@@ -492,10 +498,16 @@
       "description": "Repair routing with live logs and a terminal success or failure event.",
       "route": "POST /api/projects/:id/routing/retry/stream"
     },
+    "projects.getRuntimeRoles": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Read active runtime roles, replica status, and restart counts.",
+      "route": "GET /api/projects/:id/roles"
+    },
     "projects.runtimeLogs": {
       "page": "projects",
       "section": "Routing and monitoring",
-      "description": "Read recent runtime log entries.",
+      "description": "Read recent runtime logs; optionally select a role, replica, and active deployment.",
       "route": "GET /api/projects/:id/logs"
     },
     "projects.getCloneToken": {
@@ -515,6 +527,30 @@
       "section": "Lifecycle",
       "description": "Inspect resources that project deletion would affect.",
       "route": "GET /api/projects/:id/deletion-preview"
+    },
+    "projects.getEdgePages": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Read project and hostname maintenance/error pages, their revision, and edge apply status.",
+      "route": "GET /api/projects/:id/edge-pages"
+    },
+    "projects.updateEdgePages": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Update maintenance and error HTML using the current revision, then inspect the returned apply status.",
+      "route": "PUT /api/projects/:id/edge-pages"
+    },
+    "projects.listRouteProtection": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Read hostname password-protection status without exposing credentials.",
+      "route": "GET /api/projects/:id/route-protection"
+    },
+    "projects.changeRouteProtection": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Protect or unlock a self-hosted HTTPS hostname, revoke sessions, or retry a pending edge update.",
+      "route": "PUT /api/projects/:id/route-protection"
     },
     "projects.listRouteRules": {
       "page": "projects",
@@ -561,7 +597,7 @@
     "projects.listConnectionCandidates": {
       "page": "projects",
       "section": "Connections, storage, and apps",
-      "description": "List accessible projects and apps for a service connection.",
+      "description": "List writable projects and apps for a connection, including cluster IDs for native database placement.",
       "route": "GET /api/projects/:id/connections/candidates"
     },
     "projects.listConnectionConsumers": {
@@ -573,13 +609,13 @@
     "projects.createConnection": {
       "page": "projects",
       "section": "Connections, storage, and apps",
-      "description": "Connect an output to a target environment variable.",
+      "description": "Connect an output to a target secret environment variable. Native database outputs require source and target write access and the same organization and cluster; ownership stays with the source.",
       "route": "POST /api/projects/:id/connections"
     },
     "projects.connectBundle": {
       "page": "projects",
       "section": "Connections, storage, and apps",
-      "description": "Apply a group of compatible resource connections.",
+      "description": "Save a group of compatible resource connections and encrypted environment values in one transaction. Native database links reconcile private namespace access before reporting success; a failed reconciliation can be retried with the same inputs.",
       "route": "POST /api/projects/:id/connections/bundle"
     },
     "projects.removeConnection": {
@@ -777,8 +813,14 @@
     "services.mergeEnvVars": {
       "page": "services",
       "section": "Operations",
-      "description": "Save named service overrides without replacing unrelated values.",
+      "description": "Save named environment edits, optionally updating reviewed shared project values.",
       "route": "PATCH /api/projects/:id/services/:serviceId/env"
+    },
+    "services.reviewEnvVars": {
+      "page": "services",
+      "section": "Operations",
+      "description": "Review affected services before updating a shared environment value.",
+      "route": "POST /api/projects/:id/services/:serviceId/env/review"
     },
     "services.listEnvVars": {
       "page": "services",
@@ -996,6 +1038,24 @@
       "description": "Check access to the requested DNS zone.",
       "route": "POST /api/dns/verify-zone"
     },
+    "credentials.authorize": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Begin a GitLab, Railway or Vercel organization connection through OAuth. Open the returned authorization URL. Desktop clients can set `desktop` to receive the callback in the app.",
+      "route": "POST /api/credentials/authorization"
+    },
+    "credentials.connectCli": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Link the local GitLab CLI account to this workspace from an interactive instance administrator session on a self-hosted controller.",
+      "route": "POST /api/credentials/cli"
+    },
+    "credentials.completeAuthorization": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Complete the browser OAuth callback with its single-use state and code. Returns a masked connection record; rejects other sessions or workspaces.",
+      "route": "POST /api/credentials/authorization/complete"
+    },
     "credentials.listProviders": {
       "page": "credentials",
       "section": "Operations",
@@ -1119,7 +1179,7 @@
     "servers.list": {
       "page": "servers",
       "section": "Server lifecycle",
-      "description": "List registered servers.",
+      "description": "List accessible connected or managed servers with their supported capabilities.",
       "route": "GET /api/system/servers"
     },
     "servers.create": {
@@ -1283,6 +1343,18 @@
       "section": "Server lifecycle",
       "description": "Read the private networks and compute cluster associated with a server.",
       "route": "GET /api/system/servers/:id/infrastructure"
+    },
+    "servers.connectSwarm": {
+      "page": "servers",
+      "section": "Docker Swarm",
+      "description": "Connect a verified existing Swarm manager for new project deployments. Requires fleet administration. Reuse requestId after a lost response; does not alter existing stacks or nodes.",
+      "route": "POST /api/system/servers/:id/swarm/connect"
+    },
+    "servers.inspectSwarm": {
+      "page": "servers",
+      "section": "Docker Swarm inspection",
+      "description": "Inspect membership on a connected self-hosted Docker server. Set details=true for a manager's stacks, services and nodes. Requires server administration; does not adopt or change workloads.",
+      "route": "GET /api/system/servers/:id/swarm"
     },
     "servers.clusterCapabilities": {
       "page": "servers",
@@ -1503,7 +1575,7 @@
     "servers.get": {
       "page": "servers",
       "section": "Server lifecycle",
-      "description": "Read a server’s configuration and state.",
+      "description": "Read server details, managed plan, live provider state and durable operation progress.",
       "route": "GET /api/system/servers/:id"
     },
     "servers.reachability": {
@@ -1553,6 +1625,18 @@
       "section": "Components and installation",
       "description": "Apply a managed component’s configuration.",
       "route": "POST /api/system/servers/:id/modules/:module/apply"
+    },
+    "servers.getEdgePages": {
+      "page": "servers",
+      "section": "Networking",
+      "description": "Read server error pages and the fallback for unmatched hosts or direct IP requests.",
+      "route": "GET /api/system/servers/:id/edge-pages"
+    },
+    "servers.updateEdgePages": {
+      "page": "servers",
+      "section": "Networking",
+      "description": "Update default edge pages for this server; project and hostname overrides take precedence.",
+      "route": "PUT /api/system/servers/:id/edge-pages"
     },
     "servers.getRateLimit": {
       "page": "servers",
@@ -1689,7 +1773,7 @@
     "apps.hostFit": {
       "page": "apps",
       "section": "Operations",
-      "description": "Check template requirements against a destination.",
+      "description": "Preview host recommendations or Cloud plan fit, including an optional draft's saved resources.",
       "route": "GET /api/apps/catalog/:id/host-fit"
     },
     "apps.removeCustom": {
@@ -1854,11 +1938,35 @@
       "description": "Read current billing state.",
       "route": "GET /api/billing/state"
     },
+    "billing.getCreditAlerts": {
+      "page": "billing",
+      "section": "Operations",
+      "description": "Read provider credit alerts across the organization's managed servers, with unavailable subscriptions identified separately.",
+      "route": "GET /api/billing/credit-alerts"
+    },
     "billing.getCheckout": {
       "page": "billing",
       "section": "Operations",
       "description": "Verify a checkout and its credit delivery for this organization.",
       "route": "GET /api/billing/checkout"
+    },
+    "billing.listCheckouts": {
+      "page": "billing",
+      "section": "Operations",
+      "description": "List unfinished server payments with saved offer terms and verified recovery actions. Does not start a payment or expose hosted URLs.",
+      "route": "GET /api/billing/checkouts"
+    },
+    "billing.resumeCheckout": {
+      "page": "billing",
+      "section": "Operations",
+      "description": "Resume the exact saved checkout, or report that it was submitted or expired. Browser payment authorization is still required.",
+      "route": "POST /api/billing/checkout/resume"
+    },
+    "billing.cancelCheckout": {
+      "page": "billing",
+      "section": "Operations",
+      "description": "Request provider-confirmed cancellation of an unfinished capacity checkout. Unknown outcomes remain tracked and retryable.",
+      "route": "POST /api/billing/checkout/cancel"
     },
     "billing.getResources": {
       "page": "billing",
@@ -1872,11 +1980,41 @@
       "description": "Read subscription and renewal state.",
       "route": "GET /api/billing/subscription"
     },
+    "billing.quoteCustomPlan": {
+      "page": "billing",
+      "section": "Operations",
+      "description": "Quote a Custom server's monthly price and usage allowance without purchasing it.",
+      "route": "GET /api/billing/subscription/quote"
+    },
     "billing.createSubscription": {
       "page": "billing",
       "section": "Operations",
-      "description": "Create a subscription checkout or subscription change.",
+      "description": "Start hosted checkout for a new or ended server subscription.",
       "route": "POST /api/billing/subscription"
+    },
+    "billing.previewSubscriptionChange": {
+      "page": "billing",
+      "section": "Operations",
+      "description": "Save an expiring provider quote with proration, effective date and affected-project restart review; no charge.",
+      "route": "POST /api/billing/subscription/change/preview"
+    },
+    "billing.confirmSubscriptionChange": {
+      "page": "billing",
+      "section": "Operations",
+      "description": "Confirm a saved plan-change quote and restart consent. Upgrades activate after payment; downgrades wait for paid renewal.",
+      "route": "POST /api/billing/subscription/change"
+    },
+    "billing.getSubscriptionChange": {
+      "page": "billing",
+      "section": "Operations",
+      "description": "Read the selected server's provider plan-change and capacity-update status.",
+      "route": "GET /api/billing/subscription/change"
+    },
+    "billing.cancelSubscriptionChange": {
+      "page": "billing",
+      "section": "Operations",
+      "description": "Cancel a pending, cancelable change while preserving the underlying subscription.",
+      "route": "POST /api/billing/subscription/change/cancel"
     },
     "billing.cancelSubscription": {
       "page": "billing",
@@ -2118,6 +2256,12 @@
       "description": "List available workspace IDs, names, roles, and credential scope.",
       "route": "GET /api/permissions/workspaces"
     },
+    "permissions.requestAccess": {
+      "page": "permissions",
+      "section": "Operations",
+      "description": "Present an informational request to review this connection’s permissions. Grants no access.",
+      "route": "GET /api/permissions/access-request"
+    },
     "permissions.orgMeta": {
       "page": "permissions",
       "section": "Operations",
@@ -2333,6 +2477,78 @@
       "section": "Operations",
       "description": "Apply an available update to the specified project ID.",
       "route": "POST /api/updates/:projectId/apply"
+    },
+    "updates.updateRuntime": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Refresh configured runtime images and rebuild selected services at the deployed source version.",
+      "route": "POST /api/updates/:projectId/runtime"
+    },
+    "updates.checkRuntime": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Compare deployed image and recorded base-image digests with the registry.",
+      "route": "POST /api/updates/:projectId/runtime/check"
+    },
+    "updates.runtimeSource": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Read literal Dockerfile or Compose image references at the deployment branch commit. Requires repository source access.",
+      "route": "POST /api/updates/:projectId/runtime/source"
+    },
+    "updates.previewRuntimeSource": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Preview one source image change against an exact commit without writing or deploying.",
+      "route": "POST /api/updates/:projectId/runtime/source/preview"
+    },
+    "updates.publishRuntimeSource": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Create a draft GitHub PR for a reviewed source image change. Requires project and repository/file write access; never merges or deploys.",
+      "route": "POST /api/updates/:projectId/runtime/source/publish"
+    },
+    "updates.securityCheckPolicy": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Read the workspace runtime advisory check setting and permission to change it.",
+      "route": "GET /api/updates/security/policy"
+    },
+    "updates.setSecurityCheckPolicy": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Enable or disable runtime advisory checks for this workspace. Owners and admins only.",
+      "route": "PUT /api/updates/security/policy"
+    },
+    "updates.advisories": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Read the shared release/security feeds and authorized workspace findings from current cached observations.",
+      "route": "GET /api/updates/advisories"
+    },
+    "updates.checkSecurity": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Refresh isolated runtime observations and match current verified advisories.",
+      "route": "POST /api/updates/:projectId/security/check"
+    },
+    "updates.security": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Match public security advisories against scoped deployment evidence.",
+      "route": "GET /api/updates/:projectId/security"
+    },
+    "updates.securityPolicy": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Opt in or out of automatic verified image patches; disabled by default.",
+      "route": "PUT /api/updates/:projectId/security/policy"
+    },
+    "updates.applySecurity": {
+      "page": "updates",
+      "section": "Operations",
+      "description": "Refresh an affected runtime after checking the advisory and active deployment.",
+      "route": "POST /api/updates/:projectId/security/apply"
     },
     "audit.list": {
       "page": "audit",
@@ -2687,12 +2903,1260 @@
       "section": "Operations",
       "description": "Read a recorded run, result, and captured output.",
       "route": "GET /api/jobs/runs/:runId"
+    },
+    "servers.createManaged": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Create a server identity without purchasing or provisioning resources.",
+      "route": "POST /api/system/servers/managed"
+    },
+    "servers.availableManaged": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "List servers available through the connected Cloud account without creating resources or copying projects.",
+      "route": "GET /api/system/servers/managed/available"
+    },
+    "servers.connectManaged": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Link an existing Cloud server to this organization after verifying its administrator and account identity; return the local serverId for deployments.",
+      "route": "POST /api/system/servers/managed/connect"
+    },
+    "servers.usage": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Measure host usage and accessible project disk data separately from provisioned capacity.",
+      "route": "GET /api/system/servers/:id/usage"
+    },
+    "servers.ensure": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Queue idempotent provisioning or resume of the subscribed Docker host.",
+      "route": "POST /api/system/servers/:id/ensure"
+    },
+    "servers.retry": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Retry a failed server operation using its saved provider identity and recovery checkpoint.",
+      "route": "POST /api/system/servers/:id/retry"
+    },
+    "servers.previewResize": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Preview purchased capacity and projects that may restart, without changing the host.",
+      "route": "GET /api/system/servers/:id/resize"
+    },
+    "servers.resize": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Queue a reviewed resize with a revision, request key and explicit restart confirmation.",
+      "route": "POST /api/system/servers/:id/resize"
+    },
+    "servers.removeManaged": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Remove an empty server after its subscription ends and provider cleanup is confirmed.",
+      "route": "DELETE /api/system/servers/:id/managed"
+    },
+    "servers.destinations": {
+      "page": "servers",
+      "section": "Observe",
+      "description": "Read accessible deployment servers, including linked managed servers, with their capabilities and readiness.",
+      "route": "GET /api/system/servers/destinations"
+    },
+    "servers.getNetworkSettings": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Read outbound internet and route-managed ingress without starting the server; request details for egress rules, IP diagnostics and a revision.",
+      "route": "GET /api/system/servers/:id/network-settings"
+    },
+    "servers.updateNetworkSettings": {
+      "page": "servers",
+      "section": "Managed servers",
+      "description": "Change outbound internet after confirming its effect on every project; preserve ingress and private connectivity.",
+      "route": "PATCH /api/system/servers/:id/network-settings"
+    },
+    "servers.managedOutbound": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Read the current outbound connection and revision without proxy credentials. Does not start the managed server.",
+      "route": "GET /api/system/servers/:id/managed/outbound"
+    },
+    "servers.managedOutboundOptions": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "List available managed outbound IPs and countries for this owned server, without credentials or internal pool identifiers.",
+      "route": "GET /api/system/servers/:id/managed/outbound/options"
+    },
+    "servers.setManagedOutbound": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Apply a reviewed managed IP or custom public IPv4 HTTP/HTTPS proxy using expectedRevision and confirm:true. Changes outgoing connections for all projects; preserves internet policy, ingress and routes. Credentials are never returned or audited.",
+      "route": "PATCH /api/system/servers/:id/managed/outbound"
+    },
+    "servers.managedInfo": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Read the selected managed server image, operating system, lifecycle and purchased allocation. Does not start the VM or return its raw configuration.",
+      "route": "GET /api/system/servers/:id/managed/info"
+    },
+    "servers.managedBootLogs": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Read a bounded tail of managed server boot logs. Requires server admin; logs may contain application output.",
+      "route": "POST /api/system/servers/:id/managed/boot-logs"
+    },
+    "servers.managedSshStatus": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Read SSH enablement and public connection instructions for this managed server. Never returns passwords.",
+      "route": "GET /api/system/servers/:id/managed/ssh"
+    },
+    "servers.setManagedSsh": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Enable or disable SSH with explicit confirmation and expected enablement. Changes all SSH users on this server.",
+      "route": "PATCH /api/system/servers/:id/managed/ssh"
+    },
+    "servers.setManagedSshKey": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Replace the root authorized public key on this server. Accepts one OpenSSH public key; never a private key. Requires confirmation.",
+      "route": "PUT /api/system/servers/:id/managed/ssh/key"
+    },
+    "servers.setManagedSshPassword": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Set the root SSH password on this managed server. Requires confirmation. The password is never returned or audited.",
+      "route": "PUT /api/system/servers/:id/managed/ssh/password"
+    },
+    "servers.managedSshConnection": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Issue a short-lived SSH connection for this managed server. Requires server admin and confirmation. Treat its password as a secret.",
+      "route": "POST /api/system/servers/:id/managed/ssh/connection"
+    },
+    "servers.managedRuntimeStatus": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Read the managed server Runtime API status without enabling it or returning a token.",
+      "route": "GET /api/system/servers/:id/managed/runtime-api"
+    },
+    "servers.enableManagedRuntime": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Enable the Runtime API used by Openship for deployments and server management. Requires server admin and active server entitlement.",
+      "route": "POST /api/system/servers/:id/managed/runtime-api/enable"
+    },
+    "servers.managedRuntimeCredential": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Reveal the current workspace-only Runtime API credential. Requires server admin and confirmation. Does not enable the service or issue an account/namespace token.",
+      "route": "POST /api/system/servers/:id/managed/runtime-api/credential"
+    },
+    "servers.rotateManagedRuntimeCredential": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Rotate the Runtime API credential after reviewing the current revision. Invalidates prior tokens and sessions. A stale revision cannot repeat a successful rotation.",
+      "route": "POST /api/system/servers/:id/managed/runtime-api/rotate"
+    },
+    "servers.managedWorkloads": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "List native managed processes with live status, capped at 100 entries. Distinguishes manual, project and system workloads; does not return environments or commands.",
+      "route": "GET /api/system/servers/:id/managed/workloads"
+    },
+    "servers.managedWorkloadLogs": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Read bounded logs for a process on this managed server. Requires server admin. Process ID is scoped to the server.",
+      "route": "POST /api/system/servers/:id/managed/workloads/logs"
+    },
+    "servers.createManagedWorkload": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Create a stopped manual native process on this server. Reuse the same idempotency key after an uncertain response. Commands and environment are admin-only and not audited. Start it explicitly after creation.",
+      "route": "POST /api/system/servers/:id/managed/workloads"
+    },
+    "servers.controlManagedWorkload": {
+      "page": "servers",
+      "section": "Managed server controls",
+      "description": "Start, stop or delete a manual process created by the server controls. Requires confirmation. Project and platform processes must use their own lifecycle controls.",
+      "route": "POST /api/system/servers/:id/managed/workloads/control"
+    },
+    "mail.getSteps": {
+      "page": "mail",
+      "description": "List all setup steps and the total count.",
+      "route": "GET /api/mail/steps"
+    },
+    "mail.getStatus": {
+      "page": "mail",
+      "description": "Current setup progress for a server (rendered from its on-server state file).",
+      "route": "GET /api/mail/status"
+    },
+    "mail.listServers": {
+      "page": "mail",
+      "description": "List every server Openship has provisioned (or is provisioning) mail on.",
+      "route": "GET /api/mail/servers"
+    },
+    "mail.scan": {
+      "page": "mail",
+      "description": "Probe a server for an existing iRedMail install + its on-server state (read-only).",
+      "route": "POST /api/mail/scan"
+    },
+    "mail.adopt": {
+      "page": "mail",
+      "description": "Re-adopt a scanned server whose orchestrator state was lost.",
+      "route": "POST /api/mail/adopt"
+    },
+    "mail.cancelSetup": {
+      "page": "mail",
+      "description": "Cancel the running setup.",
+      "route": "POST /api/mail/setup/cancel"
+    },
+    "mail.acknowledgeDns": {
+      "page": "mail",
+      "description": "Mark DNS (DKIM) records as configured, releasing the DNS gate.",
+      "route": "POST /api/mail/setup/dns-ack"
+    },
+    "mail.acknowledgePtr": {
+      "page": "mail",
+      "description": "Mark reverse-DNS (PTR) as configured, releasing the PTR gate.",
+      "route": "POST /api/mail/setup/ptr-ack"
+    },
+    "mail.resetSetup": {
+      "page": "mail",
+      "description": "Wipe the on-server state file (does not touch iRedMail).",
+      "route": "POST /api/mail/setup/reset"
+    },
+    "mail.setPostmasterPassword": {
+      "page": "mail",
+      "description": "Rotate the postmaster account password.",
+      "route": "POST /api/mail/credentials/postmaster"
+    },
+    "mail.getWebmailTargets": {
+      "page": "mail",
+      "description": "List deploy-target options (self-hosted servers / cloud).",
+      "route": "GET /api/mail/webmail/targets"
+    },
+    "mail.deployWebmail": {
+      "page": "mail",
+      "description": "Install or redeploy webmail; reconnectProjectId explicitly recovers an existing app after its mail-server link was lost.",
+      "route": "POST /api/mail/webmail/deploy-project"
+    },
+    "mail.deployExternalWebmail": {
+      "page": "mail",
+      "description": "Deploy webmail for an external mail server.",
+      "route": "POST /api/mail/webmail/deploy-external"
+    },
+    "mail.forget": {
+      "page": "mail",
+      "description": "Stop managing a server (drops the DB row only; leaves the stack + state file intact).",
+      "route": "DELETE /api/mail/servers/:serverId"
+    },
+    "mail.getHealth": {
+      "page": "mail",
+      "description": "Mail daemons, outbound delivery, and cached public-port reachability (TCP 25/465/587/993).",
+      "route": "GET /api/mail/health/:serverId"
+    },
+    "mail.getCertificate": {
+      "page": "mail",
+      "description": "Read the mail certificate, SMTP/IMAP TLS checks and automatic renewal settings.",
+      "route": "GET /api/mail/admin/:serverId/certificate"
+    },
+    "mail.checkCertificate": {
+      "page": "mail",
+      "description": "Recheck the certificate on disk and served by SMTP/IMAP without issuing a certificate or sending email.",
+      "route": "POST /api/mail/admin/:serverId/certificate/check"
+    },
+    "mail.renewCertificate": {
+      "page": "mail",
+      "description": "Renew a due mail certificate through Openship Edge and reload Postfix/Dovecot, reusing a still-valid certificate and repairing its service configuration.",
+      "route": "POST /api/mail/admin/:serverId/certificate/renew"
+    },
+    "mail.updateCertificate": {
+      "page": "mail",
+      "description": "Set `autoRenew` to enable or disable automatic mail certificate renewal. Monitoring continues when renewal is disabled.",
+      "route": "PATCH /api/mail/admin/:serverId/certificate"
+    },
+    "mail.listDomains": {
+      "page": "mail",
+      "description": "List mail domains on the server.",
+      "route": "GET /api/mail/admin/:serverId/domains"
+    },
+    "mail.createDomain": {
+      "page": "mail",
+      "description": "Add a mail domain.",
+      "route": "POST /api/mail/admin/:serverId/domains"
+    },
+    "mail.pendingDomainDns": {
+      "page": "mail",
+      "description": "List additional domains whose DNS is still pending.",
+      "route": "GET /api/mail/admin/:serverId/domains-dns/pending"
+    },
+    "mail.listMailboxes": {
+      "page": "mail",
+      "description": "List mailboxes in a domain.",
+      "route": "GET /api/mail/admin/:serverId/mailboxes"
+    },
+    "mail.createMailbox": {
+      "page": "mail",
+      "description": "Create a mailbox.",
+      "route": "POST /api/mail/admin/:serverId/mailboxes"
+    },
+    "mail.rotatePlatformMailbox": {
+      "page": "mail",
+      "description": "Rotate the platform mailbox credential.",
+      "route": "POST /api/mail/admin/:serverId/platform-mailbox/rotate"
+    },
+    "mail.listAliases": {
+      "page": "mail",
+      "description": "List mail aliases on a server.",
+      "route": "GET /api/mail/admin/:serverId/aliases"
+    },
+    "mail.createAlias": {
+      "page": "mail",
+      "description": "Create a mail alias.",
+      "route": "POST /api/mail/admin/:serverId/aliases"
+    },
+    "mail.getStats": {
+      "page": "mail",
+      "description": "Aggregate counts (domains, mailboxes, storage).",
+      "route": "GET /api/mail/admin/:serverId/stats"
+    },
+    "mail.getBackupPolicy": {
+      "page": "mail",
+      "description": "The mail server's backup policy (or `null`).",
+      "route": "GET /api/mail/admin/:serverId/backup-policy"
+    },
+    "mail.saveBackupPolicy": {
+      "page": "mail",
+      "description": "Create or update the backup policy.",
+      "route": "POST /api/mail/admin/:serverId/backup-policy"
+    },
+    "mail.listBackupRuns": {
+      "page": "mail",
+      "description": "Recent backup runs for the mail server.",
+      "route": "GET /api/mail/admin/:serverId/backup-runs"
+    },
+    "mail.scanDns": {
+      "page": "mail",
+      "description": "Live DNS health scan (MX/SPF/DKIM/DMARC/PTR).",
+      "route": "GET /api/mail/admin/:serverId/dns-scan"
+    },
+    "mail.getRelay": {
+      "page": "mail",
+      "description": "Read outbound relay configuration.",
+      "route": "GET /api/mail/admin/:serverId/relay"
+    },
+    "mail.configureRelay": {
+      "page": "mail",
+      "description": "Configure an outbound relay.",
+      "route": "POST /api/mail/admin/:serverId/relay"
+    },
+    "mail.removeRelay": {
+      "page": "mail",
+      "description": "Remove outbound relay configuration.",
+      "route": "DELETE /api/mail/admin/:serverId/relay"
+    },
+    "mail.sendTestEmail": {
+      "page": "mail",
+      "description": "Send a test email from the server.",
+      "route": "POST /api/mail/admin/:serverId/test-email"
+    },
+    "mail.restartComponents": {
+      "page": "mail",
+      "description": "Restart every mail component.",
+      "route": "POST /api/mail/admin/:serverId/components/restart-all"
+    },
+    "mail.listInboundRules": {
+      "page": "mail",
+      "description": "List inbound mail rules.",
+      "route": "GET /api/mail/admin/:serverId/inbound-rules"
+    },
+    "mail.createInboundRule": {
+      "page": "mail",
+      "description": "Create an inbound mail rule.",
+      "route": "POST /api/mail/admin/:serverId/inbound-rules"
+    },
+    "mail.testInboundRules": {
+      "page": "mail",
+      "description": "Evaluate a message against inbound mail rules.",
+      "route": "POST /api/mail/admin/:serverId/inbound-rules/test"
+    },
+    "mail.getDomain": {
+      "page": "mail",
+      "description": "Get one domain's config.",
+      "route": "GET /api/mail/admin/:serverId/domains/:domain"
+    },
+    "mail.updateDomain": {
+      "page": "mail",
+      "description": "Update a domain (quotas, limits, active flag).",
+      "route": "PATCH /api/mail/admin/:serverId/domains/:domain"
+    },
+    "mail.removeDomain": {
+      "page": "mail",
+      "description": "Delete a domain (add `?cascade=true` to remove its mailboxes too).",
+      "route": "DELETE /api/mail/admin/:serverId/domains/:domain"
+    },
+    "mail.domainDependents": {
+      "page": "mail",
+      "description": "Count mailboxes/aliases that depend on a domain.",
+      "route": "GET /api/mail/admin/:serverId/domains/:domain/dependents"
+    },
+    "mail.getDomainDns": {
+      "page": "mail",
+      "description": "DNS records + publish state for an additional domain.",
+      "route": "GET /api/mail/admin/:serverId/domains/:domain/dns"
+    },
+    "mail.acknowledgeDomainDns": {
+      "page": "mail",
+      "description": "Confirm a domain's DNS records are published.",
+      "route": "POST /api/mail/admin/:serverId/domains/:domain/dns/acknowledge"
+    },
+    "mail.planDomainDns": {
+      "page": "mail",
+      "description": "Preview the mail domain's DNS records.",
+      "route": "GET /api/mail/admin/:serverId/domains/:domain/dns/plan"
+    },
+    "mail.applyDomainDns": {
+      "page": "mail",
+      "description": "Apply the mail domain's DNS plan through a configured provider.",
+      "route": "POST /api/mail/admin/:serverId/domains/:domain/dns/apply"
+    },
+    "mail.getMailbox": {
+      "page": "mail",
+      "description": "Get one mailbox.",
+      "route": "GET /api/mail/admin/:serverId/mailboxes/:email"
+    },
+    "mail.updateMailbox": {
+      "page": "mail",
+      "description": "Update a mailbox (name, password, quota, active).",
+      "route": "PATCH /api/mail/admin/:serverId/mailboxes/:email"
+    },
+    "mail.removeMailbox": {
+      "page": "mail",
+      "description": "Delete a mailbox (add `?hard=true` to purge its maildir; default is a soft delete).",
+      "route": "DELETE /api/mail/admin/:serverId/mailboxes/:email"
+    },
+    "mail.updateAlias": {
+      "page": "mail",
+      "description": "Update a mail alias.",
+      "route": "PATCH /api/mail/admin/:serverId/aliases/:id"
+    },
+    "mail.removeAlias": {
+      "page": "mail",
+      "description": "Remove a mail alias.",
+      "route": "DELETE /api/mail/admin/:serverId/aliases/:id"
+    },
+    "mail.updateInboundRule": {
+      "page": "mail",
+      "description": "Update an inbound mail rule.",
+      "route": "PATCH /api/mail/admin/:serverId/inbound-rules/:ruleId"
+    },
+    "mail.removeInboundRule": {
+      "page": "mail",
+      "description": "Remove an inbound mail rule.",
+      "route": "DELETE /api/mail/admin/:serverId/inbound-rules/:ruleId"
+    },
+    "mail.fail2banStatus": {
+      "page": "mail",
+      "description": "Read Fail2ban jails, counters, banned IPs, inspection time and management capability. Optional `jail` filters the read; failed or incomplete reads are unavailable, never an empty ban list. Self-hosted mail only.",
+      "route": "GET /api/mail/admin/:serverId/fail2ban/status"
+    },
+    "mail.fail2banBan": {
+      "page": "mail",
+      "description": "Ban one IPv4 or IPv6 address in the explicitly named jail. Requires mail-server administrator access. Read available jails before applying.",
+      "route": "POST /api/mail/admin/:serverId/fail2ban/ban"
+    },
+    "mail.fail2banUnban": {
+      "page": "mail",
+      "description": "Unban one IPv4 or IPv6 address from a named jail, or from all jails when jail is omitted. Requires mail-server administrator access; command options and address ranges are rejected.",
+      "route": "POST /api/mail/admin/:serverId/fail2ban/unban"
+    },
+    "mail.componentLogs": {
+      "page": "mail",
+      "description": "Tail a component's logs.",
+      "route": "GET /api/mail/admin/:serverId/components/:key/logs"
+    },
+    "mail.componentAction": {
+      "page": "mail",
+      "description": "Run an action (`start`/`stop`/`restart`/…) on one component.",
+      "route": "POST /api/mail/admin/:serverId/components/:key/:action"
+    },
+    "migrations.listSources": {
+      "page": "migration",
+      "description": "List the active organization's migration-only SSH connections.",
+      "route": "GET /api/migration/sources"
+    },
+    "migrations.createSource": {
+      "page": "migration",
+      "description": "Verify and save a public SSH source with encrypted credentials and a pinned host key. Does not enable external Cloud deployment destinations.",
+      "route": "POST /api/migration/sources"
+    },
+    "migrations.testSource": {
+      "page": "migration",
+      "description": "Test a public SSH source without saving it and return its host fingerprint.",
+      "route": "POST /api/migration/sources/test"
+    },
+    "migrations.platformProjects": {
+      "page": "migration",
+      "description": "List projects and environments accessible through a selected Railway or Vercel connection.",
+      "route": "GET /api/migration/platforms/projects"
+    },
+    "migrations.discoverPlatform": {
+      "page": "migration",
+      "description": "Discover provider services, source revisions, variable names, storage and domains in an encrypted import draft. Does not change source resources or return secrets.",
+      "route": "POST /api/migration/platforms/discover"
+    },
+    "migrations.reviewPlatform": {
+      "page": "migration",
+      "description": "Review selected services, target, missing secrets and data choices before deployment. Unsupported source configuration remains an explicit blocker.",
+      "route": "POST /api/migration/platforms/review"
+    },
+    "migrations.importPlatform": {
+      "page": "migration",
+      "description": "Start a reviewed platform import after required source-write and worker pause confirmations. Uses the existing migration run and normal deployment operations; retains source resources.",
+      "route": "POST /api/migration/platforms/import"
+    },
+    "migrations.scan": {
+      "page": "migration",
+      "description": "Inspect a server's Docker and return the adoptable stack — read-only, changes nothing.",
+      "route": "POST /api/migration/scan"
+    },
+    "migrations.revealEnv": {
+      "page": "migration",
+      "description": "Reveal explicitly requested environment values for an authorized import.",
+      "route": "POST /api/migration/reveal-env"
+    },
+    "migrations.repoCompose": {
+      "page": "migration",
+      "description": "Read Compose configuration from a repository for import.",
+      "route": "POST /api/migration/repo-compose"
+    },
+    "migrations.adopt": {
+      "page": "migration",
+      "description": "Create an Openship project from the selected discovered services.",
+      "route": "POST /api/migration/adopt"
+    },
+    "migrations.reimport": {
+      "page": "migration",
+      "description": "Refresh an imported project from its source.",
+      "route": "POST /api/migration/reimport"
+    },
+    "migrations.preview": {
+      "page": "migration",
+      "description": "Preview a migration plan.",
+      "route": "POST /api/migration/preview"
+    },
+    "migrations.start": {
+      "page": "migration",
+      "description": "Start a server migration from the reviewed plan.",
+      "route": "POST /api/migration/migrate"
+    },
+    "migrations.moveProject": {
+      "page": "migration",
+      "description": "Import a discovered project.",
+      "route": "POST /api/migration/project"
+    },
+    "migrations.active": {
+      "page": "migration",
+      "description": "List active server migration sessions.",
+      "route": "GET /api/migration/active"
+    },
+    "migrations.listRuns": {
+      "page": "migration",
+      "description": "List migration history.",
+      "route": "GET /api/migration/runs"
+    },
+    "migrations.removeSource": {
+      "page": "migration",
+      "description": "Disconnect an idle migration source without deleting its external server or workloads.",
+      "route": "DELETE /api/migration/sources/:serverId"
+    },
+    "migrations.get": {
+      "page": "migration",
+      "description": "Read migration progress and state.",
+      "route": "GET /api/migration/migrations/:id"
+    },
+    "migrations.cutover": {
+      "page": "migration",
+      "description": "Switch traffic to the prepared migration target.",
+      "route": "POST /api/migration/migrations/:id/cutover"
+    },
+    "migrations.cancel": {
+      "page": "migration",
+      "description": "Request cancellation of a migration.",
+      "route": "POST /api/migration/migrations/:id/cancel"
+    },
+    "migrations.respond": {
+      "page": "migration",
+      "description": "Answer a pending migration prompt, including edge takeover consent.",
+      "route": "POST /api/migration/migrations/:id/respond"
+    },
+    "migrations.resume": {
+      "page": "migration",
+      "description": "Resume an interrupted migration.",
+      "route": "POST /api/migration/migrations/:id/resume"
+    },
+    "migrations.cleanupTarget": {
+      "page": "migration",
+      "description": "Clean up resources created on the migration target.",
+      "route": "POST /api/migration/migrations/:id/cleanup-target"
+    },
+    "migrations.remove": {
+      "page": "migration",
+      "description": "Delete an eligible migration record.",
+      "route": "DELETE /api/migration/migrations/:id"
+    },
+    "instance.onboardingStatus": {
+      "page": "system",
+      "description": "First-run check — is any server configured yet?",
+      "route": "GET /api/system/onboarding"
+    },
+    "instance.configureOnboarding": {
+      "page": "system",
+      "description": "First-run setup; persists settings and creates the first server. Returns 403 once configured.",
+      "route": "POST /api/system/onboarding"
+    },
+    "instance.upgradeToAuth": {
+      "page": "system",
+      "description": "Promote a zero-auth instance to email/password login.",
+      "route": "POST /api/system/upgrade-to-auth"
+    },
+    "instance.preflightMigration": {
+      "page": "data-transfer",
+      "description": "Team-migration readiness check (read-only).",
+      "route": "POST /api/system/migration/preflight"
+    },
+    "instance.migrateToServer": {
+      "page": "data-transfer",
+      "description": "Earlier server migration (501 unavailable; use Instance location).",
+      "route": "POST /api/system/migration/start"
+    },
+    "instance.migrateToCloud": {
+      "page": "data-transfer",
+      "description": "Migrate → Openship Cloud.",
+      "route": "POST /api/system/migration/start-cloud"
+    },
+    "instance.exposeTunnel": {
+      "page": "data-transfer",
+      "description": "Expose this instance via an edge tunnel.",
+      "route": "POST /api/system/migration/start-tunnel"
+    },
+    "instance.switchBack": {
+      "page": "data-transfer",
+      "description": "Reverse a migration back to single-user.",
+      "route": "POST /api/system/migration/switch-back"
+    },
+    "instance.previewExport": {
+      "page": "data-transfer",
+      "description": "Preview a project selection and its dependencies (instance administrator).",
+      "route": "POST /api/system/data-transfer/preview"
+    },
+    "instance.exportData": {
+      "page": "data-transfer",
+      "description": "Export the instance or selected projects (instance administrator).",
+      "route": "POST /api/system/data-transfer/export"
+    },
+    "instance.importData": {
+      "page": "data-transfer",
+      "description": "Import an export file, ≤500 MB, with scope and conflict options (instance administrator).",
+      "route": "POST /api/system/data-transfer/import"
+    },
+    "mail.setup": {
+      "page": "mail",
+      "description": "Start or resume the install wizard — returns an SSE stream.",
+      "route": "POST /api/mail/setup"
+    },
+    "migrations.events": {
+      "page": "migration",
+      "description": "Stream migration progress.",
+      "route": "GET /api/migration/migrations/:id/stream"
+    },
+    "migrations.scanEvents": {
+      "page": "migration",
+      "description": "Stream server-discovery progress.",
+      "route": "GET /api/migration/scan/stream"
+    },
+    "terminal.openServer": {
+      "page": "terminal",
+      "description": "Mint a one-shot ticket for a WebSocket handshake against a server.",
+      "route": "POST /api/terminal/ticket"
+    },
+    "terminal.openService": {
+      "page": "service-terminal",
+      "description": "Mint a one-shot, short-lived WebSocket auth ticket for a service.",
+      "route": "POST /api/services/terminal/ticket"
+    },
+    "actions.list": {
+      "page": "actions",
+      "section": "Workflows",
+      "description": "List authorized workflows.",
+      "route": "GET /api/actions/workflows"
+    },
+    "actions.create": {
+      "page": "actions",
+      "section": "Workflows",
+      "description": "Configure a workflow and its allowed runners. Encrypts secrets without returning their values.",
+      "route": "POST /api/actions/workflows"
+    },
+    "actions.get": {
+      "page": "actions",
+      "section": "Workflows",
+      "description": "Read a workflow definition, runner selection and secret names.",
+      "route": "GET /api/actions/workflows/:id"
+    },
+    "actions.update": {
+      "page": "actions",
+      "section": "Workflows",
+      "description": "Replace workflow configuration while preserving secret values omitted from the update.",
+      "route": "PATCH /api/actions/workflows/:id"
+    },
+    "actions.remove": {
+      "page": "actions",
+      "section": "Workflows",
+      "description": "Disable a workflow without deleting its run history.",
+      "route": "DELETE /api/actions/workflows/:id"
+    },
+    "actions.preview": {
+      "page": "actions",
+      "section": "Workflows",
+      "description": "Validate YAML and inspect logical job dependencies without executing the workflow.",
+      "route": "POST /api/actions/preview"
+    },
+    "actions.discover": {
+      "page": "actions",
+      "section": "Workflows",
+      "description": "List workflow files at an authorized repository revision.",
+      "route": "GET /api/actions/discover"
+    },
+    "actions.importWorkflows": {
+      "page": "actions",
+      "section": "Workflows",
+      "description": "Import up to 50 files from one repository and branch in one transaction. Reuses existing workflows without replacing their settings and adds authorized project links.",
+      "route": "POST /api/actions/workflows/import"
+    },
+    "actions.runners": {
+      "page": "actions",
+      "section": "Runners",
+      "description": "List authorized runners and their verified capabilities.",
+      "route": "GET /api/actions/runners"
+    },
+    "actions.addRunner": {
+      "page": "actions",
+      "section": "Runners",
+      "description": "Enable a runner on a connected server. Requires server administration access.",
+      "route": "POST /api/actions/runners"
+    },
+    "actions.inspectDestination": {
+      "page": "actions",
+      "section": "Runners",
+      "description": "Inspect OS, architecture, Git, Node and Docker on an authorized server.",
+      "route": "POST /api/actions/runners/inspect"
+    },
+    "actions.enableEmulation": {
+      "page": "actions",
+      "section": "Runners",
+      "description": "Enable and verify Docker CPU emulation. Requires administration of the selected server.",
+      "route": "POST /api/actions/runners/emulation"
+    },
+    "actions.updateRunner": {
+      "page": "actions",
+      "section": "Runners",
+      "description": "Update an idle runner; active execution settings cannot be changed.",
+      "route": "PATCH /api/actions/runners/:id"
+    },
+    "actions.removeRunner": {
+      "page": "actions",
+      "section": "Runners",
+      "description": "Disable a runner for new jobs while retaining active work and history.",
+      "route": "DELETE /api/actions/runners/:id"
+    },
+    "actions.probeRunner": {
+      "page": "actions",
+      "section": "Runners",
+      "description": "Refresh a runner’s verified capabilities.",
+      "route": "POST /api/actions/runners/:id/probe"
+    },
+    "actions.dispatch": {
+      "page": "actions",
+      "section": "Runs",
+      "description": "Dispatch a manual or authenticated webhook event with an idempotency key and immutable source.",
+      "route": "POST /api/actions/workflows/:id/dispatch"
+    },
+    "actions.listRuns": {
+      "page": "actions",
+      "section": "Runs",
+      "description": "List recent runs, optionally filtered by workflow or linked project.",
+      "route": "GET /api/actions/runs"
+    },
+    "actions.getRun": {
+      "page": "actions",
+      "section": "Runs",
+      "description": "Read durable run, job, matrix and step state.",
+      "route": "GET /api/actions/runs/:id"
+    },
+    "actions.cancel": {
+      "page": "actions",
+      "section": "Runs",
+      "description": "Request cancellation; runner capacity remains held until cleanup is confirmed.",
+      "route": "POST /api/actions/runs/:id/cancel"
+    },
+    "actions.approve": {
+      "page": "actions",
+      "section": "Runs",
+      "description": "Approve the reviewed commit and attempt using its current admission key. Requires administration of the selected destinations.",
+      "route": "POST /api/actions/runs/:id/approve"
+    },
+    "actions.rerun": {
+      "page": "actions",
+      "section": "Runs",
+      "description": "Create a new attempt of the saved workflow and commit using an idempotency key.",
+      "route": "POST /api/actions/runs/:id/rerun"
+    },
+    "actions.jobEvents": {
+      "page": "actions",
+      "section": "Output",
+      "description": "Read masked job events after a durable sequence cursor.",
+      "route": "GET /api/actions/jobs/:id/events"
+    },
+    "actions.artifacts": {
+      "page": "actions",
+      "section": "Output",
+      "description": "List retained artifacts belonging to an authorized run.",
+      "route": "GET /api/actions/runs/:id/artifacts"
+    },
+    "actions.artifactDownload": {
+      "page": "actions",
+      "section": "Output",
+      "description": "Create a short-lived link for one authorized run artifact.",
+      "route": "POST /api/actions/runs/:id/artifacts/download"
+    },
+    "billing.getActionsBudget": {
+      "page": "billing",
+      "section": "Actions budget",
+      "description": "Read the separate prepaid Actions balance, runner rates and recent deposits. Amounts use unitsPerDollar; no namespace or checkout is created.",
+      "route": "GET /api/billing/actions"
+    },
+    "billing.getActionsPurchase": {
+      "page": "billing",
+      "section": "Actions budget",
+      "description": "Reconcile an owned Actions purchase with its verified provider receipt. Returns payment state without a payment URL.",
+      "route": "GET /api/billing/actions/purchase"
+    },
+    "billing.createActionsCheckout": {
+      "page": "billing",
+      "section": "Actions budget",
+      "description": "Start a prepaid Actions checkout with an approved deposit and idempotency key. Requires configured Cloud billing and valid live usage rates.",
+      "route": "POST /api/billing/actions/checkout"
+    },
+    "billing.resumeActionsCheckout": {
+      "page": "billing",
+      "section": "Actions budget",
+      "description": "Resume the original Actions checkout without creating another payment. Requires configured Cloud billing and valid live usage rates.",
+      "route": "POST /api/billing/actions/checkout/resume"
+    },
+    "actions.repositorySource": {
+      "page": "actions",
+      "section": "Project integration",
+      "route": "GET /api/actions/repository-source",
+      "description": "Read an authorized workflow file and its GitHub content SHA for review."
+    },
+    "actions.updateRepositorySource": {
+      "page": "actions",
+      "section": "Project integration",
+      "route": "PUT /api/actions/repository-source",
+      "description": "Commit a reviewed workflow change to a branch, guarded by the original content SHA and repository write access."
+    },
+    "actions.projects": {
+      "page": "actions",
+      "section": "Project integration",
+      "route": "GET /api/actions/projects",
+      "description": "List projects available for workflow associations."
+    },
+    "actions.projectPolicy": {
+      "page": "actions",
+      "section": "Project integration",
+      "route": "GET /api/actions/project",
+      "description": "Read linked workflows, required checks and pending deployment requests for a project."
+    },
+    "actions.updateProjectPolicy": {
+      "page": "actions",
+      "section": "Project integration",
+      "route": "PUT /api/actions/project",
+      "description": "Choose manual, push or required-check deployments and link existing workflows."
+    },
+    "actions.updateDeploymentRequest": {
+      "page": "actions",
+      "section": "Project integration",
+      "route": "POST /api/actions/project/requests",
+      "description": "Retry or cancel an unaccepted required-check deployment request without duplicating deployment."
+    },
+    "actions.repositoryChecks": {
+      "page": "actions",
+      "section": "Project integration",
+      "route": "GET /api/actions/repository-checks",
+      "description": "Read the connected GitHub account and verify repository Checks access without starting a workflow or publishing a Check."
+    },
+    "issues.clearHistory": {
+      "page": "issues",
+      "description": "Permanently clear resolved incident history in the current organization; preserves active incidents and later recoveries. Owner/admin only.",
+      "route": "DELETE /api/issues/history",
+      "section": "Operations"
+    },
+    "settings.getAppearance": {
+      "page": "settings",
+      "section": "Operations",
+      "description": "Read the authenticated user’s saved appearance and portable theme library.",
+      "route": "GET /api/settings/appearance"
+    },
+    "settings.setAppearance": {
+      "page": "settings",
+      "section": "Operations",
+      "description": "Save or reset personal appearance, validated tokens and embedded WOFF2 fonts.",
+      "route": "PUT /api/settings/appearance"
+    },
+    "dns.listIngressConnections": {
+      "page": "dns",
+      "section": "Cloudflare Tunnel ingress",
+      "description": "Read persisted tunnel connections, optionally filtered by deployment server.",
+      "route": "GET /api/dns/ingress"
+    },
+    "dns.discoverIngress": {
+      "page": "dns",
+      "section": "Cloudflare Tunnel ingress",
+      "description": "Discover accounts, named tunnels and optional reusable Access policies using a saved Cloudflare credential. Requires an organization administrator.",
+      "route": "POST /api/dns/ingress/discover"
+    },
+    "dns.connectIngress": {
+      "page": "dns",
+      "section": "Cloudflare Tunnel ingress",
+      "description": "Connect or create a named Cloudflare Tunnel on a self-hosted deployment server. Setup continues asynchronously.",
+      "route": "POST /api/dns/ingress"
+    },
+    "dns.updateIngress": {
+      "page": "dns",
+      "section": "Cloudflare Tunnel ingress",
+      "description": "Set automatic enrollment and Access policy defaults for future custom domains. Existing hostnames keep their settings.",
+      "route": "PUT /api/dns/ingress/:id"
+    },
+    "dns.retryIngress": {
+      "page": "dns",
+      "section": "Cloudflare Tunnel ingress",
+      "description": "Retry persisted tunnel setup or cleanup without creating another connection.",
+      "route": "POST /api/dns/ingress/:id/retry"
+    },
+    "dns.removeIngress": {
+      "page": "dns",
+      "section": "Cloudflare Tunnel ingress",
+      "description": "Disconnect a server tunnel and queue ownership-checked cleanup. Existing tunnels and reusable policies are retained.",
+      "route": "DELETE /api/dns/ingress/:id"
+    },
+    "dns.getDomainIngress": {
+      "page": "dns",
+      "section": "Cloudflare Tunnel ingress",
+      "description": "Read persisted tunnel, DNS and Access status for a project domain.",
+      "route": "GET /api/dns/ingress/domains/:id"
+    },
+    "dns.setDomainIngress": {
+      "page": "dns",
+      "section": "Cloudflare Tunnel ingress",
+      "description": "Connect a custom domain to its deployment server tunnel, change its Access policy or request disconnection.",
+      "route": "PUT /api/dns/ingress/domains/:id"
+    },
+    "projects.getRuntimeRoleConfiguration": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Read active role definitions and the revision required to configure them.",
+      "route": "GET /api/projects/:id/roles/configuration"
+    },
+    "projects.configureRuntimeRoles": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Apply a role configuration revision from the active image while preserving web and unchanged replicas.",
+      "route": "POST /api/projects/:id/roles/configuration"
+    },
+    "projects.buildCacheMigration": {
+      "page": "projects",
+      "section": "Operations",
+      "description": "Inspect manual cache mounts or remove selected mounts after a successful managed-cache deployment.",
+      "route": "POST /api/projects/:id/build-cache/migration"
+    },
+    "projects.configurePreviews": {
+      "page": "projects",
+      "section": "Operations",
+      "description": "Enable or disable automatic same-repository pull request environments.",
+      "route": "POST /api/projects/:id/previews"
+    },
+    "projects.listPreviews": {
+      "page": "projects",
+      "section": "Operations",
+      "description": "Read preview configuration, deployment URLs and reconciliation errors.",
+      "route": "GET /api/projects/:id/previews"
+    },
+    "projects.migrateCommandEnvironment": {
+      "page": "projects",
+      "section": "Operations",
+      "description": "Atomically move literal command variables into the selected environment without overwriting conflicting values.",
+      "route": "POST /api/projects/:id/env/migrate-commands"
+    },
+    "billing.getManagement": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Read hosted management pricing, paid access and the connected-server allowance.",
+      "route": "GET /api/billing/manage"
+    },
+    "billing.purchaseManagement": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Create or recover a Manage checkout, or quote an allowance change, using an idempotency key.",
+      "route": "POST /api/billing/manage/checkout"
+    },
+    "billing.confirmManagementChange": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Confirm the reviewed allowance quote; paid upgrades activate only after settlement.",
+      "route": "POST /api/billing/manage/change"
+    },
+    "billing.resumeManagementCheckout": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Resume the saved Manage checkout without creating another payment.",
+      "route": "POST /api/billing/manage/checkout/resume"
+    },
+    "billing.cancelManagementChange": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Cancel a pending allowance change without ending the current paid period.",
+      "route": "POST /api/billing/manage/change/cancel"
+    },
+    "billing.cancelManagementCheckout": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Cancel the saved unpaid Manage checkout.",
+      "route": "POST /api/billing/manage/checkout/cancel"
+    },
+    "billing.cancelManagementSubscription": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Stop Manage renewal; customer workloads and data remain on their infrastructure.",
+      "route": "POST /api/billing/manage/cancel"
+    },
+    "billing.resumeManagementSubscription": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Resume renewal at the verified saved price while its coverage terms still apply.",
+      "route": "POST /api/billing/manage/resume"
+    },
+    "billing.createManagementPortal": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Open payment details and invoices for the Manage subscription.",
+      "route": "POST /api/billing/manage/portal"
+    },
+    "referralProgram.overview": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Read your program, payout minimum, net earnings and reserved or paid totals.",
+      "route": "GET /api/referral-program"
+    },
+    "referralProgram.enroll": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Join the configured program without changing operator overrides.",
+      "route": "POST /api/referral-program/enroll"
+    },
+    "referralProgram.offers": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "List your links and immutable discount/commission terms.",
+      "route": "GET /api/referral-program/offers"
+    },
+    "referralProgram.createOffer": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Create an idempotent link or code within the operator-authorized commission budget.",
+      "route": "POST /api/referral-program/offers"
+    },
+    "referralProgram.revokeOffer": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Revoke your link for new referrals; accepted contracts retain their terms.",
+      "route": "POST /api/referral-program/offers/revoke"
+    },
+    "referralProgram.referrals": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "List anonymized customers, renewals, paid-through dates and reward expiry.",
+      "route": "GET /api/referral-program/referrals"
+    },
+    "referralProgram.payments": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Read invoice and commission history for one of your referrals.",
+      "route": "GET /api/referral-program/referrals/payments"
+    },
+    "referralProgram.payouts": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "List your cash payout requests and their review status.",
+      "route": "GET /api/referral-program/payouts"
+    },
+    "referralProgram.setPayoutDestination": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Save a private manual payout account; requests retain their own immutable destination snapshot.",
+      "route": "POST /api/referral-program/payout-destination"
+    },
+    "referralProgram.requestPayout": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Reserve earned funds for a manually reviewed payout; amount is integer USD cents.",
+      "route": "POST /api/referral-program/payouts"
+    },
+    "referralProgram.cancelPayout": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Cancel a pending request and release its reservation exactly once.",
+      "route": "POST /api/referral-program/payouts/cancel"
+    },
+    "github.publishChange": {
+      "page": "github",
+      "section": "Repositories",
+      "description": "Publish an exact patch as one commit on a new branch, optionally opening a draft PR. Requires live repository write access and approved source paths.",
+      "route": "POST /api/github/repos/:owner/:repo/changes"
+    },
+    "settings.setLocale": {
+      "page": "settings",
+      "section": "Operations",
+      "description": "Save the authenticated user’s dashboard language for chat replies and assistant turns without changing other preferences.",
+      "route": "PATCH /api/settings/locale"
+    },
+    "servers.security": {
+      "page": "servers",
+      "section": "Security maintenance",
+      "description": "Read cached host advisory findings, permissions and inspection freshness.",
+      "route": "GET /api/system/servers/:id/security"
+    },
+    "servers.checkSecurity": {
+      "page": "servers",
+      "section": "Security maintenance",
+      "description": "Inspect a customer-operated Ubuntu host with bounded commands; installs nothing. Requires server admin.",
+      "route": "POST /api/system/servers/:id/security/check"
+    },
+    "servers.planSecurityPatch": {
+      "page": "servers",
+      "section": "Security maintenance",
+      "description": "Review exact stable Ubuntu package changes or a separate kernel reboot. Returns an expiring approval bound to this server and actor; requires server admin.",
+      "route": "POST /api/system/servers/:id/security/plan"
+    },
+    "servers.applySecurityPatch": {
+      "page": "servers",
+      "section": "Security maintenance",
+      "description": "Execute the reviewed token after rechecking permissions, advisory and exact host plan. Returns a server run ID; requires server admin.",
+      "route": "POST /api/system/servers/:id/security/apply"
+    },
+    "servers.securityRuns": {
+      "page": "servers",
+      "section": "Security maintenance",
+      "description": "Read this server’s patch and reboot run output and verification state. Requires server admin.",
+      "route": "GET /api/system/servers/:id/security/runs"
+    },
+    "servers.securityRunEvents": {
+      "page": "servers",
+      "section": "Security maintenance",
+      "description": "Subscribe to this server run’s saved steps, live logs and final verification. Reconnect only reads the existing run; requires server admin.",
+      "route": "GET /api/system/servers/:id/security/runs/:runId/stream"
+    },
+    "git.listRepos": {
+      "page": "git",
+      "section": "Operations",
+      "description": "List repositories visible to the caller.",
+      "route": "GET /api/git/:provider/repos"
+    },
+    "git.getRepo": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Read repository metadata.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo"
+    },
+    "git.listBranches": {
+      "page": "git",
+      "section": "Operations",
+      "description": "List branches.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/branches"
+    },
+    "git.listFiles": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Browse files within granted source paths.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/files"
+    },
+    "git.listTree": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Read the permitted repository tree.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/tree"
+    },
+    "git.getFile": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Read a file within granted source paths.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/file"
+    },
+    "git.detectStack": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Detect deployment settings without returning source contents.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/detect"
+    },
+    "git.publishChange": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Publish reviewed changes with source write authorization.",
+      "route": "POST /api/git/:provider/repos/:owner/:repo/changes"
+    },
+    "mail.send": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Submit text or HTML with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
+      "route": "POST /api/mail/send"
     }
   },
   "http": {
+    "POST /api/diagnostics/client-errors": {
+      "page": "diagnostics",
+      "description": "Submit bounded, untrusted dashboard error reports. Public, rate-limited intake with no read access."
+    },
+    "POST /api/cloud/servers/:id/authorize": {
+      "page": "cloud",
+      "section": "Managed server connections",
+      "description": "Verify the connected Cloud user's administration of a server in the exact requested organization before linking an installation."
+    },
+    "POST /api/cloud/servers/:id/connection": {
+      "page": "cloud",
+      "section": "Managed server connections",
+      "description": "Issue namespace-scoped server credentials after ownership checks; work admission also verifies the subscription. Credentials stay on the installation's server and must not be exposed to a browser."
+    },
+    "POST /api/cloud/servers/:id/activity": {
+      "page": "cloud",
+      "section": "Managed server connections",
+      "description": "Claim durable server activity for a linked installation and synchronize its project registry before execution; a disconnected claim does not expire."
+    },
+    "POST /api/cloud/servers/:id/activity/release": {
+      "page": "cloud",
+      "section": "Managed server connections",
+      "description": "Release the same user's exact controller and activity claim after work finishes, and update its registered projects."
+    },
+    "GET /api/cloud/server-deletions/:id": {
+      "page": "cloud",
+      "section": "Managed server connections",
+      "description": "Read a durable deletion receipt using billing administration, the original organization and exact operationId after the server row has been removed."
+    },
     "POST /api/cloud/support": {
       "page": "support",
-      "description": "Save a Cloud support ticket and queue acknowledgement and team email. Public intake returns only a receipt and deduplicates retries."
+      "description": "Submit a public contact message with a server-verified bot challenge; customer support requires a signed-in session."
     },
     "GET /api/cloud/support/tickets": {
       "page": "support",
@@ -2810,13 +4274,13 @@
       "page": "cloud",
       "description": "Proxy Oblien analytics for a hostname in the caller's namespace."
     },
-    "POST /api/cloud/telemetry": {
-      "page": "cloud",
-      "description": "Capture optional hosted dashboard product events with exact-origin and verified cookie identity checks."
-    },
     "POST /api/cloud/connect-authorize": {
       "page": "cloud",
       "description": "Consent page mints a one-time handoff code (cookie session checked inline)."
+    },
+    "POST /api/cloud/device-authorize": {
+      "page": "cloud",
+      "description": "Start a pending device authorization with a user code and PKCE challenge; browser consent is required before credentials are issued."
     },
     "POST /api/cloud/connect-finalize": {
       "page": "cloud",
@@ -2898,6 +4362,10 @@
       "page": "cloud",
       "description": "Ingest an org- or project-scope subgraph dump (rate-limited, 50MB cap)."
     },
+    "POST /api/cloud/promote-project": {
+      "page": "cloud",
+      "description": "Import a project and its promotion receipt atomically, or acknowledge the same original import on retry (rate-limited, 50MB cap)."
+    },
     "POST /api/cloud/pages": {
       "page": "cloud",
       "description": "Create a Cloud Page (proxy Oblien `pages.create`)."
@@ -2942,10 +4410,6 @@
       "page": "cloud",
       "description": "Mint a namespace-scoped Oblien token for the caller's org."
     },
-    "GET /api/cloud/workspaces": {
-      "page": "cloud",
-      "description": "List the org's Openship Cloud (Oblien) workspaces, with drift (orphaned cloud/local)."
-    },
     "GET /api/github/connect/redirect": {
       "page": "github",
       "description": "GitHub OAuth callback — browser navigates here, no session yet."
@@ -2958,321 +4422,17 @@
       "page": "images",
       "description": "List available build/service images, optionally filtered by `?search=` and `?category=`."
     },
-    "GET /api/mail/admin/:serverId/aliases": {
-      "page": "mail",
-      "description": "List mail aliases on a server."
-    },
-    "POST /api/mail/admin/:serverId/aliases": {
-      "page": "mail",
-      "description": "Create a mail alias."
-    },
-    "DELETE /api/mail/admin/:serverId/aliases/:id": {
-      "page": "mail",
-      "description": "Remove a mail alias."
-    },
-    "PATCH /api/mail/admin/:serverId/aliases/:id": {
-      "page": "mail",
-      "description": "Update a mail alias."
-    },
-    "GET /api/mail/admin/:serverId/backup-policy": {
-      "page": "mail",
-      "description": "The mail server's backup policy (or `null`)."
-    },
-    "POST /api/mail/admin/:serverId/backup-policy": {
-      "page": "mail",
-      "description": "Create or update the backup policy."
-    },
-    "GET /api/mail/admin/:serverId/backup-runs": {
-      "page": "mail",
-      "description": "Recent backup runs for the mail server."
-    },
-    "GET /api/mail/admin/:serverId/certificate": {
-      "page": "mail",
-      "description": "Read the mail certificate, SMTP/IMAP TLS checks and automatic renewal settings."
-    },
-    "PATCH /api/mail/admin/:serverId/certificate": {
-      "page": "mail",
-      "description": "Set `autoRenew` to enable or disable automatic mail certificate renewal. Monitoring continues when renewal is disabled."
-    },
-    "POST /api/mail/admin/:serverId/certificate/check": {
-      "page": "mail",
-      "description": "Recheck the certificate on disk and served by SMTP/IMAP without issuing a certificate or sending email."
-    },
-    "POST /api/mail/admin/:serverId/certificate/renew": {
-      "page": "mail",
-      "description": "Renew a due mail certificate through Openship Edge and reload Postfix/Dovecot, reusing a still-valid certificate and repairing its service configuration."
-    },
-    "POST /api/mail/admin/:serverId/components/:key/:action": {
-      "page": "mail",
-      "description": "Run an action (`start`/`stop`/`restart`/…) on one component."
-    },
-    "GET /api/mail/admin/:serverId/components/:key/logs": {
-      "page": "mail",
-      "description": "Tail a component's logs."
-    },
-    "POST /api/mail/admin/:serverId/components/restart-all": {
-      "page": "mail",
-      "description": "Restart every mail component."
-    },
-    "GET /api/mail/admin/:serverId/dns-scan": {
-      "page": "mail",
-      "description": "Live DNS health scan (MX/SPF/DKIM/DMARC/PTR)."
-    },
-    "GET /api/mail/admin/:serverId/domains": {
-      "page": "mail",
-      "description": "List mail domains on the server."
-    },
-    "POST /api/mail/admin/:serverId/domains": {
-      "page": "mail",
-      "description": "Add a mail domain."
-    },
-    "GET /api/mail/admin/:serverId/domains-dns/pending": {
-      "page": "mail",
-      "description": "List additional domains whose DNS is still pending."
-    },
-    "DELETE /api/mail/admin/:serverId/domains/:domain": {
-      "page": "mail",
-      "description": "Delete a domain (add `?cascade=true` to remove its mailboxes too)."
-    },
-    "GET /api/mail/admin/:serverId/domains/:domain": {
-      "page": "mail",
-      "description": "Get one domain's config."
-    },
-    "PATCH /api/mail/admin/:serverId/domains/:domain": {
-      "page": "mail",
-      "description": "Update a domain (quotas, limits, active flag)."
-    },
-    "GET /api/mail/admin/:serverId/domains/:domain/dependents": {
-      "page": "mail",
-      "description": "Count mailboxes/aliases that depend on a domain."
-    },
-    "GET /api/mail/admin/:serverId/domains/:domain/dns": {
-      "page": "mail",
-      "description": "DNS records + publish state for an additional domain."
-    },
-    "POST /api/mail/admin/:serverId/domains/:domain/dns/acknowledge": {
-      "page": "mail",
-      "description": "Confirm a domain's DNS records are published."
-    },
-    "POST /api/mail/admin/:serverId/domains/:domain/dns/apply": {
-      "page": "mail",
-      "description": "Apply the mail domain's DNS plan through a configured provider."
-    },
-    "GET /api/mail/admin/:serverId/domains/:domain/dns/plan": {
-      "page": "mail",
-      "description": "Preview the mail domain's DNS records."
-    },
-    "GET /api/mail/admin/:serverId/inbound-rules": {
-      "page": "mail",
-      "description": "List inbound mail rules."
-    },
-    "POST /api/mail/admin/:serverId/inbound-rules": {
-      "page": "mail",
-      "description": "Create an inbound mail rule."
-    },
-    "DELETE /api/mail/admin/:serverId/inbound-rules/:ruleId": {
-      "page": "mail",
-      "description": "Remove an inbound mail rule."
-    },
-    "PATCH /api/mail/admin/:serverId/inbound-rules/:ruleId": {
-      "page": "mail",
-      "description": "Update an inbound mail rule."
-    },
-    "POST /api/mail/admin/:serverId/inbound-rules/test": {
-      "page": "mail",
-      "description": "Evaluate a message against inbound mail rules."
-    },
-    "GET /api/mail/admin/:serverId/mailboxes": {
-      "page": "mail",
-      "description": "List mailboxes in a domain."
-    },
-    "POST /api/mail/admin/:serverId/mailboxes": {
-      "page": "mail",
-      "description": "Create a mailbox."
-    },
-    "DELETE /api/mail/admin/:serverId/mailboxes/:email": {
-      "page": "mail",
-      "description": "Delete a mailbox (add `?hard=true` to purge its maildir; default is a soft delete)."
-    },
-    "GET /api/mail/admin/:serverId/mailboxes/:email": {
-      "page": "mail",
-      "description": "Get one mailbox."
-    },
-    "PATCH /api/mail/admin/:serverId/mailboxes/:email": {
-      "page": "mail",
-      "description": "Update a mailbox (name, password, quota, active)."
-    },
-    "POST /api/mail/admin/:serverId/platform-mailbox/rotate": {
-      "page": "mail",
-      "description": "Rotate the platform mailbox credential."
-    },
-    "DELETE /api/mail/admin/:serverId/relay": {
-      "page": "mail",
-      "description": "Remove outbound relay configuration."
-    },
-    "GET /api/mail/admin/:serverId/relay": {
-      "page": "mail",
-      "description": "Read outbound relay configuration."
-    },
-    "POST /api/mail/admin/:serverId/relay": {
-      "page": "mail",
-      "description": "Configure an outbound relay."
-    },
-    "GET /api/mail/admin/:serverId/stats": {
-      "page": "mail",
-      "description": "Aggregate counts (domains, mailboxes, storage)."
-    },
-    "POST /api/mail/admin/:serverId/test-email": {
-      "page": "mail",
-      "description": "Send a test email from the server."
-    },
-    "POST /api/mail/adopt": {
-      "page": "mail",
-      "description": "Re-adopt a scanned server whose orchestrator state was lost."
-    },
-    "POST /api/mail/credentials/postmaster": {
-      "page": "mail",
-      "description": "Rotate the postmaster account password."
-    },
-    "GET /api/mail/health/:serverId": {
-      "page": "mail",
-      "description": "Mail daemons, outbound delivery, and cached public-port reachability (TCP 25/465/587/993)."
-    },
-    "POST /api/mail/scan": {
-      "page": "mail",
-      "description": "Probe a server for an existing iRedMail install + its on-server state (read-only)."
-    },
-    "GET /api/mail/servers": {
-      "page": "mail",
-      "description": "List every server Openship has provisioned (or is provisioning) mail on."
-    },
-    "DELETE /api/mail/servers/:serverId": {
-      "page": "mail",
-      "description": "Stop managing a server (drops the DB row only; leaves the stack + state file intact)."
-    },
-    "POST /api/mail/setup": {
-      "page": "mail",
-      "description": "Start or resume the install wizard — returns an SSE stream."
-    },
-    "POST /api/mail/setup/cancel": {
-      "page": "mail",
-      "description": "Cancel the running setup."
-    },
-    "POST /api/mail/setup/dns-ack": {
-      "page": "mail",
-      "description": "Mark DNS (DKIM) records as configured, releasing the DNS gate."
-    },
-    "POST /api/mail/setup/ptr-ack": {
-      "page": "mail",
-      "description": "Mark reverse-DNS (PTR) as configured, releasing the PTR gate."
-    },
-    "POST /api/mail/setup/reset": {
-      "page": "mail",
-      "description": "Wipe the on-server state file (does not touch iRedMail)."
-    },
-    "GET /api/mail/status": {
-      "page": "mail",
-      "description": "Current setup progress for a server (rendered from its on-server state file)."
-    },
-    "GET /api/mail/steps": {
-      "page": "mail",
-      "description": "List all setup steps and the total count."
-    },
-    "POST /api/mail/webmail/deploy-external": {
-      "page": "mail",
-      "description": "Deploy webmail for an external mail server."
-    },
-    "POST /api/mail/webmail/deploy-project": {
-      "page": "mail",
-      "description": "Create a webmail project + deployment and start the build."
-    },
-    "GET /api/mail/webmail/targets": {
-      "page": "mail",
-      "description": "List deploy-target options (self-hosted servers / cloud)."
-    },
     "GET /api/mcp": {
       "page": "mcp",
       "description": "Returns `405` — this server never pushes messages, so there is no SSE stream to open."
     },
+    "GET /api/mcp/guide": {
+      "page": "mcp",
+      "description": "List the shared MCP workflow guides or read one with `query.name`. Validates membership and credential scope; returns documentation only, without requiring resource grants."
+    },
     "POST /api/mcp": {
       "page": "mcp",
       "description": "Stateless Streamable-HTTP JSON-RPC 2.0 endpoint. Authenticates the bearer itself, then handles `initialize`, `ping`, `tools/list`, and `tools/call`."
-    },
-    "GET /api/migration/active": {
-      "page": "migration",
-      "description": "List active server migration sessions."
-    },
-    "POST /api/migration/adopt": {
-      "page": "migration",
-      "description": "Create an Openship project from the selected discovered services."
-    },
-    "POST /api/migration/migrate": {
-      "page": "migration",
-      "description": "Start a server migration from the reviewed plan."
-    },
-    "DELETE /api/migration/migrations/:id": {
-      "page": "migration",
-      "description": "Delete an eligible migration record."
-    },
-    "GET /api/migration/migrations/:id": {
-      "page": "migration",
-      "description": "Read migration progress and state."
-    },
-    "POST /api/migration/migrations/:id/cancel": {
-      "page": "migration",
-      "description": "Request cancellation of a migration."
-    },
-    "POST /api/migration/migrations/:id/cleanup-target": {
-      "page": "migration",
-      "description": "Clean up resources created on the migration target."
-    },
-    "POST /api/migration/migrations/:id/cutover": {
-      "page": "migration",
-      "description": "Switch traffic to the prepared migration target."
-    },
-    "POST /api/migration/migrations/:id/resume": {
-      "page": "migration",
-      "description": "Resume an interrupted migration."
-    },
-    "POST /api/migration/migrations/:id/respond": {
-      "page": "migration",
-      "description": "Answer a pending migration prompt, including edge takeover consent."
-    },
-    "GET /api/migration/migrations/:id/stream": {
-      "page": "migration",
-      "description": "Stream migration progress."
-    },
-    "POST /api/migration/preview": {
-      "page": "migration",
-      "description": "Preview a migration plan."
-    },
-    "POST /api/migration/project": {
-      "page": "migration",
-      "description": "Import a discovered project."
-    },
-    "POST /api/migration/reimport": {
-      "page": "migration",
-      "description": "Refresh an imported project from its source."
-    },
-    "POST /api/migration/repo-compose": {
-      "page": "migration",
-      "description": "Read Compose configuration from a repository for import."
-    },
-    "POST /api/migration/reveal-env": {
-      "page": "migration",
-      "description": "Reveal explicitly requested environment values for an authorized import."
-    },
-    "GET /api/migration/runs": {
-      "page": "migration",
-      "description": "List migration history."
-    },
-    "POST /api/migration/scan": {
-      "page": "migration",
-      "description": "Inspect a server's Docker and return the adoptable stack — read-only, changes nothing."
-    },
-    "GET /api/migration/scan/stream": {
-      "page": "migration",
-      "description": "Stream server-discovery progress."
     },
     "POST /api/notices": {
       "page": "notices",
@@ -3297,6 +4457,11 @@
       "page": "projects",
       "description": "Read edge readiness for the project."
     },
+    "GET /api/projects/:id/routing/retry/stream": {
+      "page": "projects",
+      "description": "Replay and follow an existing routing repair using its sessionId; never starts a repair.",
+      "sdk": "projects.retryRoutingStream(id, { sessionId })"
+    },
     "POST /api/projects/:id/routing/ensure-edge/respond": {
       "page": "projects",
       "description": "Answer an edge setup prompt for the project."
@@ -3305,21 +4470,26 @@
       "page": "projects",
       "description": "Stream edge setup for the project."
     },
+    "POST /api/projects/folder/files": {
+      "page": "sources",
+      "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
+    },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",
-      "description": "Upload the gzipped tarball (self-hosted relay, 300 MB limit)."
-    },
-    "POST /api/services/terminal/ticket": {
-      "page": "service-terminal",
-      "description": "Mint a one-shot, short-lived WebSocket auth ticket for a service."
+      "description": "Upload the gzipped source archive (Cloud and self-hosted, 300 MB limit)."
     },
     "GET /api/services/terminal/ws/:serviceId": {
       "page": "service-terminal",
-      "description": "WebSocket upgrade — auth happens inside the handshake (ticket subprotocol or session cookie)."
+      "description": "WebSocket upgrade — auth happens inside the handshake (ticket subprotocol or session cookie).",
+      "sdk": "terminal.openService(id, options)"
     },
     "POST /api/system/bootstrap-admin": {
       "page": "system",
       "description": "Create the initial administrator during authorized bootstrap."
+    },
+    "POST /api/system/cli-session": {
+      "page": "system",
+      "description": "Exchange the private installation credential for a temporary local CLI admin session; requires X-Internal-Token and refuses Cloud/browser callers."
     },
     "POST /api/system/cloud-connect": {
       "page": "system",
@@ -3361,14 +4531,6 @@
       "page": "data-transfer",
       "description": "Create a direct-transfer session."
     },
-    "POST /api/system/data-transfer/export": {
-      "page": "data-transfer",
-      "description": "Export the instance or selected projects (instance administrator)."
-    },
-    "POST /api/system/data-transfer/import": {
-      "page": "data-transfer",
-      "description": "Import an export file, ≤500 MB, with scope and conflict options (instance administrator)."
-    },
     "POST /api/system/data-transfer/import/session": {
       "page": "data-transfer",
       "description": "Open a chunked file-import session."
@@ -3389,10 +4551,6 @@
       "page": "data-transfer",
       "description": "List exportable projects and instance row counts (instance administrator)."
     },
-    "POST /api/system/data-transfer/preview": {
-      "page": "data-transfer",
-      "description": "Preview a project selection and its dependencies (instance administrator)."
-    },
     "POST /api/system/edge/import-sites": {
       "page": "edge",
       "description": "Import discovered edge sites."
@@ -3404,34 +4562,6 @@
     "POST /api/system/invite-signup": {
       "page": "system",
       "description": "Create an account from an eligible self-hosted invitation."
-    },
-    "POST /api/system/migration/preflight": {
-      "page": "data-transfer",
-      "description": "Team-migration readiness check (read-only)."
-    },
-    "POST /api/system/migration/start": {
-      "page": "data-transfer",
-      "description": "Migrate single-user → your own remote server."
-    },
-    "POST /api/system/migration/start-cloud": {
-      "page": "data-transfer",
-      "description": "Migrate → Openship Cloud."
-    },
-    "POST /api/system/migration/start-tunnel": {
-      "page": "data-transfer",
-      "description": "Expose this instance via an edge tunnel."
-    },
-    "POST /api/system/migration/switch-back": {
-      "page": "data-transfer",
-      "description": "Reverse a migration back to single-user."
-    },
-    "GET /api/system/onboarding": {
-      "page": "system",
-      "description": "First-run check — is any server configured yet?"
-    },
-    "POST /api/system/onboarding": {
-      "page": "system",
-      "description": "First-run setup; persists settings and creates the first server. Returns 403 once configured."
     },
     "POST /api/system/onboarding/test-connection": {
       "page": "system",
@@ -3461,17 +4591,10 @@
       "page": "system",
       "description": "Push instance config from the desktop app."
     },
-    "POST /api/system/upgrade-to-auth": {
-      "page": "system",
-      "description": "Promote a zero-auth instance to email/password login."
-    },
-    "POST /api/terminal/ticket": {
-      "page": "terminal",
-      "description": "Mint a one-shot ticket for a WebSocket handshake against a server."
-    },
     "GET /api/terminal/ws/:serverId": {
       "page": "terminal",
-      "description": "WebSocket upgrade that opens the remote PTY."
+      "description": "WebSocket upgrade that opens the remote PTY.",
+      "sdk": "terminal.openServer(id, options)"
     },
     "POST /api/webhooks/:provider": {
       "page": "webhooks",
@@ -3586,6 +4709,1028 @@
       "page": "servers",
       "section": "Legacy network URLs",
       "description": "Compatibility alias for `PATCH /api/system/networks/preparations/:preparationId/connections`."
+    },
+    "GET /api/cloud/support/mine": {
+      "page": "support",
+      "description": "List the signed-in customer’s tickets with status, search and cursor pagination. Uses the personal Cloud session, including on connected local installations."
+    },
+    "GET /api/cloud/support/session": {
+      "page": "support",
+      "description": "Read the private support account and connection binding. Local installations require the caller’s own verified Cloud link; shared organization credentials never grant private ticket access."
+    },
+    "POST /api/cloud/support/mine": {
+      "page": "support",
+      "description": "Save an account-owned Cloud support ticket and queue the existing receipt and team notification."
+    },
+    "GET /api/cloud/support/mine/:id": {
+      "page": "support",
+      "description": "Read the customer’s own conversation without internal delivery metadata."
+    },
+    "POST /api/cloud/support/mine/:id/replies": {
+      "page": "support",
+      "description": "Save an idempotent customer reply, notify support and reopen the conversation."
+    },
+    "PATCH /api/cloud/support/mine/:id": {
+      "page": "support",
+      "description": "Open or resolve the signed-in customer’s own ticket."
+    },
+    "GET /": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Show connection instructions for an API-only instance."
+    },
+    "GET /login": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Show how to sign in to an API-only instance through Desktop."
+    },
+    "GET /accept-invite/:id": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Show the invitation address to open in Desktop; no invitation data is exposed."
+    },
+    "GET /api/system/instance": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Read this installation’s controller role and handoff progress (instance administrator or trusted Desktop recovery)."
+    },
+    "GET /api/system/instance/identity": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Read the active installation identity and protocol version without account data."
+    },
+    "POST /api/system/instance/preflight": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Check portable credentials and source-host bindings before moving (instance administrator, read-only)."
+    },
+    "POST /api/system/instance/offer": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Create a ten-minute source or receiver capability for a whole-instance handoff (instance administrator)."
+    },
+    "POST /api/system/instance/move": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Start a reviewed move using the other instance’s code; existing workloads stay on their hosts."
+    },
+    "POST /api/system/instance/provision": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Deploy API-only or API plus dashboard on a selected server through the normal deployment engine, then hand off control."
+    },
+    "POST /api/system/instance/resume": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Resume the saved handoff; a retired source never falls back to its stale data."
+    },
+    "POST /api/system/instance/cancel": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Cancel before retirement and restore the receiver only after source confirmation."
+    },
+    "POST /api/system/instance/connect": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Connect Desktop with a one-use device code without copying instance data."
+    },
+    "POST /api/system/instance/connect-address": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Connect Desktop to a confirmed API address; remote sign-in is still required."
+    },
+    "POST /api/system/instance/disconnect": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Resume an unrelated paused local instance; a migrated source must use a reverse handoff."
+    },
+    "POST /api/system/instance/return": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Pull the latest remote instance back into Desktop with remote administrator authorization."
+    },
+    "POST /api/system/instance/move-previous": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Move current Desktop data back to the previously paired server installation."
+    },
+    "POST /api/system/instance/pair": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Issue a ten-minute device code for the signed-in user’s own permissions."
+    },
+    "POST /api/system/instance/pair/claim": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Atomically exchange the one-use code for its issuing user’s remote device session."
+    },
+    "POST /api/system/instance/bootstrap": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Bind a provisioned receiver to one handoff using its installation secret; does not activate it."
+    },
+    "POST /api/system/instance/peer/:id/:action": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Capability-authenticated bind, freeze, stage, prepare, retire, activate, complete or abort; activation requires source retirement proof."
+    },
+    "GET /api/system/instance/peer/:id/chunks/:index": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Download an authenticated encrypted snapshot chunk for the bound handoff."
+    },
+    "PUT /api/system/instance/peer/:id/chunks/:index": {
+      "page": "data-transfer",
+      "section": "Instance location",
+      "description": "Verify and store an encrypted snapshot chunk for the bound receiver."
+    },
+    "GET /api/actions/runtime/_apis/artifactcache/cache": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Resolve a legacy cache entry. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/_apis/artifactcache/caches": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Reserve a legacy cache upload. Requires a purpose-bound job capability."
+    },
+    "PATCH /api/actions/runtime/_apis/artifactcache/caches/:id": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Upload a legacy cache byte range. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/_apis/artifactcache/caches/:id": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Finalize a legacy cache upload. Requires a purpose-bound job capability."
+    },
+    "GET /api/actions/runtime/objects/:id": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Read an object or byte range. Requires a purpose-bound job capability."
+    },
+    "PUT /api/actions/runtime/objects/:id": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Upload an authorized object or block. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/twirp/github.actions.results.api.v1.ArtifactService/CreateArtifact": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Reserve an artifact upload. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/twirp/github.actions.results.api.v1.ArtifactService/DeleteArtifact": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Remove an artifact owned by this job. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/twirp/github.actions.results.api.v1.ArtifactService/FinalizeArtifact": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Finalize a completed artifact upload. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/twirp/github.actions.results.api.v1.ArtifactService/GetSignedArtifactURL": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Obtain a short-lived artifact URL. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "List artifacts available to this job. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/twirp/github.actions.results.api.v1.CacheService/CreateCacheEntry": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Reserve a cache upload. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/twirp/github.actions.results.api.v1.CacheService/FinalizeCacheEntryUpload": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Finalize a cache upload. Requires a purpose-bound job capability."
+    },
+    "POST /api/actions/runtime/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Resolve a compatible cache entry. Requires a purpose-bound job capability."
+    },
+    "POST /twirp/github.actions.results.api.v1.ArtifactService/CreateArtifact": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Reserve an artifact upload. Requires a purpose-bound job capability."
+    },
+    "POST /twirp/github.actions.results.api.v1.ArtifactService/DeleteArtifact": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Remove an artifact owned by this job. Requires a purpose-bound job capability."
+    },
+    "POST /twirp/github.actions.results.api.v1.ArtifactService/FinalizeArtifact": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Finalize a completed artifact upload. Requires a purpose-bound job capability."
+    },
+    "POST /twirp/github.actions.results.api.v1.ArtifactService/GetSignedArtifactURL": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Obtain a short-lived artifact URL. Requires a purpose-bound job capability."
+    },
+    "POST /twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "List artifacts available to this job. Requires a purpose-bound job capability."
+    },
+    "POST /twirp/github.actions.results.api.v1.CacheService/CreateCacheEntry": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Reserve a cache upload. Requires a purpose-bound job capability."
+    },
+    "POST /twirp/github.actions.results.api.v1.CacheService/FinalizeCacheEntryUpload": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Finalize a cache upload. Requires a purpose-bound job capability."
+    },
+    "POST /twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Resolve a compatible cache entry. Requires a purpose-bound job capability."
+    },
+    "GET /api/actions/oidc/.well-known/openid-configuration": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Discover the configured Openship identity issuer. Public HTTPS metadata contains no credentials."
+    },
+    "GET /api/actions/oidc/jwks": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Read the issuer's RSA verification keys. Only public parameters are returned."
+    },
+    "GET /api/actions/oidc/token": {
+      "page": "actions",
+      "section": "Job runtime protocols",
+      "description": "Request a five-minute identity for an approved running job with id-token: write. Requires a job-bound OIDC capability and rechecks authority, destination and cancellation."
+    },
+    "GET /api/referrals/:code": {
+      "page": "referrals",
+      "description": "Public commercial terms for one code; no account, customer or earnings information."
+    },
+    "GET /api/assistant/status": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Read availability and opt-in status without starting a native agent."
+    },
+    "POST /api/assistant/enable": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Begin normal MCP OAuth consent with single-use state and PKCE."
+    },
+    "GET /api/assistant/callback": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Complete consent after validating PKCE, state, account and workspace."
+    },
+    "POST /api/assistant/disable": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Revoke the assistant MCP connection and stop its active turns."
+    },
+    "GET /api/assistant/providers": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Read installed agents, connection status and model choices after opt-in."
+    },
+    "POST /api/assistant/providers/:provider/setup": {
+      "page": "assistant",
+      "availability": "Cloud",
+      "description": "Prepare a native agent in the user's existing paid Cloud instance after consent."
+    },
+    "GET /api/assistant/providers/:provider": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Read one agent and its supported account settings."
+    },
+    "PATCH /api/assistant/providers/:provider": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Save allowed agent settings, excluding tool and permission overrides."
+    },
+    "POST /api/assistant/providers/:provider/auth": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Begin a sign-in method offered by the installed agent."
+    },
+    "POST /api/assistant/providers/:provider/auth/step": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Continue or cancel the active agent sign-in flow."
+    },
+    "POST /api/assistant/providers/:provider/logout": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Disconnect the agent account after its active turns have stopped."
+    },
+    "GET /api/assistant/conversations": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "List conversations belonging to the current user and workspace."
+    },
+    "POST /api/assistant/conversations": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Create a conversation bound to the current MCP authorization."
+    },
+    "GET /api/assistant/conversations/:id": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Read the conversation snapshot and recent native history."
+    },
+    "DELETE /api/assistant/conversations/:id": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Stop a conversation and delete its local history and metadata."
+    },
+    "GET /api/assistant/conversations/:id/history": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Read an earlier native history page using its before cursor."
+    },
+    "POST /api/assistant/conversations/:id/turns": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Start an idempotent turn using the approved MCP connection."
+    },
+    "POST /api/assistant/conversations/:id/activity": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Read or long-poll ordered turn activity after a cursor."
+    },
+    "POST /api/assistant/conversations/:id/stop": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Stop the active turn without replaying accepted operations."
+    },
+    "POST /api/assistant/conversations/:id/respond": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Validate and acknowledge a structured question answer once."
+    },
+    "GET /api/chat-apps": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Read workspace chat connectors without starting an assistant."
+    },
+    "GET /api/chat-apps/setup": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Prepare the existing connection form for `provider`, optional `purpose` and `transport`. Returns workspace-bound setup guidance without creating a connector or granting access."
+    },
+    "POST /api/chat-apps": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Save a paused connector with encrypted provider credentials; requires a workspace admin session. Outbound connections work locally; webhook connections require public HTTPS."
+    },
+    "PATCH /api/chat-apps/:id": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Enable or pause commands with the current connector revision. Pausing closes the local command gate before stopping the receiver."
+    },
+    "GET /api/chat-apps/:id/configuration": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Read editable bot settings without provider credentials; requires an owner or admin session in the connector’s workspace."
+    },
+    "PUT /api/chat-apps/:id/configuration": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Save name, bot roles, allowed destinations, transport and optional replacement credentials with the current revision. A provider update failure pauses the connector."
+    },
+    "DELETE /api/chat-apps/:id": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Remove encrypted provider credentials and linked OpenShip grants."
+    },
+    "POST /api/chat-apps/:id/unlink": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Disconnect only the signed-in user’s chat identities and their OpenShip grants."
+    },
+    "PATCH /api/chat-apps/:id/assistant-policy": {
+      "page": "chat-apps",
+      "description": "Allow or pause assistant chats with the current connector revision; requires a workspace admin session.",
+      "availability": "Desktop, self-hosted, Cloud"
+    },
+    "PATCH /api/chat-apps/:id/purpose": {
+      "page": "chat-apps",
+      "description": "Choose an Assistant, deployment-command or combined bot with the current connector revision; requires a workspace admin session.",
+      "availability": "Desktop, self-hosted, Cloud"
+    },
+    "PUT /api/chat-apps/:id/assistant": {
+      "page": "chat-apps",
+      "description": "Connect or disconnect the signed-in sender’s own assistant using its current identity revision and approved Assistant access.",
+      "availability": "Desktop, self-hosted, Cloud"
+    },
+    "POST /api/chat-apps/pairing": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Start normal MCP consent for a sender-bound, expiring chat challenge."
+    },
+    "POST /api/chat-apps/pairing/complete": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Exchange the consent code with session-bound PKCE and return a sender verification command."
+    },
+    "GET /api/chat-apps/callback": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Redirect only to OpenShip settings; code exchange and sender verification remain separate."
+    },
+    "POST /api/chat-apps/webhooks/:id": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Verify raw provider signatures and destination allowlists before encrypted enqueueing."
+    },
+    "GET /api/assistant/automations": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Read your workspace flows, run history and pause state."
+    },
+    "POST /api/assistant/automations": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Create an app-scoped automation with explicit action consent."
+    },
+    "PUT /api/assistant/automations/:id": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Update a flow and invalidate pending work from its previous configuration."
+    },
+    "DELETE /api/assistant/automations/:id": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Disable your flow, cancel pending work and retain run history."
+    },
+    "PATCH /api/assistant/automation-settings": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Pause or resume your workspace automations without replaying old incidents."
+    },
+    "POST /api/assistant/automation-runs/:id/decision": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Approve an unchanged, current action once or cancel pending work."
+    },
+    "POST /api/assistant/custom-api": {
+      "page": "assistant",
+      "description": "Register a private Responses-compatible API connection and return its model ID without exposing the key.",
+      "availability": "Desktop, self-hosted, Cloud"
+    },
+    "GET /api/assistant/automation-permissions/:projectId": {
+      "page": "assistant",
+      "description": "Read available app recovery and repository permissions within current Assistant consent.",
+      "availability": "Desktop, self-hosted, Cloud"
+    },
+    "GET /api/assistant/automation-runs/:id": {
+      "page": "assistant",
+      "description": "Read one owned automation run and its result link.",
+      "availability": "Desktop, self-hosted, Cloud"
+    },
+    "GET /api/assistant/automation-runs/:id/proposal": {
+      "page": "assistant",
+      "description": "Read the exact persisted proposal for review under current permissions.",
+      "availability": "Desktop, self-hosted, Cloud"
+    },
+    "POST /api/chat-apps/:id/commands/sync": {
+      "page": "chat-apps",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Refresh native command definitions for an enabled connector using its current revision. Telegram and Discord publish their menus; Slack requires the generated manifest entries. Requires a workspace admin session."
+    },
+    "GET /api/assistant/agents/models": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Discover ready AI connections and exact model IDs without exposing private settings."
+    },
+    "GET /api/assistant/agents": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "List your specialists and task conversations on the selected host."
+    },
+    "POST /api/assistant/agents": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Create a specialist bounded by current caller and Assistant resource permissions."
+    },
+    "GET /api/assistant/agents/:id": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Inspect a specialist and its saved instructions, scope and task history."
+    },
+    "PUT /api/assistant/agents/:id": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Update a specialist with a revision check; invalidate older task execution."
+    },
+    "POST /api/assistant/agents/:id/archive": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Archive a specialist, stop active tasks and pause its automations; keep history."
+    },
+    "POST /api/assistant/agents/:id/tasks": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Start one scoped task conversation with a stable request ID."
+    },
+    "GET /api/assistant/agents/:id/tasks/:chatId": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Inspect actual task progress and conversation messages."
+    },
+    "POST /api/assistant/agents/:id/tasks/:chatId/messages": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Send a live follow-up or continue the same task conversation."
+    },
+    "POST /api/assistant/agents/:id/tasks/:chatId/stop": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Stop the current task through normal conversation cancellation."
+    },
+    "POST /api/assistant/conversations/:id/messages": {
+      "page": "assistant",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Send a live follow-up from the signed-in user to the same conversation."
+    },
+    "POST /api/assistant/automation-activation-review": {
+      "page": "assistant",
+      "description": "Review saved automation revisions, required permissions and limits before enabling them."
+    },
+    "POST /api/assistant/automation-activation": {
+      "page": "assistant",
+      "description": "Enable explicitly approved automation revisions from the signed-in user’s activation review."
+    },
+    "GET /api/affiliates": {
+      "page": "referrals",
+      "description": "Compatibility alias for GET /api/referral-program. New clients use the referral-program route."
+    },
+    "POST /api/affiliates/enroll": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/enroll. New clients use the referral-program route."
+    },
+    "GET /api/affiliates/offers": {
+      "page": "referrals",
+      "description": "Compatibility alias for GET /api/referral-program/offers. New clients use the referral-program route."
+    },
+    "POST /api/affiliates/offers": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/offers. New clients use the referral-program route."
+    },
+    "POST /api/affiliates/offers/revoke": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/offers/revoke. New clients use the referral-program route."
+    },
+    "GET /api/affiliates/referrals": {
+      "page": "referrals",
+      "description": "Compatibility alias for GET /api/referral-program/referrals. New clients use the referral-program route."
+    },
+    "GET /api/affiliates/referrals/payments": {
+      "page": "referrals",
+      "description": "Compatibility alias for GET /api/referral-program/referrals/payments. New clients use the referral-program route."
+    },
+    "GET /api/affiliates/payouts": {
+      "page": "referrals",
+      "description": "Compatibility alias for GET /api/referral-program/payouts. New clients use the referral-program route."
+    },
+    "POST /api/affiliates/payout-destination": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/payout-destination. New clients use the referral-program route."
+    },
+    "POST /api/affiliates/payouts": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/payouts. New clients use the referral-program route."
+    },
+    "POST /api/affiliates/payouts/cancel": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/payouts/cancel. New clients use the referral-program route."
+    },
+    "GET /api/cloud/support/blocks": {
+      "page": "support",
+      "description": "List operator-managed sender and IP intake blocks."
+    },
+    "POST /api/cloud/support/blocks": {
+      "page": "support",
+      "description": "Block an exact sender email or IP address from intake."
+    },
+    "DELETE /api/cloud/support/blocks": {
+      "page": "support",
+      "description": "Remove an operator-managed sender or IP intake block."
+    },
+    "POST /api/mail/admin/:serverId/tenant-access": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Issue scoped worker access for a shared mailbox service."
+    },
+    "POST /api/mail/admin/:serverId/tenant-access/:mailTenant/:serviceId/domains": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Create a provider-verified inbox domain for an enrolled tenant with the enrolling operator credential."
+    },
+    "GET /api/mail/admin/:serverId/webmail/login-route": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read the verified sign-in route of the Webmail app linked to this dedicated mail server."
+    },
+    "PUT /api/mail/admin/:serverId/webmail/hosting": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Set the hosting placement for the linked webmail installation."
+    },
+    "GET /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read the dedicated mail engine’s SMTP relay configuration for its installation domain."
+    },
+    "PUT /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Configure the dedicated engine to submit mail using a domain-scoped send key."
+    },
+    "GET /api/mail/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read webmail’s managed sending configuration for this domain."
+    },
+    "PUT /api/mail/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "GET /api/mail/discovery": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Resolve the webmail sign-in URL for a hosted mailbox domain."
+    },
+    "GET /api/mail/managed": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the workspace’s mail entitlement and available services."
+    },
+    "POST /api/mail/managed": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Activate mailbox hosting in the selected placement."
+    },
+    "DELETE /api/mail/managed/:serverId/reservation": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel an unused VM mail reservation."
+    },
+    "GET /api/mail/managed/plans": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "List the workspace’s mail plans and the mailbox services the caller can open."
+    },
+    "GET /api/mail/managed/services/:serverId": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the selected mail service and its provisioning state."
+    },
+    "POST /api/mail/managed/reservation/inbox-setup": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open mailbox domain setup for the dedicated grant. Repeated requests use the same mail service."
+    },
+    "POST /api/mail/managed/services/:serverId/webmail-app": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Once the dedicated mail engine is ready, open its Webmail App installer or manage its installed webmail address."
+    },
+    "PUT /api/mail/managed/reservation/webmail-address": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save the Webmail App address for the organization's dedicated mail grant."
+    },
+    "PUT /api/mail/managed/services/:serverId/webmail-address": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save or resume a webmail address on a legacy dedicated order. New installations choose their address in the Apps installer."
+    },
+    "PUT /api/mail/managed/services/:serverId/inbox-domain": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save a dedicated mailbox domain with `draft: true`. To enable sending, include its workspace `senderId` on both save and verification requests (requires `billing:admin`). Verification checks domain ownership, the host AAAA, and any requested sending records before installation."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Preview ownership, dedicated setup, or receiving records using the workspace’s connected DNS provider."
+    },
+    "GET /api/mail/admin/:serverId/domains/:domain/dns/records": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read a hosted domain’s DNS records for provider setup on a linked instance. Requires an active mailbox entitlement."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/records": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the records for the specified inbox domain and setup stage."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/apply": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Publish the ownership proof, dedicated VM setup records, or receiving records for the selected stage."
+    },
+    "POST /api/mail/managed/checkout": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Start checkout for a shared mailbox plan, sending allowance, or dedicated mail server."
+    },
+    "POST /api/mail/managed/checkout/cancel": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel a pending email checkout."
+    },
+    "GET /api/mail/managed/plans/:id/change": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the current plan change."
+    },
+    "POST /api/mail/managed/plans/:id/change": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Confirm a quoted plan change."
+    },
+    "GET /api/mail/managed/plans/:id/change/:changeId": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Look up a specific plan change."
+    },
+    "POST /api/mail/managed/plans/:id/change/cancel": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel a pending plan change."
+    },
+    "POST /api/mail/managed/plans/:id/change/preview": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Preview the terms of changing a mail plan."
+    },
+    "POST /api/mail/managed/portal": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open the workspace email billing portal."
+    },
+    "POST /api/mail/managed/services/:serverId/cancel": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel a pending dedicated server checkout."
+    },
+    "POST /api/mail/managed/services/:serverId/portal": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open the selected dedicated server’s billing portal."
+    },
+    "POST /api/mail/managed/services/:serverId/resume": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Resume a pending dedicated server checkout."
+    },
+    "GET /api/mail/managed/:serverId/sending/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Check managed sending for a hosted mailbox domain."
+    },
+    "POST /api/mail/managed/:serverId/sending/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Connect the verified sender domain to the mail service."
+    },
+    "DELETE /api/mail/managed/:serverId/sending/:id/api-relay": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Disable API delivery for native submissions on a linked server."
+    },
+    "GET /api/mail/managed/:serverId/sending/:id/api-relay": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the API relay state for a linked server."
+    },
+    "POST /api/mail/managed/:serverId/sending/:id/api-relay": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Enable the API relay for native submissions on a linked server."
+    },
+    "POST /api/mail/managed/:serverId/sending/:id/smtp": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Configure SMTP delivery for this sender domain on a linked server."
+    },
+    "PUT /api/mail/sending/caps/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Set or clear a domain’s monthly recipient cap."
+    },
+    "PUT /api/mail/sending/caps/senders": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Set or clear an address’s monthly recipient cap."
+    },
+    "GET /api/mail/sending/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "List the workspace’s sending domains."
+    },
+    "POST /api/mail/sending/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Register a sender domain and retrieve its verification requirements."
+    },
+    "DELETE /api/mail/sending/domains/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Release a sender domain from the workspace."
+    },
+    "GET /api/mail/sending/domains/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read a sending domain and its DNS verification state."
+    },
+    "POST /api/mail/sending/domains/:id/key": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Issue a send-only OpenShip API key for a verified domain."
+    },
+    "POST /api/mail/sending/domains/:id/dns/plan": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Preview the sender domain’s DNS records against the workspace’s connected provider."
+    },
+    "POST /api/mail/sending/domains/:id/dns/apply": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Apply the sender domain’s DNS records using the workspace’s connected provider."
+    },
+    "POST /api/mail/sending/domains/:id/smtp-key": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Issue an SMTP relay credential for the linked installation."
+    },
+    "POST /api/mail/sending/domains/:id/test-email": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Submit a test message from a verified sender domain."
+    },
+    "POST /api/mail/sending/domains/:id/verify": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Recheck the domain’s DNS verification records."
+    },
+    "GET /api/mail/sending/keys": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "List mail API keys for the selected plan."
+    },
+    "DELETE /api/mail/sending/keys/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Revoke a mail API key."
+    },
+    "GET /api/mail/sending/messages/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read a submitted message’s delivery receipt."
+    },
+    "POST /api/mail/sending/recipient-packs": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
+    },
+    "GET /api/mail/sending/recipient-packs/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+    },
+    "GET /api/mail/sending/usage": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the selected plan’s sending usage."
+    },
+    "GET /api/mail/sending/usage/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read accepted and pending recipients and caps by domain."
+    },
+    "GET /api/mail/sending/usage/senders": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read accepted and pending recipients and caps by sender."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/aliases": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List mail aliases on a server."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/aliases": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Create a mail alias."
+    },
+    "DELETE /api/mail/tenants/:mailTenant/admin/:serverId/aliases/:id": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Remove a mail alias."
+    },
+    "PATCH /api/mail/tenants/:mailTenant/admin/:serverId/aliases/:id": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Update a mail alias."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/dns-scan": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Live DNS health scan (MX/SPF/DKIM/DMARC/PTR)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List mail domains on the server."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/domains": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Add a mail domain."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains-dns/pending": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List additional domains whose DNS is still pending."
+    },
+    "DELETE /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Delete a domain (add `?cascade=true` to remove its mailboxes too)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Get one domain's config."
+    },
+    "PATCH /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Update a domain (quotas, limits, active flag)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain/dependents": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Count mailboxes/aliases that depend on a domain."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain/dns": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "DNS records + publish state for an additional domain."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain/dns/acknowledge": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Confirm a domain's DNS records are published."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List mailboxes in a domain."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Create a mailbox."
+    },
+    "DELETE /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes/:email": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Delete a mailbox (add `?hard=true` to purge its maildir; default is a soft delete)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes/:email": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Get one mailbox."
+    },
+    "PATCH /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes/:email": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Update a mailbox (name, password, quota, active)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/stats": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Aggregate counts (domains, mailboxes, storage)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Read webmail’s managed sending configuration for this domain."
+    },
+    "PUT /api/mail/tenants/:mailTenant/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Install the domain’s managed sending configuration in webmail."
     }
   }
 }

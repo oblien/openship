@@ -14,16 +14,17 @@
  * version bump — no image-ID probe is needed, and `swapManagedImage` runs onto the
  * image `deliverManagedImage` already placed on the box.
  *
- * The ordering rule every path here obeys, inherited from the edge's bare→container
- * conversion: obtain the replacement image and start it BEFORE the old one is torn
- * down, and roll back to the old image if the new one doesn't come up — a failed
- * update must never leave the box without the thing it was serving.
+ * Obtain the replacement image before removing the old container, then restore
+ * the old image if replacement startup fails, including command/transport errors.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { posix } from "node:path";
+import { safeErrorMessage } from "@repo/core";
 
 import type { CommandExecutor, LogEntry } from "../types";
 import { sq } from "./local-shell";
+import { isRuntimeNotFoundError } from "./errors";
 import type { SystemLog, SystemLogCallback } from "./types";
 
 function log(message: string, level: SystemLog["level"] = "info"): SystemLog {
@@ -35,7 +36,7 @@ function titleCase(label: string): string {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-export type ManagedImageKind = "edge" | "mail";
+export type ManagedImageKind = "edge" | "mail" | "buildkit";
 
 // Whether THIS control plane builds a given managed image from a source checkout (dev)
 // rather than pulling a published tag (prod). Injected at boot PER COMPONENT from the
@@ -47,7 +48,7 @@ export type ManagedImageKind = "edge" | "mail";
 // control-plane build/ship didn't complete: the tag is unpublished, so a `docker pull`
 // can only 404. The create/swap paths surface that plainly instead of a doomed pull.
 // Default false ⇒ prod pulls exactly as before.
-const fromSourceManaged: Record<ManagedImageKind, boolean> = { edge: false, mail: false };
+const fromSourceManaged: Record<ManagedImageKind, boolean> = { edge: false, mail: false, buildkit: false };
 export function setManagedImagesFromSource(kind: ManagedImageKind, value: boolean): void {
   fromSourceManaged[kind] = value;
 }
@@ -70,12 +71,36 @@ export function fromSourceImageMissingMessage(label: string, image: string): str
 
 // ─── Inspection primitives ─────────────────────────────────────────────────────
 
+/** Read before replacement: a failed identity read must not become permission
+ * to remove the predecessor and recreate it without its ownership labels. */
+export async function containerIdentity(
+  executor: CommandExecutor,
+  container: string,
+): Promise<{ id: string; labels: Record<string, string> } | null> {
+  let raw: string;
+  try {
+    raw = await executor.exec(`docker inspect -f '{{.Id}}\t{{json .Config.Labels}}' ${sq(container)}`);
+  } catch (error) {
+    if (isRuntimeNotFoundError(error) || /no such object:/i.test(safeErrorMessage(error))) return null;
+    throw error;
+  }
+  const separator = raw.indexOf("\t");
+  const id = raw.slice(0, separator).trim();
+  if (separator < 0 || !/^[a-f0-9]{64}$/.test(id))
+    throw new Error("Docker did not return a valid container identity; replacement was not started.");
+  const labels: unknown = JSON.parse(raw.slice(separator + 1).trim());
+  if (labels !== null && (typeof labels !== "object" || Array.isArray(labels) ||
+      Object.values(labels).some(value => typeof value !== "string" || value.includes("\0"))))
+    throw new Error("Docker did not return valid container labels; replacement was not started.");
+  return { id, labels: (labels ?? {}) as Record<string, string> };
+}
+
 /** Is Docker usable on this box? A container edge/engine needs it; a bare one doesn't. */
 export async function dockerAvailable(executor: CommandExecutor): Promise<boolean> {
   return executor
     .exec("docker version --format '{{.Server.Version}}' 2>/dev/null")
     .then((v) => Boolean(v.trim()))
-    .catch(() => false);
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/managed-image"); return false; });
 }
 
 /**
@@ -91,15 +116,28 @@ export async function dockerAvailable(executor: CommandExecutor): Promise<boolea
 export async function containerState(
   executor: CommandExecutor,
   container: string,
+  options: { strict?: boolean } = {},
 ): Promise<{ running: boolean; image: string | null } | null> {
-  const out = await executor
-    .exec(`docker inspect -f '{{.State.Running}}\t{{.Config.Image}}' ${sq(container)} 2>/dev/null`)
-    .catch(() => "");
+  let out: string;
+  try {
+    out = await executor.exec(
+      `docker inspect -f '{{.State.Running}}\t{{.Config.Image}}' ${sq(container)}${options.strict ? "" : " 2>/dev/null"}`,
+    );
+  } catch (error) {
+    if (!options.strict) return null;
+    // A missing container or Docker executable rules out this topology. A
+    // failed transport/daemon/permission check establishes no container state.
+    if (isRuntimeNotFoundError(error) || /no such object:|docker: (?:command )?not found/i.test(safeErrorMessage(error))) return null;
+    throw error;
+  }
   const line = out
     .split("\n")
     .map((l) => l.trim())
-    .find(Boolean);
-  if (!line) return null;
+    .find((value) => options.strict ? /^(?:true|false)\t/.test(value) : Boolean(value));
+  if (!line) {
+    if (options.strict) throw new Error("Docker did not return a valid container state");
+    return null;
+  }
   const [running, image] = line.split("\t");
   return { running: running?.trim() === "true", image: image?.trim() || null };
 }
@@ -116,7 +154,7 @@ export async function containerImageRef(
 export async function imageExistsLocally(executor: CommandExecutor, ref: string): Promise<boolean> {
   const out = await executor
     .exec(`docker image inspect -f '{{.Id}}' ${sq(ref)} 2>/dev/null`)
-    .catch(() => "");
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/managed-image"); return ""; });
   return Boolean(out.trim());
 }
 
@@ -162,12 +200,15 @@ export async function buildImage(
 /**
  * Move a running managed container onto a new image (the pull path): pull unless the
  * target is already local, start it, and put the OLD image back if the new one
- * doesn't come up. Best-effort by design — a failed update must leave the box
- * serving, so it logs and reports rather than throwing.
+ * doesn't come up. Replacement startup exceptions also trigger rollback. Image
+ * acquisition and rollback exceptions propagate so the caller can probe liveness:
+ * an unavailable transport is not proof that the server stopped serving.
  *
  * `start(image)` is the component's own "start this image AND prove it's serving"
  * callback (the edge verifies :80; mail verifies :25/:993), so an update that leaves
  * a crash-looping container reads as a failed swap, not a successful one.
+ * Alternatively, `replace` owns activation, verification and rollback together
+ * on the target. Transport errors propagate without racing that transaction.
  *
  * `down: true` means the swap failed AND the rollback failed — the box has NOTHING
  * serving. It must be reported, not just logged, or the worst outcome is invisible.
@@ -180,10 +221,15 @@ export async function swapManagedImage(
     to: string;
     label: string;
     onLog: SystemLogCallback;
-    start: (image: string) => Promise<boolean>;
-  },
+    /** Component preflight after image acquisition, before replacement starts.
+     * A refusal leaves the predecessor intact and must not trigger replacement rollback. */
+    prepare?: () => Promise<void>;
+  } & (
+    | { start: (image: string) => Promise<boolean>; replace?: never }
+    | { start?: never; replace: () => Promise<{ swapped: boolean; down: boolean }> }
+  ),
 ): Promise<{ swapped: boolean; down: boolean }> {
-  const { kind, from, to, label, onLog, start } = opts;
+  const { kind, from, to, label, onLog } = opts;
   const Label = titleCase(label);
   onLog(log(`Updating the ${label}: ${from} → ${to}`));
 
@@ -205,7 +251,24 @@ export async function swapManagedImage(
     }
   }
 
-  if (await start(to)) {
+  await opts.prepare?.();
+
+  // A server-owned replacement includes its own rollback. A transport loss must
+  // never launch a competing rollback from the control plane.
+  if (opts.replace) return opts.replace();
+  const { start } = opts;
+
+  // Startup may have removed the old container before an SSH or Docker command
+  // throws. A rejected promise needs the same recovery as a failed health check.
+  let started = false;
+  try {
+    started = await start(to);
+  } catch (error) {
+    observeCaughtError(error, "adapters/system/managed-image");
+    onLog(log(`Could not start the ${label} image ${to}: ${safeErrorMessage(error)}`, "error"));
+  }
+
+  if (started) {
     onLog(log(`${Label} updated to ${to}`));
     return { swapped: true, down: false };
   }

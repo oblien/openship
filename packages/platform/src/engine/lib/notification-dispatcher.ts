@@ -29,13 +29,14 @@
  * them.
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { repos, createNotificationDeliveryRepo, type Database, type NotificationDelivery } from "@repo/db";
 import type { ChannelKind } from "@repo/db";
 import { categoryForEventType, findCategory } from "./notification-categories";
 import { fireJobTriggers } from "../modules/jobs/job-events";
+import { captureAssistantAutomationEvent } from "../modules/assistant/automation-events";
 import { trackBackgroundWork } from "./background-work";
 import { canReceiveNotification } from "./notification-access";
-import { observeCloudNotification } from "../modules/cloud-analytics/lifecycle";
 
 export interface NotificationEmitInput {
   organizationId: string;
@@ -49,6 +50,9 @@ export interface NotificationEmitInput {
   auditEventId?: string;
   resourceType?: string;
   resourceId?: string;
+  /** Explicit, previously authorized channel references. Delivery still rechecks
+   * channel ownership, membership and resource access. */
+  destinations?: { channelIds: string[]; includeSubscriptions?: boolean };
   /** Free-form payload — channel workers render this with their own
    *  template (subject + body for email, JSON for webhook, etc.). */
   payload?: Record<string, unknown>;
@@ -61,11 +65,11 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
   if (!category) return;
   const strict = !!prepared;
   const source = repos;
-  const read = <T>(promise: Promise<T>, fallback: T): Promise<T> => strict ? promise : promise.catch(() => fallback);
+  const read = <T>(promise: Promise<T>, fallback: T): Promise<T> => strict ? promise : promise.catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/notification-dispatcher"); return fallback; });
   const tolerate = async (work: () => Promise<void>) => {
     try { await work(); } catch (error) {
       if (strict) throw error;
-      console.error(`[notification] dispatch failed for category=${category}:`, error);
+      errorDiagnostics.error("platform/engine/lib/notification-dispatcher", `[notification] dispatch failed for category=${category}:`, error);
     }
   };
   const org = input.organizationId;
@@ -87,16 +91,32 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
     else if (input.idempotencyKey) await source.notificationDelivery.createOnce(input.idempotencyKey, data);
     else await source.notificationDelivery.create(data);
   };
+  for (const channelId of new Set(input.destinations?.channelIds ?? [])) await tolerate(async () => {
+    const channel = await source.notificationChannel.findById(channelId);
+    if (channel?.enabled && channel.verified) await enqueue(channel.userId, channel);
+  });
+  if (input.destinations && !input.destinations.includeSubscriptions) return;
   const subs = await read(source.notificationSubscription.listEnabledForDispatch(org, category), []);
   for (const sub of subs) await tolerate(async () => {
     const channel = await source.notificationChannel.findById(sub.channelId);
     if (channel?.enabled && channel.verified) await enqueue(sub.userId, channel);
   });
   await tolerate(async () => {
+    const definition = findCategory(category);
     const def = (await read(source.notificationDefault.listByOrganization(org), [])).find(d => d.category === category);
     if (!(def?.defaultEnabled ?? findCategory(category)?.defaultEnabled ?? false)) return;
-    const kinds = (def?.defaultChannelKinds?.length ? def.defaultChannelKinds
-      : strict && ["billing.alert", "quota.warning"].includes(category) ? ["email", "in_app"] : ["email"]) as ChannelKind[];
+    const kinds = (definition?.defaultPerChannel
+      ? (def?.defaultChannelKinds ?? definition.defaultChannelKinds ?? [])
+      : def?.defaultChannelKinds?.length ? def.defaultChannelKinds
+        : (strict && ["billing.alert", "quota.warning"].includes(category) ? ["email", "in_app"] : ["email"])) as ChannelKind[];
+    if (definition?.defaultPerChannel) {
+      const members = await read(source.member.listByOrganization(org), []);
+      const choices = await read(source.notificationSubscription.listForCategory(org, category), []);
+      const explicit = new Set(choices.map((choice) => `${choice.userId}:${choice.channelId}`));
+      const channels = await read(source.notificationChannel.listVerifiedForUsersByKinds(members.map((member) => member.userId), kinds), []);
+      for (const channel of channels) if (!explicit.has(`${channel.userId}:${channel.id}`)) await tolerate(() => enqueue(channel.userId, channel));
+      return;
+    }
     const touched = new Set(await read(source.notificationSubscription.listUserIdsWithSubscription(org, category), []));
     const members = await read(source.member.listByOrganization(org), []);
     const untouched = members.map(m => m.userId).filter(id => !touched.has(id));
@@ -126,11 +146,11 @@ export const notification = {
    * enqueuing in the request path.
    */
   emit(input: NotificationEmitInput): void {
-    observeCloudNotification(input);
     // Custom jobs can also be TRIGGERED by an event (cheap no-op when unarmed).
     fireJobTriggers(input.eventType, input.organizationId);
+    void trackBackgroundWork(captureAssistantAutomationEvent(input).catch(error => observeCaughtError(error, "platform/assistant/automation-event")));
     void trackBackgroundWork(dispatch(input).catch((err) => {
-      console.error(
+      errorDiagnostics.error("platform/engine/lib/notification-dispatcher",
         `[notification] dispatch failed for eventType=${input.eventType}:`,
         err,
       );
@@ -143,8 +163,10 @@ export const notification = {
    * the notification is itself an incident).
    */
   async emitSync(input: NotificationEmitInput): Promise<void> {
-    observeCloudNotification(input);
     fireJobTriggers(input.eventType, input.organizationId);
+    // Automation intake must not interrupt the original notification. The
+    // scheduled worker reconciles persisted failures if this receipt cannot be saved.
+    await captureAssistantAutomationEvent(input).catch(error => observeCaughtError(error, "platform/assistant/automation-event"));
     await dispatch(input);
   },
 };

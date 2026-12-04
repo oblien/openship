@@ -5,6 +5,7 @@
  * so no dashboard/web changes are needed.
  */
 
+import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { BrowserWindow, nativeTheme } from "electron";
 import { changelogUrl } from "@repo/core";
 import { join } from "node:path";
@@ -87,7 +88,7 @@ function buildHtml(info: UpdateInfo): string {
     const u = window.desktop && window.desktop.updates;
     document.getElementById("title").textContent = INFO.title;
     document.getElementById("sub").textContent =
-      "Openship " + INFO.version + " is ready to install.";
+      "OpenShip " + INFO.version + " is ready to install.";
     document.getElementById("announcement").textContent = INFO.announcement;
     document.getElementById("notes").textContent = INFO.notes;
     const status = document.getElementById("status");
@@ -127,7 +128,7 @@ export function openUpdateWindow(
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    title: "Openship Update",
+    title: "OpenShip Update",
     parent: parent ?? undefined,
     show: false,
     // Match the app's page background per OS theme so there's no wrong-theme
@@ -151,7 +152,7 @@ export function openUpdateWindow(
   // off-origin page inherit the preload bridge.
   const denyNav = (e: Electron.Event, url: string) => {
     e.preventDefault();
-    console.warn(`[security] blocked update-window navigation to ${url}`);
+    errorDiagnostics.warn("desktop/main/update-window", `[security] blocked update-window navigation to ${url}`);
   };
   updateWin.webContents.on("will-navigate", denyNav);
   updateWin.webContents.on("will-redirect", denyNav);

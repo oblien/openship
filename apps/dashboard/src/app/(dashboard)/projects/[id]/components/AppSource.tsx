@@ -1,5 +1,6 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React, { useCallback, useEffect, useState } from "react";
@@ -36,7 +37,8 @@ export function AppSource() {
     try {
       const res = await updatesApi.list();
       setStatus((res.data ?? []).find((u) => u.projectId === String(id)) ?? null);
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/AppSource");
       setStatus(null);
     } finally {
       setLoading(false);
@@ -58,7 +60,9 @@ export function AppSource() {
       .then((res) => {
         if (alive) setRepository(res.data?.repository ?? null);
       })
-      .catch(() => {});
+      .catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/AppSource");
+      });
     return () => {
       alive = false;
     };
@@ -101,6 +105,7 @@ export function AppSource() {
   const latest = status?.latestLabel ?? null;
   const behind = !!status?.behind;
   const inProgress = !!status?.latestInProgress;
+  const unverified = !!status?.unverified;
   const kindLabel = kind === "image" ? s.kindImage : s.kindRelease;
 
   return (
@@ -120,7 +125,7 @@ export function AppSource() {
         <Row label={s.current} value={current} mono />
         <Row
           label={s.latest}
-          value={loading ? "…" : !hasData ? s.notChecked : latest ?? s.upToDate}
+          value={loading ? "…" : !hasData ? s.notChecked : latest ?? (unverified ? "—" : s.upToDate)}
           mono={hasData && !!latest}
           badge={behind ? s.updateAvailable : undefined}
         />
@@ -163,6 +168,8 @@ export function AppSource() {
             {applying ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="arrow-up-circle" className="size-4" />}
             {latest ? interpolate(s.updateTo, { version: latest }) : s.update}
           </button>
+        ) : unverified ? (
+          <span className="text-xs text-muted-foreground">{s.unverified}</span>
         ) : (
           hasData &&
           !loading && (

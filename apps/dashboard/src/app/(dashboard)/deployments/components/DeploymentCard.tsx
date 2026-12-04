@@ -3,15 +3,14 @@
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React, { useState } from "react";
+import { gitRepositoryLink } from "@repo/core";
 import Link from "next/link";
 import { DeploymentMenu } from "./DeploymentMenu";
 import { CommitDetailsModal } from "./CommitDetailsModal";
 import type { Deployment } from "../types";
 import { formatDistanceToNow, formatBuildTime, getStatusConfig } from "../utils";
-import { getFrameworkConfig } from "@/components/import-project/Frameworks";
-import { AppLogo } from "@/components/AppLogo";
+import { ProjectIcon } from "@/components/shared/ProjectIcon";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { useImageFallback } from "@/hooks/useImageFallback";
 
 type ServiceStatusLabels = {
   deployed: string;
@@ -122,9 +121,7 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
   const { t } = useI18n();
   const [isCommitModalOpen, setIsCommitModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const favicon = useImageFallback(deployment.favicon);
   const statusConfig = getStatusConfig(deployment.status);
-  const frameworkConfig = getFrameworkConfig(deployment.framework);
 
   const statusLabelMap: Record<string, string> = {
     success: t.deployments.status.deployed,
@@ -146,42 +143,26 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
     deployment.commit?.message && deployment.commit.message !== "Manual deployment";
 
   return (
-    <div className="group relative grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-4 py-4 transition-colors hover:bg-muted/25 sm:flex sm:items-center sm:gap-4">
+    <div className="group relative grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-4 py-4 transition-colors first:rounded-t-2xl last:rounded-b-2xl hover:bg-muted/25 sm:flex sm:items-center sm:gap-4">
       <Link
         href={`/build/${deployment.id}`}
         aria-label={deployment.projectName || t.deployments.card.unknownProject}
         className="absolute inset-0 z-0"
       />
-      {/* App logo (catalog apps) → project favicon → framework icon → initials */}
+      {/* Project icon → catalog logo → framework or service icon */}
       <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted/45 transition-colors group-hover:bg-muted/65">
-        {appTemplateId ? (
-          <AppLogo appId={appTemplateId} className="size-5 object-contain" />
-        ) : favicon.showImage ? (
-          <img
-            ref={favicon.ref}
-            src={deployment.favicon!}
-            alt=""
-            className="size-5 object-contain"
-            onError={favicon.onError}
-          />
-        ) : frameworkConfig.icon ? (
-          frameworkConfig.icon("var(--foreground)")
-        ) : (
-          <span className="text-xs font-mono font-bold text-muted-foreground">
-            {(deployment.framework || "?").slice(0, 2).toUpperCase()}
-          </span>
-        )}
+        <ProjectIcon project={deployment} appTemplateId={appTemplateId} className="size-5" />
       </div>
 
       {/* Main info */}
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-          <p className="min-w-0 text-sm font-semibold text-foreground truncate">
+          <p className="min-w-0 text-sm font-medium text-foreground truncate">
             {deployment.projectName || t.deployments.card.unknownProject}
           </p>
           {deployment.version != null && (
             <span
-              className="shrink-0 rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground"
+              className="shrink-0 rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-xs font-medium text-muted-foreground"
               title={interpolate(t.deployments.card.versionTitle, {
                 version: String(deployment.version),
               })}
@@ -190,7 +171,7 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
             </span>
           )}
           <span
-            className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${statusConfig.bgColor}`}
+            className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium ${statusConfig.bgColor}`}
             style={{ color: statusConfig.color }}
           >
             {statusLabel}
@@ -200,7 +181,7 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
               the highest-signal one sits closest to the title. */}
           {deployment.isActive && (
             <span
-              className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-success"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-success"
               title={t.deployments.card.activeTitle}
             >
               <UiIcon name="activity" className="size-2.5" />
@@ -209,7 +190,7 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
           )}
           {deployment.pinned && (
             <span
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-bg px-2 py-0.5 text-[11px] font-medium text-warning"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-medium text-warning"
               title={t.deployments.card.pinnedTitle}
             >
               <UiIcon name="pin" className="size-2.5" />
@@ -219,7 +200,7 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
           {!deployment.pinned && deployment.artifactRetainedAt && !deployment.isActive &&
             (deployment.status === "success" || deployment.status === "partial_failure") && (
             <span
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/40 px-2 py-0.5 text-xs font-medium text-muted-foreground"
               title={t.deployments.card.snapshottedTitle}
             >
               <UiIcon name="archive" className="size-2.5" />
@@ -238,7 +219,7 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
               return (
                 <span
                   key={sd.id}
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${cfg.bgClass} ${cfg.textClass}`}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${cfg.bgClass} ${cfg.textClass}`}
                   title={
                     sd.reason
                       ? interpolate(t.deployments.card.serviceTitleReason, {
@@ -269,7 +250,7 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
           <span className="text-xs text-muted-foreground shrink-0">
             {formatDistanceToNow(new Date(deployment.createdAt), t.deployments.time)}
           </span>
-          {deployment.buildTime ? (
+          {deployment.buildTime !== null ? (
             <>
               <span className="text-muted-foreground/40">·</span>
               <span className="text-xs text-muted-foreground shrink-0 flex items-center gap-1">
@@ -303,11 +284,9 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
           <button
             onClick={(e) => {
               e.stopPropagation();
-              if (deployment.owner && deployment.repo) {
-                window.open(
-                  `https://github.com/${deployment.owner}/${deployment.repo}/commit/${deployment.commit.fullHash || deployment.commit.hash}`,
-                  "_blank",
-                );
+              const url = gitRepositoryLink(deployment.gitProvider, deployment.owner, deployment.repo, deployment.commit.fullHash || deployment.commit.hash);
+              if (url) {
+                window.open(url, "_blank", "noopener,noreferrer");
               } else {
                 setIsCommitModalOpen(true);
               }

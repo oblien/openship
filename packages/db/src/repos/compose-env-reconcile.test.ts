@@ -57,6 +57,10 @@ function harness(initial = existingService(), hasScopedEnvironment = false) {
   let stored = structuredClone(initial);
   const writes: Array<Record<string, unknown>> = [];
   const db = {
+    transaction: async (run: (tx: Database) => Promise<unknown>) => run(db),
+    select: () => ({ from: () => ({ where: () => ({ orderBy: () => ({
+      for: async () => [{ deletionInProgress: false, cloudPromotion: null }],
+    }) }) }) }),
     query: {
       service: { findMany: async () => [stored] },
       envVar: { findFirst: async () => (hasScopedEnvironment ? { id: "env_saved" } : undefined) },
@@ -362,7 +366,7 @@ describe("independent Compose updates", () => {
       const h = harness(existingService({ ...base, importedSpec: base }), scope === "scoped");
       const result = await h.repo.reconcileFromCompose("proj_1", []);
       expect(result.services).toHaveLength(1);
-      expect(h.writes).toEqual([]);
+      expect(h.stored().archivedAt).toBeInstanceOf(Date);
       expect(h.stored().environment).toEqual(base.environment);
     },
   );

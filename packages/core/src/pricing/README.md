@@ -1,116 +1,128 @@
-# Openship reseller catalog
+# Openship server pricing
 
-`pricing.json` defines retail prices, metered credit allowances, application limits,
-VM limits and combined namespace capacity. `GET /api/billing/plans` supplies the
-same catalog to the dashboard, marketing and linked installations. Checkout uses
-a generic Oblien offer; the subscription belongs to the customer's namespace.
-The Enterprise reseller owner receives wallet funding and keeps its own plan.
+`pricing.json` defines Openship retail prices, supported Custom sizes and application
+limits. The API serves those terms through `GET /api/billing/plans`; dashboard,
+website and linked installations share the catalog. Oblien owns provider pricing,
+payment settlement, resource admission, metering and paid coverage.
 
-## Version 3 offers
+## Prepaid server offers (v13)
 
-| Plan | Monthly price | Included credits | Total vCPU | Total RAM | Total disk | Workspace count | Per VM: CPU / RAM / disk |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Hobby | $5 | 400 | 1 | 4 GB | 16 GB | 1 | 1 / 4 GB / 16 GB |
-| Starter | $20 | 1,700 | 2 | 6 GB | 32 GB | 3 | 2 / 6 GB / 16 GB |
-| Pro | $40 | 3,500 | 4 | 8 GB | 128 GB | 6 | 2 / 8 GB / 32 GB |
-| Team | $99 | 9,000 | 8 | 16 GB | 256 GB | 12 | 4 / 12 GB / 64 GB |
+| Plan | Monthly price | Annual charge | Annual monthly equivalent | vCPU | RAM | Disk | Managed servers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hobby | $12 | $120 | $10 | 1 | 4 GiB | 50 GiB | 1 |
+| Starter | $24 | $240 | $20 | 2 | 8 GiB | 128 GiB | 1 |
+| Pro | $47 | $468 | $39 | 4 | 16 GiB | 250 GiB | 1 |
+| Scale | $119 | $1,188 | $99 | 8 | 32 GiB | 600 GiB | 1 |
 
-Hobby includes a finite allowance for light use. A continuously running Docker
-host can need top-ups; $5 does not buy an unlimited always-on VM.
+Annual is charged in full upfront. The dashboard and website display the full annual
+price per year with the free-month savings below; the selected interval is sent through checkout.
+Manage remains monthly, separately from Cloud compute. Annual purchases require
+Oblien's `resellerSubscriptionIntervals` capability to include `yearly`.
 
-All limits apply together. Workspace/service counts do not promise that every
-workspace or container can use its maximum size at the same time. CPU is shared
-virtual CPU quota, not a dedicated physical core. An unpaid namespace has zero
-workspace and total capacity. Enterprise remains contact-sales; only a verified
-contract or audited operator grant can select it.
+New compute subscriptions start at Hobby. Existing subscriptions, including $5 Hobby and v12 monthly offers, keep
+their saved price and capacity through renewal; catalog changes do not migrate
+them. Openship Manage offers Basic at $5/month with email support and Priority at
+$20/month with priority support. Both include two customer-owned servers, with
+additional servers at $3/month each and no included Cloud compute. Paid Cloud
+includes Basic; Priority retains its $15 support fee. New Manage v2 contracts bind
+the support plan, fee and server allowance together. Saved v1 contracts remain
+Basic at their original price. A support selection never proves paid entitlement.
 
-At Oblien's current 100 credits/USD wallet rate, these payments fund 500 / 2,000 / 4,000 /
-9,900 wallet credits. The namespace allowances stay below that funding. Catalog
-validation rejects unfunded retail allowances, top-ups and inherited retail
-capacity. Oblien-admin promotions explicitly account for any promotional subsidy;
-they are not an unrecorded enlargement of the namespace allowance.
+Each subscription covers its server's CPU, RAM and storage for the full paid
+period, without a second compute-credit allowance. CPU is shared vCPU, not a
+reserved physical core. Projects and services share the purchased resources,
+including the operating system and Docker. Each offer records its project,
+running-service and concurrent-build allowances; there is no separate build-minute
+cap. One service can use the whole pool; optional container limits do not reserve another VM. Source builds run on
+the same host using measured headroom and the shared execution/activity locks.
+Another server requires its own namespace and subscription.
 
-Openship uses **milli-credits** internally: 1,000 milli-credits = one Oblien credit.
-`billing.creditsPerCycle` and offers use whole credits; API `monthlyCredits`,
-`annualCredits` and `credits_milli` use milli-credits. Credits are not minutes.
-Oblien meters CPU, memory and transfer; its active rate card defines the billed dimensions. Current workspace billing does not charge disk I/O.
-Neither a resource ceiling nor a credit grant promises continuous full-load
-runtime for the entire month. New paid plans have no additional fixed build-minute
-allowance; builds consume the same metered credits as applications.
+Monthly servers include the provider's managed internet-transfer benefit. Read
+`capacity.network` for its allowance and explicit unlimited flag; do not derive
+it from CPU counts or rewrite saved compute tariffs. Public app routes and
+backups are separate. Expired disks are retained for at least 30 days with no automatic deletion;
+retained storage remains billable until deletion. The UI discloses provider
+retention terms and amounts due instead of treating them as compute credits.
 
-Top-ups are 400 credits for $5, 1,700 for $20 and 4,500 for $50. They add purchased
-credits without resetting consumption or changing capacity, grace, service limits
-or the subscription. Only unused purchased credits carry to a later paid cycle.
-Checkout idempotency includes the versioned offer reference, so a changed pack
-price cannot replay an old quote accidentally. Older accepted orders retain
-their saved amounts.
+## Provider checkout and authority
 
-Grace is zero by default. `overdraft` and `suspendThreshold` can be explicitly
-configured together; suspension cannot precede the blocking threshold. The
-provider balance already includes grace. Annual checkout stays disabled until an
-annual price and explicit funded annual allowance are published.
+New purchases use the existing tracked `/billing/checkout` flow:
 
-## Capacity enforcement
+- `kind: "subscription"`, `billingInterval: "monthly"` or `"yearly"`;
+- `offer.billingMode: "monthly"`, `offer.credits: 0`, no credit policy;
+- explicit `offer.capacity` and all seven `resourceLimits` fields;
+- the versioned reference plus server-derived organization, namespace and limits.
 
-- `max_workspaces` limits the allocated count, including build workspaces.
-- `max_vcpus`, `max_ram_mb`, `max_disk_gb` limit one VM.
-- `max_total_vcpus`, `max_total_ram_mb`, `max_total_disk_gb` limit the combined
-  namespace allocation, including stopped VMs, managed disks and pending resizes.
-- Application project/service counts and per-container CPU/RAM are enforced by
-  Openship. The underlying VM and namespace pools are enforced by Oblien, even
-  when a caller uses the provider API directly.
+The subscription remains `tierId: "reseller"`; its entitlement is `tierId: "capacity"`.
+Openship checks the embedded capacity's namespace, provider, pool and paid period
+against the saved subscription before exposing access. Billing admission uses the
+provider's `blocking` flag. Empty legacy quotas or an empty owner wallet cannot
+cancel confirmed monthly compute; manual suspension and expiry still apply.
 
-Openship submits its chosen policy; it does not calculate the owner's remaining
-capacity. Oblien intersects configured, paid, account and platform limits and
-reserves capacity atomically on create/resize. `readCloudCapacity` supplies the
-dashboard with provider allocations instead of estimating them from services.
+Checkout returns are not proof of payment. Confirmation requires the specific
+checkout's completed fulfillment and matching live subscription. Monthly checkout
+legitimately grants zero namespace credits, so the UI verifies committed monthly
+coverage. Metered subscriptions and top-ups still require their delivered credits.
+Fully discounted, fulfilled purchases use the same checks. Pending, refunded,
+disputed or superseded payments never show a successful new subscription.
 
-An image-only Compose app gets only its service allocation plus Docker/OS room:
-a default 512 MB service uses a 1 CPU / 1 GB host with an 8 GB disk. Source builds
-reserve additional RAM temporarily. After deployment, verified running container
-limits determine whether CPU/RAM can be released under the project runtime lock.
-Disks never shrink automatically. Unknown/unbounded containers prevent automatic
-downsizing. Captured running services are restored after a resize; intentionally
-stopped services stay stopped.
+`GET /billing/capacity/catalog` advertises deployed purchase capabilities and rates.
+Openship uses `oblien@2.10.0` and the existing SDK transport. Missing monthly Stripe
+support stops new sales without hiding existing subscription management. Provider
+price admission stays at Oblien; Openship does not copy its affordability or
+proration calculation into another pricing engine.
 
-## Existing subscriptions and upgrades
+The published provider tariff currently exceeds Hobby, Starter and Pro retail
+prices. The company has chosen to keep those retail prices and arrange its tariff
+with Oblien. See [the provider handoff](../../../../docs/cloud-capacity-economics.md).
+An accepted tariff and real settlement still need verification before release.
 
-`openship:<tier>:v3` saves the price, credits, grace, application limits and all
-seven capacity fields. Renewals use that snapshot, even after catalog edits.
-Unknown versions, missing v2/v3 capacity fields and organization/namespace mismatches
-fail closed. Price and credit metadata never come from browser input.
+## Custom resources and plan changes
 
-Saved v2 subscriptions retain their original price, credits and capacity snapshot.
-The new Hobby tier exists only in v3: a legacy provider `hobby` subscription still
-maps to its original Openship Starter tier, never to the new $5 plan.
+Custom reuses the same subscription and resize flow. Monthly retail additions are
+$6 per extra vCPU, $3 per extra GiB RAM and $0.12 per extra GiB disk. Annual
+additions are $60, $30 and $1.20 respectively for the whole year. The quote compares
+every preset plus additions and selects the least expensive bundle. A bundle
+discount does not enlarge the selected server. Custom starts at 2 GiB RAM and
+stops at the provider's 12-vCPU per-VM ceiling.
 
-Legacy v1 offers left VM sizes inherited from the Enterprise owner. Reconciliation
-adds the current retail safety ceilings to those offers while preserving their
-paid price, credits, period and history. It also preserves tighter saved limits.
-Existing allocations above a new ceiling are not destroyed; downsize CPU/RAM or
-remove/migrate resources before adding more. The older API patch shape preserves
-the new total fields, so a prior client cannot erase them by omission.
+`GET /api/billing/subscription/quote` accepts an optional `interval` (`monthly` or
+`annual`, default monthly) and returns the full-cycle retail price and a
+fingerprint of the complete terms, including interval. Checkout accepts only the
+selected resources and fingerprint, then recalculates the offer on the server.
+`custom-v3` saves prepaid capacity and zero credits. Monthly and annual quotes
+cannot be interchanged. Saved `custom-v1` and `custom-v2` terms retain their
+original fingerprints and renewal behavior. Oblien validates provider funding
+and physical admission; a local quote does not purchase coverage.
 
-A paid plan change starts a new full-price cycle and replaces only that namespace's
-subscription. It does not prorate or automatically refund the previous cycle.
-Credit deposits cannot unlock a more expensive hardware tier. Invoice, renewal,
-refund, webhook and owner-wallet settlement remain provider-managed.
+Existing subscriptions use the provider's plan-change preview and confirmation,
+never another replacement checkout. The UI shows its amount due, effective date
+and affected projects. Pure funded upgrades apply after payment. Resource
+reductions and billing-model changes wait for renewal, even when retail price
+increases. Openship uses the returned direction and date without local proration.
+Annual upgrades use provider proration over the saved paid year and retain its
+original end date. Changing an existing subscription between monthly and annual
+billing is not supported. The durable worker applies the approved resize once. Changed project membership
+requires a fresh restart review. Disk shrinking remains unavailable.
 
-## Provider and rollout
+## Saved contracts and metered compatibility
 
-Deploy Oblien's API first. `/billing/catalog` must report `contractVersion >= 2`,
-`offerPolicy`, `resourceLimits`, `effectiveResourceLimits` and
-`aggregateResourceLimits` all enabled. Then deploy the Openship API and dashboard
-together. Checkout/readiness fail closed when total enforcement is missing;
-existing portal and cancellation actions remain available.
+Renewals use saved prices, resource limits, periods and billing mode. A catalog
+edit never rewrites paid terms. Existing v9 monthly subscriptions keep their
+original RAM and disk allocation; adopting v10 uses an explicit plan change.
+Older v1–v8 and `custom-v1` metered offers retain
+their finite allowances; they can adopt monthly capacity through the explicit
+provider plan-change flow at renewal. Older incomplete v1 snapshots retain their
+existing safety ceilings. Unknown references or ownership mismatches fail closed.
 
-Openship uses published `oblien@2.5.0` transport and validates the new response
-fields locally. Its existing log cancellation patch is carried forward to 2.5.0;
-do not remove it until using a release with the upstream cancellation fix.
-SDK 2.6.0 adds that fix and exported total-capacity types for other integrations;
-Openship does not depend on an unpublished package. Admin-created promotions use
-the exact hosted URL returned by Oblien. Campaign helpers and legacy Stripe price
-IDs do not define reseller checkout prices.
+Only eligible metered subscriptions expose credit packs and exhaustion warnings.
+They retain the existing allowance, signed webhook and renewal code. Internally,
+1,000 milli-credits equal one Oblien credit; these units never represent minutes.
+New monthly servers cannot be fabricated with the operator's complimentary-credit
+grant command. Previously saved grants can still be inspected, reused and revoked.
 
-See [capacity economics](../../../../docs/cloud-capacity-economics.md) and
-[Cloud release gate](../../../../docs/openship-cloud-launch.md).
+New Cloud space purchases use monthly or yearly plans, including Custom
+resources. There is no prepaid compute offering or pricing estimator.
+
+See [the Cloud release gate](../../../../docs/openship-cloud-launch.md) for payment,
+renewal, isolation and deployment acceptance requirements.

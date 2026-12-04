@@ -19,7 +19,7 @@
   "actionAdopt": "Umleiten",
   "actionInSync": "Vorhanden",
   "actionConflict": "Konflikt",
-  "conflictNote": "Nicht von Openship verwaltet – entferne ihn oder setze diesen Eintrag manuell.",
+  "conflictNote": "Nicht von OpenShip verwaltet – entferne ihn oder setze diesen Eintrag manuell.",
   "outcomeApplied": "Angewendet",
   "outcomeSkipped": "Übersprungen",
   "outcomeFailed": "Fehlgeschlagen",
@@ -30,6 +30,7 @@
   "currentValue": "Aktueller Wert",
   "desiredValue": "Neuer Wert",
   "checkAgain": "Erneut prüfen",
+  "providerSetup": "Mit einem DNS-Anbieter einrichten",
   "manualSetup": "DNS manuell einrichten",
   "recordsFailed": "DNS-Einträge konnten nicht geladen werden. Bitte erneut versuchen.",
   "connection": {

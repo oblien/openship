@@ -13,6 +13,7 @@
  * `git-ssh-material.ts` (the IO backend differs per site; the layout does not).
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { AmbientGitVia } from "../types";
 import { shellQuote } from "@repo/core";
 
@@ -31,6 +32,16 @@ export const GIT_SUBMODULE_UPDATE_ARGS = [
   "--progress",
 ] as const;
 
+/**
+ * Git arguments that fetch exactly one commit by its object ID, or null unless
+ * the value is a full SHA. A commit outside the branch's shallow history, such as
+ * a PR merge commit, can only be reached this way: `--unshallow` follows the branch.
+ */
+export function exactCommitFetchArgs(commitSha: string): string[] | null {
+  if (!/^[0-9a-f]{40}$/i.test(commitSha)) return null;
+  return ["fetch", "--progress", "--depth", "1", "--", "origin", commitSha];
+}
+
 /** Alias of `@repo/core`'s {@link shellQuote}. Kept as a name because ~300 call sites in
  *  this package read `sq(...)`; there is one implementation, in core. */
 export const sq = shellQuote;
@@ -40,8 +51,8 @@ export const sq = shellQuote;
  *
  * Both slots are ALWAYS filled. `https://<token>@host` is not a complete
  * credential to git: it sends an empty password, and on the 401 goes looking for
- * the real one — GIT_ASKPASS, then the credential helper, then the tty. Every
- * clone path here sets `GIT_ASKPASS=/bin/echo`, so today that detour ends in a
+ * the real one — GIT_ASKPASS, then the credential helper, then the tty. Legacy
+ * URL-token paths set `GIT_ASKPASS=/bin/echo`, so that detour ends in a
  * retry with garbage; a path that forgets to set it fails with git's "unable to
  * get password from user" before it ever authenticates, hiding GitHub's actual
  * reason. Filling both slots keeps the URL self-contained on success AND failure.
@@ -55,8 +66,9 @@ export function gitCredentialPair(
   hostname: string,
   token: string,
 ): { username: string; password: string } {
+  if (hostname === "gitlab.com") return { username: "oauth2", password: token };
   // Exact host, not a suffix match. Every other host — GitHub Enterprise on its
-  // own domain, GitLab, Gitea — takes the x-access-token form, which works
+  // own domain, Gitea — takes the x-access-token form, which works
   // wherever an arbitrary username is accepted. Narrowing this test can only
   // route a host to the general form, never strand one without a credential.
   if (hostname === "github.com" && !token.startsWith("ghs_")) {
@@ -107,6 +119,8 @@ export function toGitHubSshUrl(repoUrl: string): string {
 export interface GitCloneAuth {
   repoUrl: string;
   gitToken?: string;
+  /** Exact repository grant for App tokens; otherwise use the URL's namespace. */
+  gitTokenRepositories?: string[];
   gitCredentialHelperPath?: string;
   /** SSH mode — key + known_hosts files ALREADY written (0600/0700) by caller. */
   ssh?: { keyFile: string; knownHostsFile: string };
@@ -178,6 +192,111 @@ function assertNotOptionLike(repoUrl: string): void {
   }
 }
 
+// Only Git invokes this deployment-scoped helper. No secret is embedded in the
+// helper, repository config or a file; it reads the per-command environment.
+// useHttpPath prevents Git from reusing a parent credential for another repo.
+const SCOPED_TOKEN_HELPER = `!f() {
+  [ "$1" = get ] || return 0
+  protocol= host= path=
+  while IFS= read -r line; do
+    case "$line" in
+      protocol=*) protocol=\${line#protocol=} ;;
+      host=*) host=\${line#host=} ;;
+      path=*) path=\${line#path=} ;;
+    esac
+  done
+  [ "$protocol" = https ] || return 0
+  host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+  [ "$host" = "$OPENSHIP_GIT_HOST" ] || return 0
+  path=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
+  path=\${path%/}
+  path=\${path%.git}
+  case "$path" in ""|*[!a-z0-9_./-]*) return 0 ;; esac
+  case "$path" in "$OPENSHIP_GIT_NAMESPACE/"*) repo=\${path#"$OPENSHIP_GIT_NAMESPACE/"} ;; *) return 0 ;; esac
+  case "$repo" in ""|.|..|*/*) return 0 ;; esac
+  if [ -n "$OPENSHIP_GIT_REPOSITORIES" ]; then
+    case " $OPENSHIP_GIT_REPOSITORIES " in *" $path "*) ;; *) return 0 ;; esac
+  fi
+  printf 'username=%s\\npassword=%s\\n' "$OPENSHIP_GIT_USERNAME" "$OPENSHIP_GIT_PASSWORD"
+}; f`;
+
+function scopedTokenInvocation(auth: GitCloneAuth): GitCloneInvocation {
+  const url = new URL(auth.repoUrl);
+  const segments = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
+  const parent = segments.pop();
+  const namespace = segments.join("/").toLowerCase();
+  const name = /^[A-Za-z0-9_.-]{1,100}$/;
+  const validName = (value: string) => name.test(value) && value !== "." && value !== "..";
+  const repositories = auth.gitTokenRepositories;
+  if (
+    url.protocol !== "https:" ||
+    !namespace ||
+    !parent ||
+    !segments.every(validName) ||
+    !validName(parent.replace(/\.git$/i, "")) ||
+    (repositories !== undefined &&
+      (!repositories.length || repositories.length > 26 || !repositories.every(validName)))
+  )
+    throw new Error(
+      "Scoped clone credentials require an HTTPS repository URL and valid repository grants.",
+    );
+  const allowed = repositories && [...new Set(repositories.map((repo) => repo.toLowerCase()))];
+  if (allowed && !allowed.includes(parent.replace(/\.git$/i, "").toLowerCase()))
+    throw new Error("The clone grant does not include the parent repository.");
+  url.username = "";
+  url.password = "";
+  const pair = gitCredentialPair(url.hostname, auth.gitToken!.trim());
+  const base = `https://${url.host}/`;
+  const repoUrl = `${base}${url.pathname.replace(/^\/+/, "")}`;
+  const namespaceUrl = `${base}${segments.join("/")}/`;
+  const settings = [
+    ["credential.helper", ""],
+    ["credential.helper", SCOPED_TOKEN_HELPER],
+    ["credential.useHttpPath", "true"],
+    ["protocol.allow", "never"],
+    ["protocol.https.allow", "always"],
+    // A redirected clone must not carry credentials to another origin/path.
+    ["http.followRedirects", "false"],
+    // Transport rewrites contain no secret. Private SSH submodules can use the
+    // credential only after becoming HTTPS requests inside its scope.
+    [`url.${base}.insteadOf`, `git@${url.hostname}:`],
+    [`url.${base}.insteadOf`, `ssh://git@${url.hostname}/`],
+    [`url.${base}.insteadOf`, `ssh://${url.hostname}/`],
+    // The opposite rewrite, https:// to ssh, is a common user setting that this
+    // clone must not follow: only HTTPS is allowed above, so git would fail with
+    // "transport 'ssh' not allowed". Git applies the longest matching insteadOf,
+    // so mapping the repository and its namespace onto themselves outranks a
+    // broader rule in the user's global or system config. A rule of exactly the
+    // same length as ours is still ordered by config scope and can win.
+    [`url.${repoUrl}.insteadOf`, repoUrl],
+    [`url.${namespaceUrl}.insteadOf`, namespaceUrl],
+  ];
+  const baseInvocation = invocation(
+    url.href,
+    [
+      TERMINAL_PROMPT,
+      ["GIT_ASKPASS", "/bin/false", false],
+      // Also override per-protocol ambient host allowances. Approved SSH URLs
+      // are rewritten to HTTPS before Git applies this transport policy.
+      ["GIT_ALLOW_PROTOCOL", "https", false],
+      ["OPENSHIP_GIT_HOST", url.host.toLowerCase(), true],
+      ["OPENSHIP_GIT_NAMESPACE", namespace, true],
+      [
+        "OPENSHIP_GIT_REPOSITORIES",
+        allowed?.map((repo) => `${namespace}/${repo}`).join(" ") ?? "",
+        true,
+      ],
+      ["OPENSHIP_GIT_USERNAME", pair.username, true],
+      ["OPENSHIP_GIT_PASSWORD", pair.password, true],
+    ],
+    false,
+  );
+  // Git propagates -c configuration to submodule children. This avoids raising
+  // the minimum Git version for server builds (GIT_CONFIG_COUNT needs 2.31).
+  const credArgs = settings.flatMap(([key, value]) => ["-c", `${key}=${value}`]);
+  return { ...baseInvocation, credArgs, credFlag: credArgs.map(sq).join(" ") };
+}
+
 /**
  * Build the clone invocation for the given credential.
  * Priority: ssh → relay helper → ambient → token/public.
@@ -224,7 +343,8 @@ export function assembleGitClone(auth: GitCloneAuth): GitCloneInvocation {
     let url: URL;
     try {
       url = new URL(auth.repoUrl);
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "adapters/runtime/git-clone");
       throw new Error("Git credential forwarding requires an absolute HTTPS repository URL");
     }
     if (url.protocol !== "https:") {
@@ -281,8 +401,14 @@ export function assembleGitClone(auth: GitCloneAuth): GitCloneInvocation {
     return invocation(auth.repoUrl, [TERMINAL_PROMPT], false);
   }
 
-  // Token / public: token (if any) in the URL; disable host credential helpers
-  // so the URL token is the only auth (GIT_ASKPASS=/bin/echo fails fast).
+  // One helper for parent and recursive submodule clones. App grants stay exact;
+  // user tokens retain their GitHub permissions within the same host/namespace.
+  // Tokens never live in origin URLs or host-wide credential configuration.
+  if (
+    auth.gitToken?.trim() &&
+    (auth.gitTokenRepositories !== undefined || /^https:\/\//i.test(auth.repoUrl.trimStart()))
+  )
+    return scopedTokenInvocation(auth);
   return invocation(
     injectGitToken(auth.repoUrl, auth.gitToken),
     [TERMINAL_PROMPT, ["GIT_ASKPASS", "/bin/echo", false]],

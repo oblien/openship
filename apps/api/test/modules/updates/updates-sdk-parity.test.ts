@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import { DockerRuntime } from "@repo/adapters";
 import {
   seedOwner,
   installFakeRunner,
@@ -21,7 +22,7 @@ import { handleApiError } from "../../../src/middleware/error-handler";
 
 // Keep the repositories, cache, drift comparison, policy and HTTP adapters real.
 // Only the external upstream request and actual redeployment are replaced.
-const provider = vi.hoisted(() => ({ poll: vi.fn(), redeploy: vi.fn() }));
+const provider = vi.hoisted(() => ({ poll: vi.fn(), redeploy: vi.fn(), deploy: vi.fn(), runtime: vi.fn() }));
 vi.mock("@repo/platform/engine/modules/projects/project-crud.service", async (original) => ({
   ...(await original<object>()),
   resolveUpstreamDrift: provider.poll,
@@ -29,6 +30,11 @@ vi.mock("@repo/platform/engine/modules/projects/project-crud.service", async (or
 vi.mock("@repo/platform/engine/modules/deployments/build.service", async (original) => ({
   ...(await original<object>()),
   redeployBuildSession: provider.redeploy,
+  triggerDeployment: provider.deploy,
+}));
+
+vi.mock("@repo/platform/engine/lib/deployment-runtime", async original => ({
+  ...await original<object>(), withDeploymentRuntime: provider.runtime,
 }));
 
 installFakeRunner();
@@ -48,6 +54,8 @@ beforeEach(() => {
     latestMessage: "Next version",
   }));
   provider.redeploy.mockReset();
+  provider.deploy.mockReset();
+  provider.runtime.mockReset().mockRejectedValue(new Error("runtime unavailable"));
 });
 
 async function clients(owner: SeededOwner) {
@@ -183,6 +191,51 @@ describe("updates shared SDK/HTTP operations", () => {
     expect(provider.redeploy).not.toHaveBeenCalled();
   });
 
+
+  it("carries a reviewed Compose revision through native and HTTP updates", async () => {
+    const owner = await seedOwner(), p = await project(owner, "reviewed-apply"), c = await clients(owner);
+    const composeRevision = "a".repeat(64);
+    provider.redeploy.mockResolvedValue({ project_id: p.id, deployment_id: "reviewed-deployment" });
+    for (const client of [c.native.updates, c.remote.updates]) await client.apply(p.id, { composeRevision });
+    expect(provider.redeploy).toHaveBeenCalledTimes(2);
+    for (const [, , input] of provider.redeploy.mock.calls) expect(input).toEqual({ trigger: "update", composeRevision });
+  });
+  it.each(["absent", "empty stream"] as const)("updates a webmail image with an %s request body", async body => {
+    const owner = await seedOwner(), p = await project(owner, `webmail-${body.replace(" ", "-")}`);
+    await repos.project.update(p.id, {
+      gitProvider: null, gitOwner: null, gitRepo: null, framework: "webmail", appTemplateId: "webmail",
+    });
+    const image = "ghcr.io/oblien/openship-webmail:latest";
+    const webmail = await repos.service.create({ projectId: p.id, name: "webmail", image, enabled: true });
+    await repos.service.upsertServiceDeployment({
+      deploymentId: p.activeDeploymentId!, serviceId: webmail.id, status: "success",
+      imageRef: image, imageDigest: `sha256:${"1".repeat(64)}`, containerId: "webmail-container",
+    });
+    provider.poll.mockResolvedValue({ supported: true, mode: "image", digestByRef: { [image]: `sha256:${"2".repeat(64)}` } });
+    provider.deploy.mockResolvedValue({ deployment: { id: "webmail-update" } });
+    const request = new Request(`http://openship.test/api/updates/${p.id}/apply`, {
+      method: "POST", headers: owner.auth, ...(body === "empty stream" ? { body: "" } : {}),
+    });
+    if (body === "empty stream") expect(request.body).not.toBeNull();
+    const response = await app.request(request);
+    expect(await response.json()).toEqual({ data: { success: true, project_id: p.id, deployment_id: "webmail-update" } });
+    expect(response.status).toBe(200);
+    expect(provider.deploy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ organizationId: owner.orgId, userId: owner.userId }), expect.objectContaining({
+      projectId: p.id, trigger: "update", serviceIds: [webmail.id], strictServiceScope: true,
+    }));
+    expect(provider.redeploy).not.toHaveBeenCalled();
+  });
+
+  it.each(["{", '{"composeRevision":false}'])("rejects malformed update input before deployment: %s", async body => {
+    const owner = await seedOwner(), p = await project(owner, "invalid-update-body");
+    const response = await app.request(`/api/updates/${p.id}/apply`, {
+      method: "POST", headers: { ...owner.auth, "content-type": "application/json" }, body,
+    });
+    expect(response.status).toBe(400);
+    expect(provider.redeploy).not.toHaveBeenCalled();
+    expect(provider.deploy).not.toHaveBeenCalled();
+  });
+
   it("retains the update trigger and records one audit through either interface", async () => {
     const owner = await seedOwner(),
       p = await project(owner, "apply"),
@@ -205,6 +258,82 @@ describe("updates shared SDK/HTTP operations", () => {
       .from(schema.auditEvent)
       .where(eq(schema.auditEvent.resourceId, p.id));
     expect(events).toHaveLength(2);
+  });
+
+  it("uses the same exact image-update scope through native SDK and HTTP", async () => {
+    const owner = await seedOwner(),
+      p = await project(owner, "images"),
+      c = await clients(owner);
+    await repos.project.update(p.id, { gitProvider: null, gitOwner: null, gitRepo: null });
+    const local = await repos.service.create({
+      projectId: p.id, name: "local", image: "my-app:custom", enabled: true,
+    });
+    const sidecar = await repos.service.create({
+      projectId: p.id, name: "sidecar", image: "redis:7-alpine", enabled: true,
+    });
+    for (const [service, digest] of [[local, null], [sidecar, `sha256:${"1".repeat(64)}`]] as const) {
+      await repos.service.upsertServiceDeployment({
+        deploymentId: p.activeDeploymentId!, serviceId: service.id, status: "success",
+        imageRef: service.image, imageDigest: digest, containerId: `container-${service.id}`,
+      });
+    }
+    provider.poll.mockResolvedValue({
+      supported: true, mode: "image",
+      digestByRef: { "my-app:custom": null, "redis:7-alpine": `sha256:${"2".repeat(64)}` },
+    });
+    provider.deploy.mockResolvedValue({ deployment: { id: "image-update" } });
+    for (const client of [c.native.updates, c.remote.updates]) {
+      expect(await client.apply(p.id)).toEqual({ success: true, project_id: p.id, deployment_id: "image-update" });
+    }
+    expect(provider.deploy).toHaveBeenCalledTimes(2);
+    for (const [ctx, input] of provider.deploy.mock.calls) {
+      expect(ctx).toMatchObject({ organizationId: owner.orgId, userId: owner.userId });
+      expect(input).toMatchObject({
+        projectId: p.id, trigger: "update", serviceIds: [sidecar.id], strictServiceScope: true,
+      });
+    }
+    expect(provider.redeploy).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("carries observed image drift through real repositories, HTTP and native SDK (inspectable=%s)", async inspectable => {
+    const owner = await seedOwner(), p = await project(owner, `image-observation-${inspectable}`), c = await clients(owner);
+    await repos.project.update(p.id, { gitOwner: null, gitRepo: null });
+    const image = await repos.service.create({ projectId: p.id, name: "web", image: "nginx:alpine", enabled: true });
+    await repos.service.upsertServiceDeployment({
+      deploymentId: p.activeDeploymentId!, serviceId: image.id, status: "success",
+      imageRef: image.image, imageDigest: null, containerId: "observed-container",
+    });
+    provider.poll.mockResolvedValue({ supported: true, mode: "image", digestByRef: { "nginx:alpine": `sha256:${"b".repeat(64)}` } });
+    const runtime = await DockerRuntime.create({ transport: "socket" });
+    const oldImage = `sha256:${"1".repeat(64)}`, newImage = `sha256:${"2".repeat(64)}`;
+    vi.spyOn(runtime, "docker", "get").mockReturnValue({
+      getContainer: () => ({ inspect: async () => {
+        if (!inspectable) throw Object.assign(new Error("missing"), { statusCode: 404 });
+        return { Image: oldImage, State: { Status: "running", Running: true }, NetworkSettings: { Ports: {} }, HostConfig: {} };
+      } }),
+      getImage: (ref: string) => ({ inspect: async () => ({ Id: ref === oldImage ? oldImage : newImage, RepoDigests: [] }) }),
+    } as never);
+    provider.runtime.mockImplementation(async (deployment, read) => {
+      expect(deployment).toMatchObject({ organizationId: owner.orgId, projectId: p.id });
+      return read(runtime);
+    });
+    try {
+      for (const updates of [c.native.updates, c.remote.updates]) {
+        const result = await updates.list({ behindOnly: true });
+        expect(result).toHaveLength(1);
+        expect(result[0]).toMatchObject({ projectId: p.id, behind: inspectable, unverified: !inspectable,
+          detail: { services: [expect.objectContaining({ unknown: !inspectable })] },
+        });
+        if (!inspectable) await expect(updates.apply(p.id)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      }
+      expect(await c.native.projects.getCommitStatus(p.id)).toMatchObject({
+        supported: true, mode: "image", unverified: !inspectable,
+        services: [expect.objectContaining({ unknown: !inspectable })],
+      });
+      const stored = await repos.service.listByDeployment(p.activeDeploymentId!);
+      expect(stored[0].imageDigest).toBeNull();
+      expect(provider.deploy).not.toHaveBeenCalled();
+    } finally { await runtime.dispose(); }
   });
 
   it("refuses undeployed updates, invalid inputs and revoked membership before provider work", async () => {

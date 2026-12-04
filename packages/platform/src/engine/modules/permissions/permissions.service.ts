@@ -1,11 +1,12 @@
-import type { PermissionGrantInput, InviteWithGrantsInput } from "@repo/contracts";
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import type { PermissionGrantInput, InviteWithGrantsInput, PermissionAccessRequest, PermissionAccessRequestInput } from "@repo/contracts";
 import { assertAccountMutation, assertOrgAdmin, createInvitationWithGrants, materializeForUser, lockOrganization } from "./organization.service";
 import { db, schema, eq, and, type DatabaseTransaction } from "@repo/db";
 import { createResourceGrantRepo } from "@repo/db/repos";
 import { withInvitationLifecycleLock } from "../../lib/invitation-lifecycle-lock";
 import { listAuthorizedProjects } from "../../lib/authorized-projects";
 import { checkPermissionOnResource } from "../../lib/authorization";
-import { canUseGitHubRepo } from "../github/github-access";
+import { gitGrantProvider, gitGrantTarget } from "../git/provider";
 /**
  * Permissions controller — team management + per-resource grants.
  *
@@ -28,7 +29,6 @@ import { buildBackgroundContext } from "../../lib/background-context";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { auth } from "@repo/platform/engine/lib/auth";
 import { resolveOrgOwner } from "@repo/platform/engine/lib/org-actor";
-import { createGitHubSource } from "@repo/platform/engine/modules/github/sources/index";
 import { fetchOrgCloudProjects } from "@repo/platform/engine/lib/cloud/projects";
 import { resolveOrgCloudUserId } from "@repo/platform/engine/lib/cloud/transport";
 import { env } from "@repo/platform/engine/config/index";
@@ -47,6 +47,18 @@ import {
 } from "@repo/core";
 
 // ─── Constants + helpers ────────────────────────────────────────────────────
+
+/** Identity-gated, stateless preview. Only the user's ordinary consent flow can grant access. */
+export async function requestAccess(ctx: ExecutionContext, input: PermissionAccessRequestInput): Promise<PermissionAccessRequest> {
+  return {
+    kind: "permission_request", granted: false,
+    reason: input.reason, access: input.access,
+    organizationId: ctx.organizationId,
+    clientId: ctx.principalKind === "oauth" && ctx.sessionId?.startsWith("oauth:")
+      ? ctx.sessionId.slice("oauth:".length) : null,
+    reviewPath: ctx.principalKind === "pat" ? "/settings?tab=tokens" : "/settings?tab=mcp",
+  };
+}
 
 // The grantable surface lives in lib/grantable-types.ts so the satisfiability
 // ratchet test can bind to the same list this endpoint validates against — a copy
@@ -88,7 +100,7 @@ async function resourceBelongsToOrg(
         // proxy stays the authoritative existence gate. Mirrors the permission
         // resolver's cloud fallback.
         if (env.CLOUD_MODE || fixedScope) return false;
-        const linked = await resolveOrgCloudUserId(organizationId).catch(() => null);
+        const linked = await resolveOrgCloudUserId(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/permissions/permissions.service"); return null; });
         return !!linked;
       }
       case "server":
@@ -107,7 +119,8 @@ async function resourceBelongsToOrg(
         // caller short-circuits the "*" id before reaching here.
         return false;
     }
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/permissions/permissions.service");
     return false;
   }
 }
@@ -124,7 +137,7 @@ export async function orgMeta(ctx: ExecutionContext) {
   const org = await repos.organization.findById(organizationId);
   const members = await repos.member
     .listByOrganization(organizationId)
-    .catch(() => []);
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/permissions/permissions.service"); return []; });
   return {
       organizationId,
       isTeam: org?.isTeam === true,
@@ -203,7 +216,8 @@ export async function listResources(ctx: ExecutionContext, input: { type: string
   }
 
   if (type === "server") {
-    const list = await permittedRows(ctx, "server", await repos.server.listByOrganization(organizationId));
+    const servers = await repos.server.listByOrganization(organizationId, true);
+    const list = await permittedRows(ctx, "server", servers.filter(server => env.CLOUD_MODE === !!server.workspaceId));
     return list.map((s) => ({
         id: s.id,
         label: s.name || s.sshHost || s.id,
@@ -216,10 +230,10 @@ export async function listResources(ctx: ExecutionContext, input: { type: string
     // that has mail provisioning enabled by joining through server.
     const servers = await repos.server
       .listByOrganization(organizationId)
-      .catch(() => []);
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/permissions/permissions.service"); return []; });
     const mailRows: Array<{ id: string; label: string }> = [];
     for (const s of await permittedRows(ctx, "mail_server", servers)) {
-      const mail = await repos.mailServer.get(s.id).catch(() => null);
+      const mail = await repos.mailServer.get(s.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/permissions/permissions.service"); return null; });
       if (mail) {
         mailRows.push({ id: s.id, label: s.name || s.sshHost || s.id });
       }
@@ -236,7 +250,9 @@ export async function listResources(ctx: ExecutionContext, input: { type: string
       }));
   }
 
-  if (type === "github_installation" || type === "github_repository") {
+
+  const provider = gitGrantProvider(type);
+  if (provider) {
     assertOrgAdmin(ctx);
     // This branch fetches the FULL org repo/account list as the owner, so
     // it MUST NOT be reachable by a regular member — the /resources route
@@ -246,7 +262,7 @@ export async function listResources(ctx: ExecutionContext, input: { type: string
     // per-member visibility filter that the github controller applies.
     const requester = await repos.member
       .find(organizationId, ctx.userId)
-      .catch(() => null);
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/permissions/permissions.service"); return null; });
     if (!requester || (requester.role !== "owner" && requester.role !== "admin")) {
       throw responseError({ error: "Forbidden" }, 403);
     }
@@ -255,38 +271,15 @@ export async function listResources(ctx: ExecutionContext, input: { type: string
     // unfiltered; per-member filtering lives only in the github controller.
     // One call yields both accounts (orgs/installations, keyed by login)
     // and repos (keyed by "owner/repo" — the exact grant resourceIds).
-    const owner = await resolveOrgOwner(organizationId).catch(() => null);
+    const owner = await resolveOrgOwner(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/permissions/permissions.service"); return null; });
     if (!owner) return [];
     const ownerCtx = buildBackgroundContext({
       userId: owner.userId,
       organizationId,
       label: "permissions:github-catalog",
     });
-    const source = await createGitHubSource(ownerCtx).catch(() => null);
-    if (!source) return [];
-
-    if (type === "github_installation") {
-      const home = await source.getHome().catch(() => ({ accounts: [], repos: [] }));
-      return (home.accounts ?? []).map((a) => ({
-          id: a.login,
-          label: a.login,
-          meta: { type: a.type },
-        }));
-    }
-
-    // github_repository. `?owner=<login>` narrows to one org's repos (the tree
-    // picker's per-org lazy load) via listReposForOwner — which returns that
-    // org's full list, not just the primary installation's repos that getHome
-    // surfaces. No owner → fall back to the primary-installation repos.
-    const ownerParam = input.owner;
-    const repoList = ownerParam
-      ? (await source.listReposForOwner(ownerParam).catch(() => null)) ?? []
-      : (await source.getHome().catch(() => ({ repos: [] }))).repos ?? [];
-    return repoList.map((r) => ({
-        id: r.full_name,
-        label: r.full_name,
-        meta: r.private ? { visibility: "private" } : { visibility: "public" },
-      }));
+    return provider.grantResources(ownerCtx, type === provider.grantTypes.namespace ? "namespace" : "repository", input.owner)
+      .catch((error) => { observeCaughtError(error, "platform/engine/modules/permissions/permissions.service"); return []; });
   }
 
   return [];
@@ -325,7 +318,7 @@ export async function createTeamOrg(ctx: ExecutionContext, body: { name: string;
       body: { name, slug, userId, keepCurrentActiveOrganization: true },
     })
     .catch((err: unknown) => {
-      console.error("[create-team-org] Better Auth createOrganization failed:", err);
+      errorDiagnostics.error("platform/engine/modules/permissions/permissions.service", "[create-team-org] Better Auth createOrganization failed:", err);
       return null;
     });
 
@@ -530,7 +523,7 @@ export async function replaceGrants(ctx: ExecutionContext, body: { userId: strin
     const resourceGrants = createResourceGrantRepo(tx);
   const existing = await resourceGrants.listByMember(organizationId, body.userId);
   const existingByKey = new Map(existing.map((g) => [`${g.resourceType}:${g.resourceId}`, g]));
-  const permsKey = (p: Permission[]) => [...p].sort().join(",");
+  const permsKey = (p: readonly string[]) => [...p].sort().join(",");
 
   for (const g of existing) {
     if (!desired.has(`${g.resourceType}:${g.resourceId}`)) {
@@ -657,9 +650,8 @@ export async function listInvitations(ctx: ExecutionContext) {
  *   grants?: { resourceType, resourceId, permissions[] }[]
  * }
  *
- * One-call invite. Wraps Better Auth's inviteMember + persists
- * pending grants. On accept, the accept-invite page calls
- * /invitations/:id/materialize which upserts resource_grant rows.
+ * Creates the invitation and its pending grants through the shared service.
+ * Acceptance commits membership and resource grants in one transaction.
  *
  * For role !== "restricted", any provided grants are stored but won't
  * affect access (the permission resolver short-circuits non-restricted
@@ -697,13 +689,13 @@ export async function normalizeGrants(ctx: ExecutionContext, input: readonly Per
     if (!permissions.length) continue;
     if (isOrgSingletonResourceType(resourceType) && resourceId !== "*")
       throw responseError({ error: `${resourceType} is granted for the whole organization — use "*" as the resource id`, code: "SINGLETON_REQUIRES_WILDCARD" }, 400);
-    const github = resourceType === "github_installation" || resourceType === "github_repository";
-    if (resourceId !== "*" && !github && !isOrgSingletonResourceType(resourceType) &&
+    const provider = gitGrantProvider(resourceType);
+    if (resourceId !== "*" && !provider && !isOrgSingletonResourceType(resourceType) &&
         !(await resourceBelongsToOrg(resourceType, resourceId, ctx.organizationId, ctx.scopeMode === "fixed")))
       throw responseError({ error: `Resource not in this organization: ${resourceType}/${resourceId}`, code: "RESOURCE_NOT_IN_ORG" }, 400);
     const action = permissions.includes("admin") ? "admin" : permissions.includes("write") ? "write" : "read";
-    const allowed = github
-      ? await canUseGitHubRepo(ctx, { owner: resourceId.split("/")[0]!, repo: resourceType === "github_repository" ? resourceId.split("/")[1] ?? null : null }, action === "read" ? "read" : "write", { ownerLevel: "authority" })
+    const allowed = provider
+      ? await provider.access.canUse(ctx, gitGrantTarget(provider, resourceType, resourceId), action === "read" ? "read" : "write", { ownerLevel: "authority" })
       : await checkPermissionOnResource(ctx, { resourceType, resourceId, action });
     if (!allowed) throw responseError({ error: "The requested grant exceeds your access", code: "GRANT_EXCEEDS_ACCESS" }, 403);
     const scope = parseSourceAccessScope(raw.scope ? JSON.stringify(raw.scope) : null);

@@ -1,3 +1,6 @@
+import type { GitOperations } from "@repo/contracts";
+import type { ReferralOperations } from "@repo/contracts";
+import type { ActionOperations } from "@repo/contracts";
 import { createDeploymentHandle, type DeploymentHandle } from "./deployment-handle";
 import {
   UnauthorizedError,
@@ -99,7 +102,11 @@ export interface ScopedShip {
   readonly backupDestinations: BackupDestinationOperations;
   readonly backups: BackupOperations;
   readonly billing: BillingOperations;
+  readonly referralProgram: ReferralOperations;
+  /** @deprecated Use referralProgram. */
+  readonly affiliates: ReferralOperations;
   readonly notices: NoticeOperations;
+  readonly git: GitOperations;
   readonly github: GitHubOperations;
   readonly permissions: PermissionOperations;
   readonly tokens: TokenOperations;
@@ -111,6 +118,7 @@ export interface ScopedShip {
   readonly issues: IssueOperations;
   readonly analytics: AnalyticsOperations;
   readonly jobs: JobOperations;
+  readonly actions: ActionOperations;
   deployment(id: string): DeploymentHandle;
   deploy(input: DeploySourceInput): Promise<SourceDeploymentResult>;
 }
@@ -377,6 +385,7 @@ function createAttachedShip<Assertion>({
       const dns = bindGroup(platform.dns) satisfies DnsOperations;
       const credentials = bindGroup(platform.credentials) satisfies CredentialOperations;
       const {
+        openSecurityRunEvents,
         openInstallStream,
         openInstallEvents,
         openMonitor,
@@ -391,6 +400,13 @@ function createAttachedShip<Assertion>({
       } = platform.servers;
       const servers = Object.freeze({
         ...bindGroup(serverResources),
+        async *securityRunEvents(id, runId, options = {}) {
+          const source = await openSecurityRunEvents(await resolveContext(), id, runId, { ...options });
+          for await (const event of source.data) {
+            await resolveContext();
+            yield event;
+          }
+        },
         async *managedNetworkPreparationEvents(id, options = {}) {
           const source = await openManagedNetworkPreparationEvents(await resolveContext(), id, {
             ...options,
@@ -523,6 +539,7 @@ function createAttachedShip<Assertion>({
           }
         },
       } satisfies BackupOperations);
+      const referralProgram = bindGroup(platform.referralProgram);
       return Object.freeze({
         organizationId,
         deployments,
@@ -538,7 +555,10 @@ function createAttachedShip<Assertion>({
         backupDestinations: bindGroup(platform.backupDestinations),
         backups,
         billing: bindGroup(platform.billing),
+        referralProgram,
+        affiliates: referralProgram,
         notices: bindGroup(platform.notices),
+        git: bindGroup(platform.git),
         github: bindGroup(platform.github),
         permissions: bindGroup(platform.permissions),
         tokens: bindGroup(platform.tokens),
@@ -550,6 +570,7 @@ function createAttachedShip<Assertion>({
         issues: bindGroup(platform.issues),
         analytics,
         jobs,
+        actions: bindGroup(platform.actions),
         deployment: (id: string) => createDeploymentHandle(deployments, id),
         deploy: (input: DeploySourceInput) =>
           deploySourceWorkflow({ deployments, projects, sources }, snapshotSourceInput(input)),

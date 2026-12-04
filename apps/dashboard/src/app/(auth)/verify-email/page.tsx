@@ -1,5 +1,6 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { Suspense, useEffect, useState } from "react";
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import OTPInput from "@/components/shared/OTPInput";
 import { isNetworkError } from "@/lib/api";
+import { buildAuthPageHref } from "@/lib/cloud-auth";
 
 export default function VerifyEmailPage() {
   return (
@@ -31,8 +33,11 @@ function VerifyEmailContent() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
   const emailParam = searchParams.get("email") ?? "";
+  const fromSignup = searchParams.get("signup") === "1";
   const { toast } = useToast();
   const { t } = useI18n();
+  const loginHref = buildAuthPageHref("/login", searchParams);
+  const resetHref = buildAuthPageHref("/forgot-password", searchParams);
 
   const [status, setStatus] = useState<"pending" | "verifying" | "verified" | "error">(
     token ? "verifying" : "pending",
@@ -61,6 +66,7 @@ function VerifyEmailContent() {
           setStatus("verified");
         }
       } catch (err) {
+        observeCaughtError(err, "dashboard/app/(auth)/verify-email/page");
         if (cancelled) return;
         setStatus("error");
         setErrorMessage(
@@ -110,6 +116,7 @@ function VerifyEmailContent() {
         setCode("");
       }
     } catch (err) {
+      observeCaughtError(err, "dashboard/app/(auth)/verify-email/page");
       setErrorMessage(
         isNetworkError(err) ? t.auth.errors.serverUnreachable : t.auth.errors.verificationFailed,
       );
@@ -140,6 +147,7 @@ function VerifyEmailContent() {
         toast("success", t.auth.errors.verificationSent);
       }
     } catch (err) {
+      observeCaughtError(err, "dashboard/app/(auth)/verify-email/page");
       const msg = isNetworkError(err)
         ? t.auth.errors.serverUnreachable
         : t.auth.errors.resendFailed;
@@ -173,7 +181,7 @@ function VerifyEmailContent() {
         description={t.auth.verifyEmail.verifiedDescription}
         email={verifiedEmail}
         actionLabel={t.auth.verifyEmail.verifiedAction}
-        actionHref="/login"
+        actionHref={loginHref}
       />
     );
   }
@@ -199,7 +207,7 @@ function VerifyEmailContent() {
               </Button>
             )}
             <Button asChild>
-              <Link href="/login">{t.auth.verifyEmail.signIn}</Link>
+              <Link href={loginHref}>{t.auth.verifyEmail.signIn}</Link>
             </Button>
           </div>
         </div>
@@ -215,11 +223,14 @@ function VerifyEmailContent() {
           <UiIcon name="mail" className="size-6 text-foreground" />
         </div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t.auth.verifyEmail.pendingTitle}
+          {fromSignup ? t.auth.verifyEmail.signupTitle : t.auth.verifyEmail.pendingTitle}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {emailParam
-            ? interpolate(t.auth.verifyEmail.pendingSentTo, { email: emailParam })
+            ? interpolate(
+                fromSignup ? t.auth.verifyEmail.signupSentTo : t.auth.verifyEmail.pendingSentTo,
+                { email: emailParam },
+              )
             : t.auth.verifyEmail.pendingGeneric}
         </p>
 
@@ -258,10 +269,17 @@ function VerifyEmailContent() {
         </p>
 
         <p className="mt-6 text-sm text-muted-foreground">
-          <Link href="/login" className="font-medium text-foreground transition-colors hover:underline">
-            {t.auth.verifyEmail.backToSignIn}
+          {t.auth.register.hasAccount}{" "}
+          <Link href={loginHref} className="font-medium text-foreground transition-colors hover:underline">
+            {t.auth.register.signIn}
           </Link>
         </p>
+        <Link
+          href={resetHref}
+          className="mt-2 inline-block text-sm text-muted-foreground transition-colors hover:text-foreground hover:underline"
+        >
+          {t.auth.forgotPassword.title}
+        </Link>
       </div>
     </AuthShell>
   );

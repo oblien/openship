@@ -1,9 +1,11 @@
-import * as githubService from "../github/github.service";
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { gitRepository } from "../git/provider";
+import type { GitReadOptions, GitRepository } from "../git/types";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import type { RepoFile } from "../../lib/stack-detector";
 import type { RepoTreeEntry } from "../../lib/project-root-detector";
 
-// GitHub reader behind the ProjectReader interface. Its local-filesystem
+// Provider-backed reader behind the ProjectReader interface. Its local-filesystem
 // counterpart lives in local-source.ts (self-hosted only) so node:fs never
 // enters the cloud module graph.
 export interface ProjectReader {
@@ -18,14 +20,20 @@ export function createGitHubReader(
   owner: string,
   repo: string,
   branch: string,
+  opts: GitReadOptions = {},
 ): ProjectReader {
+  return createGitReader(gitRepository(ctx, { provider: "github", namespace: owner, name: repo }, opts), branch);
+}
+
+export function createGitReader(repository: GitRepository, branch: string): ProjectReader {
   let treePromise: Promise<RepoTreeEntry[]> | null = null;
 
   const readText = async (path: string) => {
     try {
-      const file = await githubService.getFileContent(ctx, owner, repo, path, { branch });
+      const file = await repository.file(path, branch);
       return file?.content;
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/project-reader");
       return undefined;
     }
   };
@@ -33,18 +41,9 @@ export function createGitHubReader(
   return {
     listDirectory: async (path: string) => {
       try {
-        const contents = await githubService.listFiles(ctx, owner, repo, {
-          branch,
-          ...(path ? { path } : {}),
-        });
-
-        return Array.isArray(contents)
-          ? contents.map((file) => ({
-              name: file.name,
-              type: file.type === "dir" ? "dir" : "file",
-            }))
-          : [];
-      } catch {
+        return await repository.files(path, branch);
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/project-reader");
         return [];
       }
     },
@@ -60,7 +59,7 @@ export function createGitHubReader(
     },
     listTree: async () => {
       if (!treePromise) {
-        treePromise = githubService.listRepositoryTree(ctx, owner, repo, { branch });
+        treePromise = repository.tree(branch);
       }
       return treePromise;
     },

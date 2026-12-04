@@ -5,15 +5,20 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 import React from 'react';
 import Link from 'next/link';
 import { useI18n } from '@/components/i18n-provider';
-import { ProjectIllustration } from '@/components/overview/ProjectIllustration';
+import { FeatureIllustration } from '@repo/ui/illustrations';
+import { usePlatform } from '@/context/PlatformContext';
 
 const EmptyState: React.FC = () => {
   const { t } = useI18n();
+  const { selfHosted } = usePlatform();
   const emptyState = t.dashboard.pages.projects.emptyState;
 
   return (
     <div className="py-16 text-center">
-      <ProjectIllustration className="relative mx-auto mb-8 h-44 w-64" />
+      <FeatureIllustration
+        name="app-catalog"
+        className="illustration-color mx-auto mb-6 h-auto w-20"
+      />
 
       <h3 className="text-2xl font-medium text-foreground/80 mb-2" style={{ letterSpacing: "-0.2px" }}>
         {emptyState.title}
@@ -30,13 +35,15 @@ const EmptyState: React.FC = () => {
           <UiIcon name="plus" className="size-4" />
           {emptyState.createProject}
         </Link>
-        <Link
-          href="/library"
-          className="inline-flex items-center gap-2 px-6 py-3 bg-muted/50 text-foreground text-sm font-medium rounded-xl hover:bg-muted transition-colors"
-        >
-          <UiIcon name="git-branch" className="size-4" />
-          {emptyState.browseTemplates}
-        </Link>
+        {selfHosted && (
+          <Link
+            href="/library"
+            className="inline-flex items-center gap-2 px-6 py-3 bg-muted/50 text-foreground text-sm font-medium rounded-xl hover:bg-muted transition-colors"
+          >
+            <UiIcon name="git-branch" className="size-4" />
+            {emptyState.browseTemplates}
+          </Link>
+        )}
       </div>
 
       {/* Feature highlights - Clean minimal cards */}

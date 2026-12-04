@@ -16,6 +16,7 @@ const {
   requireCloudMock,
   draftMock,
   listServicesMock,
+  customTemplateMock,
 } = vi.hoisted(() => ({
   createProjectMock: vi.fn(),
   createServiceMock: vi.fn(),
@@ -24,7 +25,11 @@ const {
   requireCloudMock: vi.fn(),
   draftMock: vi.fn(),
   listServicesMock: vi.fn(),
+  customTemplateMock: vi.fn(),
 }));
+
+// Exercise the installer that introduces catalog entrypoint overrides.
+vi.mock("@repo/platform/engine/lib/release-dist", () => ({ readApiVersion: () => "0.9.2" }));
 
 vi.mock("@repo/db", () => ({
   repos: {
@@ -36,9 +41,10 @@ vi.mock("@repo/db", () => ({
     },
     service: {
       listByProject: listServicesMock,
+      seedDraftAppResourceDefaults: async () => [],
     },
     customAppTemplate: {
-      findByAppId: async () => undefined,
+      findByAppId: customTemplateMock,
       listByOrg: async () => [],
     },
   },
@@ -56,6 +62,10 @@ vi.mock("@repo/platform/engine/modules/services/service.service", () => ({
 
 vi.mock("@repo/platform/engine/lib/cloud/require-cloud", () => ({
   requireCloud: requireCloudMock,
+}));
+
+vi.mock("@repo/platform/engine/lib/cloud-workspace-scope", () => ({
+  workspaceForServer: async () => ({ workspace: { id: "cloud-workspace" }, server: { id: "cloud-server" } }),
 }));
 
 import {
@@ -96,6 +106,7 @@ const install = (routes?: InstallAppRoute[]) =>
 beforeEach(() => {
   vi.clearAllMocks();
   draftMock.mockResolvedValue(undefined);
+  customTemplateMock.mockResolvedValue(undefined);
   listServicesMock.mockResolvedValue([
     { id: "svc-backend", name: "backend" },
     { id: "svc-dashboard", name: "dashboard" },
@@ -103,13 +114,225 @@ beforeEach(() => {
   createProjectMock.mockResolvedValue({ id: "p1", slug: "convex", name: "Convex" });
   createServiceMock.mockResolvedValue({ id: "svc" });
   updateServiceMock.mockResolvedValue(undefined);
-  setEnvMock.mockResolvedValue(undefined);
+  setEnvMock.mockImplementation(async (_ctx, _project, _service, data) => {
+    const keys = data.vars.map((v: { key: string }) => v.key);
+    if (new Set(keys).size !== keys.length) throw new Error("duplicate-env-key");
+  });
   requireCloudMock.mockResolvedValue(undefined);
   // The catalog overlay refresh is fire-and-forget; keep it off the network.
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
 });
 
+it("installs generic Cloud webmail with encrypted client secrets and no managed-mail service", async () => {
+  listServicesMock.mockResolvedValue([{ id: "svc-webmail", name: "webmail" }]);
+  await installApp(ctx, {
+    templateId: "webmail",
+    serverId: "cloud-server",
+    deployTarget: "cloud",
+    routes: [{ service: "webmail", port: 4080, mode: "free" }],
+  });
+  expect(createServiceMock).toHaveBeenCalledOnce();
+  expect(createServiceMock.mock.calls[0]?.[2]).toMatchObject({
+    name: "webmail", image: getAppTemplate("webmail")!.services![0].image,
+  });
+  const vars = setEnvMock.mock.calls.find(call => call[2] === "svc-webmail")?.[3].vars;
+  for (const key of ["SESSION_ENCRYPTION_KEY", "BRANDING_ADMIN_TOKEN"]) {
+    expect(vars).toContainEqual({ key, isSecret: true, value: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  }
+});
+
+it.each(["self-hosted", "cloud"] as const)(
+  "installs Radicale through the shared app pipeline with mailbox auth and domain routing (%s)",
+  async (mode) => {
+    const template = getAppTemplate("radicale")!;
+    listServicesMock.mockResolvedValue([{ id: "svc-radicale", name: "radicale" }]);
+    await installApp(ctx, {
+      templateId: "radicale",
+      ...(mode === "cloud" ? { serverId: "cloud-server", deployTarget: "cloud" as const } : {}),
+      config: { IMAP_HOST: "mail.example.com" },
+      routes: [
+        { service: "radicale", port: 5232, mode: "custom", customDomain: "dav.example.com" },
+      ],
+    });
+    expect(createServiceMock).toHaveBeenCalledOnce();
+    expect(createServiceMock.mock.calls[0]?.[2]).toMatchObject({
+      name: "radicale",
+      image: template.services![0]!.image,
+      commandArgv: template.services![0]!.commandArgv,
+      advanced: { entrypoint: template.services![0]!.entrypointArgv },
+      volumes: ["radicale_data:/var/lib/radicale"],
+      ports: [],
+      publicEndpoints: [{ port: 5232, domainType: "custom", customDomain: "dav.example.com" }],
+    });
+    expect(setEnvMock.mock.calls.find((call) => call[2] === "svc-radicale")?.[3].vars).toEqual([
+      { key: "IMAP_HOST", value: "mail.example.com", isSecret: false },
+    ]);
+  },
+);
+
+it.each(["self-hosted", "cloud"] as const)(
+  "installs WordPress from its official image with runtime setup and encrypted credentials (%s)",
+  async (mode) => {
+    listServicesMock.mockResolvedValue([
+      { id: "svc-wordpress", name: "wordpress" },
+      { id: "svc-wordpress-db", name: "wordpress-db" },
+    ]);
+    await installApp(ctx, {
+      templateId: "wordpress",
+      ...(mode === "cloud" ? { serverId: "cloud-server", deployTarget: "cloud" as const } : {}),
+      config: {
+        OPENSHIP_ADMIN_EMAIL: "owner@example.com",
+        OPENSHIP_SITE_TITLE: "Our site",
+        OPENSHIP_ADMIN_USER: "owner",
+      },
+      routes: [
+        { service: "wordpress", port: 80, mode: "custom", customDomain: "site.example.com" },
+      ],
+    });
+    const writes = (id: string) =>
+      setEnvMock.mock.calls.find((call) => call[2] === id)?.[3].vars as Array<{
+        key: string;
+        value: string;
+        isSecret: boolean;
+      }>;
+    const wordpress = writes("svc-wordpress");
+    expect(wordpress).toEqual(
+      expect.arrayContaining([
+        { key: "OPENSHIP_ADMIN_EMAIL", value: "owner@example.com", isSecret: false },
+        { key: "OPENSHIP_SITE_TITLE", value: "Our site", isSecret: false },
+        { key: "OPENSHIP_ADMIN_USER", value: "owner", isSecret: false },
+      ]),
+    );
+    const dbPassword = writes("svc-wordpress-db").find(
+      (field) => field.key === "MARIADB_PASSWORD",
+    )!;
+    expect(wordpress.find((field) => field.key === "WORDPRESS_DB_PASSWORD")).toMatchObject({
+      value: dbPassword.value,
+      isSecret: true,
+    });
+    expect(dbPassword.isSecret).toBe(true);
+    expect(wordpress.find((field) => field.key === "OPENSHIP_ADMIN_PASSWORD")).toMatchObject({
+      isSecret: true,
+      value: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(payloadFor("wordpress-db")).toMatchObject({
+      exposed: false,
+      publicEndpoints: [],
+      ports: [],
+    });
+    const service = createServiceMock.mock.calls.find((call) => call[2]?.name === "wordpress")![2];
+    expect(service).toMatchObject({
+      image: "wordpress:7.1.3-php8.3-apache",
+      commandArgv: ["sh", "/etc/openship/wordpress-start.sh", "apache2-foreground"],
+      advanced: { files: [expect.objectContaining({ path: "/etc/openship/wordpress-start.sh" })] },
+    });
+    expect(service.advanced.build).toBeUndefined();
+    expect(JSON.stringify(service.advanced.files)).not.toContain(dbPassword.value);
+    expect(JSON.stringify(service.advanced.files)).not.toContain(
+      wordpress.find((field) => field.key === "OPENSHIP_ADMIN_PASSWORD")!.value,
+    );
+  },
+);
+
+it.each(
+  ["paperless-ngx", "wiki-js", "homepage", "immich", "jellyfin"].flatMap((templateId) =>
+    ["self-hosted", "cloud"].map((mode) => ({ templateId, mode })),
+  ),
+)(
+  "installs $templateId with private dependencies and encrypted setup ($mode)",
+  async ({ templateId, mode }) => {
+    const template = getAppTemplate(templateId)!;
+    const services = template.services!;
+    listServicesMock.mockResolvedValue(
+      services.map((service) => ({ id: "svc-" + service.name, name: service.name })),
+    );
+    const endpoint = template.endpoints!.find((endpoint) => endpoint.kind === "http")!;
+    await installApp(ctx, {
+      templateId,
+      ...(mode === "cloud" ? { serverId: "cloud-server", deployTarget: "cloud" as const } : {}),
+      routes: [
+        {
+          service: endpoint.service,
+          port: endpoint.port,
+          mode: "custom",
+          customDomain: "app.example.com",
+        },
+      ],
+    });
+    const envWrites = new Map(
+      setEnvMock.mock.calls.map((call) => [
+        call[2],
+        call[3].vars as Array<{ key: string; value: string; isSecret: boolean }>,
+      ]),
+    );
+    const secretGroups = new Map<string, string>();
+    for (const spec of services) {
+      const service = createServiceMock.mock.calls.find((call) => call[2]?.name === spec.name)![2];
+      expect(service.image).toBe(spec.image);
+      expect(service.advanced.build).toBeUndefined();
+      expect(service.advanced.resources).toBeUndefined();
+      expect(service.commandArgv).toEqual(spec.commandArgv);
+      if (spec.entrypointArgv) expect(service.advanced.entrypoint).toEqual(spec.entrypointArgv);
+      if (spec.name !== endpoint.service)
+        expect(service).toMatchObject({ exposed: false, ports: [], publicEndpoints: [] });
+      const variables = envWrites.get("svc-" + spec.name) ?? [];
+      for (const field of template.configFields ?? []) {
+        if (field.service !== spec.name || !field.secret) continue;
+        const value = variables.find((value) => value.key === field.key)!;
+        expect(value.isSecret).toBe(true);
+        expect(value.value).toMatch(/^[a-f0-9]{64}$/);
+        expect(JSON.stringify(service.environment)).not.toContain(value.value);
+        expect(JSON.stringify(service.advanced.files ?? [])).not.toContain(value.value);
+        if (field.generateGroup) {
+          if (secretGroups.has(field.generateGroup))
+            expect(value.value).toBe(secretGroups.get(field.generateGroup));
+          else secretGroups.set(field.generateGroup, value.value);
+        }
+      }
+    }
+  },
+);
+
+it("installs Odoo's startup helper as runtime configuration without an image build", async () => {
+  listServicesMock.mockResolvedValue([
+    { id: "svc-odoo", name: "odoo" },
+    { id: "svc-odoo-db", name: "odoo-db" },
+  ]);
+  await installApp(ctx, {
+    templateId: "odoo",
+    config: { OPENSHIP_ADMIN_EMAIL: "owner@example.com" },
+  });
+  const service = createServiceMock.mock.calls.find((call) => call[2]?.name === "odoo")![2];
+  expect(service).toMatchObject({
+    image: "odoo:19.0-20260926",
+    commandArgv: ["python3", "/etc/openship/odoo-start.py"],
+    advanced: { files: [expect.objectContaining({ path: "/etc/openship/odoo-start.py" })] },
+  });
+  expect(service.advanced.build).toBeUndefined();
+  expect(payloadFor("odoo-db")).toMatchObject({ exposed: false, ports: [], publicEndpoints: [] });
+});
+
 describe("app install — routing comes from the operator's choice", () => {
+  it("persists Cloud Ghost without a domain as internal, and publishes only a chosen domain", async () => {
+    const input = { templateId: "ghost", serverId: "cloud-server" };
+    await installApp(ctx, { ...input, routes: [{ service: "ghost", port: 2368, mode: "port" }] });
+    expect(payloadFor("ghost")).toMatchObject({ exposed: false, publicEndpoints: [], ports: [] });
+    createServiceMock.mockClear();
+    await installApp(ctx, { ...input, routes: [{ service: "ghost", port: 2368, mode: "free" }] });
+    expect(payloadFor("ghost")).toMatchObject({
+      exposed: true,
+      ports: [],
+      publicEndpoints: [{ port: 2368, domainType: "free" }],
+    });
+    expect(payloadFor("ghost-db")).toMatchObject({ exposed: false, ports: [], publicEndpoints: [] });
+  });
+  it("keeps catalog resource recommendations advisory on self-hosted installs", async () => {
+    await installApp(ctx, { templateId: "supabase" });
+    expect(createServiceMock.mock.calls).toHaveLength(9);
+    expect(
+      createServiceMock.mock.calls.every((call) => call[2].advanced?.resources === undefined),
+    ).toBe(true);
+  });
   it("persists a custom domain and NO free route for the chosen endpoint", async () => {
     await install([
       { service: "backend", port: 3210, mode: "custom", customDomain: "API.Example.com" },
@@ -232,6 +455,16 @@ describe("app install — routing comes from the operator's choice", () => {
 });
 
 describe("installServicePorts", () => {
+  it("keeps Cloud No-domain endpoints private and removes stale host-port promises", () => {
+    const ghost = getAppTemplate("ghost")!.services!.find((svc) => svc.name === "ghost")!;
+    const routes = [{ service: "ghost", port: 2368, mode: "port" as const }];
+    expect(installServicePorts("ghost", ghost.ports, routes, ghost.ports, "cloud")).toEqual([]);
+    expect(
+      installServicePorts("ghost", ghost.ports, routes, ["0.0.0.0:8212:2368", "9000:9000"], "cloud"),
+    ).toEqual(["9000:9000"]);
+    expect(installServicePorts("ghost", ghost.ports, routes)).toEqual(["0.0.0.0:8212:2368"]);
+  });
+
   it("publishes Supabase Kong and gives its publicUrl token a real URL", () => {
     const kong = getAppTemplate("supabase")!.services!.find((svc) => svc.name === "kong")!;
     const ports = installServicePorts(kong.name, kong.ports, [
@@ -399,4 +632,112 @@ describe("serviceRoutingPatch", () => {
     expect(next.customDomain).toBe("mail.example.com");
     expect(next.domain).toBeNull();
   });
+});
+
+it("installs PostgreSQL with a fixed pgAdmin port and no hostname or Cloud requirement", async () => {
+  await installApp(ctx, {
+    templateId: "postgresql",
+    name: "PostgreSQL",
+    routes: [{ service: "pgadmin", port: 5050, mode: "port" }],
+  });
+  expect(payloadFor("pgadmin")).toMatchObject({
+    exposed: false,
+    publicEndpoints: [],
+    ports: ["0.0.0.0:5050:5050"],
+  });
+  expect(payloadFor("postgres")).toMatchObject({ exposed: false, publicEndpoints: [], ports: [] });
+  expect(requireCloudMock).not.toHaveBeenCalled();
+});
+
+// Validate the real API's uniqueness rule, which a no-op env mock used to miss.
+it("installs Appwrite with every generated credential and matching encrypted copies", async () => {
+  const template = getAppTemplate("appwrite")!;
+  listServicesMock.mockResolvedValue(
+    template.services!.map((s) => ({ id: `svc-${s.name}`, name: s.name })),
+  );
+  await installApp(ctx, { templateId: "appwrite" });
+  const writes = new Map(
+    setEnvMock.mock.calls.map((c) => [
+      c[2],
+      c[3].vars as Array<{ key: string; value: string; isSecret: boolean }>,
+    ]),
+  );
+  const value = (service: string, key: string) =>
+    writes.get(`svc-${service}`)?.find((v) => v.key === key);
+  for (const field of template.configFields!.filter((f) => f.generate)) {
+    expect(value(field.service, field.key)?.value).toMatch(/^[a-f0-9]{64}$/);
+  }
+  const password = value("postgresql", "POSTGRES_PASSWORD")!.value;
+  for (const service of [
+    "appwrite",
+    "appwrite-worker",
+    "appwrite-scheduler",
+    "appwrite-realtime",
+  ]) {
+    expect(value(service, "_APP_DB_PASS")).toEqual({
+      key: "_APP_DB_PASS",
+      value: password,
+      isSecret: true,
+    });
+    expect(value(service, "_APP_OPENSSL_KEY_V1")?.value).toBe(
+      value("appwrite", "OPENSHIP_ENCRYPTION_KEY")!.value,
+    );
+  }
+});
+
+it("deduplicates an interpolated secret also declared as a generated config field", async () => {
+  const template = structuredClone(getAppTemplate("appwrite")!);
+  template.id = "test-secret-alias";
+  template.services!.find(
+    (s) => s.name === "appwrite",
+  )!.environment!.OPENSHIP_ADMIN_PASSWORD =
+    "{{config:OPENSHIP_ADMIN_PASSWORD}}";
+  customTemplateMock.mockResolvedValue({ template });
+  listServicesMock.mockResolvedValue(
+    template.services!.map((s) => ({ id: `svc-${s.name}`, name: s.name })),
+  );
+  await installApp(ctx, { templateId: template.id });
+  const vars = setEnvMock.mock.calls.find((c) => c[2] === "svc-appwrite")![3]
+    .vars;
+  expect(
+    vars.filter((v: { key: string }) => v.key === "OPENSHIP_ADMIN_PASSWORD"),
+  ).toHaveLength(1);
+});
+
+function templateWithConfigPorts() {
+  const template = structuredClone(getAppTemplate("convex")!);
+  template.id = "config-ports-test";
+  template.configFields = [
+    { key: "HOST_PORT", service: "backend", label: "Host port", default: "8181" },
+    { key: "HTTP_PORT", service: "backend", label: "Container port", default: "8080" },
+  ];
+  template.services!.find(service => service.name === "backend")!.ports = ["{{config:HOST_PORT}}:{{config:HTTP_PORT}}/tcp"];
+  customTemplateMock.mockResolvedValue({ template });
+  return template;
+}
+
+it("substitutes port defaults before validating routes and preserves the cached template", async () => {
+  const template = templateWithConfigPorts();
+  await installApp(ctx, { templateId: template.id, routes: [{ service: "backend", port: 8080, mode: "port" }] });
+  expect(payloadFor("backend")?.ports).toEqual(["0.0.0.0:8181:8080/tcp"]);
+  expect(template.services![0]!.ports).toEqual(["{{config:HOST_PORT}}:{{config:HTTP_PORT}}/tcp"]);
+});
+
+it("uses supplied port values for both route validation and service creation", async () => {
+  const template = templateWithConfigPorts();
+  await installApp(ctx, {
+    templateId: template.id, config: { HOST_PORT: "9191", HTTP_PORT: "9090" },
+    routes: [{ service: "backend", port: 9090, mode: "port" }],
+  });
+  expect(payloadFor("backend")?.ports).toEqual(["0.0.0.0:9191:9090/tcp"]);
+});
+
+it("uses resolved authored ports when undoing port-only access on an adopted draft", async () => {
+  const template = templateWithConfigPorts();
+  draftMock.mockResolvedValue({ id: "p1", slug: "draft", name: "Draft" });
+  listServicesMock.mockResolvedValue(template.services!.map(service => ({ id: `svc-${service.name}`, name: service.name, ports: service.name === "backend" ? ["0.0.0.0:8181:8080/tcp"] : [] })));
+  await installApp(ctx, { templateId: template.id, routes: [{ service: "backend", port: 8080, mode: "custom", customDomain: "ports.example.com" }] });
+  expect(updateServiceMock).toHaveBeenCalledWith(ctx, "p1", "svc-backend", expect.objectContaining({ ports: ["8181:8080/tcp"] }));
+  expect(createServiceMock).not.toHaveBeenCalled();
+  expect(setEnvMock).not.toHaveBeenCalled();
 });

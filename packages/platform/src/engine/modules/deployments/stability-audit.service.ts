@@ -16,6 +16,7 @@
  * conclusive reading fails a service.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import { SYSTEM, safeErrorMessage } from "@repo/core";
 import {
@@ -76,7 +77,8 @@ export async function readLogTail(
       .map((entry) => shorten(entry.message))
       .filter((message) => message.length > 0)
       .slice(-lines);
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/stability-audit.service");
     return [];
   }
 }
@@ -96,10 +98,20 @@ export async function verifyDeployedContainers(
   runtime: RuntimeAdapter,
   targets: StabilityTarget[],
   logger: BuildLogger,
-  opts?: { windowMs?: number; pollMs?: number },
+  opts?: {
+    windowMs?: number;
+    pollMs?: number;
+    /** Cloud must observe the whole stack, not infer stability from its creation time. */
+    creditElapsed?: boolean;
+    onUnverified?: (detail: string) => void;
+  },
 ): Promise<StabilityFinding[]> {
   const sampler = runtime.sampleStability?.bind(runtime);
-  if (!sampler || !runtime.supports("stabilityProbe") || targets.length === 0) return [];
+  if (targets.length === 0) return [];
+  if (!sampler || !runtime.supports("stabilityProbe")) {
+    opts?.onUnverified?.("Startup verification is unavailable for this runtime.");
+    return [];
+  }
 
   const windowMs = opts?.windowMs ?? SYSTEM.DEPLOYMENTS.STABILIZE_WINDOW_MS;
   const pollMs = opts?.pollMs ?? SYSTEM.DEPLOYMENTS.STABILIZE_POLL_MS;
@@ -113,24 +125,35 @@ export async function verifyDeployedContainers(
       let verdict: StabilityVerdict;
       try {
         verdict = await watchContainerStability(
-          { sample: () => sampler(target.containerId) },
+          {
+            sample: () => sampler(target.containerId),
+            onPending: (sample, elapsedMs, remainingMs) => logger.log(
+              `Waiting for "${target.serviceName}" startup verification: ${sample.state}, ` +
+                `health ${sample.health ?? "not configured"}, restarts ${sample.restartCount} ` +
+                `(${Math.floor(elapsedMs / 1000)}s observed, ${Math.ceil(remainingMs / 1000)}s remaining).\n`,
+              "info", { serviceName: target.serviceName, serviceId: target.serviceId },
+            ),
+          },
           {
             windowMs,
             pollMs,
             crashRestarts: SYSTEM.DEPLOYMENTS.STABILIZE_CRASH_RESTARTS,
-            alreadyRunningMs: target.startedAtMs ? Math.max(0, Date.now() - target.startedAtMs) : 0,
+            alreadyRunningMs:
+              opts?.creditElapsed !== false && target.startedAtMs
+                ? Math.max(0, Date.now() - target.startedAtMs)
+                : 0,
           },
         );
       } catch (err) {
+        observeCaughtError(err, "platform/engine/modules/deployments/stability-audit.service");
         // Couldn't read the runtime (dropped SSH channel, daemon hiccup). That
         // is a gap in OUR knowledge, not a failed workload — say so and leave
         // the service's status exactly as the deploy set it.
-        logger.log(
-          `Couldn't verify "${target.serviceName}" stayed up (${safeErrorMessage(err)}) — ` +
-            `leaving its deploy result unchanged.\n`,
-          "warn",
-          { serviceName: target.serviceName },
-        );
+        const detail = `Couldn't verify "${target.serviceName}" stayed up (${safeErrorMessage(err)})`;
+        logger.log(`${detail} — leaving its deploy result unchanged.\n`, "warn", {
+          serviceName: target.serviceName,
+        });
+        opts?.onUnverified?.(detail);
         return null;
       }
 
@@ -160,7 +183,11 @@ export async function verifyDeployedContainers(
 
       // The full tail goes to the build log as well: the error message is capped
       // for the DB, the stream is where the operator reads the crash.
-      logger.log(`${summary}\n`, "error", { serviceName: target.serviceName });
+      logger.log(`${summary}\n`, "error", {
+        serviceName: target.serviceName,
+        serviceId: target.serviceId,
+        ...(verdict.oomKilled ? { resourceIssue: "container-oom" as const } : {}),
+      });
       if (tail.length > 0) {
         logger.log(
           `Last ${tail.length} log line${tail.length === 1 ? "" : "s"} from "${target.serviceName}":\n` +
@@ -199,7 +226,7 @@ export async function recordUnstableServices(opts: {
   const demoted = new Map<string, StabilityFinding>();
   if (unstable.length === 0) return demoted;
 
-  const rows = await repos.serviceDeployment.listByDeployment(deploymentId).catch(() => []);
+  const rows = await repos.serviceDeployment.listByDeployment(deploymentId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/stability-audit.service"); return []; });
   for (const finding of unstable) {
     const serviceId = finding.target.serviceId!;
     demoted.set(serviceId, finding);
@@ -214,10 +241,10 @@ export async function recordUnstableServices(opts: {
           finishedAt: new Date(),
         })
         .catch((err) =>
-          logger.log(
+          { observeCaughtError(err, "platform/engine/modules/deployments/stability-audit.service"); return logger.log(
             `Warning: couldn't record the failed stabilization for "${finding.target.serviceName}": ${safeErrorMessage(err)}\n`,
             "warn",
-          ),
+          ); },
         );
     }
     sessionManager.broadcastServiceStatus(deploymentId, {

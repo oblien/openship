@@ -1,5 +1,7 @@
+import { resolveReferralCode } from "../referrals/referral-checkout";
 /** Organization-scoped billing operations. Oblien is the Cloud payment authority. */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { ExecutionContext } from "../../../context";
 import {
   BillingPlansSchema,
@@ -7,6 +9,7 @@ import {
   normalizeBillingCreditPacks,
   parseInput,
   type BillingOperations,
+  type BillingScopeInput,
 } from "@repo/contracts";
 import { listAuthorizedProjects } from "../../lib/authorized-projects";
 import { AppError, FREE_DOMAIN_SUFFIX, cloudRuntimeTarget } from "@repo/core";
@@ -17,13 +20,18 @@ import * as billingRepository from "@repo/platform/engine/modules/billing/billin
 import { getNamespaceUsage } from "@repo/platform/engine/modules/billing/billing-oblien-quota";
 import { presentCloudPlans } from "./billing-catalog";
 import { getBillingResources } from "./billing-resources.service";
+import { customSubscriptionOffer } from "./billing-custom-offer";
+import { getOblienBillingApi } from "../../lib/oblien-client";
+export { previewSubscriptionChange, confirmSubscriptionChange, getSubscriptionChange, cancelSubscriptionChange } from "./billing-plan-change";
+export { listCheckouts, resumeCheckout, cancelCheckout } from "./billing-checkout-recovery";
+export { getActionsBudget, getActionsPurchase, createActionsCheckout, resumeActionsCheckout } from "../actions/billing-application";
 
 /* ---------- Plans (public) ---------- */
 
 /** Public on every installation: a linked local dashboard must show Cloud's
  * actual prices too. Outside SaaS, read Openship's public catalog without credentials. */
 export async function listPlans(input: NonNullable<Parameters<BillingOperations["listPlans"]>[0]>) {
-  if (env.CLOUD_MODE) return presentCloudPlans(input.locale);
+  if (env.CLOUD_MODE) return presentCloudPlans(input.locale, await getOblienBillingApi().assertMonthlyCapacitySupport());
   const url = new URL("/api/billing/plans", cloudRuntimeTarget.api);
   if (input.locale) url.searchParams.set("locale", input.locale);
   try {
@@ -35,7 +43,8 @@ export async function listPlans(input: NonNullable<Parameters<BillingOperations[
     if (!response.ok) throw new Error("Cloud catalog unavailable");
     const payload = (await response.json()) as { data?: unknown };
     return parseInput(BillingPlansSchema, payload.data);
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/billing/billing-application.service");
     throw new AppError(
       "Openship Cloud prices are temporarily unavailable. Please retry.",
       503,
@@ -46,20 +55,30 @@ export async function listPlans(input: NonNullable<Parameters<BillingOperations[
 
 /* ---------- Billing state (dashboard overview) ---------- */
 
-export async function getState(ctx: ExecutionContext) {
-  const state = await billingRepository.getBillingState(ctx.organizationId);
+export async function getState(ctx: ExecutionContext, input: BillingScopeInput = {}) {
+  const state = await billingRepository.getBillingState(ctx.organizationId, input.workspaceId);
   return state;
 }
 
-export async function getCheckout(ctx: ExecutionContext, input: { checkoutId: string }) {
-  return billingService.getCheckoutStatus(ctx.organizationId, input.checkoutId);
+export async function getCreditAlerts(ctx: ExecutionContext) {
+  return billingRepository.getCreditAlerts(ctx.organizationId);
 }
 
-export async function getResources(ctx: ExecutionContext) {
-  return getBillingResources(ctx.organizationId);
+export async function getCheckout(ctx: ExecutionContext, input: { checkoutId: string; workspaceId?: string }) {
+  return billingService.getCheckoutStatus(ctx.organizationId, input.checkoutId, input.workspaceId);
+}
+
+export async function getResources(ctx: ExecutionContext, input: BillingScopeInput = {}) {
+  return getBillingResources(ctx.organizationId, input.workspaceId);
 }
 
 /* ---------- Subscriptions ---------- */
+
+export async function quoteCustomPlan(_ctx: ExecutionContext, input: Parameters<BillingOperations["quoteCustomPlan"]>[0]) {
+  await getOblienBillingApi().assertMonthlyCapacitySupport(input.interval === "annual" ? "yearly" : "monthly");
+  const { quote } = customSubscriptionOffer(input, input.interval);
+  return quote;
+}
 
 export async function createSubscription(ctx: ExecutionContext, input: NonNullable<Parameters<BillingOperations["createSubscription"]>[0]>) {
   const { planTierId, interval } = input;
@@ -69,18 +88,21 @@ export async function createSubscription(ctx: ExecutionContext, input: NonNullab
     planTierId,
     interval,
     input.idempotencyKey,
+    input.workspaceId,
+    input.custom,
+    resolveReferralCode(input),
   );
 
   return { checkoutUrl };
 }
 
-export async function cancelSubscription(ctx: ExecutionContext) {
-  const result = await billingService.cancelSubscription(ctx.organizationId);
+export async function cancelSubscription(ctx: ExecutionContext, input: BillingScopeInput = {}) {
+  const result = await billingService.cancelSubscription(ctx.organizationId, input.workspaceId);
   return result;
 }
 
-export async function resumeSubscription(ctx: ExecutionContext) {
-  return billingService.resumeSubscription(ctx.organizationId);
+export async function resumeSubscription(ctx: ExecutionContext, input: BillingScopeInput = {}) {
+  return billingService.resumeSubscription(ctx.organizationId, input.workspaceId);
 }
 
 /* ---------- Top-ups ---------- */
@@ -92,6 +114,7 @@ export async function createTopup(ctx: ExecutionContext, input: NonNullable<Para
     ctx,
     packId,
     input.idempotencyKey,
+    input.workspaceId,
   );
 
   return { checkoutUrl };
@@ -117,11 +140,11 @@ export async function listTopupPacks(_ctx: ExecutionContext) {
  *
  * Each row carries its `domainId` so a client can offer Release directly.
  */
-export async function listAllowanceDetail(ctx: ExecutionContext) {
+export async function listAllowanceDetail(ctx: ExecutionContext, input: BillingScopeInput = {}) {
 
   const [usage, slots] = await Promise.all([
-    getFreeSubdomainUsage(ctx.organizationId),
-    listFreeSubdomains(ctx.organizationId),
+    getFreeSubdomainUsage(ctx.organizationId, undefined, input.workspaceId),
+    listFreeSubdomains(ctx.organizationId, input.workspaceId),
   ]);
   const restrictedProjects = ctx.tokenScope || ctx.role === "restricted"
     ? new Set((await listAuthorizedProjects(ctx, ctx.organizationId)).map(project => project.id)) : null;
@@ -147,8 +170,8 @@ export async function listAllowanceDetail(ctx: ExecutionContext) {
 
 /* ---------- Portal ---------- */
 
-export async function createPortal(ctx: ExecutionContext) {
-  const { portalUrl } = await billingService.createPortalSession(ctx.organizationId);
+export async function createPortal(ctx: ExecutionContext, input: BillingScopeInput = {}) {
+  const { portalUrl } = await billingService.createPortalSession(ctx.organizationId, input.workspaceId);
   return { portalUrl };
 }
 
@@ -192,6 +215,7 @@ export async function getUsage(ctx: ExecutionContext, input: NonNullable<Paramet
 
   const usage = await getNamespaceUsage({
     organizationId: ctx.organizationId,
+    workspaceId: input.workspaceId,
     from,
     to,
     groupBy,
@@ -212,8 +236,8 @@ export async function getUsage(ctx: ExecutionContext, input: NonNullable<Paramet
  * `getState` so callers (and the local proxy) can poll just the
  * subscription row without re-fetching the credit balance.
  */
-export async function getSubscription(ctx: ExecutionContext) {
-  const state = await billingRepository.getBillingState(ctx.organizationId);
+export async function getSubscription(ctx: ExecutionContext, input: BillingScopeInput = {}) {
+  const state = await billingRepository.getBillingState(ctx.organizationId, input.workspaceId);
   return {
       tier: state.tier,
       status: state.status,
@@ -222,3 +246,5 @@ export async function getSubscription(ctx: ExecutionContext) {
     };
 }
 function invalidInput(message: string): never { throw new ValidationError(message); }
+
+export { resumeManagementCheckout, cancelManagementChange, getManagement, purchaseManagement, confirmManagementChange, cancelManagementCheckout, cancelManagementSubscription, resumeManagementSubscription, createManagementPortal } from "./management.service";

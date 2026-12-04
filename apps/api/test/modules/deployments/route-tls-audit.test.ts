@@ -101,6 +101,37 @@ describe("deployment TLS observations and persisted certificate state", () => {
     });
   }
 
+  it.each(["edge_invalid", "invalid", "missing"] as const)("invalidates active Cloud metadata after a confirmed %s observation", async (reason) => {
+    const stored = await domain();
+    vi.mocked(ssl.verifyCert).mockResolvedValue({ ...activeCert, verified: false, reason, detail: "The certificate is not usable for this hostname" });
+    const warnings = await auditRoutedDomainTls({ projectId, routes: [{ ...route, isCloud: true, terminatesTlsLocally: false }], routeWarnings: [], ssl, log: () => {} });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("not usable");
+    expect(await repos.domain.findById(stored.id)).toMatchObject({ sslStatus: "error", verified: true });
+    expect(ssl.provisionCert).not.toHaveBeenCalled();
+    expect(ssl.renewCert).not.toHaveBeenCalled();
+  });
+
+  it("keeps an accepted deploy-time certificate request pending without claiming failure", async () => {
+    const stored = await domain("error");
+    vi.mocked(ssl.provisionCert).mockResolvedValue({ ...activeCert, verified: false, reason: "pending" });
+    const tracked = createTrackedSslProvider(ssl, new Map([[hostname, stored]]));
+    expect(await tracked.provisionCert(hostname)).toMatchObject({ reason: "pending" });
+    expect(await repos.domain.findById(stored.id)).toMatchObject({
+      sslStatus: "provisioning", verified: true, verifyAttempts: 0, lastVerifyError: null,
+    });
+    expect(ssl.renewCert).not.toHaveBeenCalled();
+  });
+
+  it("preserves active Cloud TLS when the observer cannot connect", async () => {
+    const stored = await domain();
+    vi.mocked(ssl.verifyCert).mockResolvedValue({ ...activeCert, verified: false, reason: "read_error" });
+    const warnings = await auditRoutedDomainTls({ projectId, routes: [{ ...route, isCloud: true, terminatesTlsLocally: false }], routeWarnings: [], ssl, log: () => {} });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("could not be checked");
+    expect(await repos.domain.findById(stored.id)).toMatchObject({ sslStatus: "active", sslExpiresAt: stored.sslExpiresAt });
+  });
+
   it("keeps an active certificate when SSH fails during the deploy-time check", async () => {
     const stored = await domain();
     vi.mocked(ssl.provisionCert).mockRejectedValue(new Error("connect ENETUNREACH 192.0.2.20:22"));
@@ -239,6 +270,34 @@ describe("deployment TLS observations and persisted certificate state", () => {
       expect(target.executor.writeFile).not.toHaveBeenCalled();
     },
   );
+
+  it("checks independent hostnames concurrently without skipping failed evidence", async () => {
+    const routes = ["slow", "fast", "third", "fourth", "fifth"].map(name => ({ ...route, hostname: `${name}.example.com` }));
+    for (const entry of routes) await repos.domain.create({
+      projectId, hostname: entry.hostname, domainType: "custom", verified: true,
+      verificationToken: "test", sslStatus: "error",
+    });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let concurrent = 0, peak = 0;
+    vi.mocked(ssl.verifyCert).mockImplementation(async host => {
+      peak = Math.max(peak, ++concurrent);
+      try {
+        await gate;
+        if (host === routes[0]!.hostname) throw new Error("target unreachable");
+        return { ...activeCert, domain: host };
+      } finally { concurrent--; }
+    });
+    const audit = auditRoutedDomainTls({ projectId, routes, routeWarnings: [], ssl, log: () => {} });
+    try {
+      await vi.waitFor(() => expect(ssl.verifyCert).toHaveBeenCalledTimes(4));
+      expect(peak).toBe(4);
+    } finally { release(); }
+    const warnings = await audit;
+    expect(ssl.verifyCert).toHaveBeenCalledTimes(5);
+    expect(warnings).toEqual([`${routes[0]!.hostname}: HTTPS status could not be confirmed: target unreachable`]);
+    expect(ssl.provisionCert).not.toHaveBeenCalled();
+  });
 
   it("does not add a speculative TLS warning for a host whose route update already failed", async () => {
     await domain("provisioning");

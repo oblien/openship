@@ -1,11 +1,13 @@
 // No DOM needed: renderToStaticMarkup runs no effects, and the row is pure.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "@/components/i18n-provider";
 import { ModalProvider } from "@/context/ModalContext";
 import type { Project } from "@/constants/mock";
 import ProjectCard from "./ProjectCard";
 import ProjectGridCard from "./ProjectGridCard";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 /**
  * Two lies this row used to tell, both seen in the field on one Convex app:
@@ -120,34 +122,43 @@ describe("ProjectCard — status pill", () => {
   });
 });
 
-describe.each([
-  ["list", ProjectCard],
-  ["grid", ProjectGridCard],
-] as const)("%s project card — stack label", (_name, Card) => {
-  const renderCard = (p: Project & { primaryDomain?: string | null }) =>
-    text(
-      renderToStaticMarkup(
-        <I18nProvider>
-          <ModalProvider>
-            <Card project={p} />
-          </ModalProvider>
-        </I18nProvider>,
-      ),
+
+describe("ProjectGridCard — management shortcuts", () => {
+  function grid(over: Partial<Project>) {
+    return renderToStaticMarkup(
+      <I18nProvider><ProjectGridCard project={project(over)} /></I18nProvider>,
     );
+  }
 
-  it("labels an imported service-first project as Docker Compose", () => {
-    const out = renderCard(project({ framework: "unknown", serviceCount: 1 }));
-    expect(out).toContain("Docker Compose");
-    expect(out).not.toContain("Unknown");
+  it("links to project services, deployments and logs with persisted counts", () => {
+    const html = grid({ activeDeploymentId: "d1", serviceCount: 3, activeVersion: 17 });
+    expect(html).toContain('href="/projects/p1/services"');
+    expect(html).toContain('href="/projects/p1/deployments"');
+    expect(html).toContain('href="/projects/p1/logs"');
+    expect(html).toContain('aria-label="Convex: Services"');
+    expect(text(html)).toContain("Services 3 Deployments v17 Logs");
+    // The whole-card link must not wrap the independently clickable shortcuts.
+    for (const anchor of html.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)) {
+      expect(anchor[1]).not.toMatch(/<a\b/);
+    }
   });
 
-  it("does not replace a known app framework just because it has a sidecar", () => {
-    const out = renderCard(project({ framework: "nextjs", serviceCount: 1 }));
-    expect(out).toContain("Next.js");
-    expect(out).not.toContain("Docker Compose");
+  it.each([undefined, 0, -1, NaN])("hides the services shortcut when count is %s", (serviceCount) => {
+    const html = grid({ serviceCount });
+    expect(html).not.toContain('aria-label="Convex: Services"');
+    expect(text(html)).toContain("Deployments Logs");
   });
 
-  it("keeps Unknown when there is no evidence of a service-first stack", () => {
-    expect(renderCard(project({ framework: "unknown", serviceCount: 0 }))).toContain("Unknown");
+  it("opens topology for a draft with known services", () => {
+    const html = grid({ serviceCount: 2 });
+    expect(html).toContain('href="/projects/p1/topology"');
+    expect(text(html)).toContain("Services 2");
+  });
+});
+
+describe("ProjectCard stack label", () => {
+  it("describes services without guessing their underlying framework", () => {
+    expect(render(project({ framework: "unknown", serviceCount: 2 }))).toContain('title="Services"');
+    expect(render(project({ framework: "nextjs", serviceCount: 1 }))).toContain('title="Next.js"');
   });
 });

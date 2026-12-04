@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "Gemeinsame Postfächer",
+      "description": "Postfächer für dein Team, gehostet von OpenShip."
+    },
+    "dedicated": {
+      "name": "Dedizierter Mailserver",
+      "description": "Eine neue private VM für deine Postfächer, inklusive verwaltetem Versand."
+    },
+    "sending": {
+      "name": "Versand-API",
+      "description": "Sende Transaktionsmails aus deiner App über eine verifizierte Domain."
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "Solo",
+      "tagline": "Für persönliche Projekte."
+    },
+    "team": {
+      "name": "Team",
+      "tagline": "Für kleine Teams."
+    },
+    "business": {
+      "name": "Business",
+      "tagline": "Für Teams mit mehreren Marken."
+    },
+    "scale": {
+      "name": "Scale",
+      "tagline": "Für Plattformen mit eigenen Kunden."
+    }
+  },
   "plans": {
     "free": {
       "name": "Free",
@@ -22,7 +54,7 @@
     },
     "hobby": {
       "name": "Hobby",
-      "tagline": "Für kleine Entwicklungsprojekte und gelegentliche Apps mit begrenztem Nutzungsguthaben."
+      "tagline": "Ein kleiner verwalteter Server für persönliche Projekte und alltägliche Apps."
     }
   },
   "features": {
@@ -31,9 +63,9 @@
     "anyWorkload": "Beliebige Workloads – Container, Compose, Worker, Postgres, Redis",
     "runningServices": "{runningServices} laufende Apps, Datenbanken oder Worker",
     "buildMinutes": "{buildMinutes} Build-Minuten pro Monat",
+    "sharedBuilds": "Builds teilen deinen Server, ohne monatliches Zeitlimit",
     "power": "Bis zu {powerCpu} vCPU und {powerRamGb} GB RAM pro App",
     "projects": "{maxProjects} Projekte",
-    "projectsUnlimited": "Unbegrenzt viele Projekte",
     "freeSubdomains": "{freeSubdomains} kostenlose Subdomains unter {freeDomainSuffix}",
     "freeSubdomainsUnlimited": "Unbegrenzt viele kostenlose Subdomains unter {freeDomainSuffix}",
     "gitDeploys": "Deployen von GitHub, GitLab oder jedem Git-Remote",
@@ -54,10 +86,8 @@
     "selfHostedServices": "Alle Managed Services – Postgres, Redis, Mail",
     "selfHostedClients": "CLI, Web und Desktop – ein Backend",
     "selfHostedFreeSubdomains": "{freeSubdomains} kostenlose Subdomains unter {freeDomainSuffix} bei Verbindung mit Openship Cloud",
-    "usageCredits": "{credits} Nutzungsguthaben pro Monat",
-    "namespaceCapacity": "Insgesamt: {namespaceCpu} vCPU, {namespaceRamGb} GB RAM, {namespaceDiskGb} GB Speicher",
-    "finiteUsage": "Dauerbetrieb kann zusätzliches Guthaben erfordern.",
-    "oneRunningService": "1 laufende App, Datenbank oder Worker"
+    "monthlyCoverage": "CPU, RAM und Speicher für den bezahlten Zeitraum enthalten",
+    "namespaceCapacity": "Insgesamt: {namespaceCpu} vCPU, {namespaceRamGb} GB RAM, {namespaceDiskGb} GB Speicher"
   },
   "selfHosted": {
     "name": "Selbst gehostet",

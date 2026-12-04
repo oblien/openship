@@ -17,7 +17,7 @@
   "services": [
     {
       "name": "umami",
-      "image": "ghcr.io/umami-software/umami:postgresql-v2.19.0",
+      "image": "ghcr.io/umami-software/umami:3.4.1",
       "exposedPort": 3000,
       "exposed": true,
       "routes": [
@@ -134,5 +134,22 @@
       "label": "Database",
       "kind": "tcp"
     }
-  ]
+  ],
+  "marketplace": {
+    "features": [
+      {
+        "title": "Website analytics",
+        "description": "Understand traffic, referrers, and visitor activity."
+      },
+      {
+        "title": "Cookie-free tracking",
+        "description": "Collect analytics without cookie-based tracking."
+      },
+      {
+        "title": "Your data",
+        "description": "Keep the service and database on your infrastructure."
+      }
+    ],
+    "articleFile": "articles/umami.md"
+  }
 }

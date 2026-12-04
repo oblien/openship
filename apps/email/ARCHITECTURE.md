@@ -1,5 +1,7 @@
 # Self-hosted email - target architecture
 
+For the implemented self-hosted and Cloud flows, see [Managed mail](MANAGED.md).
+
 Status: **target state, not current.** Today only the engine (iRedMail) and Zero
 (server + client) exist side-by-side. This document is the blueprint we're
 moving toward.
@@ -44,6 +46,19 @@ themselves separately.
 
 ---
 
+## Mail engine security updates
+
+The mail image requires Debian 12's Dovecot/Pigeonhole security backports from
+[DLA-4873-1](https://security-tracker.debian.org/tracker/DLA-4873-1).
+`dovecot-core`, `dovecot-sieve` and `dovecot-managesieved` must be installed at
+`1:2.3.19.1+dfsg1-2.1+deb12u7` or newer; the image build fails otherwise. Check
+the full Debian package version with `dpkg-query`, since `dovecot --version`
+does not identify Debian's backported fixes.
+
+Updating the API or dashboard does not update existing mail engine or webmail
+containers. Those images must also be updated, preserving their existing data
+mounts. Host-installed engines need the corresponding distribution security updates.
+
 ## Database topology - one host, four DBs
 
 Container installs publish the mail database only on host loopback. New setups try
@@ -57,6 +72,14 @@ recreating a missing engine. Existing installations keep their retained port;
 changing the API setting does not move a running database. Start-only repairs read
 the existing container binding. Inside the PostgreSQL container the port remains
 5432, and the mail daemons use the selected host port.
+
+At container boot, fail2ban receives its own root-readable PostgreSQL connection
+settings and password file in `/etc/fail2ban/openship-postgresql.{conf,pgpass}`.
+Its database helper reads these files for the selected TCP host and port, including
+direct or scheduled invocations without the container environment. Other users'
+`.pgpass` files are preserved. SQL failures return an error instead of reporting a
+successful ban. This repair ships in the mail engine image; existing installations
+receive it when that image is updated and the engine container is recreated.
 
 ```
 openship Postgres ($DATABASE_URL)                 ← unrelated to mail
