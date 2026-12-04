@@ -1,4 +1,5 @@
 import path from "path";
+import { APP_LOCALES } from "@repo/core/locale";
 import { fileURLToPath } from "url";
 import { createMDX } from "fumadocs-mdx/next";
 import createNextIntlPlugin from "next-intl/plugin";
@@ -29,6 +30,9 @@ const nextConfig = {
       ["/docs/api/sdk/deployments", "/docs/api/deployments"],
     ];
     return [
+      { source: "/mail/:path*", destination: "/email/:path*", permanent: true },
+      { source: "/share/mail/:path*", destination: "/share/email/:path*", permanent: true },
+      { source: `/:locale(${APP_LOCALES.join("|")})/mail/:path*`, destination: "/:locale/email/:path*", permanent: true },
       { source: "/affiliates/:path*", destination: "/referrals/:path*", permanent: true },
       { source: "/og/affiliates.png", destination: "/og/referrals.png", permanent: true },
       { source: "/docs/affiliates/:path*", destination: "/docs/referrals/:path*", permanent: true },

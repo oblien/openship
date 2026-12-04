@@ -8,3 +8,9 @@ export function assistantConnection(owner: string) {
     .where(eq(schema.mailAssistantConnection.mailboxId, owner))
     .get();
 }
+
+export function hasMailboxProvider(owner: string) {
+  return !!db.select({ owner: schema.mailAssistantProvider.mailboxId })
+    .from(schema.mailAssistantProvider)
+    .where(eq(schema.mailAssistantProvider.mailboxId, owner)).get();
+}

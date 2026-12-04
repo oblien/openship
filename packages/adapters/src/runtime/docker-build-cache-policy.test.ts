@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   assertBuildStorage,
+  buildCacheFilesystem,
   buildKitCacheConfig,
   DOCKER_BUILD_STORAGE_COMMAND,
+  dockerBuildStorageCommand,
   ensureProjectBuildCache,
   managedBuildCaches,
   parseBuildStorage,
@@ -50,8 +52,20 @@ function fixture(volumes = [volume("a"), volume("b")]) {
       return command.includes(projectBuildCacheVolume("a")) ? "2000000000\n" : "2000000100\n";
     return "";
   });
-  return { docker, executor: { exec } as never, exec, removed };
+  return { docker, executor: buildCacheFilesystem({ exec }), exec, removed };
 }
+
+it.skipIf(process.platform === "win32")("explains when Docker's data root is outside the shell filesystem", () => {
+  const root = mkdtempSync(join(tmpdir(), "openship-storage-probe-"));
+  try {
+    const inaccessible = join(root, "daemon-only");
+    expect(() => execFileSync("/bin/sh", ["-c", dockerBuildStorageCommand(inaccessible)], {
+      stdio: "pipe",
+    })).toThrow(/Docker storage is not accessible .* Check that the SSH host and Docker daemon share a filesystem/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 describe("bounded project build cache", () => {
   it("validates free bytes and refuses an exhausted filesystem", () => {

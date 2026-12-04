@@ -1,7 +1,7 @@
 import { eq, and, inArray, isNull, sql } from "drizzle-orm";
 import { AppError } from "@repo/core";
 import type { Database } from "../client";
-import { servers } from "../schema";
+import { servers, serviceIncident } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -131,12 +131,25 @@ export function createServerRepo(db: Database) {
     },
 
     /** Create a new server */
-    async create(data: Omit<NewServer, "id" | "createdAt" | "updatedAt">): Promise<Server> {
+    async create(data: Omit<NewServer, "createdAt" | "updatedAt">): Promise<Server> {
       const [row] = await db
         .insert(servers)
         .values(data)
         .returning();
       return row;
+    },
+
+    /** Only write a renewed credential if this row still belongs to the same SSH destination. */
+    async renewPinnedSshPassword(server: Server, encryptedPassword: string, mailInstallerBinding?: string) {
+      if (!server.organizationId || !server.sshHost || !server.sshUser || !server.sshPort || !server.sshHostKey) return;
+      const [updated] = await db.update(servers).set({ sshPassword: encryptedPassword, mailInstallerBinding, updatedAt: new Date() }).where(and(
+        eq(servers.id, server.id), eq(servers.organizationId, server.organizationId), server.name === null ? isNull(servers.name) : eq(servers.name, server.name),
+        eq(servers.sshHost, server.sshHost), eq(servers.sshPort, server.sshPort), eq(servers.sshUser, server.sshUser),
+        eq(servers.sshHostKey, server.sshHostKey), eq(servers.sshAuthMethod, "password"), eq(servers.sshTransport, "direct"),
+        isNull(servers.sshArgs), isNull(servers.sshKeyPath), isNull(servers.sshJumpHost),
+        isNull(servers.workspaceId), eq(servers.isLocal, false),
+      )).returning();
+      return updated;
     },
 
     /** Update an existing server */
@@ -154,10 +167,20 @@ export function createServerRepo(db: Database) {
 
     /** Delete a server by ID */
     async delete(id: string): Promise<void> {
-      const server = await db.query.servers.findFirst({ where: eq(servers.id, id) });
-      if (server?.workspaceId) throw new AppError(
-        "Delete this managed host through its Cloud workspace", 409, "MANAGED_SERVER_LIFECYCLE_REQUIRED");
-      await db.delete(servers).where(and(eq(servers.id, id), isNull(servers.workspaceId)));
+      await db.transaction(async tx => {
+        const [server] = await tx.select({ workspaceId: servers.workspaceId }).from(servers)
+          .where(eq(servers.id, id)).for("update");
+        if (!server) return;
+        if (server.workspaceId) throw new AppError(
+          "Delete this managed host through its Cloud workspace", 409, "MANAGED_SERVER_LIFECYCLE_REQUIRED");
+        // The FK clears serverId on deletion. Resolve incidents while the owner is
+        // known and roll the change back if a dependency prevents removing the server.
+        const now = new Date();
+        await tx.update(serviceIncident)
+          .set({ status: "resolved", resolvedAt: now, lastSeenAt: now, updatedAt: now })
+          .where(and(eq(serviceIncident.serverId, id), eq(serviceIncident.status, "open")));
+        await tx.delete(servers).where(eq(servers.id, id));
+      });
     },
   };
 }

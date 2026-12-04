@@ -5,6 +5,7 @@ import { useQueryState } from "nuqs";
 import { Clock, SettingsGear, X } from "@/components/icons/icons";
 import { AssistantIcon } from "@/components/icons/mail-icons";
 import { Button } from "@/components/ui/button";
+import { AssistantHostingNotice } from "@/components/assistant/assistant-hosting-notice";
 import { MailConversation } from "@/components/assistant/mail-conversation";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -31,7 +32,8 @@ export function useAISidebar() {
 export function AISidebarProvider({ children }: { children: ReactNode }) {
   const [open, setOpenState] = useState(false);
   const account = useActiveConnection();
-  const available = !!useMailAssistantAvailability()?.configured;
+  const availability = useMailAssistantAvailability();
+  const available = !!availability && (availability.placement !== "standalone" || availability.configured);
   const desktop = useMediaQuery("(min-width: 1024px)");
   const setOpen = useCallback(
     (value: boolean) => {
@@ -43,7 +45,7 @@ export function AISidebarProvider({ children }: { children: ReactNode }) {
   return (
     <AIContext.Provider value={{ available, open: available && open, setOpen }}>
       {children}
-      {available && open &&
+      {availability && available && open &&
         (desktop ? (
           <aside
             id="mail-assistant"
@@ -53,7 +55,7 @@ export function AISidebarProvider({ children }: { children: ReactNode }) {
               if (event.key === "Escape" && !event.defaultPrevented) setOpen(false);
             }}
           >
-            <AISidebar key={account.data?.id ?? "signed-out"} />
+            <AISidebar key={account.data?.id ?? "signed-out"} availability={availability} />
           </aside>
         ) : (
           <Sheet open onOpenChange={setOpen}>
@@ -73,7 +75,7 @@ export function AISidebarProvider({ children }: { children: ReactNode }) {
               <SheetDescription className="sr-only">
                 Ask about your mail or draft a reply.
               </SheetDescription>
-              <AISidebar key={account.data?.id ?? "signed-out"} />
+              <AISidebar key={account.data?.id ?? "signed-out"} availability={availability} />
             </SheetContent>
           </Sheet>
         ))}
@@ -81,12 +83,12 @@ export function AISidebarProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export default function AISidebar() {
+function AISidebar({ availability }: { availability: NonNullable<ReturnType<typeof useMailAssistantAvailability>> }) {
   const { setOpen } = useAISidebar();
   const trpc = useTRPC();
   const { pathname } = useLocation();
   const [currentId] = useQueryState("threadId");
-  const state = useQuery(trpc.assistant.state.queryOptions());
+  const state = useQuery(trpc.assistant.state.queryOptions(undefined, { enabled: availability.configured }));
   const folder = pathname.startsWith("/mail/") ? pathname.split("/")[2] : null;
   return (
     <div className="flex h-full min-h-0 flex-col text-foreground">
@@ -119,7 +121,11 @@ export default function AISidebar() {
           </Button>
         </div>
       </header>
-      {state.isPending ? (
+      {!availability.configured ? (
+        <div className="flex flex-1 flex-col justify-center px-6 py-8">
+          <AssistantHostingNotice {...availability} />
+        </div>
+      ) : state.isPending ? (
         <div
           className="flex flex-1 flex-col justify-center gap-3 px-6"
           role="status"

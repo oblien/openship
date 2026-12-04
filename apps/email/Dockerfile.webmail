@@ -43,7 +43,8 @@ COPY vendor/ /src/vendor/
 COPY patches/ /src/patches/
 COPY apps/email/package.json ./package.json
 COPY apps/email/scripts ./scripts
-COPY apps/email/server ./server
+COPY apps/email/server/package.json apps/email/server/bun.lock apps/email/server/tsconfig.json ./server/
+COPY apps/email/server/src ./server/src
 COPY apps/email/client ./client
 
 # `resolve-catalog-refs` rewrites `"foo": "catalog:"` in the two vendored Zero
@@ -121,3 +122,16 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD \
   ["bun", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 4080) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 CMD ["bun", "run", "server/src/main.ts"]
+
+# Select this target only for a private image with the native Mindwire SDK.
+# The named build context carries the vendor archive outside the application tree.
+FROM runner AS dedicated-webmail
+COPY apps/email/server/mindwire/package.json apps/email/server/mindwire/bun.lock apps/email/server/mindwire/mindwire.sha256 /app/server/mindwire/
+RUN --mount=type=bind,from=mindwire-sdk,target=/sdk \
+    --mount=type=cache,target=/root/.bun/install/cache \
+    cd /app/server/mindwire && ln -s /sdk/mindwire.tgz mindwire.tgz && \
+    sha256sum -c mindwire.sha256 && bun install --production --frozen-lockfile --ignore-scripts && \
+    bun -e 'if (!require("mindwire").Runtime || !require("mindwire").createGateway) process.exit(1)' && \
+    rm mindwire.tgz
+
+FROM runner AS webmail

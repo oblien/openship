@@ -25,7 +25,7 @@
         "mindwire": "0.1.61",
         "nanoid": "^5.1.16",
         "nodemailer": "^10.5.0",
-        "oblien": "4.2.0",
+        "oblien": "4.3.0",
         "sanitize-html": "^2.18.1",
         "string-strip-html": "^13.4.12",
         "superjson": "^2.2.2",
@@ -477,7 +477,7 @@
 
     "object-inspect": ["object-inspect@1.13.4", "", {}, "sha512-W67iLl4J2EXEGTbfeHCffrjDfitvLANg0UlX3wFUUSTx92KXRFegMHUVgSqE+wvhAbi4WqjGg9czysTV2Epbew=="],
 
-    "oblien": ["oblien@4.2.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-Dd8L8JLvsyNBoRD3uttqdFELFKABDvb7bn0a7yMyeX4gQEpAO0coykprH+Yrif8DTHzgPvaNE9vB9dmfk5lfbA=="],
+    "oblien": ["oblien@4.3.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-S0AL8K7oWzW2rLG3z/W6/4Lh6NGMpaEYXDGXoKPC4m4o7JqKUwGuJozKyf5+vNCs75iN0yyz8U1K1GALFgbxhw=="],
 
     "on-exit-leak-free": ["on-exit-leak-free@2.1.2", "", {}, "sha512-0eJJY6hXLGf1udHwfNftBqH+g73EU4B504nZeKpz1sYRKafAghwxEJunB2O7rDZkL4PGfsMVnTXZ2EjibbqcsA=="],
 

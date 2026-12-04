@@ -6,7 +6,7 @@ import { PageContainer } from "@/components/ui/PageContainer";
 import { PlanCard } from "@/components/billing/PlanCard";
 import { mailPlanLabel } from "@/components/billing/plan-presentation";
 import { useI18n } from "@/components/i18n-provider";
-import { MailboxCardUsage, SendingCardUsage } from "./cloud-mail-plan-usage";
+import { MailboxCardUsage, MailboxPlanSetup, SendingCardUsage } from "./cloud-mail-plan-usage";
 
 export type MailPlanChoice = {
   product: MailProduct;
@@ -82,25 +82,24 @@ export function CloudMailPlans({ choices, href, browseHref, instanceHref, billin
       <section aria-label={copy.plans} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {choices.map(choice => {
           const link = href(choice);
-          const duplicate = choice.serviceId && !choice.hostname && choices.some(other =>
+          const duplicate = choice.serviceId && choices.some(other =>
             other !== choice && other.product === choice.product && other.tier === choice.tier);
           const title = choice.product === "dedicated" ? copy.dedicatedTitle : choice.product === "sending" ? copy.apiTitle : copy.sharedTitle;
           const tier = mailPlanLabel(choice.tier, copy.included);
-          const host = choice.hostname ?? (duplicate ? choice.serviceId : undefined);
+          const order = duplicate ? choice.serviceId : undefined;
           const active = choice.state === "dashboard";
-          const details = [host, !active && choice.storageGB && choice.storageGB + " GB"].filter(Boolean).join(" · ");
           return (
             <PlanCard key={link} href={link}
               illustration={choice.product === "dedicated" ? "server-management" : "mail"}
-              kind={tier} ariaLabel={[title, tier, host].filter(Boolean).join(" · ")}
+              kind={order ? tier + " · " + order : tier} ariaLabel={[title, tier, order].filter(Boolean).join(" · ")}
               title={title}
               status={choice.state === "payment" ? t.billing.hub.paymentPending :
                 choice.state === "provisioning" ? t.billing.workspaces.states.provisioning : undefined}
               footer={choice.state === "payment" ? copy.resumeCheckout :
                 choice.state === "setup" || choice.state === "provisioning" ? t.dashboard.nav.mailSetup : copy.openDashboard}
             >
-              {details && <p className="break-words text-sm text-muted-foreground">{details}</p>}
-              {choice.product === "dedicated" && !choice.serviceId && choice.state === "setup" && <p className="text-sm text-muted-foreground">{copy.inboxSetupDescription}</p>}
+              {choice.state === "setup" && <MailboxPlanSetup />}
+              {(choice.state === "provisioning" || choice.state === "payment") && choice.storageGB != null && <p className="text-xs text-muted-foreground">{copy.storageLabel} · {choice.storageGB} GB</p>}
               {active && choice.serviceId && <MailboxCardUsage serviceId={choice.serviceId} limits={choice.limits} storageGB={choice.storageGB} />}
               {active && choice.product === "sending" && <SendingCardUsage configured={sendingConfigured} allowance={choice.limits?.recipients} />}
             </PlanCard>

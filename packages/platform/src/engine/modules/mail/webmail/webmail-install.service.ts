@@ -166,6 +166,7 @@ export type WebmailDeployTarget =
 
 export interface StartWebmailDeployInput {
   mailServerId: string;
+  /** Accepted from earlier workers. Assistant eligibility comes from the hosting binding. */
   dedicatedAssistant?: boolean;
   /** Public hostname for the webmail UI. */
   hostname: string;
@@ -297,7 +298,7 @@ interface WebmailInstallPlan {
   routeAfterLink?: boolean;
   /** Same-host mail daemons are reached through Docker's host gateway while
    * their certificate hostname remains unchanged. Remote backends use DNS. */
-  hostBackend?: { hostname: string; local: boolean; dedicatedAssistant?: boolean };
+  hostBackend?: { hostname: string; local: boolean };
 }
 
 async function configureWebmailHost(ctx: RequestContext, projectId: string, template: AppTemplate, backend: NonNullable<WebmailInstallPlan["hostBackend"]>) {
@@ -308,23 +309,20 @@ async function configureWebmailHost(ctx: RequestContext, projectId: string, temp
     throw new AppError("The webmail service is missing. Refresh before deploying.", 409, "WEBMAIL_SERVICE_MISSING");
   }
   const previous = (service.advanced as ComposeAdvanced | null)?.extraHosts ?? {};
-  // An empty project-scoped volume reserves the VM-local opt-in socket. Webmail
-  // only reads it. The fleet operator installs the rootless engine separately.
+  // Drop the former installer socket from existing Webmail services on redeploy.
   const assistantMount = "mail_assistant_runtime:/run/openship-mail-assistants:ro";
   const volumes = service.volumes ?? [];
   const hasMount = volumes.includes(assistantMount);
-  const attachRuntime = backend.local && (backend.dedicatedAssistant ?? hasMount);
   const aliases = { ...previous };
   if (backend.local) aliases[backend.hostname] = "host-gateway";
   else if (aliases[backend.hostname] === "host-gateway") {
     delete aliases[backend.hostname];
   }
   const hostsChanged = JSON.stringify(aliases) !== JSON.stringify(previous);
-  if (hostsChanged || hasMount !== attachRuntime) {
+  if (hostsChanged || hasMount) {
     await updateService(ctx, projectId, service.id, {
       ...(hostsChanged && { advanced: { extraHosts: Object.keys(aliases).length ? aliases : null } }),
-      ...(hasMount !== attachRuntime && { volumes: attachRuntime
-        ? [...volumes, assistantMount] : volumes.filter(volume => volume !== assistantMount) }),
+      ...(hasMount && { volumes: volumes.filter(volume => volume !== assistantMount) }),
     });
   }
 }
@@ -489,7 +487,7 @@ export async function setDraftWebmailRoute(ctx: RequestContext, project: Project
 export async function configureDedicatedWebmailDraft(ctx: RequestContext, project: Project, hostname: string) {
   const template = await requireWebmailTemplate(ctx.organizationId);
   const settings = managedMailWebmailSettings(webmailEndpoint(template).service, hostname.replace(/^mail\./, ""));
-  await configureWebmailHost(ctx, project.id, template, { hostname, local: true, dedicatedAssistant: true });
+  await configureWebmailHost(ctx, project.id, template, { hostname, local: true });
   const { values } = await getAppProjectSettings(ctx, project.id);
   // Early address-first drafts used loopback until their mail engine was installed.
   const pendingHosts = values.filter(field => field.value === "127.0.0.1" &&
@@ -534,7 +532,7 @@ export async function installDedicatedWebmailApp(
     preserveRouting: !!input.draft,
     routes: [{ ...endpoint, ...(input.address ?? { mode: "free" }) }],
     settings: managedMailWebmailSettings(endpoint.service, input.hostname.replace(/^mail\./, "")),
-    hostBackend: { hostname: input.hostname, local: true, dedicatedAssistant: true },
+    hostBackend: { hostname: input.hostname, local: true },
     beforeDeploy: input.beforeDeploy,
   });
 }
@@ -711,7 +709,6 @@ export async function startWebmailDeploy(
     hostBackend: {
       hostname: mailHost,
       local: target.deployTarget === "server" && target.serverId === input.mailServerId,
-      dedicatedAssistant: input.dedicatedAssistant,
     },
     beforeDeploy: async (projectId) => {
       if (reconnect) {

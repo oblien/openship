@@ -7,8 +7,8 @@ import { createMailSendToken } from "../tokens/token.service";
 import { dedicatedSendingOwner, sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
 import { repos } from "@repo/db";
 import { ensureReservedMailOrder, orderLock } from "./dedicated";
-import { ensureMailAccount, mailEntitlement, sendingNamespace } from "./billing";
-import { AppError, PRICING } from "@repo/core";
+import { mailEntitlementLimits, ensureMailAccount, mailEntitlement, sendingNamespace } from "./billing";
+import { AppError } from "@repo/core";
 import { OblienError } from "@repo/adapters";
 import { getOblienClient } from "../../lib/oblien-client";
 import { createProvisionLock } from "../../lib/provision-lock";
@@ -45,9 +45,11 @@ async function syncPolicy(org: string) {
     return null;
   }
   const grant = { recipients: 0, dailyRecipients: 0, domains: 0, until: active[0]!.until };
-  for (const entitlement of active) {
-    const limits = entitlement.allowance ?? PRICING.mail.plans[entitlement.plan];
-    grant.recipients += limits.recipients;
+  const now = new Date();
+  for (const [index, entitlement] of grants.entries()) {
+    if (!entitlement) continue;
+    const limits = mailEntitlementLimits(entitlement);
+    grant.recipients += limits.recipients + await repos.managedMail.packAllowance(org, index ? owners[index - 1]!.id : undefined, now);
     grant.dailyRecipients += limits.dailyRecipients;
     grant.domains += limits.domains;
     // Each plan is checked on submission. The provider tenant remains available through the last funded plan.
@@ -65,7 +67,6 @@ async function syncPolicy(org: string) {
       throw new AppError("Unexpected mail namespace.", 502);
   }
   const current = await mail.tenants.getPolicy(namespace);
-  const now = new Date();
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
   const periodEnd = new Date(Math.min(next.getTime(), grant.until.getTime()));
@@ -168,6 +169,14 @@ export async function updateSendingCap(
 ) {
   const binding = await repos.managedMail.senderByDomain(owner.org, identityDomain(kind, identity));
   assertOwner(owner, binding?.serviceId);
+  if (cap !== null) {
+    const grant = await sendingEntitlement(owner);
+    if (!grant) throw new AppError("An active email plan is required.", 402, "MAIL_PLAN_REQUIRED");
+    const limits = mailEntitlementLimits(grant);
+    const extraNeeded = cap - limits.recipients;
+    if (extraNeeded > 0 && extraNeeded > await repos.managedMail.packAllowance(owner.org, owner.serviceId, new Date()))
+      throw new AppError("The monthly cap exceeds this plan’s sending allowance.", 400, "MAIL_CAP_EXCEEDS_PLAN");
+  }
   const enabled = owner.enabled;
   if (!enabled && cap === null) return { success: true };
   const namespace = enabled ? owner.namespace : await activateSending(owner);
@@ -231,10 +240,13 @@ export async function prepareSendingDomain(owner: SendingOwner, domain: string) 
     const existing = all.find(item => item.domain === domain);
     // Previously registered domains without a service binding belong to the account plan.
     if (existing || binding) assertOwner(owner, binding?.serviceId);
+    const returnPath = `openship-bounce.${domain}`;
+    if (!existing && returnPath.length > 253)
+      throw new AppError("Choose a shorter sending domain so its bounce hostname fits the DNS limit.", 400);
     if (!existing && (!binding || binding.released)) {
       const grant = await sendingEntitlement(owner);
       if (!grant) throw new AppError("An active email plan is required.", 402);
-      const limit = (grant.allowance ?? PRICING.mail.plans[grant.plan]).domains;
+      const limit = mailEntitlementLimits(grant).domains;
       const assigned = new Map(bindings.map(row => [row.domain, row.serviceId]));
       const names = new Set(all.filter(item => (assigned.get(item.domain) ?? null) === (owner.serviceId ?? null)).map(item => item.domain));
       for (const row of bindings) if (!row.released && !row.providerId && row.serviceId === (owner.serviceId ?? null)) names.add(row.domain);
@@ -244,7 +256,9 @@ export async function prepareSendingDomain(owner: SendingOwner, domain: string) 
     await repos.managedMail.reserveSender({ organizationId: owner.org, serviceId: owner.serviceId, domain });
     let result;
     try {
-      result = existing ? await mail.domains.get(namespace, existing.id) : await mail.domains.add(namespace, { domain });
+      result = existing
+        ? await mail.domains.get(namespace, existing.id)
+        : await mail.domains.add(namespace, { domain, returnPath });
     } catch (error) {
       if (!existing && !binding && error instanceof OblienError && [400, 403, 404, 422, 429].includes(error.status ?? 0))
         await repos.managedMail.discardPendingSender(owner.org, domain);

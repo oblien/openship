@@ -6,18 +6,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { Check, Command, Loader, Paperclip, Plus, Type, X as XIcon } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TextEffect } from '@/components/motion-primitives/text-effect';
+import { senderDisplayNameSchema } from '@zero/server/schemas';
+import { ComposerSender } from './composer-sender';
 import { ScheduleSendPicker } from './schedule-send-picker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEmailAliases } from '@/hooks/use-email-aliases';
@@ -48,7 +43,7 @@ import pluralize from 'pluralize';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
-import { RecipientAutosuggest } from '@/components/ui/recipient-autosuggest';
+import { RecipientAutosuggest, type RecipientField } from '@/components/ui/recipient-autosuggest';
 import { ImageCompressionSettings } from './image-compression-settings';
 import { compressImages } from '@/lib/image-compression';
 import type { ImageQuality } from '@/lib/image-compression';
@@ -65,6 +60,7 @@ type ThreadContent = {
 }[];
 
 interface EmailComposerProps {
+  initialFromName?: string;
   initialTo?: string[];
   initialCc?: string[];
   initialBcc?: string[];
@@ -73,6 +69,7 @@ interface EmailComposerProps {
   initialAttachments?: File[];
   replyingTo?: string;
   onSendEmail: (data: {
+    fromName?: string;
     to: string[];
     cc?: string[];
     bcc?: string[];
@@ -103,6 +100,7 @@ const schema = z.object({
 });
 
 export function EmailComposer({
+  initialFromName,
   initialTo = [],
   initialCc = [],
   initialBcc = [],
@@ -122,6 +120,9 @@ export function EmailComposer({
   const [showBcc, setShowBcc] = useState(initialBcc.length > 0);
   const [isSending, setIsSending] = useState(false);
   const sendInProgress = useRef(false);
+  const toField = useRef<RecipientField>(null);
+  const ccField = useRef<RecipientField>(null);
+  const bccField = useRef<RecipientField>(null);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [messageLength, setMessageLength] = useState(0);
@@ -257,6 +258,11 @@ export function EmailComposer({
   const subjectInput = watch('subject');
   const attachments = watch('attachments');
   const fromEmail = watch('fromEmail');
+  const sender = aliases?.find((alias) => alias.email === fromEmail) ?? aliases?.find((alias) => alias.primary);
+  // Undefined follows a loaded draft. Null explicitly restores the mailbox default.
+  const [editedFromName, setEditedFromName] = useState<string | null>();
+  const fromName = editedFromName === undefined ? initialFromName : editedFromName ?? undefined;
+  const effectiveName = fromName ?? sender?.name;
 
   const handleAttachment = async (newFiles: File[]) => {
     if (newFiles && newFiles.length > 0) {
@@ -331,7 +337,7 @@ export function EmailComposer({
     if (!editor) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('[data-sender-editor]')) && !(e.target instanceof HTMLInputElement && e.target.hasAttribute('data-recipient-editing'))) {
         const hasContent = editor?.getText()?.trim().length > 0;
         if (hasContent && !draftId) {
           e.preventDefault();
@@ -349,6 +355,11 @@ export function EmailComposer({
     if (sendInProgress.current || isLoading || isSavingDraft) return;
     try {
       const values = getValues();
+      const checkedName = senderDisplayNameSchema.optional().safeParse(effectiveName);
+      if (!checkedName.success) {
+        toast.error(checkedName.error.issues[0].message);
+        return;
+      }
 
       // Validate recipient field
       if (!values.to || values.to.length === 0) {
@@ -368,6 +379,7 @@ export function EmailComposer({
       if (hasUnsavedChanges) await saveDraft();
 
       await onSendEmail({
+        fromName: checkedName.data,
         to: values.to,
         cc: showCc ? values.cc : undefined,
         bcc: showBcc ? values.bcc : undefined,
@@ -390,6 +402,9 @@ export function EmailComposer({
   };
 
   const handleSend = async () => {
+    for (const field of [toField, ccField, bccField]) {
+      if (field.current && !field.current.commit()) return;
+    }
     const values = getValues();
     const messageText = editor.getText().toLowerCase();
     const hasAttachmentKeywords = attachmentKeywords.some((keyword) => {
@@ -457,8 +472,10 @@ export function EmailComposer({
     if (!hasUnsavedChanges) return;
     const messageText = editor.getText();
 
-    if (messageText.trim() === initialMessage.trim()) return;
-    if (editor.getHTML() === initialMessage.trim()) return;
+    const checkedName = senderDisplayNameSchema.optional().safeParse(effectiveName);
+    if (!checkedName.success) return;
+    if (editedFromName === undefined &&
+        (messageText.trim() === initialMessage.trim() || editor.getHTML() === initialMessage.trim())) return;
     if (!values.to.length || !values.subject.length || !messageText.length) return;
     if (aiGeneratedMessage || aiIsLoading || isGeneratingSubject) return;
 
@@ -474,6 +491,7 @@ export function EmailComposer({
         id: draftId,
         threadId: threadId ? threadId : null,
         fromEmail: values.fromEmail ? values.fromEmail : null,
+        fromName: checkedName.data,
       };
 
       const response = await createDraft(draftData);
@@ -636,6 +654,7 @@ export function EmailComposer({
             <div className="flex w-full items-center gap-2">
               <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">To:</p>
               <RecipientAutosuggest
+                ref={toField}
                 control={form.control}
                 name="to"
                 placeholder="Enter email address"
@@ -677,6 +696,7 @@ export function EmailComposer({
               <div className="flex items-center gap-2 px-3">
                 <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">Cc:</p>
                 <RecipientAutosuggest
+                  ref={ccField}
                   control={form.control}
                   name="cc"
                   placeholder="Enter email for Cc"
@@ -690,6 +710,7 @@ export function EmailComposer({
               <div className="flex items-center gap-2 px-3">
                 <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">Bcc:</p>
                 <RecipientAutosuggest
+                  ref={bccField}
                   control={form.control}
                   name="bcc"
                   placeholder="Enter email for Bcc"
@@ -699,6 +720,23 @@ export function EmailComposer({
             )}
           </div>
         </div>
+
+        {sender && (
+          <ComposerSender
+            email={sender.email}
+            defaultName={sender.name}
+            aliases={aliases ?? []}
+            override={fromName}
+            onSelectAddress={(value) => {
+              setValue('fromEmail', value);
+              setHasUnsavedChanges(true);
+            }}
+            onChange={(value) => {
+              setEditedFromName(value);
+              setHasUnsavedChanges(true);
+            }}
+          />
+        )}
 
         {/* Subject */}
         <div className="flex items-center gap-2 border-b p-3">
@@ -731,38 +769,8 @@ export function EmailComposer({
           </button>}
         </div>
 
-        {/* From */}
-        {aliases && aliases.length > 1 ? (
-          <div className="flex items-center gap-2 border-b p-3">
-            <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">From:</p>
-            <Select
-              value={fromEmail || ''}
-              onValueChange={(value) => {
-                setValue('fromEmail', value);
-                setHasUnsavedChanges(true);
-              }}
-            >
-              <SelectTrigger className="h-6 flex-1 border-0 bg-transparent p-0 text-sm font-normal text-black placeholder:text-[#797979] focus:outline-none focus:ring-0 dark:text-white/90">
-                <SelectValue placeholder="Select an email address" />
-              </SelectTrigger>
-              <SelectContent className="z-99999">
-                {aliases.map((alias) => (
-                  <SelectItem key={alias.email} value={alias.email}>
-                    <div className="flex flex-row items-center gap-1">
-                      <span className="text-sm">
-                        {alias.name ? `${alias.name} <${alias.email}>` : alias.email}
-                      </span>
-                      {alias.primary && <span className="text-xs text-muted-foreground dark:text-[#8C8C8C]">Primary</span>}
-                    </div>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ) : null}
-
         {/* Message Content */}
-        <div className="flex-1 overflow-y-auto border-t bg-[#FFFFFF] px-3 py-3 outline-white/5 dark:bg-[#202020]">
+        <div className="flex-1 overflow-y-auto bg-[#FFFFFF] px-3 py-3 outline-white/5 dark:bg-[#202020]">
           <div
             onClick={() => {
               editor.commands.focus();
@@ -789,8 +797,8 @@ export function EmailComposer({
                 <><Loader aria-hidden className="size-3.5 animate-spin" />{scheduleAt ? 'Scheduling…' : 'Sending…'}</>
               ) : (
                 <>Send <span className="flex h-5 items-center justify-center gap-1 rounded-sm bg-white/10 px-1 dark:bg-black/10">
-                  <Command className="h-3.5 w-3.5 text-white dark:text-black" />
-                  <CurvedArrow className="mt-1.5 h-4 w-4 fill-white dark:fill-black" />
+                  <Command className="h-3.5 w-3.5" />
+                  <CurvedArrow className="mt-1.5 h-4 w-4 fill-current" />
                 </span></>
               )}
             </Button>

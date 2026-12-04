@@ -65,7 +65,14 @@ export const planLimitsSchema = z.object({
   seats: z.null(),
 });
 
+const positiveCount = z.number().int().positive();
+const mailLimits = {
+  domains: positiveCount, mailboxes: positiveCount, storageMB: positiveCount,
+  recipients: positiveCount, dailyRecipients: positiveCount,
+};
+const validDailyLimit = (plan: { recipients: number; dailyRecipients: number }) => plan.dailyRecipients <= plan.recipients;
 const planSchema = z.object({
+  includedMail: z.object(mailLimits).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity").optional(),
   id: z.string().min(1),
   availableForPurchase: z.boolean().default(true),
   price: z.object({
@@ -221,13 +228,12 @@ const actionsPricingSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["depositsCents"], message: "Actions deposits must be unique and ascending" });
 });
 
-const positiveCount = z.number().int().positive();
 const mailPlanSchema = z.object({
   checkoutAvailable: z.boolean(),
+  mailboxRecipients: positiveCount.optional(),
   monthlyCents: z.number().int().nonnegative(),
-  domains: positiveCount, mailboxes: positiveCount, storageMB: positiveCount,
-  recipients: positiveCount, dailyRecipients: positiveCount,
-}).strict().refine(plan => plan.dailyRecipients <= plan.recipients, "Daily sending exceeds monthly capacity");
+  ...mailLimits,
+}).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity");
 const mailPricingSchema = z.object({
   version: positiveCount,
   plans: z.record(z.enum(["included", ...PAID_MAIL_PLANS]), mailPlanSchema),
@@ -238,6 +244,13 @@ const mailPricingSchema = z.object({
     storage: z.array(z.object({ storageGB: positiveCount, vmMonthlyCents: positiveCount })).nonempty(),
   }),
   sendingCentsPerThousand: positiveCount,
+  recipientPacks: z.object({
+    centsPerThousand: positiveCount,
+    thousands: z.array(positiveCount).nonempty(),
+  }).strict().refine(({ centsPerThousand, thousands }) => thousands.every((size, i) =>
+    (i === 0 || size > thousands[i - 1]!) && size * centsPerThousand >= 100 &&
+    size * centsPerThousand <= 1_000_000 && size * 1000 <= 2_147_483_647),
+    "Recipient packs must be ascending and within hosted checkout limits"),
 }).strict();
 
 export const pricingCatalogSchema = z

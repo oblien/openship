@@ -64,6 +64,8 @@ export const servers = pgTable("servers", {
   sshArgs: text("ssh_args"),
   /** Public SSH host key pinned when a migration source is first connected. */
   sshHostKey: text("ssh_host_key"),
+  /** Identity verified during dedicated mail VM registration or SSH lease renewal. */
+  mailInstallerBinding: text("mail_installer_binding"),
 
   /**
    * Manual GPU mark. NULL = follow the daemon probe (Docker `/info`: an `nvidia` runtime and CDI

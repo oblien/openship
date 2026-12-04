@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { DockerRuntime } from "./docker";
-import { projectBuildCacheVolume } from "./docker-build-cache";
+import { buildCacheFilesystem, projectBuildCacheVolume } from "./docker-build-cache";
 import {
   currentManagedCommandTracking,
   withManagedCommandTracking,
@@ -125,7 +125,7 @@ describe("managed project cache cleanup", () => {
       Labels: { "openship.build-cache": "1", "openship.build-cache.project": "p1" },
     };
     Object.assign(runtime, {
-      buildCacheHostExecutor: vi.fn(async () => ({ exec })),
+      buildCacheHostExecutor: vi.fn(async () => buildCacheFilesystem({ exec })),
       connectionOptions: {
         transport,
         executor: { exec },

@@ -37,7 +37,7 @@ export type DedicatedMailOrder = {
   memoryMB: number;
   diskGB: number;
   allowance?: { recipients: number; dailyRecipients: number; domains: number };
-  worker?: { id: string; origin: string; technicalDomain?: string; customerDns?: { ipv6: string; domain?: string } };
+  worker?: { id: string; origin: string; sshExpiresAt?: string; technicalDomain?: string; customerDns?: { ipv6: string; domain?: string } };
   /** Retain the assignment after setup. A missing initial draft can be replaced during provisioning. */
   webmailProjectId?: string;
   webmailOwner?: "customer";
@@ -174,3 +174,24 @@ export const managedMailSubmission = pgTable("managed_mail_submission", {
   check("managed_mail_submission_status", sql`${t.status} IN ('pending', 'accepted', 'released')`),
   index("managed_mail_submission_pending").on(t.checkedAt).where(sql`${t.status} = 'pending' AND ${t.receiptId} IS NOT NULL`),
   index("managed_mail_submission_usage").on(t.organizationId, t.serviceId, t.createdAt)]);
+
+/** One immutable payment intent per owner and request, independent of subscription renewals. */
+export const managedMailPack = pgTable("managed_mail_pack", {
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  serviceId: text("service_id"),
+  requestId: text("request_id").notNull(),
+  namespace: text("namespace").notNull(),
+  returnUrl: text("return_url").notNull(),
+  recipients: integer("recipients").notNull(),
+  priceCents: integer("price_cents").notNull(),
+  checkoutId: text("checkout_id").unique(),
+  granted: integer("granted").notNull().default(0),
+  month: text("month"),
+  policyPending: boolean("policy_pending").notNull().default(false),
+  nextCheck: timestamp("next_check", { withTimezone: true }).defaultNow(),
+}, t => [unique().on(t.organizationId, t.requestId),
+  foreignKey({ columns: [t.organizationId, t.serviceId], foreignColumns: [managedMailService.organizationId, managedMailService.id] }),
+  check("managed_mail_pack_amount", sql`${t.priceCents} > 0 AND ${t.recipients} > 0 AND ${t.granted} BETWEEN 0 AND ${t.recipients}`),
+  index("managed_mail_pack_due").on(t.nextCheck),
+  index("managed_mail_pack_owner").on(t.organizationId, t.serviceId, t.month)]);

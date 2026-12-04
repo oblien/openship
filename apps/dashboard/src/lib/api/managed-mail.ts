@@ -9,6 +9,7 @@ import type {
   ManagedTestEmailRequest,
   MailPlacement,
   MailProduct,
+  MailPricing,
   PaidMailPlan,
   SendingDomainStatus,
   SendingIdentityKind,
@@ -107,8 +108,12 @@ export function createManagedMailApi(serviceId?: string) {
     keys: () =>
       api.get<{ data: Array<{ id: string; domainId: string | null; name: string; prefix: string; createdAt: string; lastUsedAt: string | null; legacy?: boolean; smtp?: boolean }> }>(scoped("mail/sending/keys")),
     revoke: (id: string) => api.delete(scoped(`mail/sending/keys/${encodeURIComponent(id)}`)),
+    buyRecipientPack: (thousands: number, purchaseId: string) =>
+      api.post<{ url: string }>(scoped("mail/sending/recipient-packs"), { thousands, purchaseId }),
+    recipientPack: (id: string) =>
+      api.get<{ state: string; granted: number; month: string | null }>(scoped("mail/sending/recipient-packs/" + encodeURIComponent(id))),
     usage: () =>
-      api.get<{ usedPeriod: number; reservedPeriod: number; policy: { period: number } }>(
+      api.get<{ usedPeriod: number; reservedPeriod: number; policy: { period: number }; recipientPacks?: MailPricing["recipientPacks"] }>(
         scoped("mail/sending/usage"),
       ),
     identityUsage: (kind: SendingIdentityKind) =>

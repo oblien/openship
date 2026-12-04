@@ -898,6 +898,7 @@ export async function buildComposeImages(opts: {
               rootDirectory: context,
               buildContextDirectory,
               dockerfilePath: dockerfile ?? undefined,
+              buildTarget: service.advanced?.buildTarget ?? undefined,
               buildArgs: resolveComposeBuildArgs(
                 service.buildArgs,
                 buildEnvironment.get(service.id)!,
@@ -997,7 +998,16 @@ export async function buildComposeImages(opts: {
       });
     };
 
-    const specs = buildable.map(buildSpecFor);
+    const specs = buildable.flatMap((service) => {
+      if (service.advanced?.buildTargetTemplate && !service.advanced.buildTarget && serviceKind(service) === "compose") {
+        applyBuildResult(service, {
+          sessionId: `${opts.buildSessionId}-${service.id}`, status: "failed", durationMs: 0,
+          errorMessage: "Set the Compose build.target variable before building this service.",
+        });
+        return [];
+      }
+      return [buildSpecFor(service)];
+    });
     let remainingBuilds = specs.length;
     const onResult = (service: Service, result: BuildResult) => {
       applyBuildResult(service, result);

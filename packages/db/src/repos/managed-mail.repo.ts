@@ -1,10 +1,11 @@
-import { and, gte, lt, eq, isNull, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, gte, lt, lte, eq, isNull, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import {
   mailTenantAccess as access,
   managedMailService as services,
   managedMailHost as hosts,
   managedMailAccount as accounts,
+  managedMailPack as packs,
   managedMailSender as senders,
   managedMailSubmission as submissions,
 } from "../schema";
@@ -13,6 +14,30 @@ class MailClaimConflict extends Error {}
 
 export function createManagedMailRepo(db: Database) {
   return {
+    async createPack(intent: typeof packs.$inferInsert) {
+      await db.insert(packs).values(intent).onConflictDoNothing();
+      return (await db.select().from(packs).where(and(eq(packs.organizationId, intent.organizationId),
+        eq(packs.requestId, intent.requestId))).limit(1))[0]!;
+    },
+    async pack(id: string) {
+      return (await db.select().from(packs).where(eq(packs.id, id)).limit(1))[0];
+    },
+    async updatePack(id: string, patch: Partial<Pick<typeof packs.$inferInsert, "checkoutId" | "granted" | "month" | "nextCheck" | "policyPending">>) {
+      await db.update(packs).set(patch).where(eq(packs.id, id));
+    },
+    async duePacks(now: Date) {
+      return db.select({ id: packs.id }).from(packs).where(lte(packs.nextCheck, now)).orderBy(packs.nextCheck).limit(50);
+    },
+    async queuePackReceipt(namespace: string, checkoutId: string) {
+      await db.update(packs).set({ nextCheck: new Date() }).where(and(
+        eq(packs.namespace, namespace), eq(packs.checkoutId, checkoutId)));
+    },
+    async packAllowance(org: string, serviceId: string | undefined, now: Date) {
+      const [row] = await db.select({ total: sql<number>`coalesce(sum(${packs.granted}), 0)`.mapWith(Number) })
+        .from(packs).where(and(eq(packs.organizationId, org), eq(packs.month, now.toISOString().slice(0, 7)),
+          serviceId ? eq(packs.serviceId, serviceId) : isNull(packs.serviceId)));
+      return row?.total ?? 0;
+    },
     async tenantAccess(tokenHash: string) {
       return (await db.select().from(access).where(eq(access.tokenHash, tokenHash)).limit(1))[0];
     },
@@ -192,6 +217,20 @@ export function createManagedMailRepo(db: Database) {
             isNotNull(services.organizationId),
           ),
         );
+    },
+    async recordWorkerSshExpiry(org: string, id: string, vmId: string, worker: { id: string; origin: string }, expiresAt: string) {
+      const [updated] = await db.update(services).set({
+        order: sql`jsonb_set(${services.order}, '{worker,sshExpiresAt}', to_jsonb(${expiresAt}::text))`,
+      }).where(and(eq(services.organizationId, org), eq(services.id, id), eq(services.cloudServerId, vmId),
+        eq(services.orderState, "funded"), sql`${services.order}->'worker'->>'id' = ${worker.id}`,
+        sql`${services.order}->'worker'->>'origin' = ${worker.origin}`)).returning();
+      return !!updated;
+    },
+    async workersDueForSshRenewal(before: Date) {
+      return db.select().from(services).where(and(
+        eq(services.orderState, "funded"), isNotNull(services.organizationId), isNotNull(services.cloudServerId),
+        sql`${services.order}->'worker'->>'sshExpiresAt' <= ${before.toISOString()}`,
+      ));
     },
     async unprovisionedOrders() {
       return db

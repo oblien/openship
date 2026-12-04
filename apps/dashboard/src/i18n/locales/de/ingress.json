@@ -32,6 +32,7 @@
   "managedConnector": "Verwalteter Server-Connector",
   "autoDomains": "Neue eigene Domains verbinden",
   "autoDomainsHint": "Neue eigene Domains auf diesem Server nutzen diesen Tunnel. Bestehende Domains bleiben unverändert.",
+  "tunnelDnsCredential": "Für Tunnel-DNS gelten die bei {name} gespeicherten Cloudflare-Zugangsdaten, auch wenn du eine andere DNS-Verbindung für diese Domain auswählst.",
   "autoEnabled": "Neue eigene Domains nutzen diesen Tunnel.",
   "autoDisabled": "Verbinde bestehende Domains in den Domain-Einstellungen des Projekts.",
   "defaultProtected": "Neue Domains benötigen die gewählte Access-Richtlinie.",

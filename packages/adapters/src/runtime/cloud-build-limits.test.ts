@@ -3,12 +3,12 @@ import { protectedBuildCacheHostExecutor } from "./docker-build-cache-executor";
 import { AppError } from "@repo/core";
 import { DockerRuntime } from "./docker";
 import { BuildLogger } from "./build-pipeline";
-import { projectBuildCacheVolume } from "./docker-build-cache";
+import { buildCacheFilesystem, projectBuildCacheVolume } from "./docker-build-cache";
 import { currentManagedCommandTracking, withManagedCommandTracking } from "./cloud/command-tracking";
 import type { BuildConfig, LogCallback, LogEntry } from "../types";
 
 vi.mock("./docker-build-cache-executor", () => ({
-  protectedBuildCacheHostExecutor: vi.fn(async (executor) => executor),
+  protectedBuildCacheHostExecutor: vi.fn(async (executor) => buildCacheFilesystem(executor)),
 }));
 
 const config = {

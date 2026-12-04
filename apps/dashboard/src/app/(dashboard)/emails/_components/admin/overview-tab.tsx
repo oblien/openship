@@ -21,6 +21,7 @@ import { useResourceScope } from "@/hooks/use-scoped-resource";
 import { SendingQuotaCard, useSendingUsage } from "./sending-usage";
 import { AddDomainButton } from "./add-domain-button";
 import { MailboxActivity, type MailActivitySidebar } from "./mailbox-activity";
+import { MailboxActionsMenu } from "./mailboxes-tab";
 import type { MailTabKey } from "@/lib/mail-tabs";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
 import { useI18n } from "@/components/i18n-provider";
@@ -90,6 +91,10 @@ function LiveMailActivity({ managed, serverId, mailHost, status, limits, sending
         loading={configured && usage.loading} onRetry={usage.error ? usage.refresh : undefined} />} />
     <MailboxActivity renderSidebar={renderSidebar} setup={setup?.hostingStatus} inbox={stats?.inbox} loading={loading} refresh={reload}
       sending={managed ? caps.limits : undefined}
+      mailboxActions={(username, domain) => serverId && (
+        <MailboxActionsMenu key={serverId} serverId={serverId} primaryDomain={managed ? "" : status?.domain ?? ""}
+          username={username} domain={domain} onChanged={reload} />
+      )}
       mailboxHref={domain => sectionHref("mailboxes", domain)} addDomain={addDomain}
       error={blocked ? t.emailsAdmin.engine.cardBlocked : error || caps.error} />
     {caps.editor}
@@ -286,7 +291,7 @@ function MailServerCard({
 function SetupGuidesBanner() {
   const { t } = useI18n();
   const guideHref = (client: string) =>
-    `${getMarketingOrigin()}/mail/setup-guide/${client}`;
+    `${getMarketingOrigin()}/email/setup-guide/${client}`;
 
   return (
     <div className="bg-gradient-to-br from-primary/5 via-primary/3 to-transparent rounded-2xl border border-primary/15 p-5">

@@ -103,7 +103,7 @@ function MailPlans({ pricing }: { pricing: CloudPricing }) {
             <h2 id="email-plans-title">{copy("OpenShip Mail plans")}</h2>
             <p>{copy("Choose where your messages live and how much mail you send.")}</p>
           </div>
-          <Link className="pp-text-link" href="/mail#mail-pricing">
+          <Link className="pp-text-link" href={pricing.mail ? "/email#compare-features" : "/email#mail-pricing"}>
             {copy("Compare features")} <ArrowRight className="size-4" />
           </Link>
         </header>
@@ -172,7 +172,7 @@ export default async function PricingPage() {
   return (
     <>
       <Navbar />
-      <main className="pp-root">
+      <main className="pp-root site-container-wide">
         <CloudPricingSection showHeadline />
         <section className="pp-offering-section" aria-labelledby="management-title">
           <div className="site-container">

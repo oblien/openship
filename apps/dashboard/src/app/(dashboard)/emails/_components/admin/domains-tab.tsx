@@ -247,7 +247,7 @@ export function DomainsTab({
       header: t.emailsAdmin.domains.colDomain,
       width: "minmax(220px, 1.5fr)",
       cell: (r) => (
-        <DomainCell domain={r.domain} href={sectionHref?.("mailboxes", r.domain)}>
+        <DomainCell domain={r.domain} href={sectionHref?.(managed ? "dns" : "mailboxes", r.domain)}>
           {r.description && <p className="mt-0.5 truncate text-xs text-muted-foreground">{r.description}</p>}
         </DomainCell>
       ),

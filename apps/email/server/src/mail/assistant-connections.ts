@@ -1,3 +1,5 @@
+import { env } from "../env";
+import { usesEmbeddedAssistant } from "./assistant-hosting";
 import type { Mindwire } from "mindwire";
 import { eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -5,7 +7,8 @@ import { z } from "zod";
 import { db, schema } from "../db";
 import { mailboxId, type MailboxCredentials } from "./identity";
 import { assistantTarget, assistantRuntime } from "./assistant-targets";
-import { assistantConnection } from "./assistant-connection-store";
+import { localAssistantAvailable, providerContext } from "./assistant-local";
+import { assistantConnection, hasMailboxProvider } from "./assistant-connection-store";
 import { assistantState, configureAssistant } from "./assistant";
 import { encryptSecret } from "../lib/crypto";
 import { createRateLimiter } from "../lib/rate-limit";
@@ -28,7 +31,7 @@ const attempts = createRateLimiter({ windowMs: 60_000, max: 5 });
 
 function runtime(owner: string, agent: "codex" | "claude-code") {
   const target = assistantTarget(owner);
-  if (!target)
+  if (!target || "localOwner" in target)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: "AI connections are not available on this mail server yet.",
@@ -56,6 +59,10 @@ export async function prepareAssistant(
 ) {
   try {
     const owner = mailboxId(mailbox);
+    if (usesEmbeddedAssistant()) {
+      if (!localAssistantAvailable()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Update Webmail to a build with the native Mindwire SDK." });
+      return { ready: true, running: false, provider };
+    }
     const agent = agentFor(provider);
     const key = `${owner}:${agent}`;
     const preparation = preparations.get(key);
@@ -63,8 +70,7 @@ export async function prepareAssistant(
     const client = runtime(owner, agent);
     if (preparation === "starting") return { ready: false, running: true, provider };
     if (start) {
-      // A cold image build can take minutes. The dialog polls while a single
-      // setup runs, even if the user closes it or retries the HTTP request.
+      // Reuse the in-flight SDK setup while the connection dialog polls.
       preparations.set(key, "starting");
       void prepareRuntime(client, true).then(
         () => preparations.set(key, "started"),
@@ -99,6 +105,12 @@ function customBaseUrl(value?: string) {
       code: "BAD_REQUEST",
       message: "Use an HTTPS API URL without credentials or query parameters.",
     });
+  if (usesEmbeddedAssistant() &&
+      !env.MAIL_ASSISTANT_PROVIDER_URLS.includes(url.href.replace(/\/+$/, "")))
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Ask your Webmail administrator to allow this AI provider’s HTTPS endpoint.",
+    });
   return url.href.replace(/\/$/, "");
 }
 
@@ -112,7 +124,8 @@ export async function connectAssistant(
       code: "CONFLICT",
       message: "An assistant operation is still in progress.",
     });
-  if (assistantConnection(owner) || assistantState(mailbox).enabled)
+  const embedded = usesEmbeddedAssistant();
+  if ((embedded ? hasMailboxProvider(owner) : assistantConnection(owner)) || assistantState(mailbox).enabled)
     throw new TRPCError({
       code: "CONFLICT",
       message: "Disconnect the current AI connection first.",
@@ -126,8 +139,10 @@ export async function connectAssistant(
   if (baseUrl && !input.model)
     throw new TRPCError({ code: "BAD_REQUEST", message: "Enter your provider’s model ID." });
   const agent = agentFor(input.provider);
-  const mw = runtime(owner, agent);
+  const mw = embedded ? undefined : runtime(owner, agent);
   const customProvider = baseUrl ? "openship-mail" : null;
+  const defaultModel = input.provider === "anthropic" ? "claude-haiku-4-5" : "gpt-4.1-mini";
+  const model = embedded ? input.model || defaultModel : input.model || null;
   const metadata: typeof schema.mailAssistantConnection.$inferInsert = {
     mailboxId: owner,
     agent,
@@ -137,7 +152,7 @@ export async function connectAssistant(
         : input.provider === "openai"
           ? "OpenAI"
           : "Anthropic",
-    model: customProvider ? `${customProvider}/${input.model}` : input.model || null,
+    model: customProvider && !embedded ? `${customProvider}/${input.model}` : model,
     customProvider,
   };
   connecting.add(owner);
@@ -145,6 +160,20 @@ export async function connectAssistant(
   try {
     await configureAssistant(mailbox, true, false, {
       connect: async (assertActive) => {
+        assertActive();
+        if (!mw) {
+          if (!localAssistantAvailable()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Native Mindwire is unavailable." });
+          const secret = encryptSecret(JSON.stringify({ provider: input.provider, apiKey: input.apiKey, model: metadata.model, baseUrl }), providerContext(owner));
+          db.transaction(tx => {
+            tx.insert(schema.mailAssistantConnection).values(metadata).onConflictDoUpdate({
+              target: schema.mailAssistantConnection.mailboxId,
+              set: { agent, model: metadata.model, customProvider, name: metadata.name },
+            }).run();
+            tx.insert(schema.mailAssistantProvider).values({ mailboxId: owner, secret }).run();
+          });
+          credentialWritten = true;
+          return;
+        }
         const status = await prepareRuntime(mw, false);
         if (!status.ready)
           throw new TRPCError({
@@ -192,7 +221,7 @@ export async function connectAssistant(
       },
       rollback: async () => {
         if (!credentialWritten) return;
-        const removed = await (
+        const removed = !mw || await (
           customProvider ? mw.providers.delete(customProvider) : mw.auth.logout()
         ).then(
           () => true,
@@ -230,9 +259,11 @@ export async function disconnectAssistant(mailbox: MailboxCredentials) {
   if (!connection) return { ok: true };
   connecting.add(owner);
   try {
-    const mw = runtime(owner, connection.agent);
-    if (connection.customProvider) await mw.providers.delete(connection.customProvider);
-    else await mw.auth.logout();
+    if (!hasMailboxProvider(owner) && !usesEmbeddedAssistant()) {
+      const mw = runtime(owner, connection.agent);
+      if (connection.customProvider) await mw.providers.delete(connection.customProvider);
+      else await mw.auth.logout();
+    }
     db.delete(schema.mailAssistantConnection)
       .where(eq(schema.mailAssistantConnection.mailboxId, owner))
       .run();

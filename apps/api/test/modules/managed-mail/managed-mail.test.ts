@@ -117,6 +117,22 @@ it("enforces seats and pooled quota before reaching mailbox creation", async () 
   expect((await request()).status).toBe(201);
   expect(state.engine.mock.calls.at(-1)?.[3]).toMatchObject({ quotaMB: 1024 });
 });
+it.each([[2, 201], [3, 409]])("enforces the compute mailbox allowance with %i existing mailboxes", async (count, status) => {
+  state.plan.mockResolvedValue({ plan: "included", allowance: { mailboxes: 3, storageMB: 3072, domains: 1,
+    recipients: 3000, dailyRecipients: 500 } });
+  state.engine.mockResolvedValueOnce({ domains: [{ domain: "customer.test" }] })
+    .mockResolvedValueOnce({ mailboxes: Array.from({ length: count }, (_, index) => ({
+      username: index + "@customer.test", quotaMB: 1024,
+    })) }).mockResolvedValueOnce({ mailbox: {} });
+  const response = await app.request("/admin/mine/mailboxes", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ domain: "customer.test", localPart: "new", password: "test-mail-password" }),
+  });
+  expect(response.status).toBe(status);
+  if (status === 201) expect(state.engine.mock.calls.at(-1)?.[3]).toMatchObject({ quotaMB: 1024 });
+  else expect(state.engine.mock.calls).toHaveLength(2);
+});
+
 it("rejects a second body domain targeting the bootstrap mailbox and ambiguous path segments", async () => {
   expect(
     await app.request("/admin/mine/mailboxes/postmaster@private.test", {

@@ -1,3 +1,4 @@
+import { buyRecipientPack, recipientPackStatus } from "@repo/platform/engine/modules/managed-mail/recipient-packs";
 import {
   previewMailChange,
   confirmMailChange,
@@ -18,6 +19,7 @@ import {
   MailChangeConfirmInput,
   MailChangeCancelInput,
   MailCheckoutInput,
+  MailRecipientPackInput,
   MailPlacementInput,
   WebmailAddressInput,
   DedicatedInboxDomainInput,
@@ -29,7 +31,7 @@ import {
   sendingCapInput,
 } from "@repo/contracts";
 import type { Static } from "@sinclair/typebox";
-import { AppError } from "@repo/core";
+import { AppError, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
 import { sendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
 import { sendingUsage, sendingReceipt } from "@repo/platform/engine/modules/managed-mail/sending-quota";
@@ -375,9 +377,21 @@ r.post("/send", { tag: "mail_sender:write", body: MailSendInput, authorizationHa
   const input = await c.req.json<Static<typeof MailSendInput>>();
   return c.json(await operationData(c, submitMail(operationContext(c), input)), 202);
 });
+cloudRoute("get", "/sending/recipient-packs/:id", { tag: "billing:admin", rateLimit: "billing-portal" }, async (org, c) =>
+  recipientPackStatus(await requestSendingOwner(org, c), providerId(c)));
+cloudRoute("post", "/sending/recipient-packs", {
+  tag: "billing:admin", body: MailRecipientPackInput, rateLimit: "billing-portal",
+}, async (org, c) => {
+  const owner = await requestSendingOwner(org, c);
+  const { thousands, purchaseId } = await c.req.json<Static<typeof MailRecipientPackInput>>();
+  return buyRecipientPack(owner, thousands, purchaseId, c.req.query("serviceId"));
+});
 cloudRoute("get", "/sending/usage", { tag: "billing:read" }, async (org, c) => {
   const owner = await requestSendingOwner(org, c);
-  return sendingUsage(owner);
+  const usage = await sendingUsage(owner);
+  const canBuy = env.BILLING_ENABLED && owner.enabled && (usage?.policy?.period ?? 0) > 0 &&
+    await checkPermissionOnResource(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
+  return { ...usage, ...(canBuy && { recipientPacks: PRICING.mail.recipientPacks }) };
 });
 for (const kind of ["senders", "domains"] as const) {
   cloudRoute("get", "/sending/usage/" + kind, { tag: "billing:read" }, async (org, c) => ({
