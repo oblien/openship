@@ -77,9 +77,14 @@ it("keeps privilege refusal explicit", async () => {
   expect(h.host.exec).not.toHaveBeenCalled();
 });
 
-it("reads macOS Docker storage and cache sizes through the same daemon, not sudo", async () => {
+it.each([
+  ["24.0.9", "bind-nonrecursive"],
+  ["25.0.0", "bind-recursive=disabled"],
+  ["29.7.2", "bind-recursive=disabled"],
+])("reads macOS storage through the Docker %s client with %s", async (version, bindOption) => {
   const h = fixture("sudo", "darwin");
   vi.mocked(h.login.exec).mockImplementation(async (command) => {
+    if (command === "docker --version") return `Docker version ${version}, build test`;
     if (command.startsWith("docker info")) return "/var/lib/docker";
     if (command.includes('source=/var/lib/docker"') && command.includes("df -Pk"))
       return "OPENSHIP_STORAGE 104857600 52428800\nOPENSHIP_INODES 0 0";
@@ -96,8 +101,16 @@ it("reads macOS Docker storage and cache sizes through the same daemon, not sudo
   const path = "/var/lib/docker/volumes/cache,_data";
   await expect(cache.measureVolume(path, 120_000)).resolves.toBe("4096\t/storage");
   expect(h.host.exec).not.toHaveBeenCalled();
+  const commands = vi.mocked(h.login.exec).mock.calls.map(([command]) => command);
+  expect(commands.filter((command) => command === "docker --version")).toHaveLength(1);
+  const probes = commands.filter((command) => command.startsWith("docker run"));
+  expect(probes).toHaveLength(2);
+  for (const probe of probes) {
+    expect(probe).toContain(`target=/storage,readonly,${bindOption}`);
+    expect(probe).toContain("--network none --read-only --cap-drop ALL");
+  }
   expect(h.login.exec).toHaveBeenLastCalledWith(
-    expect.stringContaining("target=/storage,readonly,bind-nonrecursive"),
+    expect.stringContaining("--cap-add DAC_READ_SEARCH"),
     { timeout: 120_000 },
   );
   await cache.readMtime("/var/lib/openship/build-cache/cache");
