@@ -25,7 +25,7 @@ vi.mock("@/context/ProjectSettingsContext", () => ({
 }));
 vi.mock("@/hooks/useProjectEndpoints", () => ({
   useProjectInfo: () => ({ isLoading: false }),
-  useAnalyticsData: () => ({ data: null, isLoadingSummary: h.loadingTraffic, isLoadingPeriods: h.loadingTraffic }),
+  useAnalyticsData: () => ({ data: h.loadingTraffic ? null : { summary: { pageRequests: 37, uniqueVisitors: 3, pageRequestsPercentage: "37.0" } }, isLoadingSummary: h.loadingTraffic, isLoadingPeriods: h.loadingTraffic }),
 }));
 vi.mock("@/hooks/useLocalhostForward", () => ({
   useLocalhostForward: () => ({ canForward: false }),
@@ -134,10 +134,12 @@ describe("overview traffic metrics", () => {
     h.project.deployTarget = "cloud";
     await render();
     expect(container.textContent).toContain("Server Requests");
-    expect(container.textContent).not.toContain("Unique IPs");
+    expect(container.textContent).not.toContain("Page Requests");
 
     h.project.deployTarget = "server";
     await render();
-    expect(container.textContent).toContain("Unique IPs");
+    expect(container.textContent).toContain("Page Requests");
+    expect(container.textContent).not.toContain("Unique IPs");
+    if (!loading) expect(container.textContent).toContain("37.0% of total");
   });
 });
