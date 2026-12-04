@@ -212,10 +212,10 @@ export class ReleaseVersionUnavailableError extends Error {
           ? `GitHub repository ${source.repo}`
           : "the configured GitHub repository"
         : "the configured version URL";
-    super(
-      `Could not resolve a release version from ${target}. ` +
-        "Set pinnedVersion or make the upstream version source available.",
-    );
+    const guidance = source.mode === "github" && releaseArtifactKind(source) === "image"
+      ? "Check that the repository has a published release and that your GitHub connection can read it. You can also set pinnedVersion to an existing release tag."
+      : "Set pinnedVersion or make the upstream version source available.";
+    super(`Could not resolve a release version from ${target}. ${guidance}`);
     this.name = "ReleaseVersionUnavailableError";
   }
 }

@@ -467,6 +467,14 @@ async function currentDrift(
   upstream: UpstreamDrift,
   deadline: number,
 ): Promise<DriftStatus> {
+  // Only read private releases for the current requester, after the shared poll.
+  // A tag retrieved with their credentials must never enter the shared cache.
+  const source = project.releaseSource;
+  if (actor && source && upstream.supported && upstream.mode === "release" &&
+    !upstream.pinned && upstream.latestVersion === null && Date.now() < deadline - RESPONSE_MARGIN_MS) {
+    const release = await resolvePrivateGitHubImageRelease(source, actor);
+    if (release) upstream = { ...upstream, latestVersion: release.version };
+  }
   const status = await evaluateDrift(project, upstream, actor);
   if (status.supported && status.mode === "image") {
     await verifyUnknownImageDrift(project, status, deadline - RESPONSE_MARGIN_MS);
@@ -580,15 +588,7 @@ export async function getProjectDrift(
   if (!hasDeployedSide(project)) return { supported: false };
   const deadline = Date.now() + FEED_BUDGET_MS;
   return withTimeout(
-    pollUpstream(ctx, project).then(async (upstream) => {
-      const source = project.releaseSource;
-      if (upstream.supported && upstream.mode === "release" && !upstream.pinned &&
-        upstream.latestVersion === null && source) {
-        const release = await resolvePrivateGitHubImageRelease(source, ctx);
-        if (release) return currentDrift(ctx, project, { ...upstream, latestVersion: release.version }, deadline);
-      }
-      return currentDrift(ctx, project, upstream, deadline);
-    }),
+    pollUpstream(ctx, project).then((upstream) => currentDrift(ctx, project, upstream, deadline)),
     FEED_BUDGET_MS,
     "Project update check timed out",
   ).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/updates/updates.service"); return ({ supported: false }); });

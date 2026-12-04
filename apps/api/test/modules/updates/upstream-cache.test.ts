@@ -173,7 +173,7 @@ beforeEach(() => {
   serviceRepo.listByDeployment.mockResolvedValue([]);
 });
 
-it("keeps an authenticated release tag out of shared drift results", async () => {
+it.each(["project", "updates feed"] as const)("scopes private release discovery to the viewer of the %s", async (surface) => {
   const p = project({ gitProvider: "release", releaseSource: {
     mode: "github", artifactKind: "image", repo: "example/private-image", imageTemplate: "ghcr.io/example/private-image:{tag}",
   } });
@@ -182,9 +182,16 @@ it("keeps an authenticated release tag out of shared drift results", async () =>
   resolveUpstreamDrift.mockResolvedValue({ supported: true, mode: "release", key: releaseSourceKey(p), latestVersion: null, pinned: false });
   resolvePrivateGitHubImageRelease.mockResolvedValueOnce({ version: "1.1.0", tag: "v1.1.0" }).mockResolvedValueOnce(null);
 
-  expect(await getProjectDrift(ctx, p.id)).toMatchObject({ mode: "release", latestVersion: "1.1.0", behind: true });
   const other = { ...ctx, userId: "member-without-repo" };
-  expect(await getProjectDrift(other, p.id)).toMatchObject({ mode: "release", latestVersion: null, behind: false });
+  if (surface === "project") {
+    expect(await getProjectDrift(ctx, p.id)).toMatchObject({ mode: "release", latestVersion: "1.1.0", behind: true });
+    expect(await getProjectDrift(other, p.id)).toMatchObject({ mode: "release", latestVersion: null, behind: false });
+  } else {
+    expect(await listOrganizationUpdates(ctx, { behindOnly: true })).toEqual([
+      expect.objectContaining({ projectId: p.id, kind: "release", latestLabel: expect.stringContaining("1.1.0"), behind: true }),
+    ]);
+    expect(await listOrganizationUpdates(other, { behindOnly: true })).toEqual([]);
+  }
   expect(resolvePrivateGitHubImageRelease).toHaveBeenNthCalledWith(2, p.releaseSource, other);
   expect(updateStatusRepo.upsert.mock.calls.map(([row]) => row.detail.latestVersion)).toEqual([null, null]);
 });
