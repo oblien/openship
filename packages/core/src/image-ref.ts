@@ -81,12 +81,14 @@ const DOCKER_HUB_ALIASES = [
  * registry (#581).
  */
 export function registryForImage(ref: string): string {
-  const trimmed = ref.trim();
-  const slash = trimmed.indexOf("/");
-  if (slash === -1) return DOCKER_HUB_REGISTRY; // `postgres:16-alpine`, `nginx`
-  const first = trimmed.slice(0, slash);
-  const looksLikeHost = first.includes(".") || first.includes(":") || first === "localhost";
-  return looksLikeHost ? first.toLowerCase() : DOCKER_HUB_REGISTRY; // else `myorg/img`
+  return explicitRegistry(ref.trim())?.toLowerCase() ?? DOCKER_HUB_REGISTRY;
+}
+
+function explicitRegistry(ref: string): string | undefined {
+  const slash = ref.indexOf("/");
+  if (slash === -1) return undefined;
+  const first = ref.slice(0, slash);
+  return first.includes(".") || first.includes(":") || first === "localhost" ? first : undefined;
 }
 
 /**
@@ -128,12 +130,10 @@ export function imageRepository(ref: string): string {
   const colon = withoutDigest.lastIndexOf(":");
   const slash = withoutDigest.lastIndexOf("/");
   const name = colon > slash ? withoutDigest.slice(0, colon) : withoutDigest;
-  const registry = normalizeRegistryHost(registryForImage(name));
-  const first = name.split("/")[0]!;
-  const qualified =
-    name.includes("/") && (first.includes(".") || first.includes(":") || first === "localhost");
-  let path = qualified ? name.slice(name.indexOf("/") + 1) : name;
-  if (registry === "docker.io" && !path.includes("/")) path = `library/${path}`;
+  const host = explicitRegistry(name);
+  const registry = host ? normalizeRegistryHost(host) : DOCKER_HUB_REGISTRY;
+  let path = host ? name.slice(host.length + 1) : name;
+  if (registry === DOCKER_HUB_REGISTRY && !path.includes("/")) path = `library/${path}`;
   return `${registry}/${path}`;
 }
 

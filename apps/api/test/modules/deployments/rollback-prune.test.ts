@@ -663,6 +663,7 @@ describe("automatic rollback storage pressure", () => {
         serviceName: "external",
         containerId: " old-service ",
         imageRef: " ghcr.io/example/custom:v1 ",
+        imageDigest: "ghcr.io/example/custom@sha256:" + "a".repeat(64),
       },
     ];
     await reconcileProjectRetention("p1");
