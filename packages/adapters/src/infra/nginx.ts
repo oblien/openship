@@ -55,6 +55,7 @@ import {
   luaSourceAvailable,
   buildReloadCommand,
   detectOpenRestyPaths,
+  ACME_HTTP01_ADDRESS,
   ACME_HTTP01_PORT,
   ACME_CHALLENGE_LOCATION,
   EDGE_CHALLENGE_DIR,
@@ -1268,6 +1269,10 @@ const ROUTE_FILE_MODE = 0o600;
 class ConfigRollbackError extends Error {}
 
 // ─── Implementation ──────────────────────────────────────────────────────────
+
+const standaloneChallengeArgs = [
+  "--standalone", "--http-01-address", ACME_HTTP01_ADDRESS, "--http-01-port", String(ACME_HTTP01_PORT),
+];
 
 export class NginxProvider implements RoutingProvider, SslProvider {
   async dnsChallengeProvider() {
@@ -2938,7 +2943,7 @@ ${serveLocation}
                 ]
               : []),
           ]
-        : ["certonly", "--standalone", "--http-01-port", String(ACME_HTTP01_PORT)];
+        : ["certonly", ...standaloneChallengeArgs];
       certonlyOut = await this._execCertbot(
         [
           ...(eabConfig ? ["--config", eabConfig] : []),
@@ -3173,7 +3178,7 @@ ${serveLocation}
     // No `--server` here: the matched lineage's conf already records it, and the
     // mismatch case above never reaches this call.
     await this._execCertbot(
-      ["renew", "--cert-name", lineage, "--standalone", "--http-01-port", String(ACME_HTTP01_PORT), ...acmeKeyArgs(this.acmeKeyType), "--non-interactive", "--no-random-sleep-on-renew"],
+      ["renew", "--cert-name", lineage, ...standaloneChallengeArgs, ...acmeKeyArgs(this.acmeKeyType), "--non-interactive", "--no-random-sleep-on-renew"],
       opts?.onLog,
     );
     if (lineage !== domain) await this.useCertbotLineage(domain, join(this.certDir, lineage));
