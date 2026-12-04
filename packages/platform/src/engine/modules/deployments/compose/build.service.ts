@@ -29,6 +29,7 @@ import {
   type BuildConfigSnapshotLike,
 } from "../build-config";
 import * as sessionManager from "../session-manager";
+import { throwIfDeploymentCancelled } from "../deployment-cancellation";
 import { pinnedImageForService } from "../pinned-artifacts";
 import { newerThanRestoredRelease } from "./project-services";
 import {
@@ -472,6 +473,7 @@ export async function buildComposeImages(opts: {
   refreshServiceIds?: Set<string>;
   signal?: AbortSignal;
   /** Freeze the image phase before temporary build-context cleanup, including throws. */
+  takeBuildSlot?: () => Promise<() => void>;
   onBuildMeasured?: (durationMs: number) => void;
 }): Promise<ComposeBuildImagesResult> {
   const services = await repos.service.listByProject(opts.project.id);
@@ -491,11 +493,13 @@ export async function buildComposeImages(opts: {
   const buildFailures = new Map<string, string>();
   const buildErrorCauses: unknown[] = [];
   const cancelledServices = new Set<string>();
-  const startedAt = Date.now();
+  let startedAt = Date.now();
+  let releaseBuildSlot: (() => void) | undefined;
   let durationMs = 0;
   let measured = false;
   const measureBuild = () => {
     if (measured) return;
+    releaseBuildSlot?.();
     measured = true;
     durationMs = Math.max(0, Date.now() - startedAt);
     opts.onBuildMeasured?.(durationMs);
@@ -997,6 +1001,12 @@ export async function buildComposeImages(opts: {
       });
     };
 
+    if (buildable.length && opts.takeBuildSlot) {
+      const queuedAt = Date.now();
+      releaseBuildSlot = await opts.takeBuildSlot();
+      startedAt += Date.now() - queuedAt;
+      throwIfDeploymentCancelled(opts.signal);
+    }
     const specs = buildable.map(buildSpecFor);
     let remainingBuilds = specs.length;
     const onResult = (service: Service, result: BuildResult) => {

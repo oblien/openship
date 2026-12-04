@@ -155,6 +155,7 @@ import {
 import type { HostPortTargetIdentity } from "../../lib/host-port-target";
 import { reserveResolvedLoopbackRoutes } from "./observed-host-port-claims";
 import { verifyDeployedContainers } from "./stability-audit.service";
+import { acquireBuildSlot, buildHostKey, type BuildSlotRelease } from "./build-slots";
 import {
   resolveReadinessGate,
   runReadinessGate,
@@ -1326,6 +1327,24 @@ async function executeBuildAndDeploy(
       return relay;
     };
 
+    // GH-676: cap concurrent image builds per build host so a push that fans out
+    // to several auto-deploying projects queues their builds instead of running
+    // them all against one Docker/containerd store at once. Only the build phase
+    // holds the slot. Managed Cloud has its own plan-based queue and skips this.
+    const takeBuildSlot = (): Promise<BuildSlotRelease> => {
+      if (runtime.name !== "docker" || (env.CLOUD_MODE && project.workspaceId)) return Promise.resolve(() => {});
+      const limit = env.OPENSHIP_MAX_CONCURRENT_BUILDS;
+      return acquireBuildSlot(resolved.hostPortTarget?.targetKey ?? buildHostKey(resolved.serverId), limit, {
+        signal: cancellationSignal,
+        onWait: (ahead) =>
+          logger.log(
+            `Waiting for a build slot: ${ahead} build${ahead === 1 ? " is" : "s are"} ahead of this one ` +
+              `on ${resolved.serverId ? "this server" : "this machine"} (limit ${limit} at a time, ` +
+              `OPENSHIP_MAX_CONCURRENT_BUILDS)…\n`,
+          ),
+      });
+    };
+
     if (useServicePipeline && isMultiServiceRuntime(runtime)) {
       // A compose project's release phase would have to name a SERVICE to run in
       // (there is no single app image), which v1 doesn't model — so say so
@@ -1394,6 +1413,7 @@ async function executeBuildAndDeploy(
           gitAmbient: effectiveCloneOnTarget ? gitCred.ambient : undefined,
           cloneOnServer: effectiveCloneOnTarget,
           signal: cancellationSignal,
+          takeBuildSlot,
           onBuildFinished: () => finishCloudBuildPhase(project.workspaceId),
         });
       } finally {
@@ -1506,7 +1526,16 @@ async function executeBuildAndDeploy(
         logger,
       );
     }
-    const buildResult = reusedArtifact ?? preparedReleaseImage ?? (await buildFromSource());
+    let buildResult = reusedArtifact ?? preparedReleaseImage;
+    if (!buildResult) {
+      const release = await takeBuildSlot();
+      try {
+        throwIfDeploymentCancelled(cancellationSignal);
+        buildResult = await buildFromSource();
+      } finally {
+        release();
+      }
+    }
     buildResult.durationMs = completeBuildTiming(ctx, buildResult.durationMs) ?? undefined;
 
     // ONLY an artifact this deploy PRODUCED goes on the cleanup list. `provisioned`

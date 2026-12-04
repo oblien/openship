@@ -112,6 +112,7 @@ export interface ComposePipelineOpts {
   cloneOnServer?: boolean;
   /** Outer deployment cancellation signal. */
   signal?: AbortSignal;
+  takeBuildSlot?: () => Promise<() => void>;
   /** All image-build tasks have settled; deployment/health checks do not occupy a build slot. */
   onBuildFinished?: () => Promise<void>;
 }
@@ -322,6 +323,7 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
     targetServiceIds,
     refreshServiceIds,
     signal: opts.signal,
+    takeBuildSlot: opts.takeBuildSlot,
     onBuildMeasured: (durationMs) => completeBuildTiming(ctx, durationMs),
   });
   completeBuildTiming(ctx, composeBuild.durationMs);

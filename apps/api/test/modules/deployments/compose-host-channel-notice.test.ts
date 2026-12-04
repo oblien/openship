@@ -514,6 +514,34 @@ describe("Compose pulls alongside source builds", () => {
     }
   });
 
+  it("reserves a host slot for a source batch and releases it when compilation ends", async () => {
+    const f = await mixedImageFixture();
+    const release = vi.fn();
+    const takeBuildSlot = vi.fn(async () => release);
+    const downloads = gate();
+    f.pull.mockImplementation(async () => { await downloads.promise; });
+    const pending = f.build({ takeBuildSlot });
+    try {
+      await expect.poll(() => f.buildImages.mock.calls.length).toBe(1);
+      expect(takeBuildSlot).toHaveBeenCalledOnce();
+      f.buildGate.release();
+      await expect.poll(() => release.mock.calls.length).toBe(1);
+    } finally {
+      f.buildGate.release();
+      downloads.release();
+      await pending;
+    }
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("leaves registry-only selections outside the source build queue", async () => {
+    const f = await mixedImageFixture();
+    const takeBuildSlot = vi.fn(async () => () => {});
+    f.buildGate.release();
+    await f.build({ takeBuildSlot, targetServiceIds: new Set(["svc-db"]) });
+    expect(takeBuildSlot).not.toHaveBeenCalled();
+  });
+
   it("uses prefetched immutable images at cutover without a second pull", async () => {
     const f = await mixedImageFixture();
     f.pull.mockImplementation(async ref => { f.images.set(ref, f.metadata(ref, f.nextId)); });

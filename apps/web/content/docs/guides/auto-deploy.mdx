@@ -129,6 +129,12 @@ handled by that delivery, so only the remaining projects are retried. It also sk
 a commit that is already building or live. A successful delivery remains deduplicated.
 </Callout>
 
+<Callout title="Several projects deploy from one push" type="info">
+Self-hosted Docker deployments share one source-build slot per host in each API process by default. If a push triggers several projects on the same host, their deploy logs show which builds are waiting. Services within a single Compose build can still compile in parallel.
+
+Set `OPENSHIP_MAX_CONCURRENT_BUILDS` on the API to change the number of concurrent deployments in the build phase. A value of `0` disables the limit. Image-only deployments and rollouts can continue while source builds wait. Managed OpenShip Cloud workspaces use their plan’s build queue.
+</Callout>
+
 ## Related guides
 
 <Cards>
