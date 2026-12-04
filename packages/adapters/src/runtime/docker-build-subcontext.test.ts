@@ -829,6 +829,29 @@ describe.each(engineBuildCases)(
   });
 });
 
+describe("named stages on a resource-limited Docker socket", () => {
+  it.each([false, true])("keeps the cap when BuildKit syntax is required: %s", async (requiresBuildKit) => {
+    const source = `${requiresBuildKit ? "# syntax=docker/dockerfile:1\n" : ""}FROM scratch AS api\n`;
+    const repo = await makeRepo(source);
+    const buildImage = vi.fn(async (body: Readable, _options: Record<string, unknown>) => {
+      await finished(body.resume());
+      return Readable.from([]);
+    });
+    const runtime = runtimeFor({ kind: "socket", description: "local capped build" }, {
+      _docker: { buildImage }, streamDockerodeBuild: vi.fn(async () => {}),
+    });
+    const config = serviceConfig(repo, { buildTarget: "api", resources: { cpuCores: 1, memoryMb: 256, diskMb: 0 } });
+    const [entry] = await runtime.buildImages([spec(config)], new BuildLogger());
+    if (requiresBuildKit) {
+      expect(entry?.result.errorMessage).toContain("cannot enforce");
+      expect(buildImage).not.toHaveBeenCalled();
+    } else {
+      expect(entry?.result.status).toBe("deploying");
+      expect(buildImage.mock.calls[0]?.[1]).toMatchObject({ target: "api", memory: 256 * 1024 * 1024 });
+    }
+  });
+});
+
 describe("shared batch worker lifecycle", () => {
   it("protects ordinary readers of a Dockerfile while a sibling pins its base images", async () => {
     const repo = await makeRepo();
@@ -858,6 +881,27 @@ describe("shared batch worker lifecycle", () => {
     const result = await work;
     expect(result.map(item => item.result.status)).toEqual(["deploying", "deploying", "deploying"]);
     expect(started.at(-1)).toBe("reader");
+  });
+
+  it("refreshes named stages of a shared Dockerfile concurrently", async () => {
+    const repo = await makeRepo();
+    const runtime = runtimeFor({ kind: "ssh", description: "named-stages" }, {
+      connectionOptions: { executor: { exec: vi.fn(async () => "") } },
+      transferBuildContext: vi.fn(async () => {}), batchBuildConcurrency: vi.fn(async () => 2),
+    });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const build = vi.fn(() => gate);
+    Object.assign(runtime, { buildImageOnRemote: build });
+    const work = runtime.buildImages(["api", "worker"].map(buildTarget => ({
+      ...spec(serviceConfig(repo, { sessionId: buildTarget, buildTarget, refreshBaseImages: true })), serviceName: buildTarget,
+    })), new BuildLogger(() => {}));
+    try {
+      await vi.waitFor(() => expect(build).toHaveBeenCalledTimes(2));
+    } finally {
+      release();
+      await work;
+    }
   });
 
   it("keeps one worker until every concurrent service finishes, including failure", async () => {

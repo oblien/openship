@@ -559,7 +559,16 @@ services:
     expect(parsed.services.map((s) => s.advanced?.buildTarget)).toEqual(["api-prod", undefined]);
   });
 
-  it.each(['""', "[]", "42", '"${MISSING_STAGE}"', '"two stages"'])("rejects invalid build target %s", (target) => {
+  it("keeps an unresolved stage pending even when the partial name matches an existing stage", () => {
+    const yaml = 'services:\n  app: { build: { target: "web${SUFFIX:?set SUFFIX}" } }';
+    const scan = parseComposeFile(yaml);
+    expect(blockingComposeFields(scan.unsupported)).toEqual([]);
+    expect(scan.missingRequired.map(v => v.variable)).toContain("SUFFIX");
+    expect(scan.services[0]?.advanced?.buildTarget).toBeUndefined();
+    expect(parseComposeFile(yaml, { envFileContent: "SUFFIX=-prod" }).services[0]?.advanced?.buildTarget).toBe("web-prod");
+  });
+
+  it.each(['""', "[]", "42", '"two stages"'])("rejects invalid build target %s", (target) => {
     const parsed = parseComposeFile(`services:\n  app: { build: { target: ${target} } }`);
     expect(blockingComposeFields(parsed.unsupported).map((issue) => issue.field)).toEqual(["build.target"]);
   });

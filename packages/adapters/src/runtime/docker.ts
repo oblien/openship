@@ -42,7 +42,7 @@ import * as tarFs from "tar-fs";
 import { randomUUID } from "node:crypto";
 import { projectBuildKitWorker, removeProjectBuildKitWorker } from "./docker-buildkit-worker";
 import { readSoftwareCache } from "./docker-software-cache";
-import { pinDockerfileBaseImages } from "./docker-base-images";
+import { pinDockerfileBaseImages, shouldPinDockerfileBaseImages } from "./docker-base-images";
 import type { BaseImageReceipt } from "@repo/core";
 import {
   DEFAULT_BUILD_CACHE_KEEP_BYTES, buildCacheFilesystem, parseBuildStorage,
@@ -2011,7 +2011,7 @@ export class DockerRuntime implements RuntimeAdapter {
     // update, or eagerly pull bases from stages the builder would never execute.
     // The receipt scanner covers the whole Dockerfile. With a named target,
     // only Docker knows which stages contributed to this particular image.
-    if (!config.refreshBaseImages || config.buildTarget) return unknown;
+    if (!shouldPinDockerfileBaseImages(config)) return unknown;
     const path = `${contextDir}/${dockerfileName}`;
     let selected: { original: string; pinned: Awaited<ReturnType<typeof pinDockerfileBaseImages>> } | undefined;
     try {
@@ -2616,15 +2616,21 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     log: BuildLogger,
     requiresSecrets = false,
   ): { options: { version?: "2" }; trace?: BuildKitTraceDecoder } {
-    if (!requiresBuildKit) return { options: {} };
+    const capped = Object.keys(dockerBuildResourceLimits(config.resources)).length > 0;
+    if (!requiresBuildKit && (!config.buildTarget || capped)) {
+      if (config.buildTarget) {
+        log.log("Using the classic builder to enforce CPU/memory limits. Docker may process earlier stages before the selected target.\n");
+      }
+      return { options: {} };
+    }
 
-    log.log(
-      "Dockerfile uses BuildKit-only syntax (RUN --mount, a syntax directive or a heredoc) — building with BuildKit.",
-    );
-    if (Object.keys(dockerBuildResourceLimits(config.resources)).length > 0) {
-      if (requiresSecrets) throw new AppError(
-        "Secure generated Docker builds require BuildKit, but the Docker Engine API cannot enforce this build's CPU/memory limits. Build on an SSH server with the protected Openship BuildKit worker to retain those limits.",
-        422, "BUILD_SECRET_RESOURCE_LIMITS_UNSUPPORTED",
+    log.log(requiresBuildKit
+      ? "Dockerfile uses BuildKit-only syntax (RUN --mount, a syntax directive or a heredoc) — building with BuildKit."
+      : "Building the selected Dockerfile stage and its dependencies with BuildKit.");
+    if (capped) {
+      if (requiresSecrets || config.buildTarget) throw new AppError(
+        `${requiresSecrets ? "Secure generated Docker builds require" : "This Dockerfile requires"} BuildKit, but the Docker Engine API cannot enforce this build's CPU/memory limits. Build on an SSH server with the protected Openship BuildKit worker to retain those limits.`,
+        422, requiresSecrets ? "BUILD_SECRET_RESOURCE_LIMITS_UNSUPPORTED" : "BUILD_TARGET_RESOURCE_LIMITS_UNSUPPORTED",
       );
       log.log(
         "Build CPU/memory limits are not enforced under BuildKit — this build runs uncapped.",
@@ -3895,7 +3901,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
         JSON.stringify(dockerBuildResourceLimits(spec.config.resources)) ===
           JSON.stringify(dockerBuildResourceLimits(source.resources)));
       const concurrency = isSsh && sameBudget ? await this.batchBuildConcurrency(source, specs.length) : 1;
-      const refreshedDockerfiles = new Set(resolvedList.filter(item => item.spec.config.refreshBaseImages)
+      const refreshedDockerfiles = new Set(resolvedList.filter(item => shouldPinDockerfileBaseImages(item.spec.config))
         .map(item => `${item.remoteBuildDir}/${item.dockerfileName}`));
       if (isSsh && sameBudget && !allCancelled() && resolvedList.some(item => !item.error && item.dockerfileName)) {
         sharedWorker = true;

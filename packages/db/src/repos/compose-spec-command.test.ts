@@ -214,6 +214,12 @@ describe("composeWritePatch — Dockerfile build target", () => {
     const stored = { advanced: { buildTarget: "worker" } };
     expect(composeWritePatch({ name: "api", build: "." }, stored, true).advanced?.buildTarget).toBeUndefined();
     expect(composeWritePatch({ name: "api", build: "." }, stored).advanced?.buildTarget).toBe("worker");
+    const adopted = reconcileComposeSpec(toComposeSpec({ build: "." }), null, toComposeSpec({ build: ".", ...stored }));
+    expect(adopted.advanced?.buildTarget).toBe("worker");
+    const old = { advanced: { ...stored.advanced, buildTargetTemplate: { expression: "${STAGE}" }, alias: "api" } };
+    const reset = { name: "api", build: ".", advanced: { buildTarget: null } };
+    expect(composeWritePatch(reset, old).advanced).toEqual({ alias: "api" });
+    expect(composeSpecsEqual(toComposeSpec(reset), toComposeSpec({ build: "." }))).toBe(true);
   });
 });
 

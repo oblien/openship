@@ -22,21 +22,14 @@
  * Pure string logic, no dependencies.
  */
 
-/** Identity — the CLI's input is already interpolated by `docker compose config`. */
+import { hasComposeInterpolation, interpolateComposeString, resolveComposeInterpolation } from "./compose-interpolation";
+import type { ComposeAdvanced } from "./types";
 import { isValidEnvKey } from "./utils";
 
 const asIs = (s: string) => s;
 
 /** Dockerfile FROM ... AS stage names, which BuildKit matches case-insensitively. */
 export const DOCKER_BUILD_STAGE_NAME = /^[A-Za-z][A-Za-z0-9_.-]*$/;
-
-export function readComposeBuildTarget(build: unknown, interpolate = asIs): string | undefined {
-  if (!build || typeof build !== "object" || !("target" in build) || typeof build.target !== "string") {
-    return undefined;
-  }
-  const target = interpolate(build.target);
-  return DOCKER_BUILD_STAGE_NAME.test(target) ? target : undefined;
-}
 
 /** A Compose `build:` declaration Openship cannot honor faithfully. Values are
  * deliberately never included: build args and SSH/secret configuration may be
@@ -67,19 +60,25 @@ function composeOptionRequestsSomething(value: unknown): boolean {
  * `ssh`, `secrets`, architecture, network, cache/provenance, or a future Compose
  * key can produce a different artifact or silently omit a security contract.
  */
-export function composeBuildIssues(
+export function readComposeBuildOptions(
   build: unknown,
   options: {
     allowAbsoluteContext?: boolean;
     interpolate?: (value: string) => string;
+    /** Raw YAML uses the Compose environment. CLI input is already expanded. */
+    env?: Record<string, string>;
   } = {},
-): ComposeBuildIssue[] {
-  if (build === undefined || build === null) return [];
+) {
   const issues: ComposeBuildIssue[] = [];
+  const config: Pick<ComposeAdvanced, "buildTarget" | "buildTargetTemplate"> = {};
+  const result = { issues, config };
+  if (build == null) return result;
+  const env = options.env;
+  const interpolate = options.interpolate ?? (env ? (value: string) => interpolateComposeString(value, env) : asIs);
   const block = (field: string, reason: string) => issues.push({ field, reason, blocking: true });
 
   const validateContext = (context: string) => {
-    const resolved = (options.interpolate?.(context) ?? context).trim();
+    const resolved = interpolate(context).trim();
     if (!resolved) {
       block("build.context", "build.context must not be empty.");
     } else if (REMOTE_BUILD_CONTEXT_RE.test(resolved)) {
@@ -97,11 +96,11 @@ export function composeBuildIssues(
 
   if (typeof build === "string") {
     validateContext(build);
-    return issues;
+    return result;
   }
   if (typeof build !== "object" || Array.isArray(build)) {
     block("build", "build must be a context string or an object.");
-    return issues;
+    return result;
   }
 
   const value = build as Record<string, unknown>;
@@ -116,7 +115,7 @@ export function composeBuildIssues(
     if (typeof value.dockerfile !== "string") {
       block("build.dockerfile", "build.dockerfile must be a string.");
     } else {
-      const dockerfile = (options.interpolate?.(value.dockerfile) ?? value.dockerfile).trim();
+      const dockerfile = interpolate(value.dockerfile).trim();
       if (!dockerfile) {
         block("build.dockerfile", "build.dockerfile must not be empty.");
       } else if (
@@ -137,7 +136,7 @@ export function composeBuildIssues(
           block(`build.args[${index}]`, "build.args list entries must be strings.");
           return;
         }
-        const resolvedEntry = options.interpolate?.(entry) ?? entry;
+        const resolvedEntry = interpolate(entry);
         const equals = resolvedEntry.indexOf("=");
         const key = (equals >= 0 ? resolvedEntry.slice(0, equals) : resolvedEntry).trim();
         if (!isValidEnvKey(key)) {
@@ -162,8 +161,18 @@ export function composeBuildIssues(
     }
   }
 
-  if (value.target !== undefined && !readComposeBuildTarget(build, options.interpolate)) {
-    block("build.target", "build.target must resolve to a Dockerfile stage name.");
+  if (value.target !== undefined) {
+    const expression = value.target;
+    const templated = env && typeof expression === "string" && hasComposeInterpolation(expression);
+    const resolved = templated ? resolveComposeInterpolation(expression, env) : undefined;
+    if (templated) config.buildTargetTemplate = { expression };
+    const target = resolved?.value ?? (typeof expression === "string" ? interpolate(expression) : expression);
+    // The initial scan precedes the wizard's environment form. Never select a
+    // plausible partial name when a variable is missing. Deployment checks it again.
+    if (!resolved?.unresolvedVariables.length) {
+      if (typeof target === "string" && DOCKER_BUILD_STAGE_NAME.test(target)) config.buildTarget = target;
+      else block("build.target", "build.target must resolve to a Dockerfile stage name.");
+    }
   }
 
   const modeled = new Set(["context", "dockerfile", "target", "args"]);
@@ -177,7 +186,12 @@ export function composeBuildIssues(
     );
   }
 
-  return issues;
+  return result;
+}
+
+/** Validation-only callers share the importer’s field rules. */
+export function composeBuildIssues(build: unknown, options?: Parameters<typeof readComposeBuildOptions>[1]): ComposeBuildIssue[] {
+  return readComposeBuildOptions(build, options).issues;
 }
 
 /**

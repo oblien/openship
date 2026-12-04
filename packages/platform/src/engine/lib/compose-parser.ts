@@ -8,8 +8,7 @@
 import { parse as parseYaml } from "yaml";
 import {
   commandToArgv,
-  composeBuildIssues,
-  readComposeBuildTarget,
+  readComposeBuildOptions,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
@@ -244,7 +243,8 @@ export function parseComposeFile(
     // and therefore still treats an omitted buildArgs field as "no opinion".
     const hasEnvironmentDeclaration = Object.hasOwn(svc, "environment");
     const hasBuildDeclaration = Object.hasOwn(svc, "build");
-    const buildTarget = readComposeBuildTarget(svc.build, (s) => interpolateComposeString(s, interpolationEnv));
+    const buildOptions = readComposeBuildOptions(svc.build, { env: interpolationEnv });
+    for (const issue of buildOptions.issues) unsupported.push({ service: name, ...issue });
     const advanced: ComposeAdvanced | undefined =
       parsedAdvanced ||
       imageTemplate ||
@@ -253,7 +253,7 @@ export function parseComposeFile(
       hasBuildDeclaration
         ? {
             ...(parsedAdvanced ?? {}),
-            ...(buildTarget && { buildTarget }),
+            ...buildOptions.config,
             ...(imageTemplate && { imageTemplate }),
             ...(commandTemplate && { commandTemplate }),
             ...(hasEnvironmentDeclaration && {
@@ -891,12 +891,6 @@ function collectUnsupported(
         `networks (${networkNames.join(", ")}) is flattened — every service joins the ` +
         `one project network and still resolves the others by service name.`,
     });
-  }
-
-  for (const issue of composeBuildIssues(svc.build, {
-    interpolate: (value) => interpolateComposeString(value, env),
-  })) {
-    unsupported.push({ service: serviceName, ...issue });
   }
 
   collectUnsupportedMounts(serviceName, svc.volumes, unsupported);

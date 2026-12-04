@@ -20,8 +20,7 @@ export function normalizeComposeServices(
 }
 import {
   commandToArgv,
-  composeBuildIssues,
-  readComposeBuildTarget,
+  readComposeBuildOptions,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
@@ -161,7 +160,8 @@ export function mapComposeService(
   // else follows the same fail-closed build policy as the API YAML importer:
   // syncing must not silently discard a secret/SSH contract, malformed
   // arg, or another build option that can change the produced image.
-  for (const issue of composeBuildIssues(build, { allowAbsoluteContext: true })) {
+  const buildOptions = readComposeBuildOptions(build, { allowAbsoluteContext: true });
+  for (const issue of buildOptions.issues) {
     if (issue.blocking) errors.push(`  ${name}: ${issue.reason}`);
   }
   if (typeof build === "string") {
@@ -198,8 +198,7 @@ export function mapComposeService(
   // object; this mapper simply never filled it, so a synced stack lost its shared
   // namespaces the same way it lost read-only mounts.
   const { advanced, errors: namespaceErrors } = mapNamespaces(name, d);
-  const buildTarget = readComposeBuildTarget(build);
-  if (buildTarget) advanced.buildTarget = buildTarget;
+  Object.assign(advanced, buildOptions.config);
   errors.push(...namespaceErrors);
   const gpu = readComposeGpuConfig(d);
   Object.assign(advanced, gpu.config);

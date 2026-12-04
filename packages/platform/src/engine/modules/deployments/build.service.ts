@@ -725,9 +725,10 @@ const COMPOSE_SOURCE_FIELDS = {
   command: { columns: ["command", "commandArgv"], advancedKey: "commandTemplate" },
   buildArgs: { columns: ["buildArgs"], advancedKey: "buildArgTemplateKeys" },
   buildTarget: { columns: [], advancedKey: "buildTarget" },
+  buildTargetTemplate: { columns: [], advancedKey: "buildTargetTemplate" },
 } as const;
 type ComposeSourceField = keyof typeof COMPOSE_SOURCE_FIELDS;
-type ComposeSource = Pick<DeployableService, "image" | "command" | "commandArgv" | "buildArgs" | "advanced">;
+type ComposeSource = Pick<DeployableService, "build" | "image" | "command" | "commandArgv" | "buildArgs" | "advanced">;
 
 /** Copy only the fields owned by this source, retaining other operator settings. */
 function withComposeSourceFields(
@@ -763,7 +764,13 @@ function sameComposeSourceValues(a: ComposeSource, b: ComposeSource, field: Comp
 }
 
 function withComposeBuildSource(service: DeployableService, source: ComposeSource): DeployableService {
-  return withComposeSourceFields(service, source, ["image", "buildArgs", "buildTarget"]);
+  // The trusted source owns the stage, including a return to the final stage.
+  return withComposeSourceFields(service, {
+    ...source,
+    advanced: source.build || service.build || service.advanced?.buildTarget
+      ? { ...source.advanced, buildTarget: source.advanced?.buildTarget ?? null }
+      : source.advanced,
+  }, ["image", "buildArgs", "buildTarget", "buildTargetTemplate"]);
 }
 
 /**
@@ -936,9 +943,11 @@ async function reconcileComposeSource(
     // Re-read those sources even for code-only webhooks. Current templated rows
     // need the same refresh when project env changes; literal image-only rows
     // pay a conservative source read in exchange for never guessing about an
-    // artifact. Source-built rows keep the changed-path fast path.
-    const needsImageSourceRefresh = composeRows.some(
-      (service) => serviceKind(service) === "compose" && !service.build,
+    // artifact. A templated stage also needs the current project and .env
+    // values even on a code-only push. Literal source builds keep the fast path.
+    const needsSourceRefresh = composeRows.some((service) =>
+      serviceKind(service) === "compose" &&
+      (!service.build || service.importedSpec?.advanced?.buildTargetTemplate || service.advanced?.buildTargetTemplate),
     );
     bootstrapping = !hasComposeRows && isMultiServiceProject(project);
     if (!hasComposeRows && !bootstrapping) return; // not a compose project
@@ -953,7 +962,7 @@ async function reconcileComposeSource(
       !isLocalSource &&
       options.changedPaths &&
       options.changedPaths.length > 0 &&
-      !needsImageSourceRefresh &&
+      !needsSourceRefresh &&
       !composeCouldHaveChanged(project, options.changedPaths)
     ) {
       return; // this push didn't touch the compose file → no drift possible
@@ -1854,7 +1863,7 @@ export async function requestBuildAccess(
       ? withComposeSourceFields(service, {
           image: service.image, command: service.command, commandArgv: service.commandArgv,
           advanced: undefined,
-        }, ["image", "command"])
+        }, ["image", "command", "buildTargetTemplate"])
       : service,
   );
   if (

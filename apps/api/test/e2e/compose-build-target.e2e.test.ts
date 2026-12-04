@@ -21,11 +21,19 @@ describeDockerE2E("Compose Dockerfile targets", () => {
         "FROM scratch AS api", "LABEL stage=api",
         "FROM scratch AS web", "LABEL stage=web",
       ].join("\n"));
+      // Classic Docker tries the unrelated first stage. A dependency-aware build
+      // can build api without the deliberately absent COPY source.
+      await writeFile(join(directory, "Dockerfile.isolated"), [
+        "FROM scratch AS unrelated", "COPY does-not-exist /never",
+        "FROM scratch AS api", "LABEL stage=api",
+      ].join("\n"));
       const parsed = parseComposeFile(`services:
   api: {build: {context: ., target: api}}
   web: {build: {context: ., target: web}}
   default: {build: .}
+  isolated: {build: {context: ., dockerfile: Dockerfile.isolated, target: api}}
   typo: {build: {context: ., target: missing}}
+  unset: {build: {context: ., target: "api\${MISSING_STAGE}"}}
 `);
       expect(blockingComposeFields(parsed.unsupported)).toEqual([]);
       const { organizationId } = await seedOrg();
@@ -35,24 +43,40 @@ describeDockerE2E("Compose Dockerfile targets", () => {
       });
       await repos.service.syncFromCompose(project.id, parsed.services, { composeAuthoritative: true });
       const services = await repos.service.listByProject(project.id);
-      const dep = await seedDeployment(project, { status: "building" });
       const logs: string[] = [];
-      const result = await buildComposeImages({
-        project, dep, runtime, buildSessionId: dep.id,
-        snapshot: { ...buildConfigSnapshot(project), localPath: directory },
-        logger: new BuildLogger((entry) => logs.push(entry.message)),
-        composeInterpolationEnv: {}, buildEnvVars: {},
-        buildResources: { cpuCores: 0, diskMb: 0, memoryMb: 0 },
-      });
-      for (const ref of result.imageRefs.values()) refs.add(ref);
+      const build = async (targetServiceIds?: Set<string>) => {
+        const dep = await seedDeployment(project, { status: "building" });
+        const result = await buildComposeImages({
+          project, dep, runtime, buildSessionId: dep.id, targetServiceIds,
+          snapshot: { ...buildConfigSnapshot(project), localPath: directory },
+          logger: new BuildLogger((entry) => logs.push(entry.message)),
+          composeInterpolationEnv: {}, buildEnvVars: {},
+          buildResources: { cpuCores: 0, diskMb: 0, memoryMb: 0 },
+        });
+        for (const ref of result.imageRefs.values()) refs.add(ref);
+        await repos.deployment.updateStatus(dep.id, result.buildFailures.size ? "failed" : "ready");
+        return result;
+      };
+      const result = await build();
       const typo = services.find((service) => service.name === "typo")!;
-      expect([...result.buildFailures.keys()], logs.join("\n")).toEqual([typo.id]);
+      const unset = services.find((service) => service.name === "unset")!;
+      expect(new Set(result.buildFailures.keys()), logs.join("\n")).toEqual(new Set([typo.id, unset.id]));
+      expect(result.buildFailures.get(unset.id)).toMatch(/build\.target/);
+      expect(result.imageRefs.has(unset.id)).toBe(false);
       expect(result.buildFailures.get(typo.id)).toMatch(/missing/i);
       expect(result.imageRefs.has(typo.id)).toBe(false);
-      for (const service of services.filter((service) => service.id !== typo.id)) {
+      for (const service of services.filter((service) => !result.buildFailures.has(service.id))) {
         const image = await runtime.docker.getImage(result.imageRefs.get(service.id)!).inspect();
-        expect(image.Config.Labels?.stage).toBe(service.name === "api" ? "api" : "web");
+        expect(image.Config.Labels?.stage).toBe(service.name === "api" || service.name === "isolated" ? "api" : "web");
       }
+      const api = services.find((service) => service.name === "api")!;
+      await repos.service.syncFromCompose(project.id, [
+        { name: "api", build: ".", advanced: { buildTarget: null } },
+      ], { removeMissing: false });
+      const rebuilt = await build(new Set([api.id]));
+      expect(rebuilt.buildFailures.size, logs.join("\n")).toBe(0);
+      const image = await runtime.docker.getImage(rebuilt.imageRefs.get(api.id)!).inspect();
+      expect(image.Config.Labels?.stage).toBe("web");
     } finally {
       try {
         await Promise.all([...refs].map((ref) => runtime.docker.getImage(ref).remove()));

@@ -78,7 +78,14 @@ Two consequences worth knowing:
   to a Dockerfile elsewhere in the repo — that would build a different image under this service's name.
 - Set `build.target` to select a named Dockerfile stage. For example, an API and a migration job can
   share a build context and Dockerfile while each builds its own stage. Omit the target to build
-  the final stage. Use `build.args` for per-service build arguments.
+  the final stage. A target such as `${APP_STAGE:-production}` uses the Compose environment for
+  that deployment. An unresolved target stops the affected service before it builds.
+  Use `build.args` for per-service build arguments.
+
+For a named target, BuildKit skips unrelated stages. On a Docker socket or TCP connection with
+CPU or memory limits, OpenShip uses the classic builder when the Dockerfile permits it. That
+builder can execute earlier stages. If the Dockerfile also requires BuildKit, use an SSH server
+or OpenShip Cloud to enforce the limits on the build worker.
 
 #### BuildKit
 

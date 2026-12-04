@@ -1298,6 +1298,18 @@ describe("triggerDeployment", () => {
     expect(resolveProjectInfo).toHaveBeenCalledOnce();
   });
 
+  it("re-reads a templated stage on a code-only push without demanding review for an env change", async () => {
+    repos.project.findById.mockResolvedValue(baseProject({ gitUrl: "https://github.com/acme/app.git", gitProvider: "github", gitOwner: "acme", gitRepo: "app", localPath: null }));
+    const template = { expression: "${STAGE}" };
+    const service = { name: "api", build: ".", advanced: { buildTarget: "dev", buildTargetTemplate: template } };
+    const row = { ...criticalApiService(), ...service, image: null, importedSpec: toComposeSpec(service) };
+    repos.service.listByProject.mockResolvedValue([row]);
+    const next = { ...service, advanced: { ...service.advanced, buildTarget: "release" } };
+    resolveProjectInfo.mockResolvedValue({ services: [next] });
+    await triggerDeployment(ctx, { projectId: "project-1", trigger: "webhook", changedPaths: ["src/main.ts"] });
+    expect(repos.service.reconcileFromCompose).toHaveBeenCalledWith("project-1", [next]);
+  });
+
   it("reconciles a legacy image-only row before its first provenance-aware deploy", async () => {
     repos.project.findById.mockResolvedValue(
       baseProject({
@@ -2567,14 +2579,14 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     expect(repos.service.syncFromCompose).not.toHaveBeenCalled();
   });
 
-  it("refreshes a target-only change from the uploaded Compose source", async () => {
+  it.each(["release", null])("refreshes an uploaded Compose target to %s", async (target) => {
     const initial = { ...scannedServices[0], build: ".", advanced: { buildTarget: "dev" } };
-    const refreshed = { ...initial, advanced: { buildTarget: "release" } };
+    const refreshed = { ...initial, advanced: target ? { buildTarget: target } : {} };
     const uploadSessionId = seedSession({ services: [initial] });
     repos.service.listByProject.mockResolvedValue([{ ...initial, id: "svc-api", projectId: "project-1", kind: "compose", enabled: true }]);
     scanFolderSession.mockResolvedValueOnce({ services: [refreshed] });
     await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId });
-    expect(repos.service.syncFromCompose.mock.calls.at(-1)?.[1]?.[0]?.advanced?.buildTarget).toBe("release");
+    expect(repos.service.syncFromCompose.mock.calls.at(-1)?.[1]?.[0]?.advanced?.buildTarget).toBe(target);
   });
 
   it("refreshes command-only changes without a services payload", async () => {

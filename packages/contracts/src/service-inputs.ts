@@ -183,6 +183,7 @@ const AdvancedSchema = Type.Object(
      *  project network. Free-form here (normalized + collision-checked by
      *  validateServiceAlias); `null`/`""` clears it. */
     alias: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])),
+    buildTarget: Type.Optional(ComposeBuildTargetSchema),
     /**
      * Shared network / PID namespace (compose `network_mode` / `pid`) — the
      * compose file owns these, so they are here to be ROUND-TRIPPED, not authored:
@@ -192,7 +193,6 @@ const AdvancedSchema = Type.Object(
      * `container:` reference is resolved and re-validated at deploy — so a
      * hand-set value can shorten no check. `null` clears it.
      */
-    buildTarget: Type.Optional(Type.Union([ComposeBuildTargetSchema, Type.Null()])),
     networkMode: Type.Optional(Type.Union([Type.String({ maxLength: 200 }), Type.Null()])),
     pidMode: Type.Optional(Type.Union([Type.String({ maxLength: 200 }), Type.Null()])),
     extraHosts: Type.Optional(Type.Union([

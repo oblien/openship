@@ -43,7 +43,10 @@ export const PublicEndpointInput = Type.Object({
   ),
 });
 
-export const ComposeBuildTargetSchema = Type.String({ pattern: DOCKER_BUILD_STAGE_NAME.source });
+export const ComposeBuildTargetSchema = Type.Union([
+  Type.String({ pattern: DOCKER_BUILD_STAGE_NAME.source }),
+  Type.Null(),
+]);
 
 /**
  * A service in a compose / multi-service deploy, as sent on the wire. This is a
