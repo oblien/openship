@@ -1,10 +1,12 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
-import { safeErrorMessage } from "@repo/core";
+import { NotFoundError, safeErrorMessage } from "@repo/core";
+import { FILTERED_PROJECT_LIST } from "../../../authorization";
 import { OperationError } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
 import { presentProject } from "../../../projects";
 import { authorization } from "../../lib/authorization";
+import { projectReadFilter } from "../../lib/authorized-projects";
 import { fetchOrgCloudProjects } from "../../lib/cloud/projects";
 import { canProxyCloudResources } from "../../lib/cloud/scope";
 import * as projectService from "./project.service";
@@ -12,7 +14,6 @@ import * as projectService from "./project.service";
 /** The dashboard overview, reused by native and remote callers after list authorization. */
 export async function getProjectHome(ctx: ExecutionContext) {
   const { userId, organizationId } = ctx;
-  const restricted = !!ctx.tokenScope || ctx.role === "restricted";
   const accountView = canProxyCloudResources(ctx);
 
   // Surface a structured payload that includes the user's full org list +
@@ -29,7 +30,7 @@ export async function getProjectHome(ctx: ExecutionContext) {
     result = await projectService.listProjects(organizationId, {
       page: 1,
       perPage: 100,
-      ...(restricted && { canRead: (id: string) => authorization.checkPermissionOnResource(ctx, { resourceType: "project", resourceId: id, action: "read" }) }),
+      canRead: projectReadFilter(ctx),
     });
   } catch (err) {
     // Migrations not yet applied — PGlite first-boot case. Return an
@@ -103,7 +104,7 @@ export async function getProjectHome(ctx: ExecutionContext) {
   let otherOrgs: Array<{ organizationId: string; name: string; projectCount: number }> = [];
   // Never surface cross-org hints to a scoped token — it must see nothing
   // outside the projects it owns, including counts in the user's other orgs.
-  if (accountView && !restricted && result.total === 0) {
+  if (accountView && result.total === 0) {
     try {
       const memberships = await repos.member.listByUser(userId);
       const otherOrgIds = memberships
@@ -114,31 +115,22 @@ export async function getProjectHome(ctx: ExecutionContext) {
       // (each is a SELECT COUNT — fine at N < 20 memberships).
       const orgs = await repos.organization.findManyById(otherOrgIds).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-home.operations"); return []; });
       const orgsById = new Map(orgs.map((o) => [o.id, o]));
-      otherOrgs = await Promise.all(
-        otherOrgIds.map(async (otherOrgId) => {
-          // A restricted membership without a wildcard grant rejects here;
-          // skip that org's hint instead of losing every org's hint.
-          const context = await authorization
-            .authorize({ ...ctx, organizationId: otherOrgId, scopeMode: "fixed" }, {
-              resourceType: "project", resourceId: "*", action: "read", scope: "list",
-            })
-            .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-home.operations"); return null; });
-          if (!context) return { organizationId: otherOrgId, name: orgsById.get(otherOrgId)?.name ?? otherOrgId, projectCount: 0 };
-          const countResult = await projectService
-            .listProjects(otherOrgId, {
-              page: 1, perPage: 1,
-              ...(context.role === "restricted" && { canRead: (id: string) => authorization.checkPermissionOnResource(context, { resourceType: "project", resourceId: id, action: "read" }) }),
-            })
-            .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-home.operations"); return ({ total: 0 }); });
-          const org = orgsById.get(otherOrgId);
-          return {
-            organizationId: otherOrgId,
-            name: org?.name ?? otherOrgId,
-            projectCount: countResult.total,
-          };
-        }),
-      );
-      otherOrgs = otherOrgs.filter((o) => o.projectCount > 0);
+      const hints = await Promise.all(otherOrgIds.map(async (otherOrgId) => {
+        try {
+          const context = await authorization.authorize(
+            { ...ctx, organizationId: otherOrgId, scopeMode: "fixed" }, FILTERED_PROJECT_LIST,
+          );
+          const { total } = await projectService.listProjects(otherOrgId, {
+            page: 1, perPage: 1,
+            canRead: projectReadFilter(context),
+          });
+          if (total > 0) return { organizationId: otherOrgId, name: orgsById.get(otherOrgId)?.name ?? otherOrgId, projectCount: total };
+        } catch (err) {
+          if (!(err instanceof NotFoundError)) observeCaughtError(err, "platform/engine/modules/projects/project-home.operations");
+        }
+        return null;
+      }));
+      otherOrgs = hints.filter(hint => hint !== null);
     } catch (err) {
       errorDiagnostics.warn("platform/engine/modules/projects/project-home.operations", "[projects.getHome] cross-org hint lookup failed:", err);
       otherOrgs = [];
