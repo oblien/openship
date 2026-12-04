@@ -426,6 +426,33 @@ describe("connected server domains on SaaS", () => {
     expect(cloud.getClient).not.toHaveBeenCalled();
   });
 
+  it("preserves a successful ownership check when the serving host is offline", async () => {
+    edge.probeReachable.mockResolvedValueOnce(false);
+    expect(await verifyDomain(ctx, domain.id)).toMatchObject({ verified: false, txtVerified: true });
+    expect(domainRepo.markVerifiedActive).not.toHaveBeenCalled();
+  });
+
+  it("rejects conflicting active release metadata before using the next workspace", async () => {
+    projectRepo.findById.mockResolvedValue({
+      ...project, workspaceId: "next-workspace", activeDeploymentId: "dep-live",
+    });
+    cloud.findDeployment.mockResolvedValue({
+      id: "dep-live", projectId: project.id, organizationId: ctx.organizationId,
+      meta: { deployTarget: "cloud", serverId: connectedServer },
+    });
+    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_TARGET_CONFLICT" });
+    await expect(verifyDomain(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_TARGET_CONFLICT" });
+    expect(cloud.getClient).not.toHaveBeenCalled();
+    expect(provisionRecords).not.toHaveBeenCalled();
+  });
+
+  it("does not publish DNS to the next server if the active release is missing", async () => {
+    projectRepo.findById.mockResolvedValue({ ...project, activeDeploymentId: "dep-missing", serverId: connectedServer });
+    cloud.findDeployment.mockResolvedValue(undefined);
+    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_SERVER_REQUIRED" });
+    expect(provisionRecords).not.toHaveBeenCalled();
+  });
+
   it("preserves TXT-only verification when an external proxy terminates TLS", async () => {
     domainRepo.findById.mockResolvedValue({ ...domain, externalIngress: true });
     const proof = generateToken(domain.hostname, ctx.organizationId);

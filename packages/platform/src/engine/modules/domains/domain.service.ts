@@ -51,7 +51,9 @@ import { resolveRecords } from "../../lib/dns-resolver";
 import { checkCloudDomainDns } from "../../lib/cloud-domain-dns";
 import { cloudBillingOwner, requireCloudWorkspace, workspaceForServer } from "../../lib/cloud-workspace-scope";
 import { getNamespaceClient } from "../../lib/openship-cloud";
+import type { DeploymentMeta } from "../../lib/deployment-runtime";
 import {
+  assertServerWorkspaceMatchesDeployment,
   resolveProjectServerHost,
   resolveLocalServerHost,
   resolveInstancePublicIp,
@@ -966,6 +968,7 @@ async function checkDomain(
   // ACME checks the serving hostname even behind a proxy whose addresses
   // differ from the connected server's SSH address.
   if (destination?.kind !== "managed") {
+    const txtVerified = destination?.kind === "connected";
     // A containerized API with no host channel can't drive certbot on the bare
     // host edge — running it would fail confusingly against the container's own
     // /etc/letsencrypt. Surface the actionable reason instead.
@@ -976,7 +979,7 @@ async function checkDomain(
         verified: false,
         recordVerified: false,
         cnameVerified: false,
-        txtVerified: false,
+        txtVerified,
         attempts,
         message: HOST_CHANNEL_HINT,
       };
@@ -1001,7 +1004,7 @@ async function checkDomain(
             verified: false,
             recordVerified: false,
             cnameVerified: false,
-            txtVerified: false,
+            txtVerified,
             attempts,
             message,
           };
@@ -1085,7 +1088,7 @@ async function checkDomain(
         verified: false,
         recordVerified: false,
         cnameVerified: false,
-        txtVerified: false,
+        txtVerified,
         attempts,
         message,
       };
@@ -1099,7 +1102,7 @@ async function checkDomain(
         verified: false,
         recordVerified: false,
         cnameVerified: false,
-        txtVerified: false,
+        txtVerified,
         attempts,
         message,
       };
@@ -1728,27 +1731,29 @@ async function resolveCloudDnsDestination(
   project?: Project,
   serverId?: string,
 ): Promise<CloudDnsDestination> {
-  async function serverDestination(id: string, expectedWorkspace?: string | null): Promise<CloudDnsDestination> {
+  async function serverDestination(id: string, snapshot: DeploymentMeta = {}): Promise<CloudDnsDestination> {
     const { server, workspace } = await workspaceForServer(organizationId, id);
-    if (expectedWorkspace && workspace?.id !== expectedWorkspace)
-      throw new AppError("Choose the project's managed server to configure DNS.", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+    assertServerWorkspaceMatchesDeployment(workspace?.id ?? null, snapshot);
     if (workspace) return { kind: "managed", workspaceId: workspace.id };
     await assertServerExecutionTarget(server);
     return { kind: "connected", serverId: id };
   }
 
   if (serverId) {
-    return serverDestination(serverId, project?.workspaceId);
+    return serverDestination(serverId, { managedWorkspaceId: project?.workspaceId ?? undefined });
   }
 
   if (project) {
     const release = await findActiveDeployment(project);
-    const target = release?.meta as { serverId?: string; managedWorkspaceId?: string; deployTarget?: string } | null;
+    if (project.activeDeploymentId && !release)
+      throw new AppError("The active deployment could not be resolved for this project's DNS.", 409, "CLOUD_DOMAIN_SERVER_REQUIRED");
+    const target = release?.meta as DeploymentMeta | null;
     if (target?.serverId) {
-      const serving = await serverDestination(target.serverId, target.managedWorkspaceId);
-      if (serving.kind === "managed" || target.deployTarget !== "cloud") return serving;
-    } else if (target?.managedWorkspaceId) {
+      return serverDestination(target.serverId, target);
+    }
+    if (target?.managedWorkspaceId) {
       const workspace = await requireCloudWorkspace(organizationId, target.managedWorkspaceId);
+      assertServerWorkspaceMatchesDeployment(workspace.id, target);
       return { kind: "managed", workspaceId: workspace.id };
     }
     if (project.workspaceId) return { kind: "managed", workspaceId: project.workspaceId };
@@ -1845,12 +1850,14 @@ async function buildRecords(
 
   if (target === "cloud" && destination?.kind !== "connected") {
     const txt: DnsRecord = { type: "TXT", host: txtHost, name: txtName, value: token };
+    const hostnames = wwwHostname ? [hostname, wwwHostname] : [hostname];
     if (externalIngress) {
-      return { mode: "external", records: [organizationId ? organizationDomainProof(hostname, organizationId) : txt] };
+      return { mode: "external", records: organizationId
+        ? hostnames.map(host => organizationDomainProof(host, organizationId))
+        : [txt] };
     }
     if (organizationId && destination?.kind === "managed") {
       try {
-        const hostnames = wwwHostname ? [hostname, wwwHostname] : [hostname];
         return { mode: "cloud", records: await managedDnsRecords(organizationId, destination.workspaceId, hostnames) };
       } catch (error) {
         observeCaughtError(error, "platform/engine/modules/domains/domain.service");
