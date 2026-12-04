@@ -26,6 +26,7 @@ import {
   resolveDnsManager,
   type MatchedDnsManager,
 } from "../modules/dns/dns-credential.service";
+import { resolveProjectLiveDeployTarget } from "../modules/projects/project-deploy-target";
 
 /**
  * The per-domain issuance lock key. EVERY path that can open an ACME order
@@ -479,7 +480,12 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
   if (depId) {
     const dep = await findActiveDeployment(project);
     if (dep) {
-      const meta = (dep.meta ?? {}) as DeploymentMeta;
+      let meta = (dep.meta ?? {}) as DeploymentMeta;
+      if (env.CLOUD_MODE && !meta.serverId && (!meta.deployTarget || meta.deployTarget === "server")) {
+        const target = await resolveProjectLiveDeployTarget(project, dep);
+        if (target.deployTarget === "server" && target.serverId)
+          meta = { ...meta, deployTarget: "server", serverId: target.serverId };
+      }
       try {
         const provider = await resolveSslOnly(meta, dep.organizationId);
         return { ...provider, lockScope: meta.serverId ?? LOCAL_ACME_SCOPE };
@@ -488,6 +494,7 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
         // certificate store. A connection failure says nothing about the certs
         // on that server; preserve the cause and the last known domain state.
         if (
+          env.CLOUD_MODE ||
           meta.serverId ||
           meta.deployTarget === "server" ||
           meta.deployTarget === "cloud" ||
@@ -505,9 +512,17 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
   }
 
   // A never-deployed project bound to a server issues on that server's edge, where it will serve.
-  if (!depId && project.serverId) {
-    const provider = await resolveSslOnly({ serverId: project.serverId } as DeploymentMeta, project.organizationId);
-    return { ...provider, lockScope: project.serverId };
+  const workspaceId = env.CLOUD_MODE ? project.workspaceId : null;
+  const boundTarget = project.serverId ?? workspaceId;
+  if (!depId && boundTarget) {
+    const provider = await resolveSslOnly({
+      serverId: project.serverId ?? undefined,
+      managedWorkspaceId: workspaceId ?? undefined,
+    }, project.organizationId);
+    return { ...provider, lockScope: boundTarget };
+  }
+  if (env.CLOUD_MODE) {
+    throw new AppError("A serving deployment or bound server is required to manage this domain's certificate.", 409, "DOMAIN_SSL_TARGET_REQUIRED");
   }
 
   // Fallback anchor. `platform().ssl` is the API's OWN context — for a
@@ -521,7 +536,7 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
   // remote server whose edge serves the domain — a project's edge always lives
   // on its deployment server (resolved above via serverId → SSH). The primary
   // path handles that; this local anchor is only for a server-host install.
-  if (!env.CLOUD_MODE && env.DEPLOY_MODE !== "desktop") {
+  if (env.DEPLOY_MODE !== "desktop") {
     const local = await repos.server.findLocal(project.organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/domain-ssl"); return null; });
     if (local) {
       try {
