@@ -675,6 +675,8 @@ ${EDGE_MGMT_SERVER_BLOCK}
  */
 export const ACME_HTTP01_PORT = 49180;
 export const ACME_HTTP01_ADDRESS = "127.0.0.1";
+export const ACME_CHALLENGE_URL_PREFIX = "/.well-known/acme-challenge/";
+export const WEBHOOK_LOCATION_PREFIX = "/_openship/hooks/";
 
 /**
  * The `/.well-known/acme-challenge/` location block — proxies the HTTP-01
@@ -688,7 +690,7 @@ export const ACME_HTTP01_ADDRESS = "127.0.0.1";
  * prefix and never try the regexes.
  */
 export const ACME_CHALLENGE_LOCATION = `\
-    location ^~ /.well-known/acme-challenge/ {
+    location ^~ ${ACME_CHALLENGE_URL_PREFIX} {
         proxy_pass http://${ACME_HTTP01_ADDRESS}:${ACME_HTTP01_PORT};
         proxy_set_header Host $host;
     }`;
