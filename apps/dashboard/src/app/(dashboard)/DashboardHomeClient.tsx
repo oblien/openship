@@ -11,6 +11,7 @@ import HomeAppsCard from "@/components/overview/HomeAppsCard";
 import HomeSidebar from "@/components/overview/HomeSidebar";
 import HomeTipCard from "@/components/overview/HomeTipCard";
 import SystemStatusRow from "@/components/overview/SystemStatusRow";
+import HomeGreeting from "@/components/overview/HomeGreeting";
 import HomeWelcome from "@/components/overview/HomeWelcome";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
@@ -47,10 +48,12 @@ import { useAttentionFeed } from "@/hooks/useAttentionFeed";
 
 interface DashboardHomeClientProps {
   initialData?: any;
+  initialHour: number;
 }
 
 export default function DashboardHomeClient({
   initialData,
+  initialHour,
 }: DashboardHomeClientProps) {
   const { user } = useAuth();
   const { t } = useI18n();
@@ -61,14 +64,6 @@ export default function DashboardHomeClient({
   /** Read once here, not inside the card: the count decides the column's layout below. */
   const attention = useAttentionFeed();
 
-  /* ---------- greeting ---------- */
-  const hour = new Date().getHours();
-  const greeting =
-    hour < 12
-      ? t.dashboard.home.goodMorning
-      : hour < 18
-        ? t.dashboard.home.goodAfternoon
-        : t.dashboard.home.goodEvening;
   const displayName = user?.name?.split(" ")[0] || "";
 
 
@@ -77,9 +72,7 @@ export default function DashboardHomeClient({
         
         {/* ── Header ─────────────────────────────────────────────── */}
         <div className="mb-6">
-          <h1 className="text-2xl font-medium text-foreground/80" style={{ letterSpacing: "-0.2px" }}>
-            {displayName ? interpolate(t.dashboard.home.greetingName, { greeting, name: displayName }) : greeting}
-          </h1>
+          <HomeGreeting displayName={displayName} initialHour={initialHour} />
           <p className="text-sm text-muted-foreground/70 mt-1">
             {t.dashboard.home.subtitle}
           </p>

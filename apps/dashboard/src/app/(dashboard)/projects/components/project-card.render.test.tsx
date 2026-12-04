@@ -155,3 +155,10 @@ describe("ProjectGridCard — management shortcuts", () => {
     expect(text(html)).toContain("Services 2");
   });
 });
+
+describe("ProjectCard stack label", () => {
+  it("describes services without guessing their underlying framework", () => {
+    expect(render(project({ framework: "unknown", serviceCount: 2 }))).toContain('title="Services"');
+    expect(render(project({ framework: "nextjs", serviceCount: 1 }))).toContain('title="Next.js"');
+  });
+});

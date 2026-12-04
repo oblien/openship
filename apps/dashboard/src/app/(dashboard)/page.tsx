@@ -41,5 +41,5 @@ export default async function DashboardHome() {
     errorDiagnostics.error("dashboard/app/(dashboard)/page", "Failed to fetch initial dashboard data", error);
   }
 
-  return <DashboardHomeClient initialData={initialData} />;
+  return <DashboardHomeClient initialData={initialData} initialHour={new Date().getHours()} />;
 }
