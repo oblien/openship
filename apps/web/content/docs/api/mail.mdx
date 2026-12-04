@@ -26,6 +26,8 @@ curl https://api.openship.io/api/mail/send \
 
 Supply `text`, `html`, or both. Each recipient in `to`, `cc` and `bcc` counts toward your sending allowance, with up to 50 recipients per request. Use a distinct `idempotencyKey` per message. Reuse the same key and payload when retrying. Changing the payload with the same key returns HTTP 409.
 
+Set `from` to the bare address and optionally set `fromName` to the name recipients should see. For example, `"from": "support@example.com", "fromName": "Alex from Support"` displays as `Alex from Support <support@example.com>`. The API and SDK accept a single-line Unicode name of up to 128 characters. Omit `fromName` to send with just the address. Permissions and sending limits use `from`. [Sender names in webmail](/docs/dashboard/emails#sender-names-in-webmail)
+
 HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":null}`. A queued receipt means OpenShip has accepted the submission for processing. Delivery can occur later.
 
 ### Sending limits

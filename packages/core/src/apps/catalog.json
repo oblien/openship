@@ -2446,7 +2446,8 @@
           ],
           "exposed": true,
           "environment": {
-            "MINIO_BROWSER_REDIRECT_URL": "{{publicUrl:minio}}"
+            "MINIO_BROWSER_REDIRECT": "false",
+            "MINIO_BROWSER_REDIRECT_URL": "{{publicUrl:minio:9001}}"
           },
           "secretEnv": [
             "MINIO_ROOT_PASSWORD"
@@ -4335,7 +4336,7 @@
       "services": [
         {
           "name": "webmail",
-          "image": "ghcr.io/oblien/openship-webmail:mail-20261128",
+          "image": "ghcr.io/oblien/openship-webmail:webmail-929501c2",
           "secretEnv": [
             "OPENSHIP_SENDING_KEY"
           ],
