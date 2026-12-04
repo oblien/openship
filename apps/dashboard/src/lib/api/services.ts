@@ -1,6 +1,6 @@
 import { api } from "./client";
 import { endpoints } from "./endpoints";
-import { hasRelativeVolumeMounts, type ComposeAdvanced, type ComposeAdvancedPatch } from "@repo/core";
+import { hasRelativeVolumeMounts, serviceKind, type ComposeAdvanced, type ComposeAdvancedPatch } from "@repo/core";
 import type {
   ServiceEnvironment,
   ServiceEnvironmentInput,
@@ -10,24 +10,12 @@ import type {
   TUpdateServiceBody,
 } from "@repo/contracts";
 
+export { serviceKind } from "@repo/core";
 export type { ComposeAdvanced, ComposeAdvancedPatch, ComposeHealthcheck, OpenshipReadiness } from "@repo/core";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
-
-/**
- * Narrow a service row's `kind` to the discriminator type. Anything that
- * isn't "monorepo" is treated as "compose" - matches the backend default
- * and the schema's nullable column. One helper so dashboard sites don't
- * hand-roll the same `kind === "monorepo" ? "monorepo" : "compose"`
- * ternary inline.
- */
-export function serviceKind(
-  service: { kind?: "compose" | "monorepo" | string | null } | null | undefined,
-): "compose" | "monorepo" {
-  return service?.kind === "monorepo" ? "monorepo" : "compose";
-}
 
 /**
  * Order services with a public domain (exposed / publicly-routed) first, so the

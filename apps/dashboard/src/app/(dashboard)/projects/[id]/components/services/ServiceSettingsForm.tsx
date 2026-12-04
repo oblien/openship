@@ -1,5 +1,6 @@
 "use client";
 
+import { isStaticService, resolveSubAppRecipe, supportsRuntimeInstallCommand } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
@@ -154,6 +155,18 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
   const portList = [...portsTags, ...splitList(portsDraft)];
   const volumeList = [...volumesTags, ...splitList(volumesDraft)];
 
+  const project = projectContext?.projectData;
+  const recipe = resolveSubAppRecipe({
+    kind: service.kind,
+    framework: framework.trim() || service.framework,
+    startCommand: startCommand.trim() || service.startCommand,
+  }, { framework: project?.framework, startCommand: project?.options?.startCommand });
+  const canInstallRuntimeTools = isMonorepo && supportsRuntimeInstallCommand({
+    framework: recipe.framework,
+    runtimeMode: project?.runtimeMode,
+    workloadType: isStaticService(recipe) ? "static" : "web",
+  });
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     const trimmedName = name.trim();
@@ -240,7 +253,7 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
           packageManager: packageManager.trim() || undefined,
           buildImage: buildImage.trim() || undefined,
           installCommand: installCommand.trim() || undefined,
-          runtimeInstallCommand: runtimeInstallCommand.trim(),
+          ...(canInstallRuntimeTools && { runtimeInstallCommand: runtimeInstallCommand.trim() }),
           buildCommand: buildCommand.trim() || undefined,
           startCommand: startCommand.trim() || undefined,
           outputDirectory: outputDirectory.trim() || undefined,
@@ -372,14 +385,16 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
                 className={`${INPUT} font-mono`}
               />
             </Field>
-            <Field label={t.importProject.buildSettings.runtimeInstallCommandLabel}>
-              <input
-                value={runtimeInstallCommand}
-                onChange={(event) => setRuntimeInstallCommand(event.target.value)}
-                maxLength={1000}
-                className={`${INPUT} font-mono`}
-              />
-            </Field>
+            {canInstallRuntimeTools && (
+              <Field label={t.importProject.buildSettings.runtimeInstallCommandLabel}>
+                <input
+                  value={runtimeInstallCommand}
+                  onChange={(event) => setRuntimeInstallCommand(event.target.value)}
+                  maxLength={1000}
+                  className={`${INPUT} font-mono`}
+                />
+              </Field>
+            )}
             <Field label={f.buildCommand}>
               <input
                 value={buildCommand}

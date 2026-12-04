@@ -11,7 +11,7 @@ import { Toggle } from "@/components/project-settings/ServerSideSwitch";
 import { useOptionalDeployment } from "@/context/DeploymentContext";
 import { usePlatform } from "@/context/PlatformContext";
 import { getPublicEndpointHosts, getRecommendedSingleAppBuildImage, workloadOf, type PublicEndpoint } from "@/context/deployment/types";
-import { getRuntimeVersionPolicy, supportsBuildImageOverride, supportsRuntimeImageOverride, runtimeProjectUpdate, runtimeNeedsInstall, getRuntimeImage, STACKS, type StackId, type WorkloadType } from "@repo/core";
+import { getRuntimeVersionPolicy, supportsBuildImageOverride, supportsRuntimeImageOverride, supportsRuntimeInstallCommand, runtimeProjectUpdate, runtimeNeedsInstall, getRuntimeImage, STACKS, type StackId, type WorkloadType } from "@repo/core";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { CommandEnvironmentNotice } from "./CommandEnvironmentNotice";
@@ -33,6 +33,7 @@ interface BuildSettingsProps {
   /** Saved app settings use the same fields without draft environment or route editors. */
   surface?: "deploy" | "settings";
   allowWorker?: boolean;
+  monorepoApp?: boolean;
   variant?: "deploy" | "import";
   mode?: "simple" | "advanced";
   buildData?: any;
@@ -47,6 +48,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   surface = "deploy",
   mode = "simple",
   allowWorker = true,
+  monorepoApp = false,
   buildData: externalBuildData,
   onSave,
   loading = {},
@@ -143,10 +145,13 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
 
   // ── Advanced fields (hidden behind toggle) ───────────────────────
   const runtimeImageSupported = supportsRuntimeImageOverride({ ...config, workloadType: workload });
-  const generatedSubApp = config.projectType === "monorepo" && config.framework !== "docker" &&
-    supportsRuntimeImageOverride({ ...config, projectType: "app", workloadType: workload });
+  const canInstallRuntimeTools = supportsRuntimeInstallCommand({
+    ...config,
+    projectType: monorepoApp ? "app" : config.projectType,
+    workloadType: workload,
+  });
   const advancedFields: InputField[] = [
-    ...(runtimeImageSupported || generatedSubApp ? [{
+    ...(canInstallRuntimeTools ? [{
       key: 'runtimeInstallCommand',
       label: bs.runtimeInstallCommandLabel,
       placeholder: '',

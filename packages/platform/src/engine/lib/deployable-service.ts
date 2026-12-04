@@ -21,15 +21,15 @@
  */
 
 import {
-  categoryServesFiles,
+  serviceKind,
   getBuildImage,
   getRuntimeImage,
   normalizeFramework,
   normalizeServiceLabel,
   STACKS,
-  type StackDefinition,
   type StackId,
 } from "@repo/core";
+export { isStaticService, resolveSubAppRecipe, serviceKind } from "@repo/core";
 import type { ComposeService } from "./compose-parser";
 
 /** Source-built sub-app fields. Only meaningful when `kind === "monorepo"`. */
@@ -92,93 +92,6 @@ export type DeployableService = ComposeService & MonorepoSubAppFields & {
    */
   everDeployed?: boolean;
 };
-
-/**
- * Narrow a service row's text `kind` column to the discriminator type.
- * Anything that isn't explicit "monorepo" is treated as "compose" - matches
- * the schema default and handles rows without an explicit kind.
- *
- * One helper so every consumer narrows the same way.
- */
-export function serviceKind(
-  service: { kind?: string | null } | { kind?: "compose" | "monorepo" },
-): "compose" | "monorepo" {
-  return (service as { kind?: string | null }).kind === "monorepo"
-    ? "monorepo"
-    : "compose";
-}
-
-/**
- * A monorepo sub-app that is a STATIC build (frontend/static framework, no
- * long-running server command of its own). Served as FILES rather than by running
- * a `startCommand`:
- *
- *   self-hosted → the build output is moved to a host directory and the edge serves
- *                 it with `root`. No container, no port, no second web server.
- *   cloud       → a minimal nginx image, because Oblien runs the workload and there
- *                 is no host directory to serve.
- *
- * Derived from the persisted `framework` category + absence of a start command, so
- * no extra DB column is needed. Compose services (Dockerfile/image) are never
- * treated as static here.
- */
-export function isStaticService(service: {
-  kind?: string | null;
-  framework?: string | null;
-  startCommand?: string | null;
-}): boolean {
-  if (serviceKind(service) !== "monorepo") return false;
-  if (service.startCommand?.trim()) return false;
-  const framework = service.framework;
-  if (!framework || !(framework in STACKS)) return false;
-  return categoryServesFiles((STACKS[framework as StackId] as StackDefinition).category);
-}
-
-/**
- * Resolve a sub-app's build recipe against its project snapshot — the ONE place
- * the row-vs-snapshot fallback lives.
- *
- * A monorepo row legitimately leaves its command columns null and INHERITS them
- * from the project (an inheriting sub-app, or the materialized single-app row), so
- * every question about "what will this row actually build/run" has to be asked of
- * the resolved values, never the raw row. Three call sites open-coded this same
- * `row ?? snapshot` triple — preflight, the buildable selector, and the
- * static-vs-server build decision — and they had already drifted: the selector
- * resolved the fallback while the static decision read the RAW row, so a sub-app
- * whose start command lived on the snapshot was selected as a server and then
- * built as static files.
- */
-export function resolveSubAppRecipe(
-  // `kind` is loosely typed for the same reason `serviceKind` is: callers pass a
-  // persisted `service` row whose column is a plain string.
-  service: {
-    kind?: string | null;
-    framework?: string | null;
-    installCommand?: string | null;
-    buildCommand?: string | null;
-    startCommand?: string | null;
-  },
-  snapshot: {
-    framework?: string | null;
-    installCommand?: string | null;
-    buildCommand?: string | null;
-    startCommand?: string | null;
-  },
-): {
-  kind: "compose" | "monorepo";
-  framework: string | null;
-  installCommand: string | null;
-  buildCommand: string | null;
-  startCommand: string | null;
-} {
-  return {
-    kind: serviceKind(service),
-    framework: service.framework ?? snapshot.framework ?? null,
-    installCommand: service.installCommand ?? snapshot.installCommand ?? null,
-    buildCommand: service.buildCommand ?? snapshot.buildCommand ?? null,
-    startCommand: service.startCommand ?? snapshot.startCommand ?? null,
-  };
-}
 
 /** Resolve both stages from the same sub-app toolchain. A service that changes
  * framework, package manager or builder must not inherit the parent's runtime.
