@@ -488,6 +488,9 @@
       "composeOther": "{count} services compose",
       "both": "{subApps} et {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Modifiez le fichier Compose et les paramètres de build du projet. Les modifications prendront effet au prochain déploiement."
+    },
     "runtime": {
       "title": "Configuration d'exécution",
       "description": "Enregistrez la configuration ici. Les modifications prendront effet au prochain déploiement.",

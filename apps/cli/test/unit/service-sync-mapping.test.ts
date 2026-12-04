@@ -95,6 +95,13 @@ describe("service sync — compose config JSON mapping", () => {
     expect(errors).toEqual([]);
   });
 
+  it("maps the normalized build stage for service sync", () => {
+    const errors: string[] = [];
+    const svc = mapComposeService("api", { build: { context: "/repo", target: "api-prod" } }, "/repo", errors);
+    expect(errors).toEqual([]);
+    expect(svc.advanced).toMatchObject({ buildTarget: "api-prod" });
+  });
+
   it("refuses unsupported build behavior instead of silently dropping it", () => {
     const errors: string[] = [];
     mapComposeService(
@@ -102,7 +109,7 @@ describe("service sync — compose config JSON mapping", () => {
       {
         build: {
           context: "/repo",
-          target: "release-with-private-token",
+          target: ["release-with-private-token"],
           ssh: ["default=super-secret-ssh-material"],
         },
       },

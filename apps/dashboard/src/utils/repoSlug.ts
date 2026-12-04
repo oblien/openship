@@ -49,6 +49,10 @@ export function encodeProjectSlug(projectId: string): string {
   return encodeBase64Url(PROJECT_PREFIX + projectId);
 }
 
+export function projectConfigurationHref(projectId: string): string {
+  return `/deploy/${encodeProjectSlug(projectId)}?${new URLSearchParams({ projectId, mode: "config" })}`;
+}
+
 /**
  * Decodes a slug back to either a repo, local path, or upload session
  */

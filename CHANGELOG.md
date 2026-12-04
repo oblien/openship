@@ -4,6 +4,12 @@ All notable changes to OpenShip. Versions follow [semver](https://semver.org);
 the in-app updater surfaces critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
+## Unreleased
+
+- Fix the Monitoring badge staying stuck after removing an unreachable server:
+  deleting a server now resolves its open incidents, and the health watch closes
+  incidents already orphaned by an earlier removal.
+
 ## 1.0.2
 
 **Recommended update** for GitLab connections, Cloud deployment reliability,

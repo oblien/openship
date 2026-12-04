@@ -228,6 +228,7 @@ export const ProjectDetailsSchema = Type.Object({
         outputDirectory: Type.String(),
         productionPaths: Type.String(),
         installCommand: Type.String(),
+        runtimeInstallCommand: Type.Optional(Type.String()),
         startCommand: Type.String(),
         productionPort: Type.String(),
         hasServer: Type.Boolean(),

@@ -147,6 +147,21 @@ describe("addDomain retries", () => {
     ]);
   });
 
+  it("returns both hostname proofs when external ingress includes www", async () => {
+    infra.target = "cloud";
+    domainRepo.findByHostname.mockResolvedValue(null);
+    domainRepo.create.mockImplementation(async data => ({ id: `dom_${data.hostname}`, ...data }));
+    const result = await addDomain(context as any, {
+      projectId: project.id, hostname: "example.com", includeWww: true, externalIngress: true,
+    });
+    const records = result.records.records;
+    expect(result.records.mode).toBe("external");
+    expect(records.map(record => [record.type, record.name])).toEqual([
+      ["TXT", "_openship-challenge.example.com"], ["TXT", "_openship-challenge.www.example.com"],
+    ]);
+    expect(records[0]!.value).not.toBe(records[1]!.value);
+  });
+
   it.each([
     ["www.example.com", "other.example.net", []],
     ["www.example.com", "www.example.com", []],

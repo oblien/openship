@@ -425,7 +425,7 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
     t,
   ]);
 
-  // Edit mode (opened from project Settings with ?mode=config): the
+  // Edit mode (?mode=config from Compose project Settings or a deployment result): the
   // finish button SAVES the config to the project and returns — no deploy, no
   // deploy gates (cloud/clone/domain checks are deploy concerns). Deploying is
   // the separate "Redeploy" action on the project page.

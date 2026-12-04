@@ -71,6 +71,7 @@ export function createProjectInspectionOperations(
         outputDirectory: project.outputDirectory ?? "",
         productionPaths: project.productionPaths ?? "",
         installCommand: project.installCommand ?? "",
+        runtimeInstallCommand: project.runtimeInstallCommand ?? "",
         startCommand: runsProcess ? (project.startCommand ?? "") : "",
         productionPort: workloadType === "web" ? String(project.port ?? 3000) : "",
         hasServer,

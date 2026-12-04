@@ -550,6 +550,29 @@ services:
     expect(service?.buildArgs).toEqual({ UNSET_MAP: null });
   });
 
+  it("resolves per-service build targets before import", () => {
+    const parsed = parseComposeFile(
+      'services:\n  api: { build: { context: ., target: "${API_STAGE}" } }\n  web: { build: . }',
+      { env: { API_STAGE: "api-prod" } },
+    );
+    expect(blockingComposeFields(parsed.unsupported)).toEqual([]);
+    expect(parsed.services.map((s) => s.advanced?.buildTarget)).toEqual(["api-prod", undefined]);
+  });
+
+  it("keeps an unresolved stage pending even when the partial name matches an existing stage", () => {
+    const yaml = 'services:\n  app: { build: { target: "web${SUFFIX:?set SUFFIX}" } }';
+    const scan = parseComposeFile(yaml);
+    expect(blockingComposeFields(scan.unsupported)).toEqual([]);
+    expect(scan.missingRequired.map(v => v.variable)).toContain("SUFFIX");
+    expect(scan.services[0]?.advanced?.buildTarget).toBeUndefined();
+    expect(parseComposeFile(yaml, { envFileContent: "SUFFIX=-prod" }).services[0]?.advanced?.buildTarget).toBe("web-prod");
+  });
+
+  it.each(['""', "[]", "42", '"two stages"'])("rejects invalid build target %s", (target) => {
+    const parsed = parseComposeFile(`services:\n  app: { build: { target: ${target} } }`);
+    expect(blockingComposeFields(parsed.unsupported).map((issue) => issue.field)).toEqual(["build.target"]);
+  });
+
   it("blocks Compose build behavior Openship cannot reproduce", () => {
     const parsed = parseComposeFile(`
 services:
@@ -567,7 +590,7 @@ services:
       blockingComposeFields(parsed.unsupported)
         .map((issue) => issue.field)
         .sort(),
-    ).toEqual(["build.secrets", "build.ssh", "build.target"]);
+    ).toEqual(["build.secrets", "build.ssh"]);
     expect(JSON.stringify(parsed.unsupported)).not.toContain("private-material");
   });
 

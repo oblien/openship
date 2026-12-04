@@ -1546,7 +1546,7 @@ export function categoryServesFiles(category?: string | null): boolean {
  * must not be merged:
  *   - `deployment-class.ts` (private) asks `category === "static"` ONLY, deriving
  *     a build KIND — a frontend SPA still builds like a buildpack.
- *   - `deployable-service.ts` `isStaticService` asks whether a specific ROW is
+ *   - `sub-app-recipe.ts` `isStaticService` asks whether a specific ROW is
  *     served as files, which additionally depends on that row's resolved start
  *     command — an Astro sub-app with no start command IS static.
  */
