@@ -99,11 +99,23 @@ void app.whenReady().then(async () => {
         const url = contents.getURL();
         const gone = once(contents, "render-process-gone");
         const loaded = once(contents, "did-finish-load");
-        recoverRenderer(window, () => { void window!.loadURL(url); }, () => {});
+        let current = true;
+        let recoveries = 0;
+        recoverRenderer(window, () => current, () => {
+          recoveries++;
+          void window!.loadURL(url);
+        }, () => {});
         contents.forcefullyCrashRenderer();
         await gone;
         await loaded;
         await verifyPalette(window, theme);
+        // A replaced or closing window must not start another recovery or show
+        // a modal dialog when its renderer exits.
+        current = false;
+        const closed = once(contents, "render-process-gone");
+        contents.forcefullyCrashRenderer();
+        await closed;
+        assert.equal(recoveries, 1);
       }
       window.destroy();
       window = undefined;

@@ -351,8 +351,7 @@ function createWindow() {
   };
   mainWindow.webContents.on("did-navigate", emitNav);
   const window = mainWindow;
-  recoverRenderer(window, () => {
-    if (quitting || mainWindow !== window) return;
+  recoverRenderer(window, () => !quitting && mainWindow === window, () => {
     if (servicesReady) routeInitialView();
     else showLoading();
     window.show();
