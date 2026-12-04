@@ -6,13 +6,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { Check, Command, Loader, Paperclip, Plus, Type, X as XIcon } from 'lucide-react';
@@ -728,6 +721,23 @@ export function EmailComposer({
           </div>
         </div>
 
+        {sender && (
+          <ComposerSender
+            email={sender.email}
+            defaultName={sender.name}
+            aliases={aliases ?? []}
+            override={fromName}
+            onSelectAddress={(value) => {
+              setValue('fromEmail', value);
+              setHasUnsavedChanges(true);
+            }}
+            onChange={(value) => {
+              setEditedFromName(value);
+              setHasUnsavedChanges(true);
+            }}
+          />
+        )}
+
         {/* Subject */}
         <div className="flex items-center gap-2 border-b p-3">
           <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">Subject:</p>
@@ -759,45 +769,8 @@ export function EmailComposer({
           </button>}
         </div>
 
-        {/* From */}
-        {aliases && aliases.length > 1 ? (
-          <div className="flex items-center gap-2 border-b p-3">
-            <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">{m['pages.settings.general.fromLabel']()}</p>
-            <Select
-              value={fromEmail || ''}
-              onValueChange={(value) => {
-                setValue('fromEmail', value);
-                setHasUnsavedChanges(true);
-              }}
-            >
-              <SelectTrigger className="h-6 flex-1 border-0 bg-transparent p-0 text-sm font-normal text-black placeholder:text-[#797979] focus:outline-none focus:ring-0 dark:text-white/90">
-                <SelectValue placeholder="Select an email address" />
-              </SelectTrigger>
-              <SelectContent className="z-99999">
-                {aliases.map((alias) => (
-                  <SelectItem key={alias.email} value={alias.email}>
-                    <div className="flex flex-row items-center gap-1">
-                      <span className="text-sm">
-                        {alias.name ? `${alias.name} <${alias.email}>` : alias.email}
-                      </span>
-                      {alias.primary && <span className="text-xs text-muted-foreground dark:text-[#8C8C8C]">Primary</span>}
-                    </div>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ) : null}
-        {sender && (
-          <ComposerSender email={sender.email} defaultName={sender.name} override={fromName}
-            onChange={(value) => {
-              setEditedFromName(value);
-              setHasUnsavedChanges(true);
-            }} />
-        )}
-
         {/* Message Content */}
-        <div className="flex-1 overflow-y-auto border-t bg-[#FFFFFF] px-3 py-3 outline-white/5 dark:bg-[#202020]">
+        <div className="flex-1 overflow-y-auto bg-[#FFFFFF] px-3 py-3 outline-white/5 dark:bg-[#202020]">
           <div
             onClick={() => {
               editor.commands.focus();
