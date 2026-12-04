@@ -199,6 +199,10 @@ export const MAIL_SEND_PATH = "/mail/send";
 const address = Type.String({ maxLength: 254, pattern: "^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" });
 export const MailSendInput = Type.Object({
   from: address,
+  fromName: Type.Optional(Type.String({
+    minLength: 1, maxLength: 128, pattern: "^(?=\\s*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$",
+    description: "Display name beside the From address. Sender authorization and quotas use the address.",
+  })),
   to: Type.Array(address, { maxItems: 50 }),
   cc: Type.Optional(Type.Array(address, { maxItems: 50 })),
   bcc: Type.Optional(Type.Array(address, { maxItems: 50 })),
