@@ -95,6 +95,7 @@ export const ProjectDeletionPreviewSchema = Type.Object({
   projectId: Type.String(),
   projectName: Type.String(),
   selfHosted: Type.Boolean(),
+  renewalWorkspaceId: Type.Optional(Type.String()),
   services: Type.Array(
     Type.Object({
       id: Type.String(),

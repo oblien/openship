@@ -862,6 +862,8 @@
     "delete": "删除项目"
   },
   "deletion": {
+    "expiredCloudPlan": "您的 Cloud 套餐已到期，服务器已停止。请续订套餐以完成此环境的删除。付款前请查看价格和续订条款。删除环境后，订阅仍然有效。",
+    "reviewCloudPlan": "查看 Cloud 套餐",
     "title": "删除项目",
     "cannotUndo": "此操作无法撤销。",
     "aboutToPrefix": "你即将删除 ",
