@@ -3,6 +3,7 @@ import { Value } from "@sinclair/typebox/value";
 import {
   CreateDeploymentSchema,
   isCreateDeploymentResult,
+  isAcceptedDeploymentResult,
   parseCreateDeploymentInput,
 } from "../src";
 import { deploymentFixture } from "./fixtures";
@@ -10,8 +11,10 @@ import { deploymentFixture } from "./fixtures";
 describe("deployment contract", () => {
   it("advertises all public controller/CLI flags without exposing internal pipeline controls", () => {
     expect(Object.keys(CreateDeploymentSchema.properties).sort()).toEqual([
+      "acceptComposeChanges",
       "branch",
       "commitSha",
+      "composeRevision",
       "environment",
       "forceAll",
       "projectId",
@@ -37,8 +40,20 @@ describe("deployment contract", () => {
         rollbackStrategy: "git",
         forcePullImages: true,
         handoverImages: [],
+        actionRequestId: "private-receipt",
+        actionLeaseOwner: "private-controller",
+        trigger: "actions",
       }),
     ).toEqual({ projectId: "p1" });
+  });
+
+  it("preserves valid review revisions and rejects malformed acceptance tokens", () => {
+    const composeRevision = "a".repeat(64);
+    expect(parseCreateDeploymentInput({ projectId: "p1", composeRevision }))
+      .toEqual({ projectId: "p1", composeRevision });
+    for (const invalid of ["", "a".repeat(63), "A".repeat(64), "z".repeat(64)]) {
+      expect(Value.Check(CreateDeploymentSchema, { projectId: "p1", composeRevision: invalid })).toBe(false);
+    }
   });
 
   it("accepts complete deployment records and compatible ID-only responses", () => {
@@ -47,6 +62,14 @@ describe("deployment contract", () => {
     expect(
       isCreateDeploymentResult({ ...ids, deployment: deploymentFixture(), skipped: true }),
     ).toBe(true);
+  });
+
+  it("distinguishes pending checks from manual build admission", () => {
+    const waiting = { project_id: "project-a", awaiting_actions: true, action_request_id: "adep-a" };
+    expect(isCreateDeploymentResult(waiting)).toBe(true);
+    expect(isAcceptedDeploymentResult(waiting)).toBe(false);
+    expect(isAcceptedDeploymentResult({ project_id: "project-a", deployment_id: "dep-a" })).toBe(true);
+    expect(isCreateDeploymentResult({ ...waiting, deployment_id: "dep-a" })).toBe(false);
   });
 
   it.each([

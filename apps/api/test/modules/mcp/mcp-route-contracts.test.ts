@@ -1,3 +1,4 @@
+import "../../../src/modules/system/server-resource.routes";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Value } from "@sinclair/typebox/value";
 import type { TSchema } from "@sinclair/typebox";
@@ -17,6 +18,7 @@ import "../../../src/modules/billing/billing-local.routes";
 import "../../../src/modules/analytics/analytics.routes";
 import "../../../src/modules/migration/migration.routes";
 import "../../../src/modules/mail/mail.routes";
+import "../../../src/modules/mail/accounts.routes";
 import "../../../src/modules/permissions/permissions.routes";
 import "../../../src/modules/domains/domain.routes";
 import "../../../src/modules/apps/app.routes";
@@ -41,6 +43,16 @@ afterEach(() => {
 });
 
 describe("MCP route input and transport contracts", () => {
+  it("advertises scoped Fail2ban inputs and rejects command options before forwarding", async () => {
+    const read = tool("get_mail_admin_by_serverId_fail2ban_status");
+    const ban = tool("post_mail_admin_by_serverId_fail2ban_ban");
+    const unban = tool("post_mail_admin_by_serverId_fail2ban_unban");
+    expect(Value.Check(read.inputSchema as TSchema, { serverId: "srv-mail", query: { jail: "postfix" } })).toBe(true);
+    expect(Value.Check(ban.inputSchema as TSchema, { serverId: "srv-mail", body: { ip: "203.0.113.10" } })).toBe(false);
+    expect(Value.Check(unban.inputSchema as TSchema, { serverId: "srv-mail", body: { ip: "--all" } })).toBe(false);
+    expect((await dispatchTool(unban, { serverId: "srv-mail", organizationId: "org-mail", body: { ip: "--all" } }, "test-token", origin)).status).toBe(400);
+    expect(forwarding.fetch).not.toHaveBeenCalled();
+  });
   it.each([
     ["delete_system_compute_clusters_by_id_runtime", { id: "cluster-a", body: { sequence: 7 } }],
     [
@@ -294,7 +306,7 @@ describe("MCP route input and transport contracts", () => {
     expect(names).not.toContain("post_system_compute_clusters");
   });
 
-  it("matches wildcard gates for catalog reads and mail collections without hiding resource reads", () => {
+  it("exposes server-scoped mail reads and requires wildcard access for fleet and catalog operations", () => {
     const principal = {
       role: "restricted" as const,
       readOnly: false,
@@ -305,7 +317,8 @@ describe("MCP route input and transport contracts", () => {
     const names = filterToolsForPrincipal(getMcpTools(), principal).map((tool) => tool.name);
     expect(names).toContain("get_mail_admin_by_serverId_mailboxes_by_email");
     expect(names).toContain("get_domains");
-    expect(names).not.toContain("get_mail_admin_by_serverId_mailboxes");
+    for (const collection of ["mailboxes", "aliases", "domains"])
+      expect(names).toContain("get_mail_admin_by_serverId_" + collection);
     expect(names).not.toContain("get_mail_status");
     expect(names).not.toContain("get_apps_catalog_by_id");
     expect(names).not.toContain("post_domains_preview");
@@ -313,13 +326,14 @@ describe("MCP route input and transport contracts", () => {
     const withMailReads = filterToolsForPrincipal(getMcpTools(), principal).map(
       (tool) => tool.name,
     );
-    expect(withMailReads).toContain("get_mail_admin_by_serverId_mailboxes");
     expect(withMailReads).toContain("get_mail_status");
     expect(withMailReads).not.toContain("post_mail_scan");
   });
 
   it("all workflow references resolve to real tools and unavailable cluster flows stay off Cloud", () => {
     for (const name of [
+      "deploy-a-folder",
+      "deploy-from-git",
       "cluster-and-scale",
       "cluster-database",
       "backup-and-restore",
@@ -382,5 +396,18 @@ describe("MCP route input and transport contracts", () => {
         call.params.name,
       ).toEqual([]);
     }
+  });
+});
+
+describe("fine-grained deployment tool discovery", () => {
+  it("advertises scoped history and trigger operations without administrative cancellation, rollback or deletion", () => {
+    const principal = { role: "restricted" as const, readOnly: false, grantedRootTypes: new Set<string>(), wildcardGrants: new Map(), grantedCapabilities: new Set(["deployments:read", "deployments:trigger"] as const), canCreateProjects: false };
+    const names = filterToolsForPrincipal(getMcpTools(), principal).map(tool => tool.name);
+    expect(names).toContain("get_projects_by_id_deployments");
+    expect(names).toContain("get_deployments");
+    expect(names).toContain("post_deployments_by_id_redeploy");
+    expect(names).not.toContain("post_deployments_by_id_cancel");
+    expect(names).not.toContain("post_deployments_by_id_rollback");
+    expect(names).not.toContain("delete_deployments_by_id");
   });
 });

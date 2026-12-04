@@ -18,7 +18,8 @@
  * resolved in parallel). The Health tab refreshes on demand.
  */
 
-import { createPublicDnsResolver } from "@repo/platform/engine/lib/public-dns";
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { createNetworkDnsResolver, createPublicDnsResolver, primaryMxHosts } from "@repo/platform/engine/lib/public-dns";
 
 /**
  * PUBLIC resolvers, not the system stub.
@@ -239,6 +240,7 @@ async function checkA(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | 
           : "A record exists but no IPv4 addresses returned.",
     };
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
     return missing("a", "A record", name, "A", exp.value, err);
   }
 }
@@ -280,6 +282,7 @@ async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck
         : `AAAA returned ${ips.join(", ")} which doesn't match ${exp.value}.`,
     };
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
     // AAAA is recommended, not required → warn on NXDOMAIN.
     if (isNotFound(err)) {
       return {
@@ -299,10 +302,11 @@ async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck
   }
 }
 
-async function checkMx(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | null> {
+export async function checkMx(domain: string, exp?: ExpectedRecord, scope: "worker" | "hosted" = "worker"): Promise<DnsCheck | null> {
   if (!exp?.value) return null;
   try {
-    const mxs = await resolveMx(domain);
+    const resolver = scope === "hosted" ? createNetworkDnsResolver() : publicResolver;
+    const mxs = await resolver.resolveMx(domain);
     if (mxs.length === 0) {
       return {
         key: "mx",
@@ -316,8 +320,10 @@ async function checkMx(domain: string, exp?: ExpectedRecord): Promise<DnsCheck |
         message: "No MX record found. Mail can't be delivered to this domain.",
       };
     }
-    const wanted = trimDot(exp.value);
-    const match = mxs.some((m) => trimDot(m.exchange) === wanted);
+    const wanted = trimDot(exp.value).toLowerCase();
+    const preferred = primaryMxHosts(mxs);
+    const match = scope === "hosted" ? preferred.size === 1 && preferred.has(wanted)
+      : mxs.some(record => trimDot(record.exchange).toLowerCase() === wanted);
     return {
       key: "mx",
       label: "MX record",
@@ -329,9 +335,10 @@ async function checkMx(domain: string, exp?: ExpectedRecord): Promise<DnsCheck |
       actual: mxs.map((m) => `${trimDot(m.exchange)} (priority ${m.priority})`).join(", "),
       message: match
         ? "MX record points at the mail server."
-        : `MX records exist but none point at ${wanted}. Mail will be delivered elsewhere.`,
+        : `Set ${wanted} as the preferred MX to route incoming mail here.`,
     };
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
     return missing("mx", "MX record", domain, "MX", exp.value, err);
   }
 }
@@ -442,6 +449,7 @@ async function checkSpf(
               : "SPF record exists but doesn't include `mx`. Mail from this server may fail SPF.",
     };
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
     return missing("spf", "SPF record", domain, "TXT", exp.value, err);
   }
 }
@@ -489,6 +497,7 @@ async function checkDkim(domain: string, exp?: ExpectedRecord): Promise<DnsCheck
         : "DKIM TXT exists but doesn't match the key generated at install. Rotate it or update the published record.",
     };
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
     return missing("dkim", "DKIM key", name, "TXT", exp.value.slice(0, 64) + "…", err);
   }
 }
@@ -547,6 +556,7 @@ async function checkDmarc(domain: string, exp?: ExpectedRecord): Promise<DnsChec
       message: "DMARC policy is published.",
     };
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
     return missing("dmarc", "DMARC policy", name, "TXT", exp.value, err);
   }
 }
@@ -601,6 +611,7 @@ async function checkPtr(
           : `PTR resolves to ${names.join(", ")} instead of ${expectedHost}. Gmail/Outlook may still reject your mail.`,
     };
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
     if (isNotFound(err)) {
       return {
         ...base,
@@ -686,6 +697,7 @@ async function checkExtra(exp: ExpectedRecord, idx: number): Promise<DnsCheck | 
           : "MAIL FROM TXT not published (recommended for alignment).",
     };
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
     if (isNotFound(err)) {
       return {
         key, label, description, queriedName: exp.name, recordType: type,

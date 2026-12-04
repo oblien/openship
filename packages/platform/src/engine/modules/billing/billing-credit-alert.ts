@@ -7,11 +7,15 @@ export function creditAlertNotification(input: {
   timestamp: unknown;
   data: Record<string, unknown>;
   organizationId: string;
+  workspaceId?: string;
   entitlement: OblienEntitlement;
   dashboardUrl: string;
 }) {
   const { eventType, eventId, data, entitlement, organizationId } = input;
-  if (data.service !== undefined && data.service !== "workspace_vm") return null;
+  // Late credit events cannot turn a paid capacity contract into a credit alert.
+  if (entitlement.tierId === "capacity") return null;
+  // Signed deliveries queued before the VM API cutover can still name the old service.
+  if (data.service !== undefined && data.service !== "vm_compute" && data.service !== "workspace_vm") return null;
   const alert = entitlement.quota.alert;
   if (!alert || !["low", "grace", "depleted"].includes(alert.state)) return null;
   const created =
@@ -40,6 +44,7 @@ export function creditAlertNotification(input: {
 
   const url = new URL("/cloud-billing", input.dashboardUrl);
   url.searchParams.set("organizationId", organizationId);
+  if (input.workspaceId) url.searchParams.set("workspaceId", input.workspaceId);
   const message =
     alert.state === "depleted"
       ? "Your Cloud credits are exhausted. New workloads are blocked. Open billing to buy more credits or review your plan."

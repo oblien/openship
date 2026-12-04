@@ -1,3 +1,4 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { Platform } from "@repo/adapters";
 import { safeErrorMessage } from "@repo/core";
 import { cloudClient } from "./cloud/client";
@@ -148,6 +149,7 @@ export async function syncManagedEdgeRoutes(
       opts.onLog?.(`  ${tgt.hostname} → http://${target} (Openship Cloud edge → this server)\n`);
       if (warning) opts.onLog?.(`Note: ${tgt.hostname} is ${warning}\n`, "warn");
     } catch (err) {
+      observeCaughtError(err, "platform/engine/lib/managed-edge-proxy");
       const reason = safeErrorMessage(err);
       failures.push(`${tgt.hostname} (${reason})`);
       opts.onLog?.(
@@ -178,6 +180,7 @@ export async function deregisterManagedEdgeRoutes(
     try {
       await cloudClient({ organizationId: opts.organizationId }).edgeProxy.deregister(slug);
     } catch (err) {
+      observeCaughtError(err, "platform/engine/lib/managed-edge-proxy");
       failures.push(`${slug} (${safeErrorMessage(err)})`);
     }
   }
@@ -221,13 +224,33 @@ export async function releaseManagedHostnames(
   return deregisterManagedEdgeRoutes(slugs, opts);
 }
 
+const edgeWarningPrefix = "Deployed, but the free domain routing didn't sync for ";
+const edgeWarningRecovery =
+  "The app is live on the server; the free .opsh.io URL won't resolve until the edge route is created. " +
+  "Check that the server is reachable from Openship Cloud on port 80, then ";
+
 /** The user-facing "free routing didn't sync" message. `retryHint` is the
  *  closing call-to-action ("redeploy to retry" from a deploy, "retry" from the
  *  standalone retry action). */
 export function edgeUnsyncedWarning(failures: string[], retryHint: string): string {
-  return (
-    `Deployed, but the free domain routing didn't sync for ${failures.join(", ")}. ` +
-    `The app is live on the server; the free .opsh.io URL won't resolve until the edge route is created. ` +
-    `Check that the server is reachable from Openship Cloud on port 80, then ${retryHint}.`
+  return `${edgeWarningPrefix}${failures.join(", ")}. ${edgeWarningRecovery}${retryHint}.`;
+}
+
+/** Recognize the persisted managed-edge warning without accepting a hostname
+ * mentioned in a different warning or clearing a combined routing/TLS warning. */
+export function isManagedEdgeWarningForHostname(warning: string, hostname: string): boolean {
+  if (
+    !warning.startsWith(edgeWarningPrefix) ||
+    warning.includes(" · ") ||
+    !["retry", "redeploy to retry"].some((hint) => warning.endsWith(`${edgeWarningRecovery}${hint}.`))
+  ) {
+    return false;
+  }
+
+  const failures = warning.slice(
+    edgeWarningPrefix.length,
+    warning.lastIndexOf(edgeWarningRecovery),
   );
+  const entry = `${hostname} (`;
+  return failures.startsWith(entry) || failures.includes(`), ${entry}`);
 }

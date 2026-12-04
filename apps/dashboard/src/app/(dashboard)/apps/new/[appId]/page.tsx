@@ -1,22 +1,28 @@
 "use client";
+import { parseDeployDestination } from "@repo/core";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   getAppTemplate,
+  appGpuRequirement,
+  appServiceGpuConfig,
+  appGpuEnvironment,
+  hasComposeGpuRequest,
   getAppSettings,
   getAppEndpoints,
   getAppPrepareSteps,
   getAppFirstLogin,
   flattenSettingFields,
-  envToSettingValue,
-  settingToEnvValue,
   isFieldVisible,
   resolveLocalized,
   declaredServiceRoutes,
   defaultAppRouteLabel,
+  installServicePorts,
+  serviceRoutingPatch,
   isValidCustomHostname,
   normalizeCustomHostname,
   normalizeServiceLabel,
@@ -26,18 +32,21 @@ import {
   hasMinResources,
   type AppSettingField,
   type AppEndpoint,
+  type AppInstallEndpoint as StoredRoute,
   type InstallPhaseId,
   type InstallPhaseStatus,
 } from "@repo/core";
 import { appsApi, deployApi, servicesApi, projectsApi } from "@/lib/api";
-import type { AppHostFitView, InstallAppRoute } from "@/lib/api/apps";
+import type { AppHostFitView, AppSettingValue, InstallAppRoute } from "@/lib/api/apps";
 import { type Service } from "@/lib/api/services";
 import { connectionsApi } from "@/lib/api/connections";
-import { getApiErrorMessage } from "@/lib/api/client";
+import { ApiError, getApiErrorMessage } from "@/lib/api/client";
 import {
   AppSettingsForm,
   fk,
   withSettingDefaults,
+  seedFormValues,
+  buildChanges,
   type FormValue,
   type FormValidity,
 } from "@/components/app-settings/AppSettingsForm";
@@ -61,6 +70,7 @@ import { usePlatform } from "@/context/PlatformContext";
 import { useCloud } from "@/context/CloudContext";
 import { useModal } from "@/context/ModalContext";
 import { useCloudDeployPricing } from "@/hooks/useCloudDeployPricing";
+import { cloudDeployFailure } from "@/lib/cloud-deploy-pricing";
 import { LocalDeployComingSoonModal } from "@/components/LocalDeployComingSoonModal";
 import { useLocalDeployGate } from "@/hooks/useLocalDeployGate";
 import { defaultDomainType } from "@/lib/default-domain-type";
@@ -72,6 +82,7 @@ import {
 import { installSettledMessage } from "@/lib/install-settled-message";
 import { appInstallDnsTargets, attachDeploymentDomainIds } from "@/lib/deployment-dns";
 import { AppLogo } from "@/components/AppLogo";
+import { AppDomainConfirmation } from "@/components/apps/AppDomainConfirmation";
 import { VerifiedBadge } from "@/components/apps/VerifiedBadge";
 import { HostingBadge } from "@/components/apps/HostingBadge";
 import { UnverifiedBadge } from "@/components/apps/UnverifiedBadge";
@@ -79,22 +90,17 @@ import DnsRecordsModal from "@/components/domains/DnsRecordsModal";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { encodeProjectSlug } from "@/utils/repoSlug";
 import { parseContainerPort } from "@/utils/compose-ports";
 
-/**
- * Dedicated app-install wizard — a CLEAN business-only wrapper over the existing
- * deploy pipeline. No ports/services/routes/logs: the app's template defines
- * what to ask (install-step business fields + whether it needs a public URL);
- * the template's known ports drive routing. It's a pure client orchestration of
- * existing endpoints — install → apply settings + domain → buildAccess — with a
- * JSON-mapped progress view: it ATTACHES to the running build over SSE and maps
- * the real backend phase/service boundaries onto an authored stepper, with logs
- * demoted to a foldable detail. "Advanced" hands off to the technical /deploy
- * wizard.
- */
+/** Catalog-driven app installer using the shared deployment pipeline. Business
+ * settings and endpoint choices are saved before deployment; the progress view
+ * maps the existing build stream onto the app's phases and shared log console.
+ * Advanced hands the saved draft to the full deployment wizard. */
 
 type Phase = "form" | "installing" | "done" | "error";
+type ReadStatus = "loading" | "ready" | "error";
 
 const isInstallField = (f: AppSettingField) => f.installStep === true;
 
@@ -126,14 +132,6 @@ function hostPortForEndpoint(
 function containerPortOf(spec: string): number {
   return Number(parseContainerPort(spec));
 }
-
-/** One stored/desired public route on a service row (the `publicEndpoints` shape). */
-type StoredRoute = {
-  port: number;
-  domainType: "free" | "custom";
-  domain?: string;
-  customDomain?: string;
-};
 
 /**
  * The routing ALREADY stored on a service row for one endpoint's port, or null
@@ -175,6 +173,10 @@ function rehydrateExpo(
     if (!svc) continue;
     if (e.kind === "http") {
       const stored = storedRouteFor(svc, e.port);
+      if (!stored && !getAppEndpointModes(e).includes("port")) {
+        out[endpointKey(e)] = defaultAppEndpointExposure(e, cloudConnected);
+        continue;
+      }
       out[endpointKey(e)] = stored
         ? {
             kind: "http",
@@ -205,10 +207,11 @@ function rehydrateExpo(
  *  `provides` bundle ref, else the recommended (or first) connection output.
  *  Read from the BUNDLED catalog; an overlay-only source app resolves to null
  *  (the manual "Use in a project" flow remains the fallback). */
-function primaryProvidedOutputId(sourceAppTemplateId: string | undefined): string | null {
+function primaryProvidedOutputId(sourceAppTemplateId: string | undefined, bundleId?: string): string | null {
   const tpl = sourceAppTemplateId ? getAppTemplate(sourceAppTemplateId) : undefined;
   if (!tpl) return null;
-  const provRef = tpl.provides?.[0]?.outputRefs?.[0];
+  const provRef = (bundleId ? tpl.provides?.find((bundle) => bundle.id === bundleId) : tpl.provides?.[0])?.outputRefs?.[0];
+  if (bundleId) return provRef ?? null;
   if (provRef) return provRef;
   const outs = tpl.connection?.outputs ?? [];
   return (outs.find((o) => o.recommended) ?? outs[0])?.id ?? null;
@@ -228,7 +231,6 @@ export default function AppInstallPage() {
   // is the same for Cloud, self-hosted, and local targets.
   const { connected: cloudConnected, loading: cloudLoading, requireCloud } = useCloud();
   const { showModal, hideModal } = useModal();
-  const showCloudPricing = useCloudDeployPricing();
   // Desktop mode: apps can't run on this machine yet — see useLocalDeployGate.
   const localDeployGate = useLocalDeployGate();
 
@@ -237,6 +239,8 @@ export default function AppInstallPage() {
   // Reopening a draft app passes its existing project id — adopt it instead of
   // creating a duplicate (the backend also get-or-creates, this avoids the call).
   const adoptedProjectId = searchParams.get("projectId");
+  const cancelInstallConfirmation = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelInstallConfirmation.current?.(), [appId, adoptedProjectId]);
   // A deploy already in flight, carried in the URL (written the moment we enter
   // `installing`) so a hard refresh mid-install RESUMES the progress view —
   // re-attaching to the same SSE stream — instead of dropping back to the form.
@@ -245,11 +249,14 @@ export default function AppInstallPage() {
   // from the API) is fetched so a repo-fresh app opens + installs without a redeploy.
   const bundledTemplate = useMemo(() => getAppTemplate(appId), [appId]);
   const [template, setTemplate] = useState(bundledTemplate);
-  // A repo-fresh template is absent from the dashboard bundle by definition.
-  // Do not treat that initial `undefined` as a 404: wait for the runtime-catalog
-  // request before redirecting. Without this guard, a newly published catalog
-  // app flashes the route and immediately returns to the catalog.
-  const [templateResolved, setTemplateResolved] = useState(Boolean(bundledTemplate));
+  // The runtime read also discovers an existing draft. The bundled template
+  // can render immediately, but cannot authorize installing over unknown routes.
+  const [catalogRead, setCatalogRead] = useState<{ appId: string; status: ReadStatus }>({
+    appId,
+    status: "loading",
+  });
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const catalogStatus = catalogRead.appId === appId ? catalogRead.status : "loading";
   // The org's existing not-yet-deployed draft of this app, if any. The catalog
   // tiles link here WITHOUT ?projectId, so without this the wizard had no idea a
   // draft existed — it showed template defaults while Install landed on the draft.
@@ -260,7 +267,8 @@ export default function AppInstallPage() {
   } | null>(null);
   useEffect(() => {
     setTemplate(bundledTemplate);
-    setTemplateResolved(Boolean(bundledTemplate));
+    setCatalogRead({ appId, status: "loading" });
+    setOpenDraft(null);
     let cancelled = false;
     appsApi
       .template(appId)
@@ -268,17 +276,22 @@ export default function AppInstallPage() {
         if (cancelled) return;
         if (r?.data) setTemplate(r.data);
         setOpenDraft(r?.draft ?? null);
+        setCatalogRead({ appId, status: "ready" });
       })
-      .catch(() => {
-        /* Keep a bundled fallback if the runtime catalog is temporarily unavailable. */
-      })
-      .finally(() => {
-        if (!cancelled) setTemplateResolved(true);
+      .catch((error) => {
+        observeCaughtError(error, "dashboard/app/(dashboard)/apps/new/[appId]/page");
+        if (cancelled) return;
+        if (error instanceof ApiError && error.status === 404) {
+          setTemplate(undefined);
+          setCatalogRead({ appId, status: "ready" });
+        } else {
+          setCatalogRead({ appId, status: "error" });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [appId, bundledTemplate]);
+  }, [appId, bundledTemplate, catalogRevision]);
   const groups = useMemo(() => (template ? getAppSettings(template) : []), [template]);
   const installFields = useMemo(
     () => flattenSettingFields(groups).filter(isInstallField),
@@ -329,10 +342,10 @@ export default function AppInstallPage() {
             })),
         );
       })
-      .catch(() => setCandidates([]));
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/apps/new/[appId]/page"); return setCandidates([]); });
   }, [requires.length]);
-  const candidatesFor = (category?: string) =>
-    candidates.filter((p) => !category || p.category === category);
+  const candidatesFor = (category?: string, bundleId?: string) =>
+    candidates.filter((p) => (!category || p.category === category) && (!bundleId || (p.appTemplateId && getAppTemplate(p.appTemplateId)?.provides?.some((bundle) => bundle.id === bundleId))));
 
   const [values, setValues] = useState<Record<string, FormValue>>(() =>
     withSettingDefaults(installFields),
@@ -361,10 +374,20 @@ export default function AppInstallPage() {
       return next;
     });
   }, [appEndpoints, cloudConnected, cloudLoading]);
-  const exposureReady = appEndpoints.every((e) => Boolean(expo[endpointKey(e)]));
+  const [destination, setDestination] = useState<AppDestination | null>(null);
+  const [destinationReady, setDestinationReady] = useState(false);
+  const [gpuChoice, setGpuChoice] = useState<boolean | null>(null);
+  const gpuRequirement = template ? appGpuRequirement(template) : undefined;
+  const useGpu = gpuRequirement === "required" || (gpuRequirement === "recommended" && (gpuChoice ?? destination?.hasGpu === true));
+  const showCloudPricing = useCloudDeployPricing(destination?.workspaceId);
+  const cloudDestination = destination?.deployTarget === "cloud" || (!destination && !selfHosted);
+  const cloudUnsupported = cloudDestination && template?.supportsCloud === false;
   const exposureModeLabels = {
     domain: { label: w.routeDomainLabel, description: w.routeDomainDesc },
-    port: { label: w.routePortLabel, description: w.routePortDesc },
+    port: {
+      label: cloudDestination ? w.domainNone : w.routePortLabel,
+      description: cloudDestination ? w.routePortCloudDesc : w.routePortDesc,
+    },
     publish: { label: w.tcpPublishLabel, description: w.tcpPublishDesc },
     internal: { label: w.tcpInternalLabel, description: w.tcpInternalDesc },
   };
@@ -375,7 +398,6 @@ export default function AppInstallPage() {
       const cur = p[key];
       return cur?.kind === "http" ? { ...p, [key]: { ...cur, ep: { ...cur.ep, ...updates } } } : p;
     });
-  const [destination, setDestination] = useState<AppDestination | null>(null);
 
   // Header description: clamped to two lines with a More/Less toggle, because a
   // heavy app's blurb runs long enough to push the form below the fold.
@@ -386,6 +408,7 @@ export default function AppInstallPage() {
   // a narrow viewport. Re-measured on resize for the same reason. The measurement
   // is skipped while expanded (where the two heights are equal by definition, so
   // measuring would clear the flag and remove the way back).
+  const localizedDescription = template ? ((t.library as any)?.catalog?.apps?.[template.id] || template.description) : "";
   const descRef = useRef<HTMLParagraphElement | null>(null);
   const [descExpanded, setDescExpanded] = useState(false);
   const [descClamped, setDescClamped] = useState(false);
@@ -397,38 +420,7 @@ export default function AppInstallPage() {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [descExpanded, template?.description]);
-
-  // Does the chosen destination meet what the app declares it needs? Only asked
-  // for an app that declares something (almost none do) — the answer is the
-  // machine's measured capacity, and the fit verdict is computed server-side by
-  // the same function deploy preflight uses, so the notice below and the refusal
-  // can't disagree. Advisory: Install stays enabled and preflight is the gate.
-  const declaresResources = hasMinResources(template?.minResources);
-  const [hostFit, setHostFit] = useState<AppHostFitView | null>(null);
-  useEffect(() => {
-    const appId = template?.id;
-    if (!declaresResources || !appId || !destination) {
-      setHostFit(null);
-      return;
-    }
-    let live = true;
-    void appsApi
-      .hostFit(appId, {
-        deployTarget: destination.deployTarget,
-        serverId: destination.deployTarget === "server" ? destination.serverId : undefined,
-      })
-      .then((res) => {
-        if (live) setHostFit(res.data);
-      })
-      .catch(() => {
-        // An advisory read — a failure means no notice, never a blocked install.
-        if (live) setHostFit(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, [declaresResources, template?.id, destination]);
+  }, [descExpanded, localizedDescription]);
 
   // Project name shown in Openship. Editable for a fresh install (a second
   // install of the same app auto-suffixes server-side, e.g. "Convex 2"); hidden
@@ -437,12 +429,18 @@ export default function AppInstallPage() {
 
   const [phase, setPhase] = useState<Phase>(resumeDeploymentId ? "installing" : "form");
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
   // A Stop request is in flight (the cancel POST + teardown). Disables the Stop
   // button. `cancelled` records that the terminal `error` phase was a user Stop,
   // not a failure — the progress view swaps to neutral "cancelled" copy.
   const [isStopping, setIsStopping] = useState(false);
   const [cancelled, setCancelled] = useState(false);
   const [deploymentId, setDeploymentId] = useState<string | null>(resumeDeploymentId);
+  const activeDeployment = useRef<string | null>(resumeDeploymentId);
+  useEffect(() => {
+    activeDeployment.current = deploymentId;
+    return () => { if (activeDeployment.current === deploymentId) activeDeployment.current = null; };
+  }, [deploymentId]);
   const [projectId, setProjectId] = useState<string | null>(adoptedProjectId);
   const [progress, setProgress] = useState(0);
   // Epoch ms this install started, for the progress panel's elapsed clock. Set
@@ -453,6 +451,8 @@ export default function AppInstallPage() {
   const [liveUrl, setLiveUrl] = useState<string | null>(null);
   const [logs, setLogs] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [cloudFailure, setCloudFailure] = useState<ApiError | null>(null);
+  const shownRecovery = useRef<string | null>(null);
   // The JSON-mapped install stepper's live state: real backend phase boundaries
   // (images → services → app-setup → ready) and per-service statuses, both fed by
   // SSE and replayed on reconnect. Empty object = all-pending preview.
@@ -464,11 +464,11 @@ export default function AppInstallPage() {
 
   // Unknown / non-installable / flow apps don't belong here.
   useEffect(() => {
-    if (!templateResolved) return;
+    if (catalogStatus !== "ready") return;
     if (!template || template.kind === "flow" || !template.available) {
       router.replace("/apps/new");
     }
-  }, [templateResolved, template, appId, router]);
+  }, [catalogStatus, template, appId, router]);
 
   // ── Draft re-entry: show what's persisted, not the template defaults ───────
   /** The project label the installer will build free hostnames from — its slug,
@@ -480,7 +480,87 @@ export default function AppInstallPage() {
   // installer itself makes, on `slugify(name)`).
   const targetDraftId =
     adoptedProjectId ?? (openDraft && projectLabel === openDraft.slug ? openDraft.projectId : null);
-  const [draftSlug, setDraftSlug] = useState<string | null>(null);
+
+  const declaresResources = hasMinResources(template?.minResources);
+  const [hostFit, setHostFit] = useState<AppHostFitView | null>(null);
+  const [capacityLoading, setCapacityLoading] = useState(false);
+  const [capacityRevision, setCapacityRevision] = useState(0);
+  // Match the install target, including a draft created before DNS was cancelled.
+  const capacityProjectId = adoptedProjectId ?? projectId ?? targetDraftId;
+  useEffect(() => {
+    const templateId = template?.id;
+    if (!templateId || !destinationReady || (!cloudDestination && !declaresResources)) {
+      setHostFit(null);
+      setCapacityLoading(false);
+      return;
+    }
+    let live = true;
+    setHostFit(null);
+    setCapacityLoading(true);
+    void appsApi
+      .hostFit(templateId, {
+        deployTarget: cloudDestination ? "cloud" : destination?.deployTarget,
+        serverId: destination?.serverId,
+        projectId: capacityProjectId ?? undefined,
+      })
+      .then((res) => {
+        if (live) setHostFit(res.data);
+      })
+      .catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/apps/new/[appId]/page");
+        // Preview failure never substitutes for the deployment's authoritative check.
+        if (live) setHostFit(null);
+      })
+      .finally(() => {
+        if (live) setCapacityLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [
+    declaresResources,
+    template?.id,
+    destination,
+    destinationReady,
+    cloudDestination,
+    selfHosted,
+    capacityProjectId,
+    capacityRevision,
+  ]);
+
+  // Checkout opens separately, preserving the form. Refresh the plan when the
+  // operator returns; no polling or automatic deployment follows an upgrade.
+  useEffect(() => {
+    if (selfHosted) return;
+    const refresh = () => setCapacityRevision((value) => value + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [selfHosted]);
+  const needsCloudUpgrade = cloudDestination && hostFit?.cloud?.status === "upgrade";
+  const checkingCloudCapacity = cloudDestination && capacityLoading;
+
+  const [draftRouting, setDraftRouting] = useState<
+    | { projectId: string; status: "ready"; slug: string | null; initialSettings: Record<string, FormValue>; storedSettings: AppSettingValue[]; managed: boolean }
+    | { projectId: string; status: "error" }
+    | null
+  >(null);
+  const currentDraftRouting = draftRouting?.projectId === targetDraftId ? draftRouting : null;
+  const savedDraft = currentDraftRouting?.status === "ready" ? currentDraftRouting : null;
+  const managedSettings = savedDraft?.managed ? savedDraft.storedSettings : undefined;
+  const draftRoutingReady =
+    !targetDraftId || (!needsExposure && !installFields.length) || !!savedDraft;
+  const draftSlug = currentDraftRouting?.status === "ready" ? currentDraftRouting.slug : null;
+  const configurationReady = catalogStatus === "ready" && draftRoutingReady;
+  const exposureReady =
+    configurationReady && appEndpoints.every((e) => Boolean(expo[endpointKey(e)]));
+  const configurationError =
+    catalogStatus === "error"
+      ? w.catalogLoadFailed
+      : currentDraftRouting?.status === "error"
+        ? w.routingLoadFailed
+        : null;
+  const routeControlsDisabled =
+    busy || !draftRoutingReady || (catalogStatus !== "ready" && !adoptedProjectId);
   /** The default free subdomain LABEL for one endpoint — identical to what the
    *  installer writes when the slug field is left blank (shared helper), so the
    *  preview can't promise a hostname the install won't create. */
@@ -493,32 +573,51 @@ export default function AppInstallPage() {
   // Rehydrate ONCE per draft. Keyed by id, not by effect deps: `appEndpoints` gets
   // a new identity when the overlay-fresh template lands, and re-running then
   // would overwrite picker edits the operator had already made.
-  const rehydratedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!targetDraftId || appEndpoints.length === 0) return;
-    if (rehydratedRef.current === targetDraftId) return;
+    if (!targetDraftId) {
+      if (draftRouting) setValues(withSettingDefaults(installFields));
+      setDraftRouting(null);
+      return;
+    }
+    if (draftRouting?.projectId === targetDraftId) return;
     let cancelled = false;
-    void (async () => {
-      const [info, svcRes] = await Promise.all([
-        projectsApi.getInfo(targetDraftId).catch(() => null),
-        servicesApi.list(targetDraftId).catch(() => null),
-      ]);
-      if (cancelled) return;
-      const project = info?.data?.project as { slug?: string; name?: string } | undefined;
-      setDraftSlug(project?.slug ?? project?.name ?? null);
-      const services = (svcRes?.services ?? []) as Service[];
-      if (services.length > 0) {
+    void Promise.all([projectsApi.getInfo(targetDraftId), servicesApi.list(targetDraftId)])
+      .then(async ([info, svcRes]) => {
+        if (cancelled) return;
+        const project = info?.data?.project as { managedMailServiceId?: string; slug?: string; name?: string; workspaceId?: string; serverId?: string; serverName?: string; deployTarget?: string } | undefined;
+        if (!project || !Array.isArray(svcRes?.services))
+          throw new Error("Incomplete draft response");
+        const settings = installFields.length ? (await appsApi.getSettings(targetDraftId)).data : undefined;
+        const initialSettings = settings ? seedFormValues(settings) : {};
+        if (cancelled) return;
+        setValues(initialSettings);
+        if (template?.gpu) setGpuChoice(svcRes.services.some((service) => hasComposeGpuRequest(service.advanced)));
+        if (project.deployTarget === "cloud" || project.workspaceId) {
+          setDestination({ deployTarget: "cloud", workspaceId: project.workspaceId ?? undefined, serverId: project.serverId ?? undefined, serverName: project.serverName });
+        } else if (project.serverId) {
+          setDestination({ deployTarget: "server", serverId: project.serverId, serverName: project.serverName });
+        }
         // A catalog update can cancel the pending read. Only mark the draft
-        // restored once its routes are applied, so the next effect can retry.
-        rehydratedRef.current = targetDraftId;
-        setExpo((prev) => ({ ...prev, ...rehydrateExpo(appEndpoints, services, cloudConnected) }));
-      }
-    })();
+        // restored after its routes are applied, including an empty service list.
+        setExpo((prev) => ({
+          ...prev,
+          ...rehydrateExpo(appEndpoints, svcRes.services, cloudConnected),
+        }));
+        setDraftRouting({
+          projectId: targetDraftId,
+          status: "ready",
+          slug: project.slug ?? (project.name ? slugify(project.name) : null),
+          initialSettings, storedSettings: settings?.values.filter(setting => setting.set) ?? [], managed: !!project.managedMailServiceId,
+        });
+      })
+      .catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/apps/new/[appId]/page");
+        if (!cancelled) setDraftRouting({ projectId: targetDraftId, status: "error" });
+      });
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetDraftId, appEndpoints]);
+  }, [targetDraftId, appEndpoints, draftRouting, cloudConnected, selfHosted, installFields, template?.gpu]);
 
   /**
    * The URL an endpoint is ACTUALLY reachable at, read back from the service rows
@@ -529,7 +628,7 @@ export default function AppInstallPage() {
    * URL shown is the hostname that was stored, not one recomputed from intent.
    */
   const persistedRouteUrl = async (pid: string, ep: AppEndpoint): Promise<string | null> => {
-    const svcRes = await servicesApi.list(pid).catch(() => null);
+    const svcRes = await servicesApi.list(pid).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/apps/new/[appId]/page"); return null; });
     const svc = ((svcRes?.services ?? []) as Service[]).find((s) => s.name === ep.service);
     const stored = svc ? storedRouteFor(svc, ep.port) : null;
     if (!stored) return null;
@@ -578,31 +677,94 @@ export default function AppInstallPage() {
   // `action_required` / `reconciling` into a plain success/failure, so the true
   // DB status (and the precise liveUrl) comes from the read, not the stream.
   const settledRef = useRef(false);
+  const attachDeployment = useCallback((response: Awaited<ReturnType<typeof deployApi.buildAccess>>, targetPid: string) => {
+    const depId = response?.data?.deployment_id ?? response?.data?.deploymentId ?? response?.deployment_id;
+    if (typeof depId !== "string" || !depId) throw new Error(w.installFailed);
+    settledRef.current = false;
+    shownRecovery.current = null;
+    activeDeployment.current = depId;
+    setProjectId(targetPid);
+    setDeploymentId(depId);
+    setLogs("");
+    setPhases({});
+    setServices([]);
+    setProgress(0);
+    setLiveUrl(null);
+    setCancelled(false);
+    setErrorMsg("");
+    setCloudFailure(null);
+    setPhaseLabel(w.phaseQueued);
+    setStartedAt(Date.now());
+    setPhase("installing");
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("deployment", depId);
+      url.searchParams.set("projectId", targetPid);
+      window.history.replaceState(null, "", url.toString());
+    } catch {
+      /* resume just won't survive a reload */
+    }
+  }, [w.installFailed, w.phaseQueued]);
+  const resumeDeployment = useCallback(async (): Promise<void> => {
+    if (!deploymentId || !projectId || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      attachDeployment(await deployApi.buildRedeploy(deploymentId), projectId);
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }, [deploymentId, projectId, attachDeployment]);
+  const retryDeployment = useCallback(async (): Promise<void> => {
+    try {
+      await resumeDeployment();
+    } catch (error) {
+      if (!showCloudPricing(error, resumeDeployment)) showToast(getApiErrorMessage(error, w.installFailed), "error");
+    }
+  }, [resumeDeployment, showCloudPricing, showToast, w.installFailed]);
+  useEffect(() => {
+    if (phase !== "error" || !cloudFailure || !deploymentId || shownRecovery.current === deploymentId) return;
+    if (showCloudPricing(cloudFailure, resumeDeployment)) shownRecovery.current = deploymentId;
+  }, [phase, cloudFailure, deploymentId, showCloudPricing, resumeDeployment]);
   const resolveTerminal = async (fallback: {
     ok: boolean;
     message?: string;
+    errorCode?: string;
+    errorDetails?: Record<string, unknown>;
     /** This resolution is a CANCEL (the user's Stop, or an SSE `cancelled`), even
      *  if the DB row hasn't caught up yet. Load-bearing: a cancel must never
      *  inherit the generic failure message — see `settledMessage`. */
     cancelled?: boolean;
   }) => {
-    if (settledRef.current || !deploymentId) return;
+    if (settledRef.current || !deploymentId || activeDeployment.current !== deploymentId) return;
     settledRef.current = true;
     let status = "";
     let s: any = {};
     try {
       const res = await deployApi.getBuildStatus(deploymentId);
+      if (activeDeployment.current !== deploymentId) return;
       s = res?.data ?? res ?? {};
       status = s.deploymentStatus ?? s.status ?? "";
       // Prefer the server's full accumulated log over the streamed fragments.
       if (typeof s.logs === "string" && s.logs.length >= logs.length) setLogs(s.logs);
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/apps/new/[appId]/page");
       /* fall back to the SSE outcome below */
     }
+    if (activeDeployment.current !== deploymentId) return;
     // A cancelled deploy (user Stop, or resuming one) is a neutral outcome, not a
     // failure — flag it so the error screen reads as "cancelled".
     const isCancel = status === "cancelled" || fallback.cancelled === true;
     if (isCancel) setCancelled(true);
+    const failureProjectId = typeof s.project_id === "string" ? s.project_id : projectId;
+    if (failureProjectId) setProjectId(failureProjectId);
+    setCloudFailure(isCancel ? null : cloudDeployFailure({
+      errorCode: s.errorCode ?? fallback.errorCode,
+      errorDetails: s.errorCode ? s.errorDetails : fallback.errorDetails,
+      errorMessage: s.failureMessage ?? s.errorMessage ?? fallback.message,
+      projectId: failureProjectId,
+    }));
     // The reason under the verdict — or nothing. A cancel never inherits the
     // failure fallback; see `installSettledMessage` for why.
     const settledMessage = () =>
@@ -657,7 +819,7 @@ export default function AppInstallPage() {
         if (typeof pct === "number") setProgress(pct);
       },
       onSuccess: () => void resolveTerminal({ ok: true }),
-      onFailure: (message) => void resolveTerminal({ ok: false, message }),
+      onFailure: (message, errorCode, errorDetails) => void resolveTerminal({ ok: false, message, errorCode, errorDetails }),
       onCanceled: () => {
         setCancelled(true);
         // The stream's cancel message is a fixed "Build cancelled" — the verdict
@@ -697,11 +859,14 @@ export default function AppInstallPage() {
           await resolveTerminal({
             ok: status === "ready" || status === "no_changes",
             message: s.failureMessage,
+            errorCode: s.errorCode,
+            errorDetails: s.errorDetails,
             cancelled: status === "cancelled",
           });
           return;
         }
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/apps/new/[appId]/page");
         /* live deploy — attach below */
       }
       if (!cancelled) void connect(deploymentId, false);
@@ -735,25 +900,43 @@ export default function AppInstallPage() {
     }
   };
 
-  if (!template) return null;
+  const configurationNotice = !configurationReady && (
+    <div role={configurationError ? "alert" : "status"} className="space-y-3 rounded-2xl bg-card p-4">
+      <p className="flex items-start gap-2 text-sm text-muted-foreground">
+        <UiIcon
+          name={configurationError ? "warning" : "spinner"}
+          className={`mt-0.5 size-4 shrink-0 ${configurationError ? "text-warning" : "animate-spin"}`}
+        />
+        {configurationError ?? w.configurationLoading}
+      </p>
+      {configurationError && (
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => {
+            if (catalogStatus === "error") {
+              setCatalogRead({ appId, status: "loading" });
+              setCatalogRevision((value) => value + 1);
+            } else {
+              setDraftRouting(null);
+            }
+          }}
+        >
+          {w.retryConfiguration}
+        </Button>
+      )}
+    </div>
+  );
+
+  if (!template) return <PageContainer>{configurationNotice}</PageContainer>;
 
   const setField = (f: AppSettingField, v: FormValue) =>
     setValues((prev) => ({ ...prev, [fk(f.service, f.key)]: v }));
 
-  /** Business-field changes vs the template defaults → the settings to persist.
-   *  Skips fields hidden by their `showIf` (their value shouldn't be applied). */
   const settingChanges = () => {
-    const valueGet = (service: string, key: string) => values[fk(service, key)];
-    const out: { service: string; key: string; value: string }[] = [];
-    for (const f of installFields) {
-      if (!isFieldVisible(f, valueGet)) continue;
-      const cur = values[fk(f.service, f.key)];
-      const def = envToSettingValue(f, undefined);
-      if (cur !== def && !(f.secret && cur === "")) {
-        out.push({ service: f.service, key: f.key, value: settingToEnvValue(f, cur ?? "") });
-      }
-    }
-    return out;
+    if (managedSettings) return [];
+    const visible = installFields.filter(field => isFieldVisible(field, (service, key) => values[fk(service, key)]));
+    return buildChanges(visible, values, savedDraft?.initialSettings ?? withSettingDefaults(installFields));
   };
 
   /** The routing decision, in the shape the install write takes. This is the ONLY
@@ -811,14 +994,14 @@ export default function AppInstallPage() {
    *  used to come back as a free route (and then 403 on a disconnected instance).
    *  Nothing is carried over: the wizard now asks about every DECLARED route, so a
    *  stored route for an unasked port is one no operator was ever shown. */
-  const applyDraftRouting = async (pid: string) => {
-    const choices = routeChoices();
-    if (choices.length === 0) return;
+  const applyDraftRouting = async (pid: string, choices: InstallAppRoute[]) => {
+    if (choices.length === 0 && !gpuRequirement) return;
     const svcRes = await servicesApi.list(pid);
     const services = (svcRes?.services ?? []) as Service[];
     for (const svc of services) {
       const mine = choices.filter((c) => c.service === svc.name);
-      if (mine.length === 0) continue;
+      const spec = template?.services?.find((service) => service.name === svc.name);
+      if (mine.length === 0 && !spec?.gpus) continue;
       const publicEndpoints: StoredRoute[] = mine.flatMap((c): StoredRoute[] =>
         c.mode === "custom"
           ? [{ port: c.port, domainType: "custom", customDomain: c.customDomain! }]
@@ -843,29 +1026,79 @@ export default function AppInstallPage() {
             : [],
       );
       await servicesApi.update(pid, svc.id, {
-        exposed: publicEndpoints.length > 0,
-        publicEndpoints,
-        ...(publicEndpoints[0] ? { domainType: publicEndpoints[0].domainType } : {}),
+        ...(mine.length ? serviceRoutingPatch({ exposed: publicEndpoints.length > 0, publicEndpoints }) : {}),
+        ...(spec?.gpus ? {
+          advanced: useGpu ? appServiceGpuConfig(spec, true) : { gpus: null },
+          environment: appGpuEnvironment(spec, useGpu, svc.environment as Record<string, string>),
+        } : {}),
+        ...(mine.length ? { ports: installServicePorts(
+          svc.name,
+          template?.services?.find((service) => service.name === svc.name)?.ports,
+          choices,
+          svc.ports as string[] | null,
+          cloudDestination ? "cloud" : "server",
+        ) } : {}),
       });
     }
   };
 
-  /** The routing choice, gated exactly as the server gates it — a custom endpoint
-   *  needs its hostname AND that hostname has to be a hostname, and a free one
-   *  needs Openship Cloud (requireCloud pops the same connect modal the deploy
-   *  wizard uses). Null = don't proceed.
+  /** Keep one submission pending through either confirmation. Leaving the
+   * installer cancels it so a stale modal cannot create or deploy a project. */
+  const confirmInstall = (
+    content: (confirm: () => void, cancel: () => void) => React.ReactNode,
+    maxWidth: string,
+  ) =>
+    new Promise<boolean>((resolve) => {
+      let modalId = "";
+      let settled = false;
+      const settle = (proceed: boolean) => {
+        if (settled) return;
+        settled = true;
+        cancelInstallConfirmation.current = null;
+        resolve(proceed);
+      };
+      const finish = (proceed: boolean) => {
+        settle(proceed);
+        hideModal(modalId);
+      };
+      const cancel = () => finish(false);
+      cancelInstallConfirmation.current = cancel;
+      modalId = showModal({
+        maxWidth,
+        width: "100%",
+        showCloseButton: false,
+        onClose: () => settle(false),
+        customContent: content(() => finish(true), cancel),
+      });
+    });
+
+  /** Validate hostnames and managed-domain access before any writes. A missing
+   *  custom hostname can become port-only only after explicit confirmation, and
+   *  only when the catalog allows it. Null = don't proceed.
    *
    *  The shape gate is not decoration: `myhost` / `host:8443` / `host/path` used to
    *  reach the API, fail deep inside the service write, and leave a project row
    *  behind with no services. */
   const validatedRouteChoices = async (): Promise<InstallAppRoute[] | null> => {
     const routes = routeChoices();
-    if (routes.some((r) => r.mode === "custom" && !r.customDomain)) {
+    const missing = routes.filter((route) => route.mode === "custom" && !route.customDomain);
+    if (
+      routes
+        .filter(
+          (route) => route.mode === "port" || (route.mode === "custom" && !route.customDomain),
+        )
+        .some((route) => {
+          const endpoint = appEndpoints.find(
+            (e) => e.service === route.service && e.port === route.port,
+          );
+          return !endpoint || !getAppEndpointModes(endpoint).includes("port");
+        })
+    ) {
       showToast(w.customRequired, "error");
       return null;
     }
     const malformed = routes.find(
-      (r) => r.mode === "custom" && !isValidCustomHostname(r.customDomain ?? ""),
+      (r) => r.mode === "custom" && r.customDomain && !isValidCustomHostname(r.customDomain),
     );
     if (malformed) {
       showToast(
@@ -877,11 +1110,91 @@ export default function AppInstallPage() {
     if (routes.some((r) => r.mode === "free") && !(await requireCloud("managed-project-domain"))) {
       return null;
     }
-    return routes;
+    const withoutDomains = appEndpoints.filter((endpoint) => {
+      if (endpoint.kind !== "http" || !getAppEndpointModes(endpoint).includes("domain"))
+        return false;
+      const route = routes.find((r) => r.service === endpoint.service && r.port === endpoint.port);
+      return (
+        (route?.mode === "custom" && !route.customDomain) ||
+        (route?.mode === "port" && (endpoint.scope === "public" || endpoint.scope === undefined))
+      );
+    });
+    // An empty Free field asks the server to generate a route. Confirm that
+    // intent without freezing the preview label: a second installation may get
+    // a suffixed project name and must keep its own default hostname.
+    const automaticEndpoints = appEndpoints.filter((endpoint) => {
+      const route = routes.find((r) => r.service === endpoint.service && r.port === endpoint.port);
+      return route?.mode === "free" && !route.domain;
+    });
+    if (withoutDomains.length === 0 && automaticEndpoints.length === 0) return routes;
+
+    const confirmed = await confirmInstall(
+      (confirm, cancel) => (
+        <AppDomainConfirmation
+          endpoints={withoutDomains}
+          automaticEndpoints={automaticEndpoints}
+          cloud={cloudDestination}
+          onClose={cancel}
+          onAddDomains={() => {
+            setExpo((previous) => {
+              const next = { ...previous };
+              for (const endpoint of withoutDomains) {
+                const key = endpointKey(endpoint);
+                const current = next[key];
+                if (current?.kind === "http") next[key] = { ...current, mode: "domain" };
+              }
+              return next;
+            });
+            cancel();
+            requestAnimationFrame(() => {
+              const section = document
+                .getElementById(`endpoint-${endpointKey(withoutDomains[0] ?? automaticEndpoints[0]!)}`)
+                ?.closest("section");
+              const field =
+                section?.querySelector<HTMLElement>("input:not([disabled])") ??
+                section?.querySelector<HTMLElement>("button:not([disabled])");
+              field?.scrollIntoView?.({ block: "center" });
+              field?.focus();
+            });
+          }}
+          onConfirm={confirm}
+        />
+      ),
+      "480px",
+    );
+    if (!confirmed) return null;
+    // Only an explicit confirmation can turn an empty custom-domain choice
+    // into no routing. Carry this same plan through new and adopted drafts.
+    setExpo((previous) => {
+      const next = { ...previous };
+      for (const route of missing) {
+        const key = `${route.service}:${route.port}`;
+        const current = next[key];
+        if (current?.kind === "http") next[key] = { ...current, mode: "port" };
+      }
+      return next;
+    });
+    return routes.map((route) =>
+      route.mode === "custom" && !route.customDomain
+        ? { service: route.service, port: route.port, mode: "port" }
+        : route,
+    );
   };
 
-  const install = async () => {
-    if (busy || !exposureReady) return;
+  const withSubmission = (run: () => Promise<void>) => async () => {
+    if (submitting.current || busy || !exposureReady) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      await run();
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
+
+  const install = withSubmission(async () => {
+    if (!destinationReady || cloudUnsupported) return;
     // Business-field validity gate (required + per-field rules). The form reports
     // this; block with a clear message rather than shipping an invalid install.
     if (formValidity && !formValidity.valid) {
@@ -927,7 +1240,7 @@ export default function AppInstallPage() {
               setDestination({
                 deployTarget: "server",
                 serverId: server.id,
-                serverHost: server.sshHost,
+                serverHost: server.sshHost ?? undefined,
                 serverName: server.name ?? undefined,
               })
             }
@@ -939,28 +1252,32 @@ export default function AppInstallPage() {
     }
     const routes = await validatedRouteChoices();
     if (!routes) return;
-    setBusy(true);
-    setDeploymentId(null);
-    setLogs("");
-    // Reset the live stepper so a re-install starts from a clean slate.
-    setPhases({});
-    setServices([]);
-    setProgress(0);
-    setLiveUrl(null);
-    setCancelled(false);
-    settledRef.current = false;
     // Flips true the moment a deployment is actually created. A preflight
     // failure rejects buildAccess BEFORE that, so `started` stays false and the
     // catch surfaces a toast instead of the full-screen error card.
     let started = false;
-    try {
+    let pid = adoptedProjectId ?? projectId;
+    const startDeploy = async (targetPid: string) => {
+      const dep = await deployApi.buildAccess({
+        projectId: targetPid,
+        serviceDeploymentMode: "services",
+        deployTarget: destination?.deployTarget,
+        serverId: destination?.serverId,
+      });
+      attachDeployment(dep, targetPid);
+      started = true;
+    };
+    // Keep the confirmed routes, configuration and created project in this
+    // continuation. Checkout never remounts the form or creates a second draft.
+    const prepareAndDeploy = async () => {
       // Reuse an adopted / already-created draft; only create when we have none.
       // A fresh install carries the routing IN the create write (one atomic write
       // per service); an existing draft has no create write, so it's re-applied.
-      let pid = adoptedProjectId ?? projectId;
       if (!pid) {
         const res = await appsApi.install({
           templateId: appId,
+          ...(gpuRequirement ? { useGpu } : {}),
+          serverId: destination?.serverId,
           name: appName.trim() || undefined,
           routes,
         });
@@ -971,7 +1288,7 @@ export default function AppInstallPage() {
         }
         pid = data.projectId;
       } else {
-        await applyDraftRouting(pid);
+        await applyDraftRouting(pid, routes);
       }
       setProjectId(pid);
 
@@ -986,7 +1303,7 @@ export default function AppInstallPage() {
         const src = connChoices[req.id];
         if (!src) continue;
         const cand = candidates.find((p) => p.id === src);
-        const outputId = primaryProvidedOutputId(cand?.appTemplateId);
+        const outputId = primaryProvidedOutputId(cand?.appTemplateId, req.bundleId);
         if (!outputId) continue;
         try {
           await connectionsApi.bundle(pid, {
@@ -999,94 +1316,44 @@ export default function AppInstallPage() {
         }
       }
 
-      const startDeploy = async (targetPid: string) => {
-        setBusy(true);
-        try {
-          const dep = await deployApi.buildAccess({
-            projectId: targetPid,
-            serviceDeploymentMode: "services",
-            // Where to install — reuses the deploy wizard's target selection.
-            // Undefined falls back to the project/meta default server-side.
-            deployTarget: destination?.deployTarget,
-            serverId: destination?.deployTarget === "server" ? destination.serverId : undefined,
-          });
-          const depId =
-            dep?.data?.deployment_id ?? dep?.data?.deploymentId ?? dep?.deployment_id ?? null;
-          setDeploymentId(depId);
-          started = true;
-          // Persist the deployment id in the URL so a hard refresh mid-install
-          // resumes the progress view (re-attaches to the same SSE stream) instead
-          // of dropping back to the form. Client-only; best-effort.
-          if (depId) {
-            try {
-              const url = new URL(window.location.href);
-              url.searchParams.set("deployment", depId);
-              url.searchParams.set("projectId", targetPid);
-              window.history.replaceState(null, "", url.toString());
-            } catch {
-              /* resume just won't survive a reload */
-            }
-          }
-          setPhaseLabel(w.phaseQueued);
-          setStartedAt(Date.now());
-          setPhase("installing");
-        } catch (err) {
-          if (!started && showCloudPricing(err)) return;
-          const msg = getApiErrorMessage(err, w.installFailed).replace(
-            /^Pre-deploy checks failed:\s*/i,
-            "",
-          );
-          if (started) {
-            setErrorMsg(msg);
-            setPhase("error");
-          } else {
-            showToast(msg, "error");
-          }
-        } finally {
-          setBusy(false);
-        }
-      };
-
       // Pre-deploy DNS gate (custom domains): surface the records to add
       // or auto-configure BEFORE the deploy so DNS is pointed when the first-deploy
       // SSL attempt runs.
       const pendingDnsTargets = appInstallDnsTargets(routes ?? []);
       if (pendingDnsTargets.length > 0) {
-        const projectInfo = await projectsApi.getInfo(pid).catch(() => null);
+        const projectInfo = await projectsApi.getInfo(pid).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/apps/new/[appId]/page"); return null; });
         const domainRows = Array.isArray(projectInfo?.data?.project?.domains)
           ? projectInfo.data.project.domains
           : [];
         const dnsTargets = attachDeploymentDomainIds(pendingDnsTargets, domainRows);
         if (dnsTargets.length > 0) {
-          setBusy(false);
-          let modalId = "";
-          modalId = showModal({
-            customContent: (
+          const confirmed = await confirmInstall(
+            (confirm, cancel) => (
               <DnsRecordsModal
                 targets={dnsTargets}
-                serverId={destination?.deployTarget === "server" ? destination.serverId : undefined}
+                serverId={destination?.serverId}
                 confirmLabel={w.install}
-                onConfirm={() => {
-                  hideModal(modalId);
-                  void startDeploy(pid);
-                }}
-                onCancel={() => {
-                  hideModal(modalId);
-                  setBusy(false);
-                }}
+                onConfirm={confirm}
+                onCancel={cancel}
               />
             ),
-            width: "100%",
-            maxWidth: "560px",
-            showCloseButton: false,
-          });
-          return;
+            "560px",
+          );
+          if (!confirmed) return;
         }
       }
 
-      await startDeploy(pid);
+      const targetPid = pid;
+      retryAction = () => startDeploy(targetPid);
+      await retryAction();
+    };
+    let retryAction = prepareAndDeploy;
+    try {
+      await prepareAndDeploy();
     } catch (err) {
-      if (!started && showCloudPricing(err)) return;
+      // Retry failures must reject to the recovery modal instead of being
+      // swallowed as success, so a still-blocked deployment stays recoverable.
+      if (!started && showCloudPricing(err, withSubmission(() => retryAction()))) return;
       // Strip the server's "Pre-deploy checks failed:" prefix for a cleaner
       // message. Nothing deployed yet → toast + stay on the form; a deploy that
       // already started keeps the log-bearing error card (with build details).
@@ -1100,36 +1367,39 @@ export default function AppInstallPage() {
       } else {
         showToast(msg, "error");
       }
-    } finally {
-      setBusy(false);
     }
-  };
+  });
 
   /** Advanced escape: hand off to the technical wizard, reusing an adopted /
    *  already-created draft so we never create a duplicate project. The routing
    *  picked so far travels with the create write — the /deploy wizard then edits
    *  real stored routes instead of ones the server guessed. */
-  const goAdvanced = async () => {
-    if (busy) return;
+  const goAdvanced = withSubmission(async () => {
+    if (!destinationReady || cloudUnsupported) return;
     const routes = await validatedRouteChoices();
     if (!routes) return;
-    setBusy(true);
     try {
       const pid = adoptedProjectId ?? projectId;
       if (pid) {
+        await applyDraftRouting(pid, routes);
         router.push(`/deploy/${encodeProjectSlug(pid)}`);
         return;
       }
-      const res = await appsApi.install({ templateId: appId, routes });
+      const res = await appsApi.install({
+        templateId: appId,
+        ...(gpuRequirement ? { useGpu } : {}),
+        serverId: destination?.serverId,
+        name: appName.trim() || undefined,
+        routes,
+      });
       const data = res.data;
       if (data.kind === "template") {
         router.push(`/deploy/${encodeProjectSlug(data.projectId)}`);
       }
     } catch (err) {
       showToast(getApiErrorMessage(err, w.installFailed), "error");
-      setBusy(false);
     }
-  };
+  });
 
   // ── Progress / done / error states (shared clean progress view) ────────────
   if (phase === "installing" || phase === "done" || phase === "error") {
@@ -1150,6 +1420,7 @@ export default function AppInstallPage() {
     // Leaving the progress view (Retry / Back to form): drop the persisted
     // deployment id so a subsequent refresh doesn't resume a finished/failed run.
     const resetToForm = () => {
+      activeDeployment.current = null;
       settledRef.current = false;
       setPhases({});
       setServices([]);
@@ -1157,6 +1428,7 @@ export default function AppInstallPage() {
       setProgress(0);
       setLiveUrl(null);
       setErrorMsg("");
+      setCloudFailure(null);
       setDeploymentId(null);
       setCancelled(false);
       setStartedAt(null);
@@ -1177,10 +1449,10 @@ export default function AppInstallPage() {
     // destination after a mid-install refresh — only the routing pickers
     // rehydrate) is left out rather than guessed.
     const summary: DeploySummaryRow[] = [];
-    const destinationValue =
+    const destinationValue = destination?.serverName || (
       destination?.deployTarget === "cloud"
         ? t.deploy.targetStep.options.cloud
-        : (destination?.serverName || destination?.serverHost || "");
+        : (destination?.serverHost || ""));
     if (destinationValue) {
       summary.push({
         id: "destination",
@@ -1263,7 +1535,7 @@ export default function AppInstallPage() {
       <CleanDeployProgressCard
         appId={appId}
         title={template.name}
-        description={template.description}
+        description={localizedDescription}
         phase={phase}
         progress={progress}
         phaseLabel={phaseLabel}
@@ -1290,6 +1562,11 @@ export default function AppInstallPage() {
         onGoToProject={() => projectId && router.push(`/projects/${projectId}`)}
         onViewBuild={() => deploymentId && router.push(`/build/${deploymentId}`)}
         onRetry={resetToForm}
+        recoveryAction={cloudFailure ? {
+          label: cloudFailure.status === 409 ? t.billing.capacityEditor.title : t.billing.deployGate.manageBilling,
+          pending: busy,
+          onClick: () => { showCloudPricing(cloudFailure, resumeDeployment); },
+        } : undefined}
         onStop={stopInstall}
         isStopping={isStopping}
         cancelled={cancelled}
@@ -1311,6 +1588,7 @@ export default function AppInstallPage() {
         id="app-name"
         type="text"
         value={appName}
+        disabled={busy}
         onChange={(e) => setAppName(e.target.value)}
         placeholder={template.name}
         variant="filled"
@@ -1363,7 +1641,7 @@ export default function AppInstallPage() {
               ref={descRef}
               className={`text-sm text-muted-foreground ${descExpanded ? "" : "line-clamp-2"}`}
             >
-              {template.description}
+              {localizedDescription}
             </p>
             {(descClamped || descExpanded) && (
               <button
@@ -1383,7 +1661,28 @@ export default function AppInstallPage() {
         <div className="mt-6 grid grid-cols-1 items-start gap-6 @5xl/app-install:grid-cols-[minmax(0,1fr)_340px]">
           {/* LEFT — business settings + public URL */}
           <div className="min-w-0 space-y-5">
-            {(nameField || installFields.length > 0) && (
+            {managedSettings ? (
+              <section className="rounded-2xl bg-card p-5">
+                <h3 className="text-sm font-semibold">{t.projectSettings.appSettings.modeApp}</h3>
+                <dl className="mt-3 divide-y divide-border/50 text-sm">
+                  {installFields.map(field => {
+                    const value = managedSettings.find(item => item.service === field.service && item.key === field.key);
+                    return value && (
+                      <div key={fk(field.service, field.key)} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <dt className="text-muted-foreground">{field.label}</dt>
+                        <dd>{value.secret ? t.settings.email.configuredBadge : value.value}</dd>
+                      </div>
+                    );
+                  })}
+                  {template.configFields?.filter(field => field.generate && field.secret).map(field => (
+                    <div key={fk(field.service, field.key)} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <dt className="text-muted-foreground">{field.label}</dt>
+                      <dd>{t.settings.email.configuredBadge}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ) : (nameField || installFields.length > 0) && (!targetDraftId || draftRoutingReady) && (
               <div
                 className={
                   splitSettingsCards
@@ -1400,6 +1699,7 @@ export default function AppInstallPage() {
                     groups={groups}
                     values={values}
                     onChange={setField}
+                    isSet={field => savedDraft?.storedSettings.some(setting => setting.service === field.service && setting.key === field.key) ?? false}
                     secretSetLabel={t.projectSettings.appSettings.secretSet}
                     showAdvanced
                     filter={isInstallField}
@@ -1424,27 +1724,26 @@ export default function AppInstallPage() {
                 </p>
                 <div className="mt-4 space-y-4">
                   {requires.map((req) => {
-                    const opts = candidatesFor(req.category);
+                    const opts = candidatesFor(req.category, req.bundleId);
                     return (
                       <div key={req.id}>
                         <label className="text-sm font-medium text-foreground">
                           {resolveLocalized(req.label, locale)}
                           {!req.optional && <span className="ms-0.5 text-danger">*</span>}
                         </label>
-                        <select
-                          className="mt-2 w-full rounded-xl border border-border/50 bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
+                        <CustomSelect
+                          aria-label={resolveLocalized(req.label, locale)}
+                          className="mt-2"
                           value={connChoices[req.id] ?? ""}
-                          onChange={(e) =>
-                            setConnChoices((p) => ({ ...p, [req.id]: e.target.value }))
+                          onChange={(value) =>
+                            setConnChoices((p) => ({ ...p, [req.id]: value }))
                           }
-                        >
-                          <option value="">{req.optional ? "None" : "Select an app…"}</option>
-                          {opts.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            { value: "", label: req.optional ? "None" : "Select an app…" },
+                            ...opts.map((p) => ({ value: p.id, label: p.name })),
+                          ]}
+                          disabled={busy}
+                        />
                         {opts.length === 0 && (
                           <p className="mt-1.5 text-xs text-warning">
                             No matching app installed yet — install one first, then connect.
@@ -1463,7 +1762,10 @@ export default function AppInstallPage() {
             {needsExposure && (
               <div className="@container/app-routes rounded-2xl bg-card p-5">
                 <h3 className="text-sm font-semibold text-foreground">{w.exposeTitle}</h3>
-                <div className="mt-4 grid grid-cols-1 items-start gap-4 @min-[38rem]/app-routes:grid-cols-2">
+                <fieldset
+                  disabled={routeControlsDisabled}
+                  className="mt-4 grid min-w-0 grid-cols-1 items-start gap-4 @min-[38rem]/app-routes:grid-cols-2"
+                >
                   {appEndpoints.map((e) => {
                     const key = endpointKey(e);
                     const st = expo[key];
@@ -1504,7 +1806,7 @@ export default function AppInstallPage() {
                           onChange={(mode) => setExpoMode(key, mode)}
                           variant="filled"
                           triggerClassName="bg-muted/60 hover:bg-muted"
-                          disabled={modes.length < 2}
+                          disabled={routeControlsDisabled || modes.length < 2}
                         />
 
                         {st.kind === "http" ? (
@@ -1513,6 +1815,7 @@ export default function AppInstallPage() {
                             {st.mode === "domain" && (
                               <div>
                                 <RoutingSettingsCard
+                                  disabled={routeControlsDisabled}
                                   /* The DEFAULT free label for THIS route — the card
                                      previews it, and the installer writes exactly it
                                      when the slug is left blank. */
@@ -1547,8 +1850,8 @@ export default function AppInstallPage() {
                             )}
                             {st.mode === "port" && (
                               <p className="text-xs leading-relaxed text-muted-foreground">
-                                {w.routePortDesc}
-                                {isDesktop && <> {w.desktopReachNote}</>}
+                                {cloudDestination ? w.routePortCloudDesc : w.routePortDesc}
+                                {isDesktop && !cloudDestination && <> {w.desktopReachNote}</>}
                               </p>
                             )}
                           </>
@@ -1562,7 +1865,7 @@ export default function AppInstallPage() {
                             {st.mode === "internal" && (
                               <p className="text-xs leading-relaxed text-muted-foreground">
                                 {w.tcpInternalDesc}
-                                {isDesktop && <> {w.desktopReachNote}</>}
+                                {isDesktop && !cloudDestination && <> {w.desktopReachNote}</>}
                               </p>
                             )}
                           </>
@@ -1570,7 +1873,7 @@ export default function AppInstallPage() {
                       </section>
                     );
                   })}
-                </div>
+                </fieldset>
               </div>
             )}
           </div>
@@ -1578,7 +1881,7 @@ export default function AppInstallPage() {
           {/* RIGHT — destination + deploy action (sticky) */}
           <div className="min-w-0 space-y-4 @5xl/app-install:sticky @5xl/app-install:top-6">
             {/* Destination — where to install (reuses the deploy target picker) */}
-            <div className="rounded-2xl border border-border/50 bg-card p-5">
+            <div className="rounded-2xl bg-card p-5">
               <h3 className="text-sm font-semibold text-foreground">{w.destinationTitle}</h3>
               {selfHosted && (
                 <p className="mt-0.5 text-xs text-muted-foreground">{w.destinationHint}</p>
@@ -1608,14 +1911,68 @@ export default function AppInstallPage() {
               )}
 
               <div className="mt-4">
-                <AppDestinationPicker value={destination} onChange={setDestination} />
+                <AppDestinationPicker
+                  needsGpu={useGpu}
+                  selfHostedOnly={template.supportsCloud === false}
+                  destinationKind={!targetDraftId && !projectId
+                    ? template.supportsCloud === false ? "server" : parseDeployDestination(searchParams.get("destination"))
+                    : undefined}
+                  value={destination}
+                  onChange={setDestination}
+                  onReadyChange={setDestinationReady}
+                  readOnly={!!targetDraftId || !!projectId}
+                  disabled={busy || !!targetDraftId || !!projectId}
+                  disabledReason={targetDraftId || projectId ? t.billing.workspaces.savedDestinationHint : undefined}
+                />
               </div>
+
+              {gpuRequirement && <div className="mt-4 space-y-2">
+                <p className="text-sm font-medium">{t.dashboard.pages.apps.gpu.mode}</p>
+                {gpuRequirement === "recommended" ? <CustomSelect
+                  aria-label={t.dashboard.pages.apps.gpu.mode}
+                  value={useGpu ? "nvidia" : "cpu"}
+                  onChange={(value) => setGpuChoice(value === "nvidia")}
+                  options={[
+                    { value: "cpu", label: t.dashboard.pages.apps.gpu.cpu },
+                    { value: "nvidia", label: t.dashboard.pages.apps.gpu.nvidia },
+                  ]}
+                  disabled={busy}
+                /> : <p className="text-sm">{t.dashboard.pages.apps.gpu.required}</p>}
+                {useGpu && <p className="text-xs leading-relaxed text-muted-foreground">{t.dashboard.pages.apps.gpu.hint}</p>}
+                {useGpu && destination?.hasGpu === false && !cloudDestination && <p className="text-xs text-warning">{t.dashboard.pages.apps.gpu.noGpu}</p>}
+              </div>}
+              {cloudUnsupported && <p role="status" className="mt-4 text-sm text-warning">{t.dashboard.pages.apps.gpu.cloudUnsupported}</p>}
 
               {/* Declared minimum vs. the destination's measured capacity. Shown
                   only on a real shortfall — an unmeasurable box reports "unknown",
                   which is never one. */}
+              {needsCloudUpgrade && (
+                <div
+                  role="status"
+                  className="mt-4 space-y-2 rounded-xl bg-warning/10 px-3.5 py-3 text-sm"
+                >
+                  <p className="font-medium text-warning">{w.cloudFitTitle}</p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {hostFit?.cloud?.message}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCapacityRevision((value) => value + 1)}
+                    disabled={capacityLoading || busy}
+                    className="inline-flex items-center gap-1.5 rounded-lg text-xs font-medium text-foreground hover:underline focus-visible:outline-primary disabled:opacity-50"
+                  >
+                    <UiIcon name="refresh" className="size-3.5" />
+                    {w.checkCapacityAgain}
+                  </button>
+                </div>
+              )}
+              {hostFit?.cloud?.status === "unavailable" && (
+                <p role="status" className="mt-3 text-xs text-muted-foreground">
+                  {w.cloudFitUnavailable}
+                </p>
+              )}
               {hostFit && !hostFit.fit.ok && (
-                <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning/[0.05] px-3.5 py-3 text-xs text-warning">
+                <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-warning/10 px-3.5 py-3 text-xs text-warning">
                   <UiIcon name="warning" className="mt-0.5 size-4 shrink-0" />
                   <div className="space-y-1">
                     <p className="font-semibold">
@@ -1645,10 +2002,18 @@ export default function AppInstallPage() {
 
             {/* Actions */}
             <div className="space-y-2">
+              {configurationNotice}
               <button
                 type="button"
                 onClick={install}
-                disabled={busy || !exposureReady || (formValidity ? !formValidity.valid : false)}
+                disabled={
+                  busy ||
+                  !destinationReady ||
+                  cloudUnsupported ||
+                  checkingCloudCapacity ||
+                  !exposureReady ||
+                  (formValidity ? !formValidity.valid : false)
+                }
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {busy ? (
@@ -1656,12 +2021,12 @@ export default function AppInstallPage() {
                 ) : (
                   <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
                 )}
-                {busy ? w.installing : w.install}
+                {checkingCloudCapacity ? w.checkingCapacity : needsCloudUpgrade ? w.upgradePlan : w.install}
               </button>
               <button
                 type="button"
                 onClick={goAdvanced}
-                disabled={busy}
+                disabled={busy || !exposureReady || !destinationReady || cloudUnsupported}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground disabled:opacity-50"
               >
                 <UiIcon name="sliders" className="size-4" /> {w.advanced}

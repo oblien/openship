@@ -36,6 +36,7 @@
   <a href="docs/i18n/README.de.md"><img src="https://img.shields.io/badge/lang-Deutsch-555" alt="Deutsch" /></a>
   <a href="docs/i18n/README.tr.md"><img src="https://img.shields.io/badge/lang-Türkçe-555" alt="Türkçe" /></a>
   <a href="docs/i18n/README.ko.md"><img src="https://img.shields.io/badge/lang-한국어-555" alt="한국어" /></a>
+  <a href="docs/i18n/README.ru.md"><img src="https://img.shields.io/badge/lang-Русский-555" alt="Русский" /></a>
 </p>
 
 <p align="center">
@@ -118,6 +119,10 @@ openship deploy
 ```
 
 Full server guide + complete CLI reference: **[openship.io/docs](https://openship.io/docs)**.
+
+**Codex and Claude Code plugin:** install the [Openship plugin](plugins/openship/README.md) to deploy and manage apps
+through the existing MCP server, with OAuth and bundled workflow guidance. Supports Openship Cloud
+and configurable desktop/self-hosted endpoints.
 
 <details>
 <summary>Shell completion (bash/zsh/fish)</summary>

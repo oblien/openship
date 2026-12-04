@@ -110,6 +110,15 @@ const ALL = [
 ];
 const names = (tools: McpToolDef[]) => tools.map((t) => t.name).sort();
 
+it("advertises informational permission requests to restricted and read-only clients, without permission writes", () => {
+  const request = tool({ name: "get_permissions_access_request", method: "GET", path: "/api/permissions/access-request", perm: { root: "permissions", leaf: "permissions", action: "read", wildcard: true } });
+  const grants = tool({ name: "get_permissions_grants", method: "GET", path: "/api/permissions/grants", perm: { root: "permissions", leaf: "permissions", action: "read", wildcard: true } });
+  const write = tool({ name: "post_permissions_grants", method: "POST", path: "/api/permissions/grants", perm: { root: "permissions", leaf: "permissions", action: "write", wildcard: true } });
+  for (const readOnly of [true, false]) {
+    expect(names(filterToolsForPrincipal([request, grants, write], principal({ readOnly })))).toEqual(["get_permissions_access_request"]);
+  }
+});
+
 /**
  * `wildcards` is the shorthand for "holds {type,'*',perms}". It also seeds
  * `grantedRootTypes`, because a real wildcard row IS a grant on that type and
@@ -126,17 +135,29 @@ function principal(
   const granted = new Set([...(p.grantedRootTypes ?? []), ...Object.keys(wildcards)]);
   return {
     role: p.role ?? "restricted",
+    membershipRole: p.membershipRole,
     readOnly: p.readOnly ?? false,
     grantedRootTypes: granted,
     wildcardGrants: p.wildcardGrants ?? new Map(Object.entries(wildcards)),
     canCreateProjects: p.canCreateProjects ?? false,
     sourceCapabilities: p.sourceCapabilities ?? new Set(),
+    grantedCapabilities: p.grantedCapabilities,
   };
 }
 
 const RWA: Permission[] = ["read", "write", "admin"];
 
 describe("filterToolsForPrincipal", () => {
+  it("hides server administration from members and their existing scoped tokens", () => {
+    const read = tool({ name: "server_read", method: "GET", perm: { root: "server", leaf: "server", grantRoot: "server", action: "read", wildcard: false } });
+    const exec = tool({ name: "server_exec", method: "POST", perm: { root: "server", leaf: "server", grantRoot: "server", action: "admin", wildcard: false } });
+    for (const caller of [
+      principal({ role: "member" }),
+      principal({ role: "restricted", membershipRole: "member", grantedRootTypes: new Set(["server"]), wildcards: { server: RWA } }),
+    ]) expect(names(filterToolsForPrincipal([read, exec], caller))).toEqual(["server_read"]);
+    expect(names(filterToolsForPrincipal([read, exec], principal({ role: "admin" })))).toEqual(["server_exec", "server_read"]);
+  });
+
   it("owner sees everything", () => {
     const out = filterToolsForPrincipal(ALL, principal({ role: "owner" }));
     expect(out.length).toBe(ALL.length);
@@ -303,5 +324,42 @@ describe("filterToolsForPrincipal", () => {
     expect(names(out)).toContain("get_projects"); // may list (filtered to self-created)
     // still no GitHub, since no github grant
     expect(names(out)).not.toContain("get_github_repos_by_owner_by_repo");
+  });
+
+  it("a capability-only grant lists exactly the tools its capabilities map to", () => {
+    const domainGet = tool({
+      name: "get_domains_by_id",
+      method: "GET",
+      perm: { root: "domain", leaf: "domain", action: "read", wildcard: false, grantRoot: "project" },
+    });
+    const domainDelete = tool({
+      name: "delete_domains_by_id",
+      method: "DELETE",
+      perm: { root: "domain", leaf: "domain", action: "admin", wildcard: false, grantRoot: "project" },
+    });
+    const out = filterToolsForPrincipal(
+      [...ALL, domainGet, domainDelete],
+      principal({ grantedCapabilities: new Set(["domains:delete"]) }),
+    );
+    expect(names(out)).toEqual(["delete_domains_by_id"]);
+  });
+});
+
+
+
+describe("provider-neutral Git tools", () => {
+  const metadata = tool({ name: "git_metadata", method: "GET", perm: { root: "git", leaf: "git", action: "read", wildcard: false, grantRoot: "git" } });
+  const content = tool({ name: "git_file", method: "GET", perm: { ...metadata.perm, source: "content" } });
+  const write = tool({ name: "git_publish", method: "POST", perm: { ...metadata.perm, action: "write", source: "write" } });
+  const tools = [metadata, content, write];
+
+  it("uses existing provider grants without granting source content or writes", () => {
+    expect(names(filterToolsForPrincipal(tools, principal({ grantedRootTypes: new Set(["github_repository"]) })))).toEqual(["git_metadata"]);
+    expect(names(filterToolsForPrincipal(tools, principal({ grantedRootTypes: new Set(["project"]), sourceCapabilities: new Set(["content"]) })))).toEqual([]);
+  });
+  it("retains separate source capabilities and the read-only restriction", () => {
+    const grant = { grantedRootTypes: new Set(["github_repository"]), sourceCapabilities: new Set(["content", "write"] as const) };
+    expect(names(filterToolsForPrincipal(tools, principal(grant)))).toEqual(["git_file", "git_metadata", "git_publish"]);
+    expect(names(filterToolsForPrincipal(tools, principal({ ...grant, readOnly: true })))).toEqual(["git_file", "git_metadata"]);
   });
 });

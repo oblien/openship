@@ -1,15 +1,20 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { useAddServerModal } from "@/components/servers/add-server-modal";
+import { Button } from "@/components/ui/button";
 import { getApiErrorMessage, systemApi } from "@/lib/api";
 import type { ComponentStatus, ServerInfo } from "@/lib/api/system";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { useToast } from "@/context/ToastContext";
 import { useI18n } from "@/components/i18n-provider";
 import { useSetupStream } from "@/hooks/useSetupStream";
+import { useResourceScope } from "@/hooks/use-scoped-resource";
+import { getApiRequestScopeVersion } from "@/lib/api/client";
 import { ServerForm } from "@/components/servers/server-form";
 import { AutoSetupFlow } from "./_components/auto-setup-flow";
 import { CheckingState } from "./_components/checking-state";
@@ -62,7 +67,40 @@ function getMissingComponentNames(components: ComponentState[]): string[] {
     .map((component) => component.name);
 }
 
+/** On narrow screens the managed-server action moves
+ * before the form, while supporting guidance follows it. */
+function ServerSetupLayout({ choice, guidance, children }: {
+  choice?: ReactNode;
+  guidance: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="grid grid-cols-1 items-start gap-6 @min-[60rem]/server-create:grid-cols-[minmax(0,1fr)_340px]">
+      <aside className="contents @min-[60rem]/server-create:block @min-[60rem]/server-create:col-start-2 @min-[60rem]/server-create:row-start-1 @min-[60rem]/server-create:space-y-4 @min-[60rem]/server-create:sticky @min-[60rem]/server-create:top-6">
+        {choice && <div className="order-first">{choice}</div>}
+        <div className="order-last min-w-0">{guidance}</div>
+      </aside>
+      <div className="min-w-0 @min-[60rem]/server-create:col-start-1 @min-[60rem]/server-create:row-start-1">
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export default function AddServerPage() {
+  const { t } = useI18n();
+  const scope = useResourceScope();
+  const addManagedServer = useAddServerModal({ initialMode: "managed" });
+  return <ConnectedServerSetup key={scope} choice={
+    <Button type="button" variant="secondary" className="w-full" onClick={() => addManagedServer()}>
+      <UiIcon name="cloud" className="size-4" />
+      {t.servers.acquire.managed.label}
+      <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
+    </Button>
+  } />;
+}
+
+function ConnectedServerSetup({ choice }: { choice?: ReactNode }) {
   const router = useRouter();
   const { showToast } = useToast();
   const { t } = useI18n();
@@ -87,17 +125,21 @@ export default function AddServerPage() {
   // SSE streaming for installs
   const setupStream = useSetupStream({
     onComplete: (event) => {
+      const scope = getApiRequestScopeVersion();
       // After streaming finishes, run a final health check
       void (async () => {
         try {
           const currentServerId = existingServerId ?? initialServer?.id ?? null;
           if (!currentServerId) return;
           const result = await systemApi.checkServer(currentServerId);
+          if (scope !== getApiRequestScopeVersion()) return;
           setComponents((current) => buildComponentStates(result.components, current));
           setOverallReady(result.ready);
-        } catch {
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/servers/new/page");
           // Keep whatever we have from the stream
         }
+        if (scope !== getApiRequestScopeVersion()) return;
         if (event.status === "completed") {
           showToast(t.servers.setup.toastSetupCompleted, "success", t.servers.toastTitles.serverSetup);
         } else {
@@ -113,6 +155,7 @@ export default function AddServerPage() {
     initialServer?.sshHost || initialServer?.name || t.servers.setup.yourServer;
 
   useEffect(() => {
+    let active = true;
     (async () => {
       try {
         // /servers/new is ADD-ONLY. Editing an existing server happens SOLELY
@@ -129,19 +172,21 @@ export default function AddServerPage() {
 
         let session: Awaited<ReturnType<typeof systemApi.getInstallSession>> | null = null;
         try {
-          session = await systemApi.getInstallSession();
-        } catch {
+          session = await systemApi.getInstallSession(undefined, editId ?? undefined);
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/servers/new/page");
           /* no active session */
         }
 
+        if (!active) return;
         let existing: ServerInfo | null = null;
         if (editId) {
-          existing = await systemApi.getServerById(editId).catch(() => null);
+          existing = await systemApi.getServerById(editId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/servers/new/page"); return null; });
         } else if (session?.active && session.status === "running" && session.serverId) {
-          existing = await systemApi.getServerById(session.serverId).catch(() => null);
+          existing = await systemApi.getServerById(session.serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/servers/new/page"); return null; });
         }
 
-        if (existing) {
+        if (existing && active) {
           setHasExistingServer(true);
           setExistingServerId(existing.id);
           setInitialServer(existing);
@@ -157,12 +202,17 @@ export default function AddServerPage() {
             void setupStream.attachToSession(session.sessionId);
           }
         }
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/servers/new/page");
         /* fresh form */
       } finally {
-        setLoaded(true);
+        if (active) setLoaded(true);
       }
     })();
+    return () => {
+      active = false;
+      setupStream.disconnect();
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function resetSetup() {
@@ -192,12 +242,14 @@ export default function AddServerPage() {
       return;
     }
 
+    const scope = getApiRequestScopeVersion();
     setMode(selectedMode);
     setSetupError(null);
     setStep("checking");
 
     try {
       const result = await systemApi.checkServer(activeServerId);
+      if (scope !== getApiRequestScopeVersion()) return;
       let newComponents: ComponentState[] = [];
       setComponents((current) => {
         newComponents = buildComponentStates(result.components, current);
@@ -216,6 +268,7 @@ export default function AddServerPage() {
 
       setStep("results");
     } catch (err) {
+      if (scope !== getApiRequestScopeVersion()) return;
       const message = getApiErrorMessage(err, t.servers.setup.toastHealthCheckFailed);
       setOverallReady(false);
       setSetupError(message);
@@ -239,12 +292,14 @@ export default function AddServerPage() {
       return;
     }
 
+    const scope = getApiRequestScopeVersion();
     setSetupError(null);
     setStep("installing");
 
     try {
       await setupStream.startInstall(activeServerId, names);
     } catch (err) {
+      if (scope !== getApiRequestScopeVersion()) return;
       const message = getApiErrorMessage(err, t.servers.setup.toastFailedStartInstall);
       setSetupError(message);
       showToast(message, "error", t.servers.toastTitles.serverSetup);
@@ -362,7 +417,7 @@ export default function AddServerPage() {
   }
 
   return (
-    <PageContainer>
+    <PageContainer className="@container/server-create">
         <div className="flex items-center gap-3 mb-6">
           <button
             onClick={() => router.push("/servers")}
@@ -383,16 +438,7 @@ export default function AddServerPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
-          <div className="space-y-6 min-w-0">
-            <ServerForm
-              key={initialServer?.id ?? "new"}
-              server={initialServer}
-              onSaved={handleSaved}
-            />
-          </div>
-
-          <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
+        <ServerSetupLayout choice={!hasExistingServer && choice} guidance={
             <div className="bg-card rounded-2xl border border-border/50">
               <div className="flex items-center gap-3 px-5 py-4 border-b border-border/50">
                 <div className="w-9 h-9 bg-warning-bg rounded-xl flex items-center justify-center">
@@ -426,8 +472,13 @@ export default function AddServerPage() {
                 </ul>
               </div>
             </div>
-          </div>
-        </div>
+        }>
+          <ServerForm
+            key={initialServer?.id ?? "new"}
+            server={initialServer}
+            onSaved={handleSaved}
+          />
+        </ServerSetupLayout>
     </PageContainer>
   );
 }

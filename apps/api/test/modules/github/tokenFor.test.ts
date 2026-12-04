@@ -13,12 +13,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * must report the SAME source `tokenFor` would mint.
  */
 
-const { envMock, findProjectById, findSettingsByUser, decrypt, ghAuth, canUseGitHubRepo, getLocalGhToken } =
+const { envMock, findProjectById, findSettingsByUser, decrypt, ghAuth, canUseGitHubRepo, getLocalGhToken, serverCredential, serverProbe, serverAllowed, serverTarget, listServers } =
   vi.hoisted(() => ({
     envMock: { CLOUD_MODE: false, GITHUB_AUTH_MODE: undefined } as {
       CLOUD_MODE: boolean;
       GITHUB_AUTH_MODE?: string;
     },
+    serverCredential: vi.fn(), serverProbe: vi.fn(), serverAllowed: vi.fn(), serverTarget: vi.fn(), listServers: vi.fn(),
     findProjectById: vi.fn(),
     findSettingsByUser: vi.fn(),
     decrypt: vi.fn((s: string) => s.replace(/^ENC:/, "")),
@@ -32,9 +33,15 @@ const { envMock, findProjectById, findSettingsByUser, decrypt, ghAuth, canUseGit
     getLocalGhToken: vi.fn(),
   }));
 
+vi.mock("@repo/platform/engine/lib/authorization", () => ({ authorization: { checkPermissionOnResource: serverAllowed } }));
+vi.mock("@repo/platform/engine/lib/server-target", () => ({ requireOrgServer: serverTarget }));
+vi.mock("@repo/platform/engine/modules/github/server-github.service", () => ({
+  resolveServerGitCredential: serverCredential, canResolveServerGitCredential: serverProbe,
+}));
 vi.mock("@repo/platform/engine/config/env", () => ({ env: envMock }));
 vi.mock("@repo/db", () => ({
   repos: {
+    server: { findLocal: async () => undefined, listByOrganization: listServers },
     project: { findById: findProjectById },
     settings: { findByUser: findSettingsByUser },
   },
@@ -79,6 +86,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   envMock.CLOUD_MODE = false;
   envMock.GITHUB_AUTH_MODE = undefined;
+  serverCredential.mockResolvedValue(null);
+  serverProbe.mockResolvedValue(false);
+  serverAllowed.mockResolvedValue(true);
+  listServers.mockResolvedValue([]);
+  serverTarget.mockResolvedValue({ id: "s1", organizationId: "o1" });
   // Baseline: nothing resolves.
   setProjectPat(null);
   findSettingsByUser.mockResolvedValue(null);
@@ -251,6 +263,33 @@ describe("tokenFor — self-hosted remote (project → user-pat → app, gh refu
   });
 });
 
+describe("tokenFor — App installation mint failures", () => {
+  const githubError = (status: number, credentialRejected: boolean) =>
+    Object.assign(new Error(`GitHub API error (${status})`), {
+      name: "GitHubApiError",
+      status,
+      credentialRejected,
+    });
+
+  it("rethrows a transient mint failure instead of reporting no credential", async () => {
+    // A GitHub 5xx while minting says nothing about the installation. Reading it
+    // as "no token" made the Actions runner reconciler cancel running jobs.
+    setApp(true);
+    setOauth("oauthtok");
+    const outage = githubError(500, false);
+    ghAuth.getInstallationToken.mockRejectedValue(outage);
+    await expect(tokenFor(ctxOrg, "local", withOwner)).rejects.toBe(outage);
+    await expect(requireTokenFor(ctxOrg, "local", withOwner)).rejects.toBe(outage);
+  });
+
+  it("still falls through to the next credential when GitHub rejects the installation", async () => {
+    setApp(true);
+    setOauth("oauthtok");
+    ghAuth.getInstallationToken.mockRejectedValue(githubError(403, true));
+    expect(await tokenFor(ctxOrg, "local", withOwner)).toEqual({ token: "oauthtok", source: "user-oauth" });
+  });
+});
+
 describe("requireTokenFor — actionable throw", () => {
   it("throws GITHUB_REMOTE_TOKEN_REQUIRED for remote with no credential", async () => {
     await expect(requireTokenFor(ctxOrg, "remote", withOwner)).rejects.toMatchObject({
@@ -281,4 +320,94 @@ describe("canResolveTokenFor — drift guard (same source tokenFor mints)", () =
       expect(minted?.source ?? null).toBe(row.expected);
     });
   }
+});
+
+
+describe("server credential repository reads (#1500)", () => {
+  const target = { ...withOwner, serverId: "s1" };
+  beforeEach(() => {
+    canUseGitHubRepo.mockResolvedValue(true);
+    serverCredential.mockResolvedValue({ token: "server-pat" });
+    serverProbe.mockResolvedValue(true);
+  });
+  it("uses the same server credential resolver as deployment, for both mint and preflight", async () => {
+    expect(await tokenFor(ctxOrg, "local", target)).toEqual({ token: "server-pat", source: "server-token" });
+    expect(await canResolveTokenFor(ctxOrg, "local", target)).toBe("server-token");
+    expect(serverCredential).toHaveBeenCalledWith({ ctx: ctxOrg, serverId: "s1", owner: "acme", repo: "app", tokenOnly: true });
+    expect(serverProbe).toHaveBeenCalledWith("s1", { tokenOnly: true });
+  });
+  it("keeps normal account credentials first", async () => {
+    setSettings({ userPat: "account-pat" });
+    expect(await tokenFor(ctxOrg, "local", target)).toEqual({ token: "account-pat", source: "user-pat" });
+    expect(serverCredential).not.toHaveBeenCalled();
+  });
+  it("refuses borrowing without both repository and server authority", async () => {
+    canUseGitHubRepo.mockResolvedValue(false);
+    expect(await tokenFor(ctxOrg, "local", target)).toBeNull();
+    canUseGitHubRepo.mockResolvedValue(true);
+    serverAllowed.mockResolvedValue(false);
+    expect(await tokenFor(ctxOrg, "local", target)).toBeNull();
+    expect(await canResolveTokenFor(ctxOrg, "local", target)).toBeNull();
+    expect(serverCredential).not.toHaveBeenCalled();
+    expect(serverProbe).not.toHaveBeenCalled();
+  });
+  it.each([
+    { ...target, op: "write" as const }, { ...target, repo: undefined },
+    { ...target, only: ["app-installation" as const] },
+    { ...target, exclude: ["server-token" as const] }, { ...target, serverId: undefined },
+  ])("does not widen authority or bypass pins: %j", async input => {
+    expect(await tokenFor(ctxOrg, "local", input)).toBeNull();
+    expect(await canResolveTokenFor(ctxOrg, "local", input)).toBeNull();
+    expect(serverCredential).not.toHaveBeenCalled();
+  });
+  it("falls back to a writable connected server with a stored credential when there is no local default (#1630)", async () => {
+    listServers.mockResolvedValue([{ id: "s2", isLocal: false }]);
+    serverProbe.mockResolvedValue(true);
+    serverCredential.mockResolvedValue({ token: "server-pat" });
+    expect(await tokenFor(ctxOrg, "local", withOwner)).toEqual({ token: "server-pat", source: "server-token" });
+    expect(await canResolveTokenFor(ctxOrg, "local", withOwner)).toBe("server-token");
+    expect(serverCredential).toHaveBeenCalledWith({ ctx: ctxOrg, serverId: "s2", owner: "acme", repo: "app", tokenOnly: true });
+    expect(serverProbe).toHaveBeenCalledWith("s2", { tokenOnly: true });
+  });
+  it("skips connected servers the caller cannot write to or that hold no credential (#1630)", async () => {
+    listServers.mockResolvedValue([
+      { id: "s-no-write", isLocal: false },
+      { id: "s-no-cred", isLocal: false },
+      { id: "s-good", isLocal: false },
+    ]);
+    serverAllowed.mockImplementation(async (_ctx, resource) => resource.resourceId !== "s-no-write");
+    serverProbe.mockImplementation(async (id) => id === "s-good");
+    expect(await tokenFor(ctxOrg, "local", withOwner)).toEqual({
+      token: "server-pat",
+      source: "server-token",
+    });
+    expect(await canResolveTokenFor(ctxOrg, "local", withOwner)).toBe("server-token");
+    expect(serverCredential).toHaveBeenCalledWith({
+      ctx: ctxOrg,
+      serverId: "s-good",
+      owner: "acme",
+      repo: "app",
+      tokenOnly: true,
+    });
+  });
+  it("requires the same explicit selection for mint and preflight when several server tokens are eligible", async () => {
+    listServers.mockResolvedValue([
+      { id: "s1", isLocal: false },
+      { id: "s2", isLocal: false },
+    ]);
+    const conflict = { statusCode: 409, code: "GITHUB_SERVER_SELECTION_REQUIRED" };
+    await expect(tokenFor(ctxOrg, "local", withOwner)).rejects.toMatchObject(conflict);
+    await expect(canResolveTokenFor(ctxOrg, "local", withOwner)).rejects.toMatchObject(conflict);
+    expect(serverCredential).not.toHaveBeenCalled();
+    expect(await tokenFor(ctxOrg, "local", target)).toEqual({
+      token: "server-pat",
+      source: "server-token",
+    });
+  });
+  it("never ships a server token through the generic remote chain or uses one in Cloud", async () => {
+    expect(await tokenFor(ctxOrg, "remote", target)).toBeNull();
+    envMock.CLOUD_MODE = true;
+    expect(await tokenFor(ctxOrg, "local", target)).toBeNull();
+    expect(serverCredential).not.toHaveBeenCalled();
+  });
 });

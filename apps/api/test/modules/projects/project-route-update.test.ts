@@ -14,12 +14,18 @@ const deploymentRepo = vi.hoisted(() => ({ findById: vi.fn(), updateStatus: vi.f
 
 const routeState = vi.hoisted(() => ({
   listProjectRouteRows: vi.fn(),
+  persistProjectRouteState: vi.fn(),
   reapplyProjectLiveRoutes: vi.fn(),
   resolveProjectRouteState: vi.fn(),
   syncProjectRouteState: vi.fn(),
 }));
 
 const applyProjectRouting = vi.hoisted(() => vi.fn());
+
+// Route writers are mocked below; Cloud activity admission is outside this suite.
+vi.mock("@repo/platform/engine/lib/cloud-workspace-lock", () => ({
+  withCloudWorkspaceActivity: async (_id: unknown, work: () => Promise<unknown>) => work(),
+}));
 
 vi.mock("@repo/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/db")>();
@@ -29,20 +35,23 @@ vi.mock("@repo/db", async (importOriginal) => {
       ...actual.repos,
       project: projectRepo,
       service: serviceRepo,
+      domain: { ...actual.repos.domain, listByProject: routeState.listProjectRouteRows },
       deployment: { ...actual.repos.deployment, ...deploymentRepo },
     },
   };
 });
 
-vi.mock("@repo/platform/engine/modules/domains/project-route.service", () => ({
-  deriveEnvironmentPublicEndpoints: vi.fn(),
-  deriveNextProjectRouteState: vi.fn(),
-  listProjectRouteRows: routeState.listProjectRouteRows,
-  persistProjectRouteState: vi.fn(),
-  reapplyProjectLiveRoutes: routeState.reapplyProjectLiveRoutes,
-  resolveProjectRouteState: routeState.resolveProjectRouteState,
-  syncProjectRouteState: routeState.syncProjectRouteState,
-}));
+vi.mock("@repo/platform/engine/modules/domains/project-route.service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@repo/platform/engine/modules/domains/project-route.service")>();
+  return {
+    ...actual,
+    listProjectRouteRows: routeState.listProjectRouteRows,
+    persistProjectRouteState: routeState.persistProjectRouteState,
+    reapplyProjectLiveRoutes: routeState.reapplyProjectLiveRoutes,
+    resolveProjectRouteState: routeState.resolveProjectRouteState,
+    syncProjectRouteState: routeState.syncProjectRouteState,
+  };
+});
 
 vi.mock("@repo/platform/engine/modules/domains/routing-apply.service", () => ({
   applyProjectRouting,
@@ -58,7 +67,7 @@ const project = {
   name: "Portfolio",
   port: 4321,
   activeDeploymentId: "dep_123",
-  cloudWorkspaceId: null,
+  workspaceId: null,
   resources: null,
   buildResources: null,
   sleepMode: "auto_sleep",
@@ -72,6 +81,7 @@ describe("updateProject route persistence", () => {
     deploymentRepo.findById.mockReset().mockResolvedValue(undefined);
     deploymentRepo.updateStatus.mockReset().mockResolvedValue(undefined);
     routeState.listProjectRouteRows.mockReset();
+    routeState.persistProjectRouteState.mockReset().mockResolvedValue(undefined);
     routeState.reapplyProjectLiveRoutes.mockReset();
     routeState.resolveProjectRouteState.mockReset();
     routeState.syncProjectRouteState.mockReset();
@@ -85,6 +95,54 @@ describe("updateProject route persistence", () => {
       projectDomains: [{ hostname: "old.example.com" }],
     });
     routeState.syncProjectRouteState.mockResolvedValue(undefined);
+  });
+
+  it("serializes overlapping primary-direction changes before domain persistence", async () => {
+    let release!: () => void;
+    routeState.persistProjectRouteState.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { release = resolve; }),
+    );
+    const first = updateProject(project.id, {
+      publicEndpoints: [
+        { domainType: "custom", customDomain: "www.example.com", port: 4321 },
+        {
+          domainType: "custom", customDomain: "example.com", port: 4321,
+          redirectTo: "www.example.com", redirectStatus: 301,
+        },
+      ],
+    }, project.organizationId);
+    await vi.waitFor(() => expect(routeState.persistProjectRouteState).toHaveBeenCalledTimes(1));
+    const second = updateProject(project.id, {
+      publicEndpoints: [
+        { domainType: "custom", customDomain: "example.com", port: 4321 },
+        {
+          domainType: "custom", customDomain: "www.example.com", port: 4321,
+          redirectTo: "example.com", redirectStatus: 301,
+        },
+      ],
+    }, project.organizationId);
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(routeState.persistProjectRouteState).toHaveBeenCalledTimes(1);
+      expect(routeState.reapplyProjectLiveRoutes).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await Promise.all([first, second]);
+    }
+    expect(routeState.persistProjectRouteState).toHaveBeenCalledTimes(2);
+    expect(routeState.reapplyProjectLiveRoutes).toHaveBeenCalledTimes(2);
+    expect(routeState.reapplyProjectLiveRoutes.mock.invocationCallOrder[0]).toBeLessThan(
+      routeState.persistProjectRouteState.mock.invocationCallOrder[1],
+    );
+  });
+
+  it("releases routing admission after a failed save", async () => {
+    routeState.persistProjectRouteState.mockRejectedValueOnce(new Error("database write failed"));
+    const edit = { publicEndpoints: [{ customDomain: "example.com", domainType: "custom" as const, port: 4321 }] };
+    await expect(updateProject(project.id, edit, project.organizationId)).rejects.toThrow("database write failed");
+    await updateProject(project.id, edit, project.organizationId);
+    expect(routeState.persistProjectRouteState).toHaveBeenCalledTimes(2);
+    expect(routeState.reapplyProjectLiveRoutes).toHaveBeenCalledTimes(1);
   });
 
   it("does not finish the PATCH before its live route writer is quiescent", async () => {
@@ -114,7 +172,7 @@ describe("updateProject route persistence", () => {
 
     await vi.waitFor(() => expect(routeState.reapplyProjectLiveRoutes).toHaveBeenCalled());
     expect(settled).toBe(false);
-    expect(routeState.syncProjectRouteState).toHaveBeenCalled();
+    expect(routeState.persistProjectRouteState).toHaveBeenCalled();
     // `managedEdgeSyncedByCaller` is asserted, not loosened away: updateProject runs
     // its own `syncProjectManagedEdge` afterwards, and letting the re-apply sync the
     // same free domain too raced it — two challenges for one target, the second
@@ -129,11 +187,37 @@ describe("updateProject route persistence", () => {
     expect(settled).toBe(true);
   });
 
+  it.each([
+    { label: "clear all routing", routingConfig: null },
+    { label: "clear proxy settings", routingConfig: { proxy: {}, cleanUrls: true } },
+    { label: "carry unchanged legacy proxy with a routing edit", routingConfig: { proxy: { gzip: true }, cleanUrls: true } },
+  ])("allows Cloud to $label", async ({ routingConfig }) => {
+    projectRepo.findById.mockResolvedValue({ ...project, workspaceId: "ws1", routingConfig: { proxy: { gzip: true } } });
+    await updateProject(project.id, { routingConfig }, project.organizationId);
+    expect(projectRepo.update).toHaveBeenCalledWith(project.id, expect.objectContaining({ routingConfig }));
+    expect(applyProjectRouting).toHaveBeenCalled();
+  });
+
+  it.each([true, false])("saves SPA fallback %s through the existing live routing flow", async (spaFallback) => {
+    const updated = { ...project, routingConfig: { spaFallback } };
+    projectRepo.findById.mockResolvedValue(updated);
+    await updateProject(project.id, { routingConfig: { spaFallback } }, project.organizationId);
+    expect(projectRepo.update).toHaveBeenCalledWith(project.id, expect.objectContaining({ routingConfig: { spaFallback } }));
+    expect(applyProjectRouting).toHaveBeenCalledTimes(1);
+  });
+
+  it("persists and applies changed self-hosted proxy settings", async () => {
+    projectRepo.findById.mockResolvedValue({ ...project, serverId: "selfhost", routingConfig: { proxy: { gzip: true } } });
+    const routingConfig = { proxy: { gzip: false } };
+    await updateProject(project.id, { routingConfig }, project.organizationId);
+    expect(projectRepo.update).toHaveBeenCalledWith(project.id, expect.objectContaining({ routingConfig }));
+    expect(applyProjectRouting).toHaveBeenCalled();
+  });
+
   it("does not start a live route writer after deletion has claimed the project", async () => {
     projectRepo.findById
       .mockResolvedValueOnce(project)
-      .mockResolvedValueOnce({ ...project, deletionInProgress: true })
-      .mockResolvedValue(project);
+      .mockResolvedValue({ ...project, deletionInProgress: true });
 
     await updateProject(
       project.id,
@@ -143,7 +227,7 @@ describe("updateProject route persistence", () => {
       project.organizationId,
     );
 
-    expect(routeState.syncProjectRouteState).toHaveBeenCalled();
+    expect(routeState.persistProjectRouteState).toHaveBeenCalled();
     expect(routeState.reapplyProjectLiveRoutes).not.toHaveBeenCalled();
     expect(applyProjectRouting).not.toHaveBeenCalled();
   });
@@ -151,8 +235,7 @@ describe("updateProject route persistence", () => {
   it("also gates a routingConfig-only live writer after deletion claims the project", async () => {
     projectRepo.findById
       .mockResolvedValueOnce(project)
-      .mockResolvedValueOnce({ ...project, deletionInProgress: true })
-      .mockResolvedValue(project);
+      .mockResolvedValue({ ...project, deletionInProgress: true });
 
     await updateProject(
       project.id,
@@ -255,6 +338,7 @@ describe("updateProject route persistence", () => {
       ).rejects.toThrow(/is not a valid custom domain/);
 
       expect(projectRepo.update).not.toHaveBeenCalled();
+      expect(routeState.persistProjectRouteState).not.toHaveBeenCalled();
       expect(routeState.syncProjectRouteState).not.toHaveBeenCalled();
       expect(routeState.reapplyProjectLiveRoutes).not.toHaveBeenCalled();
     });
@@ -284,7 +368,7 @@ describe("updateProject route persistence", () => {
       project.organizationId,
     );
 
-    expect(routeState.syncProjectRouteState).toHaveBeenCalled();
+    expect(routeState.persistProjectRouteState).toHaveBeenCalled();
   });
 
   it("refuses a NEW bad hostname even on a project that already has one", async () => {
@@ -315,7 +399,11 @@ describe("updateProject route persistence", () => {
       project.organizationId,
     );
 
-    expect(routeState.syncProjectRouteState).toHaveBeenCalled();
+    expect(routeState.persistProjectRouteState).toHaveBeenCalledWith(
+      project.id,
+      [expect.objectContaining({ customDomain: "app.example.com", domainType: "custom", port: 4321 })],
+      expect.any(Array),
+    );
   });
 
   /**

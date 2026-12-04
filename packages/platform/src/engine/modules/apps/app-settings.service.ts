@@ -9,6 +9,7 @@
  * (or a full redeploy for `requiresRedeploy` fields).
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import {
   getAppManagement,
   getAppSettings,
@@ -35,10 +36,13 @@ import { isStaticService, parseServicePort, resolveServicePort } from "../../lib
 import { mergeServiceDeployEnv } from "../deployments/compose/service-env-layers";
 import { serviceConnectionOutput } from "../services/service-connection-output";
 import { getTemplateForOrg } from "./catalog-source";
+import { nativeDatabaseOutputs } from "../projects/cluster-database-connections";
 import { repos, type Project, type Service } from "@repo/db";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { assertResourceInOrg } from "../../lib/resource-access";
 import { encrypt, decrypt } from "../../lib/encryption";
+import { listActiveServiceDeployments } from "../../lib/active-deployment";
+import { pickProjectPortOwner } from "../../lib/project-service-upstream";
 import { comparePublicRouteRows, type ProjectDomainRow } from "../../lib/public-endpoints";
 import { isLoopbackHost, resolveProjectServerHost } from "../../lib/server-target";
 
@@ -112,6 +116,7 @@ export async function updateAppProjectSettings(
   ctx: RequestContext,
   projectId: string,
   changes: AppSettingChange[],
+  options?: { defaultsOnly: true },
 ): Promise<{ count: number; requiresRedeploy: boolean }> {
   const project = await loadAppProject(ctx, projectId);
   const template = project.appTemplateId
@@ -174,6 +179,16 @@ export async function updateAppProjectSettings(
     plan.set(serviceId, entry);
   }
 
+  if (options?.defaultsOnly) {
+    const defaults = [...plan].flatMap(([serviceId, { upserts }]) => upserts.map(row => ({ ...row, serviceId })));
+    const added = await repos.project.fillMissingEnvVars(projectId, ENVIRONMENT, defaults);
+    return {
+      count: added.length,
+      requiresRedeploy: fields.some(field => field.requiresRedeploy &&
+        added.some(row => row.serviceId === idByName.get(field.service) && row.key === field.key)),
+    };
+  }
+
   for (const [serviceId, { upserts, deletes }] of plan) {
     if (upserts.length > 0 || deletes.length > 0) {
       await repos.project.mergeEnvVars(projectId, ENVIRONMENT, upserts, deletes, serviceId);
@@ -190,6 +205,9 @@ export interface AppConnectionOutput {
   id: string;
   /** Stable identity for service-level links; names and aliases may change. */
   sourceServiceId?: string;
+  /** Stable native database identity, shared through the same connection operation. */
+  sourceDatabaseId?: string;
+  clusterId?: string;
   label: string;
   help?: string;
   /** Render masked with a reveal toggle. The real value is still sent (this is a
@@ -251,7 +269,7 @@ export interface AppConnectionView {
  * and it gets persisted into a second project's env by "Use in a project".
  */
 async function resolvePortOnlyHost(project: Project): Promise<string | null> {
-  const serverHost = await resolveProjectServerHost(project).catch(() => null);
+  const serverHost = await resolveProjectServerHost(project).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/apps/app-settings.service"); return null; });
   return serverHost && !isLoopbackHost(serverHost) ? serverHost : null;
 }
 
@@ -263,54 +281,42 @@ function rowTargetPort(row: ProjectDomainRow): number | undefined {
     : undefined;
 }
 
-/**
- * A service's PERSISTED route URLs, keyed by container port. Read from the
- * project's domain rows — a route exists because a human chose it and it was
- * written — never derived from the service's stored routing config, which would
- * mint a `<label>.<cloudDomain>` hostname for a project that has no route at all.
- *
- * The row's `hostname` is used VERBATIM. Re-deriving it (free row → slug →
- * `slug + <current routing base>`) silently dropped every persisted free row whose
- * hostname no longer carries the instance's current routing-base suffix — a box
- * whose routing base changed, or a `.opsh.io` row on a self-hosted base — and the
- * app then reported "no URL" for a hostname that is live on the edge right now.
- *
- * Both scopes count: a service-scoped row is the app's own route, and a
- * project-level row whose target port is one this service publishes is the same
- * route added through the Domains tab (an app is a project wrapper, one pipeline).
- * Redirecting hosts are skipped — they send the visitor elsewhere instead of
- * serving the app, so they're not where it answers.
- */
-function persistedServiceRouteUrls(
-  service: Service,
+/** Build URLs from persisted hostnames, with service-scoped routes taking precedence. */
+async function persistedAppRouteUrls(
+  project: Project,
+  services: Service[],
   domains: ProjectDomainRow[],
-): Map<number, string> {
-  const urls = new Map<number, string>();
-  const add = (row: ProjectDomainRow) => {
-    if (row.redirectTo) return;
-    const port = rowTargetPort(row);
-    const hostname = row.hostname?.trim().toLowerCase();
-    if (port === undefined || !hostname || isWildcardHostname(hostname) || urls.has(port)) return;
-    urls.set(port, `https://${hostname}`);
+): Promise<Map<string, Map<number, string>>> {
+  const urlsByService = new Map<string, Map<number, string>>();
+  const add = (serviceId: string, port: number, hostname: string) => {
+    const urls = urlsByService.get(serviceId) ?? new Map<number, string>();
+    if (!urls.has(port)) urls.set(port, `https://${hostname}`);
+    urlsByService.set(serviceId, urls);
   };
 
-  const ordered = [...domains].sort(comparePublicRouteRows);
-  for (const row of ordered) {
-    if (row.serviceId === service.id) add(row);
-  }
-
-  const containerPorts = new Set(
-    servicePortPairs(service.ports as string[] | null).map((p) => p.container),
-  );
-  const exposedPort = parseServicePort(service.exposedPort) ?? undefined;
-  if (exposedPort !== undefined) containerPorts.add(exposedPort);
-  for (const row of ordered) {
-    if (row.serviceId) continue;
+  const projectRoutes: Array<{ port: number; hostname: string }> = [];
+  for (const row of [...domains].sort(comparePublicRouteRows)) {
     const port = rowTargetPort(row);
-    if (port !== undefined && containerPorts.has(port)) add(row);
+    const hostname = row.hostname?.trim().toLowerCase();
+    if (row.redirectTo || port === undefined || !hostname || isWildcardHostname(hostname)) continue;
+    if (row.serviceId) add(row.serviceId, port, hostname);
+    else projectRoutes.push({ port, hostname });
   }
+  if (projectRoutes.length === 0) return urlsByService;
 
-  return urls;
+  const rows = await listActiveServiceDeployments(project);
+  const rowByService = new Map(rows.map((row) => [row.serviceId, row]));
+  for (const { port, hostname } of projectRoutes) {
+    const owner = pickProjectPortOwner({
+      port,
+      services,
+      rowByService,
+      domainRows: domains,
+      includeUnstarted: !project.activeDeploymentId,
+    });
+    if (owner) add(owner.serviceId, owner.containerPort, hostname);
+  }
+  return urlsByService;
 }
 
 /**
@@ -341,7 +347,13 @@ export async function getAppConnectionView(
   // an internal-address view so a plain single-app / compose / monorepo project
   // can be a linkable SOURCE ("Use in a project" → internal), not just catalog
   // apps. Known database images also resolve their configured credentials.
-  if (!connection) return synthesizeInternalConnectionView(project);
+  const databaseOutputs = await nativeDatabaseOutputs(project);
+  if (!connection) {
+    const view = project.clusterId
+      ? { outputs: [] as AppConnectionOutput[] }
+      : await synthesizeInternalConnectionView(project);
+    return { ...view, outputs: [...view.outputs, ...databaseOutputs] };
+  }
 
   const services = await repos.service.listByProject(projectId);
   const byName = new Map(services.map((s) => [s.name, s]));
@@ -367,11 +379,12 @@ export async function getAppConnectionView(
     if (publicUrls) return publicUrls;
     const domains: ProjectDomainRow[] = await repos.domain
       .listByProject(projectId)
-      .catch(() => []);
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/apps/app-settings.service"); return []; });
+    const routedUrls = await persistedAppRouteUrls(project, services, domains);
     publicUrls = buildPublicUrlLookup(
       services.map((svc) => ({
         name: svc.name,
-        routedUrls: persistedServiceRouteUrls(svc, domains),
+        routedUrls: routedUrls.get(svc.id),
         portPairs: servicePortPairs(svc.ports as string[] | null),
         primaryPort: parseServicePort(svc.exposedPort) ?? undefined,
       })),
@@ -468,6 +481,7 @@ export async function getAppConnectionView(
   // service already has its outputs, so never duplicate it with a generic URL.
   const extraServices = services.filter(service => !outputs.some(output => output.sourceServiceId === service.id));
   if (extraServices.length) outputs.push(...(await synthesizeInternalConnectionView(project, extraServices)).outputs);
+  outputs.push(...databaseOutputs);
 
   return {
     title: connection.title,
@@ -570,7 +584,8 @@ async function readConnectionServiceEnv(project: Project, services: Service[]) {
   const scoped = new Map<string, Record<string, string>>();
   for (const row of rows) {
     let value: string;
-    try { value = decrypt(row.value); } catch { continue; }
+    try { value = decrypt(row.value); } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/apps/app-settings.service"); continue; }
     if (!row.serviceId) projectEnv[row.key] = value;
     else {
       const map = scoped.get(row.serviceId) ?? {};

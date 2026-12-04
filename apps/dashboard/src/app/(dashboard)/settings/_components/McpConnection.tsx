@@ -1,5 +1,6 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
 /**
@@ -24,7 +25,8 @@ function useCopy() {
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/McpConnection");
       /* clipboard blocked — user can select manually */
     }
   };
@@ -93,7 +95,8 @@ interface McpClientDef {
 function encodeConfig(obj: unknown): string {
   try {
     return encodeURIComponent(btoa(JSON.stringify(obj)));
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/McpConnection");
     return "";
   }
 }
@@ -116,7 +119,7 @@ const MCP_CLIENTS: McpClientDef[] = [
     // `<tool> mcp add` subcommand, so the two CLI recipes read together.
     id: "codex",
     name: "Codex",
-    Icon: "openai",
+    Icon: "codex",
     setup: (e) => ({
       label: "Run in your terminal",
       // Two steps, one block: `mcp add` registers the server, `mcp login` runs
@@ -126,7 +129,7 @@ const MCP_CLIENTS: McpClientDef[] = [
       code: `codex mcp add openship --url ${e}\ncodex mcp login openship`,
       note:
         "Local Codex surfaces (CLI, desktop app, IDE extension) share one MCP config, so this " +
-        "registers Openship for all of them — restart any that were already running. Hosted " +
+        "registers OpenShip for all of them — restart any that were already running. Hosted " +
         "Codex tasks are separate: they only reach this endpoint if that environment can.",
     }),
   },
@@ -205,7 +208,7 @@ const MCP_CLIENTS: McpClientDef[] = [
   },
 ];
 
-/** Client picker: pick your agent, get the exact command/config to add Openship,
+/** Client picker: pick your agent, get the exact command/config to add OpenShip,
  *  pre-filled with this instance's endpoint. */
 function McpClientSetup({ endpoint }: { endpoint: string }) {
   const { t } = useI18n();
@@ -306,7 +309,7 @@ export function McpConnection() {
     tokensApi
       .listMcpClients()
       .then((res) => !cancelled && setClients(res.data ?? []))
-      .catch(() => !cancelled && setClients([]));
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/McpConnection"); return !cancelled && setClients([]); });
     return () => {
       cancelled = true;
     };
@@ -337,7 +340,8 @@ export function McpConnection() {
     try {
       const res = await tokensApi.listMcpClients();
       setClients(res.data ?? []);
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/McpConnection");
       /* the save succeeded; a stale count is cosmetic and self-heals on reload */
     }
   };

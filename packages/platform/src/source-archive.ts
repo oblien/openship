@@ -1,4 +1,5 @@
 /** Validate untrusted source archives before extracting into an owned empty directory. */
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { createReadStream } from "node:fs";
 import { posix } from "node:path";
 import { Transform } from "node:stream";
@@ -47,6 +48,7 @@ export async function extractSourceArchive(archive: string, destination: string)
         if (bytes > MAX_SOURCE_BYTES) throw new ValidationError("Source exceeds the 300MB limit");
         members.set(path, entry.type);
       } catch (error) {
+        observeCaughtError(error, "platform/source-archive");
         validationError = error instanceof Error ? error : new Error(String(error));
         parser.abort(validationError);
       } finally {
@@ -60,6 +62,8 @@ export async function extractSourceArchive(archive: string, destination: string)
     await pipeline(createReadStream(archive), createGunzip(), sourceByteLimit(MAX_SOURCE_BYTES + MAX_SOURCE_ENTRIES * 1024 + 16 * 1024 * 1024), parser);
   } catch (error) {
     if (validationError) throw validationError;
+    if ((error as { code?: string }).code === "Z_BUF_ERROR")
+      throw new ValidationError("Source archive is incomplete or truncated. Retry the upload (maximum 300MB).");
     if (/^(?:TAR_|Z_)/.test(String((error as { code?: string }).code))) throw new ValidationError("Invalid source archive");
     throw error;
   }

@@ -14,6 +14,8 @@
  * UI is @clack/prompts (modern, keyboard-driven).
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { reportCliMessage } from "../lib/output";
 import chalk from "chalk";
 import open from "open";
 import { createHash, randomBytes } from "node:crypto";
@@ -33,6 +35,7 @@ import {
 } from "@clack/prompts";
 
 import { isValidEmail } from "@repo/core";
+import { isCloudDeviceAuthorization, type CloudDeviceAuthorization } from "@repo/contracts";
 import { startService, normalizeUrl } from "./up";
 import {
   internalFetch,
@@ -131,17 +134,40 @@ async function connectOpenshipCloud(port: string, token?: string): Promise<{ ema
 
   const verifier = b64url(randomBytes(32));
   const challenge = b64url(createHash("sha256").update(verifier).digest());
-  const state = b64url(randomBytes(24)); // 192-bit unguessable poll capability
 
   const apiBase = cloudApiUrl.replace(/\/$/, "");
   // Device/poll handshake — the server-friendly flow (and fine locally too):
   // NO loopback listener and NO browser→box redirect. The CLI opens the auth
-  // URL, the user clicks Authorize, and the CLI POLLS the SaaS with its
-  // unguessable `state` to pick up the one-time, PKCE-locked code. This is why
-  // it works over SSH — the browser (on the user's laptop) never has to reach
-  // back to this box.
-  //   - mode=device → the consent page confirms in-place; the code is delivered
-  //     by the poll below, so there is NO redirect param at all.
+  // URL, the user enters the one-time code printed here, and the CLI POLLS the
+  // SaaS with the server-issued `state` to pick up the one-time, PKCE-locked
+  // code. This is why it works over SSH — the browser (on the user's laptop)
+  // never has to reach back to this box.
+  let device: CloudDeviceAuthorization;
+  try {
+    const res = await fetch(`${apiBase}/api/cloud/device-authorize`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code_challenge: challenge }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      log.error("Couldn't start the Openship Cloud device authorization. Update this instance and try again.");
+      return null;
+    }
+    const data: unknown = await res.json();
+    if (!isCloudDeviceAuthorization(data)) {
+      log.error("Openship Cloud returned an invalid device authorization. Try again.");
+      return null;
+    }
+    device = data;
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "cli/commands/wizard");
+    log.error("Couldn't reach Openship Cloud to start the device authorization. Try again.");
+    return null;
+  }
+  const state = device.state;
+  //   - mode=device → the consent page asks for the code below; the code is
+  //     delivered by the poll, so there is NO redirect param at all.
   const handoff =
     `${apiBase}/api/cloud/connect-handoff` +
     `?state=${encodeURIComponent(state)}&code_challenge=${challenge}&mode=device`;
@@ -149,20 +175,24 @@ async function connectOpenshipCloud(port: string, token?: string): Promise<{ ema
   const overSsh = !!(process.env.SSH_CONNECTION || process.env.SSH_TTY || process.env.SSH_CLIENT);
   // Print the URL as a bare, single-line, selectable value. clack's note() boxes
   // and gutters it, which wraps the URL across lines and makes it uncopyable.
-  log.step("Open this URL in your browser to authorize, then click Authorize:");
+  log.step("Open this URL in your browser, then enter the confirmation code below:");
   console.log("\n" + chalk.cyan.underline(handoff) + "\n");
+  log.step("Confirmation code (only approve if this is your terminal):");
+  console.log("\n" + chalk.bold(device.user_code) + "\n");
   // A box with a desktop browser can auto-open it; over SSH there's none, so
   // the user opens the printed URL on their own machine.
-  if (!overSsh) void open(handoff).catch(() => {});
+  if (!overSsh) void open(handoff).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "cli/commands/wizard");
+  });
 
   const s = spinner();
-  s.start("Waiting for you to authorize in the browser");
+  s.start("Waiting for you to enter the code and authorize in the browser");
   // Poll the SaaS for our code once the user approves. Fixed 2.5s cadence keeps
-  // us well under the SaaS per-IP limit (300/min) across the 5-min window. The
+  // us well under the SaaS per-IP limit (300/min) until the request expires. The
   // box already needs SaaS reachability to finish the exchange below, so
   // polling here adds no new network requirement.
   let code: string | null = null;
-  const deadline = Date.now() + 300_000;
+  const deadline = Date.now() + device.expires_in * 1000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 2500));
     try {
@@ -176,7 +206,8 @@ async function connectOpenshipCloud(port: string, token?: string): Promise<{ ema
         code = data.code;
         break;
       }
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "cli/commands/wizard");
       /* transient network blip — keep polling until the deadline */
     }
   }
@@ -275,7 +306,8 @@ async function streamProvision(
         }
       }
     }
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "cli/commands/wizard");
     return { ok, detail };
   }
   return { ok, detail };
@@ -711,6 +743,7 @@ export async function runWizard(): Promise<void> {
       });
       dl.stop("Openship dist ready.");
     } catch (e) {
+      observeCaughtError(e, "cli/commands/wizard");
       dl.stop(`Couldn't pull the Openship dist: ${(e as Error).message}`, 1);
       log.info("Check your network / that this release published its dashboard asset, then re-run `openship`.");
       process.exit(1);
@@ -788,7 +821,7 @@ export async function runWizard(): Promise<void> {
     // who wants the reset runs `openship up --reset-secrets`.
     const rotation = composeSecretRotationRisk();
     if (rotation) {
-      console.error(renderSecretRotationRefusal(rotation));
+      reportCliMessage("error", renderSecretRotationRefusal(rotation));
       cancel("This install's secrets couldn't be read — nothing on this box was changed.");
       process.exit(1);
     }
@@ -797,7 +830,7 @@ export async function runWizard(): Promise<void> {
     // refuse before the prefetch writes a guessed OPENSHIP_PGDATA into `.env`.
     const pgData = composePgDataRisk();
     if (pgData) {
-      console.error(renderPgDataRefusal(pgData));
+      reportCliMessage("error", renderPgDataRefusal(pgData));
       cancel("This install's Postgres data layout couldn't be determined — nothing on this box was changed.");
       process.exit(1);
     }
@@ -874,6 +907,7 @@ export async function runWizard(): Promise<void> {
         { quiet: true },
       );
     } catch (e) {
+      observeCaughtError(e, "cli/commands/wizard");
       s.stop("Couldn't install the service.", 1);
       log.error((e as Error).message);
       log.info("Run `openship up --foreground` to run it attached and see the error.");
@@ -987,7 +1021,9 @@ export async function runWizard(): Promise<void> {
     // before the summary claims the install is done. Best-effort — a blocked channel
     // is a degraded install, not a failed one.
     const { verifyHostChannel } = await import("../lib/host-channel-preflight");
-    await verifyHostChannel().catch(() => {});
+    await verifyHostChannel().catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "cli/commands/wizard");
+    });
     finishSetup({
       liveUrl,
       dashPort: started.dashPort,
@@ -1195,7 +1231,7 @@ export async function runControl(): Promise<void> {
       `${chalk.dim("Dashboard".padEnd(11))}${dashUrl}\n` +
       (ports.api ? `${chalk.dim("API".padEnd(11))}http://localhost:${ports.api}\n` : "") +
       `${chalk.dim("Manager".padEnd(11))}${managerLabel}`,
-    "Openship is already set up",
+    "Openship is installed",
   );
 
   // Crash-looping on a corrupt DB is the one case where "Start" won't help —
@@ -1209,7 +1245,7 @@ export async function runControl(): Promise<void> {
   // case: surface it up front and offer the SAME takeover/migrate that `openship
   // edge` and `openship up` run, by calling that exact core (repairEdgeConflict).
   // Linux-only — diagnoseEdge returns an empty diagnosis (occupant null) elsewhere.
-  const edge = process.platform === "linux" ? await diagnoseEdge().catch(() => null) : null;
+  const edge = process.platform === "linux" ? await diagnoseEdge().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "cli/commands/wizard"); return null; }) : null;
   const foreignProxy = edge?.occupant ? edge : null;
   if (foreignProxy) {
     const n = foreignProxy.sites.length;
@@ -1243,6 +1279,7 @@ export async function runControl(): Promise<void> {
           : { value: "start", label: "Start the service" },
         { value: "stop", label: "Stop the service", hint: "won't restart on boot" },
         ...(corrupted ? [] : [{ value: "repair", label: "Repair database", hint: "backup → heal a corrupt DB" }]),
+        { value: "create-admin", label: "Create first admin", hint: "finish a new install; existing accounts stay intact" },
         { value: "reset", label: "Reset admin password", hint: "sets a local email + password login" },
         { value: "reconfigure", label: "Re-run setup", hint: "reconfigure domain / cloud / admin" },
         { value: "quit", label: "Quit" },
@@ -1251,6 +1288,16 @@ export async function runControl(): Promise<void> {
   );
 
   switch (action) {
+    case "create-admin": {
+      const admin = await promptLocalAdmin();
+      const result = await bootstrapAdmin(apiPort, admin);
+      outro(result.ok
+        ? result.message === "already-exists"
+          ? "An admin already exists. Use Reset admin password if you need to recover access."
+          : `Admin created. Sign in at ${primaryUrl}.`
+        : `Could not create the admin: ${result.message}`);
+      return;
+    }
     case "repair": {
       const res = await runRepair();
       outro(res.healed ? chalk.green(res.detail) : chalk.yellow(res.detail));
@@ -1274,7 +1321,9 @@ export async function runControl(): Promise<void> {
       return;
     }
     case "open":
-      await open(primaryUrl).catch(() => {});
+      await open(primaryUrl).catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "cli/commands/wizard");
+      });
       outro(chalk.dim(`Opening ${primaryUrl}`));
       return;
     case "start": {

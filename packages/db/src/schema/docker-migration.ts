@@ -15,6 +15,47 @@ import { sql } from "drizzle-orm";
 import { organization } from "./organization";
 import { project } from "./project";
 import { servers } from "./servers";
+import type { ExecutionAuthority } from "@repo/core";
+
+/** Recovery configuration is private. Provider secrets are encrypted, never returned by run APIs. */
+export interface DockerMigrationRecovery {
+  providerImport?: {
+    planId: string;
+    /** Encrypted configuration; the API never returns recovery metadata. */
+    planEnc: string;
+    connectionId: string;
+    projects: Record<string, string>;
+    /** Provider service → native service row, all within the imported project. */
+    services?: Record<string, string>;
+    completed: string[];
+    deployments?: Record<string, string>;
+    /** All deployments admitted by this import, including database-only restores. */
+    ownedDeploymentIds?: string[];
+    cleanupPending?: boolean;
+    sshKeyId?: string;
+    sshPrivateKeyEnc?: string;
+    sshPublicKey?: string;
+    sshKeyRequestedAt?: number;
+    sshHostKey?: string;
+    /** Encrypted provider configuration and mutation receipts for cold exports. */
+    sourceStateEnc?: string;
+    sourceCleanupPending?: boolean;
+  };
+  authority?: ExecutionAuthority;
+  worker?: "initial" | "resume" | "cutover";
+  cancelRequested?: boolean;
+  transferRunTag?: string | null;
+  createdProjectId?: string;
+  sourceRunningContainerIds?: Record<string, string>;
+  targetRunningContainerIds?: string[];
+  targetPaths?: string[];
+  sourceProject?: {
+    serverId: string | null;
+    workspaceId: string | null;
+    activeDeploymentId: string | null;
+    services: Array<{ id: string; volumes: string[] | null; namespaceVolumes: boolean }>;
+  };
+}
 
 export const dockerMigrationRun = pgTable(
   "docker_migration_run",
@@ -75,6 +116,8 @@ export const dockerMigrationRun = pgTable(
     /** Snapshot of the sanitized start input, so a `partial` run can be resumed
      *  and a `failed` run can be re-opened pre-filled (edit & retry). */
     inputSnapshot: jsonb("input_snapshot").$type<Record<string, unknown> | null>(),
+    /** Durable checkpoints shared by rollback, resume and replica-safe recovery. */
+    recovery: jsonb("recovery").$type<DockerMigrationRecovery>().notNull().default({}),
     /** Volume names this run WROTE on the TARGET (cross-server). After a failed
      *  deploy the rollback leaves these copies behind (never wipes data blindly);
      *  the user can opt to remove them so a retry starts clean instead of hitting

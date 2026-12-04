@@ -1,3 +1,4 @@
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import net from "node:net";
 import type { Duplex } from "node:stream";
 
@@ -160,7 +161,8 @@ async function resolveRemoteDockerSocketPath(opts: DockerConnectionOptions): Pro
   // below, and a concurrent caller holding this same promise still gets the default.
   const pendingPath = discoverRemoteDockerSocketPaths(opts).then(
     (paths) => paths[0] ?? DEFAULT_REMOTE_DOCKER_SOCKET_PATH,
-    () => {
+    (diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "adapters/runtime/docker-ssh-agent");
       resolvedDockerSocketPathCache.delete(opts);
       return DEFAULT_REMOTE_DOCKER_SOCKET_PATH;
     },
@@ -205,7 +207,7 @@ async function openStreamlocalUpstream(opts: DockerConnectionOptions): Promise<D
   try {
     const channel = await openSshUnixSocket(client, socketPath);
     channel.once("close", () => client.end());
-    channel.on("error", () => client.end());
+    channel.on("error", (eventDiagnosticError: unknown) => { observeCaughtError(eventDiagnosticError, "adapters/runtime/docker-ssh-agent"); return client.end(); });
     return channel;
   } catch (error) {
     client.end();
@@ -241,7 +243,8 @@ function respondBadGateway(client: net.Socket, reason: string): void {
         "\r\n" +
         body,
     );
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "adapters/runtime/docker-ssh-agent");
     // Peer already gone — nothing to tell anyone.
     client.destroy();
   }
@@ -271,7 +274,7 @@ function pipeThrough(
   // but this file documents three Bun-only stream divergences and an unanswered request
   // hanging is worse than a duplicate attempt — `respondBadGateway` is idempotent
   // (`writableEnded` short-circuits it), so the `close` path staying as-is costs nothing.
-  upstream.on("error", () => {
+  upstream.on("error", (eventDiagnosticError: unknown) => { observeCaughtError(eventDiagnosticError, "adapters/runtime/docker-ssh-agent");
     if (!answered) respondBadGateway(client, handoff.unansweredReason());
     upstream.destroy();
   });
@@ -670,11 +673,12 @@ export function createDockerSshBridge(opts: DockerConnectionOptions): DockerSshB
           resolve(ok);
         };
         stream.once("data", () => settle(true)); // any byte back = data flows
-        stream.once("error", () => settle(false));
+        stream.once("error", (eventDiagnosticError: unknown) => { observeCaughtError(eventDiagnosticError, "adapters/runtime/docker-ssh-agent"); return settle(false); });
         stream.once("close", () => settle(false));
         try {
           stream.write("GET /_ping HTTP/1.0\r\nHost: localhost\r\n\r\n");
-        } catch {
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "adapters/runtime/docker-ssh-agent");
           settle(false);
         }
       });
@@ -682,13 +686,13 @@ export function createDockerSshBridge(opts: DockerConnectionOptions): DockerSshB
         console.log(`[docker-ssh] upstream=streamlocal (${opts.host ?? "?"})`);
         return "streamlocal";
       }
-      console.warn(
+      errorDiagnostics.warn("adapters/runtime/docker-ssh-agent",
         `[docker-ssh] upstream=dial-stdio (${opts.host ?? "?"}) — streamlocal opened but no data flowed (Bun/ssh2)`,
       );
       return "dialstdio";
     } catch (err) {
-      console.warn(
-        `[docker-ssh] upstream=dial-stdio (${opts.host ?? "?"}) — streamlocal unavailable: ${safeErrorMessage(err)}`,
+      errorDiagnostics.warn("adapters/runtime/docker-ssh-agent",
+        `[docker-ssh] upstream=dial-stdio (${opts.host ?? "?"}) — streamlocal unavailable: ${safeErrorMessage(err)}`, err,
       );
       return "dialstdio";
     } finally {
@@ -709,7 +713,7 @@ export function createDockerSshBridge(opts: DockerConnectionOptions): DockerSshB
     client: net.Socket,
     reason: string,
   ): Promise<void> => {
-    console.warn(
+    errorDiagnostics.warn("adapters/runtime/docker-ssh-agent",
       `[docker-ssh] streamlocal unusable (${opts.host ?? "?"}): ${reason} — ` +
         "downgrading this bridge to dial-stdio (fresh connection) and replaying the buffered request.",
     );
@@ -749,6 +753,7 @@ export function createDockerSshBridge(opts: DockerConnectionOptions): DockerSshB
           `channel open timed out after ${STREAMLOCAL_DATA_VERIFY_TIMEOUT_MS / 1000}s`,
         );
       } catch (err) {
+        observeCaughtError(err, "adapters/runtime/docker-ssh-agent");
         await downgradeToDialStdio(capture, client, safeErrorMessage(err));
         return;
       }
@@ -793,8 +798,8 @@ export function createDockerSshBridge(opts: DockerConnectionOptions): DockerSshB
           : "channel opened but no data flowed",
       );
     } catch (err) {
-      console.warn(
-        `[docker-ssh] bridge client failed (${opts.host ?? "?"}): ${safeErrorMessage(err)}`,
+      errorDiagnostics.warn("adapters/runtime/docker-ssh-agent",
+        `[docker-ssh] bridge client failed (${opts.host ?? "?"}): ${safeErrorMessage(err)}`, err,
       );
       // No Docker response was obtained. An SSH connection/authentication failure
       // already explains the problem; it is not evidence of a missing daemon.
@@ -802,7 +807,9 @@ export function createDockerSshBridge(opts: DockerConnectionOptions): DockerSshB
     }
   };
 
-  const server = net.createServer((client) => {
+  // Attach uploads half-close stdin before Docker replies. Keep the response
+  // side open until the SSH channel has drained and the daemon closes it.
+  const server = net.createServer({ allowHalfOpen: true }, (client) => {
     clients.add(client);
     client.setNoDelay(true);
     // Permanent error floor. captureClient attaches its own 'error' listener and
@@ -811,7 +818,7 @@ export function createDockerSshBridge(opts: DockerConnectionOptions): DockerSshB
     // destroy — in that gap would be an unhandled 'error' event that crashes the
     // whole API process; one dead Docker request must never do that. Real
     // teardown still flows through close/pipeThrough; this only stops the throw.
-    client.on("error", () => {});
+    client.on("error", (eventDiagnosticError: unknown) => { observeCaughtError(eventDiagnosticError, "adapters/runtime/docker-ssh-agent"); });
     client.once("close", () => clients.delete(client));
     void bridgeClient(client);
   });
@@ -820,7 +827,7 @@ export function createDockerSshBridge(opts: DockerConnectionOptions): DockerSshB
   // permanent floor an accept-time error (EMFILE/ENFILE under fd pressure) would be
   // an unhandled 'error' event and crash the process. Log and keep serving.
   server.on("error", (err) => {
-    console.warn(
+    errorDiagnostics.warn("adapters/runtime/docker-ssh-agent",
       `[docker-ssh] bridge listener error (${opts.host ?? "?"}): ${safeErrorMessage(err)}`,
     );
   });

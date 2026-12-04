@@ -19,10 +19,13 @@
  */
 
 import { TextDecoder } from 'node:util';
+import type { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { sanitizeMailHtml } from './sanitize';
 import { withImap, type ImapAuth } from './imap';
-import { sendMail, type SmtpAuth, type SendInput } from './smtp';
+import { composeRfc822, decodeAttachments, type SmtpAuth, type SendInput } from './smtp';
+
+import { deliverMailboxMessage } from './outbound';
 
 export type FolderSlug =
   | 'inbox'
@@ -64,7 +67,7 @@ const FOLDER_SLUGS: readonly FolderSlug[] = [
 export function normalizeFolderSlug(input: string | undefined | null): FolderSlug {
   if (!input) return 'inbox';
   const lower = input.toLowerCase();
-  if (lower in FOLDER_ALIASES) return FOLDER_ALIASES[lower]!;
+  if (Object.hasOwn(FOLDER_ALIASES, lower)) return FOLDER_ALIASES[lower]!;
   return (FOLDER_SLUGS as readonly string[]).includes(lower) ? (lower as FolderSlug) : 'inbox';
 }
 
@@ -89,7 +92,7 @@ const FOLDER_MAP: Record<FolderSlug, string> = {
 // keywords are case-insensitive but Dovecot normalizes on read.
 export const SNOOZE_KEYWORD = '$Snoozed';
 
-function folderToMailbox(folder: FolderSlug): string {
+export function folderToMailbox(folder: FolderSlug): string {
   return FOLDER_MAP[folder] ?? 'INBOX';
 }
 
@@ -847,10 +850,35 @@ export interface UidHint {
  */
 function normalizeMessageId(id: string | null | undefined): string {
   if (!id) return '';
-  let s = id.trim();
-  if (s.startsWith('<')) s = s.slice(1);
-  if (s.endsWith('>')) s = s.slice(0, -1);
-  return s.trim();
+  let value = id.trim();
+  if (value.startsWith('<') && value.endsWith('>')) value = value.slice(1, -1);
+  return value.trim();
+}
+
+export async function resolveMessageUids(
+  client: Pick<ImapFlow, 'search' | 'fetch'>,
+  id: string,
+): Promise<number[] | null> {
+  const uidMatch = /^uid:(\d+)$/.exec(id);
+  if (uidMatch) return [Number(uidMatch[1])];
+
+  // Query-state decodes URLs before dispatching actions. Message-IDs can
+  // contain literal percent escapes, including %3C...%3E, so guessing an
+  // additional URL-decoded interpretation could select a different email.
+  const expectedId = normalizeMessageId(id);
+  // An empty HEADER search matches every message with that header. IMAP
+  // also matches substrings and ignores case; verify every candidate UID.
+  if (!expectedId) return null;
+  const uids = await client.search({ header: { 'message-id': expectedId } }, { uid: true });
+  if (!Array.isArray(uids) || uids.length === 0) return null;
+  const matches: number[] = [];
+  for await (const message of client.fetch(uids, { envelope: true }, { uid: true })) {
+    if (normalizeMessageId(message.envelope?.messageId) === expectedId) {
+      matches.push(message.uid);
+    }
+  }
+  // Drain FETCH before issuing another IMAP command on this connection.
+  return matches.length > 0 ? matches : null;
 }
 
 const GET_THREAD_DEBUG = process.env.IMAP_DEBUG === '1';
@@ -937,9 +965,10 @@ export async function getThread(
             );
             const validCandidate =
               candidate && typeof candidate === 'object' ? candidate : null;
-            const matchedMsgId = validCandidate
-              ? normalizeMessageId(validCandidate.envelope?.messageId) === normalizedId
-              : false;
+            const matchedMsgId =
+              validCandidate && normalizedId
+                ? normalizeMessageId(validCandidate.envelope?.messageId) === normalizedId
+                : false;
             gtDebug('hint: fetchOne', {
               ms: Math.round(performance.now() - t1),
               found: !!validCandidate,
@@ -956,21 +985,13 @@ export async function getThread(
         // mailbox checking headers; expensive on large mailboxes without
         // FTS, which is why the hint path above exists.
         //
-        // We search BOTH the bracketed and unbracketed form so the lookup
-        // doesn't depend on which form the IMAP server stores internally
-        // (Dovecot keeps brackets, some servers strip them).
+        // The shared resolver checks exact envelope IDs after SEARCH so
+        // substring/case matches cannot select a different message.
         if (!msg) {
           const t0 = performance.now();
-          let searchRaw = await client.search({ header: { 'message-id': id } }, { uid: true });
-          let search: number[] = Array.isArray(searchRaw) ? searchRaw : [];
-          if (search.length === 0 && normalizedId !== id) {
-            // Retry without angle brackets - some servers strip them in the
-            // header index even though the envelope keeps them.
-            searchRaw = await client.search({ header: { 'message-id': normalizedId } }, { uid: true });
-            search = Array.isArray(searchRaw) ? searchRaw : [];
-          }
-          gtDebug('slow: search', { ms: Math.round(performance.now() - t0), hits: search.length });
-          if (search.length > 0) {
+          const search = await resolveMessageUids(client, id);
+          gtDebug('slow: search', { ms: Math.round(performance.now() - t0), hits: search?.length ?? 0 });
+          if (search && search.length > 0) {
             const uid = search[search.length - 1];
             const t1 = performance.now();
             msg = await client.fetchOne(
@@ -1171,10 +1192,7 @@ async function modifyFlag(
             const exists = await client.fetchOne(uidHandle, { uid: true }, { uid: true });
             found = exists ? [Number(uidHandle)] : undefined;
           } else {
-            const search = await client.search(
-              { header: { 'message-id': id } },
-              { uid: true },
-            );
+            const search = await resolveMessageUids(client, id);
             found = search && search.length > 0 ? search : undefined;
           }
           if (found && found.length > 0) {
@@ -1242,27 +1260,20 @@ export async function setImportant(
 export async function deleteThreads(auth: ImapAuth, input: FlagInput): Promise<void> {
   if (input.ids.length === 0) return;
   const sourceMailbox = folderToMailbox(input.folder ?? 'inbox');
-  const uidOnly = (id: string) => {
-    const m = /^uid:(\d+)$/.exec(id);
-    return m ? [Number(m[1])] : null;
-  };
   await withImap(auth, async (client) => {
     const lock = await client.getMailboxLock(sourceMailbox);
     try {
       for (const id of input.ids) {
-        let found = uidOnly(id);
-        if (!found) {
-          const search = await client.search(
-            { header: { 'message-id': id } },
-            { uid: true },
-          );
-          found = search && search.length > 0 ? search : null;
-        }
-        if (!found) continue;
+        const found = await resolveMessageUids(client, id);
+        if (!found) throw new Error(`Message not found for deletion: ${id}`);
         if (sourceMailbox === 'Trash') {
-          await client.messageDelete(found, { uid: true });
+          if (!(await client.messageDelete(found, { uid: true }))) {
+            throw new Error(`IMAP refused message deletion: ${id}`);
+          }
         } else {
-          await client.messageMove(found, 'Trash', { uid: true });
+          if (!(await client.messageMove(found, 'Trash', { uid: true }))) {
+            throw new Error(`IMAP refused move to Trash: ${id}`);
+          }
         }
       }
     } finally {
@@ -1273,9 +1284,8 @@ export async function deleteThreads(auth: ImapAuth, input: FlagInput): Promise<v
 
 // Snooze: stamp the $Snoozed custom keyword on INBOX messages so they
 // disappear from inbox (we exclude that keyword in listThreads/inbox)
-// and surface under /mail/snoozed. The `until` timestamp is accepted by
-// the API for forward-compat but not persisted yet - there's no
-// wake-up worker, so messages stay snoozed until manually unsnoozed.
+// and surface under /mail/snoozed. The mail outbox persists the wake-up
+// time and invokes the same unsnooze operation when it is due.
 export async function snoozeThreads(
   auth: ImapAuth,
   input: { ids: string[]; until?: string },
@@ -1287,10 +1297,40 @@ export async function unsnoozeThreads(
   auth: ImapAuth,
   input: { ids: string[] },
 ): Promise<void> {
-  // After unsnooze we don't know which mailbox the message currently
-  // lives in - but snoozed messages live in INBOX with $Snoozed set, so
-  // INBOX is where the keyword needs to be removed.
-  return modifyFlag(auth, input.ids, 'inbox', SNOOZE_KEYWORD, false);
+  if (!input.ids.length) return;
+  return withImap(auth, async (client) => {
+    // Messages can be moved or deleted while asleep. List actual mailboxes so
+    // absence is a safe no-op, while connection/SELECT failures still retry.
+    const mailboxes = (await client.list())
+      .filter((mailbox) => !mailbox.flags.has('\\Noselect') && !mailbox.flags.has('\\NonExistent'))
+      .map((mailbox) => mailbox.path);
+    const remaining = new Set(input.ids);
+    for (const mailbox of new Set(['INBOX', ...mailboxes])) {
+      if (!remaining.size) break;
+      const ids = [...remaining].filter((id) => mailbox === 'INBOX' || !/^uid:\d+$/.test(id));
+      if (!ids.length) continue;
+      const lock = await client.getMailboxLock(mailbox);
+      try {
+        for (const id of ids) {
+          // Legacy UID handles belong to INBOX; another mailbox's equal UID
+          // identifies an unrelated message and must never be modified.
+          const uid = /^uid:(\d+)$/.exec(id)?.[1];
+          const found = uid
+            ? (await client.fetchOne(uid, { uid: true }, { uid: true }))
+              ? [Number(uid)]
+              : null
+            : await resolveMessageUids(client, id);
+          if (!found?.length) continue;
+          if (!(await client.messageFlagsRemove(found, [SNOOZE_KEYWORD], { uid: true }))) {
+            throw new Error(`IMAP refused snooze removal: ${id}`);
+          }
+          remaining.delete(id);
+        }
+      } finally {
+        lock.release();
+      }
+    }
+  });
 }
 
 export async function modifyLabels(
@@ -1298,28 +1338,43 @@ export async function modifyLabels(
   input: { ids: string[]; folder?: FolderSlug; addLabels?: string[]; removeLabels?: string[] },
 ): Promise<void> {
   const mailbox = folderToMailbox(input.folder ?? 'inbox');
-  const uidOnly = (id: string) => {
-    const m = /^uid:(\d+)$/.exec(id);
-    return m ? [Number(m[1])] : null;
-  };
+  // The client sends Gmail labels, where INBOX and SPAM are folders. On IMAP
+  // they're mailboxes, so move the message instead of storing a keyword.
+  // Removing one without adding a label is Gmail's archive.
+  const add = input.addLabels ?? [];
+  const remove = input.removeLabels ?? [];
+  let moveTo: string | null = null;
+  if (add.includes('SPAM')) {
+    moveTo = 'Junk';
+  } else if (add.includes('INBOX')) {
+    moveTo = 'INBOX';
+  } else if (add.length === 0 && (remove.includes('INBOX') || remove.includes('SPAM'))) {
+    moveTo = 'Archive';
+  }
   await withImap(auth, async (client) => {
+    // Dovecot doesn't auto-create Archive. CREATE on an existing mailbox
+    // returns ALREADYEXISTS, which imapflow resolves as `created: false`.
+    if (moveTo === 'Archive') await client.mailboxCreate('Archive');
     const lock = await client.getMailboxLock(mailbox);
     try {
       for (const id of input.ids) {
-        let found = uidOnly(id);
-        if (!found) {
-          const search = await client.search(
-            { header: { 'message-id': id } },
-            { uid: true },
-          );
-          found = search && search.length > 0 ? search : null;
+        const found = await resolveMessageUids(client, id);
+        if (!found) throw new Error(`Message not found for labels: ${id}`);
+        if (moveTo) {
+          if (moveTo !== mailbox && !(await client.messageMove(found, moveTo, { uid: true }))) {
+            throw new Error(`IMAP refused move to ${moveTo}: ${id}`);
+          }
+          continue;
         }
-        if (!found) continue;
         if (input.addLabels && input.addLabels.length > 0) {
-          await client.messageFlagsAdd(found, input.addLabels, { uid: true });
+          if (!(await client.messageFlagsAdd(found, input.addLabels, { uid: true }))) {
+            throw new Error(`IMAP refused label addition: ${id}`);
+          }
         }
         if (input.removeLabels && input.removeLabels.length > 0) {
-          await client.messageFlagsRemove(found, input.removeLabels, { uid: true });
+          if (!(await client.messageFlagsRemove(found, input.removeLabels, { uid: true }))) {
+            throw new Error(`IMAP refused label removal: ${id}`);
+          }
         }
       }
     } finally {
@@ -1329,6 +1384,7 @@ export async function modifyLabels(
 }
 
 export interface SendMailInput {
+  messageId?: string;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -1345,8 +1401,9 @@ export async function send(
   imap: ImapAuth,
   from: string,
   input: SendMailInput,
-): Promise<{ messageId: string }> {
+): Promise<{ messageId: string; sentCopySaved?: boolean }> {
   const send: SendInput = {
+    messageId: input.messageId,
     from,
     to: input.to,
     cc: input.cc,
@@ -1356,41 +1413,15 @@ export async function send(
     html: input.html,
     inReplyTo: input.inReplyTo,
     references: input.references,
-    attachments: input.attachments?.map((a) => ({
-      filename: a.name,
-      content: Buffer.from(a.base64, 'base64'),
-      contentType: a.type,
-    })),
+    attachments: decodeAttachments(input.attachments),
   };
-  const result = await sendMail(smtp, send);
+  const result = await deliverMailboxMessage(smtp, imap, send);
 
-  // Append a copy to Sent so the user sees the message in the UI.
-  // Postfix's sender_bcc would also do this, but appending lets us
-  // reflect the message immediately without waiting for delivery.
-  await withImap(imap, async (client) => {
-    const rfc822 = buildRfc822(from, send, result.messageId);
-    await client.append('Sent', rfc822, ['\\Seen']);
-  }).catch(() => {
-    // Best-effort: an APPEND failure shouldn't fail the send.
-  });
+  // Submission has succeeded. An IMAP failure must never trigger another send.
+  const sentCopySaved = await withImap(imap, async (client) => {
+    const rfc822 = await composeRfc822({ ...send, messageId: result.messageId });
+    return Boolean(await client.append('Sent', rfc822, ['\\Seen']));
+  }).catch(() => false);
 
-  return result;
-}
-
-function buildRfc822(from: string, m: SendInput, messageId: string): Buffer {
-  const headers = [
-    `From: ${from}`,
-    `To: ${m.to.join(', ')}`,
-    m.cc?.length ? `Cc: ${m.cc.join(', ')}` : null,
-    `Subject: ${m.subject}`,
-    `Date: ${new Date().toUTCString()}`,
-    `Message-Id: ${messageId}`,
-    m.inReplyTo ? `In-Reply-To: ${m.inReplyTo}` : null,
-    m.references?.length ? `References: ${m.references.join(' ')}` : null,
-    'MIME-Version: 1.0',
-    m.html ? 'Content-Type: text/html; charset=UTF-8' : 'Content-Type: text/plain; charset=UTF-8',
-  ]
-    .filter(Boolean)
-    .join('\r\n');
-  return Buffer.from(`${headers}\r\n\r\n${m.html ?? m.text ?? ''}`);
+  return { ...result, sentCopySaved };
 }

@@ -24,6 +24,7 @@
  * NOT a backup tool. Use the existing backup module for that.
  */
 
+import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { sql, eq, inArray, count, getTableColumns } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { db, getDriver, type DatabaseTransaction } from "./client";
@@ -53,8 +54,8 @@ export interface DumpOptions {
    * `servers` and `mail_servers` are declared instance-scope only, so they never
    * travel in an organization or project dump — but their CHILDREN do, carrying a
    * dangling reference. On a receiver where those tables are permanently empty (the
-   * SaaS never registers a server row) the FKs are not DEFERRABLE, so the insert
-   * takes a raw FK violation and promote-to-cloud / migrate-to-cloud fails outright.
+   * destination has its own server ownership) the FKs cannot be reused. A
+   * project selects a destination server after the configuration is imported.
    *
    * Scrubbing rather than rejecting, because a local project legitimately HAS a
    * serverId — it just means nothing on the destination. Once scrubbed, any non-null
@@ -76,7 +77,7 @@ export interface DumpOptions {
  * two cannot drift.
  */
 export const INSTANCE_SCOPED_REFS: Record<string, readonly string[]> = {
-  project: ["serverId", "clusterId"],
+  project: ["serverId", "clusterId", "workspaceId"],
   backup_destination: ["serverId"],
   backup_policy: ["mailServerId"],
   backup_run: ["mailServerId"],
@@ -111,6 +112,18 @@ export class PkCollisionError extends Error {
       `Duplicate key on ${table} during restore — this subgraph appears to already exist on the target. (${causeMessage})`,
     );
     this.name = "PkCollisionError";
+  }
+}
+
+/** The archive is valid, but the destination has not applied its schema upgrades. */
+export class RestoreSchemaError extends Error {
+  readonly code = "DESTINATION_SCHEMA_MISMATCH" as const;
+  constructor(cause: unknown) {
+    super(
+      "The destination database is missing required fields. Update and restart Openship to apply its database migrations, then retry the import.",
+      { cause },
+    );
+    this.name = "RestoreSchemaError";
   }
 }
 
@@ -191,13 +204,57 @@ export interface TableSpec {
 }
 
 const TABLES: ReadonlyArray<TableSpec> = [
+  // A full controller move retains consent and one-attempt execution ownership.
+  // Project imports deliberately start with fresh consent and observations.
   {
-    sqlName: "external_identity", table: schema.externalIdentity,
+    sqlName: "project_security", table: schema.projectSecurity,
+    scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true,
+  },
+  {
+    sqlName: "security_refresh_attempt", table: schema.securityRefreshAttempt,
     scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: false,
   },
   {
-    sqlName: "external_namespace", table: schema.externalNamespace,
+    sqlName: "ingress_connection", table: schema.ingressConnection,
     scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true,
+  },
+  {
+    sqlName: "ingress_hostname", table: schema.ingressHostname,
+    scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: false,
+  },
+  ...[
+    ["action_runner", schema.actionRunner],
+    ["action_workflow", schema.actionWorkflow],
+    ["action_project", schema.actionProject],
+    ["action_deployment", schema.actionDeployment],
+    ["action_delivery", schema.actionDelivery],
+    ["action_command", schema.actionCommand],
+    ["action_runner_session", schema.actionRunnerSession],
+    ["action_run", schema.actionRun],
+    ["action_job", schema.actionJob],
+    ["action_event", schema.actionEvent],
+    ["action_storage_object", schema.actionStorageObject],
+    ["action_storage_chunk", schema.actionStorageChunk],
+    ["action_budget", schema.actionBudget],
+    ["action_credit_purchase", schema.actionCreditPurchase],
+    ["management_billing", schema.managementBilling],
+  ].map(([sqlName, table]) => ({
+    sqlName: sqlName as string,
+    table: table as PgTable,
+    scopes: [{ in: "instance" as const, via: "all-rows" as const }],
+    hasOrganizationId: true,
+  })),
+  {
+    sqlName: "external_identity",
+    table: schema.externalIdentity,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
+  {
+    sqlName: "external_namespace",
+    table: schema.externalNamespace,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
   },
   // Auth + identity — instance-only (SaaS already has its own user/auth rows).
   {
@@ -221,6 +278,18 @@ const TABLES: ReadonlyArray<TableSpec> = [
   {
     sqlName: "session",
     table: schema.session,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
+  {
+    sqlName: "passkey",
+    table: schema.passkey,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
+  {
+    sqlName: "two_factor",
+    table: schema.twoFactor,
     scopes: [{ in: "instance", via: "all-rows" }],
     hasOrganizationId: false,
   },
@@ -263,6 +332,12 @@ const TABLES: ReadonlyArray<TableSpec> = [
     scopes: [{ in: "instance", via: "all-rows" }],
     hasOrganizationId: false,
   },
+  {
+    sqlName: "oauth_client",
+    table: schema.oauthClient,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
   // OAuth 2.1 authorization-server state for MCP connections (Better Auth
   // oidc-provider). The client REGISTRATION and the user's CONSENT travel so an
   // already-connected MCP client can re-authenticate itself on the receiver;
@@ -276,7 +351,7 @@ const TABLES: ReadonlyArray<TableSpec> = [
   },
   {
     sqlName: "oauth_consent",
-    table: schema.oauthConsent,
+    table: schema.legacyOauthConsent,
     scopes: [{ in: "instance", via: "all-rows" }],
     hasOrganizationId: false,
   },
@@ -297,6 +372,12 @@ const TABLES: ReadonlyArray<TableSpec> = [
     hasOrganizationId: false,
   },
   {
+    sqlName: "action_oidc_key",
+    table: schema.actionOidcKey,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
+  {
     sqlName: "instance_settings",
     table: schema.instanceSettings,
     scopes: [{ in: "instance", via: "all-rows" }],
@@ -304,18 +385,78 @@ const TABLES: ReadonlyArray<TableSpec> = [
   },
 
   // Infra — instance-only.
-  { sqlName: "compute_cluster", table: schema.computeCluster, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true },
-  { sqlName: "compute_cluster_member", table: schema.computeClusterMember, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: false },
-  { sqlName: "cluster_runtime", table: schema.clusterRuntime, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true },
-  { sqlName: "cluster_storage", table: schema.clusterStorage, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true },
-  { sqlName: "cluster_database", table: schema.clusterDatabase, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true },
-  { sqlName: "private_network", table: schema.serverCluster, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true },
-  { sqlName: "managed_network_operation", table: schema.managedNetworkOperation, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true },
-  { sqlName: "managed_network_preparation", table: schema.managedNetworkPreparation, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true },
-  { sqlName: "managed_network_claim", table: schema.managedNetworkClaim, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: true },
-  { sqlName: "private_network_config", table: schema.clusterNetwork, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: false },
-  { sqlName: "network_member", table: schema.clusterMember, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: false },
-  { sqlName: "server_network_attachment", table: schema.serverNetworkAttachment, scopes: [{ in: "instance", via: "all-rows" }], hasOrganizationId: false },
+  {
+    sqlName: "compute_cluster",
+    table: schema.computeCluster,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
+    sqlName: "compute_cluster_member",
+    table: schema.computeClusterMember,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
+  {
+    sqlName: "cluster_runtime",
+    table: schema.clusterRuntime,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
+    sqlName: "cluster_storage",
+    table: schema.clusterStorage,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
+    sqlName: "cluster_database",
+    table: schema.clusterDatabase,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
+    sqlName: "private_network",
+    table: schema.serverCluster,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
+    sqlName: "managed_network_operation",
+    table: schema.managedNetworkOperation,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
+    sqlName: "managed_network_preparation",
+    table: schema.managedNetworkPreparation,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
+    sqlName: "managed_network_claim",
+    table: schema.managedNetworkClaim,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
+    sqlName: "private_network_config",
+    table: schema.clusterNetwork,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
+  {
+    sqlName: "network_member",
+    table: schema.clusterMember,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
+  {
+    sqlName: "server_network_attachment",
+    table: schema.serverNetworkAttachment,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
   {
     sqlName: "servers",
     table: schema.servers,
@@ -402,6 +543,20 @@ const TABLES: ReadonlyArray<TableSpec> = [
     hasOrganizationId: true,
   },
   {
+    // The source and child projects, GitHub comment ownership and pending cleanup
+    // must move together. Portable project exports cannot carry this authority.
+    sqlName: "pull_request_preview",
+    table: schema.pullRequestPreview,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
+    sqlName: "cloud_workspace",
+    table: schema.cloudWorkspace,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: true,
+  },
+  {
     sqlName: "env_var",
     table: schema.envVar,
     scopes: [
@@ -414,11 +569,7 @@ const TABLES: ReadonlyArray<TableSpec> = [
   {
     sqlName: "cloud_docker_workspace",
     table: schema.cloudDockerWorkspace,
-    scopes: [
-      { in: "instance", via: "all-rows" },
-      { in: "organization", via: "fk", column: "projectId" },
-      { in: "project", via: "fk", column: "projectId" },
-    ],
+    scopes: [{ in: "instance", via: "all-rows" }],
     hasOrganizationId: false,
   },
   {
@@ -486,6 +637,16 @@ const TABLES: ReadonlyArray<TableSpec> = [
       { in: "project", via: "fk", column: "projectId" },
     ],
     hasOrganizationId: true,
+  },
+  {
+    sqlName: "route_protection",
+    table: schema.routeProtection,
+    hasOrganizationId: false,
+    scopes: [
+      { in: "instance", via: "all-rows" },
+      { in: "organization", via: "fk", column: "projectId" },
+      { in: "project", via: "fk", column: "projectId" },
+    ],
   },
   // Inbound webhook SOURCES (Settings → Webhooks). MUST be catalogued: `domain`
   // carries a `webhookSourceId` FK to it, so the first row this table ever holds
@@ -756,24 +917,64 @@ const TABLES: ReadonlyArray<TableSpec> = [
  * whole-instance export that claims to carry "every migration-managed table".
  */
 export const EXCLUDED_TABLES: Record<string, string> = {
-  cloud_support_ticket: "Private Cloud support requests; never export one customer's correspondence to another installation",
+  assistant_agent: "Private host profiles and saved execution authority must be reauthorized on the destination.",
+  assistant_authorization: "Single-use OAuth consent and native authentication state cannot travel.",
+  assistant_connection: "Private host and OAuth-client bindings must be reauthorized on the destination.",
+  assistant_conversation: "Conversation metadata refers to private Mindwire profiles on the original host.",
+  assistant_request: "Execution receipts are meaningful only with the originating private conversation.",
+  assistant_automation_settings: "Assistant automation opt-in must be reviewed on the destination.",
+  assistant_automation: "Background authority and host access must be reauthorized on the destination.",
+  assistant_automation_run: "Automation receipts and temporary credentials belong to the originating instance.",
+  chat_app_connection: "Instance-bound private connector hosts; configure again after migration.",
+  chat_app_identity: "Chat actor bindings must never travel to another instance.",
+  chat_app_thread: "Private assistant threads belong to the original sender and connector.",
+  chat_app_challenge: "Ephemeral consent and confirmation capabilities.",
+  chat_app_command: "Private command receipts, specific to the original installation.",
+  chat_app_transport_state: "Encrypted bot credentials and installation-specific receiver leases.",
+  chat_app_inbox: "Private provider deliveries, specific to the original installation.",
+  instance_controller:
+    "installation-local control-plane authority and device connection; never copied or wiped",
+  instance_handoff: "durable installation-local handoff journal; never copied or wiped",
+  cloud_server_deletion:
+    "Provider deletion receipts belong to the installation that confirmed cleanup",
+  cloud_support_ticket:
+    "Private Cloud support requests; never export one customer's correspondence to another installation",
   cloud_support_message: "Private Cloud support correspondence and mail delivery state",
-  cloud_analytics_event: "Cloud-only telemetry delivery and deduplication; never migrate into a local installation",
-  cloud_analytics_checkout: "Cloud-only analytics checkout correlation",
-  cloud_analytics_workspace: "Cloud-only analytics subscription snapshots",
-  platform_instance: "the receiving installation retains its own identity and encryption-key binding",
+  cloud_support_block:
+    "Private Cloud operator abuse rules and sender/IP data; never transfer to another installation",
+  mail_tenant_access: "Worker mail credentials and tenant reservations belong to the issuing instance",
+  managed_mail_account: "Cloud mail sending and paid subscription ownership are instance-local",
+  managed_mail_pack: "Purchased sending allowances and payment receipts belong to the Cloud organization and plan that paid for them",
+  managed_mail_host: "Mail host identities belong to the provisioning control plane",
+  managed_mail_service: "Cloud mail engine assignments belong to the provisioning control plane",
+  managed_mail_sender: "Sender ownership belongs to the Cloud organization and mail plan that registered the domain",
+  managed_mail_submission: "Sending reservations and delivery receipts belong to the Cloud plan that incurred the usage",
+  cloud_customer_email: "Private Cloud onboarding and invoice delivery state; never transfer or replay on another installation",
+  platform_instance:
+    "the receiving installation retains its own identity and encryption-key binding",
   // Ephemeral / in-flight — re-created on demand, meaningless on another host.
   build_session: "in-flight build state; a migration never resumes a build mid-flight",
+  cloud_build_activity: "Cloud build admission and command ownership belong to the source installation; never transfer live reservations or resume its builds on another instance",
   deployment_check_run: "GitHub check-run mirror, re-created by the next deploy",
   terminal_sessions: "SSH session audit bound to a live WS; open rows are swept at boot",
   service_terminal_sessions: "as terminal_sessions, for container shells",
   verification: "Better Auth one-shot nonces, all short-TTL",
-  domain_dns_challenge: "temporary ACME order and worker lease; start a new TXT challenge after an instance transfer",
-  acme_account: "instance-bound ACME account signing keys; the destination registers its own account without changing installed certificates",
+  domain_dns_challenge:
+    "temporary ACME order and worker lease; start a new TXT challenge after an instance transfer",
+  acme_account:
+    "instance-bound ACME account signing keys; the destination registers its own account without changing installed certificates",
   github_install_state: "short-lived GitHub connection attempts, purged after expiry",
   cloud_handoff_code: "60s one-time cloud-connect codes",
   data_transfer_session: "short-lived whole-instance transfer capability and upload lease",
   data_transfer_chunk: "short-lived chunk staging for a whole-instance transfer",
+  oauth_jwks: "OAuth signing keys belong to this installation; the destination generates its own",
+  oauth_resource: "OAuth resource identifiers and policy belong to the destination origin",
+  oauth_client_resource: "Resource links are rebuilt for the destination's resource identifiers",
+  oauth_refresh_token: "Live OAuth grants must be re-authorized after an instance transfer",
+  oauth_provider_access_token: "Live OAuth bearer credentials must never travel in an export",
+  oauth_provider_consent: "Re-authorize OAuth permissions against the destination resources",
+  oauth_client_assertion: "Short-lived OAuth assertion replay protection",
+  mcp_oauth_token: "Encrypted host-side OAuth credentials; reconnect on the destination",
   oauth_access_token:
     "live MCP bearer/refresh tokens; the client re-authenticates against the " +
     "oauth_application + oauth_consent rows that DO travel, so shipping them adds " +
@@ -787,10 +988,14 @@ export const EXCLUDED_TABLES: Record<string, string> = {
     "physical-target port reservations; never export, clone, or transfer across instances",
 
   // Caches / host-derived — the host, not the DB, is the source of truth.
+  advisory_feed: "public feed cache and polling leases; re-fetch and verify on the destination",
+  server_security: "host observations and retry state; re-inspect after instance restore",
+  security_scan_state: "workspace inspection task status; regenerated by the destination scheduler",
   update_status: "cached upstream scan result; the next `updates:scan` refills it",
   server_container_status: "cached container drift; re-probed from the host",
   server_module_status: "cached module drift; re-probed from the host",
-  network_verification: "network observations and bounded probe runs; re-verify after instance restore",
+  network_verification:
+    "network observations and bounded probe runs; re-verify after instance restore",
 
   // History that is observability only — no config, no pending work, and prunable.
   job_run: "append-only tick log; job DEFINITIONS travel, executions do not",
@@ -945,8 +1150,16 @@ export interface EncryptedColumnSpec {
  * per-install), so it MUST be redacted on any cross-host move.
  */
 export const ENCRYPTED_COLUMNS: ReadonlyArray<EncryptedColumnSpec> = [
+  { table: "action_oidc_key", column: "privateKeyEnc" },
+  { table: "action_credit_purchase", column: "checkoutUrlEnc" },
+  { table: "action_workflow", column: "secrets" },
+  { table: "action_runner_session", column: "registration" },
+  { table: "action_run", column: "configuration", secretPaths: ["secrets"] },
+  { table: "two_factor", column: "secret" },
+  { table: "two_factor", column: "backupCodes" },
   { table: "cluster_database", column: "secretEncrypted" },
   { table: "cluster_database", column: "envValueEncrypted" },
+  { table: "cluster_database", column: "readEnvValueEncrypted" },
   { table: "user_settings", column: "cloudSessionToken" },
   { table: "user_settings", column: "cloneTokenEncrypted" },
   { table: "user_settings", column: "githubAuthorizationEncrypted" },
@@ -957,6 +1170,7 @@ export const ENCRYPTED_COLUMNS: ReadonlyArray<EncryptedColumnSpec> = [
   { table: "incoming_webhook", column: "tokenEncrypted" },
   { table: "incoming_webhook", column: "hmacSecretEncrypted" },
   { table: "env_var", column: "value" },
+  { table: "route_protection", column: "secret" },
   { table: "backup_destination", column: "accessKeyIdEnc" },
   { table: "backup_destination", column: "secretAccessKeyEnc" },
   { table: "backup_destination", column: "sftpPasswordEnc" },
@@ -981,12 +1195,17 @@ export const ENCRYPTED_COLUMNS: ReadonlyArray<EncryptedColumnSpec> = [
   // bundle instead of shipping an MCP client secret in plaintext — the same reason
   // instance_settings.tunnelToken is registered with the `plaintext` scheme.
   { table: "oauth_application", column: "clientSecret" },
+  { table: "oauth_client", column: "clientSecret" },
   { table: "instance_settings", column: "tunnelToken" },
   { table: "instance_settings", column: "ghDeviceTokenEncrypted" },
   { table: "deployment", column: "envVars" },
-  ...SERVICE_SECRET_FIELDS.map(column => ({ table: "service", column })),
+  ...SERVICE_SECRET_FIELDS.map((column) => ({ table: "service", column })),
   { table: "deployment", column: "meta", secretPaths: [...DEPLOYMENT_SECRET_FIELDS] },
-  { table: "notification_channel", column: "config", secretPaths: ["hmacSecret", "webhookUrl", "botToken"] },
+  {
+    table: "notification_channel",
+    column: "config",
+    secretPaths: ["hmacSecret", "webhookUrl", "botToken"],
+  },
 ];
 
 /**
@@ -1170,15 +1389,14 @@ function pickResolver(spec: TableSpec, scope: SubgraphScope): ScopeResolver | nu
 /**
  * Null every instance-scope FK reference across a dump's tables, in-place.
  *
- * Every column in INSTANCE_SCOPED_REFS is nullable in the schema (all five are
- * declared `.references(..., { onDelete: "set null" })`), so nulling is exactly what
- * the schema already says happens when the parent goes away — which, from the
- * destination instance's point of view, it has.
+ * Instance execution targets cannot be adopted by importing a project. These
+ * nullable references must be selected again on the destination instance.
  *
  * Exported for testing and so a caller assembling a dump by other means can apply
  * the same rule.
  */
 export function stripInstanceRefsInPlace(tables: DatabaseDump["tables"]): void {
+  for (const row of tables.route_protection ?? []) row.appliedRevision = null;
   for (const [table, columns] of Object.entries(INSTANCE_SCOPED_REFS)) {
     const rows = tables[table];
     if (!rows || rows.length === 0) continue;
@@ -1187,6 +1405,54 @@ export function stripInstanceRefsInPlace(tables: DatabaseDump["tables"]): void {
         if (row[col] != null) row[col] = null;
       }
     }
+  }
+  // Execution ownership never moves with a configuration export, for connected
+  // or managed servers. Keep environment/build snapshots, but discard runtime
+  // handles and source paths that are meaningful only on the original instance.
+  for (const row of tables.project ?? []) {
+    row.activeDeploymentId = null;
+    row.previewSettings = null;
+    row.previewScannedAt = null;
+    row.buildCacheReceipts = null;
+    row.hostPort = null;
+    row.localPath = null;
+  }
+  for (const row of tables.deployment ?? []) {
+    const meta = row.meta as Record<string, unknown> | null;
+    const next = { ...meta };
+    for (const key of [
+      "managedWorkspaceId",
+      "managedServer",
+      "serverId",
+      "deployTarget",
+      "clusterId",
+      "localPath",
+      "uploadSessionId",
+      "hostPort",
+      "hostPortByContainerPort",
+      "staticRoot",
+      "handoverImages",
+      "handoverAppImage",
+      "handoverStaticDir",
+      "adopt",
+    ])
+      delete next[key];
+    row.meta = next;
+    row.containerId = null;
+    row.imageRef = null;
+    row.artifactRetainedAt = null;
+    row.pinned = false;
+  }
+  for (const row of tables.service_deployment ?? []) {
+    for (const field of [
+      "containerId",
+      "imageRef",
+      "allocatedResources",
+      "hostPort",
+      "hostPorts",
+      "ip",
+    ])
+      row[field] = null;
   }
 }
 
@@ -1240,6 +1506,11 @@ export interface RestoreOptions {
    * ingest (remap to SaaS org) and project transfer (remap to target org).
    */
   remapOrgId?: string;
+  /** Receiver-enforced configuration transfer: discard runtime handles and
+   * source-instance paths even if the sender omitted its export scrub. Cloud
+   * ingest always sets this; authorized server snapshot recovery verifies and
+   * reattaches the existing runtime instead. */
+  stripInstanceRefs?: boolean;
   /**
    * merge-mode only: tables listed here INSERT with onConflictDoNothing, so a
    * collision is silently skipped instead of aborting the whole transaction.
@@ -1293,7 +1564,9 @@ export function assertDumpSelfContained(dump: DatabaseDump): void {
     // A crafted dump pointing destinationId at a VICTIM's backup_destination
     // (→ credential adoption on restore) or runId at a foreign run is rejected.
     destinationId: "backup_destination",
+    policyId: "backup_policy",
     runId: "backup_run",
+    forkServiceId: "service",
     // Notifications: channelId references notification_channel, which is
     // INSTANCE-scope-only and never travels on a remap (org/project) dump, so
     // any channelId here could only be a pre-existing cross-tenant channel.
@@ -1317,17 +1590,19 @@ export function assertDumpSelfContained(dump: DatabaseDump): void {
     tokenId: "personal_access_token",
   };
 
-  // Instance-scope parents (servers / mail_servers) NEVER travel in a remappable
+  // Instance-scope execution/storage parents never travel in a remappable
   // scope, and `stripInstanceRefs` nulls their children's references on every
   // cross-instance dump — so on this path a non-null value cannot have come from a
   // legitimate transfer. Rejecting it closes the same attach-to-a-pre-existing-parent
-  // shape the destinationId entry above describes, for the two columns it omitted:
+  // shape the destinationId entry above describes:
   // a crafted dump could otherwise point backup_destination.serverId at a server row
   // that already exists on the receiver and have the restore adopt its SSH
   // credentials. Derived from INSTANCE_SCOPED_REFS so the scrub and this assert
   // cannot disagree about which columns are involved.
   const INSTANCE_REF_PARENT: Record<string, string> = {
     serverId: "servers",
+    clusterId: "compute_cluster",
+    workspaceId: "cloud_workspace",
     mailServerId: "mail_servers",
     forkMailServerId: "mail_servers",
   };
@@ -1340,6 +1615,11 @@ export function assertDumpSelfContained(dump: DatabaseDump): void {
   const dumpedIds: Record<string, Set<string>> = {};
   for (const [sqlName, rows] of Object.entries(dump.tables)) {
     if (!rows) continue;
+    // Supplied rows are not proof of an imported parent: restore skips tables
+    // outside this scope. A shadow server/workspace row must never authorize
+    // attaching a child to an existing destination execution identity.
+    const spec = TABLES.find((table) => table.sqlName === sqlName);
+    if (!spec || !pickResolver(spec, dump.scope)) continue;
     dumpedIds[sqlName] = new Set(
       rows
         .map((r) => (r as { id?: unknown }).id)
@@ -1377,7 +1657,11 @@ export function assertActiveDeploymentOwnership(tables: DatabaseDump["tables"]):
     }),
   );
   for (const row of tables.project ?? []) {
-    const project = row as { id: string; organizationId: string; activeDeploymentId?: string | null };
+    const project = row as {
+      id: string;
+      organizationId: string;
+      activeDeploymentId?: string | null;
+    };
     if (project.activeDeploymentId == null) continue;
     if (!deploymentBelongsToProject(project, deploymentsById.get(project.activeDeploymentId))) {
       throw new Error(
@@ -1398,12 +1682,18 @@ export function assertDumpSchemaCompatible(dump: DatabaseDump): void {
   for (const [name, rows] of Object.entries(dump.tables)) {
     const table = TABLE_BY_SQL_NAME.get(LEGACY_NETWORK_TABLES[name] ?? name);
     if (!table) {
-      throw new Error(`This export contains an unsupported table (${name}). Update the destination before importing.`);
+      throw new Error(
+        `This export contains an unsupported table (${name}). Update the destination before importing.`,
+      );
     }
     const columns = new Set(Object.keys(getTableColumns(table)));
-    const unknown = new Set(rows.flatMap((row) => Object.keys(row).filter((key) => !columns.has(key))));
+    const unknown = new Set(
+      rows.flatMap((row) => Object.keys(row).filter((key) => !columns.has(key))),
+    );
     if (unknown.size) {
-      throw new Error(`This export contains unsupported fields in ${name}: ${[...unknown].join(", ")}. Update the destination before importing.`);
+      throw new Error(
+        `This export contains unsupported fields in ${name}: ${[...unknown].join(", ")}. Update the destination before importing.`,
+      );
     }
   }
 }
@@ -1438,9 +1728,18 @@ export async function restoreSubgraphInTransaction(
   // Remap path (cloud ingest / project transfer) is the only place an untrusted
   // caller supplies a dump for a DIFFERENT org — reject cross-tenant FKs there.
   if (opts.remapOrgId) assertDumpSelfContained(dump);
-  if (opts.remapOrgId && (dump.tables.cloud_docker_workspace?.length ?? 0) > 0 &&
-      dump.tables.project?.some(row => row.organizationId !== opts.remapOrgId)) {
-    throw new Error("Cloud Docker workspaces are bound to their billing organization. Migrate the volume data to a new workspace before transferring ownership.");
+  if (opts.stripInstanceRefs) {
+    // An untrusted sender can omit the export scrub. The receiver must not
+    // accept recorded host/container identities or API-host filesystem paths
+    // as proof of execution ownership. Clone before scrubbing: callers may
+    // still need the original transfer receipt/digest for reconciliation.
+    dump = {
+      ...dump,
+      tables: Object.fromEntries(Object.entries(dump.tables).map(([name, rows]) => [
+        name, rows.map((row) => ({ ...row })),
+      ])),
+    };
+    stripInstanceRefsInPlace(dump.tables);
   }
 
   // Kept for the day the schema declares its FKs DEFERRABLE — but DO NOT rely on
@@ -1480,6 +1779,11 @@ export async function restoreSubgraphInTransaction(
       );
     }
   }
+
+  // Resolve legacy image inheritance once for large instance archives.
+  const legacyGroupIcons = new Map(
+    (dump.tables.project_app ?? []).map((group) => [group.id, group.favicon]),
+  );
 
   // Pre-compute the encrypted-column specs keyed by table so the insert
   // loop below can redact those fields without re-scanning ENCRYPTED_COLUMNS
@@ -1543,9 +1847,25 @@ export async function restoreSubgraphInTransaction(
     const prepared = rows.map((r) => {
       const { row: next, dropped } = filterRowToKnownColumns(r, knownCols);
       for (const d of dropped) droppedCols.add(d);
+      // Archives from before iconUrl used a discovered favicon. Honor an explicit
+      // iconUrl (including a cleared null) when the archive already has the field.
+      if (spec.sqlName === "project" && !Object.hasOwn(r, "iconUrl")) {
+        next.iconUrl = r.favicon ?? legacyGroupIcons.get(r.groupId) ?? null;
+      }
+      // Older instance dumps predate per-factor confirmation. Preserve active
+      // authenticators while keeping unfinished enrollments unconfirmed.
+      if (spec.sqlName === "two_factor" && !Object.hasOwn(r, "verified")) {
+        next.verified = (dump.tables.user ?? []).some(
+          (user) => user.id === next.userId && user.twoFactorEnabled === true,
+        );
+      }
       if (opts.remapOrgId && spec.hasOrganizationId) {
         next.organizationId = opts.remapOrgId;
       }
+      // A copied journal is not proof that THIS destination committed a
+      // promotion. The promotion endpoint writes its receipt in this same
+      // transaction after restore; other transfers never inherit one.
+      if (opts.remapOrgId && spec.sqlName === "project") next.cloudPromotion = null;
       if (encryptedCols) {
         for (const encSpec of encryptedCols) redactEncryptedCell(next, encSpec, colMeta);
       }
@@ -1557,7 +1877,8 @@ export async function restoreSubgraphInTransaction(
     if (droppedCols.size > 0) {
       // Version skew, not a fault — the receiver's schema predates these
       // columns. Log once per table so it's diagnosable without failing.
-      console.warn(
+      errorDiagnostics.warn(
+        "db/dump",
         `[restore] ${spec.sqlName}: dropped ${droppedCols.size} unknown column(s) not in this build's schema: ${[...droppedCols].join(", ")}`,
       );
     }
@@ -1572,9 +1893,20 @@ export async function restoreSubgraphInTransaction(
     const skipOnConflict =
       spec.scopes.some((s) => s.via === "from-root-project") ||
       (opts.mode === "merge" && !!opts.mergeConflictSkip?.includes(spec.sqlName));
-    const updateOnConflict = opts.mode === "merge" && opts.mergeConflictUpdate?.includes(spec.sqlName);
+    const updateOnConflict =
+      opts.mode === "merge" && opts.mergeConflictUpdate?.includes(spec.sqlName);
 
     try {
+      const sequences = Object.values(columns).filter((column) =>
+        ["PgSerial", "PgSmallSerial", "PgBigSerial53", "PgBigSerial64"].includes(column.columnType),
+      );
+      // Explicit IDs do not advance PostgreSQL sequences. Block concurrent
+      // inserts while importing generated IDs and advancing their allocator;
+      // otherwise the next artifact upload can collide with a restored row.
+      if (sequences.length)
+        await tx.execute(
+          sql`LOCK TABLE ${sql.identifier(spec.sqlName)} IN SHARE ROW EXCLUSIVE MODE`,
+        );
       // Chunked: one INSERT per `insertChunkSize(spec.table)` rows, so a large
       // table cannot exceed the 65535 bind-parameter cap.
       const chunk = insertChunkSize(spec.table);
@@ -1586,18 +1918,58 @@ export async function restoreSubgraphInTransaction(
             ...(encryptedCols?.map((col) => col.column) ?? []),
             ...(opts.mergePreserveColumns?.[spec.sqlName] ?? []),
           ]);
-          const set = Object.fromEntries(Object.entries(columns)
-            .filter(([key]) => key !== "id" && !secretNames.has(key) && batch.some((row) => key in row))
-            .map(([key, column]) => [key, sql`excluded.${sql.identifier(column.name)}`]));
-          written = await tx.insert(spec.table).values(batch as never)
-            .onConflictDoUpdate({ target: columns.id, set }).returning();
+          const set = Object.fromEntries(
+            Object.entries(columns)
+              .filter(
+                ([key]) => key !== "id" && !secretNames.has(key) && batch.some((row) => key in row),
+              )
+              .map(([key, column]) => [key, sql`excluded.${sql.identifier(column.name)}`]),
+          );
+          written = await tx
+            .insert(spec.table)
+            .values(batch as never)
+            .onConflictDoUpdate({ target: columns.id, set })
+            .returning();
         } else if (skipOnConflict) {
           written = await tx
             .insert(spec.table)
             .values(batch as never)
-            .onConflictDoNothing().returning();
+            .onConflictDoNothing()
+            .returning();
+          // Presence in the dump does not prove that a conflicting shared
+          // parent belongs to the destination tenant. Check AFTER the insert,
+          // including conflicts created concurrently, before attaching children.
+          if (
+            opts.remapOrgId &&
+            spec.hasOrganizationId &&
+            columns.id &&
+            columns.organizationId &&
+            written.length < batch.length
+          ) {
+            const existing = await tx
+              .select({ id: columns.id, organizationId: columns.organizationId })
+              .from(spec.table)
+              .where(
+                inArray(
+                  columns.id,
+                  batch.map((row) => row.id),
+                ),
+              )
+              .for("share");
+            const owned = new Set(
+              existing.filter((row) => row.organizationId === opts.remapOrgId).map((row) => row.id),
+            );
+            if (batch.some((row) => !owned.has(row.id)))
+              throw new PkCollisionError(
+                spec.sqlName,
+                new Error("Existing shared parent cannot be reused in this organization."),
+              );
+          }
         } else {
-          written = await tx.insert(spec.table).values(batch as never).returning();
+          written = await tx
+            .insert(spec.table)
+            .values(batch as never)
+            .returning();
         }
         if (opts.writtenIds) {
           const ids = opts.writtenIds.get(spec.sqlName) ?? new Set<string>();
@@ -1606,13 +1978,24 @@ export async function restoreSubgraphInTransaction(
         }
         if (opts.writtenRows) opts.writtenRows.count += written.length;
       }
+      for (const column of sequences) {
+        const sequence = sql`pg_get_serial_sequence(${spec.sqlName}, ${column.name})`;
+        // nextval prevents moving an existing allocator backwards during a
+        // merge. Sequence gaps are harmless, including after a rolled-back import.
+        await tx.execute(sql`SELECT setval(${sequence}, GREATEST(
+          (SELECT COALESCE(MAX(${sql.identifier(column.name)}), 1) FROM ${sql.identifier(spec.sqlName)}),
+          nextval(${sequence})
+        ), true)`);
+      }
     } catch (err) {
+      if (err instanceof PkCollisionError) throw err;
       // PostgreSQL unique_violation = 23505 (PGlite mirrors this).
       // Surface as a typed error so callers (project transfer wizard,
       // cloud ingest) can distinguish "this row already exists on the
       // target" from a real server fault. The code lives on the driver
       // error, which Drizzle wraps — resolve it through the cause chain.
       const pg = resolvePgError(err);
+      if (pg?.code === "42703") throw new RestoreSchemaError(err);
       if (pg?.code === "23505") {
         throw new PkCollisionError(spec.sqlName, pg);
       }

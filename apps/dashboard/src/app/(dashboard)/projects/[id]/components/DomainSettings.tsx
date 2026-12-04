@@ -1,13 +1,17 @@
 "use client";
 
+import { RouteProtectionButton } from "@/components/routing/RouteProtectionButton";
+import { DomainIngressMenu, IngressDestinationNotice } from "@/components/ingress/DomainIngressSettings";
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
+import { getPortCheckIssue } from "@repo/core";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
-import { RoutingConfigCard } from "./RoutingConfigCard";
-import { RouteRules } from "./RouteRules";
+import { DomainResponseRoutes } from "@/components/routing/DomainResponseRoutes";
 import { RoutingUnsyncedCallout } from "./RoutingUnsyncedCallout";
+import { localizeDiagnosisMessage } from "@/lib/i18n/localize-issues";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
 import { getApiErrorMessage, projectsApi, deployApi, domainsApi, servicesApi, type Service, type ServiceInput } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
@@ -16,11 +20,11 @@ import type { Dictionary } from "@/i18n";
 import type { DomainDiagnostics } from "@repo/contracts";
 import { usePlatform } from "@/context/PlatformContext";
 import { useCloud } from "@/context/CloudContext";
+import { useCloudResourceKey } from "@/context/CloudResourceContext";
 import PublicEndpointsCard from "@/components/routing/PublicEndpointsCard";
 import DnsRecordCard from "@/components/domains/DnsRecordCard";
 import DnsChallengePanel from "@/components/domains/DnsChallengePanel";
 import { AutoDnsPanel } from "@/components/shared/AutoDnsPanel";
-import { RoutingSettingsCard } from "@/components/routing/RoutingSettingsCard";
 import {
   PrepareStreamContent,
   useEdgeModal,
@@ -30,6 +34,8 @@ import {
 } from "@/hooks/useSystemPrepareModal";
 import { useLocalhostForward } from "@/hooks/useLocalhostForward";
 import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
+import { CustomSelect } from "@/components/ui/CustomSelect";
+import { ServiceIcon } from "@/components/services/ServiceIcon";
 import {
   createPublicEndpoint,
   ensurePublicEndpoints,
@@ -42,7 +48,8 @@ import {
   validatedPublicEndpointPayload,
 } from "@/lib/public-endpoint-payload";
 import { buildOptimisticDomainRow, findLoadedDomainRow } from "./optimistic-domain-row";
-import { configuredServiceEndpoints, serviceEndpointsPatch, servicePortTargets, type ServiceEndpoint } from "@/lib/service-endpoints";
+import { configuredServiceEndpoints, defaultServiceRoutePort, serviceEndpointsPatch, servicePortTargets, type ServiceEndpoint } from "@/lib/service-endpoints";
+import { getWwwDomainRouting } from "@/lib/www-domain-routing";
 
 interface DnsRecord {
   type: "CNAME" | "A" | "TXT";
@@ -53,7 +60,10 @@ interface DnsRecord {
   value: string;
 }
 
+type RoutingEndpoint = Parameters<typeof resolvePublicEndpointHostname>[0];
+
 type DomainTone = "success" | "warning" | "danger" | "neutral";
+type PortHint = Pick<PortCheckUI, "port" | "serviceName" | "loopbackOnly">;
 
 /**
  * Which static-404 a routed path is hitting. Three distinct diagnoses with three
@@ -120,7 +130,7 @@ interface DomainSummaryItem {
 }
 
 interface DomainDiagnosis extends Omit<DomainDiagnostics, "reason" | "retryAction"> {
-  reason: DomainDiagnostics["reason"] | "route_missing";
+  reason: DomainDiagnostics["reason"] | "route_missing" | "managed_owner";
   retryAction: DomainDiagnostics["retryAction"] | "retry_routing";
   message: string | null;
   attempts: number;
@@ -244,6 +254,18 @@ function resolveDomainDiagnosis(domain: any, project: any): DomainDiagnosis | un
     attempts: typeof domain?.verifyAttempts === "number" ? domain.verifyAttempts : 0,
     lastCheckedAt: typeof domain?.lastCheckedAt === "string" ? domain.lastCheckedAt : null,
   };
+  if (domain?.managedByOwner) {
+    const expired = domain.sslExpiresAt && new Date(domain.sslExpiresAt).getTime() <= Date.now();
+    if (domain.verified && !expired && ["active", "external"].includes(domain.sslStatus)) return undefined;
+    return {
+      ...metadata,
+      state: expired || ["error", "expired"].includes(domain.sslStatus) || domain.status === "failed" ? "failed" : "waiting",
+      reason: "managed_owner",
+      retryAction: null,
+      nextRetryAt: null,
+      automaticRetry: "not_applicable",
+    };
+  }
   if (!domain) {
     const waiting = !project.activeDeploymentId || project.awaitingDecision;
     return {
@@ -287,6 +309,8 @@ function resolveDomainDiagnosis(domain: any, project: any): DomainDiagnosis | un
 
 function resolveDomainSsl(hostname: string, domain: any, baseDomain: string, t: Dictionary): { label: string; tone: DomainTone } {
   const s = t.projectSettings.domains.ssl;
+  if (domain?.managedByOwner && domain.sslStatus == null)
+    return { label: s.unknown, tone: "neutral" };
   if (hostname.endsWith(`.${baseDomain}`)) {
     return { label: s.includedByHost, tone: "success" };
   }
@@ -313,12 +337,14 @@ function resolveDomainSsl(hostname: string, domain: any, baseDomain: string, t: 
 }
 
 interface DomainSettingsProps {
+  /** Primary app routes only, including before it has a backing service row. */
+  applicationScope?: boolean;
   /** Keep domain management inside a service, with an optional port selected. */
   serviceScope?: { serviceId: string; port?: number; add?: boolean };
   onRoutesChanged?: () => void | Promise<void>;
 }
 
-export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettingsProps = {}) => {
+export const DomainSettings = ({ applicationScope = false, serviceScope, onRoutesChanged }: DomainSettingsProps = {}) => {
   const {
     domainsData,
     updateDomains,
@@ -351,7 +377,13 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   // saved once cloud is available. Single source: the `managed-project-domain`
   // capability (copy from the shared registry).
   const freeNeedsCloud = () => requireCloud("managed-project-domain", { domain: baseDomain });
-  const openEdgeModal = useEdgeModal();
+  const resourceKey = useCloudResourceKey();
+  const routingLogStorageKey = `openship:routing-log:dismissed:${resourceKey}:${id}`;
+  const seenRoutingSession = useRef<string | null>(null);
+  const routingSessionId = useRef<string | null>(null);
+  const rememberRoutingSession = useCallback((sessionId: string) => {
+    routingSessionId.current = sessionId;
+  }, []);
   const [routingOperation, setRoutingOperation] = useState<{
     id: number;
     opts: SystemPrepareOptions;
@@ -396,25 +428,38 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
     return "project-routing-retry";
   }, []);
   const closeRoutingLog = useCallback(() => {
+    if (routingSessionId.current) {
+      try { sessionStorage.setItem(routingLogStorageKey, routingSessionId.current); } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings"); /* optional preference */ }
+    }
     routingOperationRef.current = null;
     setRoutingOperation(null);
-  }, []);
-  useEffect(closeRoutingLog, [id, closeRoutingLog]);
+  }, [routingLogStorageKey]);
+  useEffect(() => {
+    seenRoutingSession.current = null;
+    routingSessionId.current = null;
+    routingOperationRef.current = null;
+    setRoutingOperation(null);
+  }, [id, resourceKey]);
   useEffect(() => {
     if (routingOperation)
       routingLogRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   }, [routingOperation]);
   const openRoutingRetry = useRoutingRetryModal(presentRoutingRetry);
   const openVerifyModal = useVerifyModal(presentRoutingRetry);
-  const retryRouting = () =>
-    openRoutingRetry(String(id), {
-      onDone: () =>
-        setProjectData((current) =>
-          current.id === id && current.activeDeploymentId === projectData.activeDeploymentId
-            ? { ...current, routingUnsynced: false, routingWarning: undefined }
-            : current,
-        ),
-    });
+  const openEdgeModal = useEdgeModal(presentRoutingRetry);
+  const retryRouting = () => openRoutingRetry(String(id), { onSession: rememberRoutingSession });
+  useEffect(() => {
+    const sessionId = projectData.routingRetry?.sessionId;
+    if (projectData.id !== id || !sessionId || seenRoutingSession.current === sessionId) return;
+    seenRoutingSession.current = sessionId;
+    if (routingOperationRef.current) return;
+    try { if (sessionStorage.getItem(routingLogStorageKey) === sessionId) return; } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings"); /* optional preference */ }
+    // Reopening the page reads the retained session, even if it finished while
+    // the page was loading. GET can never start another route/certificate write.
+    openRoutingRetry(String(id), { attachSessionId: sessionId, onSession: rememberRoutingSession });
+  }, [id, resourceKey, projectData.id, projectData.routingRetry?.sessionId, routingLogStorageKey, openRoutingRetry, rememberRoutingSession]);
 
   const automaticChecksPending = domainsData.domains.some(
     (domain) => domain.diagnostics?.nextRetryAt,
@@ -436,7 +481,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
               primary: domain.isPrimary,
             })),
           );
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
         // A failed status read preserves the last known state; it is not a
         // failed verification and must not change the domain's status.
       } finally {
@@ -471,7 +517,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         classification: res.classification,
         reachable: res.reachable ?? null,
       });
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
       setEdge({ loading: false, ready: false });
     }
   }, [id, selfHosted, isCloudProject]);
@@ -483,7 +530,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   const openEdge = useCallback(
     () =>
       openEdgeModal(id, {
-        onDone: () => {
+        onSettled: () => {
           invalidateProjectCaches(id);
           router.refresh();
           void checkEdge();
@@ -559,29 +606,30 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   const [routeSavingServiceId, setRouteSavingServiceId] = useState<string | null>(null);
   // Local draft for the "Edit route" modal — the card edits this in memory; the
   // API is hit ONCE on Save (not on every toggle/keystroke).
-  const [routeDraft, setRouteDraft] = useState<{
-    domainType: "free" | "custom";
-    domain: string;
-    customDomain: string;
-    exposedPort: string;
-  } | null>(null);
+  const [routeDraft, setRouteDraft] = useState<PublicEndpoint[] | null>(null);
+  const originalRouteDraft = useRef<{ configured: PublicEndpoint[]; editable: PublicEndpoint[] }>({
+    configured: [],
+    editable: [],
+  });
   // "Add route" form: bind a domain and container port to the selected service.
+  const services = servicesData.services;
+  const servicesLoading = servicesData.isLoading;
   const [showAddRoute, setShowAddRoute] = useState(serviceScope?.add ?? false);
   const [portFilter, setPortFilter] = useState(serviceScope?.port);
-  const [addRouteServiceId, setAddRouteServiceId] = useState(serviceScope?.serviceId ?? "");
+  const [chosenServiceId, setChosenServiceId] = useState<string | null>(null);
+  const soleService = services.length === 1 && services[0].enabled ? services[0] : undefined;
+  const addRouteServiceId = serviceScope?.serviceId ?? chosenServiceId ?? soleService?.id ?? "";
+  const addRouteService = services.find(service => service.id === addRouteServiceId);
+  const defaultRoutePort = portFilter ?? defaultServiceRoutePort(addRouteService);
   // A free *.<baseDomain> subdomain only routes through the Openship Cloud edge,
   // so it's a usable default only on a cloud-connected (or SaaS) instance.
   const freeDomainsAvailable = !selfHosted || cloudConnected;
-  const emptyAddRouteDraft = {
-    domainType: (freeDomainsAvailable ? "free" : "custom") as "free" | "custom",
-    domain: "",
-    port: serviceScope?.port ? String(serviceScope.port) : "",
-  };
-  const [addRouteDraft, setAddRouteDraft] = useState<{
-    domainType: "free" | "custom";
-    domain: string;
-    port: string;
-  }>(emptyAddRouteDraft);
+  const initialRouteDraft = useMemo(() => [createPublicEndpoint({
+    domainType: freeDomainsAvailable ? "free" : "custom",
+    port: defaultRoutePort,
+  })], [freeDomainsAvailable, defaultRoutePort]);
+  const [editedRouteDraft, setEditedRouteDraft] = useState<PublicEndpoint[] | null>(null);
+  const addRouteDraft = editedRouteDraft ?? initialRouteDraft;
   const [addRouteError, setAddRouteError] = useState<string | null>(null);
   const [addRouteSaving, setAddRouteSaving] = useState(false);
   const [isSavingPublicEndpoints, setIsSavingPublicEndpoints] = useState(false);
@@ -607,8 +655,6 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   const [portChecks, setPortChecks] = useState<PortCheckUI[]>([]);
   // Static apps only: live "is there output at this path?" (advisory).
   const [outputChecks, setOutputChecks] = useState<OutputCheckUI[]>([]);
-  const services = servicesData.services;
-  const servicesLoading = servicesData.isLoading;
   const scopedService = serviceScope ? services.find((service) => service.id === serviceScope.serviceId) : null;
   const scopedEndpointCount = scopedService ? configuredServiceEndpoints(scopedService).length : null;
   useEffect(() => {
@@ -630,7 +676,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   const projectHasServices =
     Number(projectData.serviceCount ?? 0) > 0 || services.length > 0;
   const hasProjectLevelRouting =
-    !serviceScope && ((Array.isArray(projectData.publicEndpoints) && projectData.publicEndpoints.length > 0) ||
+    !serviceScope && (applicationScope || (Array.isArray(projectData.publicEndpoints) && projectData.publicEndpoints.length > 0) ||
     !projectHasServices);
   const draftPublicEndpoints = useMemo(
     () =>
@@ -674,6 +720,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
           (typeof endpoint?.id === "string" ? domainById.get(endpoint.id) : undefined) ||
           domainByHostname.get(hostname) ||
           null;
+        if (applicationScope && !serviceScope && domain?.serviceId) return null;
         const mappedPort = endpoint?.port !== undefined && endpoint?.port !== null
           ? String(endpoint.port)
           : projectRuntimePort;
@@ -711,6 +758,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
       })
       .filter((domain): domain is DomainSummaryItem => domain !== null);
   }, [
+    applicationScope,
+    serviceScope?.serviceId,
     projectData.publicEndpoints,
     projectData.activeDeploymentId,
     projectData.awaitingDecision,
@@ -887,18 +936,32 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   // must not clobber an in-progress draft.
   useEffect(() => {
     const svc = services.find((s) => s.id === editingRouteServiceId);
-    const endpoint = svc && configuredServiceEndpoints(svc).find((route) =>
+    const endpoints = svc ? configuredServiceEndpoints(svc).map(toEditablePublicEndpoint) : [];
+    const endpoint = endpoints.find((route) =>
       resolvePublicEndpointHostname(route, baseDomain) === editingRouteTarget?.hostname.toLowerCase());
     if (!endpoint) {
       setRouteDraft(null);
       return;
     }
-    setRouteDraft({
-      domainType: endpoint.domainType,
-      domain: endpoint.domain ?? "",
-      customDomain: endpoint.customDomain ?? "",
-      exposedPort: String(endpoint.port),
+    // Edit the selected hostname and its own www pair together. Other ports and
+    // domains stay outside the draft and are merged from a fresh service read.
+    const pair = endpoint.domainType === "custom" ? getWwwDomainRouting(endpoints, endpoint.customDomain) : null;
+    const selected = new Set([endpoint.id, pair?.bare?.id, pair?.www?.id]);
+    const configured = endpoints.filter((route) => selected.has(route.id));
+    const draft = configured.map((route) => {
+      const row = findLoadedDomainRow(domainsData.domains, resolvePublicEndpointHostname(route, baseDomain));
+      const domain = !row?.serviceId || row.serviceId === svc?.id ? row : undefined;
+      return {
+        ...route,
+        // Older API-created redirects can live only on the domain row. Keep
+        // their effective behavior in the editor while comparing fresh service
+        // reads against the original service configuration below.
+        redirectTo: route.redirectTo ?? (typeof domain?.redirectTo === "string" ? domain.redirectTo : ""),
+        redirectStatus: route.redirectStatus ?? (typeof domain?.redirectStatus === "number" ? domain.redirectStatus : 301),
+      };
     });
+    originalRouteDraft.current = { configured, editable: draft };
+    setRouteDraft(draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingRouteTarget]);
 
@@ -951,7 +1014,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         } else {
           setPreviewedRecords([]);
         }
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
         // Preview is best-effort — a failed lookup just hides the panel.
         // The user can still click Connect and see records via the
         // canonical /connect path's response.
@@ -1071,6 +1135,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         isCustom
           ? interpolate(t.projectSettings.domains.toast.addedCustom, { label })
           : interpolate(t.projectSettings.domains.toast.addedFree, { label }),
+        { deferHttps: !!newDnsSetup },
       );
       if (!ok) return;
 
@@ -1094,7 +1159,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         setPendingVerifyDomains([]);
       }
     } catch (err) {
-      console.error("Failed to add domain:", err);
+      errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/DomainSettings", "Failed to add domain:", err);
       showToast(getApiErrorMessage(err) || t.projectSettings.domains.toast.addDomainFailed, "error", t.projectSettings.domains.toast.addDomainFailedTitle);
     } finally {
       setIsSubmitting(false);
@@ -1138,7 +1203,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         );
       }
     } catch (err) {
-      console.error("Failed to verify domain:", err);
+      errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/DomainSettings", "Failed to verify domain:", err);
       showToast(
         getApiErrorMessage(err) || t.projectSettings.domains.toast.verifyFailed,
         "error",
@@ -1199,7 +1264,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
       .then((res) => {
         if (!cancelled) setPortChecks(res.data ?? []);
       })
-      .catch(() => {
+      .catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
         if (!cancelled) setPortChecks([]);
       });
     return () => {
@@ -1207,19 +1273,21 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
     };
   }, [id]);
 
-  // Match a live "not listening" check to a card — by service id (compose) or
+  // Match a live port issue to a card — by service id (compose) or
   // routed port (single-app). Only a definitive checked result yields a hint.
-  const portHintFor = (
-    mappedPort?: number,
-    serviceId?: string,
-  ): { port: number; serviceName?: string } | null => {
+  const portHintFor = (mappedPort?: number, serviceId?: string): PortHint | null => {
     const match = portChecks.find(
       (c) =>
-        c.checked &&
-        !c.listening &&
+        getPortCheckIssue(c) !== null &&
         (serviceId ? c.serviceId === serviceId && c.port === mappedPort : c.serviceId == null && c.port === mappedPort),
     );
-    return match ? { port: match.port, serviceName: match.serviceName } : null;
+    return match
+      ? {
+          port: match.port,
+          serviceName: match.serviceName,
+          loopbackOnly: getPortCheckIssue(match) === "loopback-only",
+        }
+      : null;
   };
 
   // Static-output reachability, fetched once per static project (server apps
@@ -1235,7 +1303,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
       .then((res) => {
         if (!cancelled) setOutputChecks(res.data ?? []);
       })
-      .catch(() => {
+      .catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
         if (!cancelled) setOutputChecks([]);
       });
     return () => {
@@ -1247,11 +1316,16 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   // form once the domains data has loaded, then clear the one-shot intent so it
   // doesn't reopen on a later visit. Mirrors handleToggleCustomDomain's open.
   useEffect(() => {
-    if (serviceScope || pendingDomainAction !== "add" || domainsData.isLoading) return;
-    setNewDomainPort(projectRuntimePort);
-    setShowCustomDomainSection(true);
+    if (serviceScope || pendingDomainAction !== "add" || domainsData.isLoading || servicesLoading) return;
+    if (hasProjectLevelRouting) {
+      setNewDomainPort(projectRuntimePort);
+      setShowCustomDomainSection(true);
+    } else {
+      setAddRouteError(null);
+      setShowAddRoute(true);
+    }
     setPendingDomainAction(null);
-  }, [pendingDomainAction, domainsData.isLoading, projectRuntimePort, setPendingDomainAction, serviceScope]);
+  }, [pendingDomainAction, domainsData.isLoading, servicesLoading, hasProjectLevelRouting, projectRuntimePort, setPendingDomainAction, serviceScope]);
 
   /**
    * Match a static-output finding to a card by routed path, and say WHICH failure
@@ -1286,6 +1360,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
 
       if (result.success) {
         showToast(interpolate(t.projectSettings.domains.toast.sslRenewed, { hostname }), "success");
+      } else if (result.pending) {
+        showToast(result.message, "info");
       } else {
         showToast(
           result.message || result.error || interpolate(t.projectSettings.domains.toast.sslRenewFailed, { hostname }),
@@ -1294,7 +1370,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         );
       }
     } catch (error) {
-      console.error("Failed to renew SSL:", error);
+      errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/DomainSettings", "Failed to renew SSL:", error);
       // Surface the REAL server-side reason (e.g. "certbot: command not found",
       // ACME DNS/reachability errors) instead of a generic string — the API
       // returns it on the ApiError body and getApiErrorMessage walks it out.
@@ -1328,7 +1404,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         );
       }
     } catch (error) {
-      console.error("Failed to recheck SSL:", error);
+      errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/DomainSettings", "Failed to recheck SSL:", error);
       showToast(getApiErrorMessage(error, interpolate(t.projectSettings.domains.toast.sslRecheckFailed, { hostname })), "error", t.projectSettings.domains.toast.sslTitle);
     } finally {
       setRecheckingDomainId(null);
@@ -1349,7 +1425,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
       setKeyPem("");
       invalidateProjectCaches(id);
     } catch (error) {
-      console.error("Failed to upload certificate:", error);
+      errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/DomainSettings", "Failed to upload certificate:", error);
       showToast(
         getApiErrorMessage(error, interpolate(t.projectSettings.domains.toast.certUploadFailed, { hostname })),
         "error",
@@ -1366,17 +1442,15 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   };
 
   const handleCancelEditingDomains = () => {
+    if (isSavingPublicEndpoints) return;
     setPublicEndpoints(draftPublicEndpoints);
     setIsEditingDomains(false);
   };
 
   // A project with a deployment but NO public route yet has no edge (OpenResty)
   // installed — e.g. a just-migrated image-only services stack, or an
-  // internal-only stack deployed with no domains. OpenResty is only ever
-  // ensured by a DEPLOY (the single routing-ensure pipe, and the only place the
-  // edge-takeover consent modal can show). So adding the FIRST route must kick a
-  // deploy; a normal already-routed project keeps the live best-effort apply
-  // (no redeploy). Self-hosted only — cloud routes via the cloud edge.
+  // internal-only stack deployed with no domains. The first published route
+  // needs the edge consent/install operation. Cloud owns its edge separately.
   const isEdgeless = () =>
     selfHosted &&
     !isCloudProject &&
@@ -1384,13 +1458,35 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
     domainSummaries.length === 0 &&
     !services.some((s) => s.enabled && s.exposed);
 
-  // First route on an edge-less project: instead of a full redeploy, open the
-  // edge-consent flow — it installs/owns OpenResty on the project's server and
-  // applies the routes reload-free (surfacing the SAME 80/443 takeover modal if
-  // a foreign proxy holds them). No container rebuild, so a migrated attach-live
-  // stack is never recreated. The route is already saved when this runs.
-  const publishFirstRoute = async () => {
-    openEdge();
+  // Project and service saves finish through the same inline operation viewer.
+  // Edge setup already verifies domains after preparing the proxy. An existing
+  // edge uses the project's authorized routing/HTTPS retry, never a second ACME
+  // implementation or an app rebuild. DNS-01 setup keeps its explicit flow.
+  const publishSavedRoutes = (
+    wasEdgeless: boolean,
+    routes: readonly RoutingEndpoint[],
+    previous: readonly RoutingEndpoint[],
+    deferHttps = false,
+  ) => {
+    if (!projectData.activeDeploymentId || routes.length === 0) return;
+    if (wasEdgeless) {
+      openEdge();
+      return;
+    }
+    if (deferHttps) return;
+    const previousHosts = new Set(
+      previous.map((route) => resolvePublicEndpointHostname(route, baseDomain)),
+    );
+    const addedCustomDomain = routes.some((route) => {
+      const hostname = resolvePublicEndpointHostname(route, baseDomain);
+      return (
+        route.domainType === "custom" &&
+        !!hostname &&
+        !previousHosts.has(hostname) &&
+        !usesDnsSetup(hostname)
+      );
+    });
+    if (addedCustomDomain) retryRouting();
   };
 
   // Persist a specific ordering of the project's public endpoints. Endpoint
@@ -1401,6 +1497,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   const persistPublicEndpoints = async (
     endpoints: PublicEndpoint[],
     successMessage = t.projectSettings.domains.toast.routingUpdated,
+    options: { deferHttps?: boolean } = {},
   ): Promise<boolean> => {
     const wasEdgeless = isEdgeless();
     const payload = endpoints
@@ -1458,9 +1555,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
       if (id) invalidateProjectCaches(id);
       showToast(successMessage, "success", t.projectSettings.domains.toast.domainsTitle);
       setIsEditingDomains(false);
-      // First route on an edge-less project → deploy to install OpenResty + show
-      // the takeover modal. Navigates away to the build screen.
-      if (wasEdgeless) await publishFirstRoute();
+      publishSavedRoutes(wasEdgeless, payload, draftPublicEndpoints, options.deferHttps);
       return true;
     } catch (error) {
       showToast(getApiErrorMessage(error, t.projectSettings.domains.toast.routingUpdateFailed), "error", t.projectSettings.domains.toast.domainsTitle);
@@ -1471,6 +1566,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   };
 
   const handleSavePublicEndpoints = async () => {
+    if (isSavingPublicEndpoints) return;
     // Free .<baseDomain> domains route through the Openship Cloud edge — block
     // the save (opening the connect-cloud modal) when one is present without a
     // cloud connection, so an edit can't persist a domain that can't route.
@@ -1504,7 +1600,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
   // Per-service domains have no endpoint order to reorder — primary is the
   // domain row's isPrimary flag. Flip it via the API, then reflect locally
   // (exactly one primary per project). getPrimaryByProject picks this up for
-  // the project's canonical URL / favicon / analytics, and it survives
+  // the project's canonical URL / analytics, and it survives
   // redeploys (service route registration preserves an existing isPrimary).
   const handleSetPrimaryServiceDomain = async (summary: DomainSummaryItem) => {
     if (!summary.domainId || summary.isPrimary) return;
@@ -1551,7 +1647,9 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
           ),
         );
         await refreshServices();
-        await Promise.resolve().then(() => onRoutesChanged?.()).catch(() => {});
+        await Promise.resolve().then(() => onRoutesChanged?.()).catch((diagnosticFailure) => {
+          observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
+        });
         if (id) invalidateProjectCaches(id);
         showToast("Route removed.", "success", t.projectSettings.domains.toast.domainsTitle);
         setRemoveTarget(null);
@@ -1593,6 +1691,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
     patch: Partial<ServiceInput>,
   ): Promise<boolean> => {
     const wasEdgeless = isEdgeless();
+    const current = services.find((service) => service.id === serviceId);
+    const previous = current ? configuredServiceEndpoints(current) : [];
     setRouteSavingServiceId(serviceId);
     try {
       const result = await servicesApi.update(id, serviceId, patch);
@@ -1601,14 +1701,20 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
       }
       await refreshServices();
       invalidateProjectCaches(id);
-      await Promise.resolve().then(() => onRoutesChanged?.()).catch(() => {});
+      await Promise.resolve().then(() => onRoutesChanged?.()).catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
+      });
       showToast(t.projectSettings.domains.toast.routingUpdated, "success", t.projectSettings.domains.toast.domainsTitle);
-      // First exposed route on an edge-less project → deploy to install
-      // OpenResty + show the takeover modal (navigates to the build screen).
-      if (wasEdgeless && patch.exposed) await publishFirstRoute();
+      if (current?.enabled && (patch.exposed ?? current.exposed)) {
+        publishSavedRoutes(
+          wasEdgeless,
+          patch.publicEndpoints ?? previous,
+          current.exposed ? previous : [],
+        );
+      }
       return true;
     } catch (error) {
-      console.error("Failed to update service route:", error);
+      errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/DomainSettings", "Failed to update service route:", error);
       showToast(getApiErrorMessage(error, t.projectSettings.domains.toast.routeUpdateFailed), "error");
       return false;
     } finally {
@@ -1626,56 +1732,37 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
 
   const handleAddRoute = async () => {
     setAddRouteError(null);
-    const { domainType, domain, port } = addRouteDraft;
-    // Free *.opsh.io routes only resolve behind the Openship Cloud edge — gate
-    // the add on a cloud connection, identical to handleSaveRoute /
-    // handleSavePublicEndpoints. requireCloud opens the connect modal and
-    // returns false when not connected, so the free route is never persisted.
-    if (domainType === "free" && !(await freeNeedsCloud())) return;
-    const cleanPort = port.trim();
-    if (!/^\d+$/.test(cleanPort) || Number(cleanPort) < 1 || Number(cleanPort) > 65535) {
-      setAddRouteError(t.projectSettings.domains.toast.enterPort);
-      return;
-    }
-    const selectedServiceId = serviceScope?.serviceId || addRouteServiceId;
-    const target = selectedServiceId
-      ? services.find((service) => service.id === selectedServiceId)
-      : findServiceByPort(cleanPort);
+    if (addRouteDraft.some(endpoint => endpoint.domainType === "free") && !(await freeNeedsCloud())) return;
+    const target = addRouteServiceId ? addRouteService : findServiceByPort(addRouteDraft[0]?.port ?? "");
     if (!target) {
       setAddRouteError(t.projectDetail.services.detail.networking.selectService);
       return;
     }
-    const domainValue = domain.trim();
-    if (!domainValue) {
-      setAddRouteError(domainType === "custom" ? t.projectSettings.domains.toast.enterCustom : t.projectSettings.domains.toast.enterSubdomain);
-      return;
-    }
     setAddRouteSaving(true);
     try {
-      const endpoint = validatedPublicEndpointPayload(createPublicEndpoint({
-        port: cleanPort, domainType,
-        domain: domainType === "free" ? domainValue : "",
-        customDomain: domainType === "custom" ? domainValue : "",
-      }), true);
-      if (!endpoint?.port) {
+      const added = addRouteDraft.map(endpoint => validatedPublicEndpointPayload(endpoint, true));
+      if (added.some(endpoint => !endpoint || (!endpoint.redirectTo && !endpoint.port))) {
         setAddRouteError(t.projectSettings.domains.toast.completeEndpoints);
         return;
       }
+      const endpoints = added as ServiceEndpoint[];
       const current = await servicesApi.get(id, target.id);
       if (!current.success) throw new Error(t.projectSettings.domains.toast.routeUpdateFailed);
       const saved = configuredServiceEndpoints(current.service);
-      const hostname = resolvePublicEndpointHostname(endpoint, baseDomain);
-      if (saved.some((route) => resolvePublicEndpointHostname(route, baseDomain) === hostname)) {
-        setAddRouteError(t.projectSettings.domains.add.noWww);
-        return;
+      const hostname = resolvePublicEndpointHostname(endpoints[0], baseDomain);
+      const hosts = new Set(saved.map(route => resolvePublicEndpointHostname(route, baseDomain)));
+      for (const endpoint of endpoints) {
+        const host = resolvePublicEndpointHostname(endpoint, baseDomain);
+        if (hosts.has(host)) {
+          setAddRouteError(t.projectSettings.domains.add.noWww);
+          return;
+        }
+        hosts.add(host);
       }
-      // Explicitly append: a scalar route patch replaces the first route on
-      // that port, which would silently remove an existing domain.
-      const next: ServiceEndpoint = { ...endpoint, port: endpoint.port };
-      const ok = await handleServiceRouteUpdate(target.id, serviceEndpointsPatch([...saved, next]));
+      const ok = await handleServiceRouteUpdate(target.id, serviceEndpointsPatch([...saved, ...endpoints]));
       if (ok) {
         setShowAddRoute(false);
-        setAddRouteDraft({ ...emptyAddRouteDraft, port: portFilter ? String(portFilter) : "" });
+        setEditedRouteDraft(null);
         if (selfHosted && !isCloudProject && hostname?.startsWith("*.")) {
           // The service save owns domain creation. Read its actual row before
           // opening certificate setup; never invent a domain id from the host.
@@ -1708,6 +1795,9 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
     );
   })();
 
+  const routingClaimsByHostname = new Map(
+    (projectData.routingClaims ?? []).map((claim) => [claim.hostname.toLowerCase(), { ...claim, managedByOwner: true }]),
+  );
   // Every configured endpoint gets its own card, including additional domains
   // on the same port and paused services that still need management.
   const serviceRouteCards: Array<{ service: Service; summary: DomainSummaryItem }> = (() => {
@@ -1717,6 +1807,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         const candidate = domainRowsByHostname.get(hostname.toLowerCase());
         const domain =
           candidate?.serviceId && candidate.serviceId !== service.id ? null : candidate;
+        const statusSource = domain ?? routingClaimsByHostname.get(hostname.toLowerCase());
         return [
           {
             service,
@@ -1738,8 +1829,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
               isPrimary: domain?.isPrimary ?? false,
               needsVerify: !!domain && domain.verified === false,
               externalIngress: domain?.externalIngress === true,
-              ...describeDomainStatus(domain, projectData, t, service.enabled && service.exposed),
-              ssl: resolveDomainSsl(hostname, domain, baseDomain, t),
+              ...describeDomainStatus(statusSource, projectData, t, service.enabled && service.exposed),
+              ssl: resolveDomainSsl(hostname, statusSource, baseDomain, t),
             },
           },
         ];
@@ -1787,9 +1878,9 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
 
   /** Cards actually rendered — gates "Set as primary", which needs a choice. */
   const totalRouteCards = serviceRouteCards.length + orphanDomainCards.length;
-  const inServiceScope = (summary: DomainSummaryItem) => !serviceScope || (
-    summary.serviceId === serviceScope.serviceId && (!portFilter || summary.mappedPort === portFilter)
-  );
+  const inServiceScope = (summary: DomainSummaryItem) => serviceScope
+    ? summary.serviceId === serviceScope.serviceId && (!portFilter || summary.mappedPort === portFilter)
+    : !applicationScope || !summary.serviceId;
   const visibleServiceRoutes = serviceRouteCards.filter(({ summary }) => inServiceScope(summary));
   const visibleOrphanRoutes = orphanDomainCards.filter(inServiceScope);
 
@@ -1934,6 +2025,13 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
       <DomainOverviewCard
         key={item.id}
         domain={item}
+        responseRoutes={item.domainId && !isCloudProject && selfHosted &&
+          projectData.deployTarget !== "cluster" && !item.externalIngress && !item.redirectTo &&
+          !item.hostname.toLowerCase().endsWith(`.${baseDomain}`) ? (
+          <DomainResponseRoutes key={item.domainId} projectId={String(id)} domainId={item.domainId} hostname={item.hostname} />
+        ) : undefined}
+        protectionControl={<RouteProtectionButton hostname={item.hostname} projectId={String(id)}
+          unsupported={isCloudProject || projectData.deployTarget === "cluster" || !selfHosted || !!item.externalIngress || item.hostname.endsWith(`.${baseDomain}`) || item.hostname.startsWith("*.")} />}
         menuActions={menuActions}
         sslActionBusy={isRenewing || isRechecking}
         sslActionLabel={
@@ -1963,32 +2061,38 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         onCopy={handleCopy}
         portHint={portHintFor(item.mappedPort, item.serviceId)}
         outputHint={outputHintFor(item.targetPath)}
+        ingressSettings={
+          item.domainId &&
+          projectData.serverId &&
+          !isCloudProject &&
+          !item.hostname.toLowerCase().endsWith(`.${baseDomain}`)
+            ? {
+                serverId: projectData.serverId,
+                onChanged: () => {
+                  invalidateProjectCaches(id);
+                  router.refresh();
+                },
+              }
+            : undefined
+        }
       />
     );
   };
 
   const editingRouteService =
     services.find((service) => service.id === editingRouteServiceId) ?? null;
-  const editingEndpoint = editingRouteService && configuredServiceEndpoints(editingRouteService).find((endpoint) =>
-    resolvePublicEndpointHostname(endpoint, baseDomain) === editingRouteTarget?.hostname.toLowerCase());
   const routeDirty = Boolean(
-    editingEndpoint &&
-      routeDraft &&
-      (routeDraft.domainType !== editingEndpoint.domainType ||
-        routeDraft.domain !== (editingEndpoint.domain ?? "") ||
-        routeDraft.customDomain !== (editingEndpoint.customDomain ?? "") ||
-        routeDraft.exposedPort !== String(editingEndpoint.port)),
+    routeDraft && JSON.stringify(routeDraft.map((route) => validatedPublicEndpointPayload(route, true))) !==
+      JSON.stringify(originalRouteDraft.current.editable.map((route) => validatedPublicEndpointPayload(route, true))),
   );
   const routeSaving = editingRouteService ? routeSavingServiceId === editingRouteService.id : false;
 
   const handleSaveRoute = async () => {
     if (!editingRouteService || !editingRouteTarget || !routeDraft || routeSaving) return;
     // A free route rides the cloud edge — gate the save behind connect-cloud.
-    if (routeDraft.domainType === "free" && !(await freeNeedsCloud())) return;
-    const payload = validatedPublicEndpointPayload(createPublicEndpoint({
-      ...routeDraft, port: routeDraft.exposedPort,
-    }), true);
-    if (!payload?.port || !Number.isInteger(payload.port)) {
+    if (routeDraft.some((route) => route.domainType === "free") && !(await freeNeedsCloud())) return;
+    const payloads = routeDraft.map((route) => validatedPublicEndpointPayload(route, true));
+    if (payloads.some((payload) => !payload || (!payload.redirectTo && (!payload.port || !Number.isInteger(payload.port))))) {
       showToast(t.projectSettings.domains.toast.completeEndpoints, "error");
       return;
     }
@@ -1997,16 +2101,28 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
       const current = await servicesApi.get(id, editingRouteService.id);
       if (!current.success) throw new Error(t.projectSettings.domains.toast.routeUpdateFailed);
       const endpoints = configuredServiceEndpoints(current.service);
-      const index = endpoints.findIndex((endpoint) =>
-        resolvePublicEndpointHostname(endpoint, baseDomain) === editingRouteTarget.hostname.toLowerCase());
-      if (index < 0) throw new Error(t.projectDetail.services.detail.networking.routeChanged);
-      const next: ServiceEndpoint = { ...payload, port: payload.port };
-      const hostname = resolvePublicEndpointHostname(next, baseDomain);
-      if (endpoints.some((endpoint, i) => i !== index && resolvePublicEndpointHostname(endpoint, baseDomain) === hostname)) {
-        throw new Error(t.projectSettings.domains.add.noWww);
+      const original = originalRouteDraft.current.configured;
+      const originalHosts = new Set(original.map((route) => resolvePublicEndpointHostname(route, baseDomain)));
+      for (const route of original) {
+        const saved = endpoints.find((item) => resolvePublicEndpointHostname(item, baseDomain) === resolvePublicEndpointHostname(route, baseDomain));
+        if (!saved || JSON.stringify(validatedPublicEndpointPayload(toEditablePublicEndpoint(saved), true)) !==
+          JSON.stringify(validatedPublicEndpointPayload(route, true))) {
+          throw new Error(t.projectDetail.services.detail.networking.routeChanged);
+        }
       }
-      endpoints[index] = next;
-      const ok = await handleServiceRouteUpdate(editingRouteService.id, serviceEndpointsPatch(endpoints, current.service.exposed));
+      const index = endpoints.findIndex((route) => originalHosts.has(resolvePublicEndpointHostname(route, baseDomain)));
+      const next = endpoints.filter((route) => !originalHosts.has(resolvePublicEndpointHostname(route, baseDomain)));
+      const hosts = new Set(next.map((route) => resolvePublicEndpointHostname(route, baseDomain)));
+      for (const route of payloads) {
+        const hostname = resolvePublicEndpointHostname(route!, baseDomain);
+        if (hosts.has(hostname)) throw new Error(t.projectSettings.domains.add.noWww);
+        hosts.add(hostname);
+      }
+      // An omitted redirect preserves legacy domain-row redirects in service
+      // updates. Explicitly clear it when this editor chooses to serve the app.
+      const edited = (payloads as ServiceEndpoint[]).map((route) => ({ ...route, redirectTo: route.redirectTo ?? "" }));
+      next.splice(index, 0, ...edited);
+      const ok = await handleServiceRouteUpdate(editingRouteService.id, serviceEndpointsPatch(next, current.service.exposed));
       if (ok) setEditingRouteTarget(null);
     } catch (error) {
       showToast(getApiErrorMessage(error, t.projectSettings.domains.toast.routeUpdateFailed), "error");
@@ -2107,7 +2223,8 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
             onChange={(event) => {
               const port = Number(event.target.value) || undefined;
               setPortFilter(port);
-              setAddRouteDraft((draft) => ({ ...draft, port: port ? String(port) : "" }));
+              const selectedPort = port ?? defaultServiceRoutePort(addRouteService);
+              setEditedRouteDraft(addRouteDraft.map(endpoint => ({ ...endpoint, port: String(selectedPort ?? "") })));
             }}
             className="h-9 rounded-xl border border-border/50 bg-card px-3 text-sm text-foreground outline-none focus:border-primary/40">
             <option value="">{t.projectDetail.services.detail.networking.allPorts}</option>
@@ -2243,6 +2360,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
                 </div>
               )}
 
+              {newDomainType === "custom" && <IngressDestinationNotice serverId={projectData.serverId} />}
               {newDomainType === "custom" && (
                 <div className="flex items-center justify-between gap-4 rounded-xl border border-border/50 bg-muted/25 px-4 py-3">
                   <div className="min-w-0">
@@ -2463,7 +2581,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
           onClick={handleCancelEditingDomains}
         >
           <div
-            className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border/60 bg-card shadow-xl"
+            className="flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border/60 bg-card shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-4 border-b border-border/40 px-5 py-4">
@@ -2485,7 +2603,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
               </button>
             </div>
 
-            <div className="px-5 py-5">
+            <fieldset className="min-h-0 min-w-0 overflow-y-auto px-5 py-5" disabled={isSavingPublicEndpoints}>
               <PublicEndpointsCard
                 projectName={projectLabel}
                 endpoints={publicEndpoints}
@@ -2493,12 +2611,10 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
                 runtimePort={publicEndpoints[0]?.port || projectRuntimePort}
                 onChange={(nextEndpoints) => setPublicEndpoints(nextEndpoints)}
                 allowRemoveAll
-                // Canonical redirects are rendered in the box's own vhost, so
-                // they're self-hosted only — a cloud-owned project's routing
-                // belongs to the managed edge (the API refuses it there too).
-                allowRedirects={selfHosted && !isCloudProject}
+                allowRedirects
+                allowWww
               />
-            </div>
+            </fieldset>
 
             <div className="flex items-center justify-end border-t border-border/40 px-5 py-4">
               <button
@@ -2530,7 +2646,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
             {renderEdgeControl()}
             <ActionButton
               label={showAddRoute ? t.projectSettings.domains.addRoute.cancel : t.projectSettings.domains.actions.addDomain}
-              icon={"plus"}
+              icon={showAddRoute ? "close" : "plus"}
               disabled={addRouteSaving || servicesLoading || !!servicesData.error}
               onClick={() => {
                 setAddRouteError(null);
@@ -2541,75 +2657,63 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
           {showAddRoute && (
             <form onSubmit={(event) => { event.preventDefault(); void handleAddRoute(); }} className="mb-4 space-y-3 rounded-xl border border-border/50 bg-muted/20 p-4">
               {!serviceScope && (
-                <select aria-label={t.projectDetail.services.detail.networking.service}
-                  value={addRouteServiceId} disabled={addRouteSaving || servicesLoading}
-                  onChange={(event) => {
-                    const service = services.find((item) => item.id === event.target.value);
-                    setAddRouteServiceId(event.target.value);
-                    const port = service && servicePortTargets(service, baseDomain).find((target) => target.protocol === "tcp" && target.port)?.port;
-                    setAddRouteDraft((draft) => ({ ...draft, port: port ? String(port) : "" }));
+                <CustomSelect
+                  aria-label={t.projectDetail.services.detail.networking.service}
+                  variant="filled"
+                  triggerClassName="bg-muted/60 hover:bg-muted"
+                  value={addRouteServiceId}
+                  disabled={addRouteSaving || servicesLoading}
+                  placeholder={t.projectDetail.services.detail.networking.selectService}
+                  options={[
+                    { value: "", label: t.projectDetail.services.detail.networking.selectService },
+                    ...services.map((service) => ({
+                      value: service.id,
+                      label: service.name,
+                      icon: <ServiceIcon service={service} className="size-4 shrink-0" />,
+                      description: [
+                        service.image,
+                        servicePortTargets(service, baseDomain)
+                          .filter((target) => target.port)
+                          .map((target) => `${target.port}/${target.protocol}`)
+                          .join(", "),
+                      ]
+                        .filter(Boolean)
+                        .join(" · "),
+                    })),
+                  ]}
+                  onChange={(value) => {
+                    const service = services.find((item) => item.id === value);
+                    setChosenServiceId(value);
+                    setAddRouteError(null);
+                    const port = defaultServiceRoutePort(service);
+                    setEditedRouteDraft(addRouteDraft.map(endpoint => ({ ...endpoint, port: String(port ?? "") })));
                   }}
-                  className="h-10 w-full rounded-xl border border-border/50 bg-background px-3 text-sm text-foreground outline-none focus:border-primary/40">
-                  <option value="">{t.projectDetail.services.detail.networking.selectService}</option>
-                  {services.map((service) => <option key={service.id} value={service.id}>{service.name}</option>)}
-                </select>
+                />
               )}
-              <div className="flex items-center gap-2">
-                {(["free", "custom"] as const).map((type) => (
-                  <button
-                    key={type}
-                    type="button"
-                    disabled={addRouteSaving}
-                    onClick={async () => {
-                      if (type === "free" && !(await freeNeedsCloud())) return;
-                      setAddRouteDraft((d) => ({ ...d, domainType: type }));
-                    }}
-                    className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                      addRouteDraft.domainType === type
-                        ? "bg-primary/10 text-primary ring-1 ring-primary/15"
-                        : "bg-muted/40 text-muted-foreground hover:bg-muted/60"
-                    }`}
-                  >
-                    {type === "free" ? t.projectSettings.domains.addRoute.free : t.projectSettings.domains.addRoute.custom}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <div className="flex flex-1 items-center overflow-hidden rounded-xl border border-border/50 bg-background">
-                  <input
-                    value={addRouteDraft.domain}
-                    disabled={addRouteSaving}
-                    aria-label={t.projectSettings.domains.add.domainName}
-                    onChange={(e) => setAddRouteDraft((d) => ({ ...d, domain: e.target.value }))}
-                    placeholder={addRouteDraft.domainType === "custom" ? t.projectSettings.domains.addRoute.customPlaceholder : projectLabel || t.projectSettings.domains.addRoute.defaultServiceName}
-                    className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
-                  />
-                  {addRouteDraft.domainType === "free" && (
-                    <span className="shrink-0 pe-3 text-sm text-muted-foreground">.{baseDomain}</span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[13px] text-muted-foreground">{t.projectSettings.domains.addRoute.port}</span>
-                  <input
-                    value={addRouteDraft.port}
-                    aria-label={t.projectDetail.services.detail.networking.containerPort}
-                    disabled={addRouteSaving}
-                    readOnly={!!serviceScope && !!portFilter}
-                    onChange={(e) => setAddRouteDraft((d) => ({ ...d, port: e.target.value }))}
-                    placeholder={t.projectSettings.domains.addRoute.portPlaceholder}
-                    inputMode="numeric"
-                    className="w-24 rounded-xl border border-border/50 bg-background px-3 py-2.5 text-sm text-foreground outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={addRouteSaving || servicesLoading || !!servicesData.error}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-foreground px-4 py-2.5 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:opacity-50"
-                  >
-                    {addRouteSaving ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="plus" className="size-4" />}
-                    {t.projectSettings.domains.addRoute.submit}
-                  </button>
-                </div>
-              </div>
+              <fieldset disabled={addRouteSaving || servicesLoading}>
+                <PublicEndpointsCard
+                  projectName={projectLabel}
+                  endpoints={addRouteDraft}
+                  hasServer
+                  runtimePort={String(portFilter ?? "")}
+                  ports={addRouteService && servicePortTargets(addRouteService, baseDomain)
+                    .filter(target => target.protocol === "tcp" && target.port).map(target => target.label)}
+                  allowPortEdit={!serviceScope || !portFilter}
+                  onChange={endpoints => {
+                    setChosenServiceId(addRouteServiceId);
+                    setEditedRouteDraft(endpoints);
+                  }}
+                  hideHeader
+                  portInline
+                  allowWww
+                  allowRedirects
+                />
+              </fieldset>
+              <button type="submit" disabled={addRouteSaving || servicesLoading || !!servicesData.error}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-foreground px-4 py-2.5 text-[13px] font-medium text-background hover:bg-foreground/90 disabled:opacity-50">
+                {addRouteSaving ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="plus" className="size-4" />}
+                {t.projectSettings.domains.addRoute.submit}
+              </button>
               {addRouteError && <p className="text-[12px] text-destructive">{addRouteError}</p>}
             </form>
           )}
@@ -2649,29 +2753,13 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
         </div>
       )}
 
-      {/* Routing (rewrites/redirects/headers) — advanced, sits AFTER the
-          domain/route cards so the primary domain list leads the page. */}
-      {!serviceScope && <RoutingConfigCard
-        id={id}
-        initial={projectData.routingConfig}
-        onSaved={(cfg) => setProjectData((prev) => ({ ...prev, routingConfig: cfg }))}
-      />}
-
-      {/* Edge security rules (rate-limit / ban / geo / hotlink) — a distinct
-          feature from the routing config above, but the same kind of edge
-          concern, so it sits right here, collapsed by default. Moved out of the
-          Advanced tab. */}
-      {/* Route rules are a self-hosted-edge feature (local-only endpoints); a
-          cloud-owned project uses the Oblien edge, so hide them for cloud. */}
-      {!serviceScope && !isCloudProject && <RouteRules />}
-
       {editingRouteService && editingRouteTarget && routeDraft && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm"
           onClick={() => !routeSaving && setEditingRouteTarget(null)}
         >
           <div
-            className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border/60 bg-card shadow-xl"
+            className="flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border/60 bg-card shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-4 border-b border-border/40 px-5 py-4">
@@ -2692,29 +2780,26 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
               </button>
             </div>
 
-            <div className="px-5 py-5">
-              <RoutingSettingsCard
-                projectName={projectLabel}
-                domain={routeDraft.domain}
-                customDomain={routeDraft.customDomain}
-                domainType={routeDraft.domainType}
-                ports={servicePortTargets(editingRouteService, baseDomain).filter((target) => target.port && target.protocol === "tcp").map((target) => String(target.port))}
-                exposedPort={routeDraft.exposedPort}
-                disabled={routeSaving}
-                liveUrl={editingRouteTarget.liveUrl}
-                portInline
-                // The card edits the in-memory draft only — the API is hit ONCE
-                // on Save. saveMode="change" reports each edit straight to state
-                // (no per-keystroke/per-toggle request, no inline pill).
-                onDomainTypeChange={async (value) => {
-                  if (value === "free" && !(await freeNeedsCloud())) return;
-                  setRouteDraft((prev) => (prev ? { ...prev, domainType: value } : prev));
-                }}
-                onDomainChange={(value) => setRouteDraft((prev) => (prev ? { ...prev, domain: value } : prev))}
-                onCustomDomainChange={(value) => setRouteDraft((prev) => (prev ? { ...prev, customDomain: value } : prev))}
-                onExposedPortChange={(value) => setRouteDraft((prev) => (prev ? { ...prev, exposedPort: value } : prev))}
-                saveMode="change"
-              />
+            <div className="min-h-0 overflow-y-auto px-5 py-5">
+              <fieldset className="min-w-0" disabled={routeSaving}>
+                <PublicEndpointsCard
+                  projectName={projectLabel}
+                  endpoints={routeDraft}
+                  hasServer
+                  runtimePort={routeDraft.find((route) => !route.redirectTo)?.port || editingRouteService.exposedPort || ""}
+                  ports={servicePortTargets(editingRouteService, baseDomain).filter((target) => target.port && target.protocol === "tcp").map((target) => String(target.port))}
+                  onChange={setRouteDraft}
+                  allowWww
+                  allowRedirects
+                  redirectTargets={[
+                    ...domainSummaries.filter((domain) => !domain.redirectTo).map((domain) => domain.hostname),
+                    ...services.flatMap((service) => configuredServiceEndpoints(service).filter((route) => !route.redirectTo).map((route) => resolvePublicEndpointHostname(route, baseDomain))),
+                  ].filter((host) => !originalRouteDraft.current.configured.some((route) => resolvePublicEndpointHostname(route, baseDomain) === host))}
+                  portInline
+                  hideHeader
+                  saveMode="change"
+                />
+              </fieldset>
               {!editingRouteService.enabled && (
                 <p className="mt-3 text-xs text-warning">
                   {t.projectSettings.domains.editRoute.disabledWarning}
@@ -2815,12 +2900,12 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
                 <UiIcon name="trash" className="size-4" />
               </span>
               <div className="min-w-0">
-                <h3 className="text-[14px] font-semibold text-foreground">Remove route</h3>
+                <h3 className="text-[14px] font-semibold text-foreground">{t.projectSettings.domains.removeRoute.title}</h3>
                 <p className="mt-0.5 break-all text-[12px] text-muted-foreground">{removeTarget.hostname}</p>
               </div>
             </div>
             <p className="px-5 pt-3 text-[12px] leading-relaxed text-muted-foreground">
-              The app keeps running — only this route and its edge registration are removed. You can add it back at any time.
+              {t.projectSettings.domains.removeRoute.description}
             </p>
             <div className="mt-5 flex justify-end gap-2 border-t border-border/40 px-5 py-4">
               <button
@@ -2838,7 +2923,7 @@ export const DomainSettings = ({ serviceScope, onRoutesChanged }: DomainSettings
                 className="inline-flex min-h-9 items-center gap-2 rounded-xl bg-danger-solid px-4 text-[12px] font-medium text-white transition-colors hover:bg-danger-solid/90 disabled:opacity-50"
               >
                 {removing && <UiIcon name="spinner" className="size-4 animate-spin" />}
-                {removing ? "Removing…" : "Remove route"}
+                {removing ? t.projectSettings.domains.removeRoute.removing : t.projectSettings.domains.removeRoute.confirm}
               </button>
             </div>
           </div>
@@ -3027,6 +3112,8 @@ function DiagnosablePill({
 
 function DomainOverviewCard({
   domain,
+  responseRoutes,
+  protectionControl,
   menuActions = [],
   sslActionBusy = false,
   sslActionLabel,
@@ -3042,8 +3129,11 @@ function DomainOverviewCard({
   autoOpenRecords = false,
   portHint,
   outputHint,
+  ingressSettings,
 }: {
   domain: DomainSummaryItem;
+  responseRoutes?: React.ReactNode;
+  protectionControl?: React.ReactNode;
   /** Secondary actions (edit, renew, …) collapsed into a ⋯ menu. Visit is a
    *  plain icon; Verify is a direct inline button below, not a menu item. */
   menuActions?: MenuAction[];
@@ -3065,14 +3155,18 @@ function DomainOverviewCard({
   onCopy?: (text: string) => void | Promise<void>;
   /** Open the records section immediately (used right after a failed verify). */
   autoOpenRecords?: boolean;
-  /** Live port-reachability advisory ("nothing responded on port X"). */
-  portHint?: { port: number; serviceName?: string } | null;
+  /** Live port-reachability advisory, including container-only listeners. */
+  portHint?: PortHint | null;
   /** Live static-output advisory — which of the three static-404 shapes this is. */
   outputHint?: OutputHint | null;
+  ingressSettings?: { serverId: string; onChanged: () => void };
 }) {
   const { t, locale } = useI18n();
   const d = t.projectSettings.domains;
   const canVerify = domain.needsVerify && !!domain.domainId && !!onVerify;
+  const canRetryRouting = !domain.domainId && !!onRetryRouting;
+  const showDiagnosisAction = !!onRetryDiagnosis && !canRetryRouting
+    && !(canVerify && domain.diagnosis?.retryAction === "verify");
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [records, setRecords] = useState<DnsRecord[] | null>(null);
@@ -3095,7 +3189,8 @@ function DomainOverviewCard({
     setRecordsError(false);
     try {
       setRecords(await loadRecords());
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
       setRecordsError(true);
     } finally {
       setRecordsLoading(false);
@@ -3131,6 +3226,7 @@ function DomainOverviewCard({
           <p className="mt-1 text-[12px] text-muted-foreground">{domain.typeLabel}</p>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {protectionControl}
           {domain.liveUrl && !domain.hostname.startsWith("*.") ? (
             <a
               href={domain.liveUrl}
@@ -3143,7 +3239,22 @@ function DomainOverviewCard({
               <UiIcon name="arrow-up-right" className="size-4" />
             </a>
           ) : null}
-          {menuActions.length > 0 ? <DropdownMenu actions={menuActions} align="right" triggerLabel={`${t.projectDetail.services.detail.networking.manage} ${domain.hostname}`} /> : null}
+          {ingressSettings && domain.domainId ? (
+            <DomainIngressMenu
+              domainId={domain.domainId}
+              hostname={domain.hostname}
+              serverId={ingressSettings.serverId}
+              onChanged={ingressSettings.onChanged}
+              actions={menuActions}
+              triggerLabel={`${t.projectDetail.services.detail.networking.manage} ${domain.hostname}`}
+            />
+          ) : menuActions.length > 0 ? (
+            <DropdownMenu
+              actions={menuActions}
+              align="right"
+              triggerLabel={`${t.projectDetail.services.detail.networking.manage} ${domain.hostname}`}
+            />
+          ) : null}
         </div>
       </div>
 
@@ -3210,7 +3321,7 @@ function DomainOverviewCard({
           >
             <p className="text-[12px] font-semibold text-foreground">{d.diagnosis.title}</p>
             <p className="mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-muted-foreground">
-              {domain.diagnosis.message?.trim() || d.diagnosis.reasons[domain.diagnosis.reason]}
+              {localizeDiagnosisMessage(domain.diagnosis.message?.trim(), t.issues?.messages) || d.diagnosis.reasons[domain.diagnosis.reason]}
             </p>
             {domain.diagnosis.message && domain.diagnosis.reason !== "verification" ? (
               <p className="mt-2 text-[12px] leading-relaxed text-muted-foreground">
@@ -3249,7 +3360,7 @@ function DomainOverviewCard({
                 })}
               </p>
             ) : null}
-            {onRetryDiagnosis ? (
+            {showDiagnosisAction ? (
               <button
                 type="button"
                 onClick={onRetryDiagnosis}
@@ -3276,8 +3387,20 @@ function DomainOverviewCard({
             <UiIcon name="warning" className="mt-0.5 size-3.5 shrink-0" />
             <span>
               {portHint.serviceName
-                ? interpolate(d.portHint.bodyService, { service: portHint.serviceName, port: String(portHint.port) })
-                : interpolate(d.portHint.body, { port: String(portHint.port) })}
+                ? interpolate(
+                    portHint.loopbackOnly
+                      ? t.importProject.deploymentProcessing.portAdvisory.loopbackBodyService
+                      : d.portHint.bodyService,
+                    { service: portHint.serviceName, port: String(portHint.port) },
+                  )
+                : interpolate(
+                    portHint.loopbackOnly
+                      ? t.importProject.deploymentProcessing.portAdvisory.loopbackBody
+                      : d.portHint.body,
+                    { port: String(portHint.port) },
+                  )}
+              {portHint.loopbackOnly &&
+                ` ${t.importProject.deploymentProcessing.portAdvisory.loopbackHelp}`}
             </span>
           </div>
         ) : null}
@@ -3298,7 +3421,7 @@ function DomainOverviewCard({
           </div>
         ) : null}
 
-        {!domain.domainId && onRetryRouting ? (
+        {canRetryRouting ? (
           <button
             type="button"
             onClick={onRetryRouting}
@@ -3383,6 +3506,7 @@ function DomainOverviewCard({
           </div>
         ) : null}
       </div>
+      {responseRoutes}
     </div>
   );
 }

@@ -12,13 +12,16 @@
  *
  * The recurring-job callback is in-memory (a Map<jobId, onTick>).
  * BullMQ has the cron schedule + fires at each tick; the worker
- * receives only the jobId and looks up the callback.
+ * receives only the jobId and looks up the callback. Persisted command/system
+ * jobs can also be resolved by a consumer that has not registered them locally.
  */
 
+import { diagnosticTraceparent, observedAllSettled, reportError, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { observeBackground } from "@repo/core/diagnostics/node";
 import { Queue, Worker, type ConnectionOptions } from "bullmq";
 import IORedis from "ioredis";
 import { env } from "../../config/env";
-import type { JobRunner } from "./types";
+import type { JobRunner, JobRunnerStartOptions } from "./types";
 
 const Q_RUN = "backup-run";
 const Q_RECURRING = "backup-recurring";
@@ -42,7 +45,7 @@ export class BullMQJobRunner implements JobRunner {
         enableReadyCheck: false,
       });
       this.connection.on("error", (err) => {
-        console.warn("[job-runner:bullmq] Redis error:", err.message);
+        errorDiagnostics.warn("platform/engine/lib/job-runner/bullmq", "[job-runner:bullmq] Redis error:", err);
       });
     }
     return this.connection;
@@ -54,7 +57,7 @@ export class BullMQJobRunner implements JobRunner {
     return this.getConnection() as unknown as ConnectionOptions;
   }
 
-  async start(opts: { processRun: (runId: string) => Promise<void> }): Promise<void> {
+  async start(opts: JobRunnerStartOptions): Promise<void> {
     if (this.started) return;
     this.started = true;
 
@@ -83,12 +86,12 @@ export class BullMQJobRunner implements JobRunner {
       },
     });
 
-    this.runWorker = new Worker<{ runId: string }>(
+    this.runWorker = new Worker<{ runId: string; traceparent?: string }>(
       Q_RUN,
       async (job) => {
         const { runId } = job.data;
         if (!runId) throw new Error("backup-run job missing runId");
-        await opts.processRun(runId);
+        await observeBackground({ component: "backup-runner", runId, attempt: job.attemptsMade + 1 }, () => opts.processRun(runId), { parent: job.data.traceparent });
       },
       { connection: conn, concurrency: 2, ...queueScope },
     );
@@ -99,32 +102,38 @@ export class BullMQJobRunner implements JobRunner {
         const { jobId } = job.data;
         const cb = this.recurringCallbacks.get(jobId);
         if (!cb) {
-          // Stale schedule — onTick was unregistered before the tick.
-          // Removing the BullMQ repeatable would be ideal but the
-          // worker only sees the job; the caller's removeRecurring
-          // handles it on the next sync.
+          // The job may have been created on another API replica. The shared
+          // resolver checks the current row; deleted/disabled schedules no-op.
+          await observeBackground({ component: "job-runner", jobId, attempt: job.attemptsMade + 1 }, async () => { await opts.processRecurring?.(jobId); });
           return;
         }
-        await cb();
+        await observeBackground({ component: "job-runner", jobId, attempt: job.attemptsMade + 1 }, cb);
       },
       { connection: conn, concurrency: 4, ...queueScope },
     );
 
     this.runWorker.on("failed", (job, err) =>
-      console.error(`[job-runner:bullmq:run] job ${job?.id} failed:`, err.message),
+      reportError(err, { kind: "background", component: "backup-runner", runId: job?.data.runId, attempt: job ? job.attemptsMade : undefined, handled: true }),
     );
     this.recurringWorker.on("failed", (job, err) =>
-      console.error(`[job-runner:bullmq:recurring] job ${job?.id} failed:`, err.message),
+      reportError(err, { kind: "background", component: "job-runner", jobId: job?.data.jobId, attempt: job ? job.attemptsMade : undefined, handled: true }),
     );
+    // Queue transport failures are EventEmitter errors, not rejected processors.
+    const onQueueError = (error: Error) => { reportError(error, { kind: "background", component: "job-queue", handled: true }); };
+    this.runWorker.on("error", onQueueError);
+    this.recurringWorker.on("error", onQueueError);
+    this.runQueue.on("error", onQueueError);
+    this.recurringQueue.on("error", onQueueError);
   }
 
   async shutdown(_deadlineMs = 30_000): Promise<void> {
-    await Promise.allSettled([this.runWorker?.close(), this.recurringWorker?.close()]);
-    await Promise.allSettled([this.runQueue?.close(), this.recurringQueue?.close()]);
+    await observedAllSettled([this.runWorker?.close(), this.recurringWorker?.close()], "platform/engine/lib/job-runner/bullmq");
+    await observedAllSettled([this.runQueue?.close(), this.recurringQueue?.close()], "platform/engine/lib/job-runner/bullmq");
     if (this.connection) {
       try {
         this.connection.disconnect();
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "platform/engine/lib/job-runner/bullmq");
         // best-effort
       }
       this.connection = null;
@@ -134,9 +143,10 @@ export class BullMQJobRunner implements JobRunner {
 
   async enqueueRun(runId: string): Promise<void> {
     if (!this.runQueue) throw new Error("BullMQJobRunner not started");
+    const traceparent = diagnosticTraceparent();
     await this.runQueue.add(
       "run",
-      { runId },
+      { runId, ...(traceparent ? { traceparent } : {}) },
       {
         jobId: runId, // dedupe replays of the same runId
         attempts: 3,
@@ -154,11 +164,13 @@ export class BullMQJobRunner implements JobRunner {
     this.recurringCallbacks.set(opts.jobId, opts.onTick);
 
     // Remove any existing repeatable with the same jobId so cron edits
-    // take effect. BullMQ keys repeatables by `pattern + jobId`; we
-    // iterate to find a match.
+    // take effect. BullMQ stores repeatables under an opaque hashed key
+    // and getRepeatableJobs() reports the job name, not the id (its `id`
+    // is null/undefined), so match on the name — scheduleRecurring adds
+    // the job under its jobId as the name.
     const repeatables = await this.recurringQueue.getRepeatableJobs();
     for (const r of repeatables) {
-      if (r.id === opts.jobId) {
+      if (r.name === opts.jobId) {
         await this.recurringQueue.removeRepeatableByKey(r.key);
       }
     }
@@ -179,7 +191,7 @@ export class BullMQJobRunner implements JobRunner {
     if (!this.recurringQueue) return;
     const repeatables = await this.recurringQueue.getRepeatableJobs();
     for (const r of repeatables) {
-      if (r.id === jobId) await this.recurringQueue.removeRepeatableByKey(r.key);
+      if (r.name === jobId) await this.recurringQueue.removeRepeatableByKey(r.key);
     }
   }
 

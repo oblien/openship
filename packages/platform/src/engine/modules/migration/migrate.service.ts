@@ -14,16 +14,17 @@
  * separate step so the user reviews before anything on the server changes.
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import { repos, restoreSubgraph, PkCollisionError, type Service } from "@repo/db";
-import { slugify, safeErrorMessage, mergeAdvanced, looksLikeSecretKey } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, slugify, safeErrorMessage, mergeAdvanced, looksLikeSecretKey, ValidationError } from "@repo/core";
 import { buildNetworkAliases, type ContainerInfo, type ContainerStatus } from "@repo/adapters";
 import { serviceAliasExtras } from "../../lib/deployable-service";
 import { COMPOSE_SENTINEL } from "../../lib/container-ref";
 import { isControlPlaneProject } from "../../lib/resource-access";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { ensureProject, createServicesProjectWithId } from "../projects/project-crud.service";
-import { getFileContent } from "../github/github.service";
+import { gitRepository } from "../git/provider";
 import {
   blockingComposeFields,
   describeBlockingComposeFields,
@@ -32,7 +33,7 @@ import {
 } from "../../lib/compose-parser";
 import { unmaskEnv } from "../../lib/secret-env";
 import { encrypt } from "../../lib/encryption";
-import { createServerDockerRuntime } from "../../lib/deployment-runtime";
+import { createMigrationDockerRuntime as createServerDockerRuntime } from "./migration-runtime";
 import { sshManager } from "../../lib/ssh-manager";
 import { readProjectSnapshot } from "../../lib/openship-manifest";
 import { discoverServerStack } from "./docker-inspect.service";
@@ -72,15 +73,16 @@ export type RepoComposeService = Omit<ComposeService, "environmentMeta">;
  * Parse a LINKED repo's docker-compose into its services, so the migrate wizard
  * can map each discovered running container to a compose service (the matched
  * service's build context becomes that service's source subpath). Reads the file
- * over the GitHub REST API — no clone. Returns [] when the repo has no compose
+ * through the source provider — no clone. Returns [] when the repo has no compose
  * file (or invalid YAML): the repo still links at project level, the map is just
- * empty. GitHub only (v1).
+ * empty.
  */
 export async function parseRepoCompose(
   ctx: RequestContext,
   owner: string,
   repo: string,
   branch?: string,
+  provider = DEFAULT_GIT_PROVIDER,
 ): Promise<RepoComposeService[]> {
   // NB: we deliberately do NOT read the repo's `.env` for `${VAR}` interpolation.
   // Secrets live in Openship's ENCRYPTED env store — captured from the running
@@ -88,12 +90,14 @@ export async function parseRepoCompose(
   // never a committed repo file. Pulling a `.env` here would pin those values
   // as service overrides, hiding later rotations in the project store. A bare
   // `${VAR}` without an inline default resolves to "" and defers to that store.
+  const repository = gitRepository(ctx, { provider, namespace: owner, name: repo });
   for (const file of REPO_COMPOSE_FILES) {
     let content: string | null = null;
     try {
-      const res = await getFileContent(ctx, owner, repo, file, { branch });
+      const res = await repository.file(file, branch);
       content = res?.content ?? null;
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service");
       continue; // not found at this name → try the next
     }
     if (!content) continue;
@@ -115,6 +119,7 @@ export async function parseRepoCompose(
         ({ environmentMeta: _meta, ...service }) => service,
       );
     } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/migration/migrate.service");
       // RETHROWN, not swallowed. Returning [] showed the wizard's mapping step an empty
       // repo-service list with no reason why — issue #339's symptom, which the native path
       // fixed the same way. A blocking key (above) surfaces through here too: the file is
@@ -258,6 +263,12 @@ function normalizeHostPorts(ports: string[]): {
   return { ports: out, stripped };
 }
 
+function assertImportableGpus(services: readonly DiscoveredService[]): void {
+  for (const service of services) {
+    if (service.gpuImportError) throw new ValidationError(service.gpuImportError);
+  }
+}
+
 /**
  * Map selected discovered services → compose service rows for `syncFromCompose`.
  * Shared by adopt AND re-import so the two paths can't drift: unique names,
@@ -308,6 +319,7 @@ export function buildAdoptedServiceRows(
   handover: Record<string, string>;
 } {
   const adoptedNames = selected ?? new Set(chosen.map((s) => s.name));
+  assertImportableGpus(chosen);
   const nameCounts = new Map<string, number>();
   const firstUnique = new Map<string, string>(); // discovered name → FINAL row name
   const renames: Record<string, string> = {};
@@ -440,13 +452,15 @@ export function buildAdoptedServiceRows(
        * differently — the `newRows` branch below already passes `rs.advanced` wholesale.
        *
        * Order is deliberate: healthcheck and resources come from the LIVE container (the
-       * whole adopt model), and they must win over whatever the file claims. Everything
-       * else can only come from the repo spec, because live inspect doesn't report it.
+       * whole adopt model), and they must win over whatever the file claims. GPU settings
+       * also come from live inspect; an empty snapshot clears stale declarations.
        */
       advanced: (() => {
         const merged = mergeAdvanced(repo?.advanced, {
           ...(s.healthcheck ? { healthcheck: s.healthcheck } : {}),
           ...(s.resources ? { resources: s.resources } : {}),
+          ...(s.gpu ? { gpus: s.gpu.gpus ?? null, runtime: s.gpu.runtime ?? null } : {}),
+          ...(s.shmSize !== undefined ? { shmSize: s.shmSize } : {}),
         });
         return Object.keys(merged).length > 0 ? merged : undefined;
       })(),
@@ -476,6 +490,8 @@ async function saveImportedEnvironments(
 
 export async function adoptServerStack(opts: {
   serverId: string;
+  targetServerId?: string;
+  ctx?: import("../../../context").ExecutionContext;
   organizationId: string;
   projectName: string;
   serviceNames: string[];
@@ -573,13 +589,16 @@ export async function adoptServerStack(opts: {
   // A container that was originally built from source still RUNS an image on the
   // host, so we adopt that image rather than rebuild — see the mapping below.
   const anyBuild = chosen.some((s) => !s.image && Boolean(s.build));
+  assertImportableGpus(chosen);
   const ensureBody: EnsureBody = {
     name: projectName,
     projectType: "services",
     hasServer: true,
     hasBuild: anyBuild,
+    serverId: opts.targetServerId ?? serverId,
   };
-  const { project_id, created } = await ensureProject(ensureBody, organizationId);
+  const { project_id, created } = await ensureProject(ensureBody, organizationId, opts.ctx,
+    opts.targetServerId && opts.targetServerId !== serverId ? { mustCreate: true } : undefined);
 
   // `ensureProject` REUSES a project whose slug matches the name, and
   // slugify("Openship") is the control-plane self-app's own slug — so naming a
@@ -760,7 +779,7 @@ async function readAttachPlacements(
       let hostPort: number | undefined;
       let hostPorts: Record<string, number> | null | undefined;
       if (disc?.containerId) {
-        const info = await rt.getContainerInfo(disc.containerId).catch(() => null);
+        const info = await rt.getContainerInfo(disc.containerId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service"); return null; });
         if (info) {
           ({ status, ip, hostPort } = info);
           hostPorts = durableHostPorts(info.hostPortByContainerPort);
@@ -772,7 +791,7 @@ async function readAttachPlacements(
       // from an unchanged one, an adopted stack reported "up to date" forever. Best-effort:
       // a locally-built image has no RepoDigests, which is a legitimate undefined.
       const imageDigest = disc?.image
-        ? await rt.resolveImageDigest?.(disc.image).catch(() => undefined)
+        ? await rt.resolveImageDigest?.(disc.image).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service"); return undefined; })
         : undefined;
       return {
         service,
@@ -913,7 +932,9 @@ async function reattachRuntime(opts: {
     });
     return ok ? depId : null;
   } finally {
-    await rt.dispose().catch(() => {});
+    await rt.dispose().catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service");
+    });
   }
 }
 
@@ -986,7 +1007,9 @@ export async function attachLiveRuntime(opts: {
       extraMeta: { adoptLive: true },
     });
   } finally {
-    await rt.dispose().catch(() => {});
+    await rt.dispose().catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service");
+    });
   }
 }
 
@@ -1028,7 +1051,9 @@ export async function joinReusedContainersToGroup(opts: {
       .filter((m) => m.containerId.length > 0);
     await rt.joinServiceGroupContainers(slug, members);
   } finally {
-    await rt.dispose().catch(() => {});
+    await rt.dispose().catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service");
+    });
   }
 }
 
@@ -1051,7 +1076,7 @@ async function refreshRestoredRuntime(
   try {
     const states: ContainerStatus[] = [];
     for (const sd of sdeps) {
-      const info = await rt.getContainerInfo(sd.containerId!).catch(() => null);
+      const info = await rt.getContainerInfo(sd.containerId!).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service"); return null; });
       const status: ContainerStatus = info?.status ?? "missing";
       states.push(status);
       // A NARROW write, not the full-row upsert. `upsertServiceDeployment` assigns EVERY
@@ -1073,7 +1098,9 @@ async function refreshRestoredRuntime(
     }
     await repos.deployment.updateStatus(deploymentId, deriveDeploymentStatus(states));
   } finally {
-    await rt.dispose().catch(() => {});
+    await rt.dispose().catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service");
+    });
   }
 }
 
@@ -1093,7 +1120,7 @@ async function restoreFromSnapshot(opts: {
   const { serverId, organizationId, projectId } = opts;
   const dump = await sshManager
     .withExecutor(serverId, (exec) => readProjectSnapshot(exec, projectId))
-    .catch(() => null);
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service"); return null; });
   // Only restore a snapshot that IS this project's (guards a stale/mismatched file).
   if (!dump || dump.scope.kind !== "project" || dump.scope.projectId !== projectId) return null;
 
@@ -1111,9 +1138,11 @@ async function restoreFromSnapshot(opts: {
   const project = await repos.project.findById(projectId);
   const deploymentId = project ? (await findActiveDeployment(project))?.id ?? null : null;
   if (deploymentId) {
-    await refreshRestoredRuntime(serverId, organizationId, deploymentId).catch(() => {});
+    await refreshRestoredRuntime(serverId, organizationId, deploymentId).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service");
+    });
   }
-  const svcRows = await repos.service.listByProject(projectId).catch(() => []);
+  const svcRows = await repos.service.listByProject(projectId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migrate.service"); return []; });
   return {
     projectId,
     slug: project?.slug ?? "",
@@ -1184,6 +1213,7 @@ export async function reimportOpenshipProject(opts: {
     throw new Error("None of the selected services were found on the server.");
   }
 
+  assertImportableGpus(chosen);
   const name = projectName?.trim() || group.suggestedName;
   const anyBuild = chosen.some((s) => !s.image && Boolean(s.build));
   const created = await createServicesProjectWithId({
@@ -1228,7 +1258,7 @@ export async function reimportOpenshipProject(opts: {
       createdServices,
     });
   } catch (err) {
-    console.warn(`[reimport] live re-attach failed (records-only): ${safeErrorMessage(err)}`);
+    errorDiagnostics.warn("platform/engine/modules/migration/migrate.service", `[reimport] live re-attach failed (records-only): ${safeErrorMessage(err)}`, err);
   }
 
   return {

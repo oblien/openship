@@ -1,5 +1,7 @@
 "use client";
 
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -18,13 +20,31 @@ import { NetworkSetupConfirmation } from "./NetworkSetupConfirmation";
 import { NetworkStreamNotice } from "./NetworkStreamNotice";
 
 /** Inline, durable setup; reconnecting only reads progress and never restarts installation. */
-export function ClusterRuntimePanel({
+export function ClusterRuntimePanel(props: {
+  cluster: ComputeCluster;
+  canManage: boolean;
+  embedded?: boolean;
+  onReadyChange?: (ready: boolean) => void;
+}) {
+  if (!props.cluster.network) return null;
+  return (
+    <NativeClusterRuntimePanel
+      {...props}
+      cluster={{ ...props.cluster, network: props.cluster.network }}
+    />
+  );
+}
+
+function NativeClusterRuntimePanel({
   cluster,
   canManage,
   onReadyChange,
+  embedded = false,
 }: {
-  cluster: ComputeCluster;
+  cluster: ComputeCluster & { network: NonNullable<ComputeCluster["network"]> };
   canManage: boolean;
+  /** Workload setup does not offer infrastructure removal or leave its draft. */
+  embedded?: boolean;
   onReadyChange?: (ready: boolean) => void;
 }) {
   const { t } = useI18n();
@@ -103,7 +123,11 @@ export function ClusterRuntimePanel({
       // A lost POST response may already have started work. Read its durable state once.
       try {
         receive(await computeClustersApi.runtime(cluster.id));
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(
+          diagnosticFailure,
+          "dashboard/components/servers/clusters/ClusterRuntimePanel",
+        );
         /* Preserve the action's original error. */
       }
     } finally {
@@ -173,7 +197,7 @@ export function ClusterRuntimePanel({
                   {t.servers.clusters.retry}
                 </Button>
               )}
-              {runtime && !available && !running && (
+              {!embedded && runtime && !available && !running && (
                 <Button
                   variant="ghost"
                   disabled={busy}
@@ -214,13 +238,15 @@ export function ClusterRuntimePanel({
             {runtime?.status === "ready" && (
               <div className="mt-4 space-y-3">
                 <p className="text-sm text-muted-foreground">{c.readyHint}</p>
-                <Link
-                  href="/projects"
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
-                >
-                  {c.scaleProject}
-                  <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
-                </Link>
+                {!embedded && (
+                  <Link
+                    href="/projects"
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+                  >
+                    {c.scaleProject}
+                    <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
+                  </Link>
+                )}
                 {runtime.verifiedAt && (
                   <p className="text-xs text-muted-foreground">
                     {c.lastChecked}{" "}
@@ -314,7 +340,7 @@ export function ClusterRuntimePanel({
         !available &&
         (runtime.status === "ready" ? (
           <details className="rounded-2xl bg-card p-5">
-            <summary className="cursor-pointer text-sm font-medium">{c.details}</summary>
+            <DisclosureSummary className="cursor-pointer text-sm font-medium">{c.details}</DisclosureSummary>
             <div className="mt-4">
               <NetworkSetupProgress
                 hosts={runtime.plan.hosts}

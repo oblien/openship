@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const projectRepo = vi.hoisted(() => ({ findById: vi.fn() }));
 const serviceRepo = vi.hoisted(() => ({ listByProject: vi.fn() }));
-const deploymentRepo = vi.hoisted(() => ({ findById: vi.fn(), updateStatus: vi.fn() }));
+const deploymentRepo = vi.hoisted(() => ({
+  findById: vi.fn(),
+  updateStatus: vi.fn(),
+  clearRoutingWarning: vi.fn(),
+  listPendingRoleHandovers: async () => [],
+}));
 const domainRepo = vi.hoisted(() => ({ listByProject: vi.fn(), update: vi.fn() }));
 
 const edgeProxy = vi.hoisted(() => vi.fn());
@@ -34,6 +39,12 @@ vi.mock("@repo/adapters", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/adapters")>();
   return { ...actual, edgeProxy, checkEdge };
 });
+
+// Activity ownership and cross-controller exclusion have their own integration
+// suite. These cases exercise the routing writer and warning transitions.
+vi.mock("@repo/platform/engine/lib/cloud-workspace-lock", () => ({
+  withCloudWorkspaceActivity: async (_id: unknown, work: () => Promise<unknown>) => work(),
+}));
 
 vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({ sshManager: { withExecutor } }));
 
@@ -97,7 +108,7 @@ describe("retryProjectRouting — safe self-heal", () => {
     projectRepo.findById.mockResolvedValue({
       id: "proj_1",
       organizationId: "org_1",
-      cloudWorkspaceId: null,
+      workspaceId: null,
       serverId: "srv_1",
       activeDeploymentId: "dep_1",
     });
@@ -205,13 +216,11 @@ describe("retryProjectRouting — safe self-heal", () => {
       },
     });
     const verifyDomains = vi.fn(async () => {
-      expect(deploymentRepo.updateStatus).not.toHaveBeenCalled();
+      expect(deploymentRepo.clearRoutingWarning).not.toHaveBeenCalled();
       return [];
     });
     expect(await retryProjectRouting("proj_1", "org_1", { verifyDomains })).toEqual({ ok: true });
-    expect(deploymentRepo.updateStatus).toHaveBeenCalledExactlyOnceWith("dep_1", "ready", {
-      meta: { serverId: "srv_1", deployTarget: "server" },
-    });
+    expect(deploymentRepo.clearRoutingWarning).toHaveBeenCalledExactlyOnceWith("dep_1");
   });
 
   it("keeps a skipped domain's diagnosis visible even when the edge itself is healthy (#879)", async () => {
@@ -298,7 +307,7 @@ describe("retryProjectRouting — safe self-heal", () => {
     projectRepo.findById.mockResolvedValue({
       id: "proj_1",
       organizationId: "org_1",
-      cloudWorkspaceId: null,
+      workspaceId: null,
       serverId: null,
       activeDeploymentId: "dep_1",
     });
@@ -381,12 +390,13 @@ describe("retryProjectRouting — safe self-heal", () => {
     expect(await retryProjectRouting("proj_1", "org_1")).toEqual({ ok: true });
   });
 
-  it.each([null, "ws_1"])("repairs native Cloud routing with workspace binding %s and never configures a server edge", async (cloudWorkspaceId) => {
+  it("repairs managed Cloud routing without configuring a server edge", async () => {
+    const workspaceId = "owner_1";
     projectRepo.findById.mockResolvedValue({
       id: "proj_1",
       organizationId: "org_1",
-      cloudWorkspaceId,
-      serverId: null,
+      workspaceId,
+      serverId: "managed-server",
       activeDeploymentId: "dep_1",
     });
     deploymentRepo.findById.mockResolvedValue({
@@ -404,11 +414,11 @@ describe("retryProjectRouting — safe self-heal", () => {
     expect(syncManagedEdgeRoutes).not.toHaveBeenCalled();
     expect(reconcileServerEdge).not.toHaveBeenCalled();
     expect(withExecutor).not.toHaveBeenCalled();
-    expect(deploymentRepo.updateStatus).toHaveBeenCalledWith("dep_1", "ready", { meta: { deployTarget: "cloud" } });
+    expect(deploymentRepo.clearRoutingWarning).toHaveBeenCalledExactlyOnceWith("dep_1");
   });
 
-  it("preserves a failed native Cloud port update instead of clearing its warning", async () => {
-    projectRepo.findById.mockResolvedValue({ id: "proj_1", organizationId: "org_1", cloudWorkspaceId: null, activeDeploymentId: "dep_1" });
+  it("preserves a failed managed Cloud port update instead of clearing its warning", async () => {
+    projectRepo.findById.mockResolvedValue({ id: "proj_1", organizationId: "org_1", workspaceId: null, activeDeploymentId: "dep_1" });
     deploymentRepo.findById.mockResolvedValue({
       id: "dep_1", projectId: "proj_1", organizationId: "org_1", status: "ready",
       meta: { deployTarget: "cloud" },
@@ -439,25 +449,23 @@ describe("retryProjectRouting — safe self-heal", () => {
   });
 
   it("repairs Cloud Docker routes and clears the warning only after a successful apply", async () => {
-    projectRepo.findById.mockResolvedValue({ id: "proj_1", organizationId: "org_1", cloudWorkspaceId: "ws_1", activeDeploymentId: "dep_1" });
+    projectRepo.findById.mockResolvedValue({ id: "proj_1", organizationId: "org_1", workspaceId: "owner_1", serverId: "managed-server", activeDeploymentId: "dep_1" });
     deploymentRepo.findById.mockResolvedValue({
       id: "dep_1", projectId: "proj_1", organizationId: "org_1", status: "ready",
-      meta: { deployTarget: "cloud", cloudDockerWorkspace: { projectId: "proj_1", workspaceId: "ws_1" }, edgeUnsynced: true, deployWarning: "Previous route failure" },
+      meta: { deployTarget: "cloud", managedServer: { projectId: "proj_1", workspaceId: "ws_1", ownerWorkspaceId: "owner_1" }, edgeUnsynced: true, deployWarning: "Previous route failure" },
     });
 
     expect(await retryProjectRouting("proj_1", "org_1")).toEqual({ ok: true });
     expect(applyProjectRouting).toHaveBeenCalledWith("proj_1", expect.objectContaining({ onWarning: expect.any(Function) }));
-    expect(deploymentRepo.updateStatus).toHaveBeenCalledWith("dep_1", "ready", {
-      meta: { deployTarget: "cloud", cloudDockerWorkspace: { projectId: "proj_1", workspaceId: "ws_1" } },
-    });
+    expect(deploymentRepo.clearRoutingWarning).toHaveBeenCalledExactlyOnceWith("dep_1");
     expect(withExecutor).not.toHaveBeenCalled();
   });
 
   it("keeps Cloud Docker routing failures visible for another retry", async () => {
-    projectRepo.findById.mockResolvedValue({ id: "proj_1", organizationId: "org_1", cloudWorkspaceId: "ws_1", activeDeploymentId: "dep_1" });
+    projectRepo.findById.mockResolvedValue({ id: "proj_1", organizationId: "org_1", workspaceId: "owner_1", serverId: "managed-server", activeDeploymentId: "dep_1" });
     deploymentRepo.findById.mockResolvedValue({
       id: "dep_1", projectId: "proj_1", organizationId: "org_1", status: "ready",
-      meta: { deployTarget: "cloud", cloudDockerWorkspace: { projectId: "proj_1", workspaceId: "ws_1" } },
+      meta: { deployTarget: "cloud", managedServer: { projectId: "proj_1", workspaceId: "ws_1", ownerWorkspaceId: "owner_1" } },
     });
     applyProjectRouting.mockImplementationOnce(async (_id, options) => options.onWarning("Cloud route could not be applied"));
 

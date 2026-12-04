@@ -19,7 +19,7 @@
   "actionAdopt": "Repoint",
   "actionInSync": "In place",
   "actionConflict": "Conflict",
-  "conflictNote": "Not managed by Openship — remove it or set this record manually.",
+  "conflictNote": "Not managed by OpenShip — remove it or set this record manually.",
   "outcomeApplied": "Applied",
   "outcomeSkipped": "Skipped",
   "outcomeFailed": "Failed",
@@ -30,6 +30,7 @@
   "currentValue": "Current value",
   "desiredValue": "New value",
   "checkAgain": "Check again",
+  "providerSetup": "Configure with a DNS provider",
   "manualSetup": "Manual DNS setup",
   "recordsFailed": "Couldn't load DNS records. Please retry.",
   "connection": {

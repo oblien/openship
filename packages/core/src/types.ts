@@ -56,7 +56,7 @@ export type DeployTarget = "local" | "server" | "cloud" | "cluster";
  * A project's deploy target, derived from its durable infrastructure bindings.
  *
  * There is deliberately no `deployTarget` column — see the schema notes on
- * `project.cloudWorkspaceId` and `project.serverId`, which already determine this fact;
+ * `project.workspaceId` and `project.serverId`, which already determine this fact;
  * storing it too would be a second source of truth for the same thing. This function is
  * where that rule lives, so the access URL, the payload the deploy wizard hydrates from,
  * and the deploy resolver cannot drift into disagreeing about where a project runs.
@@ -65,11 +65,11 @@ export type DeployTarget = "local" | "server" | "cloud" | "cluster";
  * first-class, separately pickable target.
  */
 export function deriveProjectDeployTarget(project: {
-  cloudWorkspaceId?: string | null;
+  workspaceId?: string | null;
   serverId?: string | null;
   clusterId?: string | null;
 }): DeployTarget {
-  if (project.cloudWorkspaceId) return "cloud";
+  if (project.workspaceId) return "cloud";
   if (project.clusterId) return "cluster";
   if (project.serverId) return "server";
   return "local";
@@ -141,6 +141,30 @@ export type ComposeHealthcheck = {
   startPeriod?: string;
   disable?: boolean;
 };
+
+/**
+ * GPU request authored in a compose file (`deploy.resources.reservations.devices` with a `gpu`
+ * capability, or the short form `gpus: all`). Docker has no "GPU" field of its own: what it takes is
+ * `HostConfig.DeviceRequests`, and that is what the Docker runtime builds from this (see
+ * `toDeviceRequests` in the adapters). Compose spells the count as an integer or the word `all`.
+ *
+ * Only NVIDIA is supported. Unsupported drivers are refused, never silently dropped.
+ */
+export interface ComposeGpu {
+  /** Device driver. Only `nvidia` is supported. */
+  driver?: string;
+  /** `"all"` or a non-negative integer. Mutually exclusive with `deviceIds`. */
+  count?: "all" | number;
+  /** Specific GPU ids/UUIDs (compose `device_ids`). */
+  deviceIds?: string[];
+  /** Compose `capabilities`, e.g. `["gpu"]`, `["gpu","compute","utility"]`. */
+  capabilities?: string[];
+  /** Driver options from Compose's device reservation. */
+  options?: Record<string, string>;
+}
+
+/** Live Docker GPU configuration; an empty object records that neither was set. */
+export type ComposeGpuConfig = Pick<ComposeAdvanced, "gpus" | "runtime">;
 
 /**
  * Extended compose fields that don't warrant their own first-class columns.
@@ -239,6 +263,9 @@ export type ComposeAdvancedPatch = {
 };
 
 export type ComposeAdvanced = {
+  /** Long-form Compose startup conditions; short-form dependencies only require
+   * container startup. Kept with the imported service snapshot. */
+  dependsOnConditions?: Record<string, "service_started" | "service_healthy" | "service_completed_successfully">;
   /**
    * Provenance for a Compose `image:` expression. `resolved` remains in the
    * service's ordinary `image` column for display and rollback snapshots; this
@@ -257,6 +284,23 @@ export type ComposeAdvanced = {
      * overlaid. Used only to recognize an untouched legacy scan during the
      * one-time provenance migration. */
     sourceValue?: string;
+  };
+  /**
+   * Provenance for a Compose `command:` expression (#1613), mirroring
+   * `imageTemplate` above: the parser stores the authored expression, and
+   * deploy re-evaluates it against the final env instead of freezing the
+   * scan-time value. String-form commands keep the raw string; list-form
+   * commands keep one expression per argv element, so quoting survives.
+   * `sourceValue` is the display string the scan produced (the value stored
+   * in `command`), so the drift merge can compare it directly.
+   */
+  commandTemplate?: {
+    expression: string | string[];
+    unresolvedVariables: string[];
+    sourceValue?: string;
+    /** Referenced Compose-adjacent .env defaults, kept internal like the
+     * resolved command. They interpolate Cmd without exporting extra variables. */
+    sourceEnvironment?: Record<string, string>;
   };
   /**
    * Environment keys whose stored inline value is the original Compose
@@ -321,8 +365,23 @@ export type ComposeAdvanced = {
    * value — so a service that declares its own limit now overrides the project
    * default at deploy time. `0`/absent = inherit the project (see
    * UNLIMITED_RESOURCES in ./resources).
+   *
+   * `swapDisabled` is a Docker-only opt-in (HostConfig.MemorySwap = Memory)
+   * that requires a positive effective memory limit. It is NOT compose-owned:
+   * compose has no equivalent, so imported services leave it alone.
    */
-  resources?: { cpuCores?: number; memoryMb?: number };
+  resources?: { cpuCores?: number; memoryMb?: number; swapDisabled?: boolean };
+  /**
+   * GPU this service asks for (compose `deploy.resources.reservations.devices` / `gpus`). Absent = no GPU.
+   * Compose-owned: dropping it from the file must release the GPU, so it is swept in
+   * COMPOSE_OWNED_ADVANCED_KEYS. A target without a GPU gets a PREFLIGHT WARNING, not a refusal (the
+   * operator may have a GPU the probe cannot see; Docker itself still rejects the create if not).
+   */
+  gpus?: ComposeGpu | ComposeGpu[];
+  /** Legacy NVIDIA runtime. Preserve NVIDIA_VISIBLE_DEVICES; this is not `gpus: all`. */
+  runtime?: "nvidia";
+  /** Private /dev/shm capacity in bytes (Compose shm_size). Does not enable host IPC. */
+  shmSize?: number;
   /**
    * Compose `network_mode` — the network namespace this service SHARES instead of
    * getting its own. `"none"`, `"service:<name>"` (a sibling in this stack), or
@@ -343,6 +402,9 @@ export type ComposeAdvanced = {
    * nothing else (it keeps its own network identity, ports, and aliases).
    */
   pidMode?: string;
+  /** Docker/Compose hostname-to-address mappings, including host-gateway.
+   * Frozen with the service definition for redeploy and rollback. */
+  extraHosts?: Record<string, string>;
   /**
    * Custom east-west DNS alias for this service, resolving ALONGSIDE the default
    * `service.name` on the project network — both names reach the container. Set
@@ -429,6 +491,8 @@ export function mergeAdvanced(
  * upstream/LB weights, …) as a pure shape-widening — no migration (JSONB).
  */
 export type RouteRuleSpec = {
+  /** Domain-scoped virtual route. Access rules are evaluated independently first. */
+  response?: import("./edge-response").EdgeResponse;
   /**
    * Per-client rate limit (fixed 1s window, keyed by client IP). Omit = unlimited.
    * `status` overrides the 429 response code. Runs alongside (does not replace)

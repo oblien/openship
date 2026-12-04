@@ -1,14 +1,17 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React, { useState, useRef, useEffect } from "react";
+import { gitProviderDefinition, gitRepositoryLink } from "@repo/core";
 
 import { deployApi, getApiErrorMessage, type RestorePlanUI } from "@/lib/api";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { RollbackConfirmDialog } from "./RollbackConfirmDialog";
 import type { Deployment as DeploymentRow } from "../types";
 import { canConfirmRestore, canRequestRestorePlan, restoreModeCopy } from "./restore-ui";
+import { deploymentUrl } from "../utils";
 
 /** Picked from the shared row type rather than re-declared with `status: string`:
  *  a local structural copy let the status checks below drift onto the API's
@@ -16,7 +19,7 @@ import { canConfirmRestore, canRequestRestorePlan, restoreModeCopy } from "./res
  *  which silently disabled rollback and hid Pin entirely. */
 type Deployment = Pick<
   DeploymentRow,
-  "id" | "status" | "domain" | "owner" | "repo" | "artifactRetainedAt" | "pinned" | "isActive"
+  "id" | "status" | "domain" | "gitProvider" | "owner" | "repo" | "artifactRetainedAt" | "pinned" | "isActive"
 >;
 
 interface DeploymentMenuProps {
@@ -80,7 +83,8 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
     try {
       await deployApi.cancel(deployment.id);
       onStatusChange?.();
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/deployments/components/DeploymentMenu");
       /* silent */
     }
   };
@@ -95,7 +99,7 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
     const plan = await deployApi
       .restorePlan(deployment.id)
       .then((res) => res.data)
-      .catch(() => null);
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/deployments/components/DeploymentMenu"); return null; });
     setConfirmPlan({ plan });
   };
 
@@ -150,7 +154,8 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
     try {
       await deployApi.deleteDeployment(deployment.id);
       onStatusChange?.();
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/deployments/components/DeploymentMenu");
       /* silent */
     }
   };
@@ -175,7 +180,7 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
           {deployment.domain && (
             <button
               onClick={() => {
-                window.open(`https://${deployment.domain}`, "_blank");
+                window.open(deploymentUrl(deployment.domain), "_blank");
                 setIsOpen(false);
               }}
               className="w-full px-4 py-2.5 text-start text-sm text-foreground/70 hover:bg-muted transition-colors flex items-center gap-3"
@@ -185,15 +190,15 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
             </button>
           )}
 
-          {deployment.owner && deployment.repo && (
+          {gitRepositoryLink(deployment.gitProvider, deployment.owner, deployment.repo) && (
             <button
               onClick={() => {
-                window.open(`https://github.com/${deployment.owner}/${deployment.repo}`, "_blank");
+                window.open(gitRepositoryLink(deployment.gitProvider, deployment.owner, deployment.repo), "_blank", "noopener,noreferrer");
                 setIsOpen(false);
               }}
               className="w-full px-4 py-2.5 text-start text-sm text-foreground/70 hover:bg-muted transition-colors flex items-center gap-3"
             >
-              <UiIcon name="github" size={16} />
+              <UiIcon name={(gitProviderDefinition(deployment.gitProvider)?.icon ?? "git-branch") as import("@repo/ui/icons").IconName} size={16} />
               {t.deployments.menu.viewRepository}
             </button>
           )}
@@ -203,7 +208,7 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
           {deployment.domain && (
             <button
               onClick={() => {
-                navigator.clipboard.writeText(`https://${deployment.domain}`);
+                navigator.clipboard.writeText(deploymentUrl(deployment.domain));
                 setIsOpen(false);
               }}
               className="w-full px-4 py-2.5 text-start text-sm text-foreground/70 hover:bg-muted transition-colors flex items-center gap-3"

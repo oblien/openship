@@ -11,13 +11,15 @@
  *   POST /api/cloud/edge-proxy        - sync Oblien edge proxy (namespace token)
  *   POST /api/cloud/pages             - proxy Oblien pages.create (namespace token)
  *   POST /api/cloud/preflight         - cloud deployment preflight check
- *   GET  /api/cloud/desktop-handoff   - OAuth → one-time code → redirect to desktop
+ *   GET  /api/cloud/desktop-handoff   - validates params, redirects to desktop consent
  *   GET  /api/cloud/connect-handoff   - validates params, 302s to dashboard consent page
  *   POST /api/cloud/connect-authorize - dashboard consent page mints code with session
  *   POST /api/cloud/exchange-code     - exchange code for user + session (no auth)
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { Context } from "hono";
+import { AppError, validateGitHubInstallationScope } from "@repo/core";
 import { getRequestContext } from "../../lib/request-context";
 import { auth } from "@repo/platform/engine/lib/auth";
 import { issueNamespaceToken } from "@repo/platform/engine/lib/openship-cloud";
@@ -25,13 +27,23 @@ import {
   exchangeHandoffCode,
   validateDesktopRedirect,
   validateConnectRedirect,
-  buildAuthHandoff,
   generateHandoffCode,
   findHandoffCodeByState,
   mintSession,
 } from "../../lib/cloud-auth-proxy";
+import {
+  issueDeviceAuthorization,
+  validateDeviceAuthorization,
+  consumeDeviceAuthorization,
+} from "./cloud-device-authorization.service";
+import {
+  isCloudCodeChallenge,
+  isCloudHandoffState,
+  isCloudDeviceUserCode,
+  isRecord,
+} from "@repo/contracts";
 import { runCloudPreflight } from "@repo/platform/engine/lib/cloud-preflight";
-import { cloudRuntimeTarget } from "@repo/platform/engine/config/env";
+import { cloudRuntimeTarget, trustedOrigins } from "@repo/platform/engine/config/env";
 import * as githubAuth from "@repo/platform/engine/modules/github/github.auth";
 import { canMintInstallationToken } from "@repo/platform/engine/modules/github/github-access";
 import {
@@ -61,6 +73,7 @@ import {
   TeardownProjectNotFoundError,
 } from "./cloud-ingest.service";
 import {
+  repos,
   DUMP_FORMAT_VERSION,
   PkCollisionError,
   type DatabaseDump,
@@ -80,6 +93,9 @@ import {
 
 /** Coerce a thrown Oblien SDK error into an HTTP response shape. */
 function oblienErrorResponse(c: Context, err: unknown, fallback: string) {
+  // Application permission/validation failures retain their status and safe
+  // response through the shared handler; they are not provider server faults.
+  if (err instanceof AppError) throw err;
   const message = err instanceof Error ? err.message : fallback;
   const status =
     typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
@@ -93,7 +109,7 @@ function oblienErrorResponse(c: Context, err: unknown, fallback: string) {
   // is not enough for a DB error (we need the pg code + stack). 4xx are expected
   // control-flow (validation, conflicts) and stay quiet.
   if (status >= 500) {
-    console.error(`[cloud] ${fallback}:`, err);
+    errorDiagnostics.error("api/modules/cloud/cloud-saas.controller", `[cloud] ${fallback}:`, err);
   }
   c.status(status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500);
   return c.json({ error: message, code });
@@ -107,26 +123,30 @@ function oblienErrorResponse(c: Context, err: unknown, fallback: string) {
  * Local/desktop instances call this to read Oblien analytics for a
  * hostname they own on Openship Cloud. Forwarded via the caller's
  * namespace token — Oblien returns data only for hostnames in the
- * caller's namespace, so cross-tenant access is structurally
- * impossible. No SaaS-side ownership check needed.
+ * caller's namespace. A linked client can also select its authenticated server.
  */
 export async function analyticsProxy(c: Context) {
   const ctx = getRequestContext(c);
-  const { operation, domain, params } = await c.req.json<{
+  const { operation, domain, params, serverId } = await c.req.json<{
     operation: CloudAnalyticsOperation;
+    serverId?: string;
     domain: string;
     params?: Record<string, unknown>;
   }>();
-  if (!operation || !domain) {
+  if (!operation || typeof domain !== "string" || !domain.trim()) {
     return c.json({ error: "operation and domain are required" }, 400);
   }
-  if (operation !== "timeseries" && operation !== "requests" && operation !== "streamToken") {
+  if (operation !== "timeseries") {
     return c.json({ error: "Unknown operation" }, 400);
   }
+  if (serverId !== undefined && (typeof serverId !== "string" || !serverId.trim())) {
+    return c.json({ error: "Invalid server ID" }, 400);
+  }
   try {
-    const result = await proxyCloudAnalytics(ctx.organizationId, { operation, domain, params });
+    const result = await proxyCloudAnalytics(ctx, { operation, domain, params, serverId });
     return c.json({ data: result });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     if (err instanceof CloudAnalyticsForbiddenError) {
       return c.json({ error: err.message }, 403);
     }
@@ -138,16 +158,23 @@ export async function analyticsProxy(c: Context) {
 
 export async function getToken(c: Context) {
   const ctx = getRequestContext(c);
-  const result = await issueNamespaceToken(ctx.organizationId);
+  const { authorizeCloudRelayWorkspace } = await import("./cloud-relay-access");
+  const workspaceId = await authorizeCloudRelayWorkspace(ctx);
+  const result = await issueNamespaceToken(ctx.organizationId, workspaceId);
+  c.header("Cache-Control", "no-store");
   return c.json({ data: result });
 }
 
 export async function preflight(c: Context) {
   const ctx = getRequestContext(c);
   const body = await c.req.json<{ slug?: string; customDomain?: string }>();
+  const { authorizeCloudRelayWorkspace } = await import("./cloud-relay-access");
+  const workspaceId = await authorizeCloudRelayWorkspace(ctx, c.req.query("serverId"), "write");
   const result = await runCloudPreflight(ctx.organizationId, {
     slug: body.slug,
     customDomain: body.customDomain,
+    // This relay serves linked instances, whose provider token has this scope.
+    workspaceId,
   });
   return c.json({ data: result });
 }
@@ -194,6 +221,8 @@ export async function account(c: Context) {
 
   return c.json({
     user: {
+      id: getRequestContext(c).userId,
+      organizationId: getRequestContext(c).organizationId,
       name: user.name ?? user.email,
       email: user.email,
       image: user.image ?? null,
@@ -206,31 +235,57 @@ export async function account(c: Context) {
 /**
  * GET /api/cloud/desktop-handoff?redirect=<url>&state=<state>&code_challenge=<challenge>
  *
- * Security:
- *   - redirect MUST be localhost (desktop callback) - no open redirect
- *   - state is passed through unchanged for CSRF protection
- *   - code_challenge (PKCE S256) is bound to the one-time code
+ * Read-only browser entry point. Approval and credential creation happen only
+ * through the consent page's authenticated POST, including for older clients
+ * that still navigate directly to this endpoint.
  */
 export async function desktopHandoff(c: Context) {
   const codeChallenge = c.req.query("code_challenge");
-  if (!codeChallenge || !/^[A-Za-z0-9_-]{40,128}$/.test(codeChallenge)) {
+  if (!isCloudCodeChallenge(codeChallenge)) {
     return c.json({ error: "code_challenge query parameter is required", code: "MISSING_CODE_CHALLENGE" }, 400);
   }
   const validation = validateDesktopRedirect(c.req.query("redirect"));
   if (!validation.ok) return c.json({ error: validation.error }, validation.status);
-  const session = await auth.api.getSession({ headers: c.req.raw.headers });
-  const result = await buildAuthHandoff({
-    session,
-    redirect: validation.url,
-    state: c.req.query("state"),
-    codeChallenge,
-    dashboardOrigin: cloudRuntimeTarget.dashboard,
-    loginFlow: "desktop-cloud",
-  });
-  return c.redirect(result.url);
+  const state = c.req.query("state");
+  if (!isCloudHandoffState(state)) {
+    return c.json({ error: "state query parameter is required", code: "MISSING_STATE" }, 400);
+  }
+  const consentUrl = new URL("/authorize", cloudRuntimeTarget.dashboard);
+  consentUrl.searchParams.set("callback", validation.url.toString());
+  consentUrl.searchParams.set("state", state);
+  consentUrl.searchParams.set("code_challenge", codeChallenge);
+  consentUrl.searchParams.set("flow", "desktop-cloud");
+  return c.redirect(consentUrl.toString());
 }
 
 // ─── Self-hosted connect handoff ─────────────────────────────────────────────
+
+/**
+ * POST /api/cloud/device-authorize  { code_challenge }
+ *
+ * Step 1 of the headless CLI flow. The CLI calls this before opening the
+ * browser; we return an opaque `state` (identifies the pending request)
+ * and a short `user_code` (printed in the terminal). The consent page requires
+ * the human to type the user code, so a link alone cannot authorize a device.
+ *
+ * Public + rate-limited: the returned state is a capability, but it is useless
+ * without the PKCE verifier at exchange time and the user code at consent time.
+ */
+export async function deviceAuthorize(c: Context) {
+  const body = await c.req
+    .json<unknown>()
+    .catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "api/modules/cloud/cloud-saas.controller");
+      return null;
+    });
+  if (!isRecord(body) || !isCloudCodeChallenge(body.code_challenge)) {
+    return c.json(
+      { error: "code_challenge is required", code: "MISSING_CODE_CHALLENGE" },
+      400,
+    );
+  }
+  return c.json(await issueDeviceAuthorization(body.code_challenge));
+}
 
 /**
  * GET /api/cloud/connect-handoff?redirect=<url>&state=<state>&code_challenge=<challenge>
@@ -255,12 +310,18 @@ export async function desktopHandoff(c: Context) {
 export async function connectHandoff(c: Context) {
   const isDevice = c.req.query("mode") === "device";
   const codeChallenge = c.req.query("code_challenge");
-  if (!codeChallenge || !/^[A-Za-z0-9_-]{40,128}$/.test(codeChallenge)) {
+  if (!isCloudCodeChallenge(codeChallenge)) {
     return c.json({ error: "code_challenge query parameter is required", code: "MISSING_CODE_CHALLENGE" }, 400);
   }
   const state = c.req.query("state");
-  if (!state || typeof state !== "string" || state.length === 0 || state.length > 256) {
+  if (!isCloudHandoffState(state)) {
     return c.json({ error: "state query parameter is required", code: "MISSING_STATE" }, 400);
+  }
+  if (isDevice && !(await validateDeviceAuthorization(state, codeChallenge))) {
+    return c.json(
+      { error: "Invalid or expired device authorization", code: "INVALID_DEVICE_AUTHORIZATION" },
+      400,
+    );
   }
 
   // Redirect to the dashboard consent page. The dashboard handles
@@ -293,7 +354,7 @@ export async function connectHandoff(c: Context) {
  * handoff code bound to the supplied PKCE challenge and returns the
  * final callback URL the page should navigate to.
  *
- * Body shape: { redirect, state, codeChallenge }
+ * Body shape: { redirect?, state, codeChallenge, mode?: "desktop" | "device" }
  *
  * Returns:
  *   200 { callbackUrl }        — on success
@@ -302,16 +363,31 @@ export async function connectHandoff(c: Context) {
  *   500 { error, code }        — on unexpected mint failure
  */
 export async function connectAuthorize(c: Context) {
-  let body: { redirect?: string; state?: string; codeChallenge?: string; mode?: string };
+  // Only the browser consent UI may create a linked session. Require its exact
+  // trusted origin and JSON transport, even when this controller is mounted
+  // without the application-wide origin middleware.
+  const origin = c.req.header("origin");
+  if (!origin || !trustedOrigins.includes(origin)) {
+    return c.json({ error: "Origin not allowed", code: "ORIGIN_REJECTED" }, 403);
+  }
+  if (c.req.header("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
+    return c.json({ error: "JSON body required", code: "INVALID_BODY" }, 415);
+  }
+  let body: Record<string, unknown>;
   try {
-    body = await c.req.json<{ redirect?: string; state?: string; codeChallenge?: string; mode?: string }>();
-  } catch {
+    const parsed = await c.req.json<unknown>();
+    if (!isRecord(parsed)) {
+      return c.json({ error: "Invalid JSON body", code: "INVALID_BODY" }, 400);
+    }
+    body = parsed;
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "api/modules/cloud/cloud-saas.controller");
     return c.json({ error: "Invalid JSON body", code: "INVALID_BODY" }, 400);
   }
 
   const isDevice = body.mode === "device";
   const codeChallenge = body.codeChallenge;
-  if (!codeChallenge || !/^[A-Za-z0-9_-]{40,128}$/.test(codeChallenge)) {
+  if (!isCloudCodeChallenge(codeChallenge)) {
     return c.json(
       { error: "codeChallenge is required", code: "MISSING_CODE_CHALLENGE" },
       400,
@@ -323,23 +399,48 @@ export async function connectAuthorize(c: Context) {
   // no redirect target to guard.
   let redirectUrl: string | undefined;
   if (!isDevice) {
-    const validation = validateConnectRedirect(body.redirect);
+    const redirect = typeof body.redirect === "string" ? body.redirect : undefined;
+    const validation =
+      body.mode === "desktop"
+        ? validateDesktopRedirect(redirect)
+        : validateConnectRedirect(redirect);
     if (!validation.ok) {
       return c.json({ error: validation.error, code: "INVALID_REDIRECT" }, validation.status);
     }
     redirectUrl = validation.url.toString();
   }
   const state = body.state;
-  if (!state || typeof state !== "string" || state.length === 0 || state.length > 256) {
+  if (!isCloudHandoffState(state)) {
     return c.json({ error: "state is required", code: "MISSING_STATE" }, 400);
   }
 
-  const session = await auth.api.getSession({ headers: c.req.raw.headers });
+  const userCode = isDevice && isCloudDeviceUserCode(body.userCode) ? body.userCode : undefined;
+  if (isDevice && !userCode) {
+    return c.json(
+      { error: "The code shown in your terminal is required", code: "MISSING_USER_CODE" },
+      400,
+    );
+  }
+
+  // Approval creates a new credential, so require the live session and current
+  // workspace rather than Cloud's cached browser identity.
+  const session = await auth.api.getSession({
+    headers: c.req.raw.headers,
+    query: { disableCookieCache: true },
+  });
   if (!session) {
     return c.json({ error: "Authentication required", code: "UNAUTHENTICATED" }, 401);
   }
 
   try {
+    // Consume only after live authentication. Invalid and unauthenticated
+    // attempts must not burn another terminal's pending approval.
+    if (userCode && !(await consumeDeviceAuthorization(state, codeChallenge, userCode))) {
+      return c.json(
+        { error: "Invalid or expired device authorization code", code: "INVALID_USER_CODE" },
+        400,
+      );
+    }
     // CRITICAL: do NOT hand the local instance the user's current
     // browser cookie session token. The local instance later calls
     // POST /api/cloud/disconnect which deletes the session row by
@@ -383,7 +484,7 @@ export async function connectAuthorize(c: Context) {
     callbackUrl.searchParams.set("state", state);
     return c.json({ callbackUrl: callbackUrl.toString() });
   } catch (err) {
-    console.error("[connect-authorize] mint failed:", err);
+    errorDiagnostics.error("api/modules/cloud/cloud-saas.controller", "[connect-authorize] mint failed:", err);
     return c.json(
       { error: "Failed to mint handoff code", code: "MINT_FAILED" },
       500,
@@ -458,6 +559,7 @@ export async function syncEdgeProxy(c: Context) {
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ ok: true, hostname: result.hostname });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Failed to sync edge proxy");
   }
 }
@@ -480,6 +582,7 @@ export async function deleteEdgeProxy(c: Context) {
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ ok: true, removed: result.removed });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Failed to delete edge proxy");
   }
 }
@@ -502,6 +605,7 @@ export async function requestEdgeVerification(c: Context) {
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ ok: true, verification: result.verification });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Failed to request edge target verification");
   }
 }
@@ -526,6 +630,7 @@ export async function checkEdgeVerification(c: Context) {
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ ok: true, verification: result.verification });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Failed to check edge target verification");
   }
 }
@@ -533,31 +638,31 @@ export async function checkEdgeVerification(c: Context) {
 // ─── Pages proxy ────────────────────────────────────────────────────────────
 
 /**
- * POST /api/cloud/pages  { workspace_id, path, name, slug, domain? }
+ * POST /api/cloud/pages  { vm_id, path, name, slug, domain? }
  *
  * Forwards to Oblien with the caller's namespace token. Oblien
  * enforces:
- *   - `workspace_id` must belong to the caller's namespace (or 404)
+ *   - `vm_id` must belong to the caller's namespace (or 404)
  *   - `slug` must be free on the shared zone (or 409 SLUG_TAKEN)
  *
- * Returns the raw Oblien SDK shape so the caller's CloudRuntime code
+ * Returns the raw Oblien SDK shape so the caller's infrastructure adapter
  * path stays unchanged.
  */
 export async function pagesProxy(c: Context) {
   const ctx = getRequestContext(c);
   const body = await c.req.json<{
-    workspace_id?: string;
+    vm_id?: string;
     path?: string;
     name?: string;
     slug?: string;
     domain?: string;
   }>();
-  if (!body.workspace_id || !body.path || !body.name || !body.slug) {
-    return c.json({ error: "workspace_id, path, name and slug are required" }, 400);
+  if (!body.vm_id || !body.path || !body.name || !body.slug) {
+    return c.json({ error: "vm_id, path, name and slug are required" }, 400);
   }
   try {
     const result = await createCloudPage(ctx, {
-      workspace_id: body.workspace_id,
+      vm_id: body.vm_id,
       path: body.path,
       name: body.name,
       slug: body.slug,
@@ -565,6 +670,7 @@ export async function pagesProxy(c: Context) {
     });
     return c.json(result);
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Failed to create page");
   }
 }
@@ -586,6 +692,7 @@ export async function pagesDisable(c: Context) {
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ ok: true });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Failed to disable page");
   }
 }
@@ -607,6 +714,7 @@ export async function pagesEnable(c: Context) {
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ ok: true });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Failed to enable page");
   }
 }
@@ -628,6 +736,7 @@ export async function pagesDelete(c: Context) {
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ ok: true });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Failed to delete page");
   }
 }
@@ -671,6 +780,7 @@ export async function sendInvitation(c: Context) {
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ ok: true, messageId: result.messageId });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Failed to send invitation");
   }
 }
@@ -685,14 +795,25 @@ export async function sendInvitation(c: Context) {
  * ingestSubgraph.
  */
 export async function ingestSubgraphHandler(c: Context) {
+  return handleSubgraphIngest(c, false);
+}
+
+export async function promoteProjectHandler(c: Context) {
+  return handleSubgraphIngest(c, true);
+}
+
+async function handleSubgraphIngest(c: Context, promotion: boolean) {
   const ctx = getRequestContext(c);
   const body = await c.req.json<{
     dump?: DatabaseDump;
     allowNonEmptyTarget?: boolean;
+    promotionId?: string;
   }>();
   if (!body.dump) {
     return c.json({ error: "dump is required" }, 400);
   }
+  if (promotion && (typeof body.promotionId !== "string" || !body.promotionId))
+    return c.json({ error: "promotionId is required", code: "INGEST_VALIDATION_FAILED" }, 400);
   if (body.dump.formatVersion !== DUMP_FORMAT_VERSION) {
     return c.json(
       {
@@ -707,9 +828,11 @@ export async function ingestSubgraphHandler(c: Context) {
       organizationId: ctx.organizationId,
       dump: body.dump,
       allowNonEmptyTarget: body.allowNonEmptyTarget,
+      ...(promotion && { promotion: { id: body.promotionId!, userId: ctx.userId } }),
     });
     return c.json({ ok: true, ...result });
   } catch (err) {
+    if (err instanceof AppError) throw err;
     if (err instanceof IngestTargetNotEmptyError) {
       return c.json(
         { error: err.message, code: err.code, projectCount: err.projectCount },
@@ -762,7 +885,7 @@ export async function teardownProjectHandler(c: Context) {
   const ctx = getRequestContext(c);
   const body = await c.req
     .json<{ projectId?: string }>()
-    .catch(() => ({} as { projectId?: string }));
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/cloud/cloud-saas.controller"); return ({} as { projectId?: string }); });
   if (!body.projectId) {
     return c.json({ error: "projectId is required" }, 400);
   }
@@ -773,6 +896,7 @@ export async function teardownProjectHandler(c: Context) {
     });
     return c.json({ ok: true });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     if (err instanceof TeardownProjectNotFoundError) {
       return c.json({ error: err.message, code: err.code }, 404);
     }
@@ -790,7 +914,7 @@ export async function exportSubgraphHandler(c: Context) {
   const ctx = getRequestContext(c);
   const body = await c.req
     .json<{ scope?: SubgraphScope }>()
-    .catch(() => ({} as { scope?: SubgraphScope }));
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/cloud/cloud-saas.controller"); return ({} as { scope?: SubgraphScope }); });
   const scope: SubgraphScope = body.scope ?? { kind: "organization", organizationId: ctx.organizationId };
 
   if (scope.kind === "instance") {
@@ -818,6 +942,7 @@ export async function exportSubgraphHandler(c: Context) {
     const dump = await exportSubgraph(scope);
     return c.json({ ok: true, dump });
   } catch (err) {
+    observeCaughtError(err, "api/modules/cloud/cloud-saas.controller");
     return oblienErrorResponse(c, err, "Subgraph export failed");
   }
 }
@@ -855,8 +980,27 @@ export async function githubOauthHandoff(c: Context) {
   if (!user || !session) {
     return c.json({ error: "No active session" }, 401);
   }
+  const raw = await c.req.text();
+  let body: { state?: unknown } = {};
+  if (raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        return c.json({ error: "Invalid GitHub connection request" }, 400);
+      body = parsed;
+    } catch {
+      return c.json({ error: "Invalid GitHub connection request" }, 400);
+    }
+  }
+  const organizationId = getRequestContext(c).organizationId;
+  if (body.state !== undefined) {
+    if (typeof body.state !== "string" || body.state.length > 256) return c.json({ error: "Invalid GitHub connection attempt" }, 400);
+    const binding = await repos.githubInstallState.find(body.state);
+    if (!binding || binding.userId !== user.id || binding.organizationId !== organizationId || binding.flow !== "install" || binding.sourceId)
+      return c.json({ error: "This GitHub connection attempt expired or belongs to another workspace. Start again.", code: "GITHUB_ATTEMPT_EXPIRED" }, 403);
+  }
   const token = await oauthBridgeStore.issue(
-    { userId: user.id, sessionToken: session.token, organizationId: getRequestContext(c).organizationId },
+    { userId: user.id, sessionToken: session.token, organizationId, ...(typeof body.state === "string" && body.state ? { state: body.state } : {}) },
     { ttlMs: OAUTH_BRIDGE_TTL_MS },
   );
   return c.json({
@@ -897,7 +1041,7 @@ export async function githubOauthBridge(c: Context) {
       return response;
     }
     case "failed":
-      console.error("[github oauth-bridge] failed:", result.error);
+      errorDiagnostics.error("api/modules/cloud/cloud-saas.controller", "[github oauth-bridge] failed:", result.error);
       return c.html(
         renderCallbackHtml("OAuth start failed", result.error),
         500,
@@ -1006,7 +1150,7 @@ export async function githubInstallCallback(c: Context) {
         ),
       );
     case "failed":
-      console.error("[github install-callback] failed:", result.error);
+      errorDiagnostics.error("api/modules/cloud/cloud-saas.controller", "[github install-callback] failed:", result.error);
       return c.html(
         renderCallbackHtml(
           "Install attribution failed",
@@ -1041,7 +1185,7 @@ async function githubInstallSelection(c: Context) {
     case "forbidden":
       return c.html(renderCallbackHtml("Installation not authorized", result.message), 403);
     case "failed":
-      console.error("[github install-selection] failed:", result.error);
+      errorDiagnostics.error("api/modules/cloud/cloud-saas.controller", "[github install-selection] failed:", result.error);
       return c.html(
         renderCallbackHtml(
           "Could not load GitHub accounts",
@@ -1152,7 +1296,7 @@ export async function githubInstallations(c: Context) {
  */
 export async function githubInstallationToken(c: Context) {
   const ctx = getRequestContext(c);
-  const body = await c.req.json<{ owner?: string; repos?: string[] }>();
+  const body = await c.req.json<{ owner?: string; repos?: string[]; permissions?: Record<string, "read" | "write"> }>();
   if (!body.owner) return c.json({ error: "owner is required" }, 400);
 
   // The repo-grant gate. Without it the route's `cloud:write` tag was the only check,
@@ -1161,8 +1305,10 @@ export async function githubInstallationToken(c: Context) {
   // live GitHub App installation token, and the grant system that decides WHICH repos
   // a member may touch was never consulted. The repos-vs-no-repos distinction is the
   // security-relevant part; it lives in canMintInstallationToken.
+  const scope = body.permissions ? validateGitHubInstallationScope(body.repos, body.permissions) : null;
+  const access = scope && Object.values(scope.permissions).includes("write") ? "write" : "read";
   const requested = (body.repos ?? []).map((r) => r.trim()).filter(Boolean);
-  if (!(await canMintInstallationToken(ctx, body.owner, body.repos))) {
+  if (!(await canMintInstallationToken(ctx, body.owner, body.repos, access))) {
     return c.json(
       {
         error: requested.length
@@ -1174,11 +1320,11 @@ export async function githubInstallationToken(c: Context) {
     );
   }
 
-  const result = await mintOrgInstallationToken(ctx.organizationId, body.owner, body.repos);
+  const result = await mintOrgInstallationToken(ctx.organizationId, body.owner, body.repos, scope?.permissions);
   if (result.kind === "not-found") {
     return c.json({ error: `No GitHub App installation found for ${result.owner}` }, 404);
   }
-  return c.json({ data: { token: result.token, expiresAt: result.expiresAt } });
+  return c.json({ data: { token: result.token, expiresAt: result.expiresAt, ...(scope ? { scope } : {}) } });
 }
 
 /**

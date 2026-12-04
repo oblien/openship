@@ -10,6 +10,7 @@
  * Methods that look up cached state (token) key off the resolved cloud user id
  * — for org scope, that's the org owner (resolveOrgCloudUserId).
  */
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { DatabaseDump } from "@repo/db";
 import { safeErrorMessage } from "@repo/core";
 import type { CloudPreflightData } from "../cloud-preflight";
@@ -19,6 +20,9 @@ import {
   cloudFetchAsOrgOwner,
   readCloudJson,
   resolveOrgCloudUserId,
+  readCloudSession,
+  cloudSessionCacheKey,
+  type CloudIdentity,
 } from "./transport";
 import { clearCloudSession } from "./session";
 import { cloudRequestError } from "./request-error";
@@ -38,14 +42,14 @@ import type {
 // still valid.
 const TOKEN_TTL_S = 25 * 60;
 
-export function cloudClient(scope: CloudClientScope): CloudClient {
+export function cloudClient(scope: CloudClientScope, expectedIdentity?: CloudIdentity): CloudClient {
   const isUserScope = "userId" in scope;
 
   /** Authenticated SaaS fetch using the bound scope. */
   const fetchScoped = (path: string, init?: RequestInit) =>
     isUserScope
-      ? cloudFetch(scope.userId, path, init)
-      : cloudFetchAsOrgOwner(scope.organizationId, path, init);
+      ? cloudFetch(scope.userId, path, init, expectedIdentity)
+      : cloudFetchAsOrgOwner(scope.organizationId, path, init, expectedIdentity);
 
   /** Resolve the underlying cloud-linked user id for cache keys. Returns
    *  null when org scope is used and no member has linked Openship Cloud. */
@@ -112,9 +116,10 @@ export function cloudClient(scope: CloudClientScope): CloudClient {
         const json = await readCloudJson<{ data: { url: string; state: string } }>(res);
         return json?.data ?? null;
       },
-      async oauthHandoff() {
+      async oauthHandoff(state) {
         const res = await fetchScoped("/api/cloud/github/oauth-handoff", {
           method: "POST",
+          ...(state ? { body: JSON.stringify({ state }) } : {}),
         });
         if (!res || !res.ok) return null;
         const json = await readCloudJson<{ data: { url: string } }>(res);
@@ -132,14 +137,16 @@ export function cloudClient(scope: CloudClientScope): CloudClient {
         const res = await fetchScoped("/api/cloud/github/installations", {
           method: "GET",
         });
-        if (!res || !res.ok) return null;
+        if (!res) throw new Error("Openship Cloud is unavailable. Reconnect Cloud and try again.");
+        if (!res.ok) throw await cloudRequestError(res, "Cloud GitHub installation discovery");
         const json = await readCloudJson<{ data: CloudGithubInstallation[] }>(res);
-        return json?.data ?? null;
+        if (!Array.isArray(json?.data)) throw new Error("Cloud returned an invalid GitHub installation list. Try again.");
+        return json.data;
       },
-      async installationToken(owner, repos) {
+      async installationToken(owner, repos, permissions) {
         const res = await fetchScoped("/api/cloud/github/installation-token", {
           method: "POST",
-          body: JSON.stringify({ owner, repos }),
+          body: JSON.stringify({ owner, repos, ...(permissions ? { permissions } : {}) }),
         });
         if (!res || !res.ok) return null;
         const json = await readCloudJson<{ data: CloudGithubInstallationToken }>(res);
@@ -271,29 +278,16 @@ export function cloudClient(scope: CloudClientScope): CloudClient {
     },
 
     analytics: {
-      async timeseries<T>(domain: string, params?: Record<string, unknown>) {
+      async timeseries<T>(domain: string, params?: Record<string, unknown>, serverId?: string) {
         const res = await fetchScoped("/api/cloud/analytics", {
           method: "POST",
-          body: JSON.stringify({ operation: "timeseries", domain, params }),
+          body: JSON.stringify({ operation: "timeseries", domain, params, serverId }),
         });
-        if (!res?.ok) return null;
-        return readCloudJson<T>(res);
-      },
-      async requests<T>(domain: string, params?: Record<string, unknown>) {
-        const res = await fetchScoped("/api/cloud/analytics", {
-          method: "POST",
-          body: JSON.stringify({ operation: "requests", domain, params }),
-        });
-        if (!res?.ok) return null;
-        return readCloudJson<T>(res);
-      },
-      async streamToken<T>(domain: string, params?: Record<string, unknown>) {
-        const res = await fetchScoped("/api/cloud/analytics", {
-          method: "POST",
-          body: JSON.stringify({ operation: "streamToken", domain, params }),
-        });
-        if (!res?.ok) return null;
-        return readCloudJson<T>(res);
+        if (!res) throw new Error("Cloud connection unavailable");
+        if (!res.ok) throw await cloudRequestError(res, "Cloud traffic metrics");
+        const result = await readCloudJson<T>(res);
+        if (!result) throw new Error("Invalid Cloud traffic metrics response");
+        return result;
       },
     },
 
@@ -306,17 +300,17 @@ export function cloudClient(scope: CloudClientScope): CloudClient {
       // "connected but unreachable" preflight is diagnosable instead of
       // opaque (no owner-link/send vs SaaS error vs response-shape).
       if (!res) {
-        console.warn("[cloud preflight] no response (owner-link missing, or fetch failed/timed out)");
+        errorDiagnostics.warn("platform/engine/lib/cloud/client", "[cloud preflight] no response (owner-link missing, or fetch failed/timed out)");
         return null;
       }
       if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        console.warn(`[cloud preflight] SaaS returned ${res.status}: ${body.slice(0, 300)}`);
+        const body = await res.text().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/cloud/client"); return ""; });
+        errorDiagnostics.warn("platform/engine/lib/cloud/client", `[cloud preflight] SaaS returned ${res.status}: ${body.slice(0, 300)}`);
         return null;
       }
       const json = await readCloudJson<{ data: CloudPreflightData }>(res);
       if (!json?.data) {
-        console.warn("[cloud preflight] 200 but no { data } in body (non-JSON or shape mismatch)");
+        errorDiagnostics.warn("platform/engine/lib/cloud/client", "[cloud preflight] 200 but no { data } in body (non-JSON or shape mismatch)");
         return null;
       }
       return json.data;
@@ -335,22 +329,24 @@ export function cloudClient(scope: CloudClientScope): CloudClient {
       // them; this mirrors the org→owner pattern used elsewhere.
       const userId = await resolveUserId();
       if (!userId) return;
+      const session = await readCloudSession(userId);
+      if (!session) return;
       try {
         const res = await cloudFetch(userId, "/api/cloud/disconnect", {
           method: "POST",
-        });
+        }, session);
         if (res && !res.ok) {
-          console.warn(
+          errorDiagnostics.warn("platform/engine/lib/cloud/client",
             `[cloud disconnect] SaaS returned ${res.status} on session revoke; clearing local anyway`,
           );
         }
       } catch (err) {
-        console.warn(
+        errorDiagnostics.warn("platform/engine/lib/cloud/client",
           `[cloud disconnect] SaaS revoke failed (clearing local anyway):`,
-          safeErrorMessage(err),
+          safeErrorMessage(err), err,
         );
       }
-      await clearCloudSession(userId);
+      await clearCloudSession(userId, session);
     },
 
     async sendInvitation(input) {
@@ -366,8 +362,11 @@ export function cloudClient(scope: CloudClientScope): CloudClient {
         organizationId: string;
         publicUrl: string;
         imported: Record<string, number>;
+        promotionId?: string;
       }>({
-        path: "/api/cloud/ingest-subgraph",
+        // A separate route makes an older Cloud API fail before importing: it
+        // cannot silently ignore a receipt it does not know how to persist.
+        path: input.promotionId ? "/api/cloud/promote-project" : "/api/cloud/ingest-subgraph",
         body: input,
         errorLabel: "Cloud subgraph ingest",
       });
@@ -392,21 +391,34 @@ export function cloudClient(scope: CloudClientScope): CloudClient {
     async token() {
       const userId = await resolveUserId();
       if (!userId) return null;
+      const session = await readCloudSession(userId);
+      if (!session) return null;
+      const key = cloudSessionCacheKey(userId, session);
+      const stillConnected = async () => {
+        const current = await readCloudSession(userId);
+        return current && cloudSessionCacheKey(userId, current) === key;
+      };
       const store = await cacheStore<TokenCache>("oblien-ns-tokens");
-      const cached = await store.get(userId);
-      if (cached) return cached;
+      const cached = await store.get(key);
+      if (cached) return await stillConnected() ? cached : null;
 
-      const res = await cloudFetch(userId, "/api/cloud/token", { method: "POST" });
+      const res = await cloudFetch(userId, "/api/cloud/token", { method: "POST" }, session);
       if (!res || !res.ok) return null;
 
       const json = await readCloudJson<{
         data: { token: string; namespace: string; expiresAt: string };
       }>(res);
-      if (!json?.data) return null;
+      if (!json?.data || typeof json.data.token !== "string" || !json.data.token ||
+        typeof json.data.namespace !== "string" || !json.data.namespace ||
+        !Number.isFinite(Date.parse(json.data.expiresAt)) ||
+        Date.parse(json.data.expiresAt) <= Date.now() || !(await stillConnected())) return null;
 
       const entry: TokenCache = { token: json.data.token, namespace: json.data.namespace };
-      await store.set(userId, entry, TOKEN_TTL_S);
-      return entry;
+      const expiresAt = Date.parse(json.data.expiresAt);
+      const ttl = Math.min(TOKEN_TTL_S, Math.floor((expiresAt - Date.now()) / 1000));
+      if (ttl < 1) return null;
+      await store.set(key, entry, ttl);
+      return await stillConnected() && expiresAt > Date.now() ? entry : null;
     },
   };
 }

@@ -19,7 +19,7 @@
   "actionAdopt": "再ポイント",
   "actionInSync": "設定済み",
   "actionConflict": "競合",
-  "conflictNote": "Openship の管理対象外です。削除するか、このレコードを手動で設定してください。",
+  "conflictNote": "OpenShip の管理対象外です。削除するか、このレコードを手動で設定してください。",
   "outcomeApplied": "適用済み",
   "outcomeSkipped": "スキップ",
   "outcomeFailed": "失敗",
@@ -30,6 +30,7 @@
   "currentValue": "現在の値",
   "desiredValue": "新しい値",
   "checkAgain": "再確認",
+  "providerSetup": "DNS プロバイダーで設定",
   "manualSetup": "DNS を手動で設定",
   "recordsFailed": "DNS レコードを読み込めませんでした。再試行してください。",
   "connection": {

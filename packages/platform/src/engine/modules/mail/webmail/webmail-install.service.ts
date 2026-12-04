@@ -7,11 +7,12 @@
  * other app goes through, and the app installs from /apps just as well without us.
  *
  * What this file owns is the part the catalog can't know: WHICH IMAP/SMTP backend
- * a webmail belongs to. Two entry points, one shared core:
+ * a webmail belongs to. The three entry points use one install path:
  *
  *   startWebmailDeploy          mail-server-backed — the backend is one of OUR
  *                               engines, so every coordinate is derived, not asked.
  *   startExternalWebmailDeploy  "Connect existing" — the operator's own backend.
+ *   installDedicatedWebmailApp  the customer workspace and VM from a funded mail order.
  *
  * The core is three generic calls, in the same order the /apps/new/<id> wizard
  * makes them:
@@ -26,6 +27,7 @@
  * so the operator cannot repoint it and we front it for them.
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import {
   AppError,
@@ -34,9 +36,12 @@ import {
   type AppTemplate,
   type ComposeAdvanced,
   type OpenshipReadiness, mailHostname } from "@repo/core";
+import type { WebmailAddress } from "@repo/core/managed-mail";
 import { repos, type Domain, type Project } from "@repo/db";
 import type { Platform } from "@repo/adapters";
+import type { MailWebmailRecoveryCandidate } from "@repo/contracts";
 import { assertResourceInOrg } from "../../../lib/resource-access";
+import { resolveManagedHostname } from "../../../lib/routing-domains";
 import { pickCanonicalDomainRow, resolveServicePublicEndpoints } from "../../../lib/public-endpoints";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { sshManager } from "../../../lib/ssh-manager";
@@ -48,12 +53,20 @@ import {
   type InstallAppRoute,
 } from "../../apps/app-install.service";
 import {
+  getAppProjectSettings,
   updateAppProjectSettings,
   type AppSettingChange,
 } from "../../apps/app-settings.service";
 import { getTemplateForOrg } from "../../apps/catalog-source";
-import { requestBuildAccess } from "../../deployments/build.service";
+import { requestBuildAccess, resolveSnapshotTarget } from "../../deployments/build.service";
+import { env } from "../../../config/index";
+import { requireLinkedCloudServer } from "../../../lib/cloud/server-link";
+import { workspaceForServer } from "../../../lib/cloud-workspace-scope";
+import { authorization } from "../../../lib/authorization";
 import { listProjectRouteRows } from "../../domains/project-route.service";
+import { MAIL_DOMAIN_OWNER } from "../../../lib/domain-ssl";
+import { resolveTargetPlatform, disposePlatform } from "../../../lib/deployment-runtime";
+import { updateProject } from "../../projects/project-crud.service";
 import { updateService } from "../../services/service.service";
 import { mutateState, readState, type MailServerState } from "../mail-state";
 
@@ -129,8 +142,8 @@ function webmailBackendSettings(
 export function managedMailWebmailSettings(
   service: string,
   installDomain: string,
-  publicHostname: string,
-  useProxyVariant: boolean,
+  publicHostname?: string,
+  useProxyVariant = false,
 ): AppSettingChange[] {
   const mailHost = mailHostname(installDomain);
   return webmailBackendSettings(
@@ -141,7 +154,7 @@ export function managedMailWebmailSettings(
       smtpHost: mailHost,
       smtpPort: OUR_SMTP_PORT,
     },
-    useProxyVariant ? `https://${publicHostname}` : "",
+    publicHostname === undefined ? undefined : useProxyVariant ? `https://${publicHostname}` : "",
   );
 }
 
@@ -149,10 +162,12 @@ export function managedMailWebmailSettings(
 
 export type WebmailDeployTarget =
   | { kind: "self"; serverId: string }
-  | { kind: "cloud" };
+  | { kind: "cloud"; serverId?: string };
 
 export interface StartWebmailDeployInput {
   mailServerId: string;
+  /** Accepted from earlier workers. Assistant eligibility comes from the hosting binding. */
+  dedicatedAssistant?: boolean;
   /** Public hostname for the webmail UI. */
   hostname: string;
   target: WebmailDeployTarget;
@@ -165,6 +180,8 @@ export interface StartWebmailDeployInput {
    * are in the install being removed — that is the operator's call, not ours.
    */
   replaceLegacy?: boolean;
+  /** Explicitly reconnect an existing catalog webmail after its mail registration lost the link. */
+  reconnectProjectId?: string;
 }
 
 export interface StartExternalWebmailDeployInput {
@@ -202,6 +219,8 @@ export interface WebmailSummary {
   /** Hostname the operator opens. "" when nothing is routed yet. */
   hostname: string;
   url: string;
+  /** Public sign-in can follow a project route only after verification and TLS. */
+  verifiedUrl?: string;
   /**
    * The route list could not be read, so `hostname` is "" because we don't KNOW —
    * not because there is none. Callers that treat an empty hostname as "unrouted"
@@ -211,6 +230,8 @@ export interface WebmailSummary {
   routingUnknown: boolean;
   /** Webmail is an ordinary project; this is where it's managed. */
   projectId: string | null;
+  serverId?: string | null;
+  workspaceId?: string | null;
   /**
    * This webmail predates the catalog app and can only be REPLACED, not redeployed.
    * Surfaced so the UI can offer the upgrade on an install that still works — a
@@ -262,6 +283,7 @@ interface WebmailInstallPlan {
    * is why the generated-secret backfill cannot live in the else branch.
    */
   reuse?: Project;
+  preserveRouting?: boolean;
   /** Runs after the project exists and BEFORE the deploy is queued. */
   beforeDeploy?: (projectId: string) => Promise<void>;
   /**
@@ -274,6 +296,35 @@ interface WebmailInstallPlan {
    * certificate renewal, not to any project.
    */
   routeAfterLink?: boolean;
+  /** Same-host mail daemons are reached through Docker's host gateway while
+   * their certificate hostname remains unchanged. Remote backends use DNS. */
+  hostBackend?: { hostname: string; local: boolean };
+}
+
+async function configureWebmailHost(ctx: RequestContext, projectId: string, template: AppTemplate, backend: NonNullable<WebmailInstallPlan["hostBackend"]>) {
+  const service = (await repos.service.listByProject(projectId)).find(
+    (row) => row.name === webmailEndpoint(template).service,
+  );
+  if (!service) {
+    throw new AppError("The webmail service is missing. Refresh before deploying.", 409, "WEBMAIL_SERVICE_MISSING");
+  }
+  const previous = (service.advanced as ComposeAdvanced | null)?.extraHosts ?? {};
+  // Drop the former installer socket from existing Webmail services on redeploy.
+  const assistantMount = "mail_assistant_runtime:/run/openship-mail-assistants:ro";
+  const volumes = service.volumes ?? [];
+  const hasMount = volumes.includes(assistantMount);
+  const aliases = { ...previous };
+  if (backend.local) aliases[backend.hostname] = "host-gateway";
+  else if (aliases[backend.hostname] === "host-gateway") {
+    delete aliases[backend.hostname];
+  }
+  const hostsChanged = JSON.stringify(aliases) !== JSON.stringify(previous);
+  if (hostsChanged || hasMount) {
+    await updateService(ctx, projectId, service.id, {
+      ...(hostsChanged && { advanced: { extraHosts: Object.keys(aliases).length ? aliases : null } }),
+      ...(hasMount && { volumes: volumes.filter(volume => volume !== assistantMount) }),
+    });
+  }
 }
 
 async function runWebmailInstall(
@@ -284,8 +335,11 @@ async function runWebmailInstall(
   let projectId: string;
 
   if (plan.reuse) {
+    // The normal deployment resolver owns placement. Validate it before editing
+    // a working webmail's routes or credentials, not after those writes land.
+    await resolveSnapshotTarget(plan.reuse, { deployTarget: plan.deployTarget, serverId: plan.serverId });
     projectId = plan.reuse.id;
-    if (!plan.routeAfterLink) await reapplyRouting(ctx, template, plan.reuse, plan.routes);
+    if (!plan.routeAfterLink && !plan.preserveRouting) await reapplyRouting(ctx, template, plan.reuse, plan.routes);
   } else {
     // The generic installer owns everything about the app itself: project row,
     // service rows, declared volumes, and the FIRST write of the generated
@@ -296,6 +350,7 @@ async function runWebmailInstall(
     const installed = await installApp(ctx, {
       templateId: WEBMAIL_TEMPLATE_ID,
       name: plan.name,
+      serverId: plan.serverId,
       routes: plan.routeAfterLink ? [] : plan.routes,
     });
     if (installed.kind !== "template") {
@@ -324,10 +379,9 @@ async function runWebmailInstall(
   // the deploy as "deployed and running" (#566).
   await enableRestartLoopWatch(ctx, projectId, template);
 
-  // Before the deploy, never after: the deploy's success hook resolves the mail
-  // server FROM the project, and a build can finish before a later write lands.
-  await plan.beforeDeploy?.(projectId);
+  if (plan.hostBackend) await configureWebmailHost(ctx, projectId, template, plan.hostBackend);
 
+  await plan.beforeDeploy?.(projectId);
   // The mail host's route, now that the link authorizing it exists. Same plan builder
   // and same per-service write as a first install — the only difference is that it could
   // not have been accepted a few lines earlier.
@@ -340,7 +394,7 @@ async function runWebmailInstall(
     projectId,
     serviceDeploymentMode: "services",
     deployTarget: plan.deployTarget,
-    serverId: plan.deployTarget === "server" ? plan.serverId : undefined,
+    serverId: plan.serverId,
   });
 
   return { projectId, deploymentId: dep.deployment_id };
@@ -380,8 +434,8 @@ async function enableRestartLoopWatch(
     if ((row.advanced as ComposeAdvanced | null)?.readiness) return;
     await updateService(ctx, projectId, row.id, { advanced: { readiness: WEBMAIL_READINESS } });
   } catch (err) {
-    console.warn(
-      `[webmail] could not enable the restart-loop watch on ${projectId}: ${safeErrorMessage(err)}`,
+    errorDiagnostics.warn("platform/engine/modules/mail/webmail/webmail-install.service",
+      `[webmail] could not enable the restart-loop watch on ${projectId}: ${safeErrorMessage(err)}`, err,
     );
   }
 }
@@ -408,7 +462,104 @@ async function reapplyRouting(
   }
 }
 
+/** Create the ordinary Apps draft so its Domains tab is available before mail installation. */
+export async function draftDedicatedWebmailApp(ctx: RequestContext, serverId: string, serviceId: string, address?: WebmailAddress) {
+  await webmailDeploymentTarget(ctx, { deployTarget: "cloud", serverId });
+  const template = await requireWebmailTemplate(ctx.organizationId);
+  const installed = await installApp(ctx, {
+    templateId: WEBMAIL_TEMPLATE_ID, serverId, name: "Webmail " + serviceId,
+    routes: address ? [{ ...webmailEndpoint(template), ...address }] : [],
+  }, {
+    async assertDraft(projectId) { await authorization.authorize(ctx, { resourceType: "project", resourceId: projectId, action: "write" }); },
+  });
+  if (installed.kind !== "template") throw new AppError("The Webmail App is unavailable.", 409);
+  // Keep the order-specific slug for retries while giving the App a readable display name.
+  await updateProject(installed.projectId, { name: "OpenShip Mail" }, ctx.organizationId);
+  return installed.projectId;
+}
+
+export async function setDraftWebmailRoute(ctx: RequestContext, project: Project, address: WebmailAddress) {
+  const template = await requireWebmailTemplate(ctx.organizationId);
+  await reapplyRouting(ctx, template, project, [{ ...webmailEndpoint(template), ...address }]);
+}
+
+/** Materialize the managed backend before the catalog installer can submit its first build. */
+export async function configureDedicatedWebmailDraft(ctx: RequestContext, project: Project, hostname: string) {
+  const template = await requireWebmailTemplate(ctx.organizationId);
+  const settings = managedMailWebmailSettings(webmailEndpoint(template).service, hostname.replace(/^mail\./, ""));
+  await configureWebmailHost(ctx, project.id, template, { hostname, local: true });
+  const { values } = await getAppProjectSettings(ctx, project.id);
+  // Early address-first drafts used loopback until their mail engine was installed.
+  const pendingHosts = values.filter(field => field.value === "127.0.0.1" &&
+    (field.key === WEBMAIL_SETTING_KEYS.imapHost || field.key === WEBMAIL_SETTING_KEYS.smtpHost));
+  if (pendingHosts.length) {
+    await updateAppProjectSettings(ctx, project.id, pendingHosts.map(({ service, key }) => ({ service, key, value: hostname })));
+  }
+  await updateAppProjectSettings(ctx, project.id, settings, { defaultsOnly: true });
+  await ensureGeneratedAppSecrets(project.id, template);
+  await enableRestartLoopWatch(ctx, project.id, template);
+}
+
+function pendingDedicatedBackend(template: AppTemplate) {
+  return webmailBackendSettings(webmailEndpoint(template).service, {
+    imapHost: "127.0.0.1", smtpHost: "127.0.0.1", imapPort: OUR_IMAP_PORT, smtpPort: OUR_SMTP_PORT,
+  });
+}
+
+/** Start the public client as soon as its owner has chosen a route. Until the
+ * engine is bound, sign-in may only connect to the client's own loopback. */
+export async function launchDedicatedWebmail(ctx: RequestContext, project: Project) {
+  const target = await webmailDeploymentTarget(ctx, { deployTarget: "cloud", serverId: project.serverId! });
+  const template = await requireWebmailTemplate(ctx.organizationId);
+  return runWebmailInstall(ctx, template, {
+    ...target, name: project.name, reuse: project, preserveRouting: true, routes: [],
+    settings: pendingDedicatedBackend(template),
+  });
+}
+
+/** Fulfill a dedicated order through the same catalog, settings and deploy pipeline as Apps. */
+export async function installDedicatedWebmailApp(
+  ctx: RequestContext,
+  input: { serverId: string; hostname: string; address?: WebmailAddress; draft?: Project; beforeDeploy: (projectId: string) => Promise<void> },
+) {
+  const target = await webmailDeploymentTarget(ctx, { deployTarget: "cloud", serverId: input.serverId });
+  const template = await requireWebmailTemplate(ctx.organizationId);
+  const endpoint = webmailEndpoint(template);
+  return runWebmailInstall(ctx, template, {
+    ...target,
+    name: `Webmail ${input.hostname}`,
+    reuse: input.draft,
+    preserveRouting: !!input.draft,
+    routes: [{ ...endpoint, ...(input.address ?? { mode: "free" }) }],
+    settings: managedMailWebmailSettings(endpoint.service, input.hostname.replace(/^mail\./, "")),
+    hostBackend: { hostname: input.hostname, local: true },
+    beforeDeploy: input.beforeDeploy,
+  });
+}
+
 // ─── Mail-server-backed install ──────────────────────────────────────────────
+
+/** Use the same selected server identity as every catalog app, including Cloud. */
+async function webmailDeploymentTarget(
+  ctx: RequestContext,
+  input: { deployTarget: "server" | "cloud"; serverId?: string },
+): Promise<{ deployTarget: "server" | "cloud"; serverId: string }> {
+  if (!input.serverId) {
+    throw new AppError("Select a server for webmail before deploying.", 409, "DEPLOYMENT_SERVER_REQUIRED");
+  }
+  const { server, workspace } = await workspaceForServer(ctx.organizationId, input.serverId);
+  await authorization.authorize(ctx, { resourceType: "server", resourceId: server.id, action: "write" });
+  if (input.deployTarget === "cloud" && !workspace) {
+    throw new AppError("Select a managed Cloud server for webmail.", 400, "CLOUD_WORKSPACE_TARGET_UNAVAILABLE");
+  }
+  if (workspace?.deletionInProgress) {
+    throw new AppError("Cloud workspace is unavailable for this project", 409, "CLOUD_WORKSPACE_UNAVAILABLE");
+  }
+  if (workspace && !env.CLOUD_MODE) {
+    await requireLinkedCloudServer(ctx.organizationId, workspace.id);
+  }
+  return { deployTarget: server.workspaceId ? "cloud" : "server", serverId: server.id };
+}
 
 /**
  * Install (or redeploy) the webmail that serves one of OUR mail servers.
@@ -429,12 +580,12 @@ export async function startWebmailDeploy(
   // Org-scope guard (IDOR). The route is tagged mail_server:write with NO :id
   // param, so the framework proved org MEMBERSHIP only — not that this mail
   // server, or the chosen target, belongs to the caller's org.
-  const mailServer = await repos.server.get(input.mailServerId).catch(() => null);
+  const mailServer = await repos.server.get(input.mailServerId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service"); return null; });
   assertResourceInOrg(mailServer, "mail_server", ctx.organizationId, input.mailServerId);
-  if (input.target.kind === "self") {
-    const targetServer = await repos.server.get(input.target.serverId).catch(() => null);
-    assertResourceInOrg(targetServer, "server", ctx.organizationId, input.target.serverId);
-  }
+  const target = await webmailDeploymentTarget(ctx, {
+    deployTarget: input.target.kind === "cloud" ? "cloud" : "server",
+    serverId: input.target.serverId,
+  });
 
   const record = await repos.mailServer.get(input.mailServerId);
   const installDomain = record?.domain?.trim().toLowerCase();
@@ -458,8 +609,8 @@ export async function startWebmailDeploy(
   // route, which the old code registered silently. Refuse with the two ways out.
   if (
     isOwnMailSubdomain &&
-    input.target.kind === "self" &&
-    input.target.serverId !== input.mailServerId
+    target.deployTarget === "server" &&
+    target.serverId !== input.mailServerId
   ) {
     throw new AppError(
       `${mailHost} has to resolve to the mail server itself — that DNS record carries IMAP, SMTP and this host's certificate, so it can't point at another server. Deploy the webmail on the mail server, or give it a hostname of its own such as webmail.${installDomain}.`,
@@ -471,19 +622,55 @@ export async function startWebmailDeploy(
   // hostname (it gets its default *.opsh.io URL) and the mail VPS proxies
   // `mail.<install>` → that URL once the deploy succeeds. No DNS work for the
   // operator, who couldn't do it anyway.
-  const useProxyVariant = input.target.kind === "cloud" && isOwnMailSubdomain;
+  const useProxyVariant = target.deployTarget === "cloud" && isOwnMailSubdomain;
 
-  const linked = await resolveLinkedWebmailProject(
+  let linked = await resolveLinkedWebmailProject(
     ctx.organizationId,
     input.mailServerId,
     record?.webmailProjectId ?? null,
   );
+  if (record?.webmailProjectId && !linked) {
+    throw new AppError("Could not resolve this mail server's linked webmail. Refresh its status before continuing.", 503, "WEBMAIL_LINK_UNAVAILABLE");
+  }
+  let reconnect: Project | null = null;
+  if (input.reconnectProjectId) {
+    if ((record?.webmailProjectId && record.webmailProjectId !== input.reconnectProjectId) ||
+      (linked && linked.id !== input.reconnectProjectId)) {
+      throw new AppError("This mail server already has a linked webmail. Refresh its status before continuing.", 409, "WEBMAIL_LINK_CHANGED");
+    }
+    if (!linked) {
+      const project = await repos.project.findById(input.reconnectProjectId);
+      assertResourceInOrg(project, "project", ctx.organizationId, input.reconnectProjectId);
+      await authorization.authorize(ctx, { resourceType: "project", resourceId: project.id, action: "write" });
+      const candidates = await listWebmailRecoveryCandidates(ctx, { serverId: input.mailServerId, domain: installDomain });
+      if (!candidates.some(candidate => candidate.projectId === project.id)) {
+        throw new AppError("Choose an unlinked webmail app on this mail server that already uses its mail hostname.", 409, "WEBMAIL_RECONNECT_INVALID");
+      }
+      if (target.deployTarget !== "server" || target.serverId !== project.serverId || input.hostname !== mailHost) {
+        throw new AppError("Reconnect this webmail on its existing server and hostname first. Its destination can be changed afterwards.", 409, "WEBMAIL_RECONNECT_INVALID");
+      }
+      const owner = await repos.domain.findByHostname(mailHost);
+      if (owner && (owner.ownerType !== MAIL_DOMAIN_OWNER || owner.projectId !== null)) {
+        throw new AppError("This hostname already has another route owner. Resolve its domain ownership before reconnecting webmail.", 409, "WEBMAIL_RECONNECT_INVALID");
+      }
+      await resolveSnapshotTarget(project, { deployTarget: target.deployTarget, serverId: target.serverId });
+      reconnect = project;
+      linked = project;
+    }
+  } else if (!linked && (await findWebmailRecoveryProjects(ctx.organizationId, { serverId: input.mailServerId, domain: installDomain })).length) {
+    throw new AppError("An existing webmail app needs reconnecting. Open Emails → Deploy webmail and choose that app instead of creating another one.", 409, "WEBMAIL_RECONNECT_REQUIRED");
+  }
+
   // A pre-catalog row is replaced, never redeployed — see LEGACY_WEBMAIL_TEMPLATE_ID.
   const legacy = linked && isLegacyWebmailProject(linked) ? linked : null;
   if (legacy && !input.replaceLegacy) throw legacyReplaceConsentRequired(legacy);
 
   const template = await requireWebmailTemplate(ctx.organizationId);
   const endpoint = webmailEndpoint(template);
+
+  if (reconnect && !(await repos.mailServer.reconnectWebmailProject(input.mailServerId, installDomain, reconnect.id))) {
+    throw new AppError("The mail server's webmail link changed. Refresh its status before continuing.", 409, "WEBMAIL_LINK_CHANGED");
+  }
 
   // The teardown is the LAST thing before the install, after every cheap refusal
   // above has passed: nothing may delete a working webmail and only then discover
@@ -513,15 +700,26 @@ export async function startWebmailDeploy(
       input.hostname,
       useProxyVariant,
     ),
-    deployTarget: input.target.kind === "cloud" ? "cloud" : "server",
-    serverId: input.target.kind === "self" ? input.target.serverId : undefined,
+    ...target,
     // The legacy row is gone by now, so this is a fresh install, not a redeploy.
     reuse: legacy ? undefined : (linked ?? undefined),
     // `mail.<install>` is routable only by the mail server's LINKED webmail, and the
     // link is stamped in `beforeDeploy` — so this one route has to wait for it (#566).
     routeAfterLink: isOwnMailSubdomain && !useProxyVariant,
-    beforeDeploy: (projectId) =>
-      repos.mailServer.setWebmailProject(input.mailServerId, projectId),
+    hostBackend: {
+      hostname: mailHost,
+      local: target.deployTarget === "server" && target.serverId === input.mailServerId,
+    },
+    beforeDeploy: async (projectId) => {
+      if (reconnect) {
+        const current = await repos.mailServer.get(input.mailServerId);
+        if (current?.domain !== installDomain || current.webmailProjectId !== projectId) {
+          throw new AppError("The mail server's webmail link changed. Refresh its status before continuing.", 409, "WEBMAIL_LINK_CHANGED");
+        }
+      } else {
+        await repos.mailServer.setWebmailProject(input.mailServerId, projectId);
+      }
+    },
   });
 }
 
@@ -536,13 +734,7 @@ export async function startExternalWebmailDeploy(
   ctx: RequestContext,
   input: StartExternalWebmailDeployInput,
 ): Promise<WebmailDeployResult> {
-  if (input.target.deployTarget === "server") {
-    if (!input.target.serverId) {
-      throw new AppError("serverId is required when deploying to a server.", 400);
-    }
-    const targetServer = await repos.server.get(input.target.serverId).catch(() => null);
-    assertResourceInOrg(targetServer, "server", ctx.organizationId, input.target.serverId);
-  }
+  const target = await webmailDeploymentTarget(ctx, input.target);
 
   const template = await requireWebmailTemplate(ctx.organizationId);
   const endpoint = webmailEndpoint(template);
@@ -563,8 +755,7 @@ export async function startExternalWebmailDeploy(
       smtpHost: input.backend.smtpHost,
       smtpPort: String(input.backend.smtpPort),
     }),
-    deployTarget: input.target.deployTarget,
-    serverId: input.target.serverId,
+    ...target,
   });
 }
 
@@ -592,15 +783,51 @@ export async function resolveLinkedWebmailProject(
   storedProjectId: string | null,
 ): Promise<Project | null> {
   if (storedProjectId) {
-    const linked = await repos.project.findById(storedProjectId).catch(() => null);
+    const linked = await repos.project.findById(storedProjectId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service"); return null; });
     if (linked && linked.organizationId === organizationId) return linked;
   }
-  const legacy = await repos.project.findFirstBySlug(`webmail-${mailServerId}`).catch(() => null);
+  const legacy = await repos.project.findFirstBySlug(`webmail-${mailServerId}`).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service"); return null; });
   if (!legacy || legacy.organizationId !== organizationId) return null;
   await repos.mailServer
     .setWebmailProject(mailServerId, legacy.id)
-    .catch(() => {}); // best-effort stamp; the fallback still answers correctly
+    .catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service");
+    }); // best-effort stamp; the fallback still answers correctly
   return legacy;
+}
+
+/** Detection prevents duplicate installs even when a scoped caller cannot read an existing app. */
+async function findWebmailRecoveryProjects(
+  organizationId: string,
+  mailServer: { serverId: string; domain: string },
+): Promise<Project[]> {
+  const hostname = mailHostname(mailServer.domain);
+  const projects = await repos.project.listAppsOnServer(organizationId, mailServer.serverId, WEBMAIL_TEMPLATE_ID);
+  const candidates: Project[] = [];
+  for (const project of projects) {
+    if (project.workspaceId || project.deletionInProgress) continue;
+    if (await repos.mailServer.findByWebmailProject(project.id)) continue;
+    const services = await repos.service.listByProject(project.id);
+    const hasMailHost = services.some(service => resolveServicePublicEndpoints(service, {
+      projectSlug: project.slug ?? project.name,
+    }).some(endpoint => endpoint.domainType === "custom" && endpoint.customDomain?.toLowerCase() === hostname));
+    if (hasMailHost) candidates.push(project);
+  }
+  return candidates;
+}
+
+/** Read-only suggestions. Only an explicit mail-server + project write may grant routing rights. */
+export async function listWebmailRecoveryCandidates(
+  ctx: RequestContext,
+  mailServer: { serverId: string; domain: string },
+): Promise<MailWebmailRecoveryCandidate[]> {
+  const candidates: MailWebmailRecoveryCandidate[] = [];
+  for (const project of await findWebmailRecoveryProjects(ctx.organizationId, mailServer)) {
+    if (await authorization.checkPermissionOnResource(ctx, { resourceType: "project", resourceId: project.id, action: "read" })) {
+      candidates.push({ projectId: project.id, name: project.name, hostname: mailHostname(mailServer.domain), serverId: mailServer.serverId });
+    }
+  }
+  return candidates;
 }
 
 // ─── Status summary ──────────────────────────────────────────────────────────
@@ -622,22 +849,30 @@ export async function resolveWebmailSummary(
     mailServer.serverId,
     mailServer.webmailProjectId,
   );
-  if (!project) return undefined;
+  return project ? summarizeWebmailProject(project, mailServer.domain) : undefined;
+}
 
+export async function summarizeWebmailProject(project: Project, installDomain: string | null): Promise<WebmailSummary> {
   // `null`, not `[]`, on a failed read: the proxy variant is DERIVED from having no
   // route rows, so an unreadable list would otherwise be indistinguishable from an
   // unrouted project and this would hand back `mail.<domain>` for a self-hosted
   // webmail that has a hostname of its own — an Open-webmail CTA pointing at the
   // mail box instead of the webmail. Unknown routing yields no hostname at all.
-  const rows: Domain[] | null = await listProjectRouteRows(project.id).catch(() => null);
+  const rows: Domain[] | null = await listProjectRouteRows(project.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service"); return null; });
   // The hostname the operator ROUTED, not the one we've verified: a custom
   // domain behind a CDN may never verify, yet its vhost is written and it is
   // still the address they open. `resolveProjectAccess` is deliberately
   // stricter — it feeds the projects UI, where "unverified" is the point.
   const routed = rows ? pickCanonicalDomainRow(rows) ?? rows[0] ?? null : null;
+  const loginRoute = pickCanonicalDomainRow(rows?.filter(row =>
+    !project.deletionInProgress && row.status === "active" && !row.redirectTo && !row.targetPath && !row.lastVerifyError &&
+    (row.sslStatus === "active" || row.sslStatus === "external" ||
+      (row.domainType === "free" && resolveManagedHostname(row.hostname).isManaged && row.sslStatus === "none")) &&
+    (!row.sslExpiresAt || row.sslExpiresAt.getTime() > Date.now()),
+  ));
   // No route of its own + running on the cloud = the mail VPS fronts it (see
   // the proxy variant above). Derived, so nothing has to be stored.
-  const proxied = rows !== null && !routed && !!project.cloudWorkspaceId;
+  const proxied = rows !== null && !routed && !!project.workspaceId;
   // A webmail on the mail server's OWN hostname has no domain row by design — that row
   // belongs to the mail install's certificate renewal and must stay project-less (#566,
   // see lib/mail-host-claim). Its address therefore has to come from the SERVICE's routing
@@ -645,18 +880,23 @@ export async function resolveWebmailSummary(
   // card offers to deploy it again.
   const hostname =
     routed?.hostname ??
-    (proxied ? mailHostname(mailServer.domain) : rows === null ? "" : await routedServiceHostname(project));
+    (proxied && installDomain ? mailHostname(installDomain) : rows === null ? "" : await routedServiceHostname(project));
 
   return {
-    installed: (await findActiveDeployment(project).catch(() => null))?.status === "ready",
+    installed: (await findActiveDeployment(project).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service"); return null; }))?.status === "ready",
     hostname,
     url: hostname ? `https://${hostname}` : "",
+    ...(loginRoute && project.appTemplateId === WEBMAIL_TEMPLATE_ID && {
+      verifiedUrl: `https://${loginRoute.hostname}`,
+    }),
     // Withholding the hostname is the safe half; saying so is the other half. Without
     // this the caller sees the same shape as a deployed-but-unrouted webmail, and the
     // two want opposite handling — one needs an address chosen, the other must not
     // have one chosen for it.
     routingUnknown: rows === null,
     projectId: project.id,
+    serverId: project.serverId ?? null,
+    workspaceId: project.workspaceId ?? null,
     legacy: isLegacyWebmailProject(project),
   };
 }
@@ -670,7 +910,7 @@ export async function resolveWebmailSummary(
  * ends up on the card.
  */
 async function routedServiceHostname(project: Pick<Project, "id" | "slug" | "name">): Promise<string> {
-  const rows = await repos.service.listByProject(project.id).catch(() => []);
+  const rows = await repos.service.listByProject(project.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service"); return []; });
   for (const row of rows) {
     const endpoints = resolveServicePublicEndpoints(row, {
       projectSlug: project.slug ?? project.name,
@@ -691,13 +931,13 @@ async function routedServiceHostname(project: Pick<Project, "id" | "slug" | "nam
  * Idempotent: a redeploy re-points the proxy at the new URL.
  */
 export async function onWebmailDeployed(
-  project: Pick<Project, "id" | "appTemplateId" | "organizationId" | "cloudWorkspaceId">,
+  project: Pick<Project, "id" | "appTemplateId" | "organizationId" | "workspaceId">,
   deployedUrl?: string | null,
 ): Promise<void> {
   if (project.appTemplateId !== WEBMAIL_TEMPLATE_ID) return;
   // Only a CLOUD workload can need the proxy; a self-hosted webmail routes its
   // own hostname through the standard pipeline.
-  if (!project.cloudWorkspaceId || !deployedUrl) return;
+  if (!project.workspaceId || !deployedUrl) return;
 
   try {
     const mailServer = await repos.mailServer.findByWebmailProject(project.id);
@@ -724,8 +964,8 @@ export async function onWebmailDeployed(
       await platform.ssl.provisionCert(mailHostname(mailServer.domain));
     });
   } catch (err) {
-    console.warn(
-      `[webmail] could not front mail.<domain> for project ${project.id}: ${safeErrorMessage(err)}`,
+    errorDiagnostics.warn("platform/engine/modules/mail/webmail/webmail-install.service",
+      `[webmail] could not front mail.<domain> for project ${project.id}: ${safeErrorMessage(err)}`, err,
     );
   }
 }
@@ -756,8 +996,8 @@ export async function cleanupWebmailInstall(project: Project): Promise<string | 
   // removal for a project that had its own hostname is a no-op (we never wrote
   // that vhost), while skipping it leaves a proxy vhost on the mail VPS with no
   // project left to ever remove it.
-  const rows: Domain[] = await listProjectRouteRows(project.id).catch(() => []);
-  if (rows.length > 0 || !project.cloudWorkspaceId) return null;
+  const rows: Domain[] = await listProjectRouteRows(project.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service"); return []; });
+  if (rows.length > 0 || !project.workspaceId) return null;
 
   const hostname = mailHostname(mailServer.domain);
   await withMailVpsPlatform(mailServer.serverId, project.organizationId, (platform) =>
@@ -769,15 +1009,13 @@ export async function cleanupWebmailInstall(project: Project): Promise<string | 
 /**
  * The mail VPS's own edge — the same OpenResty that fronts IMAP/SMTP for this
  * hostname — as a platform to route against. `resolveTargetPlatform` verifies the
- * server is in the org; the import is dynamic to keep the mail module out of the
- * deployment runtime's import cycle.
+ * server is in the org.
  */
 async function withMailVpsPlatform<T>(
   mailServerId: string,
   organizationId: string,
   work: (platform: Platform) => Promise<T>,
 ): Promise<T> {
-  const { resolveTargetPlatform, disposePlatform } = await import("../../../lib/deployment-runtime");
   const platform = await resolveTargetPlatform("server", "bare", mailServerId, organizationId);
   try {
     return await work(platform);
@@ -856,7 +1094,7 @@ async function cleanupLegacyWebmail(project: Project): Promise<string> {
             const state = await readState(exec);
             return state?.webmail?.targetServerId ?? null;
           })
-          .catch(() => null)
+          .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/webmail/webmail-install.service"); return null; })
       : null);
 
   if (stateDirHost) {
@@ -874,8 +1112,8 @@ async function cleanupLegacyWebmail(project: Project): Promise<string> {
         for (const path of paths) await exec.rm(path);
       })
       .catch((err) =>
-        console.warn(
-          `[webmail] could not remove ${LEGACY_PERSIST_ROOT} state for ${slug}: ${safeErrorMessage(err)}`,
+        errorDiagnostics.warn("platform/engine/modules/mail/webmail/webmail-install.service",
+          `[webmail] could not remove ${LEGACY_PERSIST_ROOT} state for ${slug}: ${safeErrorMessage(err)}`, err,
         ),
       );
   }
@@ -891,8 +1129,8 @@ async function cleanupLegacyWebmail(project: Project): Promise<string> {
         }),
       )
       .catch((err) =>
-        console.warn(
-          `[webmail] could not clear the legacy mail-state block on ${mailServerId}: ${safeErrorMessage(err)}`,
+        errorDiagnostics.warn("platform/engine/modules/mail/webmail/webmail-install.service",
+          `[webmail] could not clear the legacy mail-state block on ${mailServerId}: ${safeErrorMessage(err)}`, err,
         ),
       );
   }

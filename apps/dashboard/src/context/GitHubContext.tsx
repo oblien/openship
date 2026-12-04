@@ -1,5 +1,6 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from "react";
 import { GITHUB_SOURCES_CHANGED_EVENT, githubApi, settingsApi } from "@/lib/api";
 import { endpoints } from "@/lib/api/endpoints";
@@ -31,28 +32,8 @@ export interface GitHubAccount {
   source?: MappedAccount["source"];
 }
 
-export interface GitHubRepo {
-  id: number;
-  full_name: string;
-  name: string;
-  description: string;
-  private: boolean;
-  stars: number;
-  stargazers_count?: number;
-  forks: number;
-  forks_count?: number;
-  language: string;
-  updated_at: string;
-  default_branch: string;
-  owner: { login: string; avatar_url: string } | string;
-  html_url?: string;
-  /**
-   * Which credential source listed this repository (App, CLI, both, or personal
-   * token). This is provenance, not a deployment restriction: preflight resolves
-   * access for the chosen target, including server credentials and desktop relay.
-   */
-  source?: MappedRepository["source"];
-}
+export type { RepositorySummary as GitHubRepo } from "@/lib/git-types";
+import type { RepositorySummary as GitHubRepo } from "@/lib/git-types";
 
 interface GitHubContextValue {
   /** Canonical GitHub connection state. Read this for anything connection-related. */
@@ -341,7 +322,8 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
         if (pollTimer !== null) window.clearTimeout(pollTimer);
         try {
           reservedWindow?.close();
-        } catch {
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "dashboard/context/GitHubContext");
           // A cross-origin window may already be inaccessible or closed.
         }
         if (cancelConnect.current === cleanup) cancelConnect.current = null;

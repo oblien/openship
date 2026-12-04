@@ -32,8 +32,9 @@
  *   either way; the whole difference is the prefix, and it lives in one place.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { CommandExecutor } from "@repo/adapters";
-import { safeErrorMessage } from "@repo/core";
+import { AppError, safeErrorMessage } from "@repo/core";
 import { runMailSql, type MailTarget } from "../mail-engine";
 
 /**
@@ -45,7 +46,10 @@ import { runMailSql, type MailTarget } from "../mail-engine";
  *   q("o'malley")        → 'o''malley'
  */
 export function q(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
+  if (value.includes("\0")) throw new AppError("Mail database text cannot contain a null character.", 400);
+  const escaped = value.replace(/'/g, "''");
+  // Explicit escape strings preserve backslashes under either PostgreSQL string setting.
+  return escaped.includes("\\") ? `E'${escaped.replace(/\\/g, "\\\\")}'` : `'${escaped}'`;
 }
 
 /**
@@ -92,6 +96,7 @@ export async function queryRows<T>(
     }
     return parsed as T[];
   } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/mail/admin/psql-runner");
     throw new Error(
       `Failed to parse psql output as JSON: ${
         safeErrorMessage(err)

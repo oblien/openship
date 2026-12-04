@@ -1,12 +1,18 @@
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
   NginxProvider,
+  containerEdgeProvider,
+  detectEdgeContainer,
   detectOpenRestyPaths,
   rootOrDegrade,
+  resolveOurEdgeContainer,
   type OpenRestyPaths,
 } from "@repo/adapters";
 import type { CommandExecutor } from "@repo/adapters";
+import { AppError } from "@repo/contracts";
 import { sshManager } from "./ssh-manager";
 import { cacheStore } from "./cache-store/index";
+import { resolveEdgeProviderOptions } from "./edge-provider-options";
 
 // 1h TTL — OpenResty path layout is effectively immutable per server,
 // but cap it so a redeploy that moves nginx is caught within the hour.
@@ -39,6 +45,7 @@ export async function invalidateOpenRestyPaths(serverId?: string): Promise<void>
 export async function withOpenRestyRouting<T>(
   serverId: string,
   fn: (routing: NginxProvider) => Promise<T>,
+  options: { useServingEdge?: boolean } = {},
 ): Promise<T> {
   // Fast-fail an unreachable/offline box in ~2.5s instead of paying the full
   // 15-20s SSH-connect timeout (doubled by withExecutor's reconnect retry). This
@@ -46,27 +53,56 @@ export async function withOpenRestyRouting<T>(
   // GET routing read that blocked on a dead SSH connect with no liveness gate,
   // unlike delete/reconcile which already probe first. probeReachable is instant
   // when a live connection is cached, so the happy path pays nothing.
-  const reachable = await sshManager.probeReachable(serverId).catch(() => false);
+  const reachable = await sshManager.probeReachable(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/openresty-paths"); return false; });
   if (!reachable) {
     throw new Error("Server is not reachable over SSH right now.");
   }
 
   return sshManager.withExecutor(serverId, async (executor) => {
-    // `applyRateLimit` — the one write behind this helper — edits the root-owned
-    // nginx.conf, and this path never asked for privilege, so a non-root login got an
-    // EACCES rendered as "Failed to update OpenResty rate limit config". Elevated when
-    // the box allows it; degraded (not refused) when it doesn't, because the READS here
-    // work unelevated today on a world-readable nginx.conf and refusing would take the
-    // Security tab away from boxes where it currently works.
+    // Host config reads can still work when the SSH account cannot elevate.
     const edgeExecutor = await rootOrDegrade(executor, {
       purpose: "Editing OpenResty configuration",
       consequence: "Reads still work; a write will fail with the permission error it earns.",
-      report: (message) => console.error(`[openresty] ${message}`),
+      report: (message) => errorDiagnostics.error("platform/engine/lib/openresty-paths", `[openresty] ${message}`),
     });
+
+    if (options.useServingEdge) {
+      const running = await resolveOurEdgeContainer(edgeExecutor, { fresh: true });
+      if (running) {
+        return fn(
+          await containerEdgeProvider(executor, running, await resolveEdgeProviderOptions(serverId)),
+        );
+      }
+
+      const installed = await detectEdgeContainer(edgeExecutor);
+      if (installed?.exists) {
+        throw new AppError(
+          "The OpenShip edge is installed but unavailable. Check the edge and retry.",
+          503,
+          "SERVER_EDGE_UNAVAILABLE",
+        );
+      }
+      if (!installed) {
+        const docker = await edgeExecutor.exec(
+          "if command -v docker >/dev/null 2>&1; then printf present; else printf absent; fi",
+        );
+        if (docker.trim() !== "absent") {
+          throw new AppError(
+            "Could not verify which edge serves this server. Check Docker and retry.",
+            503,
+            "SERVER_EDGE_UNAVAILABLE",
+          );
+        }
+      }
+    }
 
     const run = async (forceRefresh = false) => {
       const paths = await getOpenRestyPaths(serverId, executor, forceRefresh);
-      const routing = new NginxProvider({ paths, executor: edgeExecutor });
+      const routing = new NginxProvider({
+        ...(await resolveEdgeProviderOptions(serverId)),
+        paths,
+        executor: edgeExecutor,
+      });
       return fn(routing);
     };
 

@@ -1,3 +1,5 @@
+import { Value } from "@sinclair/typebox/value";
+import { ProjectDetailsSchema } from "@repo/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // domain.ts uses the named SDK operations (no local login guard); the config
@@ -18,6 +20,12 @@ import { runCommand, stubFetch, type FetchStub } from "../helpers/harness";
 import { domainFixture } from "../../../../packages/contracts/test/fixtures";
 
 const API = "http://api.test/api";
+
+const projectInfo = Value.Create(ProjectDetailsSchema);
+projectInfo.project.port = 3000;
+projectInfo.project.options.hasServer = true;
+projectInfo.project.options.workloadType = "web";
+projectInfo.project.options.productionPort = "3000";
 
 let fetchStub: FetchStub;
 beforeEach(() => {
@@ -71,24 +79,36 @@ describe("openship domain add", () => {
   };
 
   it("POSTs the hostname to /domains and points the user at verify", async () => {
-    fetchStub = stubFetch(() => ({ status: 201, json: ADDED }));
+    fetchStub = stubFetch((request) => request.url.endsWith("/info")
+      ? { json: { data: projectInfo } }
+      : request.method === "PATCH"
+        ? { json: { data: projectInfo.project } }
+        : { status: 201, json: ADDED });
     const { err, code } = await runCommand(domainCommand, ["add", "app.example.com", "-p", "prj1"]);
     expect(code).toBe(0);
-    expect(fetchStub.calls[0].method).toBe("POST");
-    expect(fetchStub.calls[0].url).toBe(`${API}/domains`);
-    expect(fetchStub.calls[0].body).toEqual({ projectId: "prj1", hostname: "app.example.com", isPrimary: false });
+    const creation = fetchStub.calls.find(call => call.method === "POST")!;
+    expect(creation.url).toBe(`${API}/domains`);
+    expect(creation.body).toEqual({ projectId: "prj1", hostname: "app.example.com", isPrimary: false });
     expect(err).toContain("openship domain verify d9"); // next-step hint names the new id
   });
 
   it("sets isPrimary when --primary is passed", async () => {
-    fetchStub = stubFetch(() => ({ status: 201, json: ADDED }));
+    fetchStub = stubFetch((request) => request.url.endsWith("/info")
+      ? { json: { data: projectInfo } }
+      : request.method === "PATCH"
+        ? { json: { data: projectInfo.project } }
+        : { status: 201, json: ADDED });
     await runCommand(domainCommand, ["add", "app.example.com", "-p", "prj1", "--primary"]);
-    expect(fetchStub.calls[0].body).toMatchObject({ isPrimary: true });
+    expect(fetchStub.calls.find(call => call.method === "POST")!.body).toMatchObject({ isPrimary: true });
   });
 
   it("emits the domain and its DNS records as JSON in json mode", async () => {
     setJsonMode(true);
-    fetchStub = stubFetch(() => ({ status: 201, json: ADDED }));
+    fetchStub = stubFetch((request) => request.url.endsWith("/info")
+      ? { json: { data: projectInfo } }
+      : request.method === "PATCH"
+        ? { json: { data: projectInfo.project } }
+        : { status: 201, json: ADDED });
     const { out } = await runCommand(domainCommand, ["add", "app.example.com", "-p", "prj1"]);
     expect(JSON.parse(out)).toEqual({ domain: ADDED.data, records: ADDED.records });
   });
@@ -139,12 +159,12 @@ describe("openship domain verify", () => {
     expect(err).toContain("route/CNAME: missing");
   });
 
-  it("prints the raw result and does NOT exit 1 in json mode even when unverified", async () => {
+  it("prints the raw result and exits 1 in JSON mode when unverified", async () => {
     setJsonMode(true);
     const body = { verified: false, cnameVerified: false, txtVerified: false };
     fetchStub = stubFetch(() => ({ status: 422, json: body }));
     const { out, code } = await runCommand(domainCommand, ["verify", "d1"]);
-    expect(code).toBe(0);
+    expect(code).toBe(1);
     expect(JSON.parse(out)).toEqual(body);
   });
 
@@ -240,12 +260,12 @@ describe("openship domain verify-ssl", () => {
     expect(code).toBe(1);
   });
 
-  it("does NOT exit 1 in json mode even when the cert is not valid", async () => {
+  it("prints the certificate result and exits 1 in JSON mode when invalid", async () => {
     setJsonMode(true);
     const data = { domain: "app.example.com", sslStatus: "pending", verified: false };
     fetchStub = stubFetch(() => ({ json: { data } }));
     const { out, code } = await runCommand(domainCommand, ["verify-ssl", "d1"]);
-    expect(code).toBe(0);
+    expect(code).toBe(1);
     expect(JSON.parse(out)).toEqual(data);
   });
 });

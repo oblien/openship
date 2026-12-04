@@ -1,4 +1,5 @@
-import { Type } from "@sinclair/typebox";
+import { Type, type Static } from "@sinclair/typebox";
+import { CreateServerInputSchema } from "./servers";
 import { ResourceIdSchema } from "./deployment-resources";
 import { UpdateTransferPrefsBody } from "./settings-inputs";
 
@@ -69,9 +70,23 @@ const sourceAndTarget = {
   ...selectedServices,
   customPaths,
 };
+
+/** Intentionally excludes agent, key paths, jump hosts and local SSH options. */
+export const MigrationSourceInputSchema = Type.Object({
+  ...Type.Pick(CreateServerInputSchema, ["name", "sshHost", "sshPort", "sshUser"]).properties,
+  sshHost: Type.String({ minLength: 1, maxLength: 253 }),
+  sshAuthMethod: Type.Union([Type.Literal("password"), Type.Literal("key")]),
+  sshPassword: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
+  sshPrivateKey: Type.Optional(Type.String({ minLength: 1, maxLength: 65536 })),
+  sshKeyPassphrase: Type.Optional(Type.String({ maxLength: 4096 })),
+}, { additionalProperties: false });
+export type MigrationSourceInput = Static<typeof MigrationSourceInputSchema>;
+
 export const MigrationRequestSchemas = {
+  source: MigrationSourceInputSchema,
   scan: Type.Object({ serverId: ResourceIdSchema, flatDocker: selectedServices.flatDocker }),
   repoCompose: Type.Object({
+    provider: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
     owner: Type.String({ minLength: 1 }),
     repo: Type.String({ minLength: 1 }),
     branch: Type.Optional(Type.String()),
@@ -108,7 +123,7 @@ export const MigrationRequestSchemas = {
     serviceEnv,
     gitSource: Type.Optional(
       Type.Object({
-        provider: Type.Literal("github"),
+        provider: Type.String({ minLength: 1, maxLength: 64 }),
         owner: Type.String({ minLength: 1 }),
         repo: Type.String({ minLength: 1 }),
         branch: Type.Optional(Type.String()),
@@ -135,6 +150,12 @@ export const MigrationRequestSchemas = {
   cutover: Type.Object({
     confirmationToken: Type.String({ minLength: 1 }),
     kill: Type.Optional(Type.Boolean()),
+    restartOriginals: Type.Optional(
+      Type.Boolean({
+        description:
+          "For kill=false external cross-server imports only. Defaults to true (restart previously running sources). False finishes without contacting either host or changing any containers or volumes.",
+      }),
+    ),
   }),
   respond: Type.Object({ promptId: ResourceIdSchema, action: Type.String({ minLength: 1 }) }),
   resume: Type.Object({

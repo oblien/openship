@@ -6,8 +6,11 @@
 
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "../client";
-import { dockerMigrationRun } from "../schema";
+import { cloudWorkspace, dockerMigrationRun, project, service, servers } from "../schema";
+import { AppError } from "@repo/core";
 import { withProjectWorkAdmission } from "./project-work-admission";
+import { hashStringToInt } from "../advisory-lock-factory";
+import type { DockerMigrationRecovery } from "../schema/docker-migration";
 
 export type DockerMigrationRun = typeof dockerMigrationRun.$inferSelect;
 export type NewDockerMigrationRun = typeof dockerMigrationRun.$inferInsert;
@@ -62,11 +65,12 @@ const SOURCE_PROJECT_PATH_KEYS = ["projectMove", "projectId"] as const;
 /** The same path in Postgres' `#>>` notation. */
 const SOURCE_PROJECT_PATH = `{${SOURCE_PROJECT_PATH_KEYS.join(",")}}`;
 
-/** SQL predicate: this run is about `projectId`, as subject OR as a duplicate's source. */
-function runTouchesProject(projectId: string) {
+/** One predicate for subjects, duplicate sources and every project in a provider import. */
+function runTouchesProjects(projectIds: string[]) {
   return or(
-    eq(dockerMigrationRun.projectId, projectId),
-    sql`${dockerMigrationRun.inputSnapshot} #>> ${SOURCE_PROJECT_PATH} = ${projectId}`,
+    inArray(dockerMigrationRun.projectId, projectIds),
+    inArray(sql`${dockerMigrationRun.inputSnapshot} #>> ${SOURCE_PROJECT_PATH}`, projectIds),
+    sql`EXISTS (SELECT 1 FROM jsonb_each_text(coalesce(${dockerMigrationRun.recovery} #> '{providerImport,projects}', '{}'::jsonb)) AS imported WHERE ${inArray(sql`imported.value`, projectIds)})`,
   );
 }
 
@@ -76,9 +80,11 @@ function runProjectIds(row: DockerMigrationRun): string[] {
   for (const key of SOURCE_PROJECT_PATH_KEYS) {
     node = node && typeof node === "object" ? (node as Record<string, unknown>)[key] : undefined;
   }
-  return [row.projectId, typeof node === "string" ? node : null].filter((id): id is string =>
-    Boolean(id),
-  );
+  return [
+    row.projectId,
+    typeof node === "string" ? node : null,
+    ...Object.values(row.recovery.providerImport?.projects ?? {}),
+  ].filter((id): id is string => Boolean(id));
 }
 
 const TERMINAL_MIGRATION_STATUSES: DockerMigrationStatus[] = ["succeeded", "failed", "rolled_back"];
@@ -89,12 +95,19 @@ const liveExecution = and(
   isNull(dockerMigrationRun.executionFinishedAt),
 );
 
-const activeMigration = or(
+export const activeMigration = or(
   and(
     inArray(dockerMigrationRun.status, IN_FLIGHT_MIGRATION_STATUSES),
     isNull(dockerMigrationRun.finishedAt),
   ),
   liveExecution,
+  // A finished callback is not enough to disconnect a source while temporary
+  // trust or stopped target containers still require recovery.
+  sql`coalesce(${dockerMigrationRun.recovery}->>'transferRunTag', '') <> ''`,
+  sql`jsonb_array_length(coalesce(${dockerMigrationRun.recovery}->'targetRunningContainerIds', '[]'::jsonb)) > 0`,
+  sql`coalesce(${dockerMigrationRun.recovery} #>> '{providerImport,sshPrivateKeyEnc}', '') <> ''`,
+  sql`${dockerMigrationRun.recovery} #>> '{providerImport,cleanupPending}' = 'true'`,
+  sql`${dockerMigrationRun.recovery} #>> '{providerImport,sourceCleanupPending}' = 'true'`,
 );
 
 export function createDockerMigrationRunRepo(db: Database) {
@@ -111,6 +124,36 @@ export function createDockerMigrationRunRepo(db: Database) {
      */
     async create(data: NewDockerMigrationRun): Promise<DockerMigrationRun | undefined> {
       return withProjectWorkAdmission(db, data.projectId, data.organizationId, async (tx) => {
+        if (data.mode === "provider_import" && data.inputSnapshot?.provider === "railway") {
+          const source = data.inputSnapshot.source as { projectId?: string; environmentId?: string } | undefined;
+          if (!source?.projectId || !source.environmentId)
+            throw new AppError("The Railway source identity is missing. Review the import again.", 409, "IMPORT_SOURCE_MISSING");
+          // Credentials and destinations can differ while referring to the same
+          // provider environment. Reserve that source atomically across tenants
+          // before any worker can pause it; never reveal the competing run.
+          await tx.execute(sql`select pg_advisory_xact_lock(${hashStringToInt(`railway-import:${source.projectId}:${source.environmentId}`)})`);
+          const [active] = await tx.select({ id: dockerMigrationRun.id }).from(dockerMigrationRun).where(and(
+            activeMigration,
+            eq(dockerMigrationRun.mode, "provider_import"),
+            sql`${dockerMigrationRun.inputSnapshot}->>'provider' = 'railway'`,
+            sql`${dockerMigrationRun.inputSnapshot} #>> '{source,projectId}' = ${source.projectId}`,
+            sql`${dockerMigrationRun.inputSnapshot} #>> '{source,environmentId}' = ${source.environmentId}`,
+          )).limit(1);
+          if (active)
+            throw new AppError("Finish this Railway environment's current import or recovery before starting another.", 409, "IMPORT_SOURCE_BUSY");
+        }
+        // Lifecycle requests lock these same rows. A queued/parked migration
+        // reserves both hosts before any project or remote command exists.
+        const endpoints = await tx.select({ workspaceId: servers.workspaceId }).from(servers)
+          .where(and(eq(servers.organizationId, data.organizationId),
+            inArray(servers.id, [data.sourceServerId, data.targetServerId].filter((id): id is string => !!id))));
+        for (const workspaceId of [...new Set(endpoints.flatMap(row => row.workspaceId ? [row.workspaceId] : []))].sort()) {
+          const [owner] = await tx.select().from(cloudWorkspace).where(and(
+            eq(cloudWorkspace.id, workspaceId), eq(cloudWorkspace.organizationId, data.organizationId),
+          )).for("update");
+          if (!owner || owner.deletionInProgress || (owner.operation?.kind === "resize" && owner.operation.status !== "succeeded"))
+            throw new AppError("Finish the server's current operation before migrating", 409, "CLOUD_WORKSPACE_BUSY");
+        }
         const [row] = await tx.insert(dockerMigrationRun).values(data).returning();
         return row as DockerMigrationRun;
       });
@@ -151,6 +194,76 @@ export function createDockerMigrationRunRepo(db: Database) {
       });
     },
 
+    async findByImportPlan(
+      organizationId: string,
+      planId: string,
+    ): Promise<DockerMigrationRun | undefined> {
+      return db.query.dockerMigrationRun.findFirst({
+        where: and(
+          eq(dockerMigrationRun.organizationId, organizationId),
+          sql`${dockerMigrationRun.recovery} #>> '{providerImport,planId}' = ${planId}`,
+        ),
+      });
+    },
+
+    /** Park the verified import and release its cleanup plan in one write. The
+     * cancellation request competes on the same row, so exactly one can win. */
+    async markProviderImportReady(id: string): Promise<boolean> {
+      const rows = await db.update(dockerMigrationRun).set({
+        status: "awaiting_cutover",
+        lastEventAt: new Date(),
+        recovery: sql`jsonb_set(${dockerMigrationRun.recovery}, '{providerImport}', (${dockerMigrationRun.recovery}->'providerImport') || '{"cleanupPending":false,"planEnc":""}'::jsonb)`,
+      }).where(and(
+        eq(dockerMigrationRun.id, id),
+        eq(dockerMigrationRun.mode, "provider_import"),
+        inArray(dockerMigrationRun.status, ["moving_data", "verifying"]),
+        isNull(dockerMigrationRun.finishedAt),
+        sql`${dockerMigrationRun.recovery} ? 'providerImport'`,
+        sql`coalesce(${dockerMigrationRun.recovery}->>'cancelRequested', 'false') <> 'true'`,
+        sql`coalesce(${dockerMigrationRun.recovery} #>> '{providerImport,sshPrivateKeyEnc}', '') = ''`,
+        sql`coalesce(${dockerMigrationRun.recovery} #>> '{providerImport,sourceCleanupPending}', 'false') <> 'true'`,
+      )).returning();
+      return rows.length > 0;
+    },
+
+    async usesConnection(organizationId: string, connectionId: string): Promise<boolean> {
+      return !!(await db.query.dockerMigrationRun.findFirst({
+        where: and(
+          eq(dockerMigrationRun.organizationId, organizationId),
+          activeMigration,
+          sql`${dockerMigrationRun.recovery} #>> '{providerImport,connectionId}' = ${connectionId}`,
+        ),
+      }));
+    },
+
+    async bindImportedProject(
+      id: string,
+      organizationId: string,
+      sourceId: string,
+      projectId: string,
+    ): Promise<boolean> {
+      const bound = await withProjectWorkAdmission(db, projectId, organizationId, async (tx) => {
+        const [row] = await tx
+          .update(dockerMigrationRun)
+          .set({
+            projectId: sql`coalesce(${dockerMigrationRun.projectId}, ${projectId})`,
+            recovery: sql`jsonb_set(${dockerMigrationRun.recovery}, '{providerImport,projects}', coalesce(${dockerMigrationRun.recovery} #> '{providerImport,projects}', '{}'::jsonb) || ${JSON.stringify({ [sourceId]: projectId })}::jsonb)`,
+            lastEventAt: new Date(),
+          })
+          .where(
+            and(
+              eq(dockerMigrationRun.id, id),
+              eq(dockerMigrationRun.organizationId, organizationId),
+              inArray(dockerMigrationRun.status, IN_FLIGHT_MIGRATION_STATUSES),
+              isNull(dockerMigrationRun.finishedAt),
+            ),
+          )
+          .returning();
+        return !!row;
+      });
+      return bound === true;
+    },
+
     /**
      * Atomically claim one parked-state action and its durable worker lease.
      *
@@ -187,6 +300,7 @@ export function createDockerMigrationRunRepo(db: Database) {
               executionStartedAt: now,
               executionFinishedAt: null,
               errorMessage: null,
+              recovery: sql`${dockerMigrationRun.recovery} || ${JSON.stringify({ worker: input.from === "partial" ? "resume" : "cutover", cancelRequested: false })}::jsonb`,
             })
             .where(
               and(
@@ -292,7 +406,7 @@ export function createDockerMigrationRunRepo(db: Database) {
       return db.query.dockerMigrationRun.findMany({
         where: and(
           eq(dockerMigrationRun.organizationId, organizationId),
-          runTouchesProject(projectId),
+          runTouchesProjects([projectId]),
         ),
         orderBy: (t, { desc }) => [desc(t.startedAt)],
         limit: opts?.limit ?? 50,
@@ -322,6 +436,73 @@ export function createDockerMigrationRunRepo(db: Database) {
         .where(eq(dockerMigrationRun.id, id));
     },
 
+    async updateRecovery(id: string, patch: Partial<DockerMigrationRecovery>): Promise<void> {
+      await db.update(dockerMigrationRun).set({
+        recovery: sql`${dockerMigrationRun.recovery} || ${JSON.stringify(patch)}::jsonb`,
+        lastEventAt: new Date(),
+      }).where(eq(dockerMigrationRun.id, id));
+    },
+
+    /** The explicit migration path allowed to change a Cloud binding. Save its
+     * inverse in the same transaction before rebinding either column. */
+    async placeProject(id: string, organizationId: string, targetServerId: string): Promise<void> {
+      const snapshot = await db.query.dockerMigrationRun.findFirst({ where: and(eq(dockerMigrationRun.id, id), eq(dockerMigrationRun.organizationId, organizationId)) });
+      if (!snapshot?.projectId) throw new Error("Migration project is unavailable");
+      await db.transaction(async tx => {
+        // Match project admission/deletion lock order: project, then run.
+        const [current] = await tx.select().from(project).where(and(eq(project.id, snapshot.projectId!),
+          eq(project.organizationId, organizationId), eq(project.deletionInProgress, false), isNull(project.deletedAt))).for("update");
+        if (!current) throw new Error("Migration project is unavailable");
+        const [run] = await tx.select().from(dockerMigrationRun).where(and(eq(dockerMigrationRun.id, id),
+          eq(dockerMigrationRun.organizationId, organizationId))).for("update");
+        if (run?.projectId !== current.id || run.targetServerId !== targetServerId) throw new Error("Migration target changed");
+        if (run.status !== "adopting" || run.finishedAt) throw new Error("Migration is no longer placing its project");
+        const [target] = await tx.select().from(servers).where(and(eq(servers.id, targetServerId), eq(servers.organizationId, organizationId)));
+        if (!target || target.purpose === "migration_source") throw new Error("Migration destination is unavailable");
+        if (run.mode === "project_move" && !run.recovery.sourceProject) {
+          if (current.serverId !== run.sourceServerId) throw new Error("Migration source changed");
+          const services = await tx.select({ id: service.id, volumes: service.volumes, namespaceVolumes: service.namespaceVolumes })
+            .from(service).where(eq(service.projectId, current.id));
+          const sourceProject = { serverId: current.serverId, workspaceId: current.workspaceId, activeDeploymentId: current.activeDeploymentId, services };
+          await tx.update(dockerMigrationRun).set({ recovery: { ...run.recovery, sourceProject } }).where(eq(dockerMigrationRun.id, id));
+        }
+        await tx.execute(sql`select set_config('openship.migration_id', ${id}, true)`);
+        await tx.update(project).set({ serverId: target.id, workspaceId: target.workspaceId, updatedAt: new Date() }).where(eq(project.id, current.id));
+      });
+    },
+
+    async restoreProject(id: string, organizationId: string): Promise<void> {
+      const snapshot = await db.query.dockerMigrationRun.findFirst({ where: and(eq(dockerMigrationRun.id, id), eq(dockerMigrationRun.organizationId, organizationId)) });
+      if (!snapshot?.projectId) return;
+      await db.transaction(async tx => {
+        const [current] = await tx.select().from(project).where(and(eq(project.id, snapshot.projectId!), eq(project.organizationId, organizationId))).for("update");
+        if (!current) return;
+        const [run] = await tx.select().from(dockerMigrationRun).where(and(eq(dockerMigrationRun.id, id),
+          eq(dockerMigrationRun.organizationId, organizationId))).for("update");
+        const saved = run?.recovery.sourceProject;
+        if (run?.projectId !== current.id || !saved) return;
+        if (run.mode !== "project_move" || run.finishedAt || !["adopting", "moving_data", "deploying", "verifying", "awaiting_cutover", "partial"].includes(run.status))
+          throw new Error("Migration can no longer restore its source");
+        if (saved.serverId !== run.sourceServerId || (current.serverId !== saved.serverId && current.serverId !== run.targetServerId))
+          throw new Error("Migration project placement changed");
+        const { services, ...binding } = saved;
+        await tx.execute(sql`select set_config('openship.migration_id', ${id}, true)`);
+        await tx.update(project).set({ ...binding, updatedAt: new Date() }).where(and(eq(project.id, run.projectId), eq(project.organizationId, organizationId)));
+        for (const row of services) await tx.update(service).set({ volumes: row.volumes, namespaceVolumes: row.namespaceVolumes })
+          .where(and(eq(service.id, row.id), eq(service.projectId, run.projectId)));
+      });
+    },
+
+    async requestCancel(id: string, organizationId: string): Promise<boolean> {
+      const rows = await db.update(dockerMigrationRun).set({
+        recovery: sql`${dockerMigrationRun.recovery} || '{"cancelRequested":true}'::jsonb`,
+        lastEventAt: new Date(),
+      }).where(and(eq(dockerMigrationRun.id, id), eq(dockerMigrationRun.organizationId, organizationId),
+        inArray(dockerMigrationRun.status, ["queued", "adopting", "moving_data", "deploying", "verifying"]),
+      )).returning();
+      return rows.length > 0;
+    },
+
     /** Patch only the durable session log (no status change). Bumps lastEventAt
      *  so an actively-logging long transfer isn't seen as stale. */
     async updateLogs(id: string, logs: string): Promise<void> {
@@ -331,11 +512,14 @@ export function createDockerMigrationRunRepo(db: Database) {
         .where(eq(dockerMigrationRun.id, id));
     },
 
-    /** Every in-flight (non-terminal) run — for boot recovery, which restarts
-     *  the source containers before marking each rolled_back. */
+    /** Recover execution artifacts and retry a rolled-back run's draft deletion.
+     * Draft deletion is not live execution: teardown must not wait for itself. */
     async listInFlight(): Promise<DockerMigrationRun[]> {
       return db.query.dockerMigrationRun.findMany({
-        where: activeMigration,
+        where: or(activeMigration, and(
+          eq(dockerMigrationRun.status, "rolled_back"),
+          sql`${dockerMigrationRun.projectId} = ${dockerMigrationRun.recovery}->>'createdProjectId'`,
+        )),
       });
     },
 
@@ -364,7 +548,7 @@ export function createDockerMigrationRunRepo(db: Database) {
      */
     async findActiveForProject(projectId: string): Promise<DockerMigrationRun | null> {
       const rows = await db.query.dockerMigrationRun.findMany({
-        where: and(runTouchesProject(projectId), activeMigration),
+        where: and(runTouchesProjects([projectId]), activeMigration),
         orderBy: (t, { desc }) => [desc(t.startedAt)],
         limit: 1,
       });
@@ -383,18 +567,7 @@ export function createDockerMigrationRunRepo(db: Database) {
       const byProject = new Map<string, DockerMigrationRun>();
       if (projectIds.length === 0) return byProject;
       const rows = await db.query.dockerMigrationRun.findMany({
-        where: and(
-          or(
-            inArray(dockerMigrationRun.projectId, projectIds),
-            // `inArray` over the extracted path, not a hand-written `= ANY(...)`: it renders a
-            // bound list drizzle already knows how to parameterise for both Postgres and PGlite.
-            inArray(
-              sql`${dockerMigrationRun.inputSnapshot} #>> ${SOURCE_PROJECT_PATH}`,
-              projectIds,
-            ),
-          ),
-          activeMigration,
-        ),
+        where: and(runTouchesProjects(projectIds), activeMigration),
         orderBy: (t, { desc }) => [desc(t.startedAt)],
       });
       // Filled per project id ASKED FOR, not per row: a duplicate's row answers for two

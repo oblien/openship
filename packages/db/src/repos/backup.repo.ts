@@ -8,10 +8,13 @@
  *   restore      — restore history (sibling of run)
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
   and,
+  asc,
   desc,
   eq,
+  gt,
   inArray,
   isNotNull,
   isNull,
@@ -28,6 +31,7 @@ import {
   backupPolicy,
   backupRestore,
   backupRun,
+  cloudWorkspace,
   clusterDatabase,
   clusterStorage,
   mailServers,
@@ -173,7 +177,7 @@ async function persistTransition(
   // dropped is exactly the information someone debugging a disagreeing run needs, and the
   // payload writes below are pointless once the core one did not land.
   if (Array.isArray(core_result) && core_result.length === 0) {
-    console.warn(
+    errorDiagnostics.warn("db/repos/backup.repo",
       `[db] ${label} ${id}: refused transition to "${status}" — the row is already in a ` +
         `terminal state. Whoever finished it first owns the verdict; this write was dropped.`,
     );
@@ -192,8 +196,8 @@ async function persistTransition(
     await write(rest, false);
     return true;
   } catch (err) {
-    console.error(
-      `[db] ${label} ${id}: payload rejected (${detailOf(err)}) — status "${status}" is persisted; salvaging per column`,
+    errorDiagnostics.error("db/repos/backup.repo",
+      `[db] ${label} ${id}: payload rejected (${detailOf(err)}) — status "${status}" is persisted; salvaging per column`, err,
     );
   }
 
@@ -207,11 +211,12 @@ async function persistTransition(
         try {
           await write({ [key]: `[unstorable: ${detail}]` }, false);
           continue;
-        } catch {
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "db/repos/backup.repo");
           // fall through to the log below
         }
       }
-      console.error(`[db] ${label} ${id}: column ${key} rejected (${detail}) — left unset`);
+      errorDiagnostics.error("db/repos/backup.repo", `[db] ${label} ${id}: column ${key} rejected (${detail}) — left unset`, err);
     }
   }
   return true;
@@ -846,16 +851,41 @@ export function createBackupRunRepo(db: Database) {
       });
     },
 
+    /** Bounded history for dump-size validation; never mix fan-out siblings. */
+    async recentSucceededForSource(
+      policyId: string,
+      destinationId: string,
+      serviceId: string | null,
+      mailServerId: string | null,
+      sourceKind = mailServerId ? "mail_server" : "service",
+    ): Promise<BackupRun[]> {
+      return db.query.backupRun.findMany({
+        where: and(
+          eq(backupRun.policyId, policyId),
+          eq(backupRun.destinationId, destinationId),
+          eq(backupRun.sourceKind, sourceKind),
+          serviceId ? eq(backupRun.serviceId, serviceId) : isNull(backupRun.serviceId),
+          mailServerId ? eq(backupRun.mailServerId, mailServerId) : isNull(backupRun.mailServerId),
+          eq(backupRun.status, "succeeded"),
+          isNull(backupRun.deletedAt),
+        ),
+        orderBy: [desc(backupRun.finishedAt), desc(backupRun.id)],
+        limit: 3,
+      });
+    },
+
     async latestSucceededForSource(
       policyId: string,
       destinationId: string,
       serviceId: string | null,
       mailServerId: string | null,
+      sourceKind = mailServerId ? "mail_server" : "service",
     ): Promise<BackupRun | undefined> {
       return db.query.backupRun.findFirst({
         where: and(
           eq(backupRun.policyId, policyId),
           eq(backupRun.destinationId, destinationId),
+          eq(backupRun.sourceKind, sourceKind),
           serviceId ? eq(backupRun.serviceId, serviceId) : isNull(backupRun.serviceId),
           mailServerId ? eq(backupRun.mailServerId, mailServerId) : isNull(backupRun.mailServerId),
           eq(backupRun.status, "succeeded"),
@@ -1060,6 +1090,65 @@ export function createBackupRunRepo(db: Database) {
           isNull(backupRun.deletedAt),
         ),
       });
+    },
+
+    /** Discovery only: neither status nor age proves its worker has exited.
+     * Cloud recovery must acquire the original workspace/project fences and
+     * confirm recorded remote commands before acknowledging these candidates. */
+    async listUnfinishedCloudExecutions(afterId?: string, limit = 100) {
+      return db
+        .select({
+          runId: backupRun.id,
+          projectId: project.id,
+          organizationId: project.organizationId,
+          workspaceId: cloudWorkspace.id,
+        })
+        .from(backupRun)
+        .innerJoin(project, and(
+          eq(project.id, backupRun.projectId),
+          eq(project.organizationId, backupRun.organizationId),
+        ))
+        .innerJoin(cloudWorkspace, and(
+          eq(cloudWorkspace.id, project.workspaceId),
+          eq(cloudWorkspace.organizationId, project.organizationId),
+        ))
+        .where(and(
+          liveBackupExecution,
+          isNull(backupRun.deletedAt),
+          isNull(cloudWorkspace.remote),
+          afterId ? gt(backupRun.id, afterId) : undefined,
+        ))
+        .orderBy(asc(backupRun.id))
+        .limit(limit);
+    },
+
+    /** The caller has fenced the dead controller and verified remote exit.
+     * Preserve existing terminal verdicts; unfinished capture cannot be replayed. */
+    async acknowledgeRecoveredExecution(input: {
+      runId: string;
+      projectId: string;
+      organizationId: string;
+    }) {
+      const terminal = inArray(backupRun.status, TERMINAL_RUN_STATUSES);
+      const now = new Date();
+      const rows = await db
+        .update(backupRun)
+        .set({
+          executionFinishedAt: now,
+          status: sql`case when ${terminal} then ${backupRun.status} else 'server_error' end`,
+          finishedAt: sql`case when ${terminal} then ${backupRun.finishedAt} else ${sql.param(now, backupRun.finishedAt)} end`,
+          lastEventAt: sql`case when ${terminal} then ${backupRun.lastEventAt} else ${sql.param(now, backupRun.lastEventAt)} end`,
+          errorMessage: sql`case when ${terminal} then ${backupRun.errorMessage} else 'The backup controller was interrupted. Remote work has been recovered; start a new backup to retry.' end`,
+        })
+        .where(and(
+          eq(backupRun.id, input.runId),
+          eq(backupRun.projectId, input.projectId),
+          eq(backupRun.organizationId, input.organizationId),
+          liveBackupExecution,
+          isNull(backupRun.deletedAt),
+        ))
+        .returning();
+      return rows.length === 1;
     },
 
     /** Queued runs awaiting a worker. Used by the in-process runner's

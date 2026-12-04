@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "共有メールボックス",
+      "description": "OpenShip がホストするチーム用メールボックス。"
+    },
+    "dedicated": {
+      "name": "専用メールサーバー",
+      "description": "新しい専用 VM でメールボックスを運用。マネージド送信を含みます。"
+    },
+    "sending": {
+      "name": "送信 API",
+      "description": "確認済みドメインからアプリのトランザクションメールを送信。"
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "個人",
+      "tagline": "個人のプロジェクト向け。"
+    },
+    "team": {
+      "name": "チーム",
+      "tagline": "小規模なチーム向け。"
+    },
+    "business": {
+      "name": "ビジネス",
+      "tagline": "複数のブランドを運営するチーム向け。"
+    },
+    "scale": {
+      "name": "スケール",
+      "tagline": "顧客にサービスを提供するプラットフォーム向け。"
+    }
+  },
   "plans": {
     "free": {
       "name": "Free",
@@ -22,7 +54,7 @@
     },
     "hobby": {
       "name": "Hobby",
-      "tagline": "軽い開発や時々使うアプリ向け。利用クレジットには上限があります。"
+      "tagline": "個人プロジェクトや日常的なアプリ向けの小さなマネージドサーバー。"
     }
   },
   "features": {
@@ -31,9 +63,9 @@
     "anyWorkload": "何でも動かせる — コンテナ、Compose、ワーカー、Postgres、Redis",
     "runningServices": "同時に稼働するアプリ・データベース・ワーカー {runningServices} 個",
     "buildMinutes": "毎月 {buildMinutes} 分のビルド時間",
+    "sharedBuilds": "ビルドはサーバーを共有し、月ごとの時間上限はありません",
     "power": "アプリ 1 つあたり最大 {powerCpu} vCPU と {powerRamGb} GB RAM",
     "projects": "プロジェクト {maxProjects} 個",
-    "projectsUnlimited": "プロジェクトは無制限",
     "freeSubdomains": "無料の {freeDomainSuffix} サブドメイン {freeSubdomains} 個",
     "freeSubdomainsUnlimited": "無料の {freeDomainSuffix} サブドメインが無制限",
     "gitDeploys": "GitHub、GitLab、任意の Git リモートからデプロイ",
@@ -54,10 +86,8 @@
     "selfHostedServices": "マネージドサービスはすべて利用可能 — Postgres、Redis、メール",
     "selfHostedClients": "CLI、Web、デスクトップ — バックエンドは一つ",
     "selfHostedFreeSubdomains": "Openship Cloud に接続すると、無料の {freeDomainSuffix} サブドメインが {freeSubdomains} 個",
-    "usageCredits": "月あたり{credits}利用クレジット",
-    "namespaceCapacity": "合計: {namespaceCpu} vCPU、RAM {namespaceRamGb} GB、ディスク {namespaceDiskGb} GB",
-    "finiteUsage": "常時稼働にはクレジットの追加購入が必要な場合があります。",
-    "oneRunningService": "アプリ、データベース、ワーカーのいずれか1つを実行"
+    "monthlyCoverage": "支払い済みの期間はCPU・RAM・ストレージを利用可能",
+    "namespaceCapacity": "合計: {namespaceCpu} vCPU、RAM {namespaceRamGb} GB、ディスク {namespaceDiskGb} GB"
   },
   "selfHosted": {
     "name": "セルフホスト",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { repos } from "@repo/db";
@@ -8,14 +9,16 @@ import { seedOwner } from "../jobs/_harness";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { buildSshConfig, sshManager } from "@repo/platform/engine/lib/ssh-manager";
 import * as connectivity from "@repo/platform/engine/lib/connectivity";
+import { serverResourceRoutes } from "../../../src/modules/system/server-resource.routes";
 import { serverManagementRoutes } from "../../../src/modules/system/server-management.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 import { healthRoutes } from "../../../src/modules/health/health.routes";
 
-const app = new Hono().onError(handleApiError).route("/api/health", healthRoutes).route("/api/system", serverManagementRoutes);
+const app = new Hono().onError(handleApiError).route("/api/health", healthRoutes).route("/api/system", serverResourceRoutes).route("/api/system", serverManagementRoutes);
 
-async function clients() {
-  const owner = await seedOwner();
+let foundingOwner: Awaited<ReturnType<typeof seedOwner>> | undefined;
+async function clients(separateWorkspace = false) {
+  const owner = separateWorkspace ? await seedOwner() : (foundingOwner ??= await seedOwner());
   const user = (await repos.user.findById(owner.userId))!;
   const ship = createShip({ platform: getPlatformKernel(), identity: { resolve: async () => ({ user: { id: user.id, email: user.email, name: user.name }, sessionId: "ssh-transport-test" }) } });
   const native = (await ship.scope({ identity: "verified", organizationId: owner.orgId })).servers;
@@ -25,6 +28,15 @@ async function clients() {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe("saved Cloudflare SSH through HTTP and native SDK", () => {
+  it("checks a provider-pinned public SSH host key on a worker reconnect", async () => {
+    const key = Buffer.from("provider key");
+    const fingerprint = "SHA256:" + createHash("sha256").update(key).digest("base64").replace(/=+$/, "");
+    const config = await buildSshConfig({ sshHost: "8.8.8.8", sshUser: "vm-id", sshAuthMethod: "password",
+      sshPassword: "vm-ticket", sshHostKey: fingerprint });
+    expect(config?.hostVerifier?.(key)).toBe(true);
+    expect(config?.hostVerifier?.(Buffer.from("different key"))).toBe(false);
+  });
+
   it("persists, reads, edits and resets the transport while preserving encrypted credentials", async () => {
     const { native, remote } = await clients();
     for (const [writer, reader] of [[native, remote], [remote, native]]) {
@@ -67,7 +79,7 @@ describe("saved Cloudflare SSH through HTTP and native SDK", () => {
 
   it("keeps Cloudflare servers organization-scoped", async () => {
     const first = await clients();
-    const second = await clients();
+    const second = await clients(true);
     const server = await first.remote.create({ sshHost: "ssh.example.test", sshTransport: "cloudflare" });
     for (const client of [second.native, second.remote]) {
       await expect(client.get(server.id)).rejects.toMatchObject({ code: "NOT_FOUND" });

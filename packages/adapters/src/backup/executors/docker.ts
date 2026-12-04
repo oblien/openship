@@ -12,10 +12,12 @@
  * already exposes through HostConfig).
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type Dockerode from "dockerode";
 import { PassThrough, Readable } from "node:stream";
+import { posix } from "node:path";
 import { safeErrorMessage, withTimeout, shellQuote } from "@repo/core";
-import { DockerRuntime, resolveExecExitCode } from "../../runtime/docker";
+import { DockerRuntime, resolveExecExitCode, splitDockerFrames } from "../../runtime/docker";
 import { demuxDockerStream } from "../../runtime/docker-demux";
 import {
   daemonConnectionFrom,
@@ -23,7 +25,9 @@ import {
   startExecStream,
 } from "../../runtime/docker-exec-stream";
 import { ensureScopedVolumeName, isHostPathSource } from "../../runtime/volume-namespace";
-import { safeDumpCommand, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
+import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
+import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
+import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
 import { matchBackupSource } from "../common/source-match";
 import { registerExecutor } from "../registry";
 import type {
@@ -79,6 +83,9 @@ const DEFAULT_HELPER_IDLE_MS = CAPTURE_IDLE_TIMEOUT_MS;
 const DEFAULT_HELPER_TIMEOUT_MS = CAPTURE_TIMEOUT_MS;
 /** How often to ask the daemon directly whether the helper has exited. */
 const EXIT_POLL_INTERVAL_MS = 2000;
+/** Error diagnostics must not keep a failed restore alive or download an unbounded log. */
+const HELPER_LOG_TIMEOUT_MS = 3000;
+const HELPER_LOG_MAX_BYTES = 64 * 1024;
 /**
  * Quiet window the lost-`end` backstop needs before it force-closes the sinks.
  *
@@ -149,11 +156,61 @@ function createAbortWatch(
   };
 }
 
+/** Best-effort, bounded diagnostics from an exited helper, under the restore's existing guards. */
+async function helperLogText(
+  helper: Dockerode.Container,
+  timeoutMs: number,
+  interruptions: Promise<never>[],
+): Promise<Buffer> {
+  if (timeoutMs <= 0) return Buffer.alloc(0);
+  const controller = new AbortController();
+  const parts: Buffer[] = [];
+  let stream: Readable | undefined;
+  const read = async () => {
+    // follow:true exposes the response as a stream so even one huge log line cannot
+    // be buffered in full. The helper has already exited, so the response can end.
+    const output = (await helper.logs({
+      follow: true,
+      stdout: true,
+      stderr: true,
+      tail: 40,
+      abortSignal: controller.signal,
+    })) as unknown as Readable;
+    if (controller.signal.aborted) {
+      destroyQuietly(output); // A transport can deliver its response after cancellation.
+      return;
+    }
+    stream = output;
+    let captured = 0;
+    for await (const value of output) {
+      const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      const part = Buffer.from(chunk.subarray(0, HELPER_LOG_MAX_BYTES - captured));
+      parts.push(part);
+      captured += part.length;
+      if (captured >= HELPER_LOG_MAX_BYTES) break;
+    }
+  };
+  try {
+    await withTimeout(
+      Promise.race([read(), ...interruptions]),
+      Math.min(timeoutMs, HELPER_LOG_TIMEOUT_MS),
+      "Restore helper log retrieval timed out",
+    );
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
+  } finally {
+    controller.abort();
+    destroyQuietly(stream);
+  }
+  return Buffer.concat(splitDockerFrames(Buffer.concat(parts)).map((frame) => frame.data));
+}
+
 /** Destroy a stream without caring whether it was already gone. */
 function destroyQuietly(stream: { destroy?: (err?: Error) => void } | undefined): void {
   try {
     stream?.destroy?.();
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
     // best-effort teardown
   }
 }
@@ -205,6 +262,7 @@ function archivePathIsDirectory(response: ArchiveInfoResponse, path: string): bo
   try {
     stat = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
   } catch (err) {
+    observeCaughtError(err, "adapters/backup/executors/docker");
     throw new Error(`Docker returned an invalid path-stat header while inspecting ${path}`, {
       cause: err,
     });
@@ -250,10 +308,10 @@ export class DockerBackupExecutor implements BackupExecutor {
     } catch (err) {
       // Loud, because a container left frozen is an outage. Not fatal, because the
       // artifact is already whole and failing the run would not thaw anything.
-      console.error(
+      errorDiagnostics.error("adapters/backup/executors/docker",
         `[backup] ${label}: could not unpause container ${containerId.slice(0, 12)} after the ` +
           `copy — the service may still be FROZEN and needs \`docker unpause\`: ` +
-          `${(err as { message?: string })?.message ?? String(err)}`,
+          `${(err as { message?: string })?.message ?? String(err)}`, err,
       );
     }
   }
@@ -306,6 +364,7 @@ export class DockerBackupExecutor implements BackupExecutor {
         (helper) => this.containerPathIsDirectory(helper, BIND_PROBE_TARGET),
       );
     } catch (err) {
+      observeCaughtError(err, "adapters/backup/executors/docker");
       // Preserve the existing restore behavior for a declared directory that does
       // not exist yet: streamPath/receiveStream may create and populate it later.
       if (isMissingBindSourceError(err)) return true;
@@ -318,6 +377,7 @@ export class DockerBackupExecutor implements BackupExecutor {
   }
 
   async listSources(service: ServiceHandle): Promise<BackupSource[]> {
+    await this.runtime.assertBackupAccess(service.projectId, { containerId: service.containerId });
     // Two sources of truth:
     //  1. Live container's actual Mounts (authoritative when the
     //     service is deployed). Captures Docker's resolution of relative
@@ -329,7 +389,8 @@ export class DockerBackupExecutor implements BackupExecutor {
       let data: Awaited<ReturnType<typeof container.inspect>> | null = null;
       try {
         data = await container.inspect();
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
         // Container gone — fall through to the DB-declared volumes.
       }
       if (data) {
@@ -342,11 +403,9 @@ export class DockerBackupExecutor implements BackupExecutor {
         const sources: BackupSource[] = [];
         for (const [i, mount] of mounts.entries()) {
           if (mount.Type !== "volume" && mount.Type !== "bind") continue;
-          if (
-            mount.Type === "bind" &&
-            (!mount.Destination ||
-              !(await this.containerPathIsDirectory(container, mount.Destination)))
-          ) {
+          const file = mount.Type === "bind" &&
+            (!mount.Destination || !(await this.containerPathIsDirectory(container, mount.Destination)));
+          if (file && !service.includeFileBinds) {
             continue;
           }
           sources.push({
@@ -354,40 +413,51 @@ export class DockerBackupExecutor implements BackupExecutor {
             target: mount.Destination ?? "",
             source: mount.Name ?? mount.Source ?? "",
             type: mount.Type,
+            ...(file ? { isDirectory: false } : {}),
           });
         }
+        await this.runtime.assertBackupAccess(service.projectId, { sources: sources.map(source => source.source) });
         return sources;
       }
     }
 
-    const sources = service.volumes
-      .map((spec, i): BackupSource | null => {
-        const parsed = parseVolumeSpec(spec);
-        if (!parsed || !parsed.source) return null;
-        // Named volumes are project-scoped at deploy time; resolve the SAME
-        // name here so the fallback mounts the real volume (not an empty one
-        // docker would auto-create). Bind mounts and grandfathered services
-        // (namespaceVolumes=false) keep the raw source.
-        //
-        // Idempotent on purpose: the column stores whatever was written at deploy
-        // time, and for services deployed from an already-scoped spec that is the
-        // SCOPED name. Prefixing twice named a volume that never existed, which docker
-        // creates empty on mount — a capture that archives nothing (now a failure
-        // rather than a green run, via the empty-source gate) and a restore into a
-        // volume nothing reads.
-        const source =
-          parsed.type === "volume" && service.namespaceVolumes
-            ? ensureScopedVolumeName(service.projectSlug, parsed.source)
-            : parsed.source;
-        return {
-          id: `${source}-${i}`,
-          source,
-          target: parsed.target,
-          type: parsed.type,
-        };
-      })
-      .filter((x): x is BackupSource => x !== null);
+    const sources = (
+      await Promise.all(
+        service.volumes.map(async (spec, i): Promise<BackupSource | null> => {
+          const parsed = parseVolumeSpec(spec);
+          if (!parsed || !parsed.source) return null;
+          // Named volumes are project-scoped at deploy time; resolve the SAME
+          // name here so the fallback mounts the real volume (not an empty one
+          // docker would auto-create). Bind mounts and grandfathered services
+          // (namespaceVolumes=false) keep the raw source.
+          //
+          // Idempotent on purpose: the column stores whatever was written at deploy
+          // time, and for services deployed from an already-scoped spec that is the
+          // SCOPED name. Prefixing twice named a volume that never existed, which docker
+          // creates empty on mount. Capture verifies that the resolved volume exists
+          // before mounting it; restore must address the volume the service reads.
+          const source =
+            parsed.type !== "volume" || !service.namespaceVolumes
+              ? parsed.source
+              : this.runtime.transport?.kind === "cloud"
+                ? await resolveCloudProjectVolumeName(
+                    this.dockerode,
+                    service.projectId,
+                    service.projectSlug,
+                    parsed.source,
+                  )
+                : ensureScopedVolumeName(service.projectSlug, parsed.source);
+          return {
+            id: `${source}-${i}`,
+            source,
+            target: parsed.target,
+            type: parsed.type,
+          };
+        }),
+      )
+    ).filter((x): x is BackupSource => x !== null);
 
+    await this.runtime.assertBackupAccess(service.projectId, { sources: sources.map(source => source.source) });
     if (!sources.some((source) => source.type === "bind")) return sources;
     await this.ensureImage(HELPER_IMAGE);
 
@@ -395,6 +465,8 @@ export class DockerBackupExecutor implements BackupExecutor {
     for (const source of sources) {
       if (source.type !== "bind" || (await this.declaredBindIsDirectory(source.source))) {
         backupable.push(source);
+      } else if (service.includeFileBinds) {
+        backupable.push({ ...source, isDirectory: false });
       }
     }
     return backupable;
@@ -411,6 +483,7 @@ export class DockerBackupExecutor implements BackupExecutor {
    */
   async readContainerEnv(service: ServiceHandle): Promise<Record<string, string>> {
     if (!service.containerId) return {};
+    await this.runtime.assertBackupAccess(service.projectId, { containerId: service.containerId });
     try {
       const data = await this.dockerode.getContainer(service.containerId).inspect();
       const pairs = ((data.Config?.Env ?? []) as string[]) ?? [];
@@ -423,7 +496,8 @@ export class DockerBackupExecutor implements BackupExecutor {
         env[pair.slice(0, eq)] = pair.slice(eq + 1);
       }
       return env;
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
       return {};
     }
   }
@@ -439,6 +513,7 @@ export class DockerBackupExecutor implements BackupExecutor {
       );
     }
 
+    await this.runtime.assertBackupAccess(service.projectId, { containerId: service.containerId });
     const container = this.dockerode.getContainer(service.containerId);
     const exec = await container.exec({
       Cmd: cmd,
@@ -501,13 +576,24 @@ export class DockerBackupExecutor implements BackupExecutor {
     // unchanged because the shell strips the quotes before exec.
     const excludeArgs = (opts?.exclude ?? []).flatMap((p) => ["--exclude", shellQuote(p)]);
     const tarFlags = compressionFlag(compression);
-    const tarCmd = `tar -c${tarFlags} -C /mnt ${excludeArgs.join(" ")} .`;
+    const isFile = source.type === "bind" && source.isDirectory === false;
+    // Docker creates missing named volumes even for read-only mounts. Verify on
+    // this daemon before creating the helper; emptiness is not an existence check.
+    if (source.type === "volume") await this.dockerode.getVolume(source.source).inspect();
+    const tarCmd = `tar -c${tarFlags} -C /mnt ${excludeArgs.join(" ")} ${isFile ? "file" : "."}`;
     const helperImage = compression === "zstd" ? "alpine:3" : HELPER_IMAGE;
 
     await this.ensureImage(helperImage);
 
     const hostConfig: Dockerode.HostConfig = {
-      Binds: [`${source.source}:/mnt:ro`],
+      Mounts: [
+        {
+          Type: source.type as "bind" | "volume",
+          Source: source.source,
+          Target: `/mnt${isFile ? "/file" : ""}`,
+          ReadOnly: true,
+        },
+      ],
       // OFF, for the reason demuxContainerStream already documents but this line
       // used to contradict: AutoRemove lets the daemon reap the helper before
       // container.wait() answers and before the attach stream has drained, which
@@ -558,29 +644,10 @@ export class DockerBackupExecutor implements BackupExecutor {
           tarCmd,
           compression === "zstd" ? "zstd" : "none",
           [
-            // REFUSE an empty mount before doing anything else.
-            //
-            // The daemon CREATES a missing bind directory and a missing named volume
-            // when it honors HostConfig.Binds, so a source that is not on this host
-            // produces a helper that starts fine and a `tar -c` of nothing that exits
-            // 0. That archive is ~350 bytes compressed, so the orchestrator's
-            // zero-byte guard passes and the run is recorded as a successful backup —
-            // a nightly green tick over an external disk that failed to mount, a data
-            // directory that was renamed under a still-running container, or a volume
-            // that `docker system prune --volumes` took.
-            //
-            // An intentionally-empty source fails too, which is the deliberate half of
-            // the trade: an archive of nothing is not a restore point either way, and
-            // the operator has `payloadConfig.sourceIds` to narrow the policy. Silence
-            // is the only outcome that cannot be recovered from.
-            `SRC=${shellQuote(sourceId)}`,
-            `[ -n "$(ls -A /mnt 2>/dev/null)" ] || { echo "openship: backup source $SRC is ` +
-              `empty or missing on this host, so this archive would contain nothing. ` +
-              `Refusing to record it as a backup. If it is a mount, check that it is ` +
-              `mounted; if it is empty on purpose, narrow the policy's sourceIds." >&2; ` +
-              `exit 91; }`,
-            // zstd is not in alpine:3, so the helper installs it. Second, so a doomed
-            // capture does not pay the ~20s fetch first.
+            // Bind Mounts reject missing host paths instead of creating them.
+            // Named volumes were inspected above. Existing empty sources are valid;
+            // tar still fails if the source cannot be read or storage cannot mount.
+            // zstd is not in alpine:3, so the helper installs it.
             compression === "zstd" ? "apk add --no-cache zstd >/dev/null 2>&1" : null,
           ]
             .filter(Boolean)
@@ -622,7 +689,9 @@ export class DockerBackupExecutor implements BackupExecutor {
     const awaitExit = handed.awaitExit.finally(() =>
       this.thaw(quiesceId, `backup of "${sourceId}"`),
     );
-    void awaitExit.catch(() => {});
+    void awaitExit.catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
+    });
     return {
       stdout: handed.stdout,
       // Thaw when the copy is DONE, however it ends. `awaitExit` settles once the helper
@@ -640,10 +709,8 @@ export class DockerBackupExecutor implements BackupExecutor {
     body: Readable,
     opts?: ReceiveStreamOpts,
   ): Promise<{ bytesWritten: number }> {
-    // Restore path — re-uses the helper-container pattern but inverted:
-    // stdin is the tar stream, the helper extracts into /mnt.
-    // Checked before anything is created: past helper.start() the target is
-    // already being cleared, so this is the last free place to bail.
+    // Stage and validate on the destination daemon before mounting the target.
+    // A broken stdin transport must never turn EOF into permission to clear data.
     opts?.signal?.throwIfAborted();
     const sources = await this.listSources(service);
     const source = matchBackupSource(sources, targetSourceId);
@@ -658,35 +725,17 @@ export class DockerBackupExecutor implements BackupExecutor {
     const helperImage = compression === "zstd" ? "alpine:3" : HELPER_IMAGE;
     await this.ensureImage(helperImage);
 
-    // ORDER IS THE FIX HERE, and it is the difference between a failed restore and
-    // destroyed data.
-    //
-    // This used to be `apk add --no-cache zstd >/dev/null 2>&1; find /mnt -delete; zstd
-    // -d -c | tar -x`. Three defects compounding:
-    //   1. `apk add` joined with `;`, output discarded — a host with no egress (and
-    //      egress is required only on this codec, hence `NetworkDisabled` below) simply
-    //      has no zstd.
-    //   2. The target was CLEARED before anything checked that the decompressor exists.
-    //   3. The pipeline reports tar's status, and `tar -x` reading EOF exits 0.
-    // Verified locally: `sh -c 'find out -delete; nonexistent_zstd -d -c | tar -x -C out'`
-    // exits 0 with `out/` emptied. So a volume restore wiped the volume, extracted
-    // nothing, returned success — and `receiveStream` counts `bytesWritten` off `body`,
-    // not off tar, so the caller saw a healthy byte count. Upstream, the restore's own
-    // hasher never completes, and `digestIfComplete` treats that as "unverifiable, not a
-    // mismatch" (right in general), so nothing objected and the run went `succeeded`.
-    //
-    // Strictly worse than #611: that one failed to take a backup, this one deletes your
-    // data and reports a green restore.
-    //
-    // Now: install, PROVE the tool is there, and only then destroy anything — and the
-    // pipeline goes through `safeRestoreCommand`, so the decompressor's status can no
-    // longer hide behind tar's.
+    const isFile = opts?.sourceIsFile ?? (source.type === "bind" && source.isDirectory === false);
+
+    // Prove decompression and archive integrity before touching the destination.
+    // Staging stays on the destination daemon in the disposable helper, never
+    // on the API host. withHelper removes it on success, failure and cancellation.
     const restoreCodec: DumpCodec = compression === "none" ? "none" : compression;
     const prelude = [
       compression === "zstd" ? "apk add --no-cache zstd >/dev/null 2>&1 || true" : null,
       compression === "zstd"
         ? 'command -v zstd >/dev/null 2>&1 || { echo "openship: zstd is not available in the ' +
-          'restore helper and could not be installed (the host may have no egress). ' +
+          "restore helper and could not be installed (the host may have no egress). " +
           'Refusing to clear the target: nothing was written and your data is untouched." >&2; ' +
           "exit 90; }"
         : null,
@@ -694,8 +743,6 @@ export class DockerBackupExecutor implements BackupExecutor {
         ? 'command -v gzip >/dev/null 2>&1 || { echo "openship: gzip is not available in the ' +
           'restore helper. Refusing to clear the target; your data is untouched." >&2; exit 90; }'
         : null,
-      // Only now, with every tool proven present.
-      opts?.clearTarget ? "find /mnt -mindepth 1 -delete 2>/dev/null || true" : null,
     ]
       .filter(Boolean)
       .join("\n");
@@ -703,13 +750,39 @@ export class DockerBackupExecutor implements BackupExecutor {
     return this.withHelper(
       {
         Image: helperImage,
-        Cmd: safeRestoreCommand(restoreCodec, "tar -x -C /mnt", prelude),
+        Cmd: [
+          "sh",
+          "-ec",
+          [
+            prelude,
+            "cat > /restore/archive.input",
+            "printf 'openship-restore-bytes: '; wc -c < /restore/archive.input",
+            compression === "none"
+              ? "mv /restore/archive.input /restore/archive.tar"
+              : `( ${safeRestoreCommand(restoreCodec, "cat > /restore/archive.tar")[2]} ) < /restore/archive.input`,
+            "rm -f /restore/archive.input",
+            // tar treats an empty stream as success on some implementations.
+            "test -s /restore/archive.tar",
+            // Read through a pipe so tar cannot seek past truncated file contents.
+            // Drain valid trailing padding too, without hiding an archive read error.
+            safePipelineFragment(
+              "cat /restore/archive.tar",
+              "tar -tf - >/dev/null && cat >/dev/null",
+              { left: "the staged archive read", right: "archive validation" },
+            ),
+          ].join("\n"),
+        ],
         // AutoRemove is OFF deliberately, and this is the fix for the `404 no such
         // container` in #434: with it on, the daemon could reap the helper before
         // /containers/{id}/wait answered, and the exit status was then unknowable.
         // withHelper reaps instead — which also plugs a leak AutoRemove never
         // covered, since it only fires for a container that actually started.
-        HostConfig: { Binds: [`${source.source}:/mnt`], AutoRemove: false },
+        Volumes: { "/restore": {} },
+        HostConfig: {
+          AutoRemove: false,
+          // The receipt must remain readable even when the daemon disables logs.
+          LogConfig: DEFAULT_CONTAINER_LOG_CONFIG,
+        },
         AttachStdin: true,
         AttachStdout: true,
         AttachStderr: true,
@@ -733,10 +806,63 @@ export class DockerBackupExecutor implements BackupExecutor {
           ? createAbortWatch(
               opts.signal,
               `Restore of "${targetSourceId}" on service ${service.name} was cancelled ` +
-                `mid-extract. The target holds partial data.`,
+                `during restore. The target may hold partial data if extraction started.`,
             )
           : undefined;
 
+        let failTransfer!: (error: Error) => void;
+        const transferFailed = new Promise<never>((_, reject) => {
+          failTransfer = reject;
+        });
+        void transferFailed.catch(() => {
+          // diagnostics-ignore: Observe early rejection during helper startup; awaitSuccess propagates it below.
+        });
+        const onError = (error: Error) => failTransfer(error);
+        const onBodyClose = () => {
+          if (!body.readableEnded) failTransfer(new Error("Restore source closed before completing the archive"));
+        };
+        body.on("error", onError);
+        body.on("close", onBodyClose);
+        const timeoutMs = opts?.timeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS;
+        const exitDeadline = timeoutMs === 0 ? Infinity : Date.now() + timeoutMs;
+        const cancelled = Promise.race([
+          transferFailed,
+          ...(abortWatch ? [abortWatch.promise] : []),
+        ]);
+        void cancelled.catch(() => {
+          // diagnostics-ignore: Observe early cancellation; awaitSuccess races and propagates this same promise.
+        });
+        const awaitSuccess = async (
+          container: Dockerode.Container,
+          ready: () => boolean,
+          errChunks: Buffer[] = [],
+        ) => {
+          const waitResult = await this.awaitHelperExit(container, watchdog, ready, {
+            timeoutMs: timeoutMs === 0 ? 0 : Math.max(1, exitDeadline - Date.now()),
+            label: `Restore of "${targetSourceId}" on service ${service.name}`,
+            note: "The target may hold partial data if extraction started.",
+            cancelled,
+          });
+          if (waitResult.StatusCode === 0) return;
+          const attached = Buffer.concat(
+            splitDockerFrames(Buffer.concat(errChunks)).map((frame) => frame.data),
+          );
+          const raw =
+            attached.length > 0
+              ? attached
+              : await helperLogText(container, exitDeadline - Date.now(), [
+                  watchdog.promise,
+                  cancelled,
+                ]);
+          const detail = raw
+            .toString("utf8")
+            .replace(/[^\x20-\x7e\n]+/g, " ")
+            .trim()
+            .slice(-500);
+          throw new Error(
+            `Restore helper exited with code ${waitResult.StatusCode}${detail ? `: ${detail}` : ""}`,
+          );
+        };
         try {
           // Hand-rolled upgrade instead of dockerode's `attach({hijack:true})`: this
           // attach exists to WRITE the archive to the helper's stdin, and dockerode has
@@ -749,6 +875,7 @@ export class DockerBackupExecutor implements BackupExecutor {
             stdout: true,
             stderr: true,
           });
+          stream.on("error", onError);
           await helper.start();
 
           let bytesWritten = 0;
@@ -766,26 +893,77 @@ export class DockerBackupExecutor implements BackupExecutor {
           });
           body.on("end", () => {
             bodyEnded = true;
-            watchdog.touch();
+            // Validation and extraction use local daemon I/O after upload, with
+            // no further network traffic. The overall deadline and abort watch
+            // still bound those phases; upload silence no longer indicates a stall.
+            watchdog.dispose();
           });
           body.pipe(stream);
 
-          const waitResult = await this.awaitHelperExit(helper, watchdog, () => bodyEnded, {
-            timeoutMs: opts?.timeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS,
-            label: `Restore of "${targetSourceId}" on service ${service.name}`,
-            note: "The target may hold partial data.",
-            cancelled: abortWatch?.promise,
-          });
-          if (waitResult.StatusCode !== 0) {
-            const detail = Buffer.concat(errChunks)
-              .toString("utf8")
-              .replace(/[^\x20-\x7e\n]+/g, " ")
-              .trim()
-              .slice(-500);
-            throw new Error(
-              `Restore helper exited with code ${waitResult.StatusCode}${detail ? `: ${detail}` : ""}`,
+          await awaitSuccess(helper, () => bodyEnded, errChunks);
+          if (!bodyEnded)
+            throw new Error("Restore helper exited before receiving the complete archive");
+          // tar may accept EOF at a member boundary. Verify the destination's
+          // actual byte count too, rather than trusting a successful socket write.
+          const receipt = await helperLogText(helper, exitDeadline - Date.now(), [
+            watchdog.promise,
+            cancelled,
+          ]);
+          const received = /^openship-restore-bytes: (\d+)\s*$/m.exec(receipt.toString("utf8"));
+          if (!received || Number(received[1]) !== bytesWritten)
+            throw new Error("Restore transfer was incomplete; the target has not been changed");
+          opts?.signal?.throwIfAborted();
+          if (isFile) {
+            if (source.type !== "bind")
+              throw new Error("A file archive requires a bind-file destination");
+            // Docker creates a missing Binds source as a directory. Create only this
+            // file first, through the destination daemon, so its mount type is exact.
+            await this.withHelper(
+              {
+                Image: helperImage,
+                NetworkDisabled: true,
+                HostConfig: {
+                  Binds: [`${posix.dirname(source.source)}:/destination`],
+                  AutoRemove: false,
+                },
+                Cmd: [
+                  "sh",
+                  "-ec",
+                  `path=${shellQuote(`/destination/${posix.basename(source.source)}`)}; [ ! -d "$path" ]; if [ ! -e "$path" ]; then touch "$path"; fi`,
+                ],
+              },
+              async (helper) => {
+                await helper.start();
+                await awaitSuccess(helper, () => true);
+              },
             );
           }
+          // Only this second helper can write to the destination. The validated
+          // archive is inherited read-only from the stopped staging helper.
+          await this.withHelper(
+            {
+              Image: helperImage,
+              NetworkDisabled: true,
+              HostConfig: {
+                Binds: [`${source.source}:/mnt${isFile ? "/file" : ""}`],
+                VolumesFrom: [`${helper.id}:ro`],
+                AutoRemove: false,
+              },
+              Cmd: [
+                "sh",
+                "-ec",
+                [
+                  ...(opts?.clearTarget && !isFile ? ["find /mnt -mindepth 1 -delete"] : []),
+                  "tar -xf /restore/archive.tar -C /mnt",
+                ].join("\n"),
+              ],
+            },
+            async (apply) => {
+              opts?.signal?.throwIfAborted();
+              await apply.start();
+              await awaitSuccess(apply, () => true);
+            },
+          );
           return { bytesWritten };
         } finally {
           watchdog.dispose();
@@ -796,6 +974,9 @@ export class DockerBackupExecutor implements BackupExecutor {
           // INTO the helper, and by this point we have its exit status.
           destroyQuietly(stream);
           destroyQuietly(body);
+          body.off("error", onError);
+          body.off("close", onBodyClose);
+          stream?.off("error", onError);
         }
       },
     );
@@ -823,7 +1004,9 @@ export class DockerBackupExecutor implements BackupExecutor {
     try {
       return await fn(helper);
     } finally {
-      await helper.remove({ force: true }).catch(() => {});
+      await helper.remove({ force: true, ...(spec.Volumes ? { v: true } : {}) }).catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
+      });
     }
   }
 
@@ -841,7 +1024,9 @@ export class DockerBackupExecutor implements BackupExecutor {
     try {
       return await setup(helper);
     } catch (err) {
-      await helper.remove({ force: true }).catch(() => {});
+      await helper.remove({ force: true }).catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
+      });
       throw err;
     }
   }
@@ -886,6 +1071,7 @@ export class DockerBackupExecutor implements BackupExecutor {
         try {
           state = (await helper.inspect()).State ?? {};
         } catch (err) {
+          observeCaughtError(err, "adapters/backup/executors/docker");
           // With AutoRemove off, a vanished helper means something outside this
           // call removed it — we can never learn its exit code, so say that
           // rather than reporting a success we didn't observe.
@@ -982,7 +1168,7 @@ export class DockerBackupExecutor implements BackupExecutor {
         const out = await helper
           .logs({ follow: false, stdout: true, stderr: true })
           .then((b) => b.toString().trim())
-          .catch(() => "");
+          .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker"); return ""; });
         if (res.StatusCode !== 0) {
           throw new Error(
             `Local volume copy failed (${srcSourceId}→${dstSourceId}): ${out.slice(0, 500) || `exit ${res.StatusCode}`}`,
@@ -1006,37 +1192,41 @@ export class DockerBackupExecutor implements BackupExecutor {
     sourceId: string,
   ): Promise<{ exists: boolean; empty: boolean }> {
     const source = matchBackupSource(await this.listSources(service), sourceId);
-    if (!source || source.type !== "volume" || !source.source) {
-      return { exists: false, empty: true };
+    if (!source || !["volume", "bind"].includes(source.type) || !source.source) {
+      throw new Error(`Cannot inspect data source ${sourceId}`);
     }
-    try {
+    if (source.type === "volume") try {
       await this.dockerode.getVolume(source.source).inspect();
-    } catch {
-      return { exists: false, empty: true }; // not present → safe to create
+    } catch (error) {
+      if ((error as { statusCode?: number }).statusCode === 404) return { exists: false, empty: true };
+      throw error;
     }
     await this.ensureImage(HELPER_IMAGE);
-    return this.withHelper(
+    try { return await this.withHelper(
       {
         Image: HELPER_IMAGE,
         Cmd: [
           "sh",
           "-c",
-          'if [ -z "$(ls -A /probe 2>/dev/null)" ]; then echo VOLEMPTY; else echo VOLDATA; fi',
+          'if [ -d /probe ]; then entries=$(ls -A /probe) || exit 1; [ -z "$entries" ] && echo VOLEMPTY || echo VOLDATA; elif [ -f /probe ]; then [ -s /probe ] && echo VOLDATA || echo VOLEMPTY; else exit 1; fi',
         ],
-        HostConfig: { Binds: [`${source.source}:/probe:ro`] },
+        HostConfig: { Mounts: [{ Type: source.type as "volume" | "bind", Source: source.source, Target: "/probe", ReadOnly: true }] },
         Tty: true,
         NetworkDisabled: true,
       },
       async (helper) => {
         await helper.start();
-        await helper.wait();
+        const status = await helper.wait();
         const out = await helper
           .logs({ follow: false, stdout: true, stderr: true })
           .then((b) => b.toString())
-          .catch(() => "");
-        return { exists: true, empty: out.includes("VOLEMPTY") };
+          .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker"); return ""; });
+        return { exists: true, empty: status.StatusCode === 0 && out.includes("VOLEMPTY") };
       },
-    );
+    ); } catch (error) {
+      if (source.type === "bind" && isMissingBindSourceError(error)) return { exists: false, empty: true };
+      throw error;
+    }
   }
 
   async pipeIntoCommand(
@@ -1045,11 +1235,13 @@ export class DockerBackupExecutor implements BackupExecutor {
     body: Readable,
     opts?: ExecuteCommandOpts,
   ): Promise<ExecExitInfo> {
+    opts?.signal?.throwIfAborted();
     if (!service.containerId) {
       throw new Error(
         `Cannot exec in service ${service.name}: no containerId. Service must be deployed.`,
       );
     }
+    await this.runtime.assertBackupAccess(service.projectId, { containerId: service.containerId });
     const container = this.dockerode.getContainer(service.containerId);
     const exec = await container.exec({
       Cmd: cmd,
@@ -1095,7 +1287,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     // through stdin — so a demux failure on the output side cannot corrupt what is
     // being restored, and the real failure already reaches the caller through the
     // `stream.on("error")` → reject below.
-    stdoutSink.on("error", () => {});
+    stdoutSink.on("error", (eventDiagnosticError) => { observeCaughtError(eventDiagnosticError, "adapters/backup/executors/docker"); });
     const stderrSink = new PassThrough();
     stderrSink.on("data", (chunk: Buffer) => {
       if (stderrChunks.length < 16) stderrChunks.push(chunk);
@@ -1122,6 +1314,12 @@ export class DockerBackupExecutor implements BackupExecutor {
     // flowing because it stopped reading, not because it died. Abandoning that would
     // leave the target half-written on a restore that was fine.
     const timeoutMs = opts?.timeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS;
+    const abortWatch = opts?.signal
+      ? createAbortWatch(
+        opts.signal,
+        `Restore into service ${service.name} was cancelled; the target may hold partial data.`,
+      )
+      : undefined;
     let bodyEnded = false;
     let polling = true;
 
@@ -1129,7 +1327,8 @@ export class DockerBackupExecutor implements BackupExecutor {
       body.on("error", (err) => {
         try {
           (stream as unknown as { end?: () => void }).end?.();
-        } catch {
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
           // best-effort
         }
         reject(err);
@@ -1141,10 +1340,11 @@ export class DockerBackupExecutor implements BackupExecutor {
         try {
           resolve({ code: await resolveExecExitCode(exec, exec.id), stderr: stderrTail() });
         } catch (err) {
+          observeCaughtError(err, "adapters/backup/executors/docker");
           reject(err);
         }
       });
-      stream.on("error", (err) => reject(err));
+      stream.on("error", (err) => { observeCaughtError(err, "adapters/backup/executors/docker"); return reject(err); });
       // Pipe body → stdin. ssh2/dockerode hijack streams are
       // bidirectional; writing to it = stdin, reading = stdout/stderr
       // (demuxed above).
@@ -1165,7 +1365,8 @@ export class DockerBackupExecutor implements BackupExecutor {
         let info: { Running?: boolean; ExitCode?: number | null };
         try {
           info = await exec.inspect();
-        } catch {
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
           continue; // transient daemon hiccup — the ceiling still covers us
         }
         if (info.Running === false && typeof info.ExitCode === "number") {
@@ -1178,7 +1379,7 @@ export class DockerBackupExecutor implements BackupExecutor {
 
     try {
       return await withTimeout(
-        Promise.race([attachEnded, polledExit()]),
+        Promise.race([attachEnded, polledExit(), ...(abortWatch ? [abortWatch.promise] : [])]),
         timeoutMs,
         `Restore into service ${service.name} exceeded its ` +
           `${Math.round(timeoutMs / 1000)}s ceiling and was abandoned. The target may hold ` +
@@ -1186,6 +1387,7 @@ export class DockerBackupExecutor implements BackupExecutor {
       );
     } finally {
       polling = false;
+      abortWatch?.dispose();
       // Drop the socket on every exit. On the ceiling this is what stops the write —
       // leaving it open kept a wedged loader fed while the row said failed.
       destroyQuietly(stream as unknown as { destroy?: (err?: Error) => void });
@@ -1195,6 +1397,7 @@ export class DockerBackupExecutor implements BackupExecutor {
 
   async stopService(service: ServiceHandle): Promise<void> {
     if (!service.containerId) return;
+    await this.runtime.assertBackupAccess(service.projectId, { containerId: service.containerId });
     try {
       await this.dockerode.getContainer(service.containerId).stop({ t: 30 });
     } catch (error) {
@@ -1207,6 +1410,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     if (!service.containerId) {
       throw new Error(`Cannot start service ${service.name}: no containerId`);
     }
+    await this.runtime.assertBackupAccess(service.projectId, { containerId: service.containerId });
     try {
       await this.dockerode.getContainer(service.containerId).start();
     } catch (err: unknown) {
@@ -1218,6 +1422,7 @@ export class DockerBackupExecutor implements BackupExecutor {
 
   async isRunning(service: ServiceHandle): Promise<boolean> {
     if (!service.containerId) return false;
+    await this.runtime.assertBackupAccess(service.projectId, { containerId: service.containerId });
     try {
       const data = await this.dockerode.getContainer(service.containerId).inspect();
       return !!data.State?.Running;
@@ -1331,10 +1536,11 @@ export class DockerBackupExecutor implements BackupExecutor {
                 .slice(0, 16 * 1024),
             });
           } catch (err) {
+            observeCaughtError(err, "adapters/backup/executors/docker");
             reject(err);
           }
         });
-        stream.on("error", (err) => reject(err));
+        stream.on("error", (err) => { observeCaughtError(err, "adapters/backup/executors/docker"); return reject(err); });
       });
 
       try {
@@ -1368,7 +1574,9 @@ export class DockerBackupExecutor implements BackupExecutor {
     // which is fatal on the Node-hosted desktop API. Attaching a no-op handler makes
     // the rejection observed; every real awaiter still sees it, because this is the
     // same promise object they hold.
-    void awaitExit.catch(() => {});
+    void awaitExit.catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
+    });
 
     return { stdout, awaitExit };
   }
@@ -1419,7 +1627,9 @@ export class DockerBackupExecutor implements BackupExecutor {
     let finishSinks!: () => void;
     const sinksDone = new Promise<void>(resolve => { finishSinks = resolve; });
     let removal: Promise<unknown> | undefined;
-    const reap = () => removal ??= container.remove({ force: true }).catch(() => {});
+    const reap = () => removal ??= container.remove({ force: true }).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
+    });
     const reapIfDone = () => {
       if (!sinksEnded || !exited) return;
       void reap();
@@ -1545,7 +1755,9 @@ export class DockerBackupExecutor implements BackupExecutor {
       }
     })();
 
-    void awaitExit.catch(() => {});
+    void awaitExit.catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
+    });
     return { stdout, awaitExit };
   }
 }

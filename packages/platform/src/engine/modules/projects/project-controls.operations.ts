@@ -4,6 +4,7 @@ import { presentProject, type ProjectDependencies } from "../../../projects";
 import type { ResourceServices } from "../../../resource-operations";
 import { authorization } from "../../lib/authorization";
 import { encrypt } from "../../lib/encryption";
+import { parseRevealKeys, pickRevealed } from "../../lib/env-reveal";
 import { assertResourceInOrg } from "../../lib/resource-access";
 import { createProjectLifecycleOperations } from "./project-lifecycle.operations";
 import { createProjectGitOperations } from "./project-git.operations";
@@ -99,6 +100,81 @@ export function createProjectControls(
       });
       return data;
     },
+    async revealEnv(ctx, id, input) {
+      const keys = parseRevealKeys(input.keys);
+      const stored = await (
+        await service()
+      ).revealEnvVars(id, ctx.organizationId, input.environment);
+      const result = pickRevealed(stored, keys);
+      // Names only: values must never enter audit history, including non-secrets.
+      updated(ctx, id, {
+        action: "envVars.reveal",
+        environment: input.environment ?? null,
+        revealedEnvKeys: Object.keys(result),
+      });
+      return result;
+    },
+    async migrateCommandEnvironment(ctx, id, input) {
+      if (input.serviceId)
+        await authorization.authorize(ctx, {
+          resourceType: "service",
+          resourceId: input.serviceId,
+          action: "write",
+        });
+      const data = await repos.project.migrateCommandEnvironment(id, ctx.organizationId, input);
+      updated(ctx, id, {
+        action: "envVars.migrateCommands",
+        environment: input.environment,
+        serviceId: input.serviceId,
+        keys: data.keys,
+      });
+      return data;
+    },
+    async buildCacheMigration(ctx, id, input) {
+      if (input.serviceId)
+        await authorization.authorize(ctx, {
+          resourceType: "service",
+          resourceId: input.serviceId,
+          action: "write",
+        });
+      const data = await repos.project.buildCacheMigration(
+        id,
+        ctx.organizationId,
+        input.serviceId,
+        input.remove,
+      );
+      if (data.removed.length)
+        updated(ctx, id, {
+          action: "buildCache.migrate",
+          serviceId: input.serviceId,
+          removed: data.removed,
+          deploymentId: data.deploymentId,
+        });
+      return data;
+    },
+    async configurePreviews(ctx, id, input) {
+      const data = await (await import("./pull-request-previews")).configurePreviews(ctx, id, input);
+      updated(ctx, id, { action: "previews.configure", settings: data.settings });
+      return data;
+    },
+    async listPreviews(ctx, id) {
+      const project = await repos.project.findByIdInOrganization(id, ctx.organizationId);
+      assertResourceInOrg(project, "Project", ctx.organizationId, id);
+      const rows = await repos.pullRequestPreview.list(id, ctx.organizationId);
+      return {
+        settings: project.previewSettings,
+        previews: rows.map(({ id, number, projectId, status, url, error, headSha }) => ({
+          id,
+          number,
+          projectId,
+          status,
+          url,
+          error,
+          headSha,
+        })),
+      };
+    },
+
     async getResources(ctx, id) {
       return (await service()).getResources(id, ctx.organizationId);
     },
@@ -119,6 +195,7 @@ export function createProjectControls(
       return data;
     },
     async setOptions(ctx, id, input) {
+      await (await import("../deployments/host-mount-policy")).assertHostMountWriteAccess(ctx, input, id);
       const data = presentProject(
         await (await service()).updateOptions(id, input, ctx.organizationId),
       );
@@ -142,7 +219,18 @@ export function createProjectControls(
     },
     retryRouting: retryProjectRoutingOperation,
     async runtimeLogs(ctx, id, input) {
-      return (await service()).getRuntimeLogs(id, ctx.organizationId, input?.tail);
+      return (await service()).getRuntimeLogs(id, ctx.organizationId, input?.tail, input);
+    },
+    async getRuntimeRoleConfiguration(ctx, id) {
+      return (await import("./role-configuration.service")).getRoleConfiguration(id, ctx.organizationId);
+    },
+    async configureRuntimeRoles(ctx, id, input) {
+      const result = await (await import("./role-configuration.service")).configureRuntimeRoles(ctx, id, input);
+      updated(ctx, id, { action: "roles.configure", deploymentId: result.deploymentId });
+      return result;
+    },
+    async getRuntimeRoles(ctx, id) {
+      return (await import("./project-roles")).getRuntimeRoles(id, ctx.organizationId);
     },
     async getCloneToken(ctx, id) {
       const project = await (await service()).getProject(id, ctx.organizationId);

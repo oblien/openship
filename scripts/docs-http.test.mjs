@@ -7,6 +7,23 @@ const router =
   'const r = secureRouter(new Hono(), { module: "system", basePath: "/api/system", localOnly: true });';
 const parse = (body) => moduleHttpSurface("routes.ts", router + "\n" + body);
 
+test("documents root-mounted API-only landing pages without inventing an API prefix", () => {
+  const routes = moduleHttpSurface(
+    "access-page.ts",
+    [
+      'const r = secureRouter(new Hono(), { module: "instance-access", basePath: "", localOnly: true });',
+      'for (const path of ["/", "/login", "/accept-invite/:id"]) {',
+      '  r.public("get", path, { reason: "Static landing page" }, handler);',
+      "}",
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    routes.map((route) => route.path),
+    ["/", "/login", "/accept-invite/:id"],
+  );
+  assert.ok(routes.every((route) => route.localOnly));
+});
+
 test("resolves correlated route aliases and shared permission metadata without executing handlers", () => {
   const routes = parse(
     [
@@ -138,12 +155,29 @@ test("the real network inventory includes both generations with their permission
   assert.equal(find("GET", "/.well-known/oauth-protected-resource/api/mcp").length, 1);
 });
 
-test("Cloud product telemetry does not shadow the authenticated traffic analytics relay", () => {
+test("Cloud traffic analytics keeps its authenticated relay after retiring product telemetry", () => {
   const routes = httpSurface();
   const relay = routes.filter((route) => route.method === "POST" && route.path === "/api/cloud/analytics");
   assert.equal(relay.length, 1, "the existing Cloud analytics relay must have exactly one handler");
   assert.equal(relay[0].access, "cloud:write");
   const telemetry = routes.filter((route) => route.method === "POST" && route.path === "/api/cloud/telemetry");
-  assert.equal(telemetry.length, 1);
-  assert.equal(telemetry[0].access, "Handler authentication");
+  assert.equal(telemetry.length, 0);
+});
+
+test("mail factories expose scoped worker routes and preserve Cloud-only DNS operations", () => {
+  const routes = httpSurface();
+  const find = (method, path) => routes.find((route) =>
+    route.method === method && route.path === "/api/mail" + path);
+  const admin = "/admin/:serverId/domains/:domain";
+  const worker = "/tenants/:mailTenant" + admin;
+  assert.ok(find("GET", admin).mcp);
+  assert.equal(find("GET", worker).access, "mail_server:read");
+  assert.equal(find("GET", worker).localOnly, true);
+  assert.equal(find("GET", worker).mcp, undefined);
+  assert.ok(find("GET", admin + "/dns/plan"));
+  assert.equal(find("GET", worker + "/dns/plan"), undefined);
+  assert.equal(find("POST", worker + "/dns/apply"), undefined);
+  for (const kind of ["senders", "domains"]) {
+    assert.equal(find("PUT", "/sending/caps/" + kind).access, "billing:admin");
+  }
 });

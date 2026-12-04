@@ -1,11 +1,15 @@
 "use client";
 
+import type { DeploymentHistorySummary } from "@repo/core";
+import { DeploymentOverview } from "./DeploymentOverview";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { deployApi, projectsApi, getApiErrorMessage } from "@/lib/api";
 import { useI18n, interpolate } from "@/components/i18n-provider";
+import { useCloudResourceKey } from "@/context/CloudResourceContext";
+import { Button } from "@/components/ui/button";
 import { DeploymentsFilters } from "./DeploymentsFilters";
 import { DeploymentsList } from "./DeploymentsList";
 import { LoadingSkeleton } from "./LoadingSkeleton";
@@ -17,6 +21,7 @@ import {
 } from "../utils";
 
 interface DeploymentsContentProps {
+  monitoring?: boolean;
   /** When set, scope to this project and hide the project selector */
   projectId?: string;
   projectName?: string;
@@ -26,13 +31,17 @@ interface DeploymentsContentProps {
   appTemplateId?: string;
 }
 
-export const DeploymentsContent: React.FC<DeploymentsContentProps> = (props) => (
-  <DeploymentHistory key={props.projectId ?? "all-projects"} {...props} />
-);
+export const DeploymentsContent: React.FC<DeploymentsContentProps> = (props) => {
+  const resourceKey = useCloudResourceKey();
+  return <DeploymentHistory key={`${resourceKey}:${props.projectId ?? "all-projects"}`} {...props} />;
+};
 
 const PAGE_SIZE = 20;
+const HISTORY_POLL_MS = 15_000;
+const HISTORY_RESUME_MIN_MS = 5_000;
 
 const DeploymentHistory: React.FC<DeploymentsContentProps> = ({
+  monitoring = false,
   projectId,
   projectName,
   hideHeader = false,
@@ -45,23 +54,32 @@ const DeploymentHistory: React.FC<DeploymentsContentProps> = ({
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [summary, setSummary] = useState<DeploymentHistorySummary | null>(null);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useDeploymentHistoryQuery(isProject);
-  const { page, filter, searchQuery, selectedProjectId } = query;
+  const readRef = useRef<{ controller: AbortController | null; startedAt: number; query: string | null }>({
+    controller: null, startedAt: 0, query: null,
+  });
+  const { page, days, filter, searchQuery, selectedProjectId } = query;
   const refreshDeployments = useCallback(() => setRevision((value) => value + 1), []);
 
   useEffect(() => {
     const controller = new AbortController();
-    setIsLoading(true);
     setError(null);
     const params = {
       page,
       perPage: PAGE_SIZE,
+      ...(monitoring ? { days } : {}),
       status: filter === "all" ? undefined : filter,
       search: searchQuery.trim() || undefined,
     };
+    // A background refresh retains the visible rows. Filter/page changes still
+    // show their loading state rather than presenting the previous query's data.
+    const requestKey = JSON.stringify([params, selectedProjectId]);
+    setIsLoading(readRef.current.query !== requestKey);
+    readRef.current = { controller, startedAt: Date.now(), query: requestKey };
     const request = projectId
       ? projectsApi.getDeployments(projectId, params, controller.signal)
       : deployApi.getAll({ ...params, projectId: selectedProjectId === "all" ? undefined : selectedProjectId }, controller.signal);
@@ -79,6 +97,7 @@ const DeploymentHistory: React.FC<DeploymentsContentProps> = ({
       }));
       setDeployments(mapped);
       setTotal(res.total);
+      setSummary(res.summary ?? null);
       if (!isProject) {
         setProjects((previous) => {
           if (res.projects) return res.projects;
@@ -94,12 +113,15 @@ const DeploymentHistory: React.FC<DeploymentsContentProps> = ({
         });
       }
     }).catch((err) => {
-      if (!controller.signal.aborted) setError(getApiErrorMessage(err, t.deployments.loadFailed));
+      if (!controller.signal.aborted) { setError(getApiErrorMessage(err, t.deployments.loadFailed)); setSummary(null); }
     }).finally(() => {
-      if (!controller.signal.aborted) setIsLoading(false);
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
+        if (readRef.current.controller === controller) readRef.current.controller = null;
+      }
     });
     return () => controller.abort();
-  }, [projectId, projectName, isProject, page, filter, searchQuery, selectedProjectId, revision, t.deployments.loadFailed, setQuery]);
+  }, [monitoring, days, projectId, projectName, isProject, page, filter, searchQuery, selectedProjectId, revision, t.deployments.loadFailed, setQuery]);
 
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -108,8 +130,62 @@ const DeploymentHistory: React.FC<DeploymentsContentProps> = ({
   const activeCount = (stats.building || 0) + (stats.pending || 0);
   const failedCount = (stats.failed || 0) + (stats.canceled || 0);
 
+  useEffect(() => {
+    let resumeTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshVisible = () => {
+      const read = readRef.current;
+      if (
+        read.controller || document.visibilityState === "hidden" || navigator.onLine === false
+      ) return;
+      clearTimeout(resumeTimer);
+      const delay = HISTORY_RESUME_MIN_MS - (Date.now() - read.startedAt);
+      if (delay > 0) {
+        resumeTimer = setTimeout(refreshVisible, delay);
+        return;
+      }
+      // Focus, visibility and online often arrive together. Reserve this refresh
+      // before React rerenders so they produce one request, never overlapping reads.
+      read.startedAt = Date.now();
+      refreshDeployments();
+    };
+    const unsettled = deployments.some(deployment =>
+      ["pending", "building", "deploying", "reconciling"].includes(deployment.status),
+    );
+    const interval = unsettled ? window.setInterval(refreshVisible, HISTORY_POLL_MS) : undefined;
+    window.addEventListener("focus", refreshVisible);
+    window.addEventListener("online", refreshVisible);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      window.clearInterval(interval);
+      clearTimeout(resumeTimer);
+      window.removeEventListener("focus", refreshVisible);
+      window.removeEventListener("online", refreshVisible);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
+  }, [deployments, refreshDeployments]);
+
+  const filters = (
+    <DeploymentsFilters
+            isProject={isProject}
+            filter={filter}
+            searchQuery={searchQuery}
+            selectedProjectId={selectedProjectId}
+            projects={projects}
+            onFilterChange={(value) => setQuery((previous) => ({ ...previous, filter: value, page: 1 }))}
+            onSearchChange={(value) => setQuery((previous) => ({ ...previous, searchQuery: value, page: 1 }))}
+            onProjectChange={(value) => setQuery((previous) => ({ ...previous, selectedProjectId: value, page: 1 }))}
+          />
+  );
+
   return (
     <div>
+      {monitoring && <div className="mb-5">{filters}</div>}
+      {monitoring && <DeploymentOverview summary={summary} loading={isLoading} days={days} projects={projects}
+        onDaysChange={days => setQuery(previous => ({ ...previous, days, page: 1 }))}
+        onFilterChange={filter => setQuery(previous => ({ ...previous, filter, page: 1 }))}
+        onProjectChange={selectedProjectId => setQuery(previous => ({ ...previous, selectedProjectId, filter: "all", page: 1 }))}
+        onRefresh={refreshDeployments} />}
+      {monitoring && <h2 className="mb-3 text-base font-medium">{t.deployments.monitoring.history}</h2>}
       {/* Header */}
       {!hideHeader && (
         <div className="mb-6">
@@ -131,16 +207,7 @@ const DeploymentHistory: React.FC<DeploymentsContentProps> = ({
       <div className={hideSidebar ? "" : "grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6"}>
         {/* LEFT COLUMN */}
         <div className="space-y-4 min-w-0">
-          <DeploymentsFilters
-            isProject={isProject}
-            filter={filter}
-            searchQuery={searchQuery}
-            selectedProjectId={selectedProjectId}
-            projects={projects}
-            onFilterChange={(value) => setQuery((previous) => ({ ...previous, filter: value, page: 1 }))}
-            onSearchChange={(value) => setQuery((previous) => ({ ...previous, searchQuery: value, page: 1 }))}
-            onProjectChange={(value) => setQuery((previous) => ({ ...previous, selectedProjectId: value, page: 1 }))}
-          />
+          {!monitoring && filters}
           {isLoading ? (
             <LoadingSkeleton />
           ) : error ? (
@@ -168,19 +235,17 @@ const DeploymentHistory: React.FC<DeploymentsContentProps> = ({
                 })}
               </span>
               <div className="flex items-center gap-3">
-                <button type="button" disabled={isLoading || page <= 1}
+                <Button type="button" variant="secondary" size="icon" disabled={isLoading || page <= 1}
                   aria-label={t.deployments.pagination.previous}
-                  onClick={() => setQuery((previous) => ({ ...previous, page: previous.page - 1 }))}
-                  className="rounded-lg border border-border/60 p-2 enabled:hover:bg-muted disabled:opacity-40">
+                  onClick={() => setQuery((previous) => ({ ...previous, page: previous.page - 1 }))}>
                   <UiIcon name="chevron-left" className="size-4 rtl:rotate-180" />
-                </button>
+                </Button>
                 <span>{interpolate(t.deployments.pagination.pageOf, { page: String(page), total: String(pageCount) })}</span>
-                <button type="button" disabled={isLoading || page >= pageCount}
+                <Button type="button" variant="secondary" size="icon" disabled={isLoading || page >= pageCount}
                   aria-label={t.deployments.pagination.next}
-                  onClick={() => setQuery((previous) => ({ ...previous, page: previous.page + 1 }))}
-                  className="rounded-lg border border-border/60 p-2 enabled:hover:bg-muted disabled:opacity-40">
+                  onClick={() => setQuery((previous) => ({ ...previous, page: previous.page + 1 }))}>
                   <UiIcon name="chevron-right" className="size-4 rtl:rotate-180" />
-                </button>
+                </Button>
               </div>
             </nav>
           )}

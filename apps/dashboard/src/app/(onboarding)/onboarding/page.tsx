@@ -23,11 +23,11 @@ import "./onboarding.css";
 const LANG_NATIVE: Record<Locale, string> = {
   en: "English", ar: "العربية", es: "Español", fr: "Français",
   de: "Deutsch", pt: "Português", ja: "日本語", zh: "中文",
-  tr: "Türkçe",
+  tr: "Türkçe", ru: "Русский",
 };
 const LANG_CODE: Record<Locale, string> = {
   en: "EN", ar: "ع", es: "ES", fr: "FR", de: "DE", pt: "PT", ja: "日", zh: "中",
-  tr: "TR",
+  tr: "TR", ru: "RU",
 };
 
 function OnboardingInner() {
@@ -75,7 +75,7 @@ function OnboardingInner() {
       <div className="ob-top-bar">
         <div className="ob-logo">
           <div className="ob-logo-circle" aria-hidden="true" />
-          <span className="ob-logo-text">Openship</span>
+          <span className="ob-logo-text">OpenShip</span>
         </div>
         <div className="ob-top-bar-links">
           <button

@@ -1,12 +1,21 @@
 @import "tailwindcss";
+@import "streamdown/styles.css";
+@source "../../../../packages/ui/src/AppLogo.tsx";
+@source "../../node_modules/streamdown/dist/*.js";
 @import "../styles/fonts.css";
 @import "../styles/theme.css";
 @import "../styles/chart.css";
+@import "@repo/ui/desktop-titlebar.css";
 
 /* Tailwind v4 - selector-based dark mode via data-theme */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 /* The third theme — lets `dim:` utilities target the neutral medium-dark. */
 @custom-variant dim (&:where([data-theme="dim"], [data-theme="dim"] *));
+
+/* Only this disclosure's own open state rotates its icon, including nested details. */
+details[open] > .disclosure-summary > .disclosure-chevron {
+  transform: rotate(180deg);
+}
 
 /*
  * The desktop app's own header row (DesktopChrome). A REAL row, not an overlay:
@@ -52,102 +61,6 @@
 }
 .is-desktop .h-screen {
   height: calc(100vh - var(--titlebar-h));
-}
-
-.is-desktop .app-titlebar {
-  position: fixed;
-  inset: 0 0 auto 0;
-  height: var(--titlebar-h);
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  padding-inline: 0.5rem;
-  background: var(--th-bg-page);
-  -webkit-app-region: drag;
-  user-select: none;
-}
-/* macOS draws its native traffic lights over the start of the bar
- * (trafficLightPosition x:18 y:16), so reserve room before the nav chevrons.
- * Windows/Linux have no inlaid controls, so nav starts at the normal padding. */
-.is-desktop-mac .app-titlebar {
-  /* Clear the native traffic lights (they end around x:70) and leave a modest
-   * gap, so the chevrons read as ours rather than a fourth light crowded up
-   * against the green one. 6.75rem overshot and stranded them mid-bar. */
-  padding-inline-start: 5.75rem;
-}
-
-/* Navigation — Spotify-style: chevrons at the start, quiet until hovered. Bigger
- * than the trailing icons on purpose; these are the only controls in the bar
- * anyone clicks repeatedly, and a chevron needs more room than a 15px logo to not
- * look cramped. */
-.app-titlebar-nav {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  -webkit-app-region: no-drag;
-}
-.app-titlebar-nav .app-titlebar-btn {
-  width: 2rem;
-  height: 2rem;
-}
-
-/* Everything between nav and the end zone is pure drag surface. */
-.app-titlebar-drag {
-  flex: 1;
-  min-width: 0;
-  align-self: stretch;
-}
-
-.app-titlebar-end {
-  display: flex;
-  align-items: center;
-  gap: 0.125rem;
-  -webkit-app-region: no-drag;
-}
-
-/* One button style for nav, socials, the ⋯ menu and the window controls.
- * Deliberately quiet at rest — this is chrome, and at full strength it competed
- * with the page's own controls. Opacity carries the state so the icon colour stays
- * a single token. */
-.app-titlebar-btn,
-.app-titlebar-menu > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  flex-shrink: 0;
-  border-radius: 999px;
-  color: var(--th-text-title);
-  opacity: 0.45;
-  transition: background-color 0.15s, opacity 0.15s;
-}
-.app-titlebar-btn:hover,
-.app-titlebar-menu > button:hover {
-  background: var(--th-sf-06);
-  opacity: 1;
-}
-/* Nothing to go back/forward to — visibly inert and not hoverable, so the bar
- * never offers a control that would do nothing. */
-.app-titlebar-btn:disabled {
-  opacity: 0.15;
-  pointer-events: none;
-}
-/* Window controls share the catalog while retaining their compact dimensions. */
-.app-titlebar-wc {
-  width: 12px;
-  height: 12px;
-}
-/* The ⋯ dropdown lives in a 44px bar, so its popup has to escape downward. */
-.app-titlebar-menu {
-  position: relative;
-  -webkit-app-region: no-drag;
-}
-/* Close goes red on hover, like every other desktop app. */
-.app-titlebar-btn--close:hover {
-  background: var(--st-danger-solid);
-  color: #fff;
-  opacity: 1;
 }
 
 /* An in-page navigation control the desktop titlebar supersedes. Hidden only in
@@ -210,18 +123,29 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 4px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 20px);
 }
 
 @theme inline {
-  --font-sans: 'Gellix', 'SF Arabic', system-ui, -apple-system, sans-serif;
+  --font-sans: "Gellix", "SF Arabic", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
   --text-xs: 0.8125rem;
   --text-xs--line-height: 1.25rem;
 }
 
 @layer base {
-  html { -webkit-font-smoothing: antialiased; }
+  :where(.bg-card) {
+    box-shadow: var(--th-card-shadow);
+  }
+  html {
+    -webkit-font-smoothing: antialiased;
+  }
   body {
     font-family: var(--font-sans);
+    font-weight: var(--appearance-font-weight, 400);
+    line-height: var(--appearance-line-height, 1.5);
     background-color: var(--th-bg-page);
     color: var(--th-text-body);
   }
@@ -300,7 +224,7 @@ button {
  */
 .bg-card.border-border\/50,
 .bg-card.border-border\/60 {
-  border-color: transparent;
+  border-color: var(--th-card-bd);
 }
 
 /* Exceptions: things that carry the card fill but are not card containers.
@@ -325,7 +249,8 @@ textarea.bg-card,
  * language still holds. Form controls opt out — they keep the white field
  * background that --th-input-bg specifies. */
 html:not([data-theme="dark"]):not([data-theme="dim"])
-  .bg-card .bg-card:not(input):not(select):not(textarea) {
+  .bg-card
+  .bg-card:not(input):not(select):not(textarea) {
   background-color: var(--th-sf-03);
 }
 
@@ -336,7 +261,6 @@ html:not([data-theme="dark"]):not([data-theme="dim"])
  * one, not from black, so it steps like dim's ladder: +7, to #141414. Same
  * selector and opt-outs as light. Lower this and the inner card starts merging
  * into the outer one; there is no border left to save it. */
-html[data-theme="dark"]
-  .bg-card .bg-card:not(input):not(select):not(textarea) {
+html[data-theme="dark"] .bg-card .bg-card:not(input):not(select):not(textarea) {
   background-color: var(--th-sf-03);
 }

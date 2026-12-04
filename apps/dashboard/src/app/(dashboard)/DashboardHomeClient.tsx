@@ -2,7 +2,6 @@
 
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { useState, useEffect, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { projectsApi } from "@/lib/api";
@@ -48,15 +47,17 @@ import { useAttentionFeed } from "@/hooks/useAttentionFeed";
 
 interface DashboardHomeClientProps {
   initialData?: any;
-  planCard?: ReactNode;
 }
 
-export default function DashboardHomeClient({ initialData, planCard }: DashboardHomeClientProps) {
+export default function DashboardHomeClient({
+  initialData,
+}: DashboardHomeClientProps) {
   const { user } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
   
   const { projects, numbers, loading, removeProject } = useDashboardHome(initialData);
+  const sourceProjects = projects.filter((project) => !project.isApp);
   /** Read once here, not inside the card: the count decides the column's layout below. */
   const attention = useAttentionFeed();
 
@@ -103,10 +104,10 @@ export default function DashboardHomeClient({ initialData, planCard }: Dashboard
                       {loading
                         ? t.dashboard.home.loading
                         : interpolate(
-                            projects.length === 1
+                            sourceProjects.length === 1
                               ? t.dashboard.home.projectCountOne
                               : t.dashboard.home.projectCountOther,
-                            { count: String(projects.length) },
+                            { count: String(sourceProjects.length) },
                           )}
                     </p>
                   </div>
@@ -132,21 +133,13 @@ export default function DashboardHomeClient({ initialData, planCard }: Dashboard
                     </div>
                   ))}
                 </div>
-              ) : projects.length === 0 ? (
+              ) : sourceProjects.length === 0 ? (
                 <HomeWelcome />
               ) : (
                 <div className="divide-y divide-border/50">
-                  {projects.slice(0, 6).map((p) => (
-                    <ProjectCard key={p.id} project={p} preferAppLogo onChanged={() => removeProject(p.id)} />
+                  {sourceProjects.slice(0, 5).map((p) => (
+                    <ProjectCard key={p.id} project={p} onChanged={() => removeProject(p.id)} />
                   ))}
-                  {projects.length > 6 && (
-                    <Link
-                      href="/projects"
-                      className="block px-5 py-3 text-center text-sm text-muted-foreground/70 hover:text-foreground hover:bg-muted/40 transition-colors"
-                    >
-                      {interpolate(t.dashboard.home.viewAllProjects, { count: String(projects.length) })}
-                    </Link>
-                  )}
                 </div>
               )}
             </div>
@@ -189,13 +182,13 @@ export default function DashboardHomeClient({ initialData, planCard }: Dashboard
                 rel="noopener noreferrer"
                 className="bg-card border border-border/50 rounded-xl p-4 hover:bg-muted/40 hover:border-border transition-all group"
               >
-                <div className="w-9 h-9 rounded-lg bg-muted flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
-                  <UiIcon name="book" className="size-[18px] text-muted-foreground" />
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-muted flex items-center justify-center group-hover:scale-105 transition-transform">
+                    <UiIcon name="book" className="size-[18px] text-muted-foreground" />
+                  </div>
+                  <UiIcon name="arrow-up-right" className="size-4 shrink-0 text-muted-foreground/70 group-hover:text-foreground transition-colors" />
                 </div>
-                <p className="text-sm font-medium text-foreground flex items-center gap-1">
-                  {t.dashboard.home.docs}
-                  <UiIcon name="external-link" className="size-3 text-muted-foreground" />
-                </p>
+                <p className="text-sm font-medium text-foreground">{t.dashboard.home.docs}</p>
                 <p className="text-xs text-muted-foreground mt-0.5">{t.dashboard.home.docsDesc}</p>
               </a>
             </div>
@@ -205,8 +198,6 @@ export default function DashboardHomeClient({ initialData, planCard }: Dashboard
           <HomeSidebar
             tip={attention.cards === 0 ? <HomeTipCard projectCount={projects.length} loading={loading} /> : null}
           >
-            {planCard}
-
             {/* Alerts replace the activity summary; Apps stays accessible and
                 Quick Tip uses only the space left after these cards. */}
             {attention.cards === 0 && (

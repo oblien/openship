@@ -1,15 +1,16 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 // TODO: removed — temporary SaaS "Cloud is almost here" waitlist gate.
 // Delete this file, the /api/cloud-waitlist route, and the gate in Sidebar's
-// handleDeploy when Openship Cloud opens for real deploys.
+// handleDeploy when OpenShip Cloud opens for real deploys.
 
 import { useState } from "react";
 
 /**
- * SaaS-only "Openship Cloud is almost here" gate. Shown instead of running a
+ * SaaS-only "OpenShip Cloud is almost here" gate. Shown instead of running a
  * deploy while the managed cloud isn't open yet — captures an email for the
  * notify-me waitlist. "Notify me" POSTs to `/api/cloud-waitlist`, a thin Next
  * route handler that forwards to `process.env.MARKETING_API_URL` (no DB / Hono
@@ -32,13 +33,14 @@ export function CloudWaitlistModal({ onClose }: { onClose: () => void }) {
         body: JSON.stringify({ email: email.trim() }),
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        const data = (await res.json().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/(deployment)/deploy/[slug]/components/CloudWaitlistModal"); return ({}); })) as { error?: string };
         setError(data.error || "Something went wrong. Try again.");
         setStatus("error");
         return;
       }
       setStatus("done");
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/(deployment)/deploy/[slug]/components/CloudWaitlistModal");
       setError("Couldn't reach the waitlist. Try again.");
       setStatus("error");
     }
@@ -51,7 +53,7 @@ export function CloudWaitlistModal({ onClose }: { onClose: () => void }) {
           <UiIcon name="cloud" className="size-5" />
         </div>
         <div>
-          <h3 className="text-lg font-semibold text-foreground">Openship Cloud is almost here</h3>
+          <h3 className="text-lg font-semibold text-foreground">OpenShip Cloud is almost here</h3>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
             Thanks for your interest! We&apos;re building a fast, scalable, and efficient managed
             cloud — one-click deploys with zero infrastructure to run. Launching soon.
@@ -62,7 +64,7 @@ export function CloudWaitlistModal({ onClose }: { onClose: () => void }) {
       {status === "done" ? (
         <div className="flex items-center gap-2.5 rounded-xl bg-success-bg px-4 py-3 text-sm text-success">
           <UiIcon name="check" className="size-4 shrink-0" />
-          Thank you — we&apos;ll email you the moment Openship Cloud is ready.
+          Thank you — we&apos;ll email you the moment OpenShip Cloud is ready.
         </div>
       ) : (
         <div className="space-y-2">

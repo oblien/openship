@@ -10,6 +10,9 @@
  * host/provider firewalls and NAT rules. Neither fact alone can diagnose both.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { isIPv6 } from "node:net";
+import { networkInterfaces } from "node:os";
 import { scanPorts, type CommandExecutor, type TcpProbeFailure } from "@repo/adapters";
 import { isSyntheticDnsAddress } from "../../lib/dns-address";
 import { probePortsFromControlPlane } from "../../lib/port-reachability";
@@ -88,6 +91,7 @@ function isSmtpInboundUnverified(ports: readonly MailPortReachabilityCheck[]): b
 }
 
 interface ReachabilityDependencies {
+  interfaces?: typeof networkInterfaces;
   resolvePublicAddress?: (hostname: string) => Promise<string>;
   scan?: typeof scanPorts;
   probe?: typeof probePortsFromControlPlane;
@@ -109,7 +113,7 @@ const healthCache = new Map<string, { expiresAt: number; value: Promise<MailPort
 export async function resolvePublicMailAddress(hostname: string): Promise<string> {
   const resolver = createPublicDnsResolver();
 
-  const v4 = await resolver.resolve4(hostname).catch(() => [] as string[]);
+  const v4 = await resolver.resolve4(hostname).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/mail-port-reachability.service"); return [] as string[]; });
   const usableV4 = v4.find((address) => !isSyntheticDnsAddress(address));
   if (usableV4) return usableV4;
   if (v4.length > 0) {
@@ -118,7 +122,7 @@ export async function resolvePublicMailAddress(hostname: string): Promise<string
     );
   }
 
-  const v6 = await resolver.resolve6(hostname).catch(() => [] as string[]);
+  const v6 = await resolver.resolve6(hostname).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/mail-port-reachability.service"); return [] as string[]; });
   const usableV6 = v6.find((address) => !isSyntheticDnsAddress(address));
   if (usableV6) return usableV6;
   if (v6.length > 0) {
@@ -145,7 +149,8 @@ export async function checkMailPortReachability(
   const value = runMailPortReachability(executor, hostname, options.dependencies);
   if (cacheId) {
     healthCache.set(cacheId, { expiresAt: now + HEALTH_CACHE_TTL_MS, value });
-    void value.catch(() => {
+    void value.catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/mail-port-reachability.service");
       // A forced refresh can replace an in-flight entry. An older rejected
       // promise must not delete the newer healthy reading.
       if (healthCache.get(cacheId)?.value === value) healthCache.delete(cacheId);
@@ -170,6 +175,7 @@ async function runMailPortReachability(
   try {
     address = await resolvePublicAddress(hostname);
   } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/mail/mail-port-reachability.service");
     resolutionDetail = err instanceof Error ? err.message : "Public DNS lookup failed.";
   }
 
@@ -184,6 +190,14 @@ async function runMailPortReachability(
     ? await probe(address, externallyProbeable, { timeoutMs: 1_500, concurrency: 4, maxPorts: 4 })
     : [];
   const byPort = new Map(observations.map((observation) => [observation.port, observation.result]));
+  // A worker in an IPv4-only network namespace cannot test an IPv6 mail host.
+  // Require both the kernel error and the missing interface. An unreachable
+  // destination from an IPv6-capable worker is still a failed probe.
+  const localIPv6Unavailable = address && isIPv6(address) &&
+    observations.some(({ result }) => !result.ok && result.code === "ENETUNREACH") &&
+    !Object.values((dependencies.interfaces ?? networkInterfaces)()).some(entries =>
+      entries?.some(ip => ip.family === "IPv6" && !ip.internal && !ip.scopeid));
+  const observerDetail = "This worker has no IPv6 connection to verify the public mail ports.";
 
   const ports: MailPortReachabilityCheck[] = REQUIRED_PUBLIC_MAIL_PORTS.map((definition) => {
     if (!listenerScan.scanned) {
@@ -251,6 +265,12 @@ async function runMailPortReachability(
         reachable: true,
       };
     }
+    if (localIPv6Unavailable && observation.code === "ENETUNREACH") {
+      return {
+        ...definition, status: "unknown", listening: true, exposed: true, reachable: null,
+        failure: observation.reason, detail: observerDetail,
+      };
+    }
     return {
       ...definition,
       status: "blocked",
@@ -274,7 +294,8 @@ async function runMailPortReachability(
   // Preserve the failed probe in the per-port reading. The aggregate is unknown,
   // never healthy, while setup can use its existing warning path to continue.
   const unknown = smtpInboundUnverified || ports.some((port) => port.status === "unknown");
-  const detail = smtpInboundUnverified ? SMTP_INBOUND_UNVERIFIED_DETAIL : resolutionDetail;
+  const detail = smtpInboundUnverified ? SMTP_INBOUND_UNVERIFIED_DETAIL
+    : localIPv6Unavailable ? observerDetail : resolutionDetail;
   return {
     hostname,
     address,

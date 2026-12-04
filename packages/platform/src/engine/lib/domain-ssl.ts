@@ -1,7 +1,9 @@
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import type { Domain, Project } from "@repo/db";
 import type { ManualCert, Platform, SslProvider, SslResult, ProvisionCertOptions, DnsCertificateProvider } from "@repo/adapters";
 import {
+  AppError,
   ForbiddenError,
   ValidationError,
   NotFoundError,
@@ -19,7 +21,11 @@ import {
   resolveDeploymentPlatform,
   type DeploymentMeta,
 } from "./deployment-runtime";
-import { resolveDnsManager, type MatchedDnsManager } from "../modules/dns/dns-credential.service";
+import {
+  markCredentialInvalid,
+  resolveDnsManager,
+  type MatchedDnsManager,
+} from "../modules/dns/dns-credential.service";
 
 /**
  * The per-domain issuance lock key. EVERY path that can open an ACME order
@@ -199,9 +205,9 @@ export async function resolveMailOwner(
     .toLowerCase()
     .replace(/^mail\./, "");
   if (base === hostname.trim().toLowerCase()) return null; // not a mail.<base> host
-  const mail = await repos.mailServer.findByDomain(base).catch(() => undefined);
+  const mail = await repos.mailServer.findByDomain(base).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/domain-ssl"); return undefined; });
   if (!mail) return null;
-  const server = await repos.server.get(mail.serverId).catch(() => undefined);
+  const server = await repos.server.get(mail.serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/domain-ssl"); return undefined; });
   if (!server?.organizationId) return null;
   return { kind: "mail", serverId: mail.serverId, organizationId: server.organizationId };
 }
@@ -320,15 +326,18 @@ function notLocalResult(hostname: string): SslResult {
   return { domain: hostname, expiresAt: "", issuer: "", verified: true, reason: "not_local" };
 }
 
-async function persistSslResult(
+export async function persistSslResult(
   domainId: string,
   currentStatus: string | null | undefined,
   result: SslResult,
 ) {
   const patch = resolveSslPatch(currentStatus, result);
   // A negative probe is not an issuance in progress. Its caller records the
-  // completed failure once, with its reason; only proof updates the certificate.
-  if (patch?.sslStatus === "active") await repos.domain.updateSsl(domainId, patch);
+  // completed failure once, with its reason. Only proof or an explicitly pending
+  // provider request updates certificate state here.
+  if (patch && (patch.sslStatus === "active" || result.reason === "pending")) {
+    await repos.domain.updateSsl(domainId, patch);
+  }
 }
 
 /**
@@ -364,9 +373,9 @@ export async function recordMailCertDomain(hostname: string, result: SslResult):
     }
     await persistSslResult(row.id, row.sslStatus, result);
   } catch (err) {
-    console.warn(
+    errorDiagnostics.warn("platform/engine/lib/domain-ssl",
       `[MAIL] could not record the certificate for ${hostname} — renewal may not be ` +
-        `scheduled until step 12 is re-run: ${safeErrorMessage(err)}`,
+        `scheduled until step 12 is re-run: ${safeErrorMessage(err)}`, err,
     );
   }
 }
@@ -403,10 +412,10 @@ async function recoverIssuedCert(
   err: unknown,
 ): Promise<SslResult> {
   return createProvisionLock(sslIssueLockKey(domainRecord.hostname)).run(async () => {
-    const onDisk = await ssl.verifyCert(domainRecord.hostname).catch(() => null);
+    const onDisk = await ssl.verifyCert(domainRecord.hostname).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/domain-ssl"); return null; });
     if (!onDisk || !certComfortablyValid(onDisk)) throw err;
     await ssl.activateCert?.(domainRecord.hostname);
-    console.warn(
+    errorDiagnostics.warn("platform/engine/lib/domain-ssl",
       `[SSL] ${domainRecord.hostname}: issuance reported an error but a valid certificate ` +
         `(expires ${onDisk.expiresAt.slice(0, 10)}) is active on the edge — recording it so renewal ` +
         `stays scheduled. The error was: ${safeErrorMessage(err)}`,
@@ -482,17 +491,23 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
           meta.serverId ||
           meta.deployTarget === "server" ||
           meta.deployTarget === "cloud" ||
-          project.cloudWorkspaceId
+          project.workspaceId
         ) {
           throw err;
         }
         // Legacy local deployments may still use the host-anchored provider.
-        console.warn(
+        errorDiagnostics.warn("platform/engine/lib/domain-ssl",
           `[domain-ssl] could not resolve the deployment platform for ${owner.kind === "project" ? owner.project.id : "domain"}` +
-            `${meta.serverId ? ` (server ${meta.serverId})` : ""} — falling back to the host edge: ${safeErrorMessage(err)}`,
+            `${meta.serverId ? ` (server ${meta.serverId})` : ""} — falling back to the host edge: ${safeErrorMessage(err)}`, err,
         );
       }
     }
+  }
+
+  // A never-deployed project bound to a server issues on that server's edge, where it will serve.
+  if (!depId && project.serverId) {
+    const provider = await resolveSslOnly({ serverId: project.serverId } as DeploymentMeta, project.organizationId);
+    return { ...provider, lockScope: project.serverId };
   }
 
   // Fallback anchor. `platform().ssl` is the API's OWN context — for a
@@ -507,7 +522,7 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
   // on its deployment server (resolved above via serverId → SSH). The primary
   // path handles that; this local anchor is only for a server-host install.
   if (!env.CLOUD_MODE && env.DEPLOY_MODE !== "desktop") {
-    const local = await repos.server.findLocal(project.organizationId).catch(() => null);
+    const local = await repos.server.findLocal(project.organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/domain-ssl"); return null; });
     if (local) {
       try {
         const provider = await resolveSslOnly(
@@ -517,9 +532,9 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
         return { ...provider, lockScope: local.id };
       } catch (err) {
         // Host-server unresolvable — last resort below.
-        console.warn(
+        errorDiagnostics.warn("platform/engine/lib/domain-ssl",
           `[domain-ssl] could not resolve the local host-server (${local.id}) edge — ` +
-            `falling back to the API's own context: ${safeErrorMessage(err)}`,
+            `falling back to the API's own context: ${safeErrorMessage(err)}`, err,
         );
       }
     }
@@ -530,7 +545,7 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
   // domain, so certbot/verify runs against the wrong (or a non-existent) edge and
   // the SSL action fails with no obvious cause. Left non-throwing so the single-box
   // case still works, but logged so the misfire is traceable when it isn't that.
-  console.warn(
+  errorDiagnostics.warn("platform/engine/lib/domain-ssl",
     `[domain-ssl] resolving SSL via the API's own edge context (last resort) for ` +
       `${owner.kind === "project" ? owner.project.id : "domain"} — if this instance's edge runs ` +
       `elsewhere (containerized API, remote deploy target, or a post-takeover host), this action ` +
@@ -547,6 +562,51 @@ export interface DnsHookScripts {
 /** Build hook bodies only. NginxProvider writes them through its executor, so
  * they exist in the same local/SSH/container filesystem in which Certbot runs. */
 export function createDnsHookScripts(manager: MatchedDnsManager): DnsHookScripts {
+  switch (manager.provider.name) {
+    case "digitalocean":
+      return digitaloceanHookScripts(manager);
+    case "cloudflare":
+      return cloudflareHookScripts(manager);
+  }
+}
+
+/** Shared tail of every auth hook. Wait for the public resolver to observe the
+ * exact value: a fixed sleep makes issuance flaky when provider propagation is
+ * slower than usual. */
+const DNS_PROPAGATION_WAIT = `ATTEMPT=0
+while [ "$ATTEMPT" -lt 30 ]; do
+  ANSWER=$(curl -s -S --connect-timeout 5 --max-time 15 --get "https://cloudflare-dns.com/dns-query" \\
+    -H "Accept: application/dns-json" \\
+    --data-urlencode "name=\${RECORD_NAME}" --data-urlencode "type=TXT" || true)
+  if echo "$ANSWER" | grep -Fq "$CERTBOT_VALIDATION"; then
+    exit 0
+  fi
+  ATTEMPT=$((ATTEMPT + 1))
+  sleep 2
+done
+echo "Timed out waiting for \${RECORD_NAME} TXT propagation" >&2
+exit 1
+`;
+
+/** Shared cleanup hook: delete the record the auth hook saved, by ID. Only the
+ * provider's records collection URL differs. Both arguments are validated by the
+ * caller before they are embedded in shell. */
+function dnsCleanupHookScript(recordsUrl: string, apiToken: string): string {
+  return `#!/bin/sh
+if [ -f "$OPENSHIP_DNS_RECORD_FILE" ]; then
+  RECORD_ID=$(cat "$OPENSHIP_DNS_RECORD_FILE")
+  case "$RECORD_ID" in ''|*[!A-Za-z0-9_-]*) rm -f "$OPENSHIP_DNS_RECORD_FILE"; exit 0 ;; esac
+  if [ -n "$RECORD_ID" ]; then
+    curl -s -S -o /dev/null --connect-timeout 5 --max-time 15 -X DELETE "${recordsUrl}/\${RECORD_ID}" \\
+      -H "Authorization: Bearer ${apiToken}" \\
+      -H "Content-Type: application/json" || true
+  fi
+  rm -f "$OPENSHIP_DNS_RECORD_FILE"
+fi
+`;
+}
+
+function cloudflareHookScripts(manager: MatchedDnsManager): DnsHookScripts {
   // Both values are embedded in a POSIX script. Cloudflare issues identifiers
   // and API tokens from this alphabet; reject anything else rather than allow a
   // malformed credential to become shell syntax on the edge host.
@@ -570,7 +630,6 @@ RES=$(curl -s -S --connect-timeout 5 --max-time 15 -X POST "https://api.cloudfla
   --data "$DNS_PAYLOAD")
 if ! echo "$RES" | grep -q '"success":true'; then
   echo "Cloudflare rejected the ACME TXT record request" >&2
-  echo "$RES" >&2
   exit 1
 fi
 RECORD_ID=$(echo "$RES" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
@@ -580,34 +639,73 @@ if [ -z "$RECORD_ID" ]; then
 fi
 echo "$RECORD_ID" > "$OPENSHIP_DNS_RECORD_FILE"
 
-# Wait for the public resolver to observe the exact value. A fixed sleep makes
-# issuance flaky when provider propagation is slower than usual.
-ATTEMPT=0
-while [ "$ATTEMPT" -lt 30 ]; do
-  ANSWER=$(curl -s -S --connect-timeout 5 --max-time 15 --get "https://cloudflare-dns.com/dns-query" \\
-    -H "Accept: application/dns-json" \\
-    --data-urlencode "name=\${RECORD_NAME}" --data-urlencode "type=TXT" || true)
-  if echo "$ANSWER" | grep -Fq "$CERTBOT_VALIDATION"; then
-    exit 0
-  fi
-  ATTEMPT=$((ATTEMPT + 1))
-  sleep 2
-done
-echo "Timed out waiting for \${RECORD_NAME} TXT propagation" >&2
-exit 1
-`;
+${DNS_PROPAGATION_WAIT}`;
 
-  const cleanupScript = `#!/bin/sh
-if [ -f "$OPENSHIP_DNS_RECORD_FILE" ]; then
-  RECORD_ID=$(cat "$OPENSHIP_DNS_RECORD_FILE")
-  if [ -n "$RECORD_ID" ]; then
-    curl -s -S --connect-timeout 5 --max-time 15 -X DELETE "https://api.cloudflare.com/client/v4/zones/${manager.zone.id}/dns_records/\${RECORD_ID}" \\
-      -H "Authorization: Bearer ${manager.credentials.apiToken}" \\
-      -H "Content-Type: application/json" || true
-  fi
-  rm -f "$OPENSHIP_DNS_RECORD_FILE"
+  const cleanupScript = dnsCleanupHookScript(
+    `https://api.cloudflare.com/client/v4/zones/${manager.zone.id}/dns_records`,
+    manager.credentials.apiToken,
+  );
+  return { authHookScript: authScript, cleanupHookScript: cleanupScript };
+}
+
+function digitaloceanHookScripts(manager: MatchedDnsManager): DnsHookScripts {
+  // Both values are embedded in a POSIX script. A DigitalOcean zone ID is its domain
+  // name and its tokens are `dop_v1_` plus hex; reject anything else rather than allow
+  // a malformed value to become shell syntax on the edge host.
+  const zone = manager.zone.id.toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(zone)) {
+    throw new Error("DNS provider returned an invalid zone identifier");
+  }
+  if (!/^[A-Za-z0-9_-]+$/.test(manager.credentials.apiToken)) {
+    throw new Error("DNS provider returned an invalid API token");
+  }
+  const authScript = `#!/bin/sh
+set -e
+DOMAIN="\${CERTBOT_DOMAIN#\\*.}"
+ZONE="${zone}"
+if ! python3 -c 'import json' >/dev/null 2>&1; then
+  echo "Python 3 is required for DigitalOcean DNS challenges" >&2
+  exit 1
 fi
-`;
+RECORD_NAME="_acme-challenge.\${DOMAIN}"
+case "$DOMAIN" in ''|*[!A-Za-z0-9.-]*) echo "Invalid ACME domain" >&2; exit 1;; esac
+case "$CERTBOT_VALIDATION" in ''|*[!A-Za-z0-9_-]*) echo "Invalid ACME validation value" >&2; exit 1;; esac
+# DigitalOcean names records relative to the zone.
+if [ "$DOMAIN" = "$ZONE" ]; then
+  RELATIVE_NAME="_acme-challenge"
+else
+  case "$DOMAIN" in
+    *."$ZONE") RELATIVE_NAME="_acme-challenge.\${DOMAIN%.$ZONE}" ;;
+    *) echo "ACME domain is outside the DNS zone" >&2; exit 1 ;;
+  esac
+fi
+DNS_PAYLOAD=$(printf '%s' '{"type":"TXT","name":"' "$RELATIVE_NAME" \\
+  '","data":"' "$CERTBOT_VALIDATION" '","ttl":30}')
+RES=$(curl -s -S --connect-timeout 5 --max-time 15 -X POST "https://api.digitalocean.com/v2/domains/${zone}/records" \\
+  -H "Authorization: Bearer ${manager.credentials.apiToken}" \\
+  -H "Content-Type: application/json" \\
+  --data "$DNS_PAYLOAD")
+RECORD_ID=$(printf '%s' "$RES" | python3 -c 'import json, sys
+try:
+    record_id = json.load(sys.stdin)["domain_record"]["id"]
+except Exception:
+    sys.exit(1)
+if type(record_id) is not int or record_id <= 0:
+    sys.exit(1)
+print(record_id)' 2>/dev/null || true)
+case "$RECORD_ID" in ''|*[!0-9]*) RECORD_ID="" ;; esac
+if [ -z "$RECORD_ID" ]; then
+  echo "DigitalOcean rejected the ACME TXT record request" >&2
+  exit 1
+fi
+echo "$RECORD_ID" > "$OPENSHIP_DNS_RECORD_FILE"
+
+${DNS_PROPAGATION_WAIT}`;
+
+  const cleanupScript = dnsCleanupHookScript(
+    `https://api.digitalocean.com/v2/domains/${zone}/records`,
+    manager.credentials.apiToken,
+  );
   return { authHookScript: authScript, cleanupHookScript: cleanupScript };
 }
 
@@ -646,13 +744,14 @@ async function resolveDns01Hooks(
   }
 
   if (dnsLookup.status === "unauthorized") {
+    await markCredentialInvalid(organizationId, dnsLookup.credentialId);
     throw new Error(`DNS provider credential rejected: ${dnsLookup.reason}`);
   }
   if (dnsLookup.status === "unavailable") {
     throw new Error(`DNS provider unavailable: ${dnsLookup.reason}`);
   }
   throw new Error(
-    `DNS-01 for ${domainRecord.hostname} needs a connected DNS provider in Settings → DNS, or choose Manual TXT in the domain's HTTPS setup.`,
+    `DNS-01 for ${domainRecord.hostname} needs a connected DNS provider in Settings → Connections, or choose Manual TXT in the domain's HTTPS setup.`,
   );
 }
 
@@ -712,19 +811,24 @@ export async function manageDomainSsl(
         await applyMailCertificate(authorized.owner.serverId, authorized.domainRecord.hostname);
       }
     } catch (error) {
-      await repos.domain.recordSslFailure(authorized.domainRecord.id, safeErrorMessage(error));
+      await repos.domain.recordSslFailure(
+        authorized.domainRecord.id, safeErrorMessage(error), opts.action === "verify" ? "unknown" : "operation",
+      );
       throw error;
     }
+    if (result.reason === "pending") return result;
     const expired = !!result.expiresAt && new Date(result.expiresAt).getTime() <= Date.now();
     if (result.reason !== "not_local" && (!result.verified || !result.expiresAt || expired)) {
       await repos.domain.recordSslFailure(
         authorized.domainRecord.id,
-        expired
+        result.detail ?? (expired
           ? "The HTTPS certificate on the server has expired. Retry to renew it."
           : result.reason === "read_error"
             ? "The HTTPS certificate could not be read on the server. Check the server connection and retry."
-            : "No usable HTTPS certificate was found on the server. Check DNS and the certificate configuration, then retry.",
-        expired || result.reason === "missing" || result.reason === "invalid",
+            : "No usable HTTPS certificate was found on the server. Check DNS and the certificate configuration, then retry."),
+        result.reason === "read_error" ? "unknown"
+          : expired || result.reason === "missing" || result.reason === "invalid" || result.reason === "edge_invalid"
+            ? "invalid" : "operation",
       );
       return { ...result, verified: false };
     }
@@ -797,6 +901,7 @@ async function manageAuthorizedDomainSsl(
       await persistSslResult(domainRecord.id, domainRecord.sslStatus, result);
       return result;
     } catch (err) {
+      observeCaughtError(err, "platform/engine/lib/domain-ssl");
       // Issuance may have succeeded and a LATER step failed — never leave a valid
       // cert unrecorded. See {@link recoverIssuedCert}. Rethrows when it really failed.
       return recoverIssuedCert(ssl, domainRecord, err);
@@ -867,7 +972,22 @@ async function provisionAuthorizedDomainCert(
       const result = await createProvisionLock(sslIssueLockKey(domainRecord.hostname)).run(
         async () => {
           if (!opts.force) {
-            const existing = await ssl.verifyCert(domainRecord.hostname).catch(() => null);
+            const existing = await ssl.verifyCert(domainRecord.hostname).catch((diagnosticFailure) => {
+              observeCaughtError(diagnosticFailure, "platform/engine/lib/domain-ssl");
+              // An unreachable provider API cannot authorize another order.
+              return ssl.certificateManagement === "provider" ? {
+                domain: domainRecord.hostname, verified: false, expiresAt: "", issuer: "", reason: "read_error" as const,
+                // Structured operation failures already carry safe recovery
+                // guidance. Keep it instead of claiming a connection outage.
+                ...(diagnosticFailure instanceof AppError ? { detail: safeErrorMessage(diagnosticFailure) } : {}),
+              } : null;
+            });
+            // An issued provider certificate served incorrectly is an edge
+            // problem. Automatic sweeps may observe it, never burn another
+            // issuance on every retry. Connection loss is not evidence that a
+            // fresh order is needed either. Explicit Renew retains its path.
+            if (ssl.certificateManagement === "provider" && existing &&
+              ["edge_invalid", "read_error", "pending"].includes(existing.reason ?? "")) return existing;
             if (existing && certComfortablyValid(existing)) {
               await ssl.activateCert?.(domainRecord.hostname);
               opts.onLog?.(
@@ -903,6 +1023,7 @@ async function provisionAuthorizedDomainCert(
       await persistSslResult(domainRecord.id, domainRecord.sslStatus, result);
       return result;
     } catch (err) {
+      observeCaughtError(err, "platform/engine/lib/domain-ssl");
       // This is the path that lost TLS: a cert was issued, the post-issue read threw,
       // and the row stayed `provisioning`/null-expiry — invisible to the renewer. See
       // {@link recoverIssuedCert}. Rethrows when issuance really failed, so the caller

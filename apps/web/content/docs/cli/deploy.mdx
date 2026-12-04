@@ -22,7 +22,8 @@ openship deploy --project proj_123 --branch main --env production --watch
 openship deploy --project proj_123 --server srv_123 --watch
 ```
 
-For a preview, first create or select a **non-production project environment** in the dashboard,
+For a preview, first create or select a **non-production project environment** with
+`openship project environment create <project-id> Preview --type preview`,
 then deploy its project ID. That row owns its own routes, runtime and active release:
 
 ```bash
@@ -31,8 +32,9 @@ openship deploy --project proj_preview --env preview --watch
 
 `--env` selects stored variables within that project. It does not create a preview runtime or switch
 project IDs. Preview variables are refused on a production target before deployment starts.
-Omitting `--env` uses the project's default `production` variable set, including the values edited
-in the dashboard of a preview project.
+The explicit `--env` option overrides the default saved by `init --environment`. When using a directory
+link, its saved default is used next; otherwise the fallback is `production`. An explicit `--project`
+does not inherit a different project's linked branch or variable set.
 
 ## Deploy a folder
 
@@ -40,6 +42,8 @@ Upload the current directory explicitly, including from a Git checkout:
 
 ```bash
 openship deploy --folder --name my-site --watch
+# Or upload a specific directory without changing into it:
+openship deploy ./my-site --name my-site --watch
 ```
 
 The CLI stages the directory through the shared SDK source workflow. Outside Git, `--name` also
@@ -47,8 +51,11 @@ opts into a folder upload for existing scripts. A project ID alone never opts in
 current directory. Use `--project <id>` to redeploy from outside the checkout; the stored branch is
 used unless `--branch` is supplied.
 
-`--branch`, `--commit`, `--smart-route`, and `--refresh` select the Git path and cannot be combined
-with `--folder`. `--service-ids` works for both paths. Archive staging must remain outside the source
+Passing a directory explicitly selects source upload, including inside Git repositories. It reads
+the project link from that directory unless `--project` is supplied. No Git provider connection is required.
+
+`--branch`, `--commit`, `--smart-route`, `--refresh`, and `--accept-compose-changes` select the Git path and cannot be combined
+with a directory argument or `--folder`. `--service-ids` works for both paths. Archive staging must remain outside the source
 tree: the system temporary directory and its ancestors are refused. Select your project directory,
 or set `TMPDIR` outside the source tree.
 
@@ -72,10 +79,20 @@ See the [deploy reference](/docs/cli/reference/deploy) for every option.
 openship deployment list --project proj_123
 openship deployment get dep_123
 openship logs dep_123 --follow
+openship deployment wait dep_123 --timeout 600000
 ```
 
 Without `--watch`, deployment submission returns an ID that you can inspect later. A submitted build
 is not yet a successful release. Follow the final status and any requested decisions.
+
+Watching or waiting returns a failed exit status for failed releases and pending decisions. Inspect a
+decision with `deployment pending`, then use `deployment respond --action <offered-action>` and wait
+again. The CLI never chooses a decision for you. `--watch`, `logs --follow` and `deployment wait` have a
+ten-minute default deadline, adjustable with `--timeout` in milliseconds. A timeout stops observation;
+it does not cancel the deployment.
+
+`project server-logs <id> --follow` follows request logs using the SDK's authorized self-hosted or
+Cloud stream. Unavailable streaming exits nonzero; omit `--follow` to request a recent snapshot.
 
 ## Control a release
 

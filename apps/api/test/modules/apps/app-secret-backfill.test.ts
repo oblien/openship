@@ -1,3 +1,4 @@
+import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -70,6 +71,7 @@ describe("ensureGeneratedAppSecrets", () => {
 
     expect(written).toContain("SESSION_ENCRYPTION_KEY");
     expect(written).toContain("BRANDING_ADMIN_TOKEN");
+    expect(written).toContain("OPENSHIP_SENDING_ADMIN_TOKEN");
     const vars = upserted();
     // Stored encrypted, and a real value — a blank row boots no better than none.
     expect(decrypt(vars.get("SESSION_ENCRYPTION_KEY")!.value).length).toBeGreaterThan(16);
@@ -99,6 +101,7 @@ describe("ensureGeneratedAppSecrets", () => {
     getEnvMap.mockResolvedValue({
       SESSION_ENCRYPTION_KEY: "not-valid-ciphertext",
       BRANDING_ADMIN_TOKEN: "also-not-valid",
+      OPENSHIP_SENDING_ADMIN_TOKEN: "unreadable-relay-admin-token",
     });
 
     expect(await ensureGeneratedAppSecrets("prj_1", WEBMAIL)).toEqual([]);
@@ -132,7 +135,7 @@ describe("ensureGeneratedAppSecrets", () => {
     listByProject.mockResolvedValue(
       (redis.services ?? []).map((s, i) => ({ id: `svc-${i}`, name: s.name })),
     );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(errorDiagnostics, "warn").mockImplementation(() => {});
 
     const written = await ensureGeneratedAppSecrets("prj_1", redis);
 
@@ -196,7 +199,7 @@ describe("ensureGeneratedAppSecrets", () => {
     getEnvMap.mockImplementation(async (_p: string, _e: string, serviceId: string) =>
       serviceId === "svc-ghost-db" ? { MYSQL_ROOT_PASSWORD: "unreadable-ciphertext" } : {},
     );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(errorDiagnostics, "warn").mockImplementation(() => {});
 
     // Anything minted here would disagree with the copy MySQL is already using.
     expect(await ensureGeneratedAppSecrets("prj_1", ghost)).toEqual([]);
