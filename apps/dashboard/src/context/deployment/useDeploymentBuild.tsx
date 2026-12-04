@@ -20,7 +20,7 @@ import { useGit } from "@/context/GitContext";
 import type { BuildLog } from "@/utils/deploymentPhaseDetector";
 import { useBuildStream } from "@/hooks/useSSEConnection";
 import { deployApi, projectsApi, servicesApi } from "@/lib/api";
-import { serializeComposeService } from "./compose-service-payload";
+import { composeServiceSettingsChanges, serializeComposeService, snapshotComposeServices } from "./compose-service-payload";
 import { serviceEnvironmentChanges } from "@/lib/service-environment-editor";
 import { randomUUID } from "@/lib/random-uuid";
 import { redirectPayloadFields } from "@/lib/public-endpoint-payload";
@@ -38,6 +38,7 @@ import {
   BUILD_PHASES,
   DEFAULT_CONFIG,
   INITIAL_STATE,
+  carryServiceIds,
   ensurePublicEndpoints,
   resolveBuildElapsedMs,
   syncPublicEndpointState,
@@ -771,8 +772,24 @@ export function useDeploymentBuild(
           return null;
         }
         try {
+          const saved = config.savedComposeServices;
+          const saveServices = usesServiceDeployment(config);
+          if (saveServices && saved?.projectId !== projectId) throw new Error("Reload the project before saving its services");
+          const changes = saveServices && saved ? composeServiceSettingsChanges(config.services, saved) : undefined;
+          let services = config.services;
           const savedProtection = await persistRouteProtectionDrafts(projectId, config);
           if (savedProtection.size) setConfig(prev => syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)));
+          if (changes && saved && (changes.changed.length || changes.removed.length)) {
+            const synced = await servicesApi.saveComposeSettings(projectId, changes);
+            if (!synced.success) throw new Error("Failed to save service configuration");
+            const savedComposeServices = snapshotComposeServices(projectId, services, synced.services, saved);
+            services = services.map(service => ({
+              ...service, serviceId: savedComposeServices.services.get(service.name)?.id ?? service.serviceId,
+            }));
+            setConfig(prev => prev.projectId === projectId && prev.savedComposeServices === saved
+              ? { ...prev, services: carryServiceIds(prev.services, services), savedComposeServices }
+              : prev);
+          }
           await projectsApi.setOptions(projectId, {
             ...(!isSourceless ? { gitBranch: config.branch } : {}),
             framework: config.framework,
@@ -814,11 +831,7 @@ export function useDeploymentBuild(
             if (!saved.success) throw new Error("Failed to save app configuration");
           }
           await persistProjectEnvDiff(projectId, envPlan.merge);
-          if (usesServiceDeployment(config)) {
-            const synced = await servicesApi.sync(projectId, config.services.map(serializeComposeService));
-            if (!synced.success) throw new Error("Failed to save service configuration");
-            await persistServiceEnvironmentDrafts(projectId, config.services);
-          }
+          if (saveServices) await persistServiceEnvironmentDrafts(projectId, services);
           if (config.actions) await actionsApi.updateProjectPolicy({ ...config.actions, projectId });
           showToast("Configuration saved", "success", "Saved");
           return projectId;

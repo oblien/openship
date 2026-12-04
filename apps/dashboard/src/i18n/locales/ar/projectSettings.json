@@ -488,6 +488,9 @@
       "composeOther": "{count} خدمات compose",
       "both": "{subApps} و{composeServices}"
     },
+    "composeConfiguration": {
+      "description": "عدّل ملف Compose وإعدادات بناء المشروع. تسري التغييرات عند النشر التالي."
+    },
     "runtime": {
       "title": "إعداد وقت التشغيل",
       "description": "احفظ الإعدادات هنا. تسري التغييرات عند النشر التالي.",

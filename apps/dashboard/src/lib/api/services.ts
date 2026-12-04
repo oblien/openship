@@ -6,6 +6,7 @@ import type {
   ServiceEnvironmentInput,
   MergeServiceEnvVarsInput,
   ServiceEnvironmentReview,
+  TComposeSettingsChangesBody,
   TUpdateServiceBody,
 } from "@repo/contracts";
 
@@ -76,6 +77,7 @@ export function serviceCanStartWithoutBuild(
 
 export interface Service {
   id: string;
+  updatedAt?: string;
   /** Server-resolved primary application; never infer ownership from its name. */
   applicationMode?: "project" | "service";
   /** Discriminator. "compose" (default) or "monorepo" sub-app. */
@@ -288,11 +290,8 @@ export const servicesApi = {
   delete: (projectId: string | number, serviceId: string) =>
     api.delete<{ success: boolean }>(endpoints.services.delete(projectId, serviceId)),
 
-  /** Sync services from compose file parse result */
-  sync: (projectId: string | number, services: ServiceInput[]) =>
-    api.post<{ success: boolean; services: Service[] }>(endpoints.services.sync(projectId), {
-      services,
-    }),
+  saveComposeSettings: (projectId: string | number, changes: TComposeSettingsChangesBody) =>
+    api.post<{ success: boolean; services: Service[] }>(endpoints.services.sync(projectId), changes),
 
   /** Get active containers for all services */
   containers: (projectId: string | number) =>
