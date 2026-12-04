@@ -41,7 +41,7 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import { repos, type Deployment, type Project } from "@repo/db";
-import { BareRuntime, DockerRuntime, ownsBuiltImage, sharedMountExecutor, type DeploymentRef, type ResourceConfig, type RuntimeAdapter } from "@repo/adapters";
+import { BareRuntime, DockerRuntime, ownsBuiltImage, isPinnedImageDigest, sharedMountExecutor, type DeploymentRef, type ResourceConfig, type RuntimeAdapter } from "@repo/adapters";
 import { AppError, safeErrorMessage, withTimeout } from "@repo/core";
 import { isArtifactRef, usableRef } from "../../../lib/container-ref";
 import { acquireLocalHostExecutor, resolveDeploymentRuntime, resolveDeploymentRuntimeForRead } from "../../../lib/deployment-runtime";
@@ -544,6 +544,18 @@ async function pruneUnlocked(
   runtimeOverride?: RuntimeAdapter,
 ): Promise<{ purged: number; failed: number }> {
   keep ??= await retainedArtifacts(project);
+  const keptImages = keep.images;
+  async function removableImage(image: string | null) {
+    if (!image || keptImages.has(image)) return null;
+    if (isPinnedImageDigest(image)) {
+      const others = await repos.deployment.otherProjectsReferencingImage(project.id, image);
+      for (const other of others) {
+        if ((await repos.deployment.listInFlightByProject(other.id)).length) return null;
+        if ((await retainedArtifacts(other)).images.has(image)) return null;
+      }
+    }
+    return image;
+  }
   let purged = 0;
   let failed = 0;
   for (const dep of keep.overflow) {
@@ -587,7 +599,7 @@ async function pruneUnlocked(
           await runtime.purge({
             ...ref,
             containerId: container && !keep.containers.has(container) ? container : null,
-            imageRef: image && !keep.images.has(image) ? image : null,
+            imageRef: await removableImage(image),
           });
         }
         let serviceFailure: unknown = null;
@@ -605,17 +617,15 @@ async function pruneUnlocked(
               // clearing the row, using the same protection as single apps.
               // A pulled service is reclaimed by its exact digest: its tag is
               // mutable and shared, so it is never the removal target.
-              const purgeImage = serviceDigest && !keep.images.has(serviceDigest)
+              const purgeImage = serviceDigest && isPinnedImageDigest(serviceDigest)
                 ? serviceDigest
-                : serviceImage && !isArtifactRef(serviceImage) && !keep.images.has(serviceImage)
-                  ? serviceImage
-                  : null;
+                : !isArtifactRef(serviceImage) ? serviceImage : null;
               await runtime.purge({
                 id: dep.id,
                 projectId: dep.projectId,
                 containerId: serviceContainer && !keep.containers.has(serviceContainer) &&
                   serviceContainer !== serviceImage ? serviceContainer : null,
-                imageRef: purgeImage,
+                imageRef: await removableImage(purgeImage),
               });
             }
           } catch (err) {

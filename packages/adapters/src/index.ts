@@ -87,6 +87,7 @@ export {
   DockerRuntime,
   buildNetworkAliases,
   ownsBuiltImage,
+  isPinnedImageDigest,
   toStopConfig,
   type BuildCachePruneOptions,
   type BuildCachePruneResult,

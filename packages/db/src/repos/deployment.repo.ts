@@ -5,7 +5,7 @@ import { DEFAULT_GIT_PROVIDER, generateId, AppError, redactUrlCredentials, summa
 import { isDeepStrictEqual } from "node:util";
 import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
-import { deployment, buildSession, project, service, cloudBuildActivity, cloudWorkspace, pullRequestPreview } from "../schema";
+import { deployment, buildSession, project, service, serviceDeployment, cloudBuildActivity, cloudWorkspace, pullRequestPreview } from "../schema";
 import { actionDeployment, actionProject, actionRun, actionWorkflow } from "../schema/actions";
 import { settleAutomaticDeploymentDeliveries } from "./automatic-deployment-deliveries";
 import { detailOf } from "./storable-detail";
@@ -1469,6 +1469,23 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     // Owned by the RollbackOrchestrator. These methods are policy-free
     // — they only do the DB work. Decisions (when to archive, when to
     // purge, pin limits) live in the orchestrator.
+
+    /** Include historical service rows: a newer partial deployment can inherit
+     * its image from an older release whose retention marker has expired. */
+    async otherProjectsReferencingImage(projectId: string, digest: string) {
+      return db.selectDistinct({
+        id: project.id,
+        organizationId: project.organizationId,
+        activeDeploymentId: project.activeDeploymentId,
+        rollbackWindow: project.rollbackWindow,
+      }).from(deployment)
+        .innerJoin(project, eq(project.id, deployment.projectId))
+        .leftJoin(serviceDeployment, eq(serviceDeployment.deploymentId, deployment.id))
+        .where(and(
+          ne(deployment.projectId, projectId),
+          or(eq(deployment.imageRef, digest), eq(serviceDeployment.imageRef, digest), eq(serviceDeployment.imageDigest, digest)),
+        ));
+    },
 
     /** Successful/unverified releases plus artifacts still awaiting cleanup. Partial
      * releases are valid rollback targets too; omitting them leaks their badge

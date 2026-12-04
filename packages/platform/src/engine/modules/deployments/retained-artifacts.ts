@@ -32,6 +32,7 @@ export async function effectiveServiceArtifacts(
       ...row,
       serviceName: row.serviceName ?? previous?.serviceName ?? null,
       imageRef: row.imageRef ?? previous?.imageRef ?? null,
+      imageDigest: row.imageDigest ?? (!row.imageRef ? previous?.imageDigest : null),
     };
   });
 }

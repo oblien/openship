@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
   ready: [] as Array<Record<string, unknown>>,
   /** deploymentId → service_deployment rows (per-service images). */
   serviceRows: {} as Record<string, Array<{ imageRef: string | null; imageDigest?: string | null; containerId?: string | null; serviceName?: string | null }>>,
+  otherProjects: [] as Array<{ id: string; organizationId: string; activeDeploymentId: string; rollbackWindow: number }>,
+  otherReleases: [] as Array<Record<string, unknown>>,
   purged: [] as Array<{ id: string; imageRef: string | null }>,
   purgedContainers: [] as Array<string | null>,
   /** Per-service artifact refs the prune asked the runtime to destroy. */
@@ -54,8 +56,9 @@ vi.mock("@repo/db", () => ({
       update: async () => {},
     },
     deployment: {
+      otherProjectsReferencingImage: async () => h.otherProjects,
       listPendingRoleHandovers: async () => [],
-      listForRetention: async () => h.ready,
+      listForRetention: async (id: string) => id === "p1" ? h.ready : h.otherReleases,
       listInFlightByProject: async () => h.inFlight ? [{}] : [],
       findById: async (id: string) => h.ready.find((d) => d.id === id),
       setArtifactRetainedAt: async (id: string, at: Date | null) => {
@@ -157,6 +160,8 @@ beforeEach(() => {
   h.destroyFails = new Set();
   h.destroyHangs = new Set();
   h.retainedCleared = [];
+  h.otherProjects = [];
+  h.otherReleases = [];
   h.serviceRows = {};
   h.instanceWindow = 5;
   h.serviceReadFails = new Set();
@@ -351,6 +356,17 @@ describe("prune — never deletes an image another retained release needs", () =
     // The tag is shared and stays; the exact digest is the release artifact.
     expect(h.purged).toContainEqual({ id: "d1", imageRef: digest });
     expect(h.retainedCleared).toEqual(["d1"]);
+  });
+
+  it("preserves a stopped release image shared with a different project", async () => {
+    const digest = `ghcr.io/acme/api@sha256:${"b".repeat(64)}`;
+    h.ready = ["d5", "d4", "d3", "d1"].map(id => dep({ id, imageRef: "compose" }));
+    h.serviceRows = { d1: [{ imageRef: "ghcr.io/acme/api:v1", imageDigest: digest }] };
+    h.otherProjects = [{ id: "p2", organizationId: "org1", activeDeploymentId: "p2-active", rollbackWindow: 1 }];
+    h.otherReleases = [dep({ id: "p2-active", projectId: "p2", containerId: null })];
+    h.serviceRows["p2-active"] = [{ imageRef: "ghcr.io/acme/api:v1", imageDigest: digest }];
+    await prune("p1");
+    expect(h.purged).not.toContainEqual({ id: "d1", imageRef: digest });
   });
 
   it("keeps a pulled service digest a retained release still references", async () => {
