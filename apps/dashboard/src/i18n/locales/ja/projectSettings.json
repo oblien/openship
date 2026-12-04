@@ -488,6 +488,9 @@
       "composeOther": "{count} compose サービス",
       "both": "{subApps} と {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Compose ファイルとプロジェクトのビルド設定を編集します。変更は次回のデプロイ時に反映されます。"
+    },
     "runtime": {
       "title": "ランタイム設定",
       "description": "ここで設定を保存します。変更は次回のデプロイ時に反映されます。",

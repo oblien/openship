@@ -252,6 +252,7 @@ export async function getBuildSessionStatus(deploymentId: string) {
       buildCommand: snapshot?.buildCommand,
       outputDirectory: snapshot?.outputDirectory,
       installCommand: snapshot?.installCommand,
+      runtimeInstallCommand: snapshot?.runtimeInstallCommand,
       startCommand: snapshot?.startCommand,
       rootDirectory: snapshot?.rootDirectory,
       hasServer: snapshot?.hasServer ?? !!snapshot?.startCommand?.trim(),

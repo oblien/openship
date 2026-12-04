@@ -116,6 +116,7 @@ export async function updateAppProjectSettings(
   ctx: RequestContext,
   projectId: string,
   changes: AppSettingChange[],
+  options?: { defaultsOnly: true },
 ): Promise<{ count: number; requiresRedeploy: boolean }> {
   const project = await loadAppProject(ctx, projectId);
   const template = project.appTemplateId
@@ -176,6 +177,16 @@ export async function updateAppProjectSettings(
     if (field.requiresRedeploy) requiresRedeploy = true;
     count++;
     plan.set(serviceId, entry);
+  }
+
+  if (options?.defaultsOnly) {
+    const defaults = [...plan].flatMap(([serviceId, { upserts }]) => upserts.map(row => ({ ...row, serviceId })));
+    const added = await repos.project.fillMissingEnvVars(projectId, ENVIRONMENT, defaults);
+    return {
+      count: added.length,
+      requiresRedeploy: fields.some(field => field.requiresRedeploy &&
+        added.some(row => row.serviceId === idByName.get(field.service) && row.key === field.key)),
+    };
   }
 
   for (const [serviceId, { upserts, deletes }] of plan) {

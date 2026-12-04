@@ -84,6 +84,7 @@ export interface ProjectOptionsBody {
   runtimeVersion?: string | null;
   runtimeImage?: string | null;
   installCommand?: string;
+  runtimeInstallCommand?: string | null;
   buildCommand?: string;
   startCommand?: string;
   releaseCommands?: string[] | null;
@@ -288,6 +289,7 @@ export const projectsApi = {
     packageManager?: string;
     installCommand?: string;
     buildCommand?: string;
+    runtimeInstallCommand?: string | null;
     outputDirectory?: string;
     productionPaths?: string;
     rootDirectory?: string;
@@ -345,6 +347,7 @@ export const projectsApi = {
     buildCommand?: string;
     installCommand?: string;
     outputDirectory?: string;
+    runtimeInstallCommand?: string | null;
     rootDirectory?: string;
     startCommand?: string;
     productionPaths?: string;

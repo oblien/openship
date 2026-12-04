@@ -488,6 +488,9 @@
       "composeOther": "{count} servicios de compose",
       "both": "{subApps} y {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Edita el archivo Compose y la configuración de compilación del proyecto. Los cambios se aplicarán en el próximo despliegue."
+    },
     "runtime": {
       "title": "Configuración de tiempo de ejecución",
       "description": "Guarda la configuración aquí. Los cambios se aplicarán en el próximo despliegue.",

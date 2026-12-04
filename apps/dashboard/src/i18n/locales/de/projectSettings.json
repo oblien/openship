@@ -488,6 +488,9 @@
       "composeOther": "{count} Compose-Dienste",
       "both": "{subApps} und {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Compose-Datei und Build-Einstellungen des Projekts bearbeiten. Änderungen werden bei der nächsten Bereitstellung wirksam."
+    },
     "runtime": {
       "title": "Laufzeitkonfiguration",
       "description": "Konfiguration hier speichern. Änderungen werden bei der nächsten Bereitstellung wirksam.",

@@ -48,7 +48,7 @@ import {
   validatedPublicEndpointPayload,
 } from "@/lib/public-endpoint-payload";
 import { buildOptimisticDomainRow, findLoadedDomainRow } from "./optimistic-domain-row";
-import { configuredServiceEndpoints, serviceEndpointsPatch, servicePortTargets, type ServiceEndpoint } from "@/lib/service-endpoints";
+import { configuredServiceEndpoints, defaultServiceRoutePort, serviceEndpointsPatch, servicePortTargets, type ServiceEndpoint } from "@/lib/service-endpoints";
 import { getWwwDomainRouting } from "@/lib/www-domain-routing";
 
 interface DnsRecord {
@@ -619,17 +619,24 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
     editable: [],
   });
   // "Add route" form: bind a domain and container port to the selected service.
+  const services = servicesData.services;
+  const servicesLoading = servicesData.isLoading;
   const [showAddRoute, setShowAddRoute] = useState(serviceScope?.add ?? false);
   const [portFilter, setPortFilter] = useState(serviceScope?.port);
-  const [addRouteServiceId, setAddRouteServiceId] = useState(serviceScope?.serviceId ?? "");
+  const [chosenServiceId, setChosenServiceId] = useState<string | null>(null);
+  const soleService = services.length === 1 && services[0].enabled ? services[0] : undefined;
+  const addRouteServiceId = serviceScope?.serviceId ?? chosenServiceId ?? soleService?.id ?? "";
+  const addRouteService = services.find(service => service.id === addRouteServiceId);
+  const defaultRoutePort = portFilter ?? defaultServiceRoutePort(addRouteService);
   // A free *.<baseDomain> subdomain only routes through the Openship Cloud edge,
   // so it's a usable default only on a cloud-connected (or SaaS) instance.
   const freeDomainsAvailable = !selfHosted || cloudConnected;
-  const emptyAddRouteDraft = () => [createPublicEndpoint({
+  const initialRouteDraft = useMemo(() => [createPublicEndpoint({
     domainType: freeDomainsAvailable ? "free" : "custom",
-    port: portFilter ? String(portFilter) : "",
-  })];
-  const [addRouteDraft, setAddRouteDraft] = useState<PublicEndpoint[]>(emptyAddRouteDraft);
+    port: defaultRoutePort,
+  })], [freeDomainsAvailable, defaultRoutePort]);
+  const [editedRouteDraft, setEditedRouteDraft] = useState<PublicEndpoint[] | null>(null);
+  const addRouteDraft = editedRouteDraft ?? initialRouteDraft;
   const [addRouteError, setAddRouteError] = useState<string | null>(null);
   const [addRouteSaving, setAddRouteSaving] = useState(false);
   const [isSavingPublicEndpoints, setIsSavingPublicEndpoints] = useState(false);
@@ -655,8 +662,6 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   const [portChecks, setPortChecks] = useState<PortCheckUI[]>([]);
   // Static apps only: live "is there output at this path?" (advisory).
   const [outputChecks, setOutputChecks] = useState<OutputCheckUI[]>([]);
-  const services = servicesData.services;
-  const servicesLoading = servicesData.isLoading;
   const scopedService = serviceScope ? services.find((service) => service.id === serviceScope.serviceId) : null;
   const scopedEndpointCount = scopedService ? configuredServiceEndpoints(scopedService).length : null;
   useEffect(() => {
@@ -1333,11 +1338,16 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   // form once the domains data has loaded, then clear the one-shot intent so it
   // doesn't reopen on a later visit. Mirrors handleToggleCustomDomain's open.
   useEffect(() => {
-    if (serviceScope || pendingDomainAction !== "add" || domainsData.isLoading) return;
-    setNewDomainPort(projectRuntimePort);
-    setShowCustomDomainSection(true);
+    if (serviceScope || pendingDomainAction !== "add" || domainsData.isLoading || servicesLoading) return;
+    if (hasProjectLevelRouting) {
+      setNewDomainPort(projectRuntimePort);
+      setShowCustomDomainSection(true);
+    } else {
+      setAddRouteError(null);
+      setShowAddRoute(true);
+    }
     setPendingDomainAction(null);
-  }, [pendingDomainAction, domainsData.isLoading, projectRuntimePort, setPendingDomainAction, serviceScope]);
+  }, [pendingDomainAction, domainsData.isLoading, servicesLoading, hasProjectLevelRouting, projectRuntimePort, setPendingDomainAction, serviceScope]);
 
   /**
    * Match a static-output finding to a card by routed path, and say WHICH failure
@@ -1745,10 +1755,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   const handleAddRoute = async () => {
     setAddRouteError(null);
     if (addRouteDraft.some(endpoint => endpoint.domainType === "free") && !(await freeNeedsCloud())) return;
-    const selectedServiceId = serviceScope?.serviceId || addRouteServiceId;
-    const target = selectedServiceId
-      ? services.find(service => service.id === selectedServiceId)
-      : findServiceByPort(addRouteDraft[0]?.port ?? "");
+    const target = addRouteServiceId ? addRouteService : findServiceByPort(addRouteDraft[0]?.port ?? "");
     if (!target) {
       setAddRouteError(t.projectDetail.services.detail.networking.selectService);
       return;
@@ -1777,7 +1784,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
       const ok = await handleServiceRouteUpdate(target.id, serviceEndpointsPatch([...saved, ...endpoints]));
       if (ok) {
         setShowAddRoute(false);
-        setAddRouteDraft(emptyAddRouteDraft());
+        setEditedRouteDraft(null);
         if (selfHosted && !isCloudProject && hostname?.startsWith("*.")) {
           // The service save owns domain creation. Read its actual row before
           // opening certificate setup; never invent a domain id from the host.
@@ -2238,7 +2245,8 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
             onChange={(event) => {
               const port = Number(event.target.value) || undefined;
               setPortFilter(port);
-              setAddRouteDraft((draft) => draft.map(endpoint => ({ ...endpoint, port: port ? String(port) : "" })));
+              const selectedPort = port ?? defaultServiceRoutePort(addRouteService);
+              setEditedRouteDraft(addRouteDraft.map(endpoint => ({ ...endpoint, port: String(selectedPort ?? "") })));
             }}
             className="h-9 rounded-xl border border-border/50 bg-card px-3 text-sm text-foreground outline-none focus:border-primary/40">
             <option value="">{t.projectDetail.services.detail.networking.allPorts}</option>
@@ -2697,9 +2705,10 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
                   ]}
                   onChange={(value) => {
                     const service = services.find((item) => item.id === value);
-                    setAddRouteServiceId(value);
-                    const port = service && servicePortTargets(service, baseDomain).find((target) => target.protocol === "tcp" && target.port)?.port;
-                    setAddRouteDraft((draft) => draft.map(endpoint => ({ ...endpoint, port: port ? String(port) : "" })));
+                    setChosenServiceId(value);
+                    setAddRouteError(null);
+                    const port = defaultServiceRoutePort(service);
+                    setEditedRouteDraft(addRouteDraft.map(endpoint => ({ ...endpoint, port: String(port ?? "") })));
                   }}
                 />
               )}
@@ -2708,9 +2717,14 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
                   projectName={projectLabel}
                   endpoints={addRouteDraft}
                   hasServer
-                  runtimePort={addRouteDraft[0]?.port}
+                  runtimePort={String(portFilter ?? "")}
+                  ports={addRouteService && servicePortTargets(addRouteService, baseDomain)
+                    .filter(target => target.protocol === "tcp" && target.port).map(target => target.label)}
                   allowPortEdit={!serviceScope || !portFilter}
-                  onChange={setAddRouteDraft}
+                  onChange={endpoints => {
+                    setChosenServiceId(addRouteServiceId);
+                    setEditedRouteDraft(endpoints);
+                  }}
                   hideHeader
                   portInline
                   allowWww

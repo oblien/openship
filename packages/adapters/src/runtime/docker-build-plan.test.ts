@@ -558,3 +558,23 @@ describe("stack-selected recipes and custom runtime bases", () => {
     ).toThrow(/static sites/);
   });
 });
+
+describe("installing tools in generated runtime images", () => {
+  const command = "printf '%s\\n' 'COPY . /workspace'\nprintf 'done'";
+  const instruction = `RUN ${JSON.stringify(["/bin/sh", "-c", command])}`;
+  it.each([
+    ["PHP", phpConfig(), "www-data"],
+    ["Ruby", config({ stack: "rails", packageManager: "bundler", buildImage: "ruby:3.3", runtimeImage: "ruby:3.3-slim" }), "rails"],
+    ["generic multi-stage", config({ runtimeImage: "node:22-alpine" }), undefined],
+    ["generic single-stage", config({}), undefined],
+  ] as const)("bakes one isolated command into the %s runtime before copying sources", (_name, base, user) => {
+    const generated = generateDockerfile({ ...base, runtimeInstallCommand: command, envVars: { TEST_VALUE: "private" } });
+    const stages = generated.split(/^FROM /m).slice(1);
+    const final = stages.at(-1)!;
+    expect(generated.split("\n").filter(line => line === instruction)).toHaveLength(1);
+    expect(final).toContain(instruction);
+    expect(final.indexOf(instruction)).toBeLessThan(final.search(/^COPY .*\/workspace(?: |$)/m));
+    if (user) expect(final.indexOf(`USER ${user}`)).toBeGreaterThan(final.indexOf(instruction));
+    expect(generateDockerfile({ ...base, runtimeInstallCommand: "  " })).toBe(generateDockerfile(base));
+  });
+});

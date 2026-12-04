@@ -30,6 +30,7 @@
   "currentValue": "Mevcut değer",
   "desiredValue": "Yeni değer",
   "checkAgain": "Tekrar kontrol et",
+  "providerSetup": "DNS sağlayıcısıyla yapılandır",
   "manualSetup": "Manuel DNS kurulumu",
   "recordsFailed": "DNS kayıtları yüklenemedi. Lütfen tekrar deneyin.",
   "connection": {

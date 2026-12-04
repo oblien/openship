@@ -231,7 +231,7 @@ export async function runImageGcSweep(): Promise<ImageGcSummary> {
       // Retry the complete artifact lifecycle too: image-only sweeps left
       // snapshot badges and static/cloud artifacts behind after a failed prune.
       const { reconcileProjectRetention } = await import("./rollback/rollback-orchestrator");
-      const r = await reconcileProjectRetention(project.id);
+      const r = await reconcileProjectRetention(project.id, { sweepExpiredRegistryImages: true });
       summary.imagesRemoved += r.removed;
       summary.releasesPurged += r.purged;
       summary.bytesReclaimed += r.bytes;

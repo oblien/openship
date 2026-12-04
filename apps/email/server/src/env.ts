@@ -9,6 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { appSendingSettings } from './mail/sending-credentials';
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 
@@ -75,11 +76,14 @@ function int(name: string, fallback: number): number {
 }
 
 export interface Env {
+  sendingAdminToken?: string;
+  managedSending: ReturnType<typeof appSendingSettings>;
   NODE_ENV: 'development' | 'production' | 'test';
   PORT: number;
 
   COOKIE_DOMAIN: string;
   TRUSTED_ORIGINS: string[];
+  TRUST_PROXY: boolean;
 
   SESSION_ENCRYPTION_KEY: string;
   SESSION_COOKIE_NAME: string;
@@ -94,6 +98,8 @@ export interface Env {
 
   SQLITE_PATH: string;
   MAIL_PUBLIC_URL: string | undefined;
+  MAIL_LOCAL_ASSISTANT: boolean;
+  MAIL_ASSISTANT_PROVIDER_URLS: string[];
   MAIL_MINDWIRE_TARGETS: string;
   /** Dedicated mail runtime engine. Never inherited from the control plane. */
   MAIL_MINDWIRE_DOCKER_SOCKET: string | undefined;
@@ -121,6 +127,12 @@ export interface Env {
 }
 
 export const env: Env = {
+  managedSending: appSendingSettings(
+    process.env.OPENSHIP_SENDING_KEY?.trim(),
+    process.env.OPENSHIP_SENDING_NAMESPACE?.trim(),
+    process.env.DEFAULT_IMAP_HOST?.trim(),
+  ),
+  sendingAdminToken: process.env.OPENSHIP_SENDING_ADMIN_TOKEN || undefined,
   NODE_ENV: (process.env.NODE_ENV as Env['NODE_ENV']) ?? 'development',
   PORT: int('PORT', 3030),
 
@@ -132,6 +144,8 @@ export const env: Env = {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
+
+  TRUST_PROXY: process.env.TRUST_PROXY === 'true',
 
   SESSION_ENCRYPTION_KEY: required('SESSION_ENCRYPTION_KEY'),
   SESSION_COOKIE_NAME: optional('SESSION_COOKIE_NAME', 'zero_session'),
@@ -146,6 +160,8 @@ export const env: Env = {
 
   SQLITE_PATH: optional('SQLITE_PATH', './data/zero.db'),
   MAIL_PUBLIC_URL: process.env.MAIL_PUBLIC_URL?.trim() || undefined,
+  MAIL_LOCAL_ASSISTANT: process.env.MAIL_LOCAL_ASSISTANT === 'true',
+  MAIL_ASSISTANT_PROVIDER_URLS: (process.env.MAIL_ASSISTANT_PROVIDER_URLS ?? '').split(',').map(value => value.trim().replace(/\/+$/, "")).filter(Boolean),
   MAIL_MINDWIRE_TARGETS: optional('MAIL_MINDWIRE_TARGETS', '{}'),
   MAIL_MINDWIRE_DOCKER_SOCKET: process.env.MAIL_MINDWIRE_DOCKER_SOCKET,
   MAIL_MINDWIRE_DOCKER_NETWORK: process.env.MAIL_MINDWIRE_DOCKER_NETWORK,

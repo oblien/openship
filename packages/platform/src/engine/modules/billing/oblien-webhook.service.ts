@@ -25,6 +25,9 @@ import { OBLIEN_WEBHOOK_EVENTS } from "../../lib/oblien-webhook-config";
 import { creditAlertNotification } from "./billing-credit-alert";
 import { findBillingOwnerByNamespace } from "./billing-namespace-owner";
 import { prepareCustomerBillingEmails } from "../customer-email/billing";
+import { isCancellationEvent } from "../customer-email/cancellation";
+import { getOblienBillingApi } from "../../lib/oblien-client";
+import { isDedicatedMailNamespace } from "../managed-mail/dedicated-contract";
 
 const ROUTED_EVENT_TYPES = new Set<string>(OBLIEN_WEBHOOK_EVENTS);
 
@@ -131,6 +134,19 @@ async function upsertWebhookEventProcessed(
 
 /* ───────── Public Hono handler ──────────────────────────────────────────── */
 
+async function recordCustomerBillingEvent(
+  eventId: string,
+  input: Parameters<typeof prepareCustomerBillingEmails>[0],
+) {
+  const enqueue = await prepareCustomerBillingEmails(input);
+  if (!enqueue) return upsertWebhookEventProcessed(db, eventId, input.eventType);
+  await db.transaction(async transaction => {
+    const tx = transaction as unknown as Database;
+    await enqueue(tx);
+    await upsertWebhookEventProcessed(tx, eventId, input.eventType);
+  });
+}
+
 /**
  * Hono handler for POST /api/billing/oblien-webhook.
  *
@@ -168,17 +184,53 @@ export async function handleOblienWebhook(
   if (!namespace) return { status: 400, payload: { error: "missing namespace" } };
   let orgId: string | undefined;
   try {
+    if (/^openship-mail-[a-f0-9]{32}-packs$/.test(namespace)) {
+      const checkoutId = payload.data?.checkoutId;
+      if (typeof checkoutId === "string") await repos.managedMail.queuePackReceipt(namespace, checkoutId);
+      await upsertWebhookEventProcessed(db, eventId, eventType);
+      return { status: 200, payload: { received: true } };
+    }
     const owner = await findBillingOwnerByNamespace(namespace);
     if (!owner) return { status: 200, payload: { received: true } };
     const organizationId = orgId = owner.organizationId;
+    if (owner.kind === "mail") {
+      let sendingSynced = false;
+      let serviceId: string | undefined;
+      const { reconcileMailChange } = await import("../managed-mail/plan-change");
+      if (isDedicatedMailNamespace(namespace)) {
+        const order = await repos.managedMail.orderByNamespace(namespace);
+        if (order && order.organizationId === organizationId) {
+          if (order.order && !order.order.reservedGrant) serviceId = order.id;
+          const { provisionDedicatedOrder } = await import("../managed-mail/dedicated");
+          if (order.change?.confirmationKey && !order.change.completed)
+            sendingSynced = !!(await reconcileMailChange(organizationId, order.id));
+          await provisionDedicatedOrder(organizationId, order.id);
+        }
+      }
+      const account = await repos.managedMail.account(organizationId);
+      if (account?.namespace === namespace && account.change?.confirmationKey && !account.change.completed)
+        sendingSynced = !!(await reconcileMailChange(organizationId, "account"));
+      if (account?.sendingEnabled && !sendingSynced) {
+        const { reconcileSending } = await import("../managed-mail/sending");
+        await reconcileSending(organizationId);
+      }
+      if (serviceId || account?.namespace === namespace) {
+        const subscription = isCancellationEvent(eventType)
+          ? (await getOblienBillingApi().getSubscription(namespace)).subscription
+          : undefined;
+        await recordCustomerBillingEvent(eventId, {
+          organizationId, namespace, scope: "mail", serviceId, eventType, data: payload.data, subscription,
+        });
+      } else {
+        await upsertWebhookEventProcessed(db, eventId, eventType);
+      }
+      return { status: 200, payload: { received: true } };
+    }
     if (owner.kind === "management") {
       const { syncManagementBilling } = await import("./management.service");
       const { subscription } = await syncManagementBilling(organizationId);
-      const enqueue = await prepareCustomerBillingEmails({ organizationId, namespace, scope: "management", eventType, data: payload.data, subscription });
-      await db.transaction(async transaction => {
-        const tx = transaction as unknown as Database;
-        if (enqueue) await enqueue(tx);
-        await upsertWebhookEventProcessed(tx, eventId, eventType);
+      await recordCustomerBillingEvent(eventId, {
+        organizationId, namespace, scope: "management", eventType, data: payload.data, subscription,
       });
       return { status: 200, payload: { received: true } };
     }

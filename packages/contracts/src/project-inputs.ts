@@ -23,6 +23,8 @@ import {
 
 // ─── Shared enums (derived from registry) ────────────────────────────────────
 
+const RuntimeInstallCommandSchema = Type.String({ maxLength: 1000 });
+
 export const RuntimeVersionSchema = Type.String({
   pattern: RUNTIME_VERSION_PATTERN,
   maxLength: RUNTIME_VERSION_MAX_LENGTH,
@@ -93,6 +95,7 @@ export const MonorepoSubAppFieldsSchema = {
     Type.String({ minLength: 1, maxLength: 200, pattern: NO_TRAVERSAL_PATTERN }),
   ),
   installCommand: Type.Optional(Type.String({ maxLength: 1000 })),
+  runtimeInstallCommand: Type.Optional(RuntimeInstallCommandSchema),
   buildCommand: Type.Optional(Type.String({ maxLength: 1000 })),
   startCommand: Type.Optional(Type.String({ maxLength: 1000 })),
   // `*` not `+`: an empty string is the pipeline's own "serve from root / unset"
@@ -417,6 +420,7 @@ export const CreateProjectBody = Type.Object({
   framework: Type.Optional(FrameworkEnum),
   packageManager: Type.Optional(PackageManagerEnum),
   installCommand: Type.Optional(Type.String({ maxLength: 500 })),
+  runtimeInstallCommand: Type.Optional(Type.Union([RuntimeInstallCommandSchema, Type.Null()])),
   buildCommand: Type.Optional(Type.String({ maxLength: 500 })),
   // `*` not `+`: an empty string is the pipeline's own "serve from root / unset"
   // value (build-config default, `!outputDirectory` checks), so `""` must be a
@@ -729,6 +733,7 @@ export const SetOptionsBody = Type.Object(
     gitBranch: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     buildCommand: Type.Optional(Type.String()),
     installCommand: Type.Optional(Type.String()),
+    runtimeInstallCommand: CreateProjectBody.properties.runtimeInstallCommand,
     outputDirectory: Type.Optional(Type.String()),
     productionPaths: Type.Optional(Type.String()),
     /** Persistent mounts; `null` restores the stack's defaults. */

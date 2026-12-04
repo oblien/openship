@@ -7,6 +7,7 @@ import {
   planLimitsSchema,
   pricingUi,
   resolvePlan,
+  resolveMailPricing,
   toPricingLocale,
   type PlanLimits,
   type PlanTierId,
@@ -197,6 +198,7 @@ export function presentCloudPlans(requestedLocale?: string, capacityCatalog?: Ob
     const raw = PRICING.plans.find((item) => item.id === id)!;
     return {
       id,
+      ...(raw.includedMail && { includedMail: raw.includedMail }),
       availableForPurchase: plan.availableForPurchase,
       name: raw.billing.checkoutName ?? plan.name,
       description: raw.billing.checkoutDescription ?? (id === "free" ? "" : plan.description),
@@ -229,6 +231,7 @@ export function presentCloudPlans(requestedLocale?: string, capacityCatalog?: Ob
   return {
     provider: "oblien",
     management: PRICING.management,
+    mail: resolveMailPricing(locale),
     locale,
     annual: { enabled: annualEnabled, monthsFree: PRICING.annual.monthsFree },
     custom: { resources: PRICING.custom.resources, extraMonthlyCents: PRICING.custom.extraMonthlyCents, extraAnnualCents: PRICING.custom.extraAnnualCents },

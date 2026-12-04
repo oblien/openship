@@ -1,6 +1,11 @@
 "use client";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { isManagedMailId } from "@repo/contracts/managed-mail";
+import { MailboxSendingButton, useSenderDomains } from "./sender-domain-form";
+import { DomainSetupCard } from "./domain-setup-card";
+import { Button } from "@/components/ui/button";
+import { AddDomainButton } from "./add-domain-button";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 /**
@@ -11,13 +16,14 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * Status · actions. Skeleton placeholders cover loading.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useContext, useState } from "react";
 import {
   mailAdminApi,
   type AdminDomain,
   type AdditionalDomainDnsState,
   getApiErrorMessage,
 } from "@/lib/api";
+import { MailboxQuotaField, HostedMailboxContext, mailboxQuotaMB } from "./mailbox-quota-field";
 import { useModal } from "@/context/ModalContext";
 import {
   DataTable,
@@ -25,6 +31,7 @@ import {
   type DataTableColumn,
 } from "./_shared/data-table";
 import { StatusPill } from "./_shared/status-pill";
+import { DomainCell } from "./_shared/domain-cell";
 import {
   Field,
   FormModalContent,
@@ -32,9 +39,10 @@ import {
 } from "./_shared/form-modal-content";
 import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
+import { useRouter } from "next/navigation";
+import type { MailTabKey } from "@/lib/mail-tabs";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { useMailRailOwnsTabs } from "../../_lib/mail-section";
-import type { DnsRecords } from "@/lib/api";
 import { DnsHoldBanner } from "../dns-hold-banner";
 import {
   ReputationBanner,
@@ -44,6 +52,9 @@ import {
 import { WelcomeModal } from "./welcome-modal";
 
 interface DomainsTabProps {
+  managed?: boolean;
+  sendingConfigured?: boolean;
+  sectionHref?: (tab: MailTabKey, domain?: string | null) => string;
   serverId: string;
   primaryDomain: string;
   /**
@@ -55,10 +66,15 @@ interface DomainsTabProps {
 }
 
 export function DomainsTab({
+  managed = false,
+  sendingConfigured,
+  sectionHref,
   serverId,
   primaryDomain,
   onDomainDeleted,
 }: DomainsTabProps) {
+  const router = useRouter();
+  const { storageMB: storageLimitMB } = useContext(HostedMailboxContext);
   const { showModal, hideModal } = useModal();
   const { showToast } = useToast();
   const { t } = useI18n();
@@ -67,6 +83,7 @@ export function DomainsTab({
   // twice down the page. See ../../_lib/mail-section.
   const hoisted = useMailRailOwnsTabs(serverId);
   const [rows, setRows] = useState<AdminDomain[]>([]);
+  const senders = useSenderDomains(managed && !!sendingConfigured && rows.length > 0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingDns, setPendingDns] = useState<AdditionalDomainDnsState[]>([]);
@@ -91,7 +108,7 @@ export function DomainsTab({
         // Seed the reputation warm-up clock for this domain right now -
         // ack is when the domain effectively starts sending. Banner picks
         // it up on next mount of <ReputationBanner /> for this domain.
-        if (typeof window !== "undefined" && domain !== primaryDomain) {
+        if (!managed && typeof window !== "undefined" && domain !== primaryDomain) {
           const key = reputationStorageKey(serverId, domain);
           if (!window.localStorage.getItem(key)) {
             window.localStorage.setItem(
@@ -107,7 +124,7 @@ export function DomainsTab({
         // Open the welcome / test-email modal AS the additional domain.
         // The primary install's welcome modal already fires from the
         // install flow at /emails - re-firing it here would be a dupe.
-        if (domain !== primaryDomain) {
+        if (!managed && domain !== primaryDomain) {
           setWelcomeFor(domain);
         }
       } catch (err) {
@@ -120,14 +137,14 @@ export function DomainsTab({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [serverId, primaryDomain, showToast],
+    [serverId, primaryDomain, showToast, managed],
   );
 
   // Scan localStorage once on mount to pick up any additional domains
   // that are still inside their warm-up window (e.g. acked in a previous
   // session). Filter out dismissed ones and any that have aged out.
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (managed || typeof window === "undefined") return;
     const prefix = `${REPUTATION_STORAGE_PREFIX}${serverId}:`;
     const now = Date.now();
     const out: string[] = [];
@@ -153,7 +170,7 @@ export function DomainsTab({
       }
     }
     setWarmupDomains(out);
-  }, [serverId, primaryDomain]);
+  }, [serverId, primaryDomain, managed]);
 
   const reload = useCallback(async () => {
     setError(null);
@@ -175,29 +192,13 @@ export function DomainsTab({
     void reload();
   }, [reload]);
 
-  const openCreate = () => {
-    const id = showModal({
-      maxWidth: "520px",
-      showCloseButton: false,
-      customContent: (
-        <CreateDomainForm
-          onCancel={() => hideModal(id)}
-          onCreated={() => {
-            hideModal(id);
-            void reload();
-          }}
-          serverId={serverId}
-        />
-      ),
-    });
-  };
-
   const openEdit = (row: AdminDomain) => {
     const id = showModal({
       maxWidth: "520px",
       showCloseButton: false,
       customContent: (
         <EditDomainForm
+          storageLimitMB={storageLimitMB}
           serverId={serverId}
           row={row}
           onCancel={() => hideModal(id)}
@@ -246,21 +247,9 @@ export function DomainsTab({
       header: t.emailsAdmin.domains.colDomain,
       width: "minmax(220px, 1.5fr)",
       cell: (r) => (
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="size-9 rounded-xl bg-muted/50 flex items-center justify-center shrink-0">
-            <UiIcon name="globe" className="size-4 text-muted-foreground" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground truncate">
-              {r.domain}
-            </p>
-            {r.description && (
-              <p className="text-xs text-muted-foreground truncate mt-0.5">
-                {r.description}
-              </p>
-            )}
-          </div>
-        </div>
+        <DomainCell domain={r.domain} href={sectionHref?.(managed ? "dns" : "mailboxes", r.domain)}>
+          {r.description && <p className="mt-0.5 truncate text-xs text-muted-foreground">{r.description}</p>}
+        </DomainCell>
       ),
     },
     {
@@ -275,18 +264,24 @@ export function DomainsTab({
         </span>
       ),
     },
-    {
+    ...(managed ? [{
+      key: "sending",
+      header: t.emailsAdmin.panel.tabs.sending,
+      width: "minmax(145px, 1fr)",
+      cell: (row: AdminDomain) => <MailboxSendingButton domain={row.domain} senderId={senders.data?.find(sender => sender.domain === row.domain)?.id} />,
+    }] : []),
+    ...(!managed ? [{
       key: "aliases",
       header: t.emailsAdmin.domains.colAliases,
       width: "110px",
-      align: "right",
-      hideBelow: "md",
-      cell: (r) => (
+      align: "right" as const,
+      hideBelow: "md" as const,
+      cell: (r: AdminDomain) => (
         <span className="text-sm text-foreground tabular-nums">
           {r.aliases}
         </span>
       ),
-    },
+    }] : []),
     {
       key: "quota",
       header: t.emailsAdmin.domains.colQuota,
@@ -304,7 +299,7 @@ export function DomainsTab({
     {
       key: "status",
       header: t.emailsAdmin.domains.colStatus,
-      width: "120px",
+      width: "96px",
       cell: (r) => (
         <div className="flex items-center gap-1.5 flex-wrap">
           {r.active ? (
@@ -324,6 +319,21 @@ export function DomainsTab({
     },
   ];
 
+  if (!loading && !rows.length && !pendingDns.length) {
+    if (error) return (
+      <div role="alert" className="flex items-center gap-3 rounded-xl bg-danger-bg p-4 text-sm text-danger">
+        {error}<Button variant="ghost" size="sm" onClick={reload}>{t.actions.retry}</Button>
+      </div>
+    );
+    return (
+      <DomainSetupCard mode={managed ? "hosted" : "self-hosted"} description={t.emailsAdmin.domains.description}>
+        <div className="mt-5">
+          <AddDomainButton serverId={serverId} onCreated={reload} />
+        </div>
+      </DomainSetupCard>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div
@@ -334,18 +344,10 @@ export function DomainsTab({
             <h2 className="text-lg font-semibold text-foreground">
               {t.emailsAdmin.domains.heading}
             </h2>
-            <p className="text-sm text-muted-foreground mt-0.5 max-w-2xl">
-              {t.emailsAdmin.domains.description}
-            </p>
+            <p className="mt-1 text-sm text-muted-foreground">{t.emailsAdmin.domains.description}</p>
           </div>
         )}
-        <button
-          onClick={openCreate}
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25 shrink-0"
-        >
-          <UiIcon name="plus" className="size-4" />
-          {t.emailsAdmin.domains.addDomain}
-        </button>
+        <AddDomainButton serverId={serverId} onCreated={reload} size="sm" />
       </div>
 
       {error && (
@@ -359,10 +361,10 @@ export function DomainsTab({
           {pendingDns.map((p) => (
             <DnsHoldBanner
               key={p.domain}
-              records={p.records as unknown as DnsRecords}
+              records={p.records}
               domain={p.domain}
               title={interpolate(t.emailsAdmin.domains.pendingTitle, { domain: p.domain })}
-              description={
+              description={managed ? t.emails.cloudClient.domainWizard.cutover :
                 <>
                   {t.emailsAdmin.domains.pendingDescBefore}
                   <strong>{p.domain}</strong>
@@ -378,7 +380,7 @@ export function DomainsTab({
         </div>
       )}
 
-      {warmupDomains.length > 0 && (
+      {!managed && warmupDomains.length > 0 && (
         <div className="space-y-3">
           {warmupDomains.map((d) => (
             <ReputationBanner key={d} serverId={serverId} domain={d} />
@@ -401,6 +403,12 @@ export function DomainsTab({
                 icon: <UiIcon name="edit" className="size-4" />,
                 onClick: () => openEdit(row),
               },
+              ...(managed && sectionHref ? [{
+                id: "dns",
+                label: t.emailsAdmin.overview.reviewDns,
+                icon: <UiIcon name="file-text" className="size-4" />,
+                onClick: () => router.push(sectionHref("dns", row.domain), { scroll: false }),
+              }] : []),
               { id: "sep", divider: true },
               {
                 id: "delete",
@@ -418,15 +426,6 @@ export function DomainsTab({
           icon: "globe",
           title: t.emailsAdmin.domains.emptyTitle,
           description: t.emailsAdmin.domains.emptyDesc,
-          action: (
-            <button
-              onClick={openCreate}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-colors"
-            >
-              <UiIcon name="plus" className="size-4" />
-              {t.emailsAdmin.domains.addDomain}
-            </button>
-          ),
         }}
       />
 
@@ -441,96 +440,17 @@ export function DomainsTab({
   );
 }
 
-// ─── Create form ─────────────────────────────────────────────────────────────
-
-function CreateDomainForm({
-  serverId,
-  onCancel,
-  onCreated,
-}: {
-  serverId: string;
-  onCancel: () => void;
-  onCreated: () => void;
-}) {
-  const { showToast } = useToast();
-  const { t } = useI18n();
-  const [domain, setDomain] = useState("");
-  const [description, setDescription] = useState("");
-  const [defaultQuotaGB, setDefaultQuotaGB] = useState("");
-
-  const submit = async () => {
-    const res = await mailAdminApi.domains.create(serverId, {
-      domain: domain.trim().toLowerCase(),
-      description: description.trim() || undefined,
-      defaultQuotaMB: defaultQuotaGB
-        ? Math.round(Number(defaultQuotaGB) * 1024)
-        : undefined,
-    });
-    if (res.dnsWarning) {
-      // The domain row was created but DKIM/DNS provisioning failed -
-      // surface the reason so the operator knows why no banner will
-      // appear and what to fix.
-      showToast(res.dnsWarning, "error");
-    }
-    onCreated();
-  };
-
-  return (
-    <FormModalContent
-      title={t.emailsAdmin.domains.create.title}
-      description={t.emailsAdmin.domains.create.description}
-      submitLabel={t.emailsAdmin.domains.create.submit}
-      submittingLabel={t.emailsAdmin.domains.create.submitting}
-      onSubmit={submit}
-      onCancel={onCancel}
-      disabled={!domain.trim()}
-    >
-      <Field label={t.emailsAdmin.domains.create.domainLabel} hint={t.emailsAdmin.domains.create.domainHint}>
-        <input
-          type="text"
-          autoFocus
-          value={domain}
-          onChange={(e) => setDomain(e.target.value)}
-          placeholder="acme.com"
-          className={inputClassName}
-        />
-      </Field>
-      <Field label={t.emailsAdmin.domains.create.descLabel} hint={t.emailsAdmin.domains.create.descHint}>
-        <input
-          type="text"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder={t.emailsAdmin.domains.create.descPlaceholder}
-          className={inputClassName}
-        />
-      </Field>
-      <Field
-        label={t.emailsAdmin.domains.create.quotaLabel}
-        hint={t.emailsAdmin.domains.create.quotaHint}
-      >
-        <input
-          type="number"
-          min={0}
-          step={0.5}
-          value={defaultQuotaGB}
-          onChange={(e) => setDefaultQuotaGB(e.target.value)}
-          placeholder="5"
-          className={inputClassName}
-        />
-      </Field>
-    </FormModalContent>
-  );
-}
-
 // ─── Edit form ───────────────────────────────────────────────────────────────
 
 function EditDomainForm({
+  storageLimitMB,
   serverId,
   row,
   onCancel,
   onSaved,
 }: {
   serverId: string;
+  storageLimitMB?: number;
   row: AdminDomain;
   onCancel: () => void;
   onSaved: () => void;
@@ -545,7 +465,7 @@ function EditDomainForm({
   const submit = async () => {
     await mailAdminApi.domains.update(serverId, row.domain, {
       description,
-      defaultQuotaMB: defaultQuotaGB ? Math.round(Number(defaultQuotaGB) * 1024) : 0,
+      defaultQuotaMB: mailboxQuotaMB(defaultQuotaGB),
       active,
     });
     onSaved();
@@ -567,19 +487,9 @@ function EditDomainForm({
           className={inputClassName}
         />
       </Field>
-      <Field
-        label={t.emailsAdmin.domains.editForm.quotaLabel}
-        hint={t.emailsAdmin.domains.editForm.quotaHint}
-      >
-        <input
-          type="number"
-          min={0}
-          step={0.5}
-          value={defaultQuotaGB}
-          onChange={(e) => setDefaultQuotaGB(e.target.value)}
-          className={inputClassName}
-        />
-      </Field>
+      <MailboxQuotaField label={t.emailsAdmin.domains.editForm.quotaLabel}
+        hint={isManagedMailId(serverId) ? undefined : t.emailsAdmin.domains.editForm.quotaHint} limitMB={storageLimitMB}
+        value={defaultQuotaGB} onChange={setDefaultQuotaGB} />
       <button type="button" onClick={() => setActive(!active)} aria-pressed={active} className="flex w-full items-start gap-3 cursor-pointer p-3 -mx-1 rounded-xl text-start hover:bg-muted/30 transition-colors">
         <Checkbox checked={active} className="pointer-events-none mt-0.5" />
         <span>
