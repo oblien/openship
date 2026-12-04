@@ -1012,6 +1012,8 @@ describe("composeUpdate", () => {
     const spec = parseYaml(h.written.get(composePaths.file)!);
     expect(spec.services.dashboard.environment.HOSTNAME).toBe("0.0.0.0");
     expect(spec.services.dashboard.healthcheck.test).toContain("node");
+    expect(spec.services.dashboard.healthcheck.test.at(-1)).toContain("'/login'");
+    expect(spec.services.dashboard.healthcheck.test.at(-1)).toContain("r.status===200");
     expect(spec.services.edge.depends_on).toEqual({
       api: { condition: "service_healthy" },
       dashboard: { condition: "service_healthy" },

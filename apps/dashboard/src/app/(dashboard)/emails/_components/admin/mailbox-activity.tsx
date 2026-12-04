@@ -6,7 +6,7 @@ import { Icon } from "@repo/ui/icons";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
-import { UserAvatar } from "@/components/ui/UserAvatar";
+import { MailboxAvatar } from "./mailbox-avatar";
 import type { MailServerStats } from "@/lib/api";
 import { SendingLimitRow, type SendingLimits } from "./sending-limits";
 
@@ -21,6 +21,7 @@ export function MailboxActivity({
   error,
   refresh,
   mailboxHref,
+  mailboxActions,
   addDomain,
   renderSidebar,
   sending,
@@ -31,6 +32,7 @@ export function MailboxActivity({
   error?: string | null;
   refresh: () => void;
   mailboxHref: (domain: string) => string;
+  mailboxActions: (username: string, domain: string) => ReactNode;
   addDomain: ReactNode;
   renderSidebar: MailActivitySidebar;
   sending?: SendingLimits;
@@ -136,10 +138,8 @@ export function MailboxActivity({
                     className="flex min-w-0 flex-col gap-3 rounded-2xl bg-card p-4"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span aria-hidden="true">
-                        <UserAvatar name={username} className="size-9 rounded-xl text-sm" />
-                      </span>
-                      <h3 className="min-w-0 text-sm font-medium">
+                      <MailboxAvatar address={username} />
+                      <h3 className="min-w-0 flex-1 text-sm font-medium">
                         <Link
                           className="block rounded hover:underline focus-visible:outline-2 focus-visible:outline-ring"
                           scroll={false}
@@ -148,6 +148,7 @@ export function MailboxActivity({
                           {address}
                         </Link>
                       </h3>
+                      {mailboxActions(username, domain)}
                     </div>
                     <dl className="flex items-center justify-between gap-2 border-t border-border/50 pt-2.5">
                       <dt className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">

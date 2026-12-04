@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { isValidCustomHostname } from "@repo/core";
 import { dedicatedInboxRecords, isValidInboxDomain, isManagedMailId, managedMailDomainProof, managedInboxMx, type SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { DomainSetupLayout } from "./domain-setup-card";
@@ -6,12 +6,13 @@ import { useSenderDomain } from "./sender-domain-form";
 import { SenderDomainDetailSkeleton } from "./sender-domain-skeleton";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
-import { senderRecordRows } from "./sender-domain-verification";
+import { awaitingSenderActivation, senderRecordRows } from "./sender-domain-verification";
 import { InboxDnsSetup } from "../inbox-dns-setup";
 import { DnsRecordsPanel } from "./_shared/dns-records-panel";
 import type { DisplayDnsRecord } from "@/components/shared/DnsRecordsView";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/Switch";
+import { useScopedResource } from "@/hooks/use-scoped-resource";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { getActiveOrganizationId } from "@/lib/api/client";
 import { reportClientError } from "@/lib/error-reporting";
@@ -109,7 +110,7 @@ function CreateDomainForm({
 }: DomainFormProps & { initialSender?: SendingDomainStatus }) {
   const sendingApi = useSendingApi();
   const { showToast } = useToast();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const initialDomain = initialSender?.domain ?? installation?.draft;
   const [domain, setDomain] = useState(initialDomain ?? "");
   const existingSender = !!initialSender && !installation;
@@ -123,10 +124,21 @@ function CreateDomainForm({
   const [defaultQuotaGB, setDefaultQuotaGB] = useState("");
   const hostname = domain.trim().toLowerCase();
   const selectedSender = (withSending || existingSender) && sender?.domain === hostname ? sender : undefined;
+  const activating = selectedSender && awaitingSenderActivation(selectedSender);
   const managed = !!installation || isManagedMailId(serverId);
   const Form = managed ? InlineAdminForm : FormModalContent;
   const valid = installation ? isValidInboxDomain(hostname) : !hostname.startsWith("*") && isValidCustomHostname(hostname);
   const [review, setReview] = useState(!!initialDomain && managed && valid);
+  const pollId = review && activating ? selectedSender.id : undefined;
+  const activation = useScopedResource(useCallback(() => pollId ? sendingApi.sender(pollId) : Promise.resolve(null),
+    [sendingApi, pollId]), pollId ? 15_000 : 0);
+  useEffect(() => {
+    const latest = activation.data;
+    if (latest && latest.id === pollId && !awaitingSenderActivation(latest)) {
+      setSender(current => current?.id === latest.id && awaitingSenderActivation(current) ? latest : current);
+    }
+  }, [activation.data, pollId]);
+  const [checkedAt, setCheckedAt] = useState<Date>();
   const [applyingDns, setApplyingDns] = useState(false);
   const submitting = useRef(false);
   const { dialog, onKeyDown } = useDialogFocus(() => {
@@ -163,10 +175,28 @@ function CreateDomainForm({
     reviewRecords.push(aaaa, { ...mx, note: copy.cutover });
   } else if (mailHost) reviewRecords.push({ ...managedInboxMx(hostname, mailHost), note: copy.cutover });
   const awaitingSigning = selectedSender?.state === "pending_dns" && selectedSender.records.length === 1 && selectedSender.records[0].type === "TXT";
+  const verification = t.emails.cloudClient.verification;
+  const terminal = selectedSender?.state === "verification_failed" || selectedSender?.state === "disabled";
+  let pendingStatus: string | undefined;
+  if (review && selectedSender && !terminal && selectedSender.state !== "ready") {
+    if (activating) pendingStatus = t.emails.cloudClient.testDelivery.activating;
+    else if (awaitingSigning) pendingStatus = verification.ownershipHint;
+    else if (installation || inboxCreated) pendingStatus = selectedSender.records.length
+      ? interpolate(verification.progress, { confirmed: selectedSender.records.filter(r => r.status === "verified").length, total: selectedSender.records.length })
+      : selectedSender.reason || verification.verifying;
+  }
+  function pendingMessage(code: string) {
+    if (!review) return;
+    if (code === "MAIL_DNS_PROOF_REQUIRED") return verification.ownershipHint;
+    if (code === "MAIL_DNS_ADDRESS_PENDING" && installation?.ipv6) {
+      const { aaaa } = dedicatedInboxRecords(serverId, hostname, installation.ipv6);
+      return [verification.records.pending, aaaa.type + " " + aaaa.name].join(" · ");
+    }
+    if (code === "MAIL_DOMAIN_PENDING") return pendingStatus ?? verification.verifying;
+  }
   const recordList = <>
     {reviewRecords.length > 0 && <DnsRecordsPanel domain={hostname} records={reviewRecords} />}
     {installation && !installation.ipv6 && <p role="status" className="mt-3 text-sm text-muted-foreground">{t.emails.cloudClient.awaitingMailAddress}</p>}
-    {awaitingSigning && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{copy.senderNext}</p>}
     {selectedSender && needsProof && !selectedSender.records.length &&
       <p role="status" className="text-sm text-muted-foreground">{interpolate(t.emailsAdmin.dns.noRecordsFor, { domain: hostname })}</p>}
   </>;
@@ -207,10 +237,7 @@ function CreateDomainForm({
       }
       if (!active()) return;
       setSender(result);
-      if (result.state !== "ready") {
-        if (installation) throw new Error(t.emails.cloudClient.verification.propagationHint);
-        return;
-      }
+      if (result.state !== "ready") return;
     }
     if (installation) await installation.verify(hostname, selectedSender?.id);
     else if (managed && selectedSender) await managedMailApi.connect(serverId, selectedSender.id);
@@ -291,7 +318,11 @@ function CreateDomainForm({
       <Form
         key={review ? "verification" : "details"}
         title={title}
-        description={review ? (selectedSender?.state === "ready" ? hostname + " · " + t.emails.cloudClient.ownershipVerified : undefined) : t.emailsAdmin.domains.description}
+        description={review ? [t.emailsAdmin.dns.domainLabel, hostname, selectedSender?.state === "ready" && t.emails.cloudClient.ownershipVerified].filter(Boolean).join(" · ")
+          : t.emailsAdmin.domains.description}
+        status={pendingStatus}
+        pendingMessage={pendingMessage}
+        checkedAt={checkedAt && interpolate(verification.checkedAt, { time: checkedAt.toLocaleTimeString(locale) })}
         submitLabel={submitLabel}
         submittingLabel={
           review
@@ -303,6 +334,7 @@ function CreateDomainForm({
         onSubmit={async () => {
           if (organization !== getActiveOrganizationId()) return onCancel?.();
           submitting.current = true;
+          setCheckedAt(undefined);
           try {
             if (managed && !review) {
               let identity = selectedSender;
@@ -321,6 +353,7 @@ function CreateDomainForm({
               await submit();
             }
           } finally {
+            if (review && mounted.current && organization === getActiveOrganizationId()) setCheckedAt(new Date());
             submitting.current = false;
           }
         }}
@@ -329,13 +362,13 @@ function CreateDomainForm({
         disabled={applyingDns || (managed ? !valid : !hostname) || (!!installation && review && !installation.ipv6 && !selectedSender)}
         cancelDisabled={applyingDns}
       >
-        {inboxCreated && selectedSender && selectedSender.state !== "ready" && (
-          <p role="status" className="text-sm text-muted-foreground">{t.emails.cloudClient.verification.propagationHint}</p>
-        )}
+        {review && terminal && selectedSender && <p role="alert" className="text-sm text-danger">
+          {selectedSender.reason ?? (selectedSender.state === "disabled" ? t.emailsAdmin.domains.disabled : verification.failed)}
+        </p>}
         {review ? (
           installation || needsProof || selectedSender?.records.length ? (
             <InboxDnsSetup serviceId={serverId} domain={hostname} stage={installation ? "setup" : "ownership"}
-              senderId={selectedSender?.id} onApplyingChange={setApplyingDns}>
+              senderId={selectedSender?.id} refreshKey={Date.parse(selectedSender?.checkedAt ?? "") || 0} onApplyingChange={setApplyingDns}>
               {recordList}
             </InboxDnsSetup>
           ) : recordList

@@ -85,17 +85,29 @@ const COPY: Record<PricingLocale, PartialCopy> = {
   ru: copyRu,
 };
 
+/** Included mail is shared once per organization. Legacy enterprise contracts retain their baseline. */
+export function includedComputeMail(tier: PlanTierId) {
+  if (tier === "free") return null;
+  return PRICING.plans.find(plan => plan.id === tier)?.includedMail ?? PRICING.mail.plans.included;
+}
+
+export function sendingAllowanceCents(recipients: number, centsPerThousand: number) {
+  return Math.round(recipients * centsPerThousand / 1000);
+}
+
 /** Checkout and the public catalog use the same retail price. */
 export function mailMonthlyCents(tier: PaidMailPlan, product: Exclude<MailProduct, "dedicated">) {
   const plan = PRICING.mail.plans[tier];
   return product === "sending"
-    ? Math.round(plan.recipients * PRICING.mail.sendingCentsPerThousand / 1000)
+    ? sendingAllowanceCents(plan.recipients, PRICING.mail.sendingCentsPerThousand)
     : plan.monthlyCents;
 }
 
 export function resolveMailPricing(locale: PricingLocale = "en") {
   const { plans, popularTier, features } = PRICING.mail;
   return {
+    sendingCentsPerThousand: PRICING.mail.sendingCentsPerThousand,
+    recipientPacks: PRICING.mail.recipientPacks,
     features,
     products: COPY[locale].mailProducts ?? copyEn.mailProducts,
     dedicatedStorage: PRICING.mail.dedicated.storage,
@@ -106,7 +118,7 @@ export function resolveMailPricing(locale: PricingLocale = "en") {
         id, name: copy.name, description: copy.tagline, popular: id === popularTier,
         checkoutPlan: plan.checkoutAvailable ? id : null,
         monthlyCents: mailMonthlyCents(id, "mailboxes"), domains: plan.domains, mailboxes: plan.mailboxes,
-        storageMB: plan.storageMB, recipients: plan.recipients,
+        storageMB: plan.storageMB, recipients: plan.recipients, mailboxRecipients: plan.mailboxRecipients,
         sendingMonthlyCents: mailMonthlyCents(id, "sending"),
       };
     }),

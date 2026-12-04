@@ -36,7 +36,7 @@ import {
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { MailWelcomeCard } from "../cloud-mail-access";
 import { AddDomainButton } from "./add-domain-button";
-import { UserAvatar } from "@/components/ui/UserAvatar";
+import { MailboxAvatar } from "./mailbox-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -148,37 +148,6 @@ export function MailboxesTab({
     });
   };
 
-  const openMailboxAction = (row: AdminMailbox, action: "settings" | "password" | "delete") => {
-    const cancel = () => hideModal(id);
-    const saved = () => {
-      cancel();
-      refresh((n) => n + 1);
-    };
-    const id = showModal({
-      maxWidth: action === "settings" ? "560px" : "520px",
-      showCloseButton: false,
-      customContent:
-        action === "delete" ? (
-          <DeleteMailboxConfirm
-            serverId={serverId}
-            primaryDomain={primaryDomain}
-            row={row}
-            onCancel={cancel}
-            onDeleted={saved}
-          />
-        ) : action === "password" ? (
-          <ChangeMailboxPassword
-            serverId={serverId}
-            username={row.username}
-            onCancel={cancel}
-            onSaved={saved}
-          />
-        ) : (
-          <EditMailboxForm storageLimitMB={storageLimitMB} serverId={serverId} row={row} onCancel={cancel} onSaved={saved} />
-        ),
-    });
-  };
-
   const openRotatePlatform = () => {
     const id = showModal({
       maxWidth: "520px",
@@ -204,7 +173,7 @@ export function MailboxesTab({
       width: "minmax(240px, 2fr)",
       cell: (r) => (
         <div className="flex items-center gap-3 min-w-0">
-          <UserAvatar name={r.name || r.username} className="bg-info-bg text-info" />
+          <MailboxAvatar address={r.username} />
           <div className="min-w-0">
             <p className="text-sm font-medium text-foreground truncate">
               {r.name || r.username.split("@")[0]}
@@ -327,39 +296,10 @@ export function MailboxesTab({
         rowKey={(r) => r.username}
         loading={loadingDomains || loadingMailboxes}
         rowActionsWidth="7rem"
-        rowActions={(row) =>
-          row.isPlatform ? null : (
-            <RowActionsMenu
-              label={interpolate(t.emailsAdmin.shared.rowActions, { name: row.username })}
-              triggerText={t.emailsAdmin.mailboxes.manageAction}
-              actions={[
-                {
-                  id: "password",
-                  disabled: readOnly,
-                  label: t.emailsAdmin.mailboxes.changePassword,
-                  icon: <UiIcon name="key" className="size-4" />,
-                  onClick: () => openMailboxAction(row, "password"),
-                },
-                {
-                  id: "edit",
-                  disabled: readOnly,
-                  label: t.emailsAdmin.mailboxes.editAction,
-                  icon: <UiIcon name="edit" className="size-4" />,
-                  onClick: () => openMailboxAction(row, "settings"),
-                },
-                { id: "sep", divider: true },
-                {
-                  id: "delete",
-                  disabled: readOnly,
-                  label: t.emailsAdmin.mailboxes.deleteAction,
-                  icon: <UiIcon name="trash" className="size-4" />,
-                  variant: "danger",
-                  onClick: () => openMailboxAction(row, "delete"),
-                },
-              ]}
-            />
-          )
-        }
+        rowActions={row => row.isPlatform ? null : (
+          <MailboxActionsMenu serverId={serverId} primaryDomain={primaryDomain} username={row.username}
+            domain={row.domain} row={row} readOnly={readOnly} onChanged={() => refresh(n => n + 1)} />
+        )}
         empty={{
           icon: "user",
           title: activeDomain ? t.emailsAdmin.mailboxes.emptyTitle : t.emailsAdmin.domains.emptyTitle,
@@ -370,6 +310,91 @@ export function MailboxesTab({
         }}
       />
     </div>
+  );
+}
+
+export function MailboxActionsMenu({
+  serverId, primaryDomain, username, domain, row, readOnly, onChanged,
+}: {
+  serverId: string;
+  primaryDomain: string;
+  username: string;
+  domain: string;
+  row?: AdminMailbox;
+  readOnly?: boolean;
+  onChanged: () => void;
+}) {
+  const { t } = useI18n();
+  const copy = t.emailsAdmin.mailboxes;
+  const { showModal, hideModal } = useModal();
+  const { storageMB: storageLimitMB } = useContext(HostedMailboxContext);
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<{ mailbox?: AdminMailbox; readOnly?: boolean; error?: string }>();
+
+  // Overview has inbox counts only. Read the same domain inventory and permissions
+  // as the Mailboxes tab when opening a card's menu.
+  useEffect(() => {
+    if (!open || row) return;
+    let current = true;
+    mailAdminApi.mailboxes.list(serverId, domain).then(result => {
+      if (current) setDetail({ mailbox: result.mailboxes.find(item => item.username === username), readOnly: result.readOnly });
+    }).catch(error => {
+      if (current) setDetail({ error: getApiErrorMessage(error, copy.loadFailed) });
+    });
+    return () => { current = false; };
+  }, [open, row, serverId, domain, username, copy.loadFailed]);
+
+  const openMailboxAction = (row: AdminMailbox, action: "settings" | "password" | "delete") => {
+    const cancel = () => hideModal(id);
+    const saved = () => {
+      cancel();
+      onChanged();
+    };
+    const id = showModal({
+      maxWidth: action === "settings" ? "560px" : "520px",
+      showCloseButton: false,
+      customContent:
+        action === "delete" ? (
+          <DeleteMailboxConfirm
+            serverId={serverId}
+            primaryDomain={primaryDomain}
+            row={row}
+            onCancel={cancel}
+            onDeleted={saved}
+          />
+        ) : action === "password" ? (
+          <ChangeMailboxPassword
+            serverId={serverId}
+            username={row.username}
+            onCancel={cancel}
+            onSaved={saved}
+          />
+        ) : (
+          <EditMailboxForm storageLimitMB={storageLimitMB} serverId={serverId} row={row} onCancel={cancel} onSaved={saved} />
+        ),
+    });
+  };
+
+  const mailbox = row ?? detail?.mailbox;
+  const disabled = readOnly || detail?.readOnly || mailbox?.isPlatform;
+  return (
+    <RowActionsMenu
+      label={interpolate(t.emailsAdmin.shared.rowActions, { name: username })}
+      triggerText={row ? copy.manageAction : undefined}
+      onOpenChange={row ? undefined : value => {
+        setDetail(undefined);
+        setOpen(value);
+      }}
+      actions={mailbox ? [
+        { id: "edit", label: copy.editAction, icon: <UiIcon name="edit" className="size-4" />, disabled,
+          onClick: () => openMailboxAction(mailbox, "settings") },
+        { id: "password", label: copy.changePassword, icon: <UiIcon name="key" className="size-4" />, disabled,
+          onClick: () => openMailboxAction(mailbox, "password") },
+        { id: "sep", divider: true },
+        { id: "delete", label: copy.deleteAction, icon: <UiIcon name="trash" className="size-4" />, variant: "danger", disabled,
+          onClick: () => openMailboxAction(mailbox, "delete") },
+      ] : [{ id: "status", label: detail ? detail.error ?? copy.loadFailed : copy.loading, disabled: true }]}
+    />
   );
 }
 

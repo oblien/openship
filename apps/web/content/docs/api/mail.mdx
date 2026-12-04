@@ -11,16 +11,50 @@ In OpenShip Cloud, open **Emails → Sending**, select a verified domain and cho
 
 Use the optional `serviceId` query parameter on `/api/mail/sending/*` to select a Cloud mail service returned by `GET /api/mail/managed/plans`. Omitting it selects the workspace’s default sending allowance. A linked self-hosted console forwards the selected service over its existing Cloud connection. The `POST /api/mail/send` endpoint determines ownership from the sending credential.
 
+### Send from an address without an inbox
+
+A key for `example.com` can send from any address at that exact domain, including `noreply@example.com`. This address can send without a mailbox or mailbox password. The key authenticates your app to the OpenShip SDK or HTTP API and grants sending access across the domain.
+
+By default, replies go to the `from` address. To receive them, the domain’s MX must route mail to a server that accepts that address through a mailbox, alias, or catch-all. To send notifications from `noreply@example.com` and collect replies in an existing support inbox, set `replyTo` as shown below.
+
 ```sh
 curl https://api.openship.io/api/mail/send \
   -H "Authorization: Bearer $OPENSHIP_MAIL_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"from":"hello@example.com","to":["reader@example.org"],"subject":"Welcome","text":"Your inbox is ready.","idempotencyKey":"welcome-user-123"}'
+  -d '{"from":"noreply@example.com","replyTo":["support@example.com"],"to":["reader@example.org"],"subject":"Welcome","text":"Your account is ready.","idempotencyKey":"welcome-user-123"}'
 ```
 
 Supply `text`, `html`, or both. Each recipient in `to`, `cc` and `bcc` counts toward your sending allowance, with up to 50 recipients per request. Use a distinct `idempotencyKey` per message. Reuse the same key and payload when retrying. Changing the payload with the same key returns HTTP 409.
 
+Set `from` to the bare address and optionally set `fromName` to the name recipients should see. For example, `"from": "support@example.com", "fromName": "Alex from Support"` displays as `Alex from Support <support@example.com>`. The API and SDK accept a single-line Unicode name of up to 128 characters. Omit `fromName` to send with just the address. Permissions and sending limits use `from`. [Sender names in webmail](/docs/dashboard/emails#sender-names-in-webmail)
+
 HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":null}`. A queued receipt means OpenShip has accepted the submission for processing. Delivery can occur later.
+
+### Sending limits
+
+Each mail plan has one outbound recipient allowance. All sender addresses, mailboxes, domains and API keys on that plan draw from it. Webmail, authenticated SMTP submission through the managed relay, the SDK, and dashboard test messages use the same sending budget. Receiving mail and reading it over IMAP use no sending credits.
+
+Paid Cloud compute includes shared email at no extra charge on one domain you own. The organization receives the allowance of its highest eligible compute subscription. All included mailboxes share the storage and sending limits below, including when compute is billed yearly. A separate shared mailbox subscription supplies its own limits. A standalone Sending API subscription supplies the sending limit while compute continues to cover the mailboxes.
+
+| Compute plan | Free mailboxes | Shared storage | Recipients per rolling 24 hours | Recipients per UTC calendar month |
+| --- | ---: | ---: | ---: | ---: |
+| Hobby | 3 | 3 GB | 500 | 3,000 |
+| Starter | 10 | 10 GB | 1,500 | 10,000 |
+| Pro | 25 | 25 GB | 5,000 | 50,000 |
+| Scale | 50 | 50 GB | 10,000 | 100,000 |
+
+| Mail tier | Recipients per rolling 24 hours | Shared mailboxes per month (recipients) | Sending API per month (recipients) |
+| --- | ---: | ---: | ---: |
+| Solo | 1,000 | 5,000 | 5,000 |
+| Team | 2,500 | 40,000 | 25,000 |
+| Business | 7,500 | 100,000 | 75,000 |
+| Scale | 20,000 | 300,000 | 200,000 |
+
+The table shows standard allowances. For a purchased or customized plan, check its current policy in **Emails → Sending** or with `GET /api/mail/sending/usage` for that service. Pending recipients reserve capacity, accepted recipients count toward usage, and released reservations free capacity. The daily window rolls forward as submissions age out. The monthly window resets on the first of the month at 00:00 UTC.
+
+Mailbox and domain cards report their own usage. An administrator can set an optional monthly cap for a sender address or domain within the plan pool. A cap of zero blocks that identity. Clearing a cap returns the identity to the shared plan allowance. Adding a mailbox, rotating a key, or setting a cap never adds sending credits.
+
+If a send returns HTTP 429, check the selected plan's usage and any sender or domain cap. For a temporary throttle, retry with backoff using the same idempotency key and payload. When a plan reaches its monthly allowance, sending pauses. In **Emails → Sending → Extra recipients**, a billing administrator can buy a one-time pack for that plan. The price is $0.50 per 1,000 recipients, sold in packs of 2,000 ($1), 10,000 ($5), or 50,000 ($25). A verified payment increases the selected plan’s monthly allowance across all of its addresses. Unused extra recipients expire at the end of the UTC calendar month in which payment is confirmed. Daily limits, sender caps, and domain caps still apply. A purchase requires an active plan and explicit checkout each time.
 
 ### SDK example
 
@@ -33,10 +67,11 @@ const client = new OpenshipClient({
 });
 
 await client.mail.send({
-  from: "hello@example.com",
+  from: "noreply@example.com",
+  replyTo: ["support@example.com"],
   to: ["reader@example.org"],
   subject: "Welcome",
-  text: "Your inbox is ready.",
+  text: "Your account is ready.",
   idempotencyKey: "welcome-user-123",
 });
 ```
@@ -479,6 +514,8 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | List mail API keys for the selected plan. | HTTP only | `GET /api/mail/sending/keys`<br />`billing:admin` |
 | Revoke a mail API key. | HTTP only | `DELETE /api/mail/sending/keys/:id`<br />`billing:admin` |
 | Read a submitted message’s delivery receipt. | HTTP only | `GET /api/mail/sending/messages/:id`<br />`billing:admin` |
+| Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout. | HTTP only | `POST /api/mail/sending/recipient-packs`<br />`billing:admin` |
+| Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL. | HTTP only | `GET /api/mail/sending/recipient-packs/:id`<br />`billing:admin` |
 | Read the selected plan’s sending usage. | HTTP only | `GET /api/mail/sending/usage`<br />`billing:read` |
 | Read accepted and pending recipients and caps by domain. | HTTP only | `GET /api/mail/sending/usage/domains`<br />`billing:read` |
 | Read accepted and pending recipients and caps by sender. | HTTP only | `GET /api/mail/sending/usage/senders`<br />`billing:read` |

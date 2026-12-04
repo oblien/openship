@@ -66,6 +66,10 @@ export const BillingPlansSchema = Type.Object({
     extraAnnualCents: Type.Optional(Type.Object({ cpuCore: Type.Integer(), memoryGb: Type.Integer(), diskGb: Type.Integer() })),
   })),
   plans: Type.Array(Type.Object({
+    includedMail: Type.Optional(Type.Object({
+      recipients: Type.Integer(), dailyRecipients: Type.Integer(), domains: Type.Integer(),
+      mailboxes: Type.Integer(), storageMB: Type.Integer(),
+    })),
     id: tier, availableForPurchase: Type.Optional(Type.Boolean()), name: Type.String(), description: Type.String(), popular: Type.Boolean(),
     billingMode: Type.Optional(Type.Union([Type.Literal("monthly"), Type.Literal("metered")])),
     configuration: planConfiguration,

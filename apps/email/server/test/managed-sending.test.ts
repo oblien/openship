@@ -30,6 +30,7 @@ test('a standalone app sends with its OpenShip key from Apps settings', async ()
     const [[url, request]] = api.mock.calls;
     expect(String(url)).toBe('https://api.openship.io/api/mail/send');
     expect(new Headers(request?.headers).get('authorization')).toBe('Bearer ' + key);
+    expect(JSON.parse(String(request?.body))).not.toHaveProperty('fromName');
     await expect(deliverMailboxMessage(mailbox, mailbox, { ...message, inReplyTo: '<id@apps.example>' }))
       .rejects.toThrow('full MIME');
     expect(native).not.toHaveBeenCalled();
@@ -112,7 +113,7 @@ test('authenticated mailbox dispatch uses the SDK and a stable retry key even af
       Response.json({ success: true, data: { state: 'queued', id: 'receipt' } }, { status: 202 }),
     );
   const input = {
-    from: mailbox.user,
+    from: '"Zoë from Support" <' + mailbox.user + '>',
     to: ['bob@example.org'],
     bcc: ['archive@example.org'],
     messageId: '<outbox-job@sdk.example>',
@@ -142,6 +143,7 @@ test('authenticated mailbox dispatch uses the SDK and a stable retry key even af
     );
     expect(JSON.parse(String(first?.body))).toEqual({
       from: mailbox.user,
+      fromName: 'Zoë from Support',
       to: input.to,
       bcc: input.bcc,
       subject: input.subject,
@@ -216,10 +218,11 @@ test('a hosted webmail accepts one organization and requires a verified key even
     ).rejects.toThrow('enable mailbox sending');
     const hostedMailbox = { ...mailbox, user: 'user@api.hosted.test' };
     await deliverMailboxMessage(hostedMailbox, hostedMailbox, {
-      from: hostedMailbox.user, to: ['recipient@example.org'], subject: 'Hello', text: 'Hello',
+      from: '"أسامة from OpenShip" <' + hostedMailbox.user + '>', to: ['recipient@example.org'], subject: 'Hello', text: 'Hello',
     });
     const [[endpoint, init]] = api.mock.calls;
     expect(String(endpoint)).toBe(credential.apiOrigin + '/api/mail/send');
+    expect(JSON.parse(String(init?.body))).toMatchObject({ from: hostedMailbox.user, fromName: 'أسامة from OpenShip' });
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + credential.key);
     await expect(deliverMailboxMessage(hostedMailbox, hostedMailbox, {
       from: hostedMailbox.user, to: ['somebody@example.com'], subject: 'Notes', text: 'attached',
@@ -323,6 +326,8 @@ test('a linked server submits with its OpenShip domain key and preserves the ret
     expect(new Headers(first?.headers).get('authorization')).toBe('Bearer ' + credentials.key);
     expect(first?.body).toBe(retry?.body);
     expect(JSON.parse(String(first?.body))).toEqual({ from: mailbox.user, to: input.to, subject: input.subject, text: input.text, idempotencyKey: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    await expect(deliverMailboxMessage(mailbox, mailbox, { ...input, attachments: [{ filename: 'notes.txt', content: 'Notes' }] }))
+      .rejects.toThrow('full MIME');
     expect(auth).toHaveBeenCalledTimes(2);
     expect(native).not.toHaveBeenCalled();
   } finally {

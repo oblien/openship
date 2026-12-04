@@ -31,6 +31,10 @@ export function dedicatedMailMonthlyCents(vmMonthlyCents: number, sendingMonthly
   return vmMonthlyCents + sendingMonthlyCents;
 }
 
+export function mailTierRecipients(tier: { recipients: number; mailboxRecipients?: number }, product: MailProduct) {
+  return product === "mailboxes" ? tier.mailboxRecipients ?? tier.recipients : tier.recipients;
+}
+
 export function mailTierPrice(
   tier: { monthlyCents: number; sendingMonthlyCents: number },
   product: MailProduct,

@@ -5597,6 +5597,16 @@
       "section": "Managed sending",
       "description": "Read a submitted message’s delivery receipt."
     },
+    "POST /api/mail/sending/recipient-packs": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
+    },
+    "GET /api/mail/sending/recipient-packs/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+    },
     "GET /api/mail/sending/usage": {
       "page": "mail",
       "section": "Managed sending",

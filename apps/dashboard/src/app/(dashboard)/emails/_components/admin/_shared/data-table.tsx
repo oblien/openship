@@ -166,16 +166,19 @@ export function RowActionsMenu({
   label,
   actions,
   triggerText,
+  onOpenChange,
 }: {
   label: string;
   actions: MenuAction[];
   triggerText?: string;
+  onOpenChange?: (open: boolean) => void;
 }) {
   return (
     <DropdownMenu
       align="right"
       actions={actions}
       triggerLabel={label}
+      onOpenChange={onOpenChange}
       trigger={
         triggerText && (
           <>

@@ -8,6 +8,7 @@ import { formatDate } from "@/utils/date";
 import FileIcon from "@/components/ui/FileIcon";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Deployment } from "../types";
+import { deploymentUrl } from "../utils";
 
 interface CommitDetailsModalProps {
   deployment: Deployment;
@@ -205,7 +206,7 @@ export const CommitDetailsModal: React.FC<CommitDetailsModalProps> = ({
                   )}
                   {deployment.domain && deployment.status === 'success' && (
                     <a
-                      href={`https://${deployment.domain}`}
+                      href={deploymentUrl(deployment.domain)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 bg-primary text-primary-foreground rounded-xl font-medium text-sm hover:opacity-90 transition-all"

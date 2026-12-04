@@ -7,7 +7,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { MailAdminPanel } from "./admin/admin-panel";
 import { MailWelcomeCard } from "./cloud-mail-access";
 
-export function CloudMailSetup({ data, limits, busy, availabilityCheck, onActivate, onRetry, onDomainConnected, sendingHref, provisioning, inboxDomainSetup, domainSetupHref }: {
+export function CloudMailSetup({ data, limits, busy, availabilityCheck, onActivate, onRetry, onDomainConnected, sendingHref, provisioning, inboxDomainSetup, domainSetupHref, mailboxDomain }: {
   data: ManagedMailSummary;
   limits?: ManagedMailSummary["limits"];
   busy: boolean;
@@ -19,6 +19,7 @@ export function CloudMailSetup({ data, limits, busy, availabilityCheck, onActiva
   provisioning?: ReactNode;
   inboxDomainSetup?: ReactNode;
   domainSetupHref?: string;
+  mailboxDomain?: string;
 }) {
   const { t } = useI18n();
   const copy = t.emails.cloudClient;
@@ -54,7 +55,7 @@ export function CloudMailSetup({ data, limits, busy, availabilityCheck, onActiva
     </section>
   );
   return (
-    <MailAdminPanel managed limits={limits} sendingConfigured={data.sendingConfigured} onRefresh={onRetry}
+    <MailAdminPanel managed mailboxDomain={mailboxDomain} limits={limits} sendingConfigured={data.sendingConfigured} onRefresh={onRetry}
       setup={{
         hostingStatus,
         inboxDomainSetup,

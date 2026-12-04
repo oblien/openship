@@ -682,6 +682,8 @@ interface BaseRouteConfig {
 }
 
 export interface ProxyRouteConfig extends BaseRouteConfig {
+  /** Retry one reset on dashboard page reads at the control plane’s loopback listener. */
+  controlPlaneDashboard?: boolean;
   /** Target container IP + port */
   targetUrl: string;
   staticRoot?: never;

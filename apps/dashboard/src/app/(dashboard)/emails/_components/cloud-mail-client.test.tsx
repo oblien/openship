@@ -59,6 +59,7 @@ const h = vi.hoisted(() => ({
   issueKey: vi.fn(),
   revokeKey: vi.fn(),
   sendingUsage: vi.fn(),
+  buyRecipientPack: vi.fn(),
   identityUsage: vi.fn(),
   setCap: vi.fn(),
   destinations: vi.fn(),
@@ -91,7 +92,7 @@ vi.mock("@/components/billing/useCloudBilling", () => ({ useCloudPlans: h.catalo
 vi.mock("@/lib/api/managed-mail", () => {
   const managedMailApi = {
     hostedSending: async () => ({ configured: false }), webmailKey: h.webmailKey, connect: h.connectWebmail, enableApiRelay: h.enableApiRelay, disableApiRelay: h.disableApiRelay, apiRelay: h.apiRelay,
-    domains: h.sendingDomains, domain: h.connectDomain, sender: h.sender, verify: h.verifySender, keys: h.sendingKeys, usage: h.sendingUsage,
+    domains: h.sendingDomains, domain: h.connectDomain, sender: h.sender, verify: h.verifySender, keys: h.sendingKeys, usage: h.sendingUsage, buyRecipientPack: h.buyRecipientPack,
     testEmail: h.testEmail, message: h.message, issueKey: h.issueKey, revoke: h.revokeKey,
     identityUsage: h.identityUsage, setCap: h.setCap,
     inboxDnsPlan: h.inboxDnsPlan, inboxDnsApply: h.inboxDnsApply, configureInboxDomain: h.configureInboxDomain,
@@ -248,12 +249,20 @@ it("opens hosted webmail after activation and offers client settings once a mail
   expect(activity.querySelectorAll("header")).toHaveLength(1);
   expect(activity.querySelector("header")?.textContent).toContain("20 Inbox messages");
   const studio = activity.querySelector('li[aria-label="hello@studio.test"]')!;
+  const actions = studio.querySelector<HTMLButtonElement>('[aria-label="Actions for hello@studio.test"]')!;
+  h.mailboxes.mockResolvedValueOnce({ mailboxes: [{ username: "hello@studio.test" }], readOnly: true });
+  await act(async () => actions.click());
+  expect(h.mailboxes).toHaveBeenLastCalledWith(service.id, "studio.test");
+  expect([...studio.querySelectorAll("button")].find(button => button.textContent === "Delete")?.disabled).toBe(true);
+  await act(async () => actions.click());
   expect(studio.querySelector("dd")?.textContent).toBe("7");
   expect(studio.querySelector("h3 a")?.getAttribute("href")).toContain("domain=studio.test");
   const edit = studio.querySelector<HTMLButtonElement>(
     '[aria-label="Edit sending limit for hello@studio.test"]',
   )!;
-  expect(edit.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("0");
+  expect(edit.querySelector('[role="meter"]')).toBeNull();
+  expect(edit.textContent).toContain("From plan allowance");
+  expect(activity.textContent).not.toContain("/ 500");
   await act(async () => edit.click());
   const drawer = document.querySelector<HTMLElement>(
     '[role="dialog"][aria-label="Mailbox sending limit"]',
@@ -489,6 +498,9 @@ it.each([true, false])("sets up a mailbox and sender from one hostname, sender a
       ].join("\n"));
       await act(async () => rows[1].querySelector<HTMLElement>('button[aria-label="Copy · Name"]')!.click());
       expect(copy).toHaveBeenLastCalledWith(signing[0].name);
+      expect(rows[1].querySelector('[aria-label="Copy · Name"]')?.getAttribute("data-copied")).toBe("true");
+      expect(rows[1].querySelector('[aria-label="Copy · Value"]')?.getAttribute("data-copied")).toBe("false");
+      expect(rows[2].querySelector('[aria-label="Copy · Name"]')?.getAttribute("data-copied")).toBe("false");
       await act(async () => rows[1].querySelector<HTMLElement>('button[aria-label="Copy · Value"]')!.click());
       expect(copy).toHaveBeenLastCalledWith(signing[0].value);
     } finally {
@@ -530,7 +542,9 @@ it("keeps pending ownership retryable and shows the signing records after the re
   await renderView("tab=sending&serviceId=" + serviceId + "&senderId=studio");
   await enterDomainSetup("Add inboxes for this domain");
   await submitDomainStep();
-  expect(domainSetup().querySelector('[role="alert"]')?.textContent).toBe(message);
+  expect(domainSetup().querySelector('[role="alert"]')).toBeNull();
+  expect(domainSetup().querySelector('[role="status"]')?.textContent).toContain("Check the ownership TXT record");
+  expect(domainSetup().querySelector('[role="status"]')?.textContent).toContain("Last checked");
   expect(domainSetup().textContent).toContain("verify=workspace");
   expect(domainSetup().querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
 
@@ -631,6 +645,22 @@ it("adds inboxes to an existing sender and links to the same domain’s receivin
   expect(h.addMailboxDomain).toHaveBeenCalledExactlyOnceWith(serviceId, expect.objectContaining({ domain, senderId: "studio" }));
   expect(h.connectDomain).not.toHaveBeenCalled();
   expect(h.replace).toHaveBeenCalledWith("?tab=dns&serviceId=" + serviceId + "&domain=studio.test", { scroll: false });
+});
+
+it("reviews a sender-only domain inside a running mailbox plan without falling back to another inbox", async () => {
+  const serviceId = "managed-mail-live";
+  const sender = { id: "notify", domain: "notify.example.test", state: "verifying",
+    records: [{ type: "CNAME", name: "dk._domainkey.notify.example.test", value: "dk.provider.test", status: "pending" }] };
+  h.summary.mockResolvedValue({ plan: "team", service: { id: serviceId, placement: "standard" }, sendingConfigured: true });
+  h.mailboxDomains.mockResolvedValue({ domains: [{ domain: "inbox.example.test" }] });
+  h.sendingDomains.mockResolvedValue({ data: [sender] });
+  h.sender.mockResolvedValue(sender);
+  await renderView("serviceId=" + serviceId + "&tab=dns&domain=" + sender.domain);
+  expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe("Domains");
+  expect(container.textContent).toContain(sender.records[0].value);
+  expect(h.mailboxDns).not.toHaveBeenCalled();
+  expect(h.scanDns).not.toHaveBeenCalled();
+  expect(h.replace).not.toHaveBeenCalled();
 });
 
 it("manages a Cloud mailbox on the selected service, with a password-only update and confirmed deletion", async () => {
@@ -813,6 +843,56 @@ it("shows dedicated inbox DNS before offering the connected provider and defers 
   expect(h.inboxDnsApply).not.toHaveBeenCalled();
 });
 
+it("uses the dedicated inbox draft across tabs and keeps provider activation separate from DNS failure", async () => {
+  const id = "managed-mail-business";
+  const draft = "private.example.test";
+  const previous = "mail.example.test";
+  const records = ["one", "two", "three"].map(key => ({
+    name: key + "._domainkey." + draft, type: "CNAME", value: key + ".dkim.example.test", status: "verified",
+  }));
+  const sender = { id: "current", domain: draft, state: "verifying", records };
+  const older = { id: "previous", domain: previous, state: "pending_dns", records: [] };
+  h.summary.mockResolvedValue({ plan: "business", product: "dedicated", sendingConfigured: true, service: {
+    id, placement: "dedicated", provisioning: "network", customerDns: { ipv6: "2001:db8::7" },
+    webmailSetup: { inboxDomainDraft: draft, inboxSenderId: sender.id },
+  } });
+  h.sendingDomains.mockResolvedValue({ data: [older, sender] });
+  h.sender.mockImplementation(async (key: string) => key === sender.id ? sender : older);
+  h.verifySender.mockResolvedValue(sender);
+  await renderView("tab=sending&serviceId=" + id);
+  expect(h.sender).toHaveBeenCalledExactlyOnceWith("current");
+  expect(container.textContent).not.toContain(previous);
+  expect(container.textContent).not.toContain(records[0].value);
+  const review = [...container.querySelectorAll("a")].find(link => link.textContent === "Review DNS records")!;
+  expect(review.search).toContain("serviceId=" + id);
+  await renderView(review.search.slice(1) + "&senderId=previous");
+  expect(domainSetup().querySelector("header p")?.textContent).toBe("Domain · " + draft);
+  for (const record of records) expect(domainSetup().textContent).toContain(record.name);
+  expect(domainSetup().textContent).toContain("2001:db8::7");
+  expect(domainSetup().textContent).toContain("mail." + draft);
+  await submitDomainStep();
+  expect(h.verifySender).toHaveBeenCalledExactlyOnceWith(sender.id);
+  expect(domainSetup().querySelector('[role="alert"]')).toBeNull();
+  expect(domainSetup().textContent).toContain("DNS records confirmed");
+  expect(h.configureInboxDomain).not.toHaveBeenCalled();
+  h.verifySender.mockResolvedValue({ ...sender, state: "ready" });
+  h.configureInboxDomain.mockRejectedValueOnce(new ApiError(409, "Conflict", { code: "MAIL_DNS_ADDRESS_PENDING" }))
+    .mockRejectedValueOnce(new ApiError(409, "Conflict", { code: "MAIL_HOST_CONFLICT", error: "This mail host is already assigned." }));
+  await submitDomainStep();
+  expect(domainSetup().querySelector('[role="alert"]')).toBeNull();
+  expect(domainSetup().querySelector('[role="status"]')?.textContent).toContain("AAAA mail." + draft);
+  await submitDomainStep();
+  expect(domainSetup().querySelector('[role="alert"]')?.textContent).toBe("This mail host is already assigned.");
+  expect(domainSetup().textContent).not.toContain("Awaiting confirmation · AAAA");
+  const sending = [...container.querySelectorAll("a")].find(link => link.textContent === "Sending")!;
+  expect(sending.search).not.toContain("senderId");
+  await renderView(sending.search.slice(1));
+  expect(container.textContent).toContain(draft);
+  await renderView("tab=sending&serviceId=" + id + "&senderId=previous");
+  expect(container.textContent).toContain(previous);
+  expect(container.textContent).not.toContain(draft);
+});
+
 it("shows a deployed client and a blocked installer separately inside the dedicated App", async () => {
   const id = "paid-business";
   h.summary.mockResolvedValue({ plan: "business", product: "dedicated", service: {
@@ -895,10 +975,9 @@ it("opens a pending sender's DNS records on return and shows the full ownership 
   h.sendingKeys.mockResolvedValue({ data: [] });
   await renderView("mailView=sending");
   expect(h.sender).toHaveBeenCalledExactlyOnceWith("sender-test");
-  expect(container.textContent).toContain("Publish DNS records for " + domain);
-  expect(container.textContent).toContain(name);
-  expect(container.textContent).toContain("verify=sample");
-  expect(buttonNamed("Verify")).toBeTruthy();
+  const review = [...container.querySelectorAll("a")].find(link => link.textContent === "Review DNS records")!;
+  expect(review.search).toContain("domain=mail-test.example.test");
+  expect(container.textContent).not.toContain("verify=sample");
   expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
   const back = container.querySelector<HTMLAnchorElement>('a[href*="senderView=list"]')!;
   expect(back.textContent).toBe("Sender domains");
@@ -908,7 +987,11 @@ it("opens a pending sender's DNS records on return and shows the full ownership 
   const domainLink = container.querySelector<HTMLAnchorElement>('a[href*="senderId=sender-test"]')!;
   expect(domainLink.textContent).toBe(domain);
   await renderView(domainLink.search.slice(1));
+  expect(container.textContent).not.toContain("verify=sample");
+  await renderView(review.search.slice(1));
+  expect(container.textContent).toContain(name);
   expect(container.textContent).toContain("verify=sample");
+  expect(buttonNamed("Verify")).toBeTruthy();
   expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
 });
 
@@ -923,13 +1006,16 @@ it("opens the submitted domain among existing senders and waits for the customer
   h.verifySender.mockResolvedValue({ ...sender, state: "ready" });
   await renderView("mailView=sending&senderId=chosen");
   expect(h.sender).toHaveBeenCalledExactlyOnceWith("chosen");
+  const review = [...container.querySelectorAll("a")].find(link => link.textContent === "Review DNS records")!;
+  expect(container.textContent).not.toContain("verify=chosen");
+  await renderView(review.search.slice(1));
   expect(container.textContent).toContain("verify=chosen");
   expect(container.textContent).not.toContain("other.example.test");
   expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
   expect(h.verifySender).not.toHaveBeenCalled();
   await act(async () => buttonNamed("Verify").click());
   expect(h.verifySender).toHaveBeenCalledExactlyOnceWith("chosen");
-  expect(container.textContent).toContain("Create API key");
+  expect(container.textContent).toContain("Manage sending");
   expect(buttonNamed("Verify").closest("section")?.querySelector('[role="status"]')?.textContent).toContain("Ready to send");
 });
 
@@ -1002,7 +1088,7 @@ it("shows a repeat check in progress, inline errors on failure, and the provider
   let complete!: (result: typeof sender) => void;
   h.verifySender.mockRejectedValueOnce(new Error("Verification temporarily unavailable"))
     .mockImplementationOnce(() => new Promise<typeof sender>(resolve => { complete = resolve; }));
-  await renderView("mailView=sending");
+  await renderView("tab=dns&domain=" + domain);
   const verify = buttonNamed("Verify");
   const section = verify.closest("section")!;
   const feedback = section.querySelector('[role="status"]')!;
@@ -1050,7 +1136,8 @@ it("recovers domain usage, edits its cap, and displays the shared allowance to a
   const domain = container.querySelector("li")!;
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not load domain usage");
   expect(domain.querySelector('[role="meter"]')).toBeNull();
-  expect(domain.textContent).toContain("— / 500");
+  expect(domain.textContent).toContain("—");
+  expect(domain.textContent).not.toContain("/ 500");
 
   h.identityUsage.mockResolvedValueOnce({ usage, canEdit: true });
   await act(async () => buttonNamed("Refresh").click());
@@ -1068,7 +1155,10 @@ it("recovers domain usage, edits its cap, and displays the shared allowance to a
   });
   await act(async () => drawer.querySelector<HTMLButtonElement>('[type="submit"]')!.click());
   expect(h.setCap).toHaveBeenCalledExactlyOnceWith("domains", "example.test", null);
-  expect(domain.textContent).toContain("19 / 500");
+  expect(domain.textContent).toContain("19");
+  expect(domain.textContent).toContain("From plan allowance");
+  expect(domain.textContent).not.toContain("/ 500");
+  expect(domain.querySelector('[role="meter"]')).toBeNull();
   expect(domain.querySelector(edit)).toBeNull();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
@@ -1200,7 +1290,7 @@ it("keeps a direct DNS visit in the record view while the domain and its records
   expect(buttonNamed("Verify").disabled).toBe(false);
 });
 
-it("opens verified domains on sending, and keeps DNS setup available for pending domains and explicit reviews", async () => {
+it("opens each domain on DNS and keeps its records visible after verification", async () => {
   h.summary.mockResolvedValue({ plan: "team", mailboxPlan: "team", service: null, sendingConfigured: true });
   const first = { id: "first", domain: "first.test", ownership: "pending" };
   const second = { id: "second", domain: "second.test", ownership: "verified" };
@@ -1220,7 +1310,7 @@ it("opens verified domains on sending, and keeps DNS setup available for pending
   const pendingRow = [...table.querySelectorAll("tbody tr")].find(row => row.textContent?.includes(first.domain))!;
   expect(readyRow.textContent).toContain("Ownership verified");
   expect(readyRow.textContent).toContain("10 / 100");
-  expect(readyRow.querySelector("a")?.getAttribute("href")).toContain("mailView=sending&senderId=second");
+  expect(readyRow.querySelector("a")?.getAttribute("href")).toBe("?tab=dns&domain=second.test");
   expect(pendingRow.querySelector("a")?.getAttribute("href")).toBe("?tab=dns&domain=first.test");
   expect(h.identityUsage).toHaveBeenCalledExactlyOnceWith("domains");
   expect(h.sender).not.toHaveBeenCalled();
@@ -1246,9 +1336,9 @@ it("opens verified domains on sending, and keeps DNS setup available for pending
 
   await act(async () => buttonNamed("Verify").click());
   expect(h.verifySender).toHaveBeenCalledExactlyOnceWith("second");
-  expect(h.replace).toHaveBeenCalledWith("/emails?mailView=sending&senderId=second", { scroll: false });
+  expect(h.replace).not.toHaveBeenCalled();
   expect(container.textContent).toContain("Ready to send");
-  expect(container.querySelector("details")?.open).toBe(false);
+  expect(container.textContent).toContain(record.value);
   expect(h.sender).toHaveBeenCalledTimes(1);
 
   const back = [...container.querySelectorAll("a")].find(link => link.textContent === "Sender domains")!;
@@ -1294,10 +1384,14 @@ it("keeps a returning Team subscriber in the mail dashboard from Overview throug
   await renderView("tab=domains");
   expect(active()).toBe("Domains");
   const senderLink = [...container.querySelectorAll<HTMLAnchorElement>("table a")].find(link => link.textContent === domain.domain)!;
-  expect(senderLink.getAttribute("href")).toBe("/emails?mailView=sending&senderId=team");
+  expect(senderLink.getAttribute("href")).toBe("?tab=dns&domain=team.test");
   expect(h.stats).not.toHaveBeenCalled();
   expect(h.mailboxes).not.toHaveBeenCalled();
-  await renderView(new URL(senderLink.href, "http://localhost").search.slice(1));
+  await renderView(senderLink.search.slice(1));
+  expect(active()).toBe("Domains");
+  const manage = [...container.querySelectorAll("a")].find(link => link.textContent === "Manage sending")!;
+  expect(manage.search).toContain("senderId=team");
+  await renderView(manage.search.slice(1));
   expect(active()).toBe("Sending");
   expect(container.textContent).not.toContain("Connect your domain");
   await act(async () => buttonNamed("Send test email").click());
@@ -1351,6 +1445,7 @@ it("opens dedicated setup alongside an active shared mailbox and navigates to th
   ]);
   expect(cards[0]!.textContent).toContain("Included with compute");
   expect(cards[1]!.textContent).toContain("Business");
+  expect(cards[1]!.textContent).toContain("Connect your domain");
   expect(h.stats.mock.calls).toEqual([[shared.id]]);
   expect(cards[0]!.querySelector("dl")?.textContent).toContain("Storage14.4 KB / 1 GB");
   expect(cards[1]!.querySelector("dl")).toBeNull();
@@ -1472,7 +1567,8 @@ it("gives two dedicated orders on the same tier separate links and checkout stat
   await renderView("hosting=cloud");
   const cards = container.querySelectorAll<HTMLAnchorElement>('section[aria-label="Email plans"] a');
   expect(Array.from(cards, card => card.search)).toEqual(["?hosting=cloud&serviceId=first", "?hosting=cloud&serviceId=second"]);
-  expect(cards[0]!.textContent).toContain("mail.first.test");
+  expect(cards[0]!.textContent).not.toContain("mail.first.test");
+  expect(cards[0]!.getAttribute("aria-label")).not.toBe(cards[1]!.getAttribute("aria-label"));
   expect(cards[1]!.textContent).toContain("Resume checkout");
   expect(h.stats.mock.calls).toEqual([["first"]]);
   expect(cards[1]!.querySelector("dl")).toBeNull();
@@ -1873,4 +1969,28 @@ it("switches the linked server between Cloud mail plans and clears the previous 
   h.query = "tab=sending&sendingServiceId=deleted-plan";
   await render();
   expect(container.textContent).not.toContain("Sender domains");
+});
+
+
+it("shows pack price and expiry before opening checkout and reuses the intent on retry", async () => {
+  h.summary.mockResolvedValue({ plan: "team", sendingConfigured: true, sendingAllowance: 40000, service: null });
+  h.sendingUsage.mockResolvedValue({ usedPeriod: 40000, reservedPeriod: 0, policy: { period: 40000 },
+    recipientPacks: { centsPerThousand: 50, thousands: [2, 10, 50] } });
+  h.sendingDomains.mockResolvedValue({ data: [], nextCursor: null });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  h.buyRecipientPack.mockRejectedValue(new Error("Checkout unavailable"));
+  await renderView("mailView=sending");
+  const sizes = container.querySelector<HTMLSelectElement>('select[aria-label="Extra recipients"]')!;
+  expect(sizes?.textContent).toContain("2,000 · $1.00");
+  expect(container.textContent).toContain("expire at the end of the current UTC month");
+  expect(h.buyRecipientPack).not.toHaveBeenCalled();
+  await act(async () => {
+    sizes.value = "10";
+    sizes.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => buttonNamed("Buy").click());
+  await act(async () => buttonNamed("Buy").click());
+  const [first, second] = h.buyRecipientPack.mock.calls;
+  expect(first).toEqual([10, expect.any(String)]);
+  expect(second).toEqual(first);
 });

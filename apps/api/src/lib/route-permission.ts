@@ -354,6 +354,8 @@ export interface PermissionSpec {
    *  scope allow creation here without allowing other collection-write project
    *  routes (ensure/scan/import) that can reference existing projects. */
   projectCreate?: boolean;
+  /** This project list filters each row by project read permission before it returns rows or counts. */
+  filteredProjectList?: true;
   /**
    * The route's BODY names the project it acts on (a required `projectId`), and
    * its handler already asserts `{project, body.projectId, <action>}` itself.
@@ -655,7 +657,7 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
           resourceType: parsed.leaf,
           resourceId: "*",
           action: "read",
-          scope: "list",
+          scope: spec.filteredProjectList ? "filtered-project-list" : "list",
         });
       }
     } else if (ORG_SINGLETON_RESOURCES.has(parsed.leaf as string)) {

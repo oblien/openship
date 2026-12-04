@@ -106,7 +106,7 @@ export function SenderDomainsWorkspace({ configured, sendingHref, onDomainConnec
           <div className="mt-2 @min-[32rem]/table:hidden"><SendingLimitSkeleton /></div>
         </div>
       </div>,
-      cell: row => <DomainCell domain={row.domain} href={row.ownership === "pending" ? dnsHref(row.domain) : sendingHref(row.id)}>
+      cell: row => <DomainCell domain={row.domain} href={dnsHref(row.domain)}>
         <div className="mt-1 @min-[44rem]/table:hidden">{status(row)}</div>
         <div className="mt-2 @min-[32rem]/table:hidden">{usage(row, true)}</div>
       </DomainCell>,
@@ -133,8 +133,7 @@ export function SenderDomainsWorkspace({ configured, sendingHref, onDomainConnec
         {selected && <Button asChild size="sm" variant="secondary"><Link href={sendingHref(selected.id)} scroll={false}>{copy.manageSending}<Icon name="arrow-right" className="rtl:rotate-180" /></Link></Button>}
       </header>
       <div className="min-w-0 rounded-2xl bg-card p-5 sm:p-6">
-        {selected ? <DomainRecords key={selected.id} id={selected.id} onVerified={domains.refresh}
-          onReady={() => router.replace(sendingHref(selected.id), { scroll: false })} /> : <SenderDomainDetailSkeleton dns />}
+        {selected ? <DomainRecords key={selected.id} id={selected.id} onVerified={domains.refresh} /> : <SenderDomainDetailSkeleton dns />}
       </div>
     </div>
   );
@@ -182,7 +181,7 @@ export function SenderDomainsWorkspace({ configured, sendingHref, onDomainConnec
   );
 }
 
-function DomainRecords({ id, onVerified, onReady }: { id: string; onVerified(): void; onReady(): void }) {
+function DomainRecords({ id, onVerified }: { id: string; onVerified(): void }) {
   const { t } = useI18n();
   const sender = useSenderDomain(id);
   return (
@@ -194,7 +193,6 @@ function DomainRecords({ id, onVerified, onReady }: { id: string; onVerified(): 
       {sender.data && <SenderDomainVerification sender={sender.data} view="dns" onVerified={result => {
         sender.update(result);
         onVerified();
-        if (result.state === "ready" && sender.data?.state !== "ready") onReady();
       }} />}
     </>
   );
