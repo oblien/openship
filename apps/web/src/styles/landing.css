@@ -24,6 +24,10 @@
 
 
 /* Shared page width and gutters for navigation and marketing sections. */
+.site-container-wide {
+  --site-container-max: 120rem;
+  scroll-margin-top: 4.5rem;
+}
 .site-container {
   width: 100%;
   max-width: var(--site-container-max, 1280px);
@@ -1173,7 +1177,7 @@
   }
 }
 
-/* Mail spotlight uses the same real control-panel preview as /mail. */
+/* Mail spotlight uses the same real control-panel preview as /email. */
 .ms-section { padding-block: clamp(64px, 7vw, 100px); }
 .ms-grid {
   display: grid;
@@ -1775,6 +1779,129 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   column-gap: clamp(1rem, 1.3vw, 1.75rem);
 }
+:root { --pp-featured-surface: #252628; }
+.pp-mail-products {
+  --choice-label: var(--th-text-strong);
+  --choice-caption: var(--th-text-body);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 25rem);
+  min-width: 0;
+  margin: 0 auto 24px;
+  padding: 4px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--th-sf-04);
+}
+.pp-mail-choice {
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 5px 8px;
+  border-radius: 16px;
+  color: var(--choice-label);
+  text-align: center;
+  cursor: pointer;
+}
+.pp-mail-choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pp-mail-choice:hover { background: var(--th-sf-04); }
+.pp-mail-choice:has(input:checked) { background: var(--pp-featured-surface); color: #fff; --choice-caption: #c3c4c3; }
+.pp-mail-choice:has(input:focus-visible) { outline: 2px solid var(--choice-label); outline-offset: 1px; }
+.pp-mail-choice-name { font-size: .9375rem; font-weight: 500; line-height: 1.25; }
+.pp-mail-choice:has(input:checked) .pp-mail-choice-name { font-weight: 600; }
+.pp-mail-choice-description { color: var(--choice-caption); font-size: .75rem; line-height: 1.25; }
+.pp-mail-choice-name, .pp-mail-choice-description { overflow-wrap: anywhere; }
+.pp-plan-details:has(.pp-compute-mail) {
+  container-type: inline-size;
+}
+.pp-compute-mail {
+  --mail-ink: #194d3a;
+  display: grid;
+  gap: 5px;
+  margin-bottom: 18px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: #d9f1e2;
+  color: #355f4d;
+  font-size: .8125rem;
+  line-height: 1.4;
+}
+.pp-plan--highlight .pp-compute-mail {
+  --mail-ink: #c6f3d6;
+  background: #274438;
+  color: #afd3bd;
+}
+.pp-compute-mail-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--mail-ink);
+}
+.pp-compute-mail-title { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.pp-compute-mail-title svg { flex: none; }
+.pp-compute-mail-quota { font-weight: 600; }
+.pp-compute-mail:hover .pp-compute-mail-title,
+.pp-compute-mail:focus-visible .pp-compute-mail-title { text-decoration: underline; text-underline-offset: 3px; }
+@container (max-width: 290px) {
+  .pp-compute-mail { padding-inline: 9px; }
+  .pp-compute-mail-quota { font-size: .75rem; }
+}
+@container (max-width: 265px) {
+  .pp-compute-mail { margin-inline: -12px; padding-inline: 7px; }
+  .pp-compute-mail-heading { gap: 3px; }
+  .pp-compute-mail-title { font-size: .75rem; }
+  .pp-compute-mail-title svg { display: none; }
+}
+.pp-comparison-price {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  padding: 0;
+  color: var(--th-text-body);
+  text-align: start;
+  font-size: .6875rem;
+  line-height: 1.2;
+  cursor: help;
+}
+.pp-comparison-price s {
+  font-size: clamp(1.25rem, 1.65vw, 1.5rem);
+  font-weight: 500;
+  line-height: 1.05;
+  letter-spacing: -.035em;
+  text-decoration-thickness: 1.5px;
+}
+.pp-comparison-price:hover, .pp-comparison-price:focus-visible { color: var(--th-text-title); }
+.pp-comparison-price:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.pp-savings-tooltip {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  top: 100%;
+  padding-top: 4px;
+}
+.pp-savings-panel {
+  --th-text-body: #d0d1ce;
+  --th-text-title: #f6f6f4;
+  padding: 14px;
+  border-radius: 14px;
+  font-size: .8125rem;
+  line-height: 1.5;
+  color: var(--th-text-title);
+  background: #202322;
+  box-shadow: 0 6px 22px #0003, inset 0 0 0 1px #ffffff26;
+}
+.pp-savings-panel strong { display: flex; justify-content: space-between; gap: 8px; font-size: .875rem; font-weight: 600; }
+.pp-savings-panel .pp-plan-limits { margin-block: 9px; }
+.pp-savings-panel p { color: var(--th-text-body); }
+.pp-compute-mail-note { margin-block: 1rem; font-size: .875rem; color: var(--th-text-secondary); }
+@media (max-width: 540px) {
+  .pp-mail-choice-name { font-size: .875rem; }
+}
+@media (forced-colors: active) {
+  .pp-mail-choice:has(input:checked) { box-shadow: none; border: 1px solid Highlight; }
+}
 .pp-plans--alternative {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -1792,7 +1919,7 @@
   --pp-cta-hover: #dadad6;
 }
 .pp-plan--highlight {
-  background: #252628;
+  background: var(--pp-featured-surface);
   --th-text-heading: #fff;
   --th-text-title: #f5f5f3;
   --th-text-strong: #e1e2df;
@@ -1832,7 +1959,18 @@
   color: var(--th-text-strong);
 }
 .pp-plan-price {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 12px;
+}
+.pp-plan-price:has(.pp-comparison-price) {
+  flex-wrap: nowrap;
+  column-gap: 8px;
+}
+.pp-plan-charge {
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 5px;

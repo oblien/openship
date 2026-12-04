@@ -13,7 +13,8 @@
 # nginx.conf + the openship Lua are BAKED here (complete, no runtime edits), so
 # the api never installs OpenResty or Lua in docker mode.
 # ─────────────────────────────────────────────────────────────────────────────
-FROM openresty/openresty:1.27.1.1-alpine
+# OpenResty 1.31.9.1 includes upstream fixes for the November 2026 NGINX advisories.
+FROM openresty/openresty:1.31.9.1-1-alpine@sha256:40b124f4e477efb8c67ea997c3eef3a9b1619eef3aa3f5c394d14b68e42b564d
 
 # certbot → managed TLS via http-01 STANDALONE: certbot binds a loopback alt-port
 # (49180) transiently and the edge proxies /.well-known/acme-challenge/ to it

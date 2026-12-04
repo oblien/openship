@@ -9,14 +9,17 @@ export const formatPlanCount = (value: number | null | undefined) =>
 
 type Fact = { label: string; value: string; href?: string };
 
-export function PlanFacts({ facts }: { facts: Fact[] }) {
+export function PlanFacts({ facts, checked = false }: { facts: Fact[]; checked?: boolean }) {
   const copy = useCopy();
 
   return (
     <dl className="pp-plan-limits">
       {facts.map(({ label, value, href }) => (
         <div className="pp-plan-limit" key={label}>
-          <dt>{href ? <Link href={href}>{copy(label)}</Link> : copy(label)}</dt>
+          <dt className={checked ? "flex items-center gap-2" : undefined}>
+            {checked && <Check className="size-4 shrink-0" aria-hidden="true" />}
+            {href ? <Link href={href}>{copy(label)}</Link> : copy(label)}
+          </dt>
           <dd>{copy(value)}</dd>
         </div>
       ))}
@@ -30,6 +33,7 @@ export function PlanCard({
   amount,
   per,
   billingNote,
+  comparison,
   href,
   cta,
   popular,
@@ -42,6 +46,7 @@ export function PlanCard({
   amount: string;
   per?: string | null;
   billingNote: ReactNode;
+  comparison?: ReactNode;
   href: string;
   cta: string;
   popular?: boolean;
@@ -63,8 +68,11 @@ export function PlanCard({
       <p className="pp-plan-lead">{copy(description)}</p>
       <div className="pp-plan-price-block">
         <div className="pp-plan-price">
-          <bdi className="pp-plan-amt">{copy(amount)}</bdi>
-          {per && <span className="pp-plan-per">{copy(per)}</span>}
+          <span className="pp-plan-charge">
+            <bdi className="pp-plan-amt">{copy(amount)}</bdi>
+            {per && <span className="pp-plan-per">{copy(per)}</span>}
+          </span>
+          {comparison}
         </div>
         <p className="pp-plan-billing">{copy(billingNote)}</p>
       </div>

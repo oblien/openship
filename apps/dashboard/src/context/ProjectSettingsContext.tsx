@@ -73,6 +73,7 @@ interface ProjectOptions {
 }
 
 interface BasicProjectData extends ProjectGitSource {
+  managedMailServiceId?: string;
   environmentType?: "production" | "preview" | "development";
   id: string;
   slug: string;

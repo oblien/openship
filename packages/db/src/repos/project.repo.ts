@@ -955,6 +955,31 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       return mergeEnvVarScopes(projectId, environment, [{ serviceId, upserts, deletes }]);
     },
 
+    /** Apply catalog defaults without shadowing credentials or settings already saved for this project or service. */
+    async fillMissingEnvVars(
+      projectId: string,
+      environment: string,
+      defaults: { serviceId: string; key: string; value: string; isSecret: boolean }[],
+    ) {
+      if (!defaults.length) return [];
+      return withProjectConfigurationWrite(db, eq(project.id, projectId), async tx => {
+        const rows = await tx.select({ serviceId: envVar.serviceId, key: envVar.key }).from(envVar)
+          .where(and(...envVarScope(projectId, environment), inArray(envVar.key, defaults.map(row => row.key))));
+        const existing = new Set(rows.map(row => (row.serviceId ?? "") + ":" + row.key));
+        const missing = defaults.filter(({ serviceId, key }) => {
+          const scopedKey = serviceId + ":" + key;
+          if (existing.has(":" + key) || existing.has(scopedKey)) return false;
+          existing.add(scopedKey);
+          return true;
+        });
+        if (!missing.length) return [];
+        await tx.insert(envVar).values(missing.map(row => ({
+          ...row, id: generateId("env"), projectId, environment,
+        })));
+        return missing.map(({ serviceId, key }) => ({ serviceId, key }));
+      });
+    },
+
     /** Commands and encrypted variables move together, under the configuration lock. */
     async migrateCommandEnvironment(
       projectId: string,

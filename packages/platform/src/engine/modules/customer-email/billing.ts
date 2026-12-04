@@ -8,11 +8,19 @@ import {
 } from "@repo/db/repos";
 import type { OblienSubscription } from "../../lib/oblien-billing-api";
 import { customerEmailId } from "./service";
-import { subscriptionCancellation } from "./cancellation";
+import { isCancellationEvent, subscriptionCancellation } from "./cancellation";
 
 const ownershipSchema = z.object({
   namespace: z.string().optional(),
-  metadata: z.object({ openship_organization: z.string().optional() }).optional(),
+  metadata: z
+    .object({
+      openship_organization: z.string().optional(),
+      openship_namespace: z.string().optional(),
+      openship_product: z.string().optional(),
+      openship_mail_product: z.string().optional(),
+      openship_mail_service: z.string().optional(),
+    })
+    .optional(),
 });
 const paid = ownershipSchema.extend({
   paymentId: z.string().min(1).max(256),
@@ -29,16 +37,14 @@ const paid = ownershipSchema.extend({
 export async function prepareCustomerBillingEmails(input: {
   organizationId: string;
   namespace: string;
-  scope: "hosting" | "management";
+  scope: CustomerPaymentEmail["scope"];
   workspaceId?: string | null;
+  serviceId?: string;
   eventType: string;
   data: unknown;
   subscription?: OblienSubscription;
 }) {
-  const cancellationEvent = ["subscription.updated", "subscription.canceled"].includes(
-    input.eventType,
-  );
-  const cancellation = cancellationEvent
+  const cancellation = isCancellationEvent(input.eventType)
     ? subscriptionCancellation(input.subscription ?? null)
     : null;
   if (!cancellation && !["payment.succeeded", "subscription.renewed"].includes(input.eventType))
@@ -46,13 +52,24 @@ export async function prepareCustomerBillingEmails(input: {
   const parsed = paid.safeParse(input.data);
   if (!cancellation && !parsed.success) return null;
   const payment = parsed.success ? parsed.data : null;
+  if (input.scope === "mail" && payment?.kind === "topup") return null;
   const ownership = ownershipSchema.parse(input.data ?? {});
+  const metadata = ownership.metadata;
   if (
     (ownership.namespace && ownership.namespace !== input.namespace) ||
-    (ownership.metadata?.openship_organization &&
-      ownership.metadata.openship_organization !== input.organizationId)
+    (metadata?.openship_organization && metadata.openship_organization !== input.organizationId) ||
+    (metadata?.openship_namespace && metadata.openship_namespace !== input.namespace) ||
+    (input.scope === "mail" &&
+      metadata?.openship_mail_service &&
+      metadata.openship_mail_service !== input.serviceId)
   )
     throw new Error("Billing email ownership mismatch");
+  if (
+    input.scope === "mail" &&
+    metadata?.openship_product &&
+    metadata.openship_product !== (input.serviceId ? "dedicated_mail" : "mail")
+  )
+    return null;
   const members = await repos.member.listByOrganization(input.organizationId);
   const owner = members.find((member) => member.role.split(",").includes("owner"));
   if (!owner) {
@@ -65,14 +82,19 @@ export async function prepareCustomerBillingEmails(input: {
   const workspace = input.workspaceId
     ? await repos.cloudWorkspace.findByIdInOrganization(input.workspaceId, input.organizationId)
     : null;
+  let productName = `OpenShip Cloud${workspace?.name ? ` — ${workspace.name}` : ""}`;
+  if (input.scope === "management") productName = "OpenShip managed service";
+  if (input.scope === "mail") {
+    productName = input.serviceId ? "OpenShip Dedicated Mail" : "OpenShip Mail";
+    if (metadata?.openship_mail_product === "sending" && !input.serviceId)
+      productName = "OpenShip Mail Sending API";
+  }
   const scope = {
     scope: input.scope,
     namespace: input.namespace,
     ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
-    productName:
-      input.scope === "management"
-        ? "OpenShip managed service"
-        : `OpenShip Cloud${workspace?.name ? ` — ${workspace.name}` : ""}`,
+    ...(input.serviceId ? { serviceId: input.serviceId } : {}),
+    productName,
   };
   if (cancellation) {
     const payload: CustomerCancellationEmail = { ...scope, ...cancellation };
