@@ -1716,6 +1716,13 @@
       "when": 1795223446982,
       "tag": "0244_mail_recipient_packs",
       "breakpoints": true
+    },
+    {
+      "idx": 245,
+      "version": "7",
+      "when": 1795223447982,
+      "tag": "0245_expired_registry_images",
+      "breakpoints": true
     }
   ]
 }
