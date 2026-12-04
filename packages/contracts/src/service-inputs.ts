@@ -15,7 +15,7 @@
  */
 
 import { Type, type Static } from "@sinclair/typebox";
-import { PublicEndpointInput } from "./deployment-inputs";
+import { ComposeBuildTargetSchema, PublicEndpointInput } from "./deployment-inputs";
 import { EnvironmentScopeSchema } from "./environment-scope";
 import {
   MAX_GENERATED_CONFIG_FILES,
@@ -183,6 +183,7 @@ const AdvancedSchema = Type.Object(
      *  project network. Free-form here (normalized + collision-checked by
      *  validateServiceAlias); `null`/`""` clears it. */
     alias: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])),
+    buildTarget: Type.Optional(ComposeBuildTargetSchema),
     /**
      * Shared network / PID namespace (compose `network_mode` / `pid`) — the
      * compose file owns these, so they are here to be ROUND-TRIPPED, not authored:
@@ -410,7 +411,7 @@ export const SyncServicesBody = Type.Object({
         ),
         advanced: Type.Optional(
           Type.Object(
-            {},
+            { buildTarget: Type.Optional(ComposeBuildTargetSchema) },
             {
               additionalProperties: true,
               description: "Extended compose block stored as-is (healthcheck, files, ...).",
