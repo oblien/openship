@@ -434,6 +434,7 @@ describe("prune — never deletes an image another retained release needs", () =
     };
     await prune("p1");
     expect(h.purged).not.toContainEqual({ id: "d1", imageRef: digest });
+    expect(h.queuedDigests).toEqual(["d1"]);
     expect(h.retainedCleared).toEqual(["d1"]);
   });
 });

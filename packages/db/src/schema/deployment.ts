@@ -236,7 +236,7 @@ export const deployment = pgTable(
       .where(sql`status IN ('queued', 'building', 'deploying')`),
     // Org scoping for the build-minute sum (which joins build_session → deployment
     // and filters here) and for org-wide deployment listings. See migration 0107.
-    index("deployment_registry_digest").on(sql`split_part(${t.imageRef}, '@', 2)`),
+    index("deployment_registry_digest").on(sql`split_part(${t.imageRef}, '@', 2)`).where(sql`strpos(${t.imageRef}, '@') > 0`),
     index("idx_deployment_org").on(t.organizationId),
     index("idx_deployment_role_handover_pending")
       .on(t.projectId)

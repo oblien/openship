@@ -56,6 +56,7 @@ import { CUTOVER_SHARED_VOLUMES_ENV, decideCutover, newcomerName, parseSharedVol
 import { dockerServiceCutover, type DockerServiceCutover } from "./docker-service-cutover";
 import { generatedBuildIgnore } from "./docker-recipes/cache";
 import { createGzip } from "node:zlib";
+import { recordComponentImage } from "../system/component-image-retention";
 import { prepareProtectedBuildKitImage, requireProtectedBuildHost, PROTECTED_BUILDKIT_DRIVER_OPTIONS } from "./docker-buildkit-image";
 import { protectedBuildCacheHostExecutor } from "./docker-build-cache-executor";
 import { StringDecoder } from "node:string_decoder";
@@ -1969,6 +1970,7 @@ export class DockerRuntime implements RuntimeAdapter {
           throw Object.assign(new AppError("The protected build worker could not start. Check rootful Linux Docker and IPv4/IPv6 packet-filter support; no repository build commands ran.",
             503, "BUILD_METADATA_PROTECTION_UNAVAILABLE"), { cause });
         }
+        if (this.transport.kind !== "cloud") await recordComponentImage(executor, "buildkit", buildWorker.containerName);
         await touchProjectBuildCache(cacheHost, config.projectId);
         log.log("Build metadata protection is active inside the project worker.\n");
         log.log(reused ? "Persistent build cache restored.\n" : "Starting a new persistent build cache.\n");

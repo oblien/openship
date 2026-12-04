@@ -6,11 +6,11 @@ CREATE TABLE deployment_registry_cleanup (
 --> statement-breakpoint
 CREATE INDEX deployment_registry_cleanup_due ON deployment_registry_cleanup(project_id, next_check);
 --> statement-breakpoint
-CREATE INDEX deployment_registry_digest ON deployment (split_part(image_ref, '@', 2));
+CREATE INDEX deployment_registry_digest ON deployment (split_part(image_ref, '@', 2)) WHERE strpos(image_ref, '@') > 0;
 --> statement-breakpoint
-CREATE INDEX service_deployment_registry_digest ON service_deployment (split_part(image_digest, '@', 2));
+CREATE INDEX service_deployment_registry_digest ON service_deployment (split_part(image_digest, '@', 2)) WHERE strpos(image_digest, '@') > 0;
 --> statement-breakpoint
-CREATE INDEX service_deployment_registry_ref ON service_deployment (split_part(image_ref, '@', 2));
+CREATE INDEX service_deployment_registry_ref ON service_deployment (split_part(image_ref, '@', 2)) WHERE strpos(image_ref, '@') > 0;
 --> statement-breakpoint
 -- Queue only release records with registry evidence. Never mark a purged release restorable.
 INSERT INTO deployment_registry_cleanup (deployment_id, project_id)

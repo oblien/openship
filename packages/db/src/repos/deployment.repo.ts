@@ -60,6 +60,14 @@ export function liveBuildExecutionCondition() {
   )`;
 }
 
+type RecordedImageColumn = typeof deployment.imageRef | typeof serviceDeployment.imageRef | typeof serviceDeployment.imageDigest;
+
+/** Matches the partial registry-digest indexes, including Docker tag@digest aliases. */
+function hasContentDigest(column: RecordedImageColumn, hashes: string[]) {
+  return hashes.length ? and(sql`strpos(${column}, '@') > 0`,
+    inArray(sql`split_part(${column}, '@', 2)`, hashes)) : undefined;
+}
+
 // ─── Repository ──────────────────────────────────────────────────────────────
 
 export function createDeploymentRepo(db: Database, encryption: ConfigurationEncryption) {
@@ -1474,6 +1482,19 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       await db.insert(deploymentRegistryCleanup).values({ projectId, deploymentId }).onConflictDoNothing();
     },
 
+    /** Component GC is host-wide. Even an old workload receipt makes this
+     * version shared with a project, which retains its own cleanup authority. */
+    async hasRecordedComponentImage(references: string[], digests: string[]) {
+      const refs = [...references, ...digests];
+      const hashes = digests.map(value => value.split("@")[1]).filter((value): value is string => !!value);
+      const matches = (column: RecordedImageColumn) => or(inArray(column, refs), hasContentDigest(column, hashes));
+      const [release] = await db.select({ id: deployment.id }).from(deployment).where(matches(deployment.imageRef)).limit(1);
+      if (release) return true;
+      const [service] = await db.select({ id: serviceDeployment.id }).from(serviceDeployment)
+        .where(or(matches(serviceDeployment.imageRef), matches(serviceDeployment.imageDigest))).limit(1);
+      return !!service;
+    },
+
     async pendingRegistryCleanup(projectId: string) {
       const rows = await db.select({ dep: deployment }).from(deploymentRegistryCleanup)
         .innerJoin(deployment, eq(deployment.id, deploymentRegistryCleanup.deploymentId))
@@ -1495,10 +1516,9 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       const content = digest.split("@")[1];
       if (!content) return [];
       const releases = db.select({ id: deployment.id }).from(deployment)
-        .where(sql`split_part(${deployment.imageRef}, '@', 2) = ${content}`);
+        .where(hasContentDigest(deployment.imageRef, [content]));
       const services = db.select({ id: serviceDeployment.deploymentId }).from(serviceDeployment)
-        .where(sql`split_part(${serviceDeployment.imageRef}, '@', 2) = ${content}
-          OR split_part(${serviceDeployment.imageDigest}, '@', 2) = ${content}`);
+        .where(or(hasContentDigest(serviceDeployment.imageRef, [content]), hasContentDigest(serviceDeployment.imageDigest, [content])));
       return db.selectDistinct({
         id: project.id, organizationId: project.organizationId,
         activeDeploymentId: project.activeDeploymentId, rollbackWindow: project.rollbackWindow,

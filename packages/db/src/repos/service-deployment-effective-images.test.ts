@@ -108,6 +108,9 @@ describe("effectiveImagesAsOf", () => {
     expect(await repo.pendingRegistryCleanup(PROJECT)).toEqual([]);
     await repo.settleRegistryCleanup("older", false);
     expect(await ctx.db.select().from(schema.deploymentRegistryCleanup)).toEqual([]);
+    expect(await repo.hasRecordedComponentImage(["other:tag"], [digest.replace("example.com/api", "registry.example/alias")])).toBe(true);
+    expect(await repo.hasRecordedComponentImage(["api:v1"], [])).toBe(true);
+    expect(await repo.hasRecordedComponentImage(["other:tag"], [])).toBe(false);
     expect(await repo.otherProjectsReferencingImage(PROJECT, digest)).toEqual([]);
     expect(await repo.otherProjectsReferencingImage("different-project", "unrelated")).toEqual([]);
   });

@@ -31,6 +31,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import {
   LocalExecutor,
+  recordComponentImage,
   DEFAULT_DOCKER_SOCKET_PATH,
   EDGE_CONTAINER_MOUNTS,
   EDGE_HOST_STATE_DIR,
@@ -3697,8 +3698,24 @@ export async function composeUpdate(
   version?: string,
 ): Promise<{ applied: boolean; refused: boolean }> {
   if (!existsSync(COMPOSE_FILE)) return { applied: false, refused: false };
+  const project = readEnvFile().COMPOSE_PROJECT_NAME || "openship";
+  await recordComposeComponentImages(project);
   const r = await composeUp({ forceRecreate: true, ...(version ? { version } : {}) });
+  if (r.ok) await recordComposeComponentImages(project);
   return { applied: r.ok, refused: !!r.refused };
+}
+
+/** Only the release components in this Compose project can create retirement receipts. */
+async function recordComposeComponentImages(project: string): Promise<void> {
+  const result = spawnSync("docker", ["ps", "--filter", `label=com.docker.compose.project=${project}`,
+    "--format", '{{.ID}} {{.Label "com.docker.compose.service"}}'], { encoding: "utf8", timeout: 5_000 });
+  if (result.status !== 0 || !result.stdout) return;
+  const executor = new LocalExecutor();
+  for (const line of result.stdout.trim().split("\n")) {
+    const [id, service] = line.split(" ");
+    if (id && /^[a-f0-9]{12,64}$/.test(id) && (service === "api" || service === "dashboard" || service === "edge"))
+      await recordComponentImage(executor, service, id);
+  }
 }
 
 export function composePs(): number {

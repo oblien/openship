@@ -657,6 +657,14 @@ async function pruneUnlocked(
       // peer lets go; removing its already-expired containers is idempotent.
       const isDeferred = (ref?: string | null) => ref && deferredImages.has(canonicalRegistryDigest(ref) ?? ref);
       if (isDeferred(dep.imageRef) || serviceRows.some(row => isDeferred(row.imageDigest) || isDeferred(row.imageRef))) continue;
+      // The same project can move to another daemon. Once a newer release lets
+      // go of its copy it cannot also reclaim the old host's copy.
+      if (runtime instanceof DockerRuntime && !(runtime instanceof CloudDockerRuntime)) {
+        const refs = [dep.imageRef, ...serviceRows.flatMap(row => [row.imageRef, row.imageDigest])];
+        if (refs.some(ref => ref && keptImages.has(canonicalRegistryDigest(ref) ?? ""))) {
+          await repos.deployment.queueRegistryCleanup(project.id, dep.id);
+        }
+      }
       await repos.deployment.setArtifactRetainedAt(dep.id, null);
       purged += 1;
     } catch (err) {
