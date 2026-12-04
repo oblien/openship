@@ -1,6 +1,6 @@
 {
   "home": {
-    "label": "Openship Cloud",
+    "label": "OpenShip Cloud",
     "title": "准备好上线了吗？",
     "plansAndBilling": "套餐与账单",
     "description": "托管构建与部署，助力项目持续成长。",
@@ -17,11 +17,11 @@
     "viewPlan": "查看我的套餐",
     "serverTitle": "{name} 已就绪",
     "serverDescription": "您的 {plan} 套餐已生效。应用和构建共享此服务器的资源。",
-    "openServer": "打开服务器"
+    "openServer": "查看云空间"
   },
   "capacity": {
     "title": "容量与用量",
-    "subtitle": "您套餐包含的容量以及已用量。实时数据从 Openship Cloud 同步。",
+    "subtitle": "您套餐包含的容量以及已用量。实时数据从 OpenShip Cloud 同步。",
     "routes": "免费路由",
     "runningServices": "运行中的服务",
     "projects": "项目",
@@ -61,30 +61,30 @@
   },
   "unavailable": {
     "notConnected": {
-      "title": "连接到 Openship Cloud 以管理账单",
-      "description": "您的本地实例尚未连接到 Openship Cloud。连接后即可查看订阅状态、用量、账单和充值。",
-      "connect": "连接到 Openship Cloud",
+      "title": "连接到 OpenShip Cloud 以管理账单",
+      "description": "您的本地实例尚未连接到 OpenShip Cloud。连接后即可查看订阅状态、用量、账单和充值。",
+      "connect": "连接到 OpenShip Cloud",
       "connecting": "正在等待登录…"
     },
     "sessionExpired": {
-      "title": "您的 Openship Cloud 会话已过期",
-      "description": "您仍处于关联状态，但 Openship Cloud 签发的会话令牌已失效。重新连接即可刷新，无需先断开连接。",
-      "reconnect": "重新连接到 Openship Cloud",
+      "title": "您的 OpenShip Cloud 会话已过期",
+      "description": "您仍处于关联状态，但 OpenShip Cloud 签发的会话令牌已失效。重新连接即可刷新，无需先断开连接。",
+      "reconnect": "重新连接到 OpenShip Cloud",
       "connecting": "正在等待登录…"
     },
     "unreachable": {
-      "title": "无法连接到 Openship Cloud 账单服务",
+      "title": "无法连接到 OpenShip Cloud 账单服务",
       "description": "您的云会话可能已过期，或云服务暂时不可用。请重试，或从“设置 → 云”重新连接。",
       "tryAgain": "重试",
       "reconnect": "重新连接"
     },
     "notEnabled": {
       "title": "Cloud 购买功能尚未开放",
-      "description": "Openship 尚未启用订阅和积分购买。请稍后重试。"
+      "description": "OpenShip 尚未启用订阅和积分购买。请稍后重试。"
     },
     "notConfigured": {
       "title": "Cloud 账单设置尚未完成",
-      "description": "Openship 需要完成账单设置。请联系 Openship 支持团队。"
+      "description": "OpenShip 需要完成账单设置。请联系 OpenShip 支持团队。"
     },
     "forbidden": {
       "title": "你无权访问账单",
@@ -97,7 +97,7 @@
     },
     "loadFailed": {
       "title": "无法加载账单",
-      "description": "账单功能暂时不可用。请重试。如果问题仍然存在，请联系 Openship 支持团队。"
+      "description": "账单功能暂时不可用。请重试。如果问题仍然存在，请联系 OpenShip 支持团队。"
     }
   },
   "plansRoute": {
@@ -136,7 +136,8 @@
     "billingInterval": "计费周期",
     "monthly": "按月",
     "annual": "按年",
-    "billedAnnually": "按年计费"
+    "billedAnnually": "按年计费",
+    "annualTotal": "每年一次性收取 {price}，可随时取消续订"
   },
   "topups": {
     "loadError": "加载充值包失败",
@@ -245,8 +246,8 @@
     "weekTick": "第 {n} 周"
   },
   "layout": {
-    "title": "账单与用量",
-    "subtitle": "管理您的订阅、用量和付款方式。",
+    "title": "套餐与账单",
+    "subtitle": "管理您的 Cloud 空间和已连接服务器套餐。",
     "getServer": "购买服务器"
   },
   "sidebar": {
@@ -408,7 +409,7 @@
     "planRequired": "需要订阅计划",
     "savedCredits": "保留的用量余额",
     "savedCreditsHint": "预付用量保留在此工作区中。选择套餐即可用于 Cloud 部署。",
-    "offerTitle": "在 Openship Cloud 上线",
+    "offerTitle": "在 OpenShip Cloud 上线",
     "offerLabel": "开始部署",
     "offerDescription": "为项目提供托管资源。",
     "startingWith": "从 {name} 开始",
@@ -449,7 +450,7 @@
     "diskHint": "应用磁盘的读写数据量，不是已占用的存储容量。",
     "transfer": "应用数据传输",
     "transferHint": "应用的入站和出站数据。Edge 分发流量单独显示。",
-    "edgeTitle": "Openship Edge",
+    "edgeTitle": "OpenShip Edge",
     "bandwidth": "Edge 流量",
     "bandwidthHint": "工作空间所有 Edge 路由的入站和出站流量。此月度额度独立于计算额度。达到上限后路由暂停，直到重置或升级。",
     "requests": "Edge 请求",
@@ -534,12 +535,12 @@
     "customBuildLimit": "设置上限"
   },
   "workspaces": {
-    "title": "托管 Cloud 服务器",
-    "singular": "Cloud 服务器",
-    "description": "选择套餐即可部署。Openship 管理服务器，项目共享 CPU、内存和存储。",
-    "loading": "正在加载服务器…",
+    "title": "云空间",
+    "singular": "云空间",
+    "description": "选择套餐即可部署。OpenShip 管理服务器，项目共享 CPU、内存和存储。",
+    "loading": "正在加载云空间…",
     "choose": "选择服务器",
-    "chooseBilling": "选择服务器以查看其账单。",
+    "chooseBilling": "选择云空间以查看其账单。",
     "dedicatedProjects": "独立项目计费",
     "dedicatedProjectsHint": "拥有独立 Cloud 主机的现有项目。",
     "shared": "多个项目",
@@ -552,13 +553,13 @@
     "defaultName": "Production",
     "defaultHint": "选择套餐即可部署。我们会自动创建并管理您的服务器。",
     "noneAvailable": "请创建兼容的服务器或腾空一个独立服务器，再放置此项目。",
-    "manage": "管理服务器",
+    "manage": "管理云空间",
     "subscriptionHint": "新服务器单独计费。",
     "placementHint": "项目共享此服务器的资源。删除一个项目不会影响其他项目。",
-    "create": "创建服务器",
+    "create": "添加云空间",
     "mode": "项目隔离",
     "createHint": "创建服务器免费。接下来选择套餐，完成付款后才开始计费。",
-    "cloudOnly": "托管服务器适用于 Openship Cloud。请使用“服务器”管理自托管基础设施。",
+    "cloudOnly": "托管服务器适用于 OpenShip Cloud。请使用“服务器”管理自托管基础设施。",
     "projectCount": "{count} 个项目",
     "noProjects": "此服务器中尚无项目。",
     "liveUsage": "实时用量",
@@ -573,7 +574,7 @@
     "provision": "启动服务器",
     "resume": "恢复服务器",
     "resize": "应用套餐容量",
-    "operation": "服务器活动",
+    "operation": "活动",
     "nextAttempt": "下次重试：",
     "resizeConfirm": "应用当前套餐的容量？",
     "before": "当前主机",
@@ -583,12 +584,12 @@
     "confirmResize": "应用并重启",
     "rename": "重命名",
     "save": "保存",
-    "delete": "删除服务器",
-    "confirmDelete": "删除此空服务器",
+    "delete": "移除云空间",
+    "confirmDelete": "移除此未使用的云空间",
     "deleteHint": "删除项目不会取消订阅。请在账单中停止续订，并等到已付费周期结束后再删除订阅中的服务器。 删除操作会永久移除空服务器及其剩余磁盘数据。",
     "buildCapacityTitle": "请检查服务器容量",
     "buildCapacityHint": "构建使用此服务器的空闲容量。请停止闲置服务或增加容量，然后重试。",
-    "openWorkspace": "打开服务器",
+    "openWorkspace": "查看云空间",
     "retryDeployment": "重试部署",
     "states": {
       "ready": "就绪",
@@ -615,7 +616,7 @@
     "plan": "服务器套餐",
     "actions": "服务器操作",
     "changePlan": "更改套餐",
-    "managedBy": "由 Openship Cloud 管理",
+    "managedBy": "由 OpenShip Cloud 管理",
     "network": {
       "title": "网络",
       "description": "此托管服务器的提供商设置。",
@@ -629,7 +630,7 @@
     },
     "existingServerHint": "使用此服务器的套餐。",
     "destination": "部署目标",
-    "newProjectServer": "新的专用服务器",
+    "newProjectServer": "新建云空间",
     "oneProject": "1 个项目",
     "savedDestinationHint": "此项目保留已保存的服务器和数据。",
     "uploadDestinationHint": "源文件位于此服务器上。如需使用其他部署目标，请重新上传。",
@@ -641,7 +642,7 @@
     "resourceSummary": "{cpu} vCPU · {memory} GB 内存 · {disk} GB 存储",
     "switchingBilling": "正在加载 {name} 的账单…",
     "activity": {
-      "empty": "暂无服务器操作。",
+      "empty": "暂无设置或容量调整记录。",
       "waitingForLogs": "正在等待操作日志…",
       "noLogs": "此操作未记录日志。",
       "status": {
@@ -649,10 +650,11 @@
         "running": "进行中",
         "succeeded": "已完成",
         "failed": "失败"
-      }
+      },
+      "description": "此云空间的设置、容量调整和恢复记录。"
     },
-    "billingServers": "你的服务器",
-    "billingServersUnavailable": "无法加载你的服务器。"
+    "billingServers": "云空间",
+    "billingServersUnavailable": "无法加载您的云空间。"
   },
   "custom": {
     "name": "自定义",
@@ -666,6 +668,7 @@
     "diskGrowth": "现有磁盘可以扩容。缩减存储需要将数据迁移到新服务器。",
     "range": "{min} 至 {max} {unit}",
     "monthlyTotal": "每月总计",
+    "yearlyTotal": "年度总额",
     "choose": "选择自定义",
     "updating": "正在更新价格",
     "invalid": "请为每项资源输入有效范围内的数值。",
@@ -677,12 +680,13 @@
     "extraMemory": "额外内存",
     "extraDisk": "额外存储",
     "rates": "额外资源月费：{cpu}/vCPU、{memory}/GB 内存、{disk}/GB 存储。仅对超出所选套餐的部分收费。",
+    "yearlyRates": "年度额外资源费用：{cpu}/vCPU、{memory}/GB 内存、{disk}/GB 存储。仅对超出所选套餐的资源收费。",
     "applyNotice": "升级在付款后生效。费用更低的变更从续费时开始。",
     "resizeTitle": "应用已订阅的资源",
     "resizeDescription": "你的套餐已更改。重启此服务器之前，请查看新容量及受影响的项目。",
     "applying": "正在更新服务器资源。你可以在服务器页面查看进度。",
     "reviewResize": "查看资源变更",
-    "openServer": "打开服务器"
+    "openServer": "查看云空间"
   },
   "planChange": {
     "title": "确认套餐变更",
@@ -718,60 +722,13 @@
     "nextPlan": "新套餐"
   },
   "purchase": {
+    "manage": "管理你的服务器",
+    "manageDescription": "连接自己的服务器，管理部署、域名、监控和备份。",
     "mode": "计费方式",
-    "monthly": "包月主机",
-    "payg": "预付按量计费",
-    "title": "预付费托管",
-    "description": "选择资源等级、添加额度，并按服务器用量付费。",
-    "rates": "资源用量",
-    "cpuUnit": "每个活跃vCPU小时",
-    "memoryUnit": "每 GiB 小时",
-    "diskUnit": "每 GiB 月",
-    "transfer": "数据传输",
-    "transferUnit": "每 GiB",
-    "compareMonthly": "比较包月主机",
-    "preview": "价格预览",
-    "ratesUnavailable": "暂时无法获取按量价格。您仍可比较包月主机。",
-    "packages": "积分包",
-    "packagesHint": "在您的按量主机之间共享。",
-    "conversion": "{credits} 积分 = {amount}",
-    "credits": "{amount} 积分",
-    "sizeHosts": "服务器资源",
-    "sizeHint": "选择资源，预估一台服务器的每小时费用。",
-    "activityHint": "1 vCPU小时指1个vCPU以100%活跃率运行1个实际小时。预留内存和存储仍会持续计费。",
-    "invalid": "请检查 CPU、内存和存储的范围。",
-    "ratesDetails": "资源单价与计费详情",
-    "extras": "可选托管代理：{amount}/GiB，单独计费。应用的公共路由不属于此项。",
-    "retentionHint": "暂停不会停止内存计费。保留的存储在删除前仍会计费。",
-    "estimate": "预计每小时费用",
-    "packageSummary": "预付 {amount} · {credits} 积分",
-    "runtime": "余额可用时长",
-    "addCredits": "充值 {amount} 积分",
-    "previewHint": "仅供预览，尚未开放购买。",
-    "hourlyBasis": "每实际运行小时 · 一台服务器",
-    "cpuFormula": "{cpu} vCPU × {percent}% = {hours} vCPU小时",
-    "cpuHours": "{amount} vCPU小时",
-    "gibHours": "{amount} GiB小时",
-    "rangeMinimum": "CPU满载 · 100%",
-    "rangeMaximum": "CPU空闲 · 0%",
-    "rangeHint": "按所显示的使用单价估算，包含内存和存储费用。",
-    "perHour": "/ 小时",
-    "creditsPerHour": "{amount}额度/小时",
-    "hourlyHint": "每台服务器 · CPU 使用率 100%",
-    "tiers": {
-      "label": "资源等级",
-      "name": "等级 {level}",
-      "servers": "服务器",
-      "unlock": "累计购买 {amount} 额度后解锁",
-      "hint": "所有按量付费服务器共享的资源池上限。",
-      "exceeded": "此配置超出了{tier}的限制，请减少资源以满足限制。",
-      "choose": "查看{tier}",
-      "fundingHint": "购买额度可解锁等级，消耗余额不会降低等级。",
-      "packageUnlock": "此套餐可解锁{tier}",
-      "packageTooSmall": "{tier}需要累计购买 {amount} 的额度。"
-    }
+    "monthly": "云套餐"
   },
   "compute": {
+    "title": "月度保障",
     "covered": "计算资源已包含",
     "needsAttention": "请检查计算保障状态",
     "included": "已付款月份内全天包含 CPU、内存和配套存储，无需计算积分或充值。",
@@ -786,14 +743,13 @@
     "recovery": "请检查续订或付款以恢复计算访问。",
     "storageDue": "保留存储待付款金额：{amount}",
     "details": "用量、流量和存储条款",
-    "paygComparison": "按按量付费单价计算的已记录用量",
+    "usageComparison": "已记录的资源用量",
     "comparisonHint": "仅用于用量对比，不代表现金节省或额外费用。",
     "proxyTransfer": "托管代理流量",
     "transferRemaining": "可用 {amount} GiB",
     "proxyHint": "涵盖 Git 克隆、软件包下载和其他托管互联网流量。应用的公共路由流量单独计算。",
     "transferRecovery": "当前无可用代理流量。请联系支持添加；已付款的计算保障不受影响。",
     "retention": "计算到期后，保留存储按 {amount}/GiB·月收费，直到删除。磁盘至少保留 {days} 天，不会自动删除。",
-    "paygMetering": "按量付费计量活跃 CPU、运行或暂停时预留的内存，以及仍被保留的已分配存储。",
     "buildHint": "构建在此服务器上运行，与应用共享资源。",
     "usageIncluded": "资源活动已包含在已付款服务器中，不消耗计算积分。"
   },
@@ -827,7 +783,8 @@
     "monthly": "每月",
     "annual": "每年",
     "oneTime": "一次性付款",
-    "cancelUnavailable": "此付款目前无法取消。请刷新或联系支持。",
+    "cancelUnavailable": "无法确认是否可以取消。请刷新付款状态。",
+    "cancelUnsupported": "此付款无法在这里取消。请完成付款或等待其过期后再选择其他套餐。",
     "support": "联系支持",
     "cancelHint": "付款链接将关闭。之后您可以选择其他方案。",
     "confirmCancel": "确认取消",
@@ -841,7 +798,7 @@
     "choosePlan": "选择方案",
     "deleteServer": "删除未使用的服务器",
     "openPayment": "打开付款",
-    "removing": "已请求删除服务器。您可以在“服务器”中查看进度。",
+    "removing": "已请求删除云空间。您可以在“云空间”中查看进度。",
     "states": {
       "open": "等待付款",
       "unconfirmed": "恢复原付款链接",
@@ -849,5 +806,72 @@
       "canceling": "正在确认取消…",
       "unavailable": "付款状态暂时不可用"
     }
+  },
+  "managementPlans": {
+    "checkingAccess": "正在检查服务器管理权限…",
+    "accessUnavailable": "无法检查服务器管理权限",
+    "checkingAccessHint": "检查此工作区时，你可以继续填写 SSH 连接信息。",
+    "label": "支持方案",
+    "basic": "基础",
+    "priority": "优先",
+    "email": "电子邮件支持",
+    "prioritySupport": "优先支持",
+    "description": "部署和更新应用、监控运行状态并备份数据。通过 OpenShip 管理您自己的服务器。",
+    "basicDescription": "适合日常应用和个人项目。",
+    "priorityDescription": "适合需要优先支持的生产应用。",
+    "serversIncluded": "{count} 台已连接服务器",
+    "serverCount": "服务器数量",
+    "extraServers": "包含 {included} 台 · 每增加一台 {price}/月",
+    "billingNote": "按月计费，随时取消",
+    "selected": "已选择",
+    "select": "选择 {name}",
+    "monthlyTotal": "每月总计",
+    "includedTitle": "两个套餐均包含",
+    "cloudIncluded": "您的付费 Cloud Space 已包含 Basic。Priority 每月另加 {price}。",
+    "cloudBasic": "Cloud 已包含",
+    "perMonth": "/月",
+    "features": {
+      "updates": "应用部署和镜像更新",
+      "health": "应用健康检查和告警",
+      "monitoring": "CPU、内存和存储监控",
+      "domains": "域名和自动 HTTPS",
+      "backups": "定时备份和恢复",
+      "automation": "API、SDK 和 CLI 访问"
+    }
+  },
+  "hub": {
+    "addPlan": "添加套餐",
+    "addHint": "选择 Cloud 资源或管理您自己的服务器。",
+    "viewPlan": "查看套餐",
+    "active": "已启用",
+    "inactive": "未启用",
+    "management": "服务器管理",
+    "paymentPending": "等待付款",
+    "paymentRequired": "付款需要处理",
+    "reviewPayment": "查看付款",
+    "paymentNotice": "请查看此套餐已保存的付款。仅在付款确认后更新访问权限。"
+  },
+  "managementDetail": {
+    "servers": "此套餐中的服务器",
+    "description": "由您的 OpenShip Manage 套餐管理的服务器。",
+    "empty": "尚未连接服务器",
+    "emptyHint": "连接您自己的服务器，以便通过 OpenShip 部署应用并进行管理。",
+    "addServer": "添加服务器",
+    "addSlots": "增加服务器名额",
+    "additionalServers": "新增服务器数量",
+    "unitPrice": "每台新增服务器每月 {price}",
+    "slotHint": "支持套餐保持不变。请先确认应付金额再继续。",
+    "currentTotal": "当前每月总额",
+    "newTotal": "新的每月总额",
+    "dueNow": "本次应付",
+    "checkingPrice": "正在核对价格…",
+    "refreshPrice": "刷新价格",
+    "checkout": "继续付款",
+    "confirmAddition": "确认变更",
+    "selectedPlan": "所选套餐",
+    "monthlyChange": "预计每月费用变动",
+    "processing": "正在更新…",
+    "effective": "于 {date} 生效",
+    "totalSlots": "共 {count} 个服务器名额"
   }
 }

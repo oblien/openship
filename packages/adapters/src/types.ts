@@ -7,8 +7,9 @@
  */
 
 import { PRICING } from "@repo/core";
-import type { BuildStrategy, ProxySettings, BuildStep, LogEntry } from "@repo/core";
-import type { Readable, Duplex } from "node:stream";
+import type { BaseImageReceipt, BuildStrategy, ProxySettings, BuildStep, LogEntry } from "@repo/core";
+import type { Readable, Writable, Duplex } from "node:stream";
+import type { RouteProtection } from "./infra/route-protection";
 export type { BuildStrategy } from "@repo/core";
 
 /**
@@ -35,6 +36,9 @@ export interface ResourceConfig {
   memoryMb: number;
   /** Writable disk in megabytes */
   diskMb: number;
+  /** Docker-only opt-in: run the container with no swap (MemorySwap = Memory).
+   *  Requires a positive `memoryMb`. */
+  swapDisabled?: boolean;
 }
 
 /** CLOUD-ONLY production default (the metered free tier). Deliberately small: a
@@ -125,6 +129,12 @@ export interface BuildConfig {
   runtimeImageOverride?: boolean;
   /** Package manager (npm | yarn | pnpm | bun) */
   packageManager: string;
+  /** Internal: cache mounts are enabled only after the runtime confirms a
+   * compatible BuildKit path. False preserves legacy/capped Engine builds. */
+  buildCache?: boolean;
+  /** Internal deployment intent: refresh Dockerfile base images from their
+   * registries before rebuilding. Normal builds preserve local-only bases. */
+  refreshBaseImages?: boolean;
   /** Shell command to install dependencies */
   installCommand: string;
   /**
@@ -186,6 +196,8 @@ export interface BuildConfig {
    * monorepo pipeline is container-only).
    */
   isStatic?: boolean;
+  /** Static recipe fallback; false returns 404 instead of serving index.html. */
+  spaFallback?: boolean;
   /**
    * Static build whose output is EXTRACTED, not run.
    *
@@ -217,6 +229,8 @@ export interface BuildConfig {
   resources: ResourceConfig;
   /** Ephemeral token for cloning private repos - never persisted */
   gitToken?: string;
+  /** Server-authorized expanded App repository grant, never persisted. */
+  gitTokenRepositories?: string[];
   /**
    * Desktop-only: absolute path to a git credential-helper script on the
    * REMOTE build host (written by the deploy git-credential relay). When set,
@@ -397,6 +411,8 @@ export interface DeployConfig {
    * O(full_size + small_delta × N). Docker/Cloud ignore the field.
    */
   previousDeploymentId?: string;
+  /** Exact outgoing container on this target, for retaining image-declared data. */
+  previousContainerId?: string;
   /**
    * Adopt an ALREADY-RUNNING process instead of starting one. When true, a
    * runtime that supports adoption (currently Bare) skips build promotion and
@@ -423,6 +439,11 @@ export interface BuildResult {
    * Cloud workspace created from that image returns `true`.
    */
   artifactOwned?: boolean;
+  /** Cache mounts proven by the successfully built generated image. */
+  managedCacheTargets?: string[];
+  /** Registry bases pinned into the Dockerfile used by this successful build.
+   * Absent means the build's complete base-image identity is unknown. */
+  baseImages?: BaseImageReceipt[];
   durationMs?: number;
   /** Human-readable error description when status is "failed" */
   errorMessage?: string;
@@ -489,7 +510,7 @@ export interface ContainerInfo {
   usage?: ResourceUsage;
   /** Applied limits, independent of usage or the next deployment's settings.
    * Zero means unlimited; undefined means the runtime could not report them. */
-  resources?: { cpuCores: number; memoryMb: number };
+  resources?: { cpuCores: number; memoryMb: number; swapDisabled?: boolean };
 }
 
 export interface ResourceUsage {
@@ -577,6 +598,9 @@ export interface RouteHostRedirect {
 }
 
 interface BaseRouteConfig {
+  edgePages?: import("@repo/core").CompiledEdgePages | null;
+  /** Private edge material. null explicitly unlocks; omission preserves an existing lock. */
+  protection?: RouteProtection | null;
   /** External domain (e.g. "my-app.example.com") */
   domain: string;
   /** Whether TLS is enabled */
@@ -634,6 +658,8 @@ interface BaseRouteConfig {
    * would fight the upstream's own.
    */
   cleanUrls?: boolean;
+  /** Missing static paths serve index.html unless explicitly disabled. */
+  spaFallback?: boolean;
   /**
    * vercel.json `trailingSlash`: true → enforce a trailing slash; false → redirect `/a/`
    * to `/a`. Unset leaves both forms served.
@@ -732,7 +758,7 @@ export interface SslResult {
 
 // ─── Log streaming callback ──────────────────────────────────────────────────
 
-export type LogCallback = (entry: LogEntry) => void;
+export type LogCallback<Step extends string = BuildStep> = (entry: LogEntry<Step>) => void;
 
 export interface RuntimeLogStreamOptions {
   tail?: number;
@@ -812,6 +838,13 @@ export interface ExecOnly {
   exec(command: string, opts?: { timeout?: number }): Promise<string>;
 }
 
+/** What {@link CommandExecutor.lstat} reports about a path. */
+export interface FileStat {
+  kind: "file" | "symlink" | "directory" | "other";
+  /** Permission bits only (`mode & 0o7777`). */
+  mode: number;
+}
+
 /**
  * Abstraction for running commands and file operations on a target machine.
  *
@@ -868,6 +901,15 @@ export interface CommandExecutor extends ExecOnly {
 
   /** Check if a file or directory exists. */
   exists(path: string): Promise<boolean>;
+
+  /**
+   * Type and permission bits of `path`, without following a symlink. `null` means
+   * the path does not exist.
+   *
+   * Optional, and best-effort where implemented: callers must treat a missing method
+   * or a rejected probe as "unknown", never as "absent".
+   */
+  lstat?(path: string): Promise<FileStat | null>;
 
   /** Create a directory (recursive). */
   mkdir(path: string): Promise<void>;
@@ -942,7 +984,7 @@ export interface CommandExecutor extends ExecOnly {
    * Run a command and return the raw stdout/stderr streams without
    * line splitting.  Enables byte-for-byte piping of command output.
    *
-   * Only available on SshExecutor - local executors do not implement this.
+   * Local execution enforces the shared Cloud-host refusal at invocation time.
    */
   rawExec?(command: string): Promise<{
     stdout: Readable;
@@ -958,7 +1000,7 @@ export interface CommandExecutor extends ExecOnly {
    * rawExec (stdout) — lets a Readable move INTO a remote command byte-for-byte
    * without staging to a temp file first.
    *
-   * Only available on SshExecutor — local executors do not implement this.
+   * Local execution enforces the shared Cloud-host refusal at invocation time.
    */
   execWithInput?(
     command: string,
@@ -1048,11 +1090,11 @@ export interface ShellOptions {
  */
 export interface ShellSession {
   /** Writable stream for keystrokes / commands. */
-  stdin: import("node:stream").Writable;
+  stdin: Writable;
   /** Readable byte stream of shell stdout (already interleaved with stderr by the PTY). */
-  stdout: import("node:stream").Readable;
+  stdout: Readable;
   /** Readable byte stream of stderr (typically empty when a PTY is allocated). */
-  stderr: import("node:stream").Readable;
+  stderr: Readable;
   /** Resize the remote PTY window. Safe to call any number of times. */
   setWindow(cols: number, rows: number): void;
   /** Close the session. Best-effort: the underlying channel may already be gone. */

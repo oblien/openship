@@ -5,6 +5,8 @@ import { isArtifactRef } from "../../lib/container-ref";
  */
 
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
+import type { ProjectRuntimeLogsInput } from "@repo/contracts";
+import { roleLogContainerId } from "./project-roles";
 import { repos } from "@repo/db";
 import { AppError, NotFoundError, ValidationError, safeErrorMessage } from "@repo/core";
 import { checkEdge, edgeProxy } from "@repo/adapters";
@@ -35,36 +37,11 @@ import { resolveProjectLiveDeployTarget } from "./project-deploy-target";
 
 // ─── Runtime logs ────────────────────────────────────────────────────────────
 
-export async function getRuntimeLogs(projectId: string, organizationId: string, tail?: number) {
-  const p = await repos.project.findById(projectId);
-  assertResourceInOrg(p, "Project", organizationId, projectId);
-
-  if (!p.activeDeploymentId) {
-    throw new NotFoundError("No active deployment for project", projectId);
-  }
-
-  const dep = await findActiveDeployment(p);
-  if (!dep) {
-    throw new NotFoundError("No running container for project", projectId);
-  }
-
-  // Resolved live inside the runtime, not read off `dep.containerId`: on a
-  // multi-service project that column names one service, and in dependency order
-  // that was the database (#498) — so "the project's logs" were postgres's.
-  return withDeploymentRuntime(dep, async (runtime) => {
-    const containerId = await livePrimaryContainerId(runtime, dep);
-    if (!containerId) {
-      throw new NotFoundError("No running container for project", projectId);
-    }
-    return runtime.getRuntimeLogs(containerId, tail);
-  });
-}
-
-export async function streamRuntimeLogs(
+export async function getRuntimeLogs(
   projectId: string,
   organizationId: string,
-  onLog: (entry: LogEntry) => void,
-  opts?: { tail?: number },
+  tail?: number,
+  input?: ProjectRuntimeLogsInput,
 ) {
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
@@ -78,17 +55,57 @@ export async function streamRuntimeLogs(
     throw new NotFoundError("No running container for project", projectId);
   }
 
+  const roleContainerId = roleLogContainerId(dep, input);
+  // Resolved live inside the runtime, not read off `dep.containerId`: on a
+  // multi-service project that column names one service, and in dependency order
+  // that was the database (#498) — so "the project's logs" were postgres's.
+  return withDeploymentRuntime(dep, async (runtime) => {
+    const containerId = roleContainerId ?? (await livePrimaryContainerId(runtime, dep));
+    if (!containerId) {
+      throw new NotFoundError("No running container for project", projectId);
+    }
+    return runtime.getRuntimeLogs(containerId, tail);
+  });
+}
+
+export async function streamRuntimeLogs(
+  projectId: string,
+  organizationId: string,
+  onLog: (entry: LogEntry) => void,
+  opts?: ProjectRuntimeLogsInput,
+) {
+  const p = await repos.project.findById(projectId);
+  assertResourceInOrg(p, "Project", organizationId, projectId);
+
+  if (!p.activeDeploymentId) {
+    throw new NotFoundError("No active deployment for project", projectId);
+  }
+
+  const dep = await findActiveDeployment(p);
+  if (!dep) {
+    throw new NotFoundError("No running container for project", projectId);
+  }
+
+  const roleContainerId = roleLogContainerId(dep, opts);
   // NOT withDeploymentRuntime: the transport has to outlive this call, so the
   // runtime is disposed in the stream's cleanup instead — same shape as
   // streamServiceRuntimeLogs. Disposing here would kill the live stream.
   const { runtime, serverId } = await resolveDeploymentRuntimeForRead(dep);
-  const containerId = await livePrimaryContainerId(runtime, dep).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-runtime.service"); return null; });
+  const containerId =
+    roleContainerId ??
+    (await livePrimaryContainerId(runtime, dep).catch((diagnosticFailure) => {
+      observeCaughtError(
+        diagnosticFailure,
+        "platform/engine/modules/projects/project-runtime.service",
+      );
+      return null;
+    }));
   if (!containerId) {
     disposeRuntime(runtime);
     throw new NotFoundError("No running container for project", projectId);
   }
   try {
-    const stop = await runtime.streamRuntimeLogs(containerId, onLog, opts);
+    const stop = await runtime.streamRuntimeLogs(containerId, onLog, { tail: opts?.tail });
     let closed = false;
     const cleanup = () => {
       if (closed) return;
@@ -218,7 +235,7 @@ async function enableLiveProject(p: ProjectRow, organizationId: string) {
   await withDeploymentRuntime(dep, async (runtime) => {
     await assertCloudRuntimeLimits(organizationId, runtime, computeIds.map(containerId => ({
       containerId, allocatedResources: serviceRows.find(row => row.containerId === containerId)?.allocatedResources,
-    })), p.workspaceId ?? null);
+    })), p.workspaceId ?? null, p.serverId);
     for (const containerId of containerIds) {
       await startOne(runtime, containerId);
     }
@@ -241,7 +258,11 @@ async function enableLiveProject(p: ProjectRow, organizationId: string) {
  * nothing at all, which left the health watch structurally unable to stay quiet
  * about a deliberately-stopped project.
  */
-export async function disableProject(projectId: string, organizationId: string) {
+export async function disableProject(
+  projectId: string,
+  organizationId: string,
+  expectedDeploymentId?: string,
+) {
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
   // Pausing the control plane means stopping the container that is handling this
@@ -251,6 +272,16 @@ export async function disableProject(projectId: string, organizationId: string) 
   const result = await withLiveProjectRuntimeMutation(projectId, async (liveProject) => {
     assertResourceInOrg(liveProject, "Project", organizationId, projectId);
     assertNotControlPlane(liveProject);
+    if (
+      expectedDeploymentId &&
+      liveProject.activeDeploymentId &&
+      liveProject.activeDeploymentId !== expectedDeploymentId
+    )
+      throw new AppError(
+        "The active deployment changed. Its workload was left running; review it before retrying recovery.",
+        409,
+        "DEPLOYMENT_NOT_ACTIVE",
+      );
     return disableLiveProject(liveProject);
   });
   if (!result) throw new NotFoundError("Project", projectId);
@@ -735,11 +766,9 @@ async function clearRoutingWarning(
   dep: Awaited<ReturnType<typeof repos.deployment.findById>> | null,
 ): Promise<void> {
   if (!dep) return;
-  const meta = { ...((dep.meta as Record<string, unknown> | null) ?? {}) };
+  const meta = (dep.meta as Record<string, unknown> | null) ?? {};
   if (!("edgeUnsynced" in meta) && !("deployWarning" in meta)) return;
-  delete meta.edgeUnsynced;
-  delete meta.deployWarning;
-  await repos.deployment.updateStatus(dep.id, dep.status, { meta });
+  await repos.deployment.clearRoutingWarning(dep.id);
 }
 
 /** Set the routing-unsynced markers so the project reads "Action Required" and

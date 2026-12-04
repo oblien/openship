@@ -22,6 +22,18 @@ For a single operator this is the best model: the control plane lives **locally*
   - **This Machine** — manage the local box.
   - **Another Server** — add a remote server over SSH (host, user, key). Test Connection, then manage it.
 
+### Recover projects after reinstalling Desktop
+
+If you have an instance export, import it from **Settings → Data transfer** to restore
+the controller's saved configuration. If you no longer have the local data, reconnect
+the VPS over SSH. Open its **Actions → Import existing project**, select **Scan server**,
+and choose **Recover project** for the running OpenShip project. If the server already
+has migration history, select **New migration** to reach the scan.
+
+Review each project before re-importing it. OpenShip reattaches the live containers and
+preserves their volumes. It restores the saved project snapshot when one is available
+and otherwise reconstructs the project from the running containers.
+
 ---
 
 ## Team / always-on → install Openship on a server
@@ -94,7 +106,7 @@ Fix by moving Docker's data-root to a native `ext4`/`xfs` disk (`/etc/docker/dae
 
 ## Users & access (self-hosted)
 
-- **Public signup is disabled after the first account.** The first admin comes from the `openship` setup wizard; with `openship up --compose` (or raw Docker) you register the first account in the dashboard. Everyone after joins by invite.
+- **Create the first admin on the server.** Run `openship` and choose **Create first admin**, or use `openship up --non-interactive --admin-email <email>` with `OPENSHIP_ADMIN_PASSWORD` set. The same setup works for CLI-managed Compose installs. Public signup stays disabled; everyone after joins by invite.
 - **Invite teammates** from **Settings → Team**. They get an accept link at your instance's URL (so the instance needs to be reachable — a public URL or your LAN).
 - **Lost the admin password?** Run `openship reset-admin-password` on the box (no sign-in needed; uses the local internal token).
 

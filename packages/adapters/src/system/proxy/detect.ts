@@ -20,11 +20,14 @@ import {
   classifyProxy,
   describeContainerById,
   EDGE_CONTAINER_NAME,
+  EDGE_TRANSITION_PREFIX,
   isOurEdgeContainer,
   mayStopUnitForEdgeTakeover,
   resolveContainerPublishingPort,
-  stopContainerDurably,
+  prepareContainerStop,
+  type PortContainer,
 } from "../port-owner";
+import { assertNoSwarmEdge, swarmEdgePorts } from "./swarm";
 import { tryExec } from "../probe-exec";
 import type {
   SystemLog,
@@ -132,9 +135,17 @@ export async function sanitizeEdgeVhosts(
     `      rm -f "$f.osh-link"; echo "dropped-unreadable-link $f"; rm -f "$f"; continue;`,
     `    fi;`,
     `  fi;`,
+    `  if [ ! -r "$f" ]; then`,
+    `    continue;`,
+    `  fi;`,
     // A real server_name is anything that isn't the `_` wildcard.
-    `  if ! grep -qE '^[[:space:]]*server_name[[:space:]]+[^_;[:space:]]' "$f"; then`,
+    // Only treat clean pattern mismatch (exit code 1) as a catch-all.
+    `  grep -qE '^[[:space:]]*server_name[[:space:]]+[^_;[:space:]]' "$f" 2>/dev/null;`,
+    `  _status=$?;`,
+    `  if [ "$_status" -eq 1 ]; then`,
     `    echo "dropped-catchall $f"; rm -f "$f"; continue;`,
+    `  elif [ "$_status" -ne 0 ]; then`,
+    `    continue;`,
     `  fi;`,
     `  if grep -qE '[[:space:]]default_server' "$f"; then`,
     `    sed -E 's/([[:space:]]listen[^;]*)[[:space:]]+default_server/\\1/g' "$f" > "$f.osh" && mv "$f.osh" "$f" && echo "unset-default $f";`,
@@ -353,8 +364,8 @@ export async function detectEdgeContainer(
   const absent = { name: null, running: false, image: null, exists: false };
   for (const line of out.split("\n").map((l) => l.trim()).filter(Boolean)) {
     const [name, image, state] = line.split("\t");
-    if (!name) continue;
-    if (name === EDGE_CONTAINER_NAME || isOurEdgeContainer(name, image)) {
+    if (!name || name.startsWith(EDGE_TRANSITION_PREFIX)) continue;
+    if (isOurEdgeContainer(name, image)) {
       return { name, image: image || null, running: state === "running", exists: true };
     }
   }
@@ -364,16 +375,19 @@ export async function detectEdgeContainer(
 async function probeOurEdgeContainer(executor: CommandExecutor): Promise<string | null> {
   const byName = await tryExec(
     executor,
-    `docker ps --filter name=openship-edge --format '{{.Names}}' 2>/dev/null | head -1`,
+    `docker ps --filter name=openship-edge --format '{{.Names}}' 2>/dev/null`,
   );
-  if (byName?.trim()) return byName.trim();
+  // Docker's name filter also returns apps such as openship-edge-demo-app.
+  if (byName?.split("\n").some((name) => name.trim() === EDGE_CONTAINER_NAME)) {
+    return EDGE_CONTAINER_NAME;
+  }
 
   // Renamed container (OPENSHIP_EDGE_CONTAINER): still ours if it runs our image.
   const all = await tryExec(executor, `docker ps --format '{{.Names}}\t{{.Image}}' 2>/dev/null`);
   if (!all) return null;
   for (const line of all.split("\n").map((l) => l.trim()).filter(Boolean)) {
     const [name, image] = line.split("\t");
-    if (name && isOurEdgeContainer(name, image)) return name;
+    if (name && !name.startsWith(EDGE_TRANSITION_PREFIX) && isOurEdgeContainer(name, image)) return name;
   }
   return null;
 }
@@ -392,11 +406,11 @@ async function probeOurEdgeContainer(executor: CommandExecutor): Promise<string 
 async function detectDockerOnPort(
   executor: CommandExecutor,
   port: number,
-): Promise<{ id: string; name: string; image: string } | null> {
+): Promise<PortContainer | null> {
   const onPort = await resolveContainerPublishingPort(executor, port);
   const container =
     onPort.kind === "one" ? onPort.container : onPort.kind === "ambiguous" ? onPort.containers[0] : null;
-  return container ? { id: container.id, name: container.name, image: container.image } : null;
+  return container ?? null;
 }
 
 /** `nginx: worker process` / `openresty: worker process …` (the child that shows
@@ -494,11 +508,14 @@ async function probeEdgePort(
   // `bind() to 0.0.0.0:80 failed (98: Address already in use)` while every surface
   // reported the edge installed and running.
   const managedByOpenship =
-    isOurEdgeContainer(docker?.name, docker?.image) ||
-    (ours.containerRunning && !foreignDockerProxy);
+    !docker?.swarmService &&
+    !cgroupContainer?.swarmService &&
+    (isOurEdgeContainer(docker?.name, docker?.image) ||
+      (ours.containerRunning && !foreignDockerProxy));
 
   return {
     port,
+    swarmService: docker?.swarmService ?? cgroupContainer?.swarmService,
     pid: listener?.pid ?? undefined,
     command: docker
       ? `docker container ${docker.name} (${docker.image})`
@@ -519,6 +536,7 @@ async function probeEdgePort(
 
 /** Detect and classify what owns ports 80/443. Read-only. */
 export async function probeEdge(executor: CommandExecutor): Promise<EdgeStatus> {
+  const swarmPorts = await swarmEdgePorts(executor);
   // ONE "ours" signal: a HEALTHY edge CONTAINER (the self-takeover lock).
   //
   // The health gate is load-bearing, not defensive: a crash-looping edge is still
@@ -532,6 +550,15 @@ export async function probeEdge(executor: CommandExecutor): Promise<EdgeStatus> 
 
   const occupants: EdgeOccupant[] = [];
   for (const port of EDGE_PORTS) {
+    if (swarmPorts.has(port)) {
+      occupants.push({
+        port,
+        swarmService: swarmPorts.get(port),
+        command: `Swarm service ${swarmPorts.get(port)}`,
+        managedByOpenship: false,
+      });
+      continue;
+    }
     const occ = await probeEdgePort(executor, port, { containerRunning });
     if (occ) occupants.push(occ);
   }
@@ -584,7 +611,7 @@ export function stopTargetsForStatus(status: EdgeStatus): EdgeStopTarget[] {
       // there is nothing here to stop, and freeEdgeTargets reports the port still bound
       // rather than claiming a takeover that did not happen.
       pid: o.dockerPublished && !o.containerName && !o.containerId ? undefined : o.pid,
-      container: o.containerName ?? o.containerId,
+      container: o.containerId ?? o.containerName,
       // Prefer the proxy kind over the raw cmdline — `nginx (PID 123)` reads
       // better in "Stopping …" than `nginx: master process /usr/sbin/nginx …`.
       label: o.proxy && o.pid ? `${o.proxy} (PID ${o.pid})` : o.command,
@@ -623,13 +650,32 @@ export async function freeEdgeTargets(
   // Per-port budget for the socket to drain. The caller owns this: an interactive
   // takeover can afford to wait, a per-deploy re-ensure can't sit for half a minute
   // on two ports it already expects to be free.
-  opts: { timeoutMs?: number } = {},
+  opts: {
+    timeoutMs?: number;
+    /** Record recovery only after every owner is validated, before the first stop. */
+    beforeStop?: () => Promise<void>;
+  } = {},
 ): Promise<EdgeFreeResult> {
+  // Validate the whole batch before stopping its first owner. Fresh mesh inspection
+  // also protects old/client-supplied policies that have no Swarm ownership marker.
+  const swarmPorts = await swarmEdgePorts(executor);
+  assertNoSwarmEdge({
+    occupants: [...swarmPorts].map(([port, swarmService]) => ({
+      port,
+      swarmService,
+      managedByOpenship: false,
+    })),
+  });
+  const stops = new Map<string, () => Promise<void>>();
+  for (const target of targets)
+    if (target.container && !stops.has(target.container))
+      stops.set(target.container, await prepareContainerStop(executor, target.container));
+  await opts.beforeStop?.();
   for (const t of targets) {
     const where = t.port ? ` (port ${t.port})` : "";
     if (t.container) {
       onLog(`Stopping container ${t.container}${where}...`, "warn");
-      await stopContainerDurably(executor, t.container);
+      await stops.get(t.container)!();
     } else if (t.unit && mayStopUnitForEdgeTakeover(t.unit)) {
       onLog(`Stopping & disabling service ${t.unit}${where}...`, "warn");
       await tryExec(

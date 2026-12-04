@@ -3,6 +3,7 @@ import {
   composeSpecDiff,
   composeSpecsEqual,
   composeWritePatch,
+  reconcileComposeSpec,
   toComposeSpec,
 } from "./service.repo";
 
@@ -265,6 +266,43 @@ describe("composeWritePatch — entrypoint is compose-owned (#575)", () => {
   });
 });
 
+/**
+ * `gpus` is COMPOSE-OWNED like `entrypoint`: deleting the GPU reservation from the file must release
+ * the card. If it were not swept, a service stays pinned to a GPU its compose file no longer asks for,
+ * and the operator has no field in the UI to clear it.
+ */
+describe("composeWritePatch — gpus is compose-owned", () => {
+  const stored = { advanced: { gpus: { driver: "nvidia", count: "all" as const } } };
+  const fromFile = true;
+
+  it("drops the GPU when the file no longer asks for one", () => {
+    const patch = composeWritePatch({ name: "worker", advanced: {} }, stored, fromFile);
+    expect(patch.advanced?.gpus).toBeUndefined();
+  });
+
+  it("applies the GPU the file declares", () => {
+    const patch = composeWritePatch(
+      { name: "worker", advanced: { gpus: { driver: "nvidia", count: 2 } } },
+      {},
+      fromFile,
+    );
+    expect(patch.advanced?.gpus).toEqual({ driver: "nvidia", count: 2 });
+  });
+
+  it("keeps it when the writer is a frozen snapshot that is not speaking for the file", () => {
+    const patch = composeWritePatch({ name: "worker", advanced: {} }, stored);
+    expect(patch.advanced?.gpus).toEqual({ driver: "nvidia", count: "all" });
+  });
+});
+
+it("clears legacy GPU runtime only when the Compose source owns the update", () => {
+  const stored = { advanced: { runtime: "nvidia" as const, monitoringEnabled: true } };
+  expect(composeWritePatch({ name: "app" }, stored, true).advanced).toEqual({
+    monitoringEnabled: true,
+  });
+  expect(composeWritePatch({ name: "app" }, stored).advanced.runtime).toBe("nvidia");
+});
+
 describe("compose environment templates (#673)", () => {
   it("persists the raw expression instead of its scan-time partial value", () => {
     const spec = toComposeSpec({
@@ -317,5 +355,103 @@ describe("environment provenance across writers (#893)", () => {
     const parsed = { name: "api", environment: { MY_VAR: "literal" } };
     expect(composeWritePatch(parsed, stored).advanced.environmentOverrideKeys).toEqual(["MY_VAR"]);
     expect(composeWritePatch(parsed, stored, true).advanced).toEqual({ readiness: { enabled: true } });
+  });
+});
+
+/**
+ * #1613: a compose `command:` that carried interpolation keeps its authored
+ * expression in `advanced.commandTemplate`, so deploy can re-evaluate it
+ * against the final env. The template travels with the command: a literal
+ * writer means its command literally, and an edited command never inherits
+ * the old expression.
+ */
+describe("compose command templates (#1613)", () => {
+  const template = {
+    expression: "redis-server --requirepass ${REDIS_PASSWORD}",
+    unresolvedVariables: ["REDIS_PASSWORD"],
+    sourceValue: "redis-server --requirepass ",
+  };
+  const storedTemplated = {
+    command: "redis-server --requirepass ",
+    commandArgv: ["redis-server", "--requirepass"],
+    advanced: { commandTemplate: template },
+  };
+
+  it("persists a parser-supplied command template through the write patch", () => {
+    const patch = composeWritePatch(
+      {
+        name: "redis",
+        command: "redis-server --requirepass ",
+        commandArgv: ["redis-server", "--requirepass"],
+        advanced: { commandTemplate: template },
+      },
+      null,
+    );
+    expect(patch.advanced.commandTemplate).toEqual(template);
+  });
+
+  it("a literal command writer clears a stored template", () => {
+    const patch = composeWritePatch(
+      { name: "redis", command: "redis-server --requirepass s3cret" },
+      storedTemplated,
+    );
+    expect(patch.advanced.commandTemplate).toBeUndefined();
+  });
+
+  it("an authoritative re-parse without a command drops the stored template", () => {
+    const patch = composeWritePatch(
+      { name: "redis", command: "redis-server", advanced: {} },
+      storedTemplated,
+      true,
+    );
+    expect(patch.advanced.commandTemplate).toBeUndefined();
+  });
+
+  it("a writer with no opinion on the command keeps the stored template", () => {
+    const patch = composeWritePatch({ name: "redis" }, storedTemplated);
+    expect(patch.advanced.commandTemplate).toEqual(template);
+  });
+});
+
+describe("reconcileComposeSpec carries the command template (#1613)", () => {
+  const template = {
+    expression: "redis-server --requirepass ${REDIS_PASSWORD}",
+    unresolvedVariables: ["REDIS_PASSWORD"],
+    sourceValue: "redis-server --requirepass ",
+  };
+  const base = {
+    command: "redis-server --requirepass ",
+    commandArgv: ["redis-server", "--requirepass"],
+    advanced: {},
+  };
+
+  it("takes the source template when the command was untouched", () => {
+    const merged = reconcileComposeSpec(base, base, {
+      ...base,
+      advanced: { commandTemplate: template },
+    });
+    expect(merged.advanced?.commandTemplate).toEqual(template);
+  });
+
+  it("an edited command keeps the operator value and drops the template", () => {
+    const merged = reconcileComposeSpec(
+      {
+        command: "redis-server --requirepass s3cret",
+        commandArgv: ["redis-server", "--requirepass", "s3cret"],
+        advanced: {},
+      },
+      { ...base, advanced: { commandTemplate: template } },
+      { ...base, advanced: { commandTemplate: template } },
+    );
+    expect(merged.command).toBe("redis-server --requirepass s3cret");
+    expect(merged.advanced?.commandTemplate).toBeUndefined();
+  });
+
+  it("a legacy import adopts the source template when its command is the scan-time value", () => {
+    const merged = reconcileComposeSpec(base, null, {
+      ...base,
+      advanced: { commandTemplate: template },
+    });
+    expect(merged.advanced?.commandTemplate).toEqual(template);
   });
 });

@@ -1,3 +1,4 @@
+import { DEFAULT_GIT_PROVIDER } from "@repo/core";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -75,6 +76,7 @@ export const actionRunner = pgTable(
 );
 
 export interface ActionRunConfiguration {
+  gitProvider?: string;
   owner: string | null;
   repo: string | null;
   path: string;
@@ -113,6 +115,7 @@ export const actionWorkflow = pgTable(
     syncAfter: timestamp("sync_after").notNull().defaultNow(),
     syncLeaseOwner: text("sync_lease_owner"),
     syncLeaseUntil: timestamp("sync_lease_until"),
+    gitProvider: text("git_provider").notNull().default(DEFAULT_GIT_PROVIDER),
     owner: text("owner"),
     repo: text("repo"),
     path: text("path").notNull(),
@@ -192,6 +195,10 @@ export const actionDeployment = pgTable(
     requirements: jsonb("requirements").$type<Record<string, string>>().notNull(),
     intent: jsonb("intent")
       .$type<{
+        /** Plain pushes share the durable admission controller with required-check deployments. */
+        kind?: "push";
+        repository?: string;
+        gitProvider?: string;
         serverId?: string;
         environment?: string;
         commitMessage?: string;
@@ -199,6 +206,7 @@ export const actionDeployment = pgTable(
         forceAll?: boolean;
         changedPaths?: string[] | null;
         forcePullImages?: boolean;
+        acceptComposeChanges?: boolean;
         strictServiceScope?: boolean;
         smartRoute?: boolean;
         event?: Record<string, unknown>;
@@ -225,7 +233,8 @@ export const actionDeployment = pgTable(
       foreignColumns: [project.id, project.organizationId],
       name: "action_deployment_project_owner_fk",
     }).onDelete("cascade"),
-    uniqueIndex("action_deployment_commit_unique").on(t.projectId, t.revision),
+    uniqueIndex("action_deployment_commit_unique").on(t.projectId, t.revision)
+      .where(sql`${t.intent}->>'kind' IS DISTINCT FROM 'push'`),
     index("action_deployment_pending_idx").on(t.status, t.retryAt),
   ],
 );

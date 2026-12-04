@@ -1,5 +1,6 @@
 "use client";
 
+import { useComposeReview } from "@/hooks/useComposeReview";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -10,13 +11,16 @@ import { deployApi, projectsApi, isAbortError, getApiErrorMessage } from "@/lib/
 import type { PendingAction } from "@/lib/api/projects";
 import { updatesApi } from "@/lib/api/updates";
 import { openTriggeredBuild } from "@/lib/deploy-nav";
+import { canRefreshProjectEnvironment } from "@/lib/project-application";
 import { useModal } from "@/context/ModalContext";
 import { useCloudDeployPricing } from "@/hooks/useCloudDeployPricing";
 import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useRouter } from "next/navigation";
-import DropdownMenu from "@/components/ui/DropdownMenu";
 import WarningCallout from "@/components/shared/WarningCallout";
+import { useRuntimeUpdate } from "@/hooks/useRuntimeUpdate";
+import { RuntimeRedeployMenu } from "@/components/project-settings/RuntimeRedeployMenu";
+import { RuntimeImageUpdateNotice } from "@/components/project-settings/RuntimeImageUpdateNotice";
 import {
   hasConnectedDomain,
   isPotentiallyPublicService,
@@ -37,10 +41,16 @@ export const Deployments = () => {
   const { t } = useI18n();
   const { showToast } = useToast();
   const showCloudPricing = useCloudDeployPricing(projectData.workspaceId);
+  const showComposeReview = useComposeReview(projectData?.id);
   const { showModal, hideModal } = useModal();
   const router = useRouter();
 
   const [isRedeploying, setIsRedeploying] = React.useState(false);
+  const runtimeUpdate = useRuntimeUpdate(id, undefined, projectData?.workspaceId,
+    JSON.stringify([projectData?.activeDeploymentId, projectData?.buildImage, projectData?.runtimeImage, projectData?.releaseSource?.imageTemplate]));
+  const hasServiceRuntime = servicesData.services.some((service) => service.enabled);
+  const canUpdateRuntime = projectData?.activeDeploymentId && (hasServiceRuntime ||
+    projectData?.runtimeMode !== "bare");
   // The Openship control-plane self-app has no deployable source and updates
   // itself via the CLI — redeploy/self-update controls would only 403, so hide them.
   const isSelfApp = projectData?.appTemplateId === "openship";
@@ -80,25 +90,17 @@ export const Deployments = () => {
     };
   }, [projectData?.id, isBlocked, projectData?.latestDeploymentId]);
 
-  /**
-   * Redeploy = take the project's CURRENT saved configuration + env vars, pull
-   * the latest commit, and create a new version. There is NO wizard and NO
-   * reconfiguration here — config edits live in the Runtime tab. This is the
-   * exact snapshot-current-config path the webhook uses (triggerDeployment), so
-   * manual / webhook / single-entry redeploys all behave identically. We pass
-   * forceAll because a manual redeploy has no changed-files signal to scope by,
-   * so it rebuilds every service (a no-op for single-app projects). On success
-   * we land on the build screen for the new version.
-   */
+  // Redeploy saved settings against the latest source. Source changes stop at
+  // the shared review gate, then retry this same operation after explicit review.
   const runRedeploy = React.useCallback(
-    async (mode: "smart" | "all" | "refresh" | "update" = "smart") => {
+    async function runRedeploy(mode: "smart" | "all" | "refresh" | "update" = "smart", composeRevision?: string): Promise<void> {
       if (!projectData?.id) return;
       setIsRedeploying(true); // drive the loading state for menu paths too
       try {
         if (mode === "update") {
           // Image updates must force-pull the tag through the existing update
           // operation; a normal rebuild can reuse the currently running image.
-          const res = await updatesApi.apply(projectData.id);
+          const res = await updatesApi.apply(projectData.id, composeRevision ? { composeRevision } : undefined);
           openTriggeredBuild(
             router,
             { data: { deployment: { id: res.data?.deployment_id } } },
@@ -112,9 +114,14 @@ export const Deployments = () => {
             : mode === "refresh"
               ? { projectId: projectData.id, refresh: true }
               : { projectId: projectData.id, smartRoute: true };
-        const res = await deployApi.trigger(body);
+        const res = await deployApi.trigger({ ...body, ...(composeRevision && { composeRevision }) });
         openTriggeredBuild(router, res, projectData.id);
       } catch (error) {
+        if (composeRevision && !isAbortError(error)) { setIsRedeploying(false); throw error; }
+        if (showComposeReview(error, (revision) => runRedeploy(mode, revision))) {
+          setIsRedeploying(false);
+          return;
+        }
         if (showCloudPricing(error, () => runRedeploy(mode))) {
           setIsRedeploying(false);
           return;
@@ -145,11 +152,11 @@ export const Deployments = () => {
         setIsRedeploying(false); // success navigates away; only clear on failure
       }
     },
-    [projectData?.id, router, showToast, showCloudPricing, t],
+    [projectData?.id, router, showToast, showCloudPricing, showComposeReview, t],
   );
 
   const handleRedeploy = async () => {
-    if (!projectData?.id || isRedeploying) return;
+    if (!projectData?.id || isRedeploying || runtimeUpdate.updating) return;
 
     setIsRedeploying(true);
     try {
@@ -245,7 +252,7 @@ export const Deployments = () => {
             <button
               type="button"
               onClick={() => void handleRedeploy()}
-              disabled={isRedeploying}
+              disabled={isRedeploying || runtimeUpdate.updating}
               className="rounded-lg bg-danger-solid px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-danger-solid/90 disabled:opacity-60"
             >
               {isRedeploying ? t.projects.redeploy.deploying : t.projects.deployBlocked.redeploy}
@@ -308,7 +315,7 @@ export const Deployments = () => {
             <button
               type="button"
               onClick={handleRedeploy}
-              disabled={isRedeploying}
+              disabled={isRedeploying || runtimeUpdate.updating}
               className="rounded-lg bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
             >
               {isRedeploying ? t.projects.redeploy.deploying : t.projects.redeploy.redeployLatest}
@@ -344,7 +351,7 @@ export const Deployments = () => {
             <button
               type="button"
               onClick={handleRedeploy}
-              disabled={isRedeploying}
+              disabled={isRedeploying || runtimeUpdate.updating}
               className="rounded-lg bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
             >
               {isRedeploying ? t.projects.redeploy.deploying : t.projects.redeploy.deployVersion}
@@ -353,7 +360,11 @@ export const Deployments = () => {
         />
       )}
 
-      {!isSelfApp && availableUpdate?.mode === "image" && (
+
+      {!isSelfApp && <RuntimeImageUpdateNotice result={runtimeUpdate.checkResult}
+        busy={isRedeploying || runtimeUpdate.updating} onRefresh={runtimeUpdate.update} />}
+
+      {!isSelfApp && availableUpdate?.mode === "image" && !runtimeUpdate.checkResult?.images.some((image) => image.status === "update_available") && (
         <WarningCallout
           title={t.projectSettings.appSource.updateAvailable}
           description={availableUpdate.services?.filter((service) => service.behind)
@@ -362,7 +373,7 @@ export const Deployments = () => {
             <button
               type="button"
               onClick={() => runRedeploy("update")}
-              disabled={isRedeploying}
+              disabled={isRedeploying || runtimeUpdate.updating}
               className="rounded-lg bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
             >
               {isRedeploying ? t.projects.redeploy.deploying : t.projectSettings.appSource.update}
@@ -395,25 +406,29 @@ export const Deployments = () => {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 onClick={handleRedeploy}
-                disabled={isRedeploying}
+                disabled={isRedeploying || runtimeUpdate.updating}
                 className="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/50"
               >
                 {isRedeploying
                   ? t.projects.redeploy.deployingButton
                   : t.projects.redeploy.redeployProject}
               </button>
-              <DropdownMenu
-                align="right"
-                disabled={isRedeploying}
-                triggerClassName="inline-flex items-center justify-center rounded-xl border border-border/60 bg-muted/30 p-2.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                trigger={<UiIcon name="chevron-down" className="size-4" />}
+              <RuntimeRedeployMenu
+                size="default"
+                runtime={runtimeUpdate}
+                supported={!!canUpdateRuntime}
+                disabled={isRedeploying || runtimeUpdate.updating}
                 actions={[
-                  {
-                    id: "refresh",
-                    label: t.projects.redeploy.refreshEnv,
-                    icon: <UiIcon name="refresh" className="size-4" />,
-                    onClick: () => runRedeploy("refresh"),
-                  },
+                  ...(canRefreshProjectEnvironment(projectData, servicesData.services)
+                    ? [
+                        {
+                          id: "refresh",
+                          label: t.projects.redeploy.refreshEnv,
+                          icon: <UiIcon name="refresh" className="size-4" />,
+                          onClick: () => runRedeploy("refresh"),
+                        },
+                      ]
+                    : []),
                   ...(hasMultipleServices
                     ? [
                         {

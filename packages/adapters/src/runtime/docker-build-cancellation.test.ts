@@ -1,7 +1,9 @@
+import { stubProtectedBuildWorker } from "../../test/fixtures/remote-build-worker";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { diagnosticError, errorReporter } from "@repo/core/diagnostics";
 import type { BuildConfig, CommandExecutor } from "../types";
 import { BuildLogger } from "./build-pipeline";
 import { DockerRuntime, packBuildContext } from "./docker";
@@ -59,6 +61,9 @@ function buildConfig(sessionId: string): BuildConfig {
 // one test's cancel pre-abort another's build.
 describe("DockerRuntime build cancellation", () => {
   function runtimeWith(executor: CommandExecutor, extra?: Record<string, unknown>) {
+    const hostExec = executor.exec.bind(executor);
+    executor.exec = vi.fn(async (command, options) => command.includes("df -Pk")
+      ? "104857600 52428800\n100000\n" : hostExec(command, options));
     const verifyImageBuilt = vi.fn(async () => {});
     const cloneSourceOnRemote = vi.fn(async () => {});
     const runtime = Object.create(DockerRuntime.prototype) as DockerRuntime &
@@ -68,6 +73,7 @@ describe("DockerRuntime build cancellation", () => {
       transport: { kind: "ssh", description: "test ssh" },
       systemManager: null,
       _docker: {
+        modem: { dial: (_options: unknown, callback: (error: unknown, data: unknown) => void) => callback(null, {}) },
         listContainers: vi.fn(async () => []),
       },
       cloneSourceOnRemote,
@@ -78,6 +84,7 @@ describe("DockerRuntime build cancellation", () => {
       verifyImageBuilt,
       ...extra,
     });
+    stubProtectedBuildWorker(runtime);
     return { runtime, verifyImageBuilt, cloneSourceOnRemote };
   }
 
@@ -308,6 +315,33 @@ describe("DockerRuntime build cancellation", () => {
     expect(executor.streamExec).not.toHaveBeenCalled();
   });
 
+  it("masks batch failures before diagnostic reporting without losing the original internal cause", async () => {
+    const secret = "example-private-".repeat(150);
+    const cause = new Error(`remote build failed: ${secret}`, { cause: new Error(secret) });
+    const executor = {
+      exec: vi.fn(async () => ""),
+      streamExec: vi.fn(async () => { throw cause; }),
+    } as unknown as CommandExecutor;
+    const { runtime } = runtimeWith(executor);
+    const enabled = vi.spyOn(errorReporter, "isEnabled").mockReturnValue(true);
+    const capture = vi.spyOn(errorReporter, "capture").mockReturnValue("test-event");
+    try {
+      const result = await runtime.buildImages([{
+        serviceName: "api",
+        config: { ...buildConfig("secret-failure-batch-api"), envVars: { PRIVATE_VALUE: secret } },
+        logger: new BuildLogger(),
+      }], new BuildLogger());
+      expect(result[0]?.result).toMatchObject({
+        status: "failed", errorMessage: "Docker build failed: remote build failed: ***", errorCause: cause,
+      });
+      expect(capture).toHaveBeenCalled();
+      expect(JSON.stringify(capture.mock.calls.map(([error]) => diagnosticError(error)))).not.toContain("example-private-");
+    } finally {
+      capture.mockRestore();
+      enabled.mockRestore();
+    }
+  });
+
   it("returns cancelled when the cancel lands during a static service's extract", async () => {
     const executor = {
       exec: vi.fn(async () => ""),
@@ -342,6 +376,28 @@ describe("DockerRuntime build cancellation", () => {
     expect(results[0]!.result).toMatchObject({ status: "cancelled" });
     // No imageRef: the host dir must not be handed to the deploy phase.
     expect(results[0]!.result.imageRef).toBeUndefined();
+  });
+
+  it("refuses controller-side static extraction when a Cloud destination executor is unavailable", async () => {
+    const config = buildConfig("session-cloud-static-no-executor");
+    const extractDocRootViaDaemon = vi.fn();
+    const { runtime } = runtimeWith({ exec: vi.fn() } as never, {
+      transport: { kind: "cloud", description: "test Cloud" },
+      connectionOptions: {},
+      build: vi.fn(async () => ({ status: "deploying", imageRef: "openship/static:fixture" })),
+      extractDocRootViaDaemon,
+      removeImage: vi.fn(async () => {}),
+    });
+    vi.stubEnv("CLOUD_MODE", "true");
+    try {
+      await expect(runtime.buildStaticToHost(config, "/tmp/unused-cloud-output")).resolves.toMatchObject({
+        status: "failed",
+        errorCause: { code: "LOCAL_HOST_ACCESS_DENIED" },
+      });
+      expect(extractDocRootViaDaemon).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("returns cancelled when the cancel lands during buildStaticToHost's extract", async () => {

@@ -11,6 +11,7 @@ import "fumadocs-ui/style.css";
 // reset), so it registers Gellix in this isolated docs document without pulling
 // the marketing globals into the fumadocs build.
 import "../../styles/fonts.css";
+import "../../styles/theme.css";
 // Docs-only tweaks layered after fumadocs' stylesheet (e.g. sidebar cursor).
 import "../../styles/docs-overrides.css";
 
@@ -23,7 +24,7 @@ const FONT_SANS = "'Gellix', 'SF Arabic', system-ui, -apple-system, sans-serif";
 export const metadata: Metadata = {
   // Docs pages set only relative OG/canonical URLs; this resolves them.
   metadataBase: new URL(SITE_URL),
-  title: { default: "Openship Docs", template: "%s – Openship" },
+  title: { default: "OpenShip Docs", template: "%s – OpenShip" },
   robots: { index: true, follow: true },
 };
 
@@ -34,11 +35,7 @@ export const viewport: Viewport = {
 
 export default function DocsRootLayout({ children }: { children: ReactNode }) {
   return (
-    <html
-      lang="en"
-      suppressHydrationWarning
-      style={{ "--font-sans": FONT_SANS } as CSSProperties}
-    >
+    <html lang="en" suppressHydrationWarning style={{ "--font-sans": FONT_SANS } as CSSProperties}>
       <head>
         <link rel="icon" href="/favicon.ico" sizes="any" />
       </head>

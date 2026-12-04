@@ -72,6 +72,7 @@ export {
   restoreDatabase,
   DUMP_FORMAT_VERSION,
   PkCollisionError,
+  RestoreSchemaError,
   ENCRYPTED_COLUMNS,
   EXCLUDED_TABLES,
   topoOrderedTables,
@@ -109,6 +110,7 @@ export {
   normalizeComposeRoutingFields,
   toComposeSpec,
   composeSpecsEqual,
+  composeValuesEqual,
   reconcileComposeSpec,
   unresolvedComposeEnvironmentKeys,
   composeSpecDiff,
@@ -144,7 +146,7 @@ export {
   type NewDeployment,
   type BuildSession,
   type NewBuildSession,
-  type DeploymentResourceChanges,
+  type DeploymentResourceChanges, type DeploymentRoleChanges,
   type Domain,
   type NewDomain,
   type DnsCredential,
@@ -287,3 +289,18 @@ export {
 export type { CloudBuildActivity } from "./schema/cloud-build-activity";
 export { createCloudBuildActivityRepo, reserveCloudBuildActivity, type CloudBuildActivityIdentity, type CloudBuildResources } from "./repos/cloud-build-activity.repo";
 export { createDeploymentCheckRepo, type DeploymentCheck } from "./repos/deployment-check.repo";
+
+export type { IngressConnection, IngressHostname } from "./repos/ingress.repo";
+
+export { createPullRequestPreviewRepo, type PullRequestPreview } from "./repos/pull-request-preview.repo";
+
+export type { AutomaticBuildCancellation } from "./repos/deployment.repo";
+
+export type { AssistantRow, AssistantOwner, AssistantConnectionRow } from "./repos/assistant.repo";
+export type { AssistantAutomationRow, AssistantAutomationRunRow } from "./repos/assistant-automations.repo";
+
+export type { ChatAppConnection, ChatAppIdentity, ChatAppThread, ChatAppReceipt } from "./repos/chat-apps.repo";
+
+export type { AssistantAgentRow } from "./repos/assistant-agents.repo";
+
+export type { MailChangeIntent, DedicatedMailOrder } from "./schema/managed-mail";

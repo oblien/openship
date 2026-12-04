@@ -23,7 +23,7 @@
     "clear": "Clear filters"
   },
   "scopes": {
-    "platform": "Openship",
+    "platform": "OpenShip",
     "server": "Servers",
     "project": "Projects",
     "domain": "Domains"
@@ -39,6 +39,7 @@
     "prompt": "Waiting for a decision",
     "partial_decision": "Partial release",
     "routing_unsynced": "Routing not synced",
+    "runtime_health": "Service health",
     "domain_unverified": "Domain not verified",
     "ssl_error": "Certificate problem",
     "port_advisory": "Port advisory",
@@ -97,6 +98,8 @@
     "rescanPartial": "Re-scan finished, {n} check(s) have incomplete coverage",
     "rescanFailed": "Re-scan failed",
     "resolved": "Done",
+    "updateResolved": "Update finished: {name}",
+    "updatesResolved": "Updates finished ({count}): {names}",
     "resolveFailed": "Couldn't apply that fix",
     "confirmDestructive": "This has a side effect that can't be undone. Continue?"
   },
@@ -105,12 +108,12 @@
     "offlineHint": "Displayed status may be out of date. Reconnect to refresh it.",
     "retryStatus": "Retry status",
     "recheck": "Recheck",
-    "unknownHealth": "Container health is unknown until Openship can reach this server.",
-    "monitoringHint": "Openship cannot reach the affected servers. Their current health is unknown.",
+    "unknownHealth": "Container health is unknown until OpenShip can reach this server.",
+    "monitoringHint": "OpenShip cannot reach the affected servers. Their current health is unknown.",
     "details": "Technical details",
     "mailTitle": "Mail status unavailable",
-    "mailHint": "Openship could not verify this mail server. It may still be running. Check the connection and retry.",
-    "apiTitle": "Can’t reach Openship",
+    "mailHint": "OpenShip could not verify this mail server. It may still be running. Check the connection and retry.",
+    "apiTitle": "Can’t reach OpenShip",
     "apiHint": "Status updates may be delayed."
   },
   "actionLabels": {
@@ -153,7 +156,7 @@
     "requestTimeout": "Request timed out. The server took too long to respond.",
     "requestCancelled": "Request cancelled.",
     "requestFailed": "Request failed.",
-    "networkUnreachable": "Cannot reach Openship. Check the connection and server availability.",
+    "networkUnreachable": "Cannot reach OpenShip. Check the connection and server availability.",
     "hostUnreachable": "Host is not reachable",
     "sshConnectionRefused": "SSH connection refused"
   },
@@ -169,7 +172,7 @@
       "descCannotManage": "An instance administrator can enable automatic checks.",
       "scheduleEveryMinute": "Every minute",
       "scheduleCustom": "Custom schedule",
-      "runsWhileOpen": "Keep Openship running",
+      "runsWhileOpen": "Keep OpenShip running",
       "runsInBackground": "Runs in the background",
       "saving": "Saving…",
       "disable": "Disable monitoring",

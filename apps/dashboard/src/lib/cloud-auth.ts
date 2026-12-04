@@ -1,10 +1,10 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { getCloudApiOrigin, getCloudDashboardUrl } from "@/lib/api/urls";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { isInvitationClaimPath } from "@repo/core";
+import { isInvitationClaimPath, isRepositoryDeployPath } from "@repo/core";
 
 export const DESKTOP_CLOUD_FLOW = "desktop-cloud";
-const DEFAULT_APP_NAME = "Openship Desktop";
+const DEFAULT_APP_NAME = "OpenShip Desktop";
 const DEFAULT_POLL_INTERVAL_MS = 2000;
 
 type SearchParamsLike = {
@@ -206,8 +206,8 @@ export function getPostAuthRedirect(searchParams: SearchParamsLike) {
  *   - Must be a relative path starting with a single `/`.
  *   - Must NOT start with `//` (protocol-relative URLs).
  *   - Path must match an allowlisted auth continuation. Invitation claims are
- *     accepted only in the exact `/accept-invite/<opaque-id>` shape. App install
- *     and plan purchases also have exact paths. A pricing selection continues
+ *     accepted only in the exact `/accept-invite/<opaque-id>` shape. App installs,
+ *     canonical repository slugs, plan purchases and migration entry also have exact paths. A pricing selection continues
  *     only after authentication and live offer validation. Arbitrary dashboard
  *     paths are not accepted.
  *
@@ -218,7 +218,7 @@ export function getPostAuthRedirect(searchParams: SearchParamsLike) {
 export function validateReturnTo(input: string | null): string | null {
   if (!input) return null;
   if (typeof input !== "string") return null;
-  if (input.length > 512) return null;
+  if (input.length > 8192) return null;
   // Must start with exactly one slash — `//evil.example` is a
   // protocol-relative URL that browsers resolve cross-origin.
   if (!input.startsWith("/")) return null;
@@ -231,6 +231,11 @@ export function validateReturnTo(input: string | null): string | null {
   // Split off any query/fragment for the prefix check, but keep them on
   // the returned value so the consent page reloads with its params.
   const pathOnly = input.split(/[?#]/)[0];
+  // Repository links can carry a percent-encoded branch. Only a canonical repo
+  // slug gets the larger bound; local paths and project overrides are excluded.
+  // Better Auth 1.7 carries a larger signed OAuth query through MCP consent/login.
+  const isRepositoryDeploy = isRepositoryDeployPath(pathOnly);
+  if (input.length > (isRepositoryDeploy ? 2048 : 512) && pathOnly !== "/mcp/authorize") return null;
   const isInvitationClaim = isInvitationClaimPath(pathOnly);
   // `/mcp/authorize` is here for the same reason as `/cloud-authorize`: it's a
   // consent page for an ALREADY-authenticated visitor that sends the user to
@@ -241,8 +246,16 @@ export function validateReturnTo(input: string | null): string | null {
   const ALLOWED_PREFIXES = ["/cloud-authorize", "/mcp/authorize", "/"];
   const isAllowed =
     isInvitationClaim ||
+    isRepositoryDeploy ||
     /^\/apps\/new\/[A-Za-z0-9][A-Za-z0-9_-]*$/.test(pathOnly) ||
     pathOnly === "/billing/plans" ||
+    // Customer email links reopen the ticket form or the specified workspace's billing page.
+    input === "/support?new=1" ||
+    /^\/billing\/(?:payment|manage|overview)\?organizationId=[\w-]+(?:&workspaceId=[\w-]+)?$/.test(input) ||
+    /^\/resources\?product=email(?:&serviceId=[\w-]+)?&organizationId=[\w-]+(?:&tab=payment)?$/.test(input) ||
+    pathOnly === "/emails" ||
+    input === "/library" ||
+    pathOnly === "/library/migrate" ||
     pathOnly === "/cloud-billing" ||
     ALLOWED_PREFIXES.some((prefix) => {
       if (prefix === "/") return pathOnly === "/";

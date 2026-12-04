@@ -7,7 +7,8 @@
 
 import { assertRuntimeVersionTarget, normalizeRuntimeImageOverride, runtimeProjectUpdate, resolveRuntimeImages, ValidationError } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import * as githubService from "../github/github.service";
+import { gitRepository } from "../git/provider";
+import type { GitReadOptions, GitRepositoryRef } from "../git/types";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { MANIFEST_FILES, type RepoFile, type StackResult } from "../../lib/stack-detector";
 import {
@@ -48,12 +49,18 @@ import {
   type OpenshipResources,
   type OpenshipReadiness,
   type OpenshipMonorepoApp,
+  type StackRole,
+  type StackDefinition,
   type ComposeAdvanced,
   type WorkloadType,
   resolveTierResources,
+  STACKS,
+  resolveStackRoles,
+  runtimeRoleDefinition,
+  collectDependencies,
 } from "@repo/core";
 import { env } from "../../config/index";
-import { createGitHubReader, type ProjectReader } from "./project-reader";
+import { createGitReader, type ProjectReader } from "./project-reader";
 import { ComposeConfigurationError } from "./compose-configuration-error";
 
 const PREPARE_FILE_CONTENTS = [
@@ -74,15 +81,15 @@ const COMPOSE_FILES = [
 ] as const;
 
 export type Source =
-  | {
-      source: "github";
+  | (({ source: "github" } | { source: "git"; provider: string }) & {
+      serverId?: string;
       owner: string;
       repo: string;
       branch?: string;
-      /** Request-scoped context — required when source === "github" so
+      /** Request-scoped context — required for remote sources so
        *  getRepository can resolve org-scoped install + cache keys.
        *  Optional in the type for back-compat with old callers; the
-       *  github resolver throws when it's missing. */
+       *  provider resolver throws when it's missing. */
       ctx?: RequestContext;
       /** See {@link ResolveOptions.composePath}. */
       composePath?: string;
@@ -92,7 +99,7 @@ export type Source =
       env?: Record<string, string>;
       /** See {@link ResolveOptions.expectCompose}. */
       expectCompose?: boolean;
-    }
+    })
   | {
       source: "local";
       path: string;
@@ -104,7 +111,7 @@ export type Source =
       expectCompose?: boolean;
     };
 
-export interface ResolveOptions {
+export interface ResolveOptions extends GitReadOptions {
   /**
    * Where the compose file lives when it is NOT at the auto-detected project
    * root — either the file itself (`"deploy/stack.yml"`, which also covers
@@ -294,6 +301,14 @@ export interface ProjectInfo {
    * Absent means no release phase, which is the default for every project.
    */
   releaseCommands?: string[];
+  /**
+   * Declared runtime roles (queue workers, a scheduler) that run from the same
+   * image as the web app. Absent means web only; a declared `[]` means
+   * explicitly no roles, which is why the overlay tests for presence.
+   */
+  roles?: StackRole[];
+  /** Matching framework suggestions. Enabling a role always requires an explicit selection. */
+  rolePresets?: StackRole[];
   /**
    * What the selected `openship.json` parse REFUSED, when it refused anything (#641).
    * Advisory only: an invalid config has never failed a scan or a deploy, it just
@@ -485,15 +500,19 @@ function splitDomain(host: string): {
  */
 function toAdvancedResources(
   r: OpenshipResources | undefined,
-): { cpuCores?: number; memoryMb?: number } | undefined {
+): { cpuCores?: number; memoryMb?: number; swapDisabled?: boolean } | undefined {
   if (!r) return undefined;
   const base = r.tier ? resolveTierResources(r.tier) : undefined;
   const cpuCores = r.cpuCores ?? base?.cpuCores;
   const memoryMb = r.memoryMb ?? base?.memoryMb;
-  if (cpuCores === undefined && memoryMb === undefined) return undefined;
+  const swapDisabled = r.swapDisabled;
+  if (cpuCores === undefined && memoryMb === undefined && swapDisabled === undefined) {
+    return undefined;
+  }
   return {
     ...(cpuCores !== undefined && { cpuCores }),
     ...(memoryMb !== undefined && { memoryMb }),
+    ...(swapDisabled !== undefined && { swapDisabled }),
   };
 }
 
@@ -607,6 +626,8 @@ function applyOpenshipOverlay(info: ProjectInfo, config: OpenshipConfig | undefi
   if (config.readiness) info.readiness = config.readiness;
   // Declared `[]` is meaningful (release phase off), so test for presence.
   if (config.releaseCommands) info.releaseCommands = config.releaseCommands;
+  // Same presence test: a declared `[]` opts out of the stack's role presets.
+  if (config.roles) info.roles = config.roles;
 
   // Declared compose services replace detection: the project IS a services
   // project. runtimeMode="docker" then falls out of buildProductionProjectInput's
@@ -708,6 +729,13 @@ export function projectInfoToScanResponse(result: ProjectInfo, options: SourceSc
     ...(publicInfo.resources && { resources: publicInfo.resources }),
     ...(publicInfo.readiness && { readiness: publicInfo.readiness }),
     ...(publicInfo.releaseCommands && { releaseCommands: publicInfo.releaseCommands }),
+    // parseRoles rejects kind "web", which the wire contract's `kind` also excludes.
+    ...(publicInfo.roles && {
+      roles: publicInfo.roles as (StackRole & { kind: "worker" | "scheduler" })[],
+    }),
+    ...(publicInfo.rolePresets && {
+      rolePresets: publicInfo.rolePresets as (StackRole & { kind: "worker" | "scheduler" })[],
+    }),
     ...(publicInfo.configDiagnostics && { configDiagnostics: publicInfo.configDiagnostics }),
     ...(publicInfo.rootEnv &&
       Object.keys(publicInfo.rootEnv).length > 0 && {
@@ -732,6 +760,51 @@ async function readProjectSnapshot(
 ): Promise<ProjectRootSnapshotInput> {
   const normalizedRootDirectory = normalizeProjectRootDirectory(rootDirectory);
   const files = await reader.listDirectory(normalizedRootDirectory);
+  // Detectors can declare nested markers (for example bin/rails). Read their
+  // names beside an existing root marker, without walking or exposing contents.
+  // The same listing provides file gates for that stack's role suggestions.
+  const names = new Set(files.map((file) => file.name.toLowerCase()));
+  const nested = [
+    ...new Set(
+      Object.values(STACKS).flatMap((stack: StackDefinition) => {
+        if (
+          !stack.detection?.rootMarkers?.some(
+            (marker) => !marker.includes("/") && names.has(marker.toLowerCase()),
+          )
+        )
+          return [];
+        return [
+          ...stack.detection.rootMarkers,
+          ...(stack.defaultRoles ?? []).flatMap((role) => [
+            ...(role.when?.files ?? []),
+            ...(role.unless?.files ?? []),
+          ]),
+        ].filter((name) => name.includes("/") && names.has(name.split("/")[0].toLowerCase()));
+      }),
+    ),
+  ];
+  const parents = [...new Set(nested.map((name) => name.slice(0, name.lastIndexOf("/"))))];
+  const children = new Map(
+    await Promise.all(
+      parents.map(
+        async (parent) =>
+          [
+            parent,
+            await reader.listDirectory(joinProjectPath(normalizedRootDirectory, parent)),
+          ] as const,
+      ),
+    ),
+  );
+  for (const name of nested) {
+    const slash = name.lastIndexOf("/");
+    if (
+      children
+        .get(name.slice(0, slash))
+        ?.some((file) => file.name === name.slice(slash + 1) && file.type !== "dir")
+    ) {
+      files.push({ name, type: "file" });
+    }
+  }
   const packageJson = await reader.readJson(
     joinProjectPath(normalizedRootDirectory, "package.json"),
   );
@@ -841,12 +914,17 @@ export async function resolveSourceEnvFromReader(
   rootDirectory = "",
 ): Promise<ProjectSourceEnv> {
   const normalizedRoot = normalizeProjectRootDirectory(rootDirectory);
-  const rootFiles = await reader.listDirectory("");
-  const openshipName = rootFiles.find(
-    (file) => file.type !== "dir" && file.name.toLowerCase() === "openship.json",
-  )?.name;
+  const findOpenship = async (dir: string) =>
+    (await reader.listDirectory(dir)).find(
+      (file) => file.type !== "dir" && file.name.toLowerCase() === "openship.json",
+    )?.name;
+  // Same manifest choice as resolveFromReader: the app folder's openship.json by
+  // presence, else the repository root's, so the scan and the deploy agree.
+  const appOpenship = normalizedRoot ? await findOpenship(normalizedRoot) : undefined;
+  const openshipName = appOpenship ?? (await findOpenship(""));
+  const openshipDir = appOpenship ? normalizedRoot : "";
   const [openshipContent, envContent] = await Promise.all([
-    openshipName ? reader.readText(openshipName) : undefined,
+    openshipName ? readProjectText(reader, openshipDir, openshipName) : undefined,
     readProjectText(reader, normalizedRoot, ".env"),
   ]);
   const openship = extractOpenshipConfig(
@@ -891,11 +969,12 @@ async function readComposeText(
  * Both paths converge on detectStack and return the same ProjectInfo shape.
  */
 export async function resolveProjectInfo(input: Source): Promise<ProjectInfo> {
-  if (input.source === "github") {
+  if (input.source !== "local") {
     if (!input.ctx) {
       throw new Error("resolveProjectInfo(github): ctx is required");
     }
-    return resolveFromGitHub(input.ctx, input.owner, input.repo, input.branch, {
+    return resolveFromGit(input.ctx, sourceRepositoryRef(input), input.branch, {
+      serverId: input.serverId,
       composePath: input.composePath,
       rootDirectory: input.rootDirectory,
       env: input.env,
@@ -926,17 +1005,13 @@ export async function resolveProjectSourceEnv(
   input: Source,
   rootDirectory = "",
 ): Promise<ProjectSourceEnv> {
-  if (input.source === "github") {
+  if (input.source !== "local") {
     if (!input.ctx) {
       throw new Error("resolveProjectSourceEnv(github): ctx is required");
     }
-    const branch =
-      input.branch?.trim() ||
-      (await githubService.getRepository(input.ctx, input.owner, input.repo)).default_branch;
-    return resolveSourceEnvFromReader(
-      createGitHubReader(input.ctx, input.owner, input.repo, branch),
-      rootDirectory,
-    );
+    const repository = gitRepository(input.ctx, sourceRepositoryRef(input), { serverId: input.serverId });
+    const branch = input.branch?.trim() || (await repository.info()).default_branch;
+    return resolveSourceEnvFromReader(createGitReader(repository, branch), rootDirectory);
   }
 
   if (env.CLOUD_MODE) {
@@ -1005,6 +1080,11 @@ export async function resolveFromReader(
   opts: ResolveOptions = {},
 ): Promise<ProjectInfo> {
   const rootSnapshot = await readProjectSnapshot(reader, opts.rootDirectory);
+  if (opts.rootDirectory !== undefined && rootSnapshot.files.length === 0) {
+    throw new ValidationError(
+      "The selected app folder is empty or could not be read. Check the folder and repository access, then try again.",
+    );
+  }
   // A saved build directory need not contain the project's manifest: existing
   // projects can declare services, env, and composePath at the repository root.
   // Prefer a subfolder manifest by presence, not parse success, so a malformed
@@ -1026,7 +1106,7 @@ export async function resolveFromReader(
   const declaredComposePath = opts.composePath?.trim() || openship.config?.composePath?.trim();
   const root = declaredComposePath
     ? await resolveDeclaredRoot(reader, declaredComposePath)
-    : rootSnapshot.rootDirectory
+    : opts.rootDirectory !== undefined
       ? {
           selected: buildProjectRootSnapshot(rootSnapshot),
           monorepo: null,
@@ -1087,6 +1167,22 @@ export async function resolveFromReader(
     }
   }
   const overlaid = applyOpenshipOverlay(info, openship.config);
+  // A scan suggests roles; it must not start a queue or scheduler implicitly,
+  // including when the destination cannot run roles. Explicit [] is an opt-out.
+  const presets = (STACKS[overlaid.stack] as StackDefinition).defaultRoles;
+  if (
+    overlaid.roles === undefined &&
+    presets?.length &&
+    !overlaid.services?.length &&
+    !root.monorepo
+  ) {
+    const roles = resolveStackRoles({
+      defaultRoles: presets,
+      deps: Object.keys(collectDependencies(root.selected.fileContents, "roles")),
+      files: root.selected.files.map((file) => file.name),
+    });
+    if (roles.length) overlaid.rolePresets = roles.map(runtimeRoleDefinition);
+  }
   // Log both syntax diagnostics and overrides rejected by workspace discovery.
   // Scans expose the same diagnostics to SDK, CLI and dashboard callers.
   if (overlaid.configDiagnostics) {
@@ -1096,7 +1192,7 @@ export async function resolveFromReader(
     );
   }
 
-  if (root.declaredComposePath || rootSnapshot.rootDirectory) {
+  if (root.declaredComposePath || opts.rootDirectory !== undefined) {
     // The compose directory IS this project's root — it anchors every relative
     // `build:` context. A saved project directory is authoritative too; neither
     // can be relocated by an openship.json default after the source was read.
@@ -1108,32 +1204,26 @@ export async function resolveFromReader(
   return overlaid;
 }
 
-async function resolveFromGitHub(
+function sourceRepositoryRef(input: Exclude<Source, { source: "local" }>): GitRepositoryRef {
+  return { provider: input.source === "github" ? "github" : input.provider, namespace: input.owner, name: input.repo };
+}
+
+async function resolveFromGit(
   ctx: RequestContext,
-  owner: string,
-  repo: string,
+  ref: GitRepositoryRef,
   branch?: string,
   opts: ResolveOptions = {},
 ): Promise<ProjectInfo> {
-  const repository = await githubService.getRepository(ctx, owner, repo, {
-    withBranches: true,
-  });
+  const repository = gitRepository(ctx, ref, { serverId: opts.serverId });
+  const info = await repository.info({ withBranches: true });
   const requestedBranch = branch?.trim();
-  const selectedBranch = requestedBranch || repository.default_branch;
+  const selectedBranch = requestedBranch || info.default_branch;
 
-  if (requestedBranch) {
-    const head = await githubService.getLatestCommit(ctx, owner, repo, selectedBranch);
-    if (!head) {
-      throw new Error(`Branch "${selectedBranch}" was not found for ${owner}/${repo}`);
-    }
+  if (requestedBranch && !await repository.latestCommit(selectedBranch)) {
+    throw new Error(`Branch "${selectedBranch}" was not found for ${ref.namespace}/${ref.name}`);
   }
 
-  return resolveFromReader(
-    createGitHubReader(ctx, owner, repo, selectedBranch),
-    repository,
-    selectedBranch,
-    opts,
-  );
+  return resolveFromReader(createGitReader(repository, selectedBranch), info, selectedBranch, opts);
 }
 
 function toProjectInfo(

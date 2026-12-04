@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { newServerBillingHref } from "./billing-links";
+import { deploySetupHref, parseDeploySource } from "@repo/core";
 
 vi.mock("@/lib/api/urls", () => ({
   getCloudApiOrigin: () => "https://api.openship.io",
@@ -13,6 +15,30 @@ import {
   authContinuationHref,
   emailVerificationHref,
 } from "./cloud-auth";
+
+it("keeps a repository button's source, branch, referral and destination through auth links", () => {
+  const source = parseDeploySource({ repo: "https://github.com/owner/repository", branch: "release/v2" });
+  const returnTo = deploySetupHref(source, "server", "AF-COMMUNITY");
+  for (const route of ["/login", "/register"] as const) {
+    const params = new URLSearchParams({ returnTo });
+    const auth = new URL(buildAuthPageHref(route, params), "https://app.openship.io");
+    expect(auth.searchParams.get("returnTo")).toBe(returnTo);
+    expect(getPostAuthRedirect(auth.searchParams)).toBe(returnTo);
+  }
+  for (const decoded of ["local:/etc/passwd", "upload:session", "project:existing", "repo:v2:{}", "owner/repo/../extra"]) {
+    expect(validateReturnTo(`/deploy/${Buffer.from(decoded).toString("base64url")}`)).toBeNull();
+  }
+  expect(validateReturnTo(`/deploy/b3duZXIvcmVwbw/../../settings`)).toBeNull();
+  expect(validateReturnTo(`//evil.test${returnTo}`)).toBeNull();
+});
+
+it("bounds encoded repository continuations without losing a long valid branch", () => {
+  const source = parseDeploySource({ repo: `https://github.com/owner/${"repo".repeat(20)}`, branch: `${"a/".repeat(98)}b` });
+  const returnTo = deploySetupHref(source, "cloud");
+  expect(returnTo.length).toBeGreaterThan(512);
+  expect(validateReturnTo(returnTo)).toBe(returnTo);
+  expect(validateReturnTo(`${returnTo}&junk=${"a".repeat(2048)}`)).toBeNull();
+});
 
 describe("computePkceChallenge", () => {
   it("computes the RFC 7636 S256 example without Web Crypto", async () => {
@@ -72,6 +98,58 @@ it("preserves a landing-page plan purchase through login without allowing arbitr
     expect(validateReturnTo(unsafe)).toBeNull();
 });
 
+it("only resumes the ticket form and scoped billing URLs used in customer email", () => {
+  for (const path of [
+    "/support?new=1", "/billing/payment?organizationId=org_one&workspaceId=ws_two",
+    "/resources?product=email&organizationId=org_one",
+    "/resources?product=email&serviceId=managed-mail-one&organizationId=org_one&tab=payment",
+  ]) {
+    const login = new URL(authContinuationHref("/login", path), "https://app.openship.io");
+    expect(getPostAuthRedirect(login.searchParams)).toBe(path);
+  }
+  for (const path of [
+    "/support?new=1&next=/settings", "/support?ticket=123",
+    "/billing/payment?organizationId=", "/billing/payment?organizationId=a&next=/settings",
+    "/billing/manage?organizationId=a%2Fb", "/billing/overview/extra?organizationId=a",
+    "/resources?product=email&serviceId=a%2Fb&organizationId=org_one",
+    "/resources?product=email&organizationId=org_one&next=/settings",
+    "/resources?product=email&organizationId=&tab=payment",
+  ]) expect(validateReturnTo(path)).toBeNull();
+});
+
+it.each(["monthly", "annual"] as const)("keeps a referral and %s plan through signup, verification and organization selection", (interval) => {
+  const destination = newServerBillingHref("team", { planId: "starter", interval, startCheckout: true, referralCode: "AF-PARTNER" });
+  let href = authContinuationHref("/login", destination);
+  for (const route of ["/register", "/two-factor", "/select-organization"] as const) {
+    href = buildAuthPageHref(route, new URL(href, "https://app.openship.io").searchParams);
+    expect(getPostAuthRedirect(new URL(href, "https://app.openship.io").searchParams)).toBe(destination);
+  }
+  href = emailVerificationHref("customer@example.test", new URL(href, "https://app.openship.io").searchParams);
+  expect(getPostAuthRedirect(new URL(href, "https://app.openship.io").searchParams)).toBe(destination);
+  expect(new URL(destination, "https://app.openship.io").searchParams.get("ref")).toBe("AF-PARTNER");
+});
+
+describe("repository library post-auth return", () => {
+  it.each(["/library", "/library/migrate", "/library/migrate?from=railway", "/library/migrate?from=vercel", "/library/migrate?from=server"])(
+    "preserves %s through the existing auth continuation", (destination) => {
+      let href = authContinuationHref("/login", destination);
+      for (const route of ["/register", "/two-factor", "/select-organization"] as const) {
+        href = buildAuthPageHref(route, new URL(href, "https://app.openship.io").searchParams);
+        expect(getPostAuthRedirect(new URL(href, "https://app.openship.io").searchParams)).toBe(destination);
+      }
+      href = emailVerificationHref("user@example.test", new URL(href, "https://app.openship.io").searchParams);
+      expect(getPostAuthRedirect(new URL(href, "https://app.openship.io").searchParams)).toBe(destination);
+      expect(new URL(authContinuationHref("/login", href.replace("/verify-email", "/select-organization")), "https://app.openship.io").searchParams.get("returnTo")).toBe(destination);
+    },
+  );
+
+  it.each(["https://evil.test/library/migrate", "//evil.test/library/migrate", "/library/migrate/../../settings", "/library/migrate\\evil.test", "/library/migrate%2fextra", "/library/migrate-extra", "/library/other"])(
+    "does not widen the redirect allowlist to %s", (input) => {
+      expect(validateReturnTo(input)).toBeNull();
+    },
+  );
+});
+
 describe("invitation post-auth return", () => {
   const params = (returnTo: string) => new URLSearchParams({ returnTo });
 
@@ -105,4 +183,27 @@ describe("invitation post-auth return", () => {
     for (const unsafe of ["//evil.test/cloud-billing", "/cloud-billing/../../settings", "/cloud-billing-extra", "/cloud-billing\\evil.test"])
       expect(validateReturnTo(unsafe)).toBeNull();
   });
+});
+
+it("preserves a signed MCP query through login and MFA without accepting oversized unrelated destinations", () => {
+  const query = new URLSearchParams({
+    client_id: "client",
+    redirect_uri: "https://client.example/callback",
+    scope: "openid profile email offline_access",
+    state: "s".repeat(400),
+    code_challenge: "c".repeat(43),
+    code_challenge_method: "S256",
+    resource: "https://ops.example/api/mcp",
+    sig: "signed-query",
+    exp: "2000000000",
+  });
+  const destination = `/mcp/authorize?${query}`;
+  expect(destination.length).toBeGreaterThan(512);
+  let href = authContinuationHref("/login", destination);
+  for (const route of ["/register", "/two-factor", "/login"] as const) {
+    href = buildAuthPageHref(route, new URL(href, "https://app.example").searchParams);
+    expect(getPostAuthRedirect(new URL(href, "https://app.example").searchParams)).toBe(destination);
+  }
+  expect(validateReturnTo(`/cloud-authorize?${query}`)).toBeNull();
+  expect(validateReturnTo(`/mcp/authorize?state=${"s".repeat(8192)}`)).toBeNull();
 });

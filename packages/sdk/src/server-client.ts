@@ -1,5 +1,6 @@
 import {
   ResourceIdSchema,
+  ServerMonitorFormatSchema,
   parseInput,
   ServerCollectionSchemas,
   ServerResourceSchemas,
@@ -15,6 +16,15 @@ import { createRemoteResourceOperations, createRemoteScopedOperations } from "./
 
 export function createRemoteServerOperations(http: HttpClient): ServerOperations {
   const path = (id: string) => `/system/servers/${encodeURIComponent(id)}`;
+  const installSessionQuery = (command: unknown) => {
+    const input = parseInput(ServerInstallSessionInputSchema, command ?? {});
+    const params = new URLSearchParams();
+    // Released servers read `id`; keep that wire alias while the shared public
+    // contract uses sessionId. New servers accept both without ambiguity.
+    if (input.sessionId) params.set("id", input.sessionId);
+    if (input.serverId) params.set("serverId", input.serverId);
+    return params.size ? `?${params}` : "";
+  };
   const clusterPath = (input?: unknown) =>
     `/system/clusters/${encodeURIComponent((input as { clusterId: string }).clusterId)}`;
   const networkPath = (input?: unknown) =>
@@ -32,6 +42,11 @@ export function createRemoteServerOperations(http: HttpClient): ServerOperations
   const tunnelPath = (id: string, input: unknown) =>
     path(id) + `/tunnels/${encodeURIComponent((input as { tunnelId: string }).tunnelId)}`;
   return Object.freeze({
+    async *securityRunEvents(id, runId, options = {}) {
+      parseInput(ResourceIdSchema, id);
+      parseInput(ResourceIdSchema, runId);
+      yield* http.events(path(id) + `/security/runs/${encodeURIComponent(runId)}/stream`, { signal: options.signal });
+    },
     ...createRemoteScopedOperations(http, ServerCollectionSchemas, {
       networkCapabilities: { method: "GET", path: () => "/system/networks/capabilities" },
       listNetworks: { method: "GET", path: () => "/system/networks" },
@@ -207,7 +222,14 @@ export function createRemoteServerOperations(http: HttpClient): ServerOperations
       },
     }),
     ...createRemoteResourceOperations(http, ServerResourceSchemas, {
+      security: { method: "GET", path: id => path(id) + "/security", envelope: "data" },
+      checkSecurity: { method: "POST", path: id => path(id) + "/security/check", envelope: "data" },
+      planSecurityPatch: { method: "POST", path: id => path(id) + "/security/plan", envelope: "data" },
+      applySecurityPatch: { method: "POST", path: id => path(id) + "/security/apply", envelope: "data" },
+      securityRuns: { method: "GET", path: id => path(id) + "/security/runs", envelope: "data" },
       infrastructure: { method: "GET", path: (id) => path(id) + "/infrastructure" },
+      inspectSwarm: { method: "GET", path: (id) => path(id) + "/swarm", inputLocation: "query" },
+      connectSwarm: { method: "POST", path: (id) => path(id) + "/swarm/connect" },
       inspectNetwork: { method: "POST", path: (id) => path(id) + "/network/inspect" },
       githubStatus: {
         method: "GET",
@@ -300,6 +322,8 @@ export function createRemoteServerOperations(http: HttpClient): ServerOperations
         path: (id, input) =>
           path(id) + `/modules/${encodeURIComponent((input as { module: string }).module)}/apply`,
       },
+      getEdgePages: { method: "GET", path: (id) => path(id) + "/edge-pages" },
+      updateEdgePages: { method: "PUT", path: (id) => path(id) + "/edge-pages" },
       getRateLimit: { method: "GET", path: (id) => path(id) + "/rate-limit" },
       updateRateLimit: { method: "PATCH", path: (id) => path(id) + "/rate-limit" },
       check: {
@@ -323,12 +347,7 @@ export function createRemoteServerOperations(http: HttpClient): ServerOperations
       getInstallSession: {
         method: "GET",
         inputLocation: "path",
-        path: (input) => {
-          const { sessionId } = input as { sessionId?: string };
-          return (
-            "/system/install/session" + (sessionId ? `?id=${encodeURIComponent(sessionId)}` : "")
-          );
-        },
+        path: (input) => "/system/install/session" + installSessionQuery(input),
       },
       respondToInstall: { method: "POST", path: () => "/system/install/respond" },
     }),
@@ -384,16 +403,15 @@ export function createRemoteServerOperations(http: HttpClient): ServerOperations
       });
     },
     async *installEvents(command = {}, options = {}) {
-      const input = parseInput(ServerInstallSessionInputSchema, command);
       yield* http.events(
-        "/system/install/stream" +
-          (input.sessionId ? `?id=${encodeURIComponent(input.sessionId)}` : ""),
+        "/system/install/stream" + installSessionQuery(command),
         { signal: options.signal },
       );
     },
     async *monitor(value, options = {}) {
       const id = parseInput(ResourceIdSchema, value);
-      yield* http.events(`/system/monitor/stream?serverId=${encodeURIComponent(id)}`, {
+      const format = options.format === undefined ? "" : `&format=${parseInput(ServerMonitorFormatSchema, options.format)}`;
+      yield* http.events(`/system/monitor/stream?serverId=${encodeURIComponent(id)}${format}`, {
         signal: options.signal,
       });
     },

@@ -136,6 +136,9 @@
     "dnsHint": "Les enregistrements d'envoi du fournisseur apparaissent maintenant sur l'onglet DNS. Publiez et vérifiez-les pour une délivrabilité optimale."
   },
   "overview": {
+    "calendarContacts": "Calendriers et contacts",
+    "calendarContactsDesc": "Synchronisez vos calendriers et contacts dans vos applications avec Radicale. Utilisez le nom d’hôte IMAP ci-dessus et vos comptes de messagerie existants.",
+    "calendarContactsSetup": "Configurer Radicale",
     "mailServer": "Serveur de messagerie",
     "protocolDetails": "Détails du protocole →",
     "hostname": "Nom d'hôte",
@@ -166,7 +169,7 @@
     "addMailbox": "Ajouter une boîte aux lettres",
     "addDomain": "Ajouter un domaine",
     "reviewDns": "Examiner les enregistrements DNS",
-    "legacyWebmail": "Déployé par une ancienne version d'Openship — peut être remplacé par l'application webmail, qui se met à jour avec vos versions.",
+    "legacyWebmail": "Déployé par une ancienne version d'OpenShip — peut être remplacé par l'application webmail, qui se met à jour avec vos versions.",
     "upgradeWebmail": "Remplacer le webmail"
   },
   "webmail": {
@@ -187,7 +190,7 @@
   },
   "domains": {
     "heading": "Domaines",
-    "description": "Chaque ligne correspond à une ligne dans vmail.domain sur le VPS de messagerie. Les domaines supplémentaires acceptent le courrier une fois que leur enregistrement MX pointe ici.",
+    "description": "Recevez des e-mails à des adresses de vos propres domaines.",
     "addDomain": "Ajouter un domaine",
     "editAction": "Modifier",
     "deleteAction": "Supprimer",
@@ -210,7 +213,7 @@
     "loadFailed": "Échec du chargement des domaines",
     "create": {
       "title": "Ajouter un domaine",
-      "description": "Ajoute une nouvelle entrée dans vmail.domain sur le VPS de messagerie. Assurez-vous que l'enregistrement MX de ce domaine pointe vers le serveur de messagerie avant d'y faire transiter du courrier.",
+      "description": "Ajoutez le domaine que vous souhaitez utiliser pour vos e-mails.",
       "submit": "Créer le domaine",
       "submitting": "Création…",
       "domainLabel": "Domaine",
@@ -276,7 +279,7 @@
   },
   "mailboxes": {
     "heading": "Boîtes aux lettres",
-    "description": "Chaque ligne est un compte IMAP/SMTP sur le serveur de messagerie. Les mots de passe sont hachés avec doveadm SSHA512 avant stockage.",
+    "description": "Gérez les adresses utilisées pour envoyer et recevoir des e-mails.",
     "addMailbox": "Ajouter une boîte aux lettres",
     "domainLabel": "Domaine",
     "loading": "Chargement…",
@@ -296,18 +299,21 @@
     "rotateSubmitting": "Réparation…",
     "rotateFailed": "Impossible de réparer la boîte plateforme",
     "rotateNote": "Les boîtes utilisateur et les messages stockés ne sont pas modifiés.",
+    "readOnlyServer": "Ce serveur de messagerie est en lecture seule. La gestion des comptes nécessite un serveur OpenShip Mail.",
+    "manageAction": "Gérer",
+    "changePassword": "Changer le mot de passe",
     "editAction": "Modifier",
     "deleteAction": "Supprimer",
     "loadDomainsFailed": "Échec du chargement des domaines",
     "loadFailed": "Échec du chargement des boîtes aux lettres",
     "emptyTitle": "Aucune boîte aux lettres pour l'instant",
-    "emptyDesc": "Créez la première boîte aux lettres pour {domain}. Les mots de passe sont hachés avec doveadm SSHA512 - seul le hachage est stocké sur le disque.",
+    "emptyDesc": "Créez la première boîte aux lettres pour {domain}. Les mots de passe sont hachés avec SSHA512 - seul le hachage est stocké sur le disque.",
     "create": {
       "title": "Nouvelle boîte aux lettres · {domain}",
-      "description": "Crée un compte IMAP/SMTP sur le serveur de messagerie. Le mot de passe est haché avec doveadm SSHA512 sur le VPS - seul le hachage est stocké.",
+      "description": "Choisissez une adresse et un mot de passe pour cette boîte mail.",
       "submit": "Créer la boîte aux lettres",
       "submitting": "Création…",
-      "localPartLabel": "Partie locale",
+      "localPartLabel": "Adresse e-mail",
       "localPartHint": "La partie avant @. Minuscules, alphanumérique.",
       "fullNameLabel": "Nom complet",
       "fullNameHint": "Nom d'affichage montré dans les clients de messagerie. Facultatif.",
@@ -335,13 +341,13 @@
     },
     "deleteForm": {
       "title": "Supprimer {username} ?",
-      "descHard": "Suppression définitive : retire les lignes en base de données ET le Maildir sur le disque. Irréversible.",
-      "descSoft": "Suppression logique : définit active = 0 et insère une ligne dans vmail.deleted_mailboxes. La tâche cron de nettoyage du serveur de messagerie la traitera plus tard. Le Maildir reste sur le disque jusque-là.",
-      "submitHard": "Supprimer définitivement la boîte aux lettres",
-      "submitSoft": "Supprimer logiquement la boîte aux lettres",
+      "descHard": "La boîte et tous ses messages seront définitivement supprimés.",
+      "descSoft": "Les connexions et la réception des messages cessent immédiatement. Les messages sont conservés jusqu’au nettoyage du serveur.",
+      "submitHard": "Supprimer définitivement",
+      "submitSoft": "Supprimer la boîte",
       "submitting": "Suppression…",
-      "hardDeleteLabel": "Suppression définitive",
-      "hardDeleteDesc": "Retire immédiatement les lignes en base de données et les fichiers Maildir. Irréversible.",
+      "hardDeleteLabel": "Effacer les messages stockés maintenant",
+      "hardDeleteDesc": "Cette action supprime définitivement la boîte et ses messages du serveur.",
       "postmasterNote": "La boîte aux lettres postmaster est protégée contre la suppression définitive - seule la suppression logique est disponible, afin que le compte d'amorçage du serveur de messagerie reste intact."
     }
   },
@@ -360,7 +366,7 @@
     "dnsEmpty": "Aucun enregistrement DNS enregistré pour l'instant. Terminez l'assistant d'installation pour alimenter l'analyse.",
     "reachability": {
       "title": "Ports de messagerie publics",
-      "desc": "Vérifie les écoutes locales puis se connecte depuis le plan de contrôle Openship à l’adresse publique de messagerie.",
+      "desc": "Vérifie les écoutes locales puis se connecte depuis le plan de contrôle OpenShip à l’adresse publique de messagerie.",
       "descFor": "Vérifie les écoutes locales et l’accès externe à {hostname} sur {address}.",
       "remediation": "Le serveur écoute, mais un ou plusieurs ports publics sont indisponibles. Autorisez TCP 25, 465, 587 et 993 dans le pare-feu de l’hôte et celui du fournisseur/groupe de sécurité/NSG.",
       "reachableHint": "Écoute sur l’hôte et accessible depuis le plan de contrôle.",
@@ -516,7 +522,7 @@
     "accountsTitle": "Comptes, domaines et alias",
     "accountsDesc": "Boîtes aux lettres (avec les hachages de mots de passe), domaines et alias — la base de données vmail.",
     "messageTitle": "Données des messages des boîtes aux lettres",
-    "messageDesc": "Chaque e-mail stocké (les maildirs /var/vmail). Peut être volumineux.",
+    "messageDesc": "Messages, dossiers, file d’attente et quarantaine. La livraison et IMAP sont suspendus pendant la copie.",
     "keysTitle": "Clés DKIM et secrets",
     "keysDesc": "Clés DKIM + configuration + mail-state.json. Maintient le DKIM valide à la restauration — mais l'archive contient alors des clés privées et des secrets.",
     "keysWarning": "La sauvegarde contiendra des hachages de mots de passe, des clés privées DKIM et des secrets en clair. Gardez la destination privée.",
@@ -641,7 +647,7 @@
     "legacyNote": "Ce serveur utilise l'ancien moteur installé directement sur l'hôte (Postfix/Dovecot via systemd) : il n'y a donc aucun conteneur à inspecter.",
     "start": "Démarrer le moteur",
     "missingTitle": "Aucun moteur de messagerie sur ce serveur",
-    "missingBody": "Openship ne trouve aucun moteur de messagerie ici — ni le conteneur du moteur, ni les unités Postfix/Dovecot. Relancez la configuration de la messagerie pour le réinstaller.",
+    "missingBody": "OpenShip ne trouve aucun moteur de messagerie ici — ni le conteneur du moteur, ni les unités Postfix/Dovecot. Relancez la configuration de la messagerie pour le réinstaller.",
     "rerunSetup": "Relancer la configuration",
     "cardBlocked": "Indisponible tant que le moteur de messagerie n'est pas actif."
   },
@@ -738,7 +744,7 @@
     "renewing": "Renouvellement…",
     "autoRenew": "Renouvellement automatique",
     "autoRenewHint": "Renouveler avant expiration et recharger les services de messagerie.",
-    "desktopHint": "Gardez Openship ouvert pour le renouvellement automatique.",
+    "desktopHint": "Gardez OpenShip ouvert pour le renouvellement automatique.",
     "jobDisabled": "La tâche partagée de renouvellement SSL est désactivée.",
     "manageJob": "Ouvrir la tâche de renouvellement",
     "failed": "Impossible de mettre à jour le certificat de messagerie.",
@@ -784,7 +790,8 @@
       "localPartLabel": "Partie locale",
       "localPartHint": "La partie avant @. Minuscules, alphanumérique.",
       "destinationLabel": "Transférer vers",
-      "destinationHint": "Toute adresse e-mail valide — une boîte aux lettres sur ce serveur ou externe (ex. Gmail)."
+      "destinationHint": "Toute adresse e-mail valide — une boîte aux lettres sur ce serveur ou externe (ex. Gmail).",
+      "senderNote": "Pour envoyer depuis un alias, connectez-vous avec sa boîte de destination directe. Les transferts externes et les règles catch-all concernent uniquement les messages entrants. Le moteur de messagerie doit être à jour."
     },
     "deleteForm": {
       "title": "Supprimer cet alias ?",
@@ -797,5 +804,29 @@
       "mailboxConflict": "{address} est une vraie boîte aux lettres — créer un alias ici redirigerait ses e-mails. Modifiez ou supprimez plutôt la boîte aux lettres.",
       "alreadyExists": "Cette redirection exacte existe déjà."
     }
+  },
+  "fail2ban": {
+    "manage": "Gérer les blocages",
+    "title": "Blocages Fail2ban",
+    "description": "Consultez les adresses bloquées et gérez l’accès à ce serveur de messagerie.",
+    "checkedAt": "Dernière vérification : {time}",
+    "failed": "L’état de Fail2ban est indisponible.",
+    "stale": "Le dernier relevé réussi est affiché. Actualisez avant toute modification.",
+    "completed": "Demande terminée.",
+    "emptyJails": "Aucune jail active.",
+    "emptyBans": "Aucune adresse n’est actuellement bloquée dans cette jail.",
+    "banned": "Bloquées actuellement",
+    "failedNow": "Échecs actuels",
+    "totalBans": "Total des blocages",
+    "readOnly": "Vous pouvez consulter les blocages. Leur gestion nécessite les droits d’administration de la messagerie.",
+    "ban": "Bloquer une IP",
+    "unban": "Débloquer",
+    "jail": "Jail",
+    "chooseJail": "Choisir une jail",
+    "address": "Adresse IP",
+    "banHint": "Utilisez une adresse IPv4 ou IPv6. Bloquer votre propre adresse peut empêcher l’accès à la messagerie.",
+    "reviewBan": "Vérifier le blocage",
+    "banReview": "Bloquer {ip} dans {jail} ?",
+    "unbanReview": "Débloquer {ip} de {jail} ?"
   }
 }

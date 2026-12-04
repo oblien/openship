@@ -2,11 +2,11 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import { OperationError } from "@repo/contracts";
 import { repos } from "@repo/db";
 import type { RateLimitConfig } from "@repo/adapters";
-import { safeErrorMessage } from "@repo/core";
+import { normalizeEdgePages, safeErrorMessage } from "@repo/core";
 import type { ServerDependencies } from "../../../servers";
 import { withOpenRestyRouting } from "../../lib/openresty-paths";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
-import { assertServerExecution, requireSelfHostedServer } from "./server-access";
+import { requireConnectedServer } from "./server-access";
 import { scanServer, applyServerModule } from "./server-modules.service";
 
 function isValidCidr(cidr: string): boolean {
@@ -17,14 +17,24 @@ function rateLimitFailure(error: string, update = false): never {
 }
 
 export const serverMaintenanceResources: Pick<ServerDependencies["resources"],
-  "listModules" | "scanModules" | "applyModule" | "getRateLimit" | "updateRateLimit"> = {
+  "listModules" | "scanModules" | "applyModule" | "getRateLimit" | "updateRateLimit" | "getEdgePages" | "updateEdgePages"> = {
+  async getEdgePages(ctx, id) {
+    await requireConnectedServer(ctx, id);
+    return { config: await withOpenRestyRouting(id, routing => routing.getEdgePages(), { useServingEdge: true }) };
+  },
+  async updateEdgePages(ctx, id, input) {
+    await requireConnectedServer(ctx, id);
+    const config = normalizeEdgePages(input, "server");
+    await withOpenRestyRouting(id, routing => routing.setEdgePages(config), { useServingEdge: true });
+    audit.recordAsync(operationAuditContext(ctx), { eventType: "server:admin", resourceType: "server", resourceId: id });
+    return { config };
+  },
   async listModules(ctx, id) {
-    await requireSelfHostedServer(ctx, id);
+    await requireConnectedServer(ctx, id);
     return repos.serverModuleStatus.listByServer(id);
   },
   async scanModules(ctx, id) {
-    const server = await requireSelfHostedServer(ctx, id);
-    await assertServerExecution(server);
+    const server = await requireConnectedServer(ctx, id);
     const modules = await scanServer(server).catch((err: unknown) => {
       observeCaughtError(err, "platform/engine/modules/system/server-maintenance.operations");
       throw new Error(`scan failed: ${(err as Error).message}`);
@@ -33,16 +43,14 @@ export const serverMaintenanceResources: Pick<ServerDependencies["resources"],
     return { ok: true, modules };
   },
   async applyModule(ctx, id, input) {
-    const server = await requireSelfHostedServer(ctx, id);
-    await assertServerExecution(server);
+    const server = await requireConnectedServer(ctx, id);
     // Explicit application includes consent-tier steps. A failed step is a result.
     const result = await applyServerModule(server, input.module, "all");
     audit.recordAsync(operationAuditContext(ctx), { eventType: "server:write", resourceType: "server", resourceId: id });
     return result;
   },
   async getRateLimit(ctx, id) {
-    const server = await requireSelfHostedServer(ctx, id);
-    await assertServerExecution(server);
+    await requireConnectedServer(ctx, id);
     let config: RateLimitConfig | null;
     try {
       config = await withOpenRestyRouting(id, routing => routing.getRateLimitConfig());
@@ -54,8 +62,7 @@ export const serverMaintenanceResources: Pick<ServerDependencies["resources"],
     return { config };
   },
   async updateRateLimit(ctx, id, body) {
-    const server = await requireSelfHostedServer(ctx, id);
-    await assertServerExecution(server);
+    await requireConnectedServer(ctx, id);
     let isRemoving = false;
     try {
       const current = await withOpenRestyRouting(id, routing => routing.getRateLimitConfig());

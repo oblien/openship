@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, timestamp, boolean, check, foreignKey, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, bigint, timestamp, boolean, check, foreignKey, uniqueIndex } from "drizzle-orm/pg-core";
 import { organization } from "./organization";
 import { cloudWorkspace } from "./cloud-workspace";
 
@@ -64,6 +64,22 @@ export const servers = pgTable("servers", {
   sshArgs: text("ssh_args"),
   /** Public SSH host key pinned when a migration source is first connected. */
   sshHostKey: text("ssh_host_key"),
+  /** Identity verified during dedicated mail VM registration or SSH lease renewal. */
+  mailInstallerBinding: text("mail_installer_binding"),
+
+  /**
+   * Manual GPU mark. NULL = follow the daemon probe (Docker `/info`: an `nvidia` runtime and CDI
+   * devices); "yes" = treat as GPU even when the probe sees none (toolkit not registered yet, an older
+   * daemon); "no" = never offer this box to GPU services (the card is reserved for the host). The mark
+   * wins over the probe in both directions; see `effectiveGpu` in @repo/core.
+   */
+  gpuOverride: text("gpu_override", { enum: ["yes", "no"] }),
+
+  /**
+   * Managed build-cache budget in bytes. NULL = automatic (a share of the Docker filesystem, see
+   * `buildCacheKeepBytes` in @repo/adapters). Bounded by `servers_build_cache_budget_check`.
+   */
+  buildCacheBudgetBytes: bigint("build_cache_budget_bytes", { mode: "number" }),
 
   // ── Timestamps ─────────────────────────────────────────────────────────────
 
@@ -71,6 +87,8 @@ export const servers = pgTable("servers", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => [
   check("servers_purpose_check", sql`${table.purpose} IN ('deployment', 'migration_source')`),
+  check("servers_gpu_override_check", sql`${table.gpuOverride} IS NULL OR ${table.gpuOverride} IN ('yes', 'no')`),
+  check("servers_build_cache_budget_check", sql`${table.buildCacheBudgetBytes} IS NULL OR ${table.buildCacheBudgetBytes} BETWEEN 1073741824 AND 70368744177664`),
   check("servers_migration_source_check", sql`
     ${table.purpose} <> 'migration_source' OR (
       ${table.organizationId} IS NOT NULL AND ${table.workspaceId} IS NULL AND NOT ${table.isLocal}

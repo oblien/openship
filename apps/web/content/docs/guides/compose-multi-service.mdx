@@ -5,13 +5,9 @@ description: Run an app that's really several pieces at once — web, worker, da
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-Some apps aren't one thing — they're a team. A website out front, a background **worker** doing slow jobs,
-and a **database** holding the data. Think of a restaurant: the dining room, the kitchen, and the pantry are
-three separate stations, but together they're one restaurant. Openship calls a set of services that run
-together a **stack**, and it can run the whole stack for you.
-
-Each service in the stack is its own little box (a **container**) with its own image, ports, storage, and
-settings — but you manage them all from one place: the project's **Services** tab.
+Manage an application, worker, database, and other workloads as services in one project. Import a Compose
+file or add services from images and the app catalog. Use **Services** for per-service environment,
+ports, storage, and runtime actions; a single application uses the same controls.
 
 <Callout title="What you need first">
 - A project in Openship. A stack is just a project that has more than one service.
@@ -32,6 +28,16 @@ glance:
 
 Click any row to open that service's full screen. Repo updates preserve your explicit edits and apply
 other changes automatically — see [how Compose changes merge](#when-the-repo-and-your-edits-disagree-drift).
+
+### Private services on a server with another proxy
+
+A stack with no domains or public routes can run without Openship's edge. Private services with no
+host publish, or an explicit mapping such as `127.0.0.1:25774:25774`, do not prompt to take over an
+existing reverse proxy. Missing-edge warnings only apply to deployed projects with configured routes.
+
+Automatically selected host ports still require a readable route inventory to prevent capturing a port
+another hostname uses. That safety check remains strict; an unavailable inventory does not authorize
+replacing your proxy. Use an explicit host mapping for a private service when you manage that boundary.
 
 ## How services get into a stack
 
@@ -286,13 +292,17 @@ comparing each field against the previously imported version:
 | removed from the repo | no | removes it only if it has no saved environment |
 | removed from the repo | yes | keeps it until you explicitly delete it |
 
-Routine Compose changes do not require **Accept upstream** or **Keep mine** before redeploying.
+When the Compose file changes, a deploy is blocked until the new source is reviewed
+(`COMPOSE_REVIEW_REQUIRED`, HTTP 409). Review the changed services in **Configure** and redeploy
+from the dashboard. Automated callers can accept the current source for one deploy instead:
+pass `--accept-compose-changes` to `openship deploy`, or set `acceptComposeChanges: true` in an
+incoming webhook's `actionConfig`. Acceptance applies only to the source scanned for that deploy;
+it never accepts a different revision.
 Saved project and service environment values remain in place. A key omitted from the repo is retained
 as a local override, and an unresolved expression cannot replace the only saved value for that key.
 Remove a saved variable explicitly from the environment editor when you no longer need it.
 
-If an older version left a pending review, the next deploy reconciles it automatically. The legacy
-resolution actions remain available: **Accept upstream** applies source configuration while preserving
+If an older version left a pending review, resolve it from its banner: **Accept upstream** applies source configuration while preserving
 saved environment values; **Keep mine** retains the current configuration.
 
 <Tabs items={['Dashboard', 'CLI']}>
@@ -313,6 +323,52 @@ openship service drift keep --project my-app web
 </Tab>
 
 </Tabs>
+
+## Service replacement and spare capacity
+
+For one independently replaced service on a self-hosted Docker server using
+container-IP routing, Openship can start the replacement while the previous
+container keeps serving. It checks readiness before publishing the replacement's
+service aliases, updates the stack's routes, and records the successful release
+before retiring the previous container.
+
+If routing recovery exceeds its 30-second deadline, Openship requests cancellation
+and keeps both containers. Any route pass already in progress must finish before
+the attempt releases execution ownership, so it cannot overwrite a later retry's
+routes. A recovery timeout does not permit the next routing pass to start.
+
+Overlap is optional. It requires saved CPU and memory limits and fresh
+measurements showing that the deployment host has enough spare capacity for the
+replacement. Missing limits or unavailable measurements keep the normal
+replacement order; Openship does not invent resource limits to enable overlap.
+Every routed upstream port must also be present in the frozen configuration of
+the outgoing container's own deployment. Changed or unverifiable ports keep the
+normal replacement order so routing recovery cannot dial the old container on a
+new port.
+
+Fixed host ports, managed Cloud ingress, shared namespaces, devices, additional
+networks, static network addresses, Docker-owned health checks, and dependent
+multi-service replacements keep their existing deployment order. The deployment
+log explains when an optional overlap check falls back.
+
+Writable persistent storage is checked after image-declared and anonymous
+volumes have been resolved. Shared writers prevent overlap by default. An
+operator may opt a mount into overlap only when the application supports
+concurrent writers, using `OPENSHIP_CUTOVER_SHARED_VOLUMES` on the API server:
+
+```text
+my-project/web:/var/www/uploads
+```
+
+Entries are scoped to the exact project, service and container path. This does
+not bypass capacity, port or namespace checks. Do not opt a database's data
+directory into concurrent access.
+
+If startup or routing fails, Openship keeps the previous container and restores
+its routing before cleaning up the replacement. If it cannot verify recovery,
+it preserves both containers and records the attempt as failed (or cancelled),
+with the routing recovery error in its logs. Review and repair routing before
+removing either container; Openship does not automatically promote that attempt.
 
 ## Ports & volumes: cloud vs self-hosted
 

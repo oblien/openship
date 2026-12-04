@@ -172,7 +172,21 @@ describe("clearProjectBuildCache", () => {
 });
 
 describe("runBuildCacheGcSweep", () => {
-  it("applies the 5 GiB policy once per host and isolates host failures", async () => {
+  it("sweeps an owned Cloud host with no project without selecting the API's local Docker", async () => {
+    const target = { key: "cloud:workspace-1", workspaceId: "workspace-1", organizationId: "org-1", serverId: null };
+    const pruneBuildCache = vi.fn(async () => ({ cachesDeleted: ["managed-state"], spaceReclaimed: 1024 }));
+    const createRuntime = vi.fn(async () => ({ pruneBuildCache }));
+    const result = await runBuildCacheGcSweep(dependencies({ hasLocalDockerRuntime: () => false,
+      listManagedTargets: async () => [target], createRuntime }));
+    expect(createRuntime).toHaveBeenCalledExactlyOnceWith(target);
+    expect(pruneBuildCache).toHaveBeenCalledExactlyOnceWith({
+      all: true,
+      keepStorageBytes: AUTOMATIC_BUILD_CACHE_KEEP_BYTES,
+      automaticRetention: true,
+    });
+    expect(result).toEqual({ hostsScanned: 1, cachesDeleted: 1, bytesReclaimed: 1024, errors: 0 });
+  });
+  it("applies the automatic retention policy once per host and isolates host failures", async () => {
     const pruneByTarget = new Map<string, ReturnType<typeof vi.fn>>();
     const disposed: string[] = [];
     const createRuntime: BuildCacheGcDependencies["createRuntime"] = async (target) => {
@@ -207,6 +221,7 @@ describe("runBuildCacheGcSweep", () => {
       expect(prune).toHaveBeenCalledWith({
         all: true,
         keepStorageBytes: AUTOMATIC_BUILD_CACHE_KEEP_BYTES,
+        automaticRetention: true,
       });
     }
   });

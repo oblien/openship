@@ -2,7 +2,10 @@
  * Deployment validation schemas - Shared TypeBox operation contracts.
  */
 
+import { ComposeRevisionSchema } from "./compose-review";
+
 import { Type, type Static } from "@sinclair/typebox";
+import { OwnerRepoParams } from "./github-inputs";
 import { CreateDeploymentSchema } from "./deployments";
 import { CloudResourceTierEnum, NO_TRAVERSAL_PATTERN } from "./project-inputs";
 import { SourceScanOptionsSchema } from "./env-reveal";
@@ -23,7 +26,7 @@ export const ListDeploymentsQuery = ListDeploymentsSchema;
 export const TriggerDeployBody = CreateDeploymentSchema;
 
 /** Public endpoint (domain/route) as sent by the deploy wizard. */
-const PublicEndpointInput = Type.Object({
+export const PublicEndpointInput = Type.Object({
   port: Type.Optional(Type.String()),
   targetPath: Type.Optional(Type.String()),
   domain: Type.Optional(Type.String()),
@@ -109,6 +112,7 @@ export const BuildServiceInput = Type.Object({
  */
 export const BuildAccessBody = Type.Object({
   projectId: Type.String({ description: "Target project id (from projects/ensure). Required." }),
+  composeRevision: Type.Optional(ComposeRevisionSchema),
   uploadSessionId: Type.Optional(
     Type.String({
       description: "Folder-upload session id — deploys the uploaded source instead of git.",
@@ -182,15 +186,31 @@ export const BuildAccessBody = Type.Object({
 // the controller resolves source from (owner,repo) vs path and enforces the
 // conditional requireds (owner+repo for github, path for local).
 export const PrepareDeployBody = Type.Object({
+  projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 200,
+    description: "Review source changes for this existing project. Merges saved service settings into the preview and returns composeRevision; does not persist changes. Saved secrets remain masked.",
+  })),
+  serverId: Type.Optional(Type.String({ minLength: 1, maxLength: 200,
+    description: "Deployment server whose stored GitHub token may be used for repository reads (self-hosted only). Defaults to this organization's local server, or its only writable connected server with a stored token. Select explicitly when several servers qualify.",
+  })),
+  rootDirectory: Type.Optional(
+    Type.String({
+      minLength: 1,
+      maxLength: 200,
+      pattern: "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$)).*$",
+      description:
+        "Inspect this repository-relative app folder explicitly; use . for the repository root.",
+    }),
+  ),
   ...SourceScanOptionsSchema.properties,
   source: Type.Optional(
-    Type.Union([Type.Literal("github"), Type.Literal("local")], {
+    Type.Union([Type.Literal("git"), Type.Literal("github"), Type.Literal("local")], {
       description: "Source kind; inferred from owner/repo vs path when omitted.",
     }),
   ),
-  owner: Type.Optional(Type.String({ description: "GitHub repo owner (github source)." })),
-  repo: Type.Optional(Type.String({ description: "GitHub repo name (github source)." })),
-  branch: Type.Optional(Type.String({ description: "Git branch (github source)." })),
+  provider: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+  owner: Type.Optional(Type.String({ minLength: 1, maxLength: 512, description: "Repository namespace, including nested groups." })),
+  repo: Type.Optional(Type.String({ ...OwnerRepoParams.properties.repo, description: "Repository name." })),
+  branch: Type.Optional(Type.String({ description: "Git branch." })),
   path: Type.Optional(
     Type.String({ description: "Local filesystem path (local source; self-hosted only)." }),
   ),

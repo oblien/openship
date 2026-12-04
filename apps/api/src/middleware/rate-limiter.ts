@@ -17,13 +17,20 @@
 
 import type { Context, Next, MiddlewareHandler } from "hono";
 import { isLoopbackPeer, peerAddress } from "./loopback-peer";
-import { rateLimit, type PolicyId } from "../lib/rate-limit";
+import { rateLimit, type PolicyId, type RateLimitSubject, type RateLimitResult } from "../lib/rate-limit";
 import { POLICIES } from "../lib/rate-limit/policies";
+import { webhookSubject } from "../lib/rate-limit/webhook-subject";
 import { getRequestContext } from "../lib/request-context";
 import { env } from "@repo/platform/engine/config/index";
+import { isSaasDeployment } from "@repo/platform/engine/config/saas-deployment";
+import { isAuthOtpEmailPath } from "@repo/platform/engine/lib/auth-mail-limit";
 
-function resolveSubjectId(c: Context, subject: "ip" | "user" | "org" | "global"): string | null {
+function resolveSubjectId(c: Context, subject: RateLimitSubject): string | null {
   if (subject === "global") return "global";
+  if (subject === "webhook") {
+    const ip = resolveSubjectId(c, "ip");
+    return ip ? webhookSubject(c, ip) : null;
+  }
   if (subject === "ip") {
     const ip = c.var.clientIp;
     if (ip) return ip;
@@ -46,6 +53,14 @@ function resolveSubjectId(c: Context, subject: "ip" | "user" | "org" | "global")
   }
 }
 
+function rejectLimit(c: Context, limit: number, result: RateLimitResult): Response {
+  c.header("Retry-After", String(Math.ceil(result.resetMs / 1000)));
+  c.header("X-RateLimit-Limit", String(limit));
+  c.header("X-RateLimit-Remaining", "0");
+  c.header("X-RateLimit-Reset", String(Math.ceil((Date.now() + result.resetMs) / 1000)));
+  return c.json({ error: "Too many requests" }, 429);
+}
+
 async function enforce(c: Context, policyId: PolicyId): Promise<Response | null> {
   // Local dev / on-host: a loopback connection with NO trusted proxy in front
   // is the operator or the dev server itself — exempt it from the ORDINARY
@@ -57,10 +72,11 @@ async function enforce(c: Context, policyId: PolicyId): Promise<Response | null>
   // CRITICAL: NEVER exempt the auth/login gate. Behind a same-host reverse proxy
   // that forwards over loopback without TRUST_PROXY/OPENSHIP_PUBLIC_URL set (an
   // easy operator misconfig), EVERY internet request arrives as a loopback peer
-  // — exempting `auth-tight`/`auth-loose` would silently disable sign-in
-  // brute-force throttling. The auth gate always enforces (proxied traffic
+  // — exempting auth limits would silently disable sign-in brute-force
+  // throttling. The auth gate always enforces (proxied traffic
   // buckets under one loopback key when no client IP is trustable).
-  const isAuthGate = policyId === "auth-tight" || policyId === "auth-loose";
+  const isAuthGate =
+    policyId === "auth-tight" || policyId === "auth-loose" || policyId === "auth-otp-mail";
   if (
     !isAuthGate && policyId !== "diagnostics" &&
     !env.TRUST_PROXY &&
@@ -75,13 +91,13 @@ async function enforce(c: Context, policyId: PolicyId): Promise<Response | null>
   if (!subjectId) {
     return c.json({ error: "Missing client IP — request must come through the proxy" }, 400);
   }
+  if (policyId === "webhook-ingress") {
+    const ceiling = await rateLimit({ policy: "webhook-flood", subjectId: resolveSubjectId(c, "ip")! });
+    if (!ceiling.allowed) return rejectLimit(c, POLICIES["webhook-flood"].limit, ceiling);
+  }
   const result = await rateLimit({ policy: policyId, subjectId });
   if (!result.allowed) {
-    c.header("Retry-After", String(Math.ceil(result.resetMs / 1000)));
-    c.header("X-RateLimit-Limit", String(policy.limit));
-    c.header("X-RateLimit-Remaining", "0");
-    c.header("X-RateLimit-Reset", String(Math.ceil((Date.now() + result.resetMs) / 1000)));
-    return c.json({ error: "Too many requests" }, 429);
+    return rejectLimit(c, policy.limit, result);
   }
   c.header("X-RateLimit-Limit", String(policy.limit));
   c.header("X-RateLimit-Remaining", String(result.remaining));
@@ -136,6 +152,14 @@ export const authRouteLimiter: MiddlewareHandler = async (c, next) => {
   const policy = authRouteRateLimitPolicy(c.req.method, c.req.path);
   const rejected = await enforce(c, policy);
   if (rejected) return rejected;
+  if (
+    isSaasDeployment &&
+    c.req.method === "POST" &&
+    isAuthOtpEmailPath(c.req.path.slice("/api/auth".length))
+  ) {
+    const mailLimit = await enforce(c, "auth-otp-mail");
+    if (mailLimit) return mailLimit;
+  }
   c.set("rateLimitApplied" as never, true);
   await next();
 };

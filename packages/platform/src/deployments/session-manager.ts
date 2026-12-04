@@ -33,10 +33,14 @@ export interface BuildSessionState {
   logs: LogEntry[];
   warningMessage?: string;
   errorMessage?: string;
+  errorCode?: string;
+  errorDetails?: Record<string, unknown>;
   /** A partial-failure deploy is HELD for an explicit keep/reject decision
    *  (#664). Stored — like warningMessage — so a refresh/reconnect replays the
    *  modal trigger instead of hiding it until the next REST poll. */
   decisionPending?: boolean;
+  /** Keep published progress even if its log entry rolls out of the buffer. */
+  verification?: LogEntry["verification"];
   /** Per-service deployment statuses (compose projects only, for replay on reconnect) */
   serviceStatuses: Map<string, ServiceStatusPayload>;
   /** Latest state of each install phase (catalog-app installs). Stored — not just
@@ -57,6 +61,27 @@ export interface BuildSessionState {
 }
 
 export type SseWriter = (event: string, data: string) => boolean;
+
+/** Live completion and reconnect replay must carry the same recovery data. */
+function completionPayload(session: BuildSessionState, portCheck?: PortCheckResult[]) {
+  const recovery = {
+    ...(session.errorCode ? { errorCode: session.errorCode } : {}),
+    ...(session.errorDetails ? { errorDetails: session.errorDetails } : {}),
+  };
+  if (session.status === "ready") {
+    return {
+      type: "complete", success: true, ...recovery,
+      ...(session.warningMessage ? { warningMessage: session.warningMessage } : {}),
+      ...(session.decisionPending ? { decisionPending: true } : {}),
+      ...(portCheck?.length ? { portCheck } : {}),
+    };
+  }
+  const lastError = [...session.logs].reverse().find(entry => entry.level === "error");
+  return {
+    type: "complete", success: false, ...recovery,
+    message: session.errorMessage || lastError?.message || "Build failed",
+  };
+}
 
 // The prompt shape is the ONE shared PromptPayload from @repo/adapters (used by
 // the deploy pipeline, server-setup, CLI, and dashboard modal). Re-exported here
@@ -162,6 +187,7 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
     entry.seq = session.nextSeq++;
 
     session.logs.push(entry);
+    if (entry.verification) session.verification = entry.verification;
     if (session.logs.length > SYSTEM.SSE.MAX_LOGS_PER_SESSION) {
       session.logs.splice(0, session.logs.length - SYSTEM.SSE.MAX_LOGS_PER_SESSION);
     }
@@ -185,8 +211,9 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
     if (entry.step && entry.stepStatus && entry.step in STEP_INDEX) {
       const progressPayload = JSON.stringify({
         type: "progress",
-        currentStep: STEP_INDEX[entry.step],
-        progress: progressForStep(entry.step, entry.stepStatus),
+        currentStep: session.verification ? STEP_INDEX.verify : STEP_INDEX[entry.step],
+        progress: session.verification ? progressForStep("verify", entry.step === "verify" ? entry.stepStatus : "running") : progressForStep(entry.step, entry.stepStatus),
+        ...(session.verification ? { verification: session.verification } : {}),
       });
       for (const writer of session.subscribers) {
         writer("progress", progressPayload);
@@ -259,29 +286,13 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
     session.status = status;
     session.warningMessage = meta?.warningMessage;
     session.errorMessage = meta?.errorMessage;
+    session.errorCode = meta?.errorCode;
+    session.errorDetails = meta?.errorDetails;
     session.decisionPending = meta?.decisionPending;
 
     // Broadcast typed events matching frontend expectations
-    if (status === "ready") {
-      const payload = JSON.stringify({
-        type: "complete",
-        success: true,
-        ...(session.warningMessage ? { warningMessage: session.warningMessage } : {}),
-        ...(session.decisionPending ? { decisionPending: true } : {}),
-        ...(meta?.portCheck && meta.portCheck.length > 0 ? { portCheck: meta.portCheck } : {}),
-      });
-      for (const writer of session.subscribers) {
-        writer("complete", payload);
-      }
-    } else if (status === "failed") {
-      const lastError = [...session.logs].reverse().find((l) => l.level === "error");
-      const payload = JSON.stringify({
-        type: "complete",
-        success: false,
-        message: session.errorMessage || lastError?.message || "Build failed",
-        ...(meta?.errorCode && { errorCode: meta.errorCode }),
-        ...(meta?.errorDetails && { errorDetails: meta.errorDetails }),
-      });
+    if (status === "ready" || status === "failed") {
+      const payload = JSON.stringify(completionPayload(session, meta?.portCheck));
       for (const writer of session.subscribers) {
         writer("complete", payload);
       }
@@ -332,11 +343,13 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
     // Replay existing logs in the format the frontend expects
     // Skip step-metadata entries (same filter as appendLog) - they drive progress, not terminal
     // Track the highest step seen so we can emit a final progress event after replay
-    let highestStep = -1;
-    let highestStepProgress = 0;
+    let highestStep = session.verification ? STEP_INDEX.verify : -1;
+    let highestStepProgress = session.verification ? STEP_PROGRESS.verify : 0;
+    let verification = session.verification;
 
     for (let i = 0; i < session.logs.length; i++) {
       const entry = session.logs[i];
+      if (entry.verification) verification = entry.verification;
       const isStepMeta = !!entry.step && !!entry.stepStatus;
 
       // Only replay real output entries to the terminal, and skip anything the
@@ -369,6 +382,7 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
           type: "progress",
           currentStep: highestStep,
           progress: highestStepProgress,
+          ...(verification ? { verification } : {}),
         }),
       );
     }
@@ -398,26 +412,8 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
 
     // If session already finished, send typed completion + end events
     if (["ready", "failed", "cancelled"].includes(session.status)) {
-      if (session.status === "ready") {
-        writer(
-          "complete",
-          JSON.stringify({
-            type: "complete",
-            success: true,
-            ...(session.warningMessage ? { warningMessage: session.warningMessage } : {}),
-            ...(session.decisionPending ? { decisionPending: true } : {}),
-          }),
-        );
-      } else if (session.status === "failed") {
-        const lastError = [...session.logs].reverse().find((l) => l.level === "error");
-        writer(
-          "complete",
-          JSON.stringify({
-            type: "complete",
-            success: false,
-            message: session.errorMessage || lastError?.message || "Build failed",
-          }),
-        );
+      if (session.status === "ready" || session.status === "failed") {
+        writer("complete", JSON.stringify(completionPayload(session)));
       } else if (session.status === "cancelled") {
         writer("cancelled", JSON.stringify({ type: "cancelled", message: "Build cancelled" }));
       }

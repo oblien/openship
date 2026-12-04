@@ -1,8 +1,11 @@
 export * from "./types";
+export * from "./image-url";
+export * from "./docker-swarm";
 export * from "./actions";
 export * from "./action-capabilities";
 export * from "./stacks";
 export * from "./package-manager-version";
+export * from "./runtime-image";
 export * from "./stack-roles";
 export * from "./duration";
 export * from "./volumes";
@@ -22,6 +25,9 @@ export * from "./mail-image-ref";
 // that matches it at pull time must derive the registry from the SAME functions.
 export {
   buildImageRef,
+  isMutableImageRef,
+  type BaseImageReceipt,
+  type RuntimeImageReceipts,
   DOCKER_HUB_REGISTRY,
   normalizeRegistryHost,
   registryConfigKeys,
@@ -32,6 +38,8 @@ export * from "./domain-retry";
 export * from "./utils";
 export * from "./runtime-version";
 export * from "./errors";
+export { assertLocalHostExecutionAllowed, isLocalHostExecutionAllowed } from "./local-execution-policy";
+export * from "./operation-state";
 export * from "./service-routing";
 export * from "./volume-spec";
 export * from "./source-access";
@@ -47,6 +55,7 @@ export * from "./rollback-window";
 export * from "./deployment-history";
 export * from "./secret-keys";
 export * from "./credentials";
+export * from "./url-credentials";
 export * from "./workspaces";
 export * from "./connectivity";
 export * from "./cloud-capability";
@@ -78,11 +87,13 @@ export {
 export * from "./app-settings";
 export * from "./project-source";
 export * from "./deployment-class";
+export * from "./build-commands";
 export * from "./deployment-ownership";
 export * from "./updates";
 export * from "./proxy-settings";
 export * from "./audit-taxonomy";
 export * from "./access-grants";
+export * from "./access-capabilities";
 export * from "./answer";
 export * from "./host-profile";
 export * from "./host-firewall";
@@ -93,6 +104,7 @@ export * from "./data-transfer";
 export * from "./instance-address";
 export * from "./analytics-domain";
 export * from "./deployment-events";
+export * from "./deployment-resource-issue";
 export * from "./operation-limits";
 export type { ExecutionAuthority } from "./execution-authority";
 export * from "./sse";
@@ -118,3 +130,23 @@ export * from "./github-installation-scope";
 
 export * from "./pricing/actions";
 export * from "./deployment-checks";
+export * from "./compose-gpu";
+export * from "./compose-shared-memory";
+export * from "./apps/gpu";
+
+export * from "./appearance";
+export * from "./command-environment";
+
+export * from "./build-caches";
+
+export * from "./compose-interpolation";
+export * from "./service-env-layers";
+
+export * from "./locale";
+export * from "./concurrency";
+export * from "./migration-links";
+export * from "./edge-response";
+export * from "./edge-pages";
+export * from "./deploy-link";
+
+export * from "./git-providers";

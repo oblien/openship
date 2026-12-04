@@ -1,5 +1,6 @@
 "use client";
 
+import { useComposeReview } from "@/hooks/useComposeReview";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
@@ -27,9 +28,10 @@ import { PolicyEditor } from "@/components/backup/PolicyEditor";
 import { BackupRunCard } from "@/components/backup/BackupRunCard";
 import { ConnectionNotice } from "@/components/shared/ConnectionNotice";
 import { useTheme } from "@/components/theme-provider";
-import { Tabs, type TabDef } from "@/components/ui/Tabs";
+import { WorkloadDetailHeader, WORKLOAD_TABS, type WorkloadTab, type WorkloadChoice } from "./WorkloadDetailHeader";
+import { applicationServiceRoute } from "@/lib/project-application";
 import { Button } from "@/components/ui/button";
-import DropdownMenu from "@/components/ui/DropdownMenu";
+import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
 import { ServiceSettingsForm } from "./ServiceSettingsForm";
 import { ServiceEnvironmentPanel } from "./ServiceEnvironmentPanel";
 import { TerminalLogs } from "../logs/TerminalLogs";
@@ -43,19 +45,12 @@ import { ServiceDomainsPanel } from "./ServiceDomainsPanel";
 import { ServiceLocalhostAction } from "./ServiceLocalhostAction";
 import type { ServiceDomainIntent } from "./ServicePortsCard";
 import { configuredServiceEndpoints } from "@/lib/service-endpoints";
+import { useRuntimeUpdate } from "@/hooks/useRuntimeUpdate";
+import { useRuntimeRedeployActions } from "@/components/project-settings/RuntimeRedeployMenu";
+import { RuntimeImageUpdateNotice } from "@/components/project-settings/RuntimeImageUpdateNotice";
 
-type ServiceTab = "overview" | "terminal" | "logs" | "env" | "domains" | "volumes" | "settings" | "backup";
-const SERVICE_TAB_DEFS: TabDef<ServiceTab>[] = [
-  { key: "overview", label: "Overview" },
-  { key: "terminal", label: "Terminal" },
-  { key: "logs", label: "Logs" },
-  { key: "env", label: "Environment" },
-  { key: "domains", label: "Domains" },
-  { key: "volumes", label: "Volumes" },
-  { key: "backup", label: "Backup" },
-  { key: "settings", label: "Settings" },
-];
-const SERVICE_TABS = SERVICE_TAB_DEFS.map((t) => t.key);
+type ServiceTab = WorkloadTab;
+const SERVICE_TABS = WORKLOAD_TABS;
 /* ── Props ──────────────────────────────────────────────────────────── */
 
 interface ServiceDetailPanelProps {
@@ -83,6 +78,8 @@ interface ServiceDetailPanelProps {
   serverId?: string | null;
   /** Sibling services for the header switcher (same project). */
   siblingServices?: Service[];
+  workloadChoices?: WorkloadChoice[];
+  routeId?: string;
   /** Deep-link the active tab into the URL (projects route). Off at server level. */
   deepLink?: boolean;
   /** Override the service switcher — server level swaps in place instead of
@@ -109,13 +106,18 @@ export function ServiceDetailPanel({
   deployTarget,
   serverId,
   siblingServices,
+  workloadChoices,
+  routeId = applicationServiceRoute(service),
   deepLink = true,
   onSwitchService,
 }: ServiceDetailPanelProps) {
   const { baseDomain } = usePlatform();
   const { showToast } = useToast();
   const showCloudPricing = useCloudDeployPricing(workspaceId);
+  const showComposeReview = useComposeReview(projectId);
   const environmentApply = useServiceEnvironmentApply(projectId, onRefresh, workspaceId);
+  const runtimeUpdate = useRuntimeUpdate(projectId, service.id, workspaceId,
+    JSON.stringify([activeDeploymentId, service.image, service.build, service.buildImage]));
   const { t } = useI18n();
   const { resolvedTheme } = useTheme();
   const router = useRouter();
@@ -126,8 +128,11 @@ export function ServiceDetailPanel({
   const [deleting, setDeleting] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [redeploying, setRedeploying] = useState(false);
+  const [resettingStorage, setResettingStorage] = useState(false);
+  const storageResetPending = useRef(false);
   const applyingEnvironment = environmentApply.applyingServiceId !== null;
-  const serviceOperationBusy = actionLoading !== null || deploying || redeploying || applyingEnvironment;
+  const serviceOperationBusy = actionLoading !== null || deploying || redeploying || applyingEnvironment || resettingStorage || runtimeUpdate.updating;
+  const runtimeActions = useRuntimeRedeployActions(runtimeUpdate, serviceOperationBusy);
   const status = getServiceStatus(service, container, containerChecking);
 
   // Backup only applies to compose services (stateful containers) — never
@@ -146,6 +151,10 @@ export function ServiceDetailPanel({
   const [environmentVisited, setEnvironmentVisited] = useState(initialTab === "env");
   const [envDirty, setEnvDirty] = useState(false);
   useEffect(() => {
+    setActiveTab(SERVICE_TABS.includes(initialTab as ServiceTab) &&
+      (initialTab !== "backup" || supportsBackup) ? initialTab as ServiceTab : "overview");
+  }, [initialTab, supportsBackup]);
+  useEffect(() => {
     if (activeTab === "env") setEnvironmentVisited(true);
   }, [activeTab]);
   const [domainIntent, setDomainIntent] = useState<ServiceDomainIntent>({});
@@ -156,7 +165,7 @@ export function ServiceDetailPanel({
     // off the projects route (server level) where that URL shape doesn't apply.
     if (deepLink && typeof window !== "undefined") {
       const scrollY = window.scrollY;
-      window.history.replaceState({}, "", `/projects/${projectId}/services/${service.id}/${tab}`);
+      window.history.replaceState({}, "", `/projects/${projectId}/services/${routeId}/${tab}`);
       requestAnimationFrame(() => window.scrollTo(0, scrollY));
     }
   };
@@ -168,16 +177,17 @@ export function ServiceDetailPanel({
   // tab. Backup is compose-only — fall back to Overview if the target can't
   // show it, so a switch never lands on an empty hidden tab.
   const switchableServices = siblingServices ?? [];
-  const canSwitchService = switchableServices.length > 1;
   const switchService = (targetId: string) => {
     if (targetId === service.id) return;
     const target = switchableServices.find((s) => s.id === targetId);
+    const projectRuntime = target?.applicationMode === "project" || targetId === "application";
     const targetTab =
-      activeTab === "backup" && target && serviceKind(target) !== "compose"
+      (projectRuntime && (activeTab === "terminal" || activeTab === "backup")) ||
+      (activeTab === "backup" && target && serviceKind(target) !== "compose")
         ? "overview"
         : activeTab;
     if (onSwitchService) onSwitchService(targetId, targetTab);
-    else router.push(`/projects/${projectId}/services/${targetId}/${targetTab}`);
+    else router.push(`/projects/${projectId}/services/${target ? applicationServiceRoute(target) : targetId}/${targetTab}`);
   };
 
   // ── Terminal section state ──────────────────────────────────────────
@@ -410,7 +420,7 @@ export function ServiceDetailPanel({
       onRefresh();
     } catch (err) {
       setDeploying(false);
-      if (showCloudPricing(err)) return;
+      if (showComposeReview(err) || showCloudPricing(err)) return;
       showToast(
         getApiErrorMessage(err, t.projectDetail.services.detail.toast.deployFailed),
         "error",
@@ -422,20 +432,20 @@ export function ServiceDetailPanel({
   /**
    * PIPELINE services only (compose stack / monorepo sub-app / source-built):
    * rebuild + redeploy ONLY this service and land on the build screen. Image
-   * apps don't get this — they Start/Stop.
+   * apps use the shared image refresh operation when redeploying.
    */
-  const handleRedeployService = async () => {
+  const handleRedeployService = async (composeRevision?: string): Promise<boolean> => {
     if (!activeDeploymentId) {
       showToast(t.projectDetail.services.detail.toast.deployFirstRedeploy, "error", service.name);
-      return;
+      return false;
     }
     if (!service.enabled) {
       showToast(t.projectDetail.services.detail.toast.enableBeforeRedeploy, "error", service.name);
-      return;
+      return false;
     }
     setRedeploying(true);
     try {
-      const res = await deployApi.trigger({ projectId, serviceIds: [service.id] });
+      const res = await deployApi.trigger({ projectId, serviceIds: [service.id], ...(composeRevision && { composeRevision }) });
       if ((res as any)?.success === false) {
         setRedeploying(false);
         showToast(
@@ -443,18 +453,21 @@ export function ServiceDetailPanel({
           "error",
           service.name,
         );
-        return;
+        return false;
       }
       const newId = res?.data?.deployment?.id;
       router.push(newId ? `/build/${newId}` : `/projects/${projectId}/deployments`);
+      return true;
     } catch (err) {
       setRedeploying(false);
-      if (showCloudPricing(err)) return;
+      if (composeRevision) throw err;
+      if (showComposeReview(err, handleRedeployService) || showCloudPricing(err)) return false;
       showToast(
         getApiErrorMessage(err, t.projectDetail.services.detail.toast.redeployFailed),
         "error",
         service.name,
       );
+      return false;
     }
   };
 
@@ -525,77 +538,36 @@ export function ServiceDetailPanel({
     }
   };
 
-  /* ── Render ─────────────────────────────────────────────────── */
+  const serviceActions: MenuAction[] = [
+    ...(resolvedUrl ? [{
+      id: "open",
+      label: t.projects.connections.openShort,
+      icon: <UiIcon name="arrow-up-right" className="size-4" />,
+      onClick: () => { window.open(resolvedUrl, "_blank", "noopener,noreferrer"); },
+    }] : []),
+    ...(service.enabled && activeDeploymentId ? [{
+      id: "redeploy",
+      label: redeploying || runtimeUpdate.updating
+        ? t.projectDetail.services.detail.redeploying
+        : t.projectDetail.services.detail.redeploy,
+      icon: <UiIcon name="rocket" className="size-4" />,
+      disabled: serviceOperationBusy,
+      onClick: () => void (usesDeployPipeline ? handleRedeployService() : runtimeUpdate.update()),
+    }, ...runtimeActions] : []),
+  ];
 
-  const serviceIdentity = (
-    <>
-      <ServiceIcon service={service} className="size-5 shrink-0" />
-      <span className="truncate" title={service.name}>{service.name}</span>
-    </>
-  );
+  /* ── Render ─────────────────────────────────────────────────── */
 
   return (
     <div className="min-w-0 space-y-5">
       <UseInProjectModal open={shareOpen} onClose={() => setShareOpen(false)} sourceProjectId={projectId} sourceServiceId={service.id} />
-      {/* ── Service identity and actions ──────────────────────── */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-        <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">
-          {onBack && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onBack}
-              title={t.projectDetail.services.addModal.allServices}
-              className="shrink-0"
-            >
-              <UiIcon name="arrow-left" className="size-4 rtl:rotate-180" />
-              <span className="sr-only">{t.projectDetail.services.addModal.allServices}</span>
-            </Button>
-          )}
-          <div className="@container min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-2.5">
-              {canSwitchService ? (
-                <>
-                  <h2 className="sr-only">{service.name}</h2>
-                  <DropdownMenu
-                    align="left"
-                    className="min-w-0"
-                    menuClassName="w-[min(18rem,100cqw)] min-w-0"
-                    triggerClassName="group flex h-9 w-full items-center gap-2 rounded-lg text-base font-medium text-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    trigger={
-                      <>
-                        {serviceIdentity}
-                        <UiIcon name="chevron-down" className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
-                      </>
-                    }
-                    actions={switchableServices.map((s) => ({
-                      id: s.id,
-                      label: s.name,
-                      icon: <ServiceIcon service={s} className="size-4" />,
-                      disabled: s.id === service.id,
-                      onClick: () => switchService(s.id),
-                    }))}
-                  />
-                </>
-              ) : (
-                <h2 className="flex h-9 min-w-0 items-center gap-2 text-base font-medium text-foreground">
-                  {serviceIdentity}
-                </h2>
-              )}
-              <div className="shrink-0"><ServiceStatusBadge status={status} /></div>
-            </div>
-          </div>
-        </div>
-        <div className="ms-auto flex max-w-full flex-wrap items-center gap-2">
-          {resolvedUrl && (
-            <Button asChild variant="secondary" size="sm" className="h-9">
-              <a href={resolvedUrl} target="_blank" rel="noopener noreferrer" title={resolvedUrl}>
-                {t.projects.connections.openShort}
-                <UiIcon name="arrow-up-right" className="size-3.5" />
-              </a>
-            </Button>
-          )}
+      <WorkloadDetailHeader
+        id={service.id} name={service.name}
+        icon={<ServiceIcon service={service} className="size-5 shrink-0" />}
+        status={<ServiceStatusBadge status={status} />}
+        choices={workloadChoices ?? switchableServices.map(s => ({ id: s.id, name: s.name, icon: <ServiceIcon service={s} className="size-4" /> }))}
+        onSwitch={switchService} onBack={onBack} busy={serviceOperationBusy}
+        actions={<>
           {service.enabled && (
             <Button
               type="button"
@@ -625,34 +597,28 @@ export function ServiceDetailPanel({
             <UiIcon name="refresh" className={`size-4 ${containerChecking ? "animate-spin" : ""}`} />
             <span className="sr-only">{t.projects.services.refresh}</span>
           </Button>
-        </div>
-        {/* Another container on the host also answers to this service — a
-            leftover from an adopt/redeploy. It isn't the one we manage, and it
-            may still be holding a port or a volume. */}
-        {container?.duplicates && container.duplicates.length > 0 && (
-          <p className="w-full text-xs text-warning">
-            {interpolate(t.projectDetail.services.detail.duplicateContainers, {
-              names: container.duplicates.join(", "),
-            })}
-          </p>
-        )}
-      </div>
+          {serviceActions.length > 0 && (
+            <DropdownMenu
+              triggerLabel={t.projects.card.more}
+              triggerClassName="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+              menuClassName="w-[min(24rem,calc(100vw-2rem))] min-w-0 [&_button>span]:whitespace-normal"
+              actions={serviceActions}
+            />
+          )}
 
-      {/* ── Tab strip ──────────────────────────────────────────── */}
-      <Tabs
-        className="border-b-0"
-        size="md"
-        fullWidth
-        tabs={SERVICE_TAB_DEFS.map((def) => ({
-          ...def,
-          label: t.projectDetail.services.detail.tabs[def.key],
-          href: deepLink ? `/projects/${projectId}/services/${service.id}/${def.key}` : undefined,
-          ...(def.key === "volumes" && service.volumes?.length ? { count: service.volumes.length } : {}),
-          ...(def.key === "domains" && configuredServiceEndpoints(service).length ? { count: configuredServiceEndpoints(service).length } : {}),
-          ...(def.key === "backup" ? { hidden: !supportsBackup } : {}),
+        </>}
+        notice={<>
+          {container?.duplicates && container.duplicates.length > 0 && <p className="text-xs text-warning">{interpolate(t.projectDetail.services.detail.duplicateContainers, { names: container.duplicates.join(", ") })}</p>}
+          <RuntimeImageUpdateNotice result={runtimeUpdate.checkResult} busy={serviceOperationBusy} onRefresh={runtimeUpdate.update} />
+        </>}
+        tabs={WORKLOAD_TABS.map(key => ({
+          key, label: t.projectDetail.services.detail.tabs[key],
+          href: deepLink ? `/projects/${projectId}/services/${routeId}/${key}` : undefined,
+          ...(key === "volumes" && service.volumes?.length ? { count: service.volumes.length } : {}),
+          ...(key === "domains" && configuredServiceEndpoints(service).length ? { count: configuredServiceEndpoints(service).length } : {}),
+          ...(key === "backup" ? { hidden: !supportsBackup } : {}),
         }))}
-        value={activeTab}
-        onChange={changeTab}
+        value={activeTab} onChange={changeTab}
       />
 
       {status === "unknown" && activeTab !== "terminal" && (
@@ -694,6 +660,19 @@ export function ServiceDetailPanel({
           projectId={projectId}
           deployTarget={deployTarget}
           onSave={(volumes) => handleUpdateService({ volumes })}
+          operationBusy={serviceOperationBusy}
+          onResetVolumes={activeDeploymentId && service.enabled ? async (volumes, configured) => {
+            if (storageResetPending.current) return { configured, started: false };
+            storageResetPending.current = true;
+            setResettingStorage(true);
+            try {
+              if (!configured) await handleUpdateService({ volumes });
+              return { configured: true, started: await handleRedeployService() };
+            } finally {
+              storageResetPending.current = false;
+              setResettingStorage(false);
+            }
+          } : undefined}
           onBackup={supportsBackup ? handleVolumeBackup : undefined}
           backupBusy={backupLoading || backupRunning || !!backupError}
           backupFeedback={supportsBackup ? backupFeedback : undefined}
@@ -741,6 +720,12 @@ export function ServiceDetailPanel({
             operationBusy={serviceOperationBusy}
             onDirtyChange={setEnvDirty}
             onApply={() => environmentApply.apply(service)}
+            onDeploy={usesDeployPipeline ? (activeDeploymentId ? handleRedeployService : undefined) : handleDeployStart}
+            deployLabel={
+              usesDeployPipeline
+                ? t.projectDetail.services.detail.redeploy
+                : t.projectDetail.services.detail.start
+            }
           />
         </div>
       )}
@@ -810,22 +795,6 @@ export function ServiceDetailPanel({
                     />
                   )
                 )}
-                {/* Pipeline services (compose / monorepo / source-built) keep the
-                    per-service Redeploy → build page. Image apps never show it. */}
-                {usesDeployPipeline && service.enabled && activeDeploymentId && (
-                  <ActionButton
-                    icon={"rocket"}
-                    label={
-                      redeploying
-                        ? t.projectDetail.services.detail.redeploying
-                        : t.projectDetail.services.detail.redeploy
-                    }
-                    loading={redeploying}
-                    disabled={serviceOperationBusy}
-                    onClick={handleRedeployService}
-                    variant="primary"
-                  />
-                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -861,6 +830,7 @@ export function ServiceDetailPanel({
           <ServiceSettingsForm
             service={service}
             includeVolumes={false}
+            enableAutomationActions
             siblingServiceNames={switchableServices
               .filter((s) => s.id !== service.id)
               .map((s) => s.name)

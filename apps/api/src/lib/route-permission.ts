@@ -25,17 +25,15 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { Context, Next, MiddlewareHandler } from "hono";
 import type { TSchema } from "@sinclair/typebox";
-import { NotFoundError, normalizeRepoPath } from "@repo/core";
-import { permission, ORG_SINGLETON_RESOURCES, type CheckedResourceType } from "./permission";
+import { GIT_PROVIDERS, gitProviderForRoot, NotFoundError, capabilityFor, capabilityRoot, normalizeRepoPath } from "@repo/core";
+import { permission, ORG_SINGLETON_RESOURCES, isCheckedResourceType, type CheckedResourceType } from "./permission";
 import { getRequestContext } from "./request-context";
 import type { Permission as Action } from "@repo/db";
 import { repos } from "@repo/db";
 import { audit, auditContextFrom } from "./audit";
-import {
-  canUseGitHubRepo,
-  checkSourceTier,
-  type SourceTier,
-} from "@repo/platform/engine/modules/github/github-access";
+import { resolveTrustedCallSource } from "./call-source";
+import { getGitProvider } from "@repo/platform/engine/modules/git/provider";
+import type { GitSourceTier } from "@repo/platform/engine/modules/git/capabilities";
 import type { PolicyId } from "./rate-limit/policies";
 import { resolveResourceAuthority, type CloudResourceType } from "@repo/platform/engine/lib/cloud/resource-authority";
 import { assertCloudProxyScope } from "@repo/platform/engine/lib/cloud/scope";
@@ -99,11 +97,13 @@ const ROOT_RESOURCES = new Set<string>([
   "deployment",
   "server",
   "mail_server",
+  "mail_sender",
   "backup_destination",
   "billing",
   "audit",
   "analytics",
-  "github",
+  ...GIT_PROVIDERS.map(({ grantTypes }) => grantTypes.root),
+  "git",
   "permissions",
   "domain",
   "settings",
@@ -170,11 +170,14 @@ export function parsePermissionTag(tag: PermissionTag): ParsedTag {
   }
   const resourceSegments = parts.slice(0, -1);
   const leaf = resourceSegments[resourceSegments.length - 1];
+  if (!isCheckedResourceType(leaf)) {
+    throw new Error(`Invalid resource "${leaf}" in tag "${tag}"`);
+  }
 
   return {
     raw: tag,
     root: root as CheckedResourceType,
-    leaf: leaf as CheckedResourceType,
+    leaf,
     action: action as Action | "list",
     isList: action === "list",
   };
@@ -272,6 +275,8 @@ export interface McpRouteMeta {
   description: string;
   /** Override the inferred hint for actions such as destructive migration cutover. */
   destructive?: boolean;
+  /** Whether this tool may interact with external systems; defaults to true. */
+  openWorld?: boolean;
 }
 
 export interface PermissionSpec {
@@ -295,7 +300,7 @@ export interface PermissionSpec {
    * `test/lib/github-source-tier.test.ts` is the ratchet: add a content-serving
    * github route without a tier and it fails.
    */
-  source?: SourceTier;
+  source?: GitSourceTier;
   /**
    * Per-route rate-limit policy. When set, the rate-limit middleware
    * uses this policy instead of `default-authed`. See
@@ -308,6 +313,8 @@ export interface PermissionSpec {
    * when your route uses a non-standard param name.
    */
   ids?: Partial<Record<string, string>>;
+  /** Read the leaf resource ID from this query field when the route has no path ID. */
+  queryResourceId?: string;
   /**
    * Opt out of the route-scanner's "mutation method must use write/admin"
    * check. Set true ONLY when the handler is genuinely side-effect-free
@@ -367,8 +374,10 @@ export interface PermissionSpec {
    *   2. The handler asserts on that id before doing any work.
    * Use `"query"` for GET collections: this middleware requires and authorizes
    * the `projectId` query parameter itself before the handler runs.
+   * `"optional-query"` also permits an org-wide list without a projectId, using
+   * the existing wildcard authority; a project grant never authorizes that list.
    */
-  collectionProject?: boolean | "query";
+  collectionProject?: boolean | "query" | "optional-query";
   /** The shared application operation emits this mutation's audit event for every transport. */
   auditHandledByOperation?: boolean;
   /**
@@ -379,6 +388,9 @@ export interface PermissionSpec {
    * A successful adapter must apply its returned operation context.
    */
   authorizationHandledByOperation?: boolean;
+  /** Whole-instance authority, independent of workspace grants. Enforced by the
+   * shared instance policy and used to filter the MCP catalog. */
+  instanceAdmin?: true;
   /**
    * Restrict this route to self-hosted instances. The secure router mounts the
    * `localOnly` middleware ahead of auth, so a request in CLOUD_MODE gets a 404
@@ -465,13 +477,10 @@ export function isPublicSpec(spec: RouteSpec): spec is PublicSpec {
  * Be precise about what that org-wide check buys, because it is easy to misread as
  * a defense it is not: it is strict only for a RESTRICTED principal (a scoped
  * token), which needs an all-GitHub grant to pass. For a session-authenticated
- * owner/admin/**member** it is satisfied by bare membership —
- * `roleAllowsResourceType` (permission.ts) ignores the action level for those
- * roles, so `github:admin` is no higher a bar than `github:read`. The per-repo,
- * read-vs-write authority for those principals is enforced ONLY by
- * `github-access.ts` at the token funnel and at the mutating service helpers.
- * Reading this comment as "the route layer already gates writes" is what let
- * GHSA-hp2g-hw7g-f3vm sit behind a `github:admin` tag.
+ * owner/admin it is satisfied by broad membership authority. Ordinary members
+ * cannot satisfy an admin action. Per-repo read/write authority still belongs
+ * to `github-access.ts` at the token funnel and mutating service helpers; an
+ * org-wide tag never substitutes for that repository-specific check.
  * Paramless GitHub routes (/home, /status, /repos) also stay on the org-wide
  * path: `filterToolsForPrincipal` already hides them from a scoped token via
  * `perm.wildcard`, and their handlers narrow results through
@@ -479,22 +488,29 @@ export function isPublicSpec(spec: RouteSpec): spec is PublicSpec {
  *
  * Exported for the regression test that pins this invariant.
  */
-export function githubReadTarget(
+export function repositoryReadTarget(
   parsed: ParsedTag,
   c: Context,
-): { owner: string; repo: string | null; key: string } | null {
-  if (parsed.leaf !== "github") return null;
+): { provider: string; owner: string; repo: string | null; key: string } | null {
+  const provider = gitProviderForRoot(parsed.leaf);
+  if (!provider) return null;
   if (parsed.action !== "read" && parsed.action !== "list") return null;
   // ":owner" on /repos/:owner/:repo…, ":org" on /orgs/:org/repos.
   const owner = c.req.param("owner") ?? c.req.param("org");
   if (!owner) return null;
   const repo = c.req.param("repo") ?? null;
-  return { owner, repo, key: repo ? `${owner}/${repo}` : owner };
+  return { provider: provider.id, owner, repo, key: repo ? `${owner}/${repo}` : owner };
 }
 
 /* ------------------------------------------------------------------ */
 /*  Middleware factory                                                 */
 /* ------------------------------------------------------------------ */
+
+/** The capability a child collection check on its parent also accepts, if the child defines one. */
+function withCapability(root: string, leaf: string, action: Action) {
+  const capability = capabilityFor(leaf, action);
+  return capability && capabilityRoot(capability) === root ? { capability } : {};
+}
 
 /**
  * Build the Hono middleware that enforces a permission tag AND emits an
@@ -519,28 +535,29 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
   return async (c: Context, next: Next) => {
     let leafId: string | undefined;
 
-    const ghTarget = githubReadTarget(parsed, c);
+    const repoTarget = repositoryReadTarget(parsed, c);
 
     if (spec.authorizationHandledByOperation) {
       // The operation receives the authenticated context and performs the same
       // target authorization as a native call, before invoking retained services.
       leafId = "*";
-    } else if (ghTarget) {
+    } else if (repoTarget) {
       // Authorize against the caller's ACTUAL GitHub grant width instead of
-      // the unsatisfiable {github,"*"} singleton check — see githubReadTarget.
+      // the unsatisfiable {github,"*"} singleton check — see repositoryReadTarget.
       // `canUseGitHubRepo` gates membership itself and short-circuits to allow
       // for a non-scoped owner, so relative to the old path this narrows
       // (an ungranted member is now stopped at the gate rather than opaquely
       // downstream in tokenFor) and never widens.
-      const allowed = await canUseGitHubRepo(
+      const { access } = getGitProvider(repoTarget.provider);
+      const allowed = await access.canUse(
         getRequestContext(c),
-        { owner: ghTarget.owner, repo: ghTarget.repo },
+        { owner: repoTarget.owner, repo: repoTarget.repo },
         parsed.action === "list" ? "list" : "read",
       );
       // NotFoundError over 403 to match the IDOR-safe convention used
       // throughout this middleware — and it names the repo actually
       // requested rather than a bare "*".
-      if (!allowed) throw new NotFoundError("github", ghTarget.key);
+      if (!allowed) throw new NotFoundError(repoTarget.provider, repoTarget.key);
 
       // Second gate: may they reach this SURFACE of the repo? Passing the check
       // above only means "may use this repo at all" (deploy, branches, detect).
@@ -562,19 +579,19 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
         // null ⇒ traversal / NUL / backslash / over-length: refuse, never resolve.
         const path = normalizeRepoPath(rawPath);
         if (path === null) {
-          throw new NotFoundError("github", `${ghTarget.key}/${rawPath}`);
+          throw new NotFoundError(repoTarget.provider, `${repoTarget.key}/${rawPath}`);
         }
 
-        const { ok, readPaths } = await checkSourceTier(
+        const { ok, readPaths } = await access.checkSource(
           getRequestContext(c),
-          { owner: ghTarget.owner, repo: ghTarget.repo },
+          { owner: repoTarget.owner, repo: repoTarget.repo },
           spec.source,
           path,
         );
         if (!ok) {
           // Name the path, not just the repo — the caller may legitimately hold
           // the repo and only be missing this subtree.
-          throw new NotFoundError("github", path ? `${ghTarget.key}/${path}` : ghTarget.key);
+          throw new NotFoundError(repoTarget.provider, path ? `${repoTarget.key}/${path}` : repoTarget.key);
         }
         // Hand the allow-list to the handler so a tree listing can filter its
         // entries without resolving the grant a second time, and the authorised
@@ -583,16 +600,21 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
         c.set("sourcePath", path);
       }
 
-      leafId = ghTarget.key;
+      leafId = repoTarget.key;
     } else if (spec.collectionProject) {
-      if (spec.collectionProject === "query") {
+      if (spec.collectionProject === "query" || spec.collectionProject === "optional-query") {
         // GET collections carry the same explicit project scope in the query.
         // Enforce it here; a missing id must never become a wildcard list.
         const projectId = c.req.query("projectId");
-        if (!projectId?.trim()) return c.json({ error: "projectId query parameter required" }, 400);
-        await permission.assert(getRequestContext(c), {
-          resourceType: "project", resourceId: projectId,
-          action: parsed.isList ? "read" : parsed.action as Action,
+        if ((projectId !== undefined && !projectId.trim()) ||
+            (projectId === undefined && spec.collectionProject === "query"))
+          return c.json({ error: "projectId query parameter required" }, 400);
+        const action = parsed.isList ? "read" : parsed.action as Action;
+        await permission.assert(getRequestContext(c), projectId ? {
+          resourceType: "project", resourceId: projectId, action,
+          ...withCapability("project", parsed.leaf, action),
+        } : {
+          resourceType: parsed.leaf, resourceId: "*", action, scope: "list",
         });
       }
       // A body names the target project and the handler asserts on it — see
@@ -617,10 +639,13 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
             400,
           );
         }
+        const action = parsed.isList ? "read" : parsed.action as Action;
         await permission.assert(getRequestContext(c), {
           resourceType: parsed.root,
           resourceId: parentId,
-          action: parsed.isList ? "read" : parsed.action as Action,
+          action,
+          // A capability on the parent (`deployments:read`) also lists its children.
+          ...withCapability(parsed.root, parsed.leaf, action),
         });
         leafId = "*";
       } else {
@@ -664,7 +689,7 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
       // org-singleton scope when the URL has no param.
       const leafParamName =
         idsMap[parsed.leaf] ?? DEFAULT_ID_PARAMS[parsed.leaf] ?? "id";
-      leafId = c.req.param(leafParamName);
+      leafId = c.req.param(leafParamName) ?? (spec.queryResourceId ? c.req.query(spec.queryResourceId) : undefined);
       if (!leafId) {
         if (CONDITIONAL_SINGLETON_RESOURCES.has(parsed.leaf as string)) {
           await permission.assert(getRequestContext(c), {
@@ -735,13 +760,21 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
     if (spec.authorizationHandledByOperation && c.res.status < 400 && !c.get("operationContextApplied"))
       throw new Error("An operation-authorized route did not apply its authorized context");
 
-    // After handler success: emit an audit event for write/admin/list-
-    // -with-side-effects. Read/list are typically too noisy to log unless
-    // the route opts in (TODO: per-route auditOnRead flag).
+    // Audit token REST reads; only nonce-verified MCP reads use the tool-call emitter.
+    // TODO: per-route auditOnRead flag for browser reads.
     const action = parsed.action;
+    const principalKind = getRequestContext(c).principalKind;
+    const isTokenPrincipal = principalKind === "pat" || principalKind === "oauth";
+    const auditable =
+      action === "write" ||
+      action === "admin" ||
+      (isTokenPrincipal &&
+        (action === "read" || action === "list") &&
+        parsed.root !== "audit" &&
+        resolveTrustedCallSource(c) !== "mcp");
     // A cloud proxy may finish before reaching a migrated operation. Only skip
     // this emitter when that operation actually recorded this invocation.
-    if ((!spec.auditHandledByOperation || !c.get("operationAuditRecorded")) && (action === "write" || action === "admin")) {
+    if ((!spec.auditHandledByOperation || !c.get("operationAuditRecorded")) && auditable) {
       const status = c.res.status;
       if (status >= 200 && status < 400) {
         // For CREATE flows, the handler stamps the new id via

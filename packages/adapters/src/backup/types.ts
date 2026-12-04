@@ -21,7 +21,19 @@ import type { Readable } from "node:stream";
  *  into the DB. Everything an executor or producer might need about
  *  the service is on this handle. */
 export interface ServiceHandle {
-  /** Stable service id from the DB. */
+  /** Optional external PostgreSQL source reached from this execution container.
+   * Credentials stay in memory; dumps never record this connection in metadata. */
+  postgresConnection?: {
+    host: string;
+    hostAddress: string;
+    port: number;
+    user: string;
+    password: string;
+    database: string;
+    sslMode: "require" | "verify-ca" | "verify-full";
+    channelBinding?: "disable" | "prefer" | "require";
+  };
+  /** Stable source id: a service, standalone project, or mail server. */
   id: string;
   projectId: string;
   /** Compose-style service name; used for hostnames + container names. */
@@ -33,7 +45,7 @@ export interface ServiceHandle {
    *  `pg_dump -U $POSTGRES_USER` etc. The orchestrator decrypts the
    *  per-service env_vars before constructing the handle. */
   env: Record<string, string>;
-  /** Raw compose-syntax volume strings from `service.volumes`. The
+  /** Declared persistent volumes in Compose syntax. The
    *  executor parses these to discover sources. */
   volumes: string[];
   /** Runtime-specific container/workspace id when the service is
@@ -118,8 +130,6 @@ export interface ExecuteCommandOpts {
 
 export interface StreamPathOpts {
   compression?: PayloadCompression;
-  /** A migration may intentionally copy an empty source; backups stay strict. */
-  allowEmpty?: boolean;
   /** Glob-ish patterns to exclude (passed to tar `--exclude`). */
   exclude?: string[];
   /**
@@ -175,6 +185,8 @@ export interface ReceiveStreamOpts {
    * continuously, a wedged helper moves nothing — so the idle timer separates
    * them exactly where a wall-clock bound has to choose between strangling the
    * first and missing the second.
+   * Docker stages uploads first: this idle guard ends at upload EOF, while
+   * local validation and extraction remain covered by timeoutMs and signal.
    */
   idleTimeoutMs?: number;
   /** Absolute ceiling regardless of traffic, as a last resort behind
@@ -387,9 +399,8 @@ export interface ProducerOpts {
 export interface RestoreOpts {
   /** Pass clearTarget through. */
   clearTarget?: boolean;
-  /** Forwarded to the executor so a cancel doesn't have to wait out the
-   *  whole extract. Producers that restore through `pipeIntoCommand` ignore
-   *  it — those writes are transactional at the engine, not the volume. */
+  /** Abort in-flight restore work. The payload's failure semantics determine
+   *  whether an interrupted write rolls back or leaves partial data. */
   signal?: AbortSignal;
 }
 
@@ -428,6 +439,13 @@ export interface ArtifactRef {
  *  `service.image` or selected explicitly in the policy. */
 export interface BackupProducer {
   readonly kind: PayloadKind;
+
+  /** Read-only native readiness gate for database exports and restore targets. */
+  waitUntilReady?(
+    service: ServiceHandle,
+    executor: BackupExecutor,
+    signal?: AbortSignal,
+  ): Promise<void>;
 
   /** True if this producer is the appropriate default for this
    *  service. Implementations regex `service.image`. Multiple
@@ -477,6 +495,9 @@ export type DestinationKind =
  *  module decrypts its own secrets at construction time and discards
  *  the plaintext immediately. */
 export interface BackupDestinationRow {
+  /** Trusted execution policy, injected by the control plane at use time.
+   * Never persisted or accepted from a destination's configuration. */
+  publicNetworkOnly?: boolean;
   id: string;
   organizationId: string;
   name: string;
@@ -488,6 +509,9 @@ export interface BackupDestinationRow {
   sshHost: string | null;
   sshPort: number | null;
   sshUser: string | null;
+  /** Existing host identity pinned on a saved server; never discard it when
+   * hydrating an openship_server destination. Base64 SSH public host key. */
+  sshHostKey?: string | null;
   /** When kind="openship_server" this is the user's servers.id. The
    *  apps/api layer hydrates SSH creds from that server BEFORE handing
    *  the row to resolveDestination — the adapter never queries the DB. */

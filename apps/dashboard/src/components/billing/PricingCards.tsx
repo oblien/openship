@@ -4,8 +4,12 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React from "react";
 import type { OblienLimits, PlanLimits, PlanTierId } from "@repo/core";
+import type { ReferralPublicOffer } from "@repo/contracts";
+import { referralEstimate } from "@/components/referrals/referral-presentation";
+import { referralPlans } from "@/components/referrals/referral-plans";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
+import { PricingCard, PricingCardGrid } from "./PricingCard";
 import { PlanResources } from "./PlanResources";
 import { PlanIcon } from "./PlanIcon";
 import { PlanUsageNote } from "./PlanUsageNote";
@@ -32,6 +36,7 @@ export interface ApiPlan {
   billingMode?: "monthly" | "metered";
   configuration?: "preset" | "custom";
   offerReference?: string;
+  availableForPurchase?: boolean;
   name: string;
   description: string;
   popular: boolean;
@@ -111,8 +116,10 @@ interface PricingCardsProps {
   subscribingPlan?: string | null;
   purchasesDisabled?: boolean;
   interval?: "monthly" | "annual";
+  annualSavings?: string;
   workspaceScoped?: boolean;
   selectionLabel?: string;
+  referralOffer?: ReferralPublicOffer;
 }
 
 /* ------------------------------------------------------------------ */
@@ -143,22 +150,23 @@ function formatPrice(
 function resolveCardPrice(
   plan: ApiPlan,
   interval: "monthly" | "annual",
+  referral: ReferralPublicOffer | null,
 ): {
   listCents: number | null;
   chargedCents: number | null;
   discounted: boolean;
 } {
-  if (interval === "annual")
-    return { listCents: plan.price.annual, chargedCents: plan.price.annual, discounted: false };
-  const listCents = plan.listPrice?.monthly ?? plan.price.monthly;
-  const chargedCents = plan.effectivePrice?.monthly ?? listCents;
+  const listCents = interval === "annual" ? plan.price.annual : plan.listPrice?.monthly ?? plan.price.monthly;
+  const chargedCents = referral
+    ? referralEstimate(listCents!, 0, referral.discountBps).paid
+    : interval === "annual" ? listCents : plan.effectivePrice?.monthly ?? listCents;
   return {
     listCents,
     chargedCents,
     // A campaign whose arithmetic didn't move the number (1% off a $0 tier) gets
     // no strike-through — there is nothing to compare.
     discounted:
-      plan.campaign != null &&
+      (referral != null || (interval === "monthly" && plan.campaign != null)) &&
       listCents != null &&
       chargedCents != null &&
       chargedCents !== listCents,
@@ -169,15 +177,6 @@ function resolveCardPrice(
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
 
-// Keep a lone offer at card width. Larger comparisons, including in the deploy
-// modal, use balanced rows until there is room for four readable cards.
-const CARD_COLUMNS: Record<number, string> = {
-  1: "grid-cols-1 max-w-[26rem]",
-  2: "grid-cols-1 @min-[34rem]/pricing:grid-cols-2",
-  3: "grid-cols-1 @min-[34rem]/pricing:grid-cols-2 @min-[52rem]/pricing:grid-cols-3",
-  4: "grid-cols-1 @min-[34rem]/pricing:grid-cols-2 @min-[70rem]/pricing:grid-cols-4",
-};
-
 export const PricingCards: React.FC<PricingCardsProps> = ({
   plans,
   ui,
@@ -186,8 +185,10 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
   subscribingPlan,
   purchasesDisabled = false,
   interval = "monthly",
+  annualSavings,
   workspaceScoped = false,
   selectionLabel,
+  referralOffer,
 }) => {
   const { t, locale } = useI18n();
   const comparisonId = React.useId();
@@ -200,28 +201,30 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
   );
   // A negotiated plan has no list price. Keep it out of the resource comparison;
   // discounted paid plans still belong there, even when the offer costs $0.
-  const pricedPlans = plans.filter((plan) => plan.price.monthly !== null);
+  const pricedPlans = plans.filter((plan) => plan.price.monthly !== null && (plan.availableForPurchase !== false || plan.id === currentPlan));
   const customPlans = plans.filter((plan) => plan.price.monthly === null);
 
   const comparison =
     pricedPlans.length > 0 ? (
-      <div className={`grid gap-4 ${CARD_COLUMNS[Math.min(pricedPlans.length, 4)]}`}>
+      <PricingCardGrid count={pricedPlans.length}>
         {pricedPlans.map((plan) => {
-          const { listCents, chargedCents, discounted } = resolveCardPrice(plan, interval);
-          // Headline = what the customer pays today; the list price moves beside it.
+          const referral = referralOffer && referralPlans([plan], referralOffer, interval).length
+            ? referralOffer : null;
+          const { listCents, chargedCents, discounted } = resolveCardPrice(plan, interval, referral);
           const { label, suffix } = formatPrice(
             discounted ? chargedCents : listCents,
             ui,
             interval,
           );
           const listLabel = formatPrice(listCents, ui, interval).label;
-          const campaign = discounted ? plan.campaign : null;
+          const campaign = discounted && !referral ? plan.campaign : null;
+          const percentOff = referral ? referral.discountBps / 100 : campaign?.percentOff;
           // A missing `campaignBadge` still shows the magnitude: "-50%" is a number
           // and a glyph, so it reads the same in every language.
-          const badgeLabel = campaign
+          const badgeLabel = discounted
             ? ui.campaignBadge
-              ? interpolate(ui.campaignBadge, { percentOff: String(campaign.percentOff) })
-              : `-${campaign.percentOff}%`
+              ? interpolate(ui.campaignBadge, { percentOff: String(percentOff) })
+              : `-${percentOff}%`
             : null;
           // No fallback here on purpose: a bare date with no "offer ends" carrier
           // sentence is unreadable, so the line is dropped rather than guessed.
@@ -240,33 +243,8 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
           const icon = <PlanIcon planId={plan.id} />;
 
           return (
-            <article
-              key={plan.id}
-              id={`${comparisonId}-${plan.id}`}
-              aria-label={plan.name}
-              className={`relative min-w-0 scroll-mt-6 rounded-2xl bg-card p-5 ${
-                isPopular ? "bg-gradient-to-b from-primary/5 to-card" : ""
-              }`}
-            >
-              {/* Header */}
-              <div className="mb-4 flex min-h-10 flex-wrap items-center gap-3">
-                <div
-                  className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${
-                    isPopular ? "bg-primary/10 text-primary" : "bg-muted/60 text-foreground/80"
-                  }`}
-                >
-                  {icon}
-                </div>
-                <h3 className="text-lg font-semibold tracking-tight text-foreground">
-                  {plan.name}
-                </h3>
-                {isPopular && (
-                  <span className="ms-auto rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
-                    {ui.mostPopular}
-                  </span>
-                )}
-              </div>
-
+            <PricingCard key={plan.id} id={`${comparisonId}-${plan.id}`} name={plan.name}
+              icon={icon} popularLabel={isPopular ? ui.mostPopular : undefined}>
               {/* Price */}
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <span className="text-2xl font-medium tracking-tight tabular-nums text-foreground">
@@ -275,18 +253,18 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
                 {suffix && (
                   <span className="text-sm font-medium text-muted-foreground">{suffix}</span>
                 )}
-                {campaign && (
+                {discounted && (
                   <>
                     {/* The strike-through carries the meaning visually; `wasPrice`
                       carries it for a screen reader, which cannot hear one. */}
-                    <span
-                      className="text-sm font-medium tabular-nums text-muted-foreground line-through"
+                    <s
+                      className="text-sm font-medium tabular-nums text-muted-foreground"
                       aria-label={
                         ui.wasPrice ? interpolate(ui.wasPrice, { price: listLabel }) : undefined
                       }
                     >
                       {listLabel}
-                    </span>
+                    </s>
                     <span className="inline-flex items-center rounded-full bg-success-bg px-2 py-0.5 text-xs font-semibold text-success">
                       {badgeLabel}
                     </span>
@@ -296,10 +274,18 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
               <p className="mt-1 min-h-5 text-xs text-muted-foreground">
                 {isPaid
                   ? interval === "annual"
-                    ? t.billing.pricing.billedAnnually
+                    ? annualSavings ?? t.billing.pricing.billedAnnually
                     : ui.billedMonthly
                   : ""}
               </p>
+              {referral && discounted && (
+                <p className="mt-0.5 text-xs font-medium text-success">
+                  {interpolate(t.referrals.referralDiscount, {
+                    percent: String(referral.discountBps / 100),
+                    months: String(referral.durationMonths),
+                  })}
+                </p>
+              )}
               {endsLabel && <p className="mt-0.5 text-xs font-medium text-success">{endsLabel}</p>}
               <p className="mb-4 mt-2 min-h-10 text-sm leading-5 text-muted-foreground">
                 {plan.description}
@@ -336,10 +322,10 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
               </div>
 
               <PlanResources plan={plan} workspaceScoped={workspaceScoped} />
-            </article>
+            </PricingCard>
           );
         })}
-      </div>
+      </PricingCardGrid>
     ) : null;
 
   return (

@@ -3,7 +3,11 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
+import { CommandEnvironmentNotice } from "@/components/import-project/CommandEnvironmentNotice";
+import { BuildCacheMigration } from "@/components/project-settings/DeploymentAutomation";
+import { RuntimeSourceUpdate } from "@/components/updates/RuntimeSourceUpdate";
 import React, { useEffect, useState } from "react";
+import { useOptionalProjectSettings } from "@/context/ProjectSettingsContext";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { TagListInput, ChipMultiSelect } from "@/components/ui/TagListInput";
 import { useI18n } from "@/components/i18n-provider";
@@ -41,6 +45,8 @@ interface ServiceSettingsFormProps {
   submitLabel?: string;
   /** Service detail owns mounts in its Volumes tab; topology editors keep them here. */
   includeVolumes?: boolean;
+  /** Immediate persisted actions are enabled only by the saved service editor. */
+  enableAutomationActions?: boolean;
 }
 
 /** Backend per-item caps (service.schema.ts ComposeFieldsBlock) surfaced here so
@@ -62,7 +68,8 @@ const splitList = (value: string) =>
     .map((item) => item.trim())
     .filter(Boolean);
 
-export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmit, submitLabel, includeVolumes = true }: ServiceSettingsFormProps) {
+export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmit, submitLabel, includeVolumes = true, enableAutomationActions = false }: ServiceSettingsFormProps) {
+  const projectContext = useOptionalProjectSettings();
   const { t } = useI18n();
   const f = t.projectDetail.services.settingsForm;
   const isMonorepo = serviceKind(service) === "monorepo";
@@ -266,6 +273,21 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
+      {enableAutomationActions && projectContext && (
+        <BuildCacheMigration key={service.id} projectId={projectContext.id} serviceId={service.id} />
+      )}
+      {isMonorepo && (
+        <CommandEnvironmentNotice
+          projectId={enableAutomationActions ? projectContext?.id : undefined}
+          serviceId={service.id}
+          commands={{ installCommand, buildCommand, startCommand }}
+          onMigrated={commands => {
+            if (commands.installCommand !== undefined) setInstallCommand(commands.installCommand);
+            if (commands.buildCommand !== undefined) setBuildCommand(commands.buildCommand);
+            if (commands.startCommand !== undefined) setStartCommand(commands.startCommand);
+          }}
+        />
+      )}
       {error && (
         <div className="rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-sm text-danger">
           {error}
@@ -299,6 +321,10 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
         title={f.sections.source}
         description={isMonorepo ? f.sections.sourceMonorepoHint : f.sections.sourceHint}
       >
+        {enableAutomationActions && projectContext?.projectData?.gitOwner && <div className="mb-4 space-y-2">
+          <p className="text-sm text-muted-foreground">{t.projectSettings.sourceImageUpdate.hint}</p>
+          <RuntimeSourceUpdate projectId={projectContext.id} serviceId={service.id} />
+        </div>}
         {isMonorepo ? (
           <>
             <Field label={f.rootDirectory}>

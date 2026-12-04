@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FolderSessionResult } from "@repo/contracts";
+import type { FolderSessionResult, SourceScan, StagedSource } from "@repo/contracts";
 
 const h = vi.hoisted(() => ({
   dispatch: vi.fn(),
@@ -83,7 +83,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.cloudFetch.mockReset();
   h.kickoff.mockReset();
-  owner = await seedOwner();
+  owner = await seedOwner({ instanceAdmin: true });
   const identity = {
     apiUrl: cloudRuntimeTarget.api,
     userId: `cloud-${owner.userId}`,
@@ -124,24 +124,31 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
-async function agent(withServer = true) {
+async function agent(withServer = true, access: "workspace" | "instance" = "workspace") {
   const token = mintPatToken();
   const pat = await repos.personalAccessToken.create({
     userId: owner.userId,
-    organizationId: owner.orgId,
+    organizationId: access === "instance" ? null : owner.orgId,
     name: "MCP own projects",
     tokenPrefix: token.tokenPrefix,
     tokenHash: token.tokenHash,
     readOnly: false,
-    scoped: true,
+    scoped: access !== "instance",
     expiresAt: null,
   });
-  await repos.patGrant.createMany(pat.id, [
-    { resourceType: "project", resourceId: "*", permissions: ["create"] },
-    ...(withServer
-      ? [{ resourceType: "server" as const, resourceId: serverId, permissions: ["write" as const] }]
-      : []),
-  ]);
+  if (access === "workspace")
+    await repos.patGrant.createMany(pat.id, [
+      { resourceType: "project", resourceId: "*", permissions: ["create"] },
+      ...(withServer
+        ? [
+            {
+              resourceType: "server" as const,
+              resourceId: serverId,
+              permissions: ["write" as const],
+            },
+          ]
+        : []),
+    ]);
   const client = mcpTestClient({
     request: (path, init) => app.request(path, init),
     token: token.token,
@@ -151,10 +158,68 @@ async function agent(withServer = true) {
 }
 
 describe("desktop MCP Cloud workflow", () => {
+  it("deploys generated code entirely through MCP with a create-only credential and no Git connection", async () => {
+    const client = await agent();
+    // A project-create grant must not become wildcard source-write access.
+    expect((await client.result("post_projects_folder_files", {
+      body: { files: { "index.html": "unbound" } },
+    })).isError).toBe(true);
+    const project = await client.call<{ data: { id: string } }>("post_projects", {
+      body: { name: "MCP generated site", gitProvider: "upload", serverId, publicEndpoints: [] },
+    });
+    const projectId = project.data.id;
+    const session = await client.call<StagedSource>("post_projects_folder_files", {
+      body: {
+        projectId,
+        name: "MCP generated site",
+        files: {
+          "index.html": "<h1>Deployed through MCP</h1>",
+          "openship.json": JSON.stringify({ env: { MESSAGE: "generated-source-env" } }),
+        },
+      },
+    });
+    sessions.push(session.sessionId);
+    const scan = await client.call<SourceScan>("post_projects_folder_scan_by_sessionId", {
+      sessionId: session.sessionId,
+    });
+    expect(scan.stack).toBe("static");
+    await client.call("post_projects_ensure", {
+      body: {
+        projectId, name: "MCP generated site", gitProvider: "upload",
+        uploadSessionId: session.sessionId, framework: scan.stack,
+        installCommand: scan.installCommand, buildCommand: scan.buildCommand,
+        startCommand: scan.startCommand, outputDirectory: scan.outputDirectory,
+        hasBuild: false, hasServer: false, productionMode: "static",
+      },
+    });
+    const started = await client.call<{ project_id: string; deployment_id: string }>(
+      "post_deployments_build_access",
+      { body: { projectId, uploadSessionId: session.sessionId, buildStrategy: "server", publicEndpoints: [] } },
+    );
+    const saved = await repos.project.findById(projectId);
+    expect(saved).toMatchObject({ organizationId: owner.orgId, gitProvider: "upload", serverId });
+    expect(saved?.gitRepo).toBeFalsy();
+    const deployment = await repos.deployment.findById(started.deployment_id);
+    expect(deployment).toMatchObject({
+      projectId, organizationId: owner.orgId,
+      meta: { uploadSessionId: session.sessionId, serverId, buildStrategy: "server" },
+    });
+    const stagingDir = (deployment!.meta as { localPath: string }).localPath;
+    expect(await readFile(join(stagingDir, "index.html"), "utf8")).toBe("<h1>Deployed through MCP</h1>");
+    const variables = await repos.project.listEnvVars(projectId);
+    expect(decrypt(variables.find(variable => variable.key === "MESSAGE")!.value)).toBe("generated-source-env");
+    const other = await agent();
+    expect((await other.result("post_projects_folder_files", {
+      body: { projectId, files: { "index.html": "unauthorized replacement" } },
+    })).isError).toBe(true);
+    expect(h.kickoff).toHaveBeenCalledTimes(1);
+    expect(h.cloudFetch).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
     "deploys a controller-local folder on the connected server (explicit org: %s)",
     async (explicit) => {
-      const client = await agent();
+      const client = await agent(true, "instance");
       const created = await client.call<{ data: { id: string } }>("post_projects_import", {
         ...(explicit ? {} : { organizationId: undefined }),
         body: { name: "Desktop site", localPath: folder, serverId, publicEndpoints: [] },
@@ -185,19 +250,28 @@ describe("desktop MCP Cloud workflow", () => {
         "from-the-real-source",
       );
       expect(h.kickoff).toHaveBeenCalledTimes(1);
-      expect(h.cloudFetch.mock.calls.map((call) => call[1])).toEqual([
-        `/api/cloud/servers/remote-server-${owner.userId}/activity`,
-        `/api/cloud/servers/remote-server-${owner.userId}/activity/release`,
-      ]);
+      // DB-only submission does not acquire host privileges; the detached worker
+      // acquires its build activity when it actually starts.
+      expect(h.cloudFetch).not.toHaveBeenCalled();
     },
   );
 
-  it("requires destination server permission before creating a project", async () => {
+  it("requires destination server permission before creating an uploaded project", async () => {
     const client = await agent(false);
-    const result = await client.result("post_projects_import", {
-      body: { name: "Denied", localPath: folder, serverId },
+    const result = await client.result("post_projects", {
+      body: { name: "Denied", gitProvider: "upload", serverId },
     });
     expect(result.isError).toBe(true);
+    expect((await repos.project.listByOrganization(owner.orgId)).total).toBe(0);
+    expect(h.kickoff).not.toHaveBeenCalled();
+  });
+
+  it("refuses controller-local source access through a workspace-bound administrator token", async () => {
+    const client = await agent();
+    const result = await client.result("post_projects_import", {
+      body: { name: "Denied local source", localPath: folder, serverId },
+    });
+    expect(result).toMatchObject({ isError: true, data: { code: "INSTANCE_SCOPE_REQUIRED" } });
     expect((await repos.project.listByOrganization(owner.orgId)).total).toBe(0);
     expect(h.kickoff).not.toHaveBeenCalled();
   });
@@ -206,8 +280,8 @@ describe("desktop MCP Cloud workflow", () => {
     "cannot bypass Cloud record transfer restrictions by omitting organizationId (explicit: %s)",
     async (explicit) => {
       const client = await agent();
-      const created = await client.call<{ data: { id: string } }>("post_projects_import", {
-        body: { name: "Local", localPath: folder, publicEndpoints: [] },
+      const created = await client.call<{ data: { id: string } }>("post_projects", {
+        body: { name: "Local", gitProvider: "local", localPath: folder, publicEndpoints: [] },
       });
       const result = await client.result<{ code: string; error: string }>(
         "post_projects_by_id_transfer_to_cloud",
@@ -224,7 +298,7 @@ describe("desktop MCP Cloud workflow", () => {
   );
 
   it("explains missing placement and rejects a local build on a managed server before queueing", async () => {
-    const client = await agent();
+    const client = await agent(true, "instance");
     const local = await client.call<{ data: { id: string } }>("post_projects_import", {
       body: { name: "Unplaced", localPath: folder, publicEndpoints: [] },
     });

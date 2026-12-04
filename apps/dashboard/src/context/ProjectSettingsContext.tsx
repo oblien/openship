@@ -1,5 +1,6 @@
 "use client";
 
+import { gitProviderDefinition, gitRepositoryLink } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { useCloudResourceKey } from "./CloudResourceContext";
 import type { IconName } from "@repo/ui/icons";
@@ -13,7 +14,7 @@ import React, {
   useRef,
   useMemo,
 } from "react";
-import type { ReleaseSource, WorkloadType } from "@repo/core";
+import type { ProjectGitSource, ReleaseSource, WorkloadType } from "@repo/core";
 import type { ProjectRoutingClaim, ProjectRoutingRetry } from "@repo/contracts";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/components/i18n-provider";
@@ -71,7 +72,9 @@ interface ProjectOptions {
   [key: string]: any;
 }
 
-interface BasicProjectData {
+interface BasicProjectData extends ProjectGitSource {
+  managedMailServiceId?: string;
+  environmentType?: "production" | "preview" | "development";
   id: string;
   slug: string;
   name: string;
@@ -697,22 +700,19 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
   }, [id]);
 
   // Fetch git
-  const isLoadingGitRef = useRef(false);
-  // True once git info has loaded for the CURRENT project. Re-opening the Source
-  // tab remounts GitSettings and re-calls refreshGit; without this that flashed
-  // the skeleton on every visit even though the context already had the data.
-  // Now a re-open refreshes in the BACKGROUND (data stays visible). Reset on id
-  // change so a different project still shows the skeleton once.
-  const gitLoadedRef = useRef(false);
-  useEffect(() => {
-    gitLoadedRef.current = false;
-  }, [id]);
+  const gitRequestRef = useRef<{ id: string } | null>(null);
+  const gitCurrentIdRef = useRef(id);
+  gitCurrentIdRef.current = id;
+  // Refresh an already-loaded source in place, but show a skeleton for a new environment.
+  const gitLoadedIdRef = useRef<string | null>(null);
   const refreshGit = useCallback(async () => {
+    if (gitCurrentIdRef.current !== id || gitRequestRef.current?.id === id) return;
+    const request = { id };
+    gitRequestRef.current = request;
+    const isCurrent = () => gitRequestRef.current === request && gitCurrentIdRef.current === id;
     try {
-      if (isLoadingGitRef.current) return;
-      isLoadingGitRef.current = true;
       // Only the first load shows the skeleton; later refreshes update in place.
-      setGitData((prev) => ({ ...prev, isLoading: !gitLoadedRef.current, error: null }));
+      setGitData((prev) => ({ ...prev, isLoading: gitLoadedIdRef.current !== id, error: null }));
 
       if (!id) {
         setGitData((prev) => ({ ...prev, isLoading: false }));
@@ -720,6 +720,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
       }
 
       const response = await projectsApi.getGit(id);
+      if (!isCurrent()) return;
 
       if (response.success) {
         // Map commits from API response
@@ -739,8 +740,8 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
             // auto-deploy switch gates on; without it that control was hidden
             // for every git project.
             full_name: `${response.owner}/${response.repo}`,
-            provider: "GitHub",
-            url: `https://github.com/${response.owner}/${response.repo}`,
+            provider: gitProviderDefinition(response.provider)?.name ?? response.provider,
+            url: gitRepositoryLink(response.provider, response.owner, response.repo) ?? "",
           },
           branch: response.branch || "main",
           recentCommits: mappedCommits,
@@ -756,7 +757,8 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
           verifiedDomains: response.verified_domains,
           installationInstalled: response.installation_installed,
           installUrl: response.install_url,
-          defaultRollbackStrategy: response.default_rollback_strategy,
+          defaultRollbackStrategy:
+            response.default_rollback_strategy === "snapshot" ? "snapshot" : "git",
         });
       } else {
         // "No repository connected" is the NORMAL state for upload/local
@@ -787,6 +789,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
         }));
       }
     } catch (error) {
+      if (!isCurrent()) return;
       errorDiagnostics.error("dashboard/context/ProjectSettingsContext", "Failed to fetch git data:", error);
       setGitData((prev) => ({
         ...prev,
@@ -796,10 +799,10 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
         recentCommits: [],
       }));
     } finally {
-      isLoadingGitRef.current = false;
-      // Fetch attempt completed for this project → subsequent refreshGit calls
-      // (tab re-open, post-action refresh) update in the background, no skeleton.
-      gitLoadedRef.current = true;
+      if (isCurrent()) {
+        gitRequestRef.current = null;
+        gitLoadedIdRef.current = id;
+      }
     }
   }, [id]);
 
@@ -1056,29 +1059,38 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
 
   const tabs = useMemo<ProjectTab[]>(() => {
     const tl = t.projects.sidebar.tabs;
-    const healthAvailable = selfHosted && projectData.deployTarget !== "cloud";
+    const healthAvailable = projectData.deployTarget !== "cloud" && (selfHosted || !!projectData.serverId);
     return [
       { id: "overview", label: tl.overview, icon: "chart-pie" },
       { id: "topology", label: tl.topology, icon: "topology" },
       { id: "services", label: tl.services, icon: "layers" },
-      { id: "domains", label: tl.domains, icon: "globe" },
+      { id: "domains", label: tl.domains, icon: "globe", sections: [
+        { id: "domains", label: tl.domains },
+        { id: "routing", label: t.widgets.routing.pages.tabs.routing },
+        ...(projectData.deployTarget !== "cloud" && projectData.deployTarget !== "cluster" && !projectData.workspaceId && !projectData.clusterId ? [
+          { id: "access", label: t.widgets.routing.pages.tabs.access },
+          { id: "edge-pages", label: t.widgets.routing.pages.tabs.pages },
+          { id: "proxy", label: t.widgets.routing.pages.tabs.proxy },
+        ] : []),
+      ] },
       { id: "deployments", label: tl.deployments, icon: "rocket" },
-      { id: "actions", label: t.actions.title, icon: "play-circle" },
       // Shown on cloud AND self-hosted, deliberately: both halves of the tab work
       // in both modes through adapters that already exist — resource usage via
       // RuntimeAdapter.getUsage (dockerode | Oblien metrics) and visitor geography
       // via the traffic-source resolver (OpenResty mgmt API | Oblien analytics).
       {
         id: "monitoring",
-        label: tl.monitoring,
+        label: tl.monitoringAndLogs,
         icon: "activity",
         // Incidents belong beside metrics. The health watch covers local/SSH
         // workloads; cloud monitoring continues to use its existing adapters.
-        sections: healthAvailable ? [
+        sections: [
           { id: "monitoring", label: tl.monitoring },
-          { id: "health", label: tl.health },
-        ] : undefined,
+          { id: "logs", label: tl.logs },
+          ...(healthAvailable ? [{ id: "health", label: tl.health }] : []),
+        ],
       },
+      { id: "actions", label: t.actions.title, icon: "play-circle" },
       {
         id: "source",
         label: tl.sourceAndTriggers,
@@ -1088,7 +1100,6 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
           { id: "webhooks", label: tl.webhooks },
         ],
       },
-      { id: "logs", label: tl.logs, icon: "file-text" },
       { id: "backup", label: tl.backup, icon: "database-backup" },
       { id: "advanced", label: tl.settings, icon: "wrench" },
     ];

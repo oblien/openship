@@ -34,6 +34,14 @@ permissions:
   actions: read
 
 jobs:
+  website-image:
+    name: Website image
+    uses: ./.github/workflows/website-image.yml
+
+  geoip:
+    name: GeoIP freshness
+    uses: ./.github/workflows/geoip.yml
+
   actions-runner:
     name: Actions execution
     uses: ./.github/workflows/actions-e2e.yml
@@ -92,6 +100,12 @@ jobs:
 
       # The API network tests spawn Bun directly. Test the runtime shipped by
       # the API image and release bundle, including its TLS and WebSocket paths.
+      - name: Setup native test runtime
+        if: steps.resume.outputs.reused != 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
       - name: Setup Bun
         if: steps.resume.outputs.reused != 'true'
         uses: oven-sh/setup-bun@v2
@@ -135,6 +149,10 @@ jobs:
           bun run --cwd packages/sdk lint
           bun run --cwd apps/cli lint
 
+      - name: Verify scoped agents against the released Mindwire daemon
+        if: steps.resume.outputs.reused != 'true'
+        uses: ./.github/actions/assistant-e2e
+
       # `turbo run test` across every package with a test script. Includes the two
       # migration suites in packages/db: migrate-chain (the chain applied to a
       # POPULATED database, plus a self-check proving it can fail) and
@@ -142,7 +160,15 @@ jobs:
       # coverage for "the update crash-looped on migrations".
       - name: Run tests
         if: steps.resume.outputs.reused != 'true'
-        run: bun run test
+        run: |
+          bun run test
+          bun run test:scripts
+
+      - name: Verify project manifests against a real Kubernetes API
+        if: steps.resume.outputs.reused != 'true'
+        env:
+          RUN_KUBERNETES_E2E: "1"
+        run: bun run --cwd packages/adapters test test/project-manifests.e2e.test.ts
 
       - name: Verify Cloud build coordination on PostgreSQL
         if: steps.resume.outputs.reused != 'true'
@@ -201,13 +227,32 @@ jobs:
   # real images and extensions; scaling has its own reusable job above.
   # See E2E_SCOPE in apps/api/vitest.e2e.config.ts.
   e2e-docker:
-    name: E2E (real Docker, ${{ matrix.scope }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: E2E (real Docker, ${{ matrix.label }})
+    # The fast shards include the same MongoDB 8 import fixture as PR CI.
+    # https://github.com/actions/runner-images/issues/15005
+    runs-on: ${{ matrix.scope == 'fast' && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    # Files remain serial within each disposable daemon. Split the growing
+    # ordinary suite across four hosts so it fits the gate without relaxing tests.
+    timeout-minutes: ${{ matrix.scope == 'fast' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        scope: [fast, heavy]
+        include:
+          - scope: fast
+            label: fast 1/4
+            shard: 1/4
+          - scope: fast
+            label: fast 2/4
+            shard: 2/4
+          - scope: fast
+            label: fast 3/4
+            shard: 3/4
+          - scope: fast
+            label: fast 4/4
+            shard: 4/4
+          - scope: heavy
+            label: heavy
+            shard: ""
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -219,7 +264,7 @@ jobs:
         uses: ./.github/actions/release-resume
         with:
           scope: ${{ matrix.scope }}
-          job-name: E2E (real Docker, ${{ matrix.scope }})
+          job-name: E2E (real Docker, ${{ matrix.label }})
           workflow: .github/workflows/release-gate.yml
           job-id: e2e-docker
 
@@ -227,7 +272,7 @@ jobs:
         if: steps.resume.outputs.reused != 'true'
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Cache bun install
         if: steps.resume.outputs.reused != 'true'
@@ -255,4 +300,8 @@ jobs:
         env:
           RUN_DOCKER_E2E: "1"
           E2E_SCOPE: ${{ matrix.scope }}
-        run: bun run --cwd apps/api test:e2e
+          E2E_SHARD: ${{ matrix.shard }}
+        run: |
+          args=()
+          if [ -n "$E2E_SHARD" ]; then args+=("--shard=$E2E_SHARD"); fi
+          bun run --cwd apps/api test:e2e "${args[@]}"

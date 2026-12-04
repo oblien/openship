@@ -8,6 +8,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Hono, type Context } from "hono";
 import { repos, type Permission } from "@repo/db";
+import { isCapability, type Capability, type GrantPermission } from "@repo/core";
 import { secureRouter } from "../../lib/secure-router";
 import { parseBearerToken } from "../../lib/bearer";
 import {
@@ -23,8 +24,12 @@ import { resolveBearerIdentity } from "../../middleware/auth";
 import { recordToolCall } from "./mcp-audit";
 import { handleMcpMessage, jsonRpcError } from "./mcp-server";
 import type { McpPrincipal } from "./mcp-tools";
+import { instanceAuthorization } from "../../lib/instance-authorization";
+import { mcpGuideRoutes } from "./mcp-guide.routes";
 
 const r = secureRouter(new Hono(), { module: "mcp", basePath: "/api/mcp" });
+
+r.hono.route("/", mcpGuideRoutes);
 
 /**
  * The caller, as this endpoint needs them: their effective capability plus the
@@ -73,12 +78,18 @@ async function resolveMcpCaller(token: string, headers: Headers): Promise<McpCal
   }
 
   let grantedRootTypes: ReadonlySet<string> = new Set();
-  let wildcardGrants: ReadonlyMap<string, readonly Permission[]> = new Map();
+  let wildcardGrants: ReadonlyMap<string, readonly GrantPermission[]> = new Map();
+  let grantedCapabilities: ReadonlySet<Capability> = new Set();
   let canCreateProjects = false;
   let sourceCapabilities: ReadonlySet<"content" | "write"> = new Set();
   if (role === "restricted" && id.hasBinding) {
     const grants = await repos.patGrant.listByToken(id.tokenId);
-    grantedRootTypes = new Set(grants.map((g) => g.resourceType));
+    // A capability-only grant (`{project, P, ["domains:read"]}`) reaches only its
+    // capability's routes, so it does not make the whole root type "granted".
+    grantedRootTypes = new Set(
+      grants.filter((g) => (g.permissions ?? []).some((p) => !isCapability(p))).map((g) => g.resourceType),
+    );
+    grantedCapabilities = new Set(grants.flatMap((g) => (g.permissions ?? []).filter(isCapability)));
     // Wildcard rows carry their permissions so the tool filter can answer the same
     // verb question the wildcard arm of `checkPermission` answers. One row per type
     // at most — `pat_grant_unique` is on (token, type, id).
@@ -111,10 +122,17 @@ async function resolveMcpCaller(token: string, headers: Headers): Promise<McpCal
 
   return {
     principal: {
+      instanceAdmin: await instanceAuthorization.allows({
+        userId: id.userId,
+        tokenScope: id.scoped ? { tokenId: id.tokenId } : null,
+        credential: { organizationId: id.organizationId, readOnly: id.readOnly },
+      }, "read"),
       role,
+      membershipRole: id.scoped ? member.role as McpPrincipal["role"] : undefined,
       readOnly: id.readOnly,
       grantedRootTypes,
       wildcardGrants,
+      grantedCapabilities,
       canCreateProjects,
       sourceCapabilities,
     },
@@ -152,8 +170,8 @@ function unauthorized(c: Context, message: string) {
  * RFC 8707 audience check. A token minted for a DIFFERENT resource must not be
  * accepted here — that's the resource server's half of the contract, and it's
  * what stops a token phished by another MCP server from being replayed against
- * this one. A token with no audience (opaque, issued before audience binding
- * existed) is unconstrained and passes, so existing clients keep working.
+ * this one. Opaque PATs pass this hint check and still require normal PAT
+ * authentication. Legacy OAuth tokens have no live receipt and are rejected.
  * Comparison is on canonicalized URLs, never raw strings.
  */
 function audienceAccepted(token: string, req: Request): boolean {

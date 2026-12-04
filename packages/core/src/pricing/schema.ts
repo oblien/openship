@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { PAID_MAIL_PLANS } from "../mail-server/managed-mail";
 import { WORKLOAD_TYPES } from "../deployment-class";
 import { RESOURCE_TIER_ORDER } from "../resources";
 
@@ -64,8 +65,16 @@ export const planLimitsSchema = z.object({
   seats: z.null(),
 });
 
+const positiveCount = z.number().int().positive();
+const mailLimits = {
+  domains: positiveCount, mailboxes: positiveCount, storageMB: positiveCount,
+  recipients: positiveCount, dailyRecipients: positiveCount,
+};
+const validDailyLimit = (plan: { recipients: number; dailyRecipients: number }) => plan.dailyRecipients <= plan.recipients;
 const planSchema = z.object({
+  includedMail: z.object(mailLimits).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity").optional(),
   id: z.string().min(1),
+  availableForPurchase: z.boolean().default(true),
   price: z.object({
     /** USD cents, or null for "contact sales". */
     monthly: z.number().int().nonnegative().nullable(),
@@ -193,24 +202,11 @@ export const customPricingSchema = z.object({
     memoryGb: z.number().int().positive(),
     diskGb: z.number().int().positive(),
   }).strict(),
-}).strict();
-
-/** Openship resource access tiers, independent of monthly offers and usage rates.
- * Funding thresholds refer to verified credit purchases, never remaining balance. */
-const paygPricingSchema = z.object({
-  version: z.number().int().positive(),
-  creditPackagesCents: z.array(z.number().int().positive()).min(1),
-  tiers: z.array(z.object({
-    id: z.string().regex(/^tier_[1-9]\d*$/),
-    level: z.number().int().positive(),
-    minimumFundingCents: z.number().int().positive(),
-    pool: z.object({
-      cpuCores: z.number().int().positive(),
-      memoryMb: z.number().int().positive(),
-      diskGb: z.number().int().positive(),
-      servers: z.number().int().positive(),
-    }).strict(),
-  }).strict()).min(1),
+  extraAnnualCents: z.object({
+    cpuCore: z.number().int().positive(),
+    memoryGb: z.number().int().positive(),
+    diskGb: z.number().int().positive(),
+  }).strict(),
 }).strict();
 
 /** Retail worker time, separate from app-server subscriptions and provider usage. */
@@ -231,6 +227,31 @@ const actionsPricingSchema = z.object({
   if (value.depositsCents.some((amount, index) => index > 0 && amount <= value.depositsCents[index - 1]!))
     ctx.addIssue({ code: "custom", path: ["depositsCents"], message: "Actions deposits must be unique and ascending" });
 });
+
+const mailPlanSchema = z.object({
+  checkoutAvailable: z.boolean(),
+  mailboxRecipients: positiveCount.optional(),
+  monthlyCents: z.number().int().nonnegative(),
+  ...mailLimits,
+}).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity");
+const mailPricingSchema = z.object({
+  version: positiveCount,
+  plans: z.record(z.enum(["included", ...PAID_MAIL_PLANS]), mailPlanSchema),
+  popularTier: z.enum(PAID_MAIL_PLANS),
+  features: z.record(z.enum(["shared", "dedicated", "relay"]), z.array(z.string().min(1))),
+  dedicated: z.object({
+    cpuCores: positiveCount, memoryMB: positiveCount, systemDiskGB: positiveCount,
+    storage: z.array(z.object({ storageGB: positiveCount, vmMonthlyCents: positiveCount })).nonempty(),
+  }),
+  sendingCentsPerThousand: positiveCount,
+  recipientPacks: z.object({
+    centsPerThousand: positiveCount,
+    thousands: z.array(positiveCount).nonempty(),
+  }).strict().refine(({ centsPerThousand, thousands }) => thousands.every((size, i) =>
+    (i === 0 || size > thousands[i - 1]!) && size * centsPerThousand >= 100 &&
+    size * centsPerThousand <= 1_000_000 && size * 1000 <= 2_147_483_647),
+    "Recipient packs must be ascending and within hosted checkout limits"),
+}).strict();
 
 export const pricingCatalogSchema = z
   .object({
@@ -254,8 +275,18 @@ export const pricingCatalogSchema = z
     /** Time-bounded automatic discounts. Empty = list price. */
     campaigns: z.array(campaignSchema),
     custom: customPricingSchema,
-    payg: paygPricingSchema,
     actions: actionsPricingSchema,
+    mail: mailPricingSchema,
+    management: z.object({
+      version: z.number().int().positive(),
+      monthlyCents: z.number().int().min(100),
+      priorityMonthlyCents: z.number().int().min(100),
+      includedServers: z.number().int().positive(),
+      extraServerMonthlyCents: z.number().int().min(100),
+      maxServers: z.number().int().positive(),
+      includedWithCloud: z.boolean(),
+      dedicatedContact: z.email(),
+    }).strict(),
     plans: z.array(planSchema).min(1),
     creditPacks: z.array(creditPackSchema),
     /**
@@ -283,23 +314,12 @@ export const pricingCatalogSchema = z
       });
     }
 
-    const ids = new Set<string>();
-    data.payg.tiers.forEach((tier, i) => {
-      const previous = data.payg.tiers[i - 1];
-      if (tier.level !== i + 1 || tier.id !== `tier_${tier.level}` ||
-          (previous && (tier.minimumFundingCents <= previous.minimumFundingCents ||
-            Object.keys(tier.pool).some(key => tier.pool[key as keyof typeof tier.pool] < previous.pool[key as keyof typeof tier.pool])))) {
-        ctx.addIssue({ code: "custom", path: ["payg", "tiers", i], message: "PAYG tiers must have ordered identities, increasing funding thresholds and non-decreasing pools" });
-      }
-      if (tier.pool.memoryMb % 1024 !== 0 ||
-          (["cpuCores", "memoryMb", "diskGb"] as const).some(key =>
-            tier.pool[key] < data.custom.resources[key].min * tier.pool.servers)) {
-        ctx.addIssue({ code: "custom", path: ["payg", "tiers", i, "pool"], message: "A PAYG pool must fit its advertised server count at the supported minimum size" });
-      }
-    });
-    if (data.payg.creditPackagesCents.some((amount, i, amounts) => i > 0 && amount <= amounts[i - 1]!)) {
-      ctx.addIssue({ code: "custom", path: ["payg", "creditPackagesCents"], message: "PAYG packages must be unique and ascending" });
+    if (data.management.priorityMonthlyCents <= data.management.monthlyCents) {
+      ctx.addIssue({ code: "custom", path: ["management", "priorityMonthlyCents"], message: "Priority must include the Basic price and an additional support fee" });
     }
+    const ids = new Set<string>();
+    if (data.mail.plans.included.checkoutAvailable)
+      ctx.addIssue({ code: "custom", path: ["mail", "plans", "included"], message: "The compute benefit cannot be purchased separately" });
     data.plans.forEach((plan, i) => {
       if (ids.has(plan.id)) {
         ctx.addIssue({ code: "custom", path: ["plans", i, "id"], message: `duplicate plan id "${plan.id}"` });
@@ -334,9 +354,9 @@ export const pricingCatalogSchema = z
         });
       }
       if (plan.billing.mode === "monthly" && (plan.billing.creditsPerCycle !== 0 ||
-          plan.billing.yearlyCreditsPerCycle !== null || plan.price.annual !== null ||
+          plan.billing.yearlyCreditsPerCycle !== null ||
           plan.billing.overdraft !== 0 || plan.billing.suspendThreshold !== 0)) {
-        ctx.addIssue({ code: "custom", path: ["plans", i, "billing"], message: "Monthly capacity has no credit allowance, overdraft or annual purchase" });
+        ctx.addIssue({ code: "custom", path: ["plans", i, "billing"], message: "Prepaid capacity has no compute-credit allowance or overdraft" });
       }
       const annualPurchasable = plan.price.annual !== null && plan.price.annual > 0;
       // Oblien wallet funding is 100 credits/USD. Retail allowances must be
@@ -365,7 +385,7 @@ export const pricingCatalogSchema = z
           }
         }
       }
-      if (annualPurchasable && !plan.billing.yearlyCreditsPerCycle) {
+      if (annualPurchasable && plan.billing.mode === "metered" && !plan.billing.yearlyCreditsPerCycle) {
         ctx.addIssue({
           code: "custom",
           path: ["plans", i, "billing", "yearlyCreditsPerCycle"],
@@ -454,6 +474,7 @@ export type PricingCreditPackRaw = PricingCatalogRaw["creditPacks"][number];
 /** Shape gate for a `locales/<lang>.json` copy file. Every leaf is a string;
  *  non-English files may be PARTIAL (missing keys deep-merge from English). */
 export const pricingCopySchema = z.object({
+  mailPlans: z.record(z.string(), z.object({ name: z.string(), tagline: z.string() })).optional(),
   plans: z.record(z.string(), z.object({ name: z.string(), tagline: z.string() }).partial()).optional(),
   features: z.record(z.string(), z.string()).optional(),
   selfHosted: z

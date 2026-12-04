@@ -97,11 +97,11 @@
       "serviceCountOne": "{count} service",
       "serviceCountOther": "{count} services",
       "searchPlaceholder": "Rechercher par nom, image ou tag…",
-      "cloudConnectHint": "Connectez Openship Cloud pour parcourir le catalogue de services cloud. Vous pouvez toujours ajouter n'importe quelle image manuellement.",
+      "cloudConnectHint": "Connectez OpenShip Cloud pour parcourir le catalogue de services cloud. Vous pouvez toujours ajouter n'importe quelle image manuellement.",
       "noMatchesTitle": "Aucun résultat",
       "noMatchesBody": "Essayez une autre catégorie ou un autre terme de recherche - ou choisissez Image personnalisée dans la barre latérale.",
       "localImages": "Images locales",
-      "openshipCloud": "Openship Cloud",
+      "openshipCloud": "OpenShip Cloud",
       "localDocker": "Docker local",
       "customEntryName": "Image personnalisée",
       "customEntryDescription": "Récupérez n'importe quelle image Docker publique ou privée par tag.",
@@ -133,9 +133,25 @@
         "runtime": "Environnements d'exécution",
         "other": "Autre"
       },
-      "cloudConnectTitle": "Connecter Openship Cloud",
-      "cloudConnectBody": "Liez cette instance à Openship Cloud pour parcourir et ajouter des images cloud gérées. Vous pouvez toujours ajouter n'importe quelle image manuellement depuis Images locales.",
-      "cloudConnectButton": "Se connecter à Openship Cloud"
+      "cloudConnectTitle": "Connecter OpenShip Cloud",
+      "cloudConnectBody": "Liez cette instance à OpenShip Cloud pour parcourir et ajouter des images cloud gérées. Vous pouvez toujours ajouter n'importe quelle image manuellement depuis Images locales.",
+      "cloudConnectButton": "Se connecter à OpenShip Cloud",
+      "repositorySource": {
+        "catalog": "Catalogue",
+        "title": "Depuis le dépôt",
+        "subtitle": "Choisissez un service prêt à l’emploi, construisez depuis votre dépôt ou connectez un service existant.",
+        "context": "Contexte de construction",
+        "dockerfile": "Dockerfile",
+        "browseContext": "Parcourir les dossiers",
+        "browseDockerfile": "Parcourir les fichiers",
+        "pathHint": "Les deux chemins partent de la racine du dépôt. Le Dockerfile doit être dans le contexte de construction.",
+        "deployHint": "Enregistrez le service, puis déployez-le pour construire l’image avec la source et la destination de ce projet.",
+        "noRepository": "Connectez un dépôt GitHub à ce projet pour construire un service depuis son code.",
+        "connectRepository": "Connecter un dépôt",
+        "invalidPath": "Saisissez un chemin relatif sans « .. », barre oblique inverse ni barre oblique initiale.",
+        "outsideContext": "Le Dockerfile doit être dans le contexte de construction. Choisissez un dossier parent pour l’inclure.",
+        "noMatches": "Essayez une autre recherche ou catégorie, ou choisissez une image personnalisée."
+      }
     },
     "detail": {
       "tabs": {
@@ -173,8 +189,18 @@
       "startShellHint": "Démarrez le service pour ouvrir un shell.",
       "saveEnvironment": "Enregistrer l'environnement",
       "environmentState": {
+        "shared": {
+          "title": "Mettre à jour la configuration partagée ?",
+          "description": "Sélectionnez les valeurs à modifier pour les services liés. Les autres ne changent que pour {name}.",
+          "source": "Source partagée : {key}",
+          "repositoryHint": "Les valeurs partagées s’appliquent à ce projet et à ses applications. Les fichiers du dépôt restent inchangés.",
+          "onlyService": "Ce service uniquement",
+          "updateSelected": "Mettre à jour la sélection",
+          "saved": "Également enregistré pour ces services. Appliquez leur environnement ou redéployez-les pour utiliser les nouvelles valeurs.",
+          "reviewFailed": "Impossible de vérifier la configuration partagée. Vos modifications n’ont pas été enregistrées."
+        },
         "helpTitle": "Fonctionnement des variables d’environnement",
-        "description": "Enregistrées dans Openship. Les valeurs personnalisées du service priment sur Compose et les valeurs partagées du projet. Modifier une valeur héritée crée une valeur personnalisée pour ce service.",
+        "description": "Enregistré dans OpenShip. L’enregistrement permet de vérifier les changements partagés lorsqu’une source du projet existe. Les valeurs propres au service priment sur Compose et le projet.",
         "sources": {
           "service": "Valeur personnalisée du service",
           "compose": "Compose",
@@ -185,27 +211,29 @@
         "loadFailed": "Impossible de charger l’environnement enregistré. Vos variables n’ont pas été modifiées.",
         "checkFailed": "Impossible de comparer avec le service en cours d’exécution. Les variables enregistrées restent disponibles.",
         "checking": "Comparaison avec le service en cours d’exécution…",
-        "check": "Vérifier le service en cours d’exécution",
+        "check": "Vérifier à nouveau",
         "reload": "Recharger l’environnement",
         "removeOverride": "Supprimer la valeur personnalisée (une valeur héritée peut la remplacer)",
         "removeAtSource": "Supprimez les variables héritées dans Compose ou les paramètres du projet. Définissez ici une valeur personnalisée pour ce service.",
         "status": {
           "unchecked": "L’environnement en cours d’exécution n’a pas encore été vérifié.",
           "synced": "Le service en cours d’exécution correspond à l’environnement enregistré.",
-          "pending": "Ces modifications enregistrées n’ont pas encore été appliquées au service en cours d’exécution :",
+          "pending": "Les modifications sont enregistrées. Appliquez-les pour redémarrer ce service avec les nouvelles valeurs.",
           "unavailable": "Impossible de vérifier l’environnement en cours d’exécution.",
           "not-deployed": "Ces variables seront utilisées lors du déploiement de ce service.",
           "unsupported": "Redéployez ce service pour appliquer son environnement enregistré."
         },
-        "recoveryHint": "Le conteneur en cours d’exécution contient des variables non enregistrées dans Openship. Récupérez-les avant l’application si vous souhaitez les conserver :",
-        "recover": "Récupérer depuis le service en cours d’exécution",
-        "removeRuntime": "Appliquer sans récupérer ces variables et les supprimer du service en cours d’exécution.",
-        "recovered": "Récupérées depuis le service en cours d’exécution — pas encore enregistrées",
-        "recoveredHint": "Les valeurs récupérées sont prêtes à être vérifiées. Enregistrez-les pour les conserver dans Openship.",
-        "recoveryFailed": "Impossible de récupérer les variables du service en cours d’exécution. Les variables enregistrées n’ont pas été modifiées."
+        "recoveryHint": "Ces valeurs seront supprimées à l’application si vous ne les copiez et enregistrez pas d’abord.",
+        "recover": "Copier dans l’éditeur",
+        "removeRuntime": "Supprimer ces valeurs lors de l’application.",
+        "recovered": "Copié du conteneur — à enregistrer",
+        "recoveredHint": "Copié dans l’éditeur. Vérifiez les valeurs, puis enregistrez.",
+        "recoveryFailed": "Impossible de récupérer les variables du service en cours d’exécution. Les variables enregistrées n’ont pas été modifiées.",
+        "changedLabel": "Valeurs à modifier",
+        "recoveryTitle": "Variables présentes uniquement dans le conteneur"
       },
       "environmentApply": {
-        "title": "Appliquer les modifications d’environnement",
+        "title": "Appliquer et redémarrer",
         "applying": "Application des modifications…",
         "applied": "Modifications d’environnement appliquées",
         "hint": "Appliquez les variables enregistrées à ce service sans recompilation. Le service redémarrera.",
@@ -321,7 +349,20 @@
         "automaticStorage": "Géré automatiquement",
         "invalidMount": "Saisissez un chemin commençant par / dans le service. Les chemins et noms de volumes ne peuvent pas contenir :.",
         "mountTooLong": "Chaque entrée de volume doit comporter au maximum 500 caractères.",
-        "saveAndBackup": "Enregistrer et sauvegarder"
+        "saveAndBackup": "Enregistrer et sauvegarder",
+        "emptyVolume": {
+          "menu": "Actions du volume",
+          "title": "Démarrer avec un stockage vide",
+          "description": "Ce service sera redéployé avec un nouveau volume. Ses anciennes données et sauvegardes seront conservées.",
+          "retained": "Ancien volume — conservé",
+          "newVolume": "Nouveau volume vide",
+          "recoveryHint": "Pour récupérer les données, modifiez ce montage et rétablissez l’ancien nom du volume. Les autres services utilisant l’ancien volume ne sont pas affectés.",
+          "confirm": "Saisissez {name} pour confirmer",
+          "action": "Enregistrer et redéployer",
+          "retry": "Réessayer le déploiement",
+          "retryHint": "Le nouveau volume est configuré, mais le déploiement n’a pas démarré. Réessayez pour continuer. Le service en cours utilise toujours son ancien volume.",
+          "failed": "Impossible de préparer un stockage vide. Aucune donnée n’a été effacée."
+        }
       }
     },
     "settingsForm": {
@@ -383,7 +424,7 @@
     "connection": {
       "terminal": "Terminal",
       "statusTitle": "État du service indisponible",
-      "statusHint": "Openship n’a pas pu confirmer l’état actuel. Votre service fonctionne peut-être encore.",
+      "statusHint": "OpenShip n’a pas pu confirmer l’état actuel. Votre service fonctionne peut-être encore.",
       "checkingTitle": "Vérification du service",
       "checkingHint": "En attente d’une réponse du serveur. Vous pouvez déjà essayer d’ouvrir le terminal.",
       "startingTitle": "En attente du service",
@@ -408,7 +449,7 @@
       "errorTitle": "Terminal indisponible",
       "errors": {
         "auth": "Votre accès n’a pas pu être vérifié. Reconnectez-vous à votre compte ou vérifiez vos autorisations.",
-        "connect": "Openship n’a pas pu atteindre le shell du service. Réessayez lorsque le serveur sera de nouveau accessible.",
+        "connect": "OpenShip n’a pas pu atteindre le shell du service. Réessayez lorsque le serveur sera de nouveau accessible.",
         "notFound": "Ce service est indisponible ou vous n’y avez pas accès.",
         "notDeployed": "Aucun conteneur en cours d’exécution n’est disponible. Vérifiez l’état du service et réessayez.",
         "notSupported": "L’environnement d’exécution de ce service ne prend pas en charge de terminal interactif.",
@@ -419,6 +460,43 @@
         "maxReconnects": "La connexion n’a pas pu être rétablie. Vous pouvez réessayer de vous connecter.",
         "transport": "La connexion a été interrompue. Votre service fonctionne peut-être encore."
       }
+    }
+  },
+  "runtimeRoles": {
+    "title": "Rôles d’exécution",
+    "kind": "Rôle",
+    "web": "Web",
+    "worker": "Worker",
+    "scheduler": "Planificateur",
+    "replicas": "{count} réplicas",
+    "replica": "Réplica {replica}",
+    "restarts": "{count} redémarrages",
+    "missing": "Introuvable",
+    "logs": "Voir les journaux",
+    "checking": "Vérification des rôles d’exécution…",
+    "staleTarget": "Ce réplica ne fait pas partie du déploiement actif. Sélectionnez à nouveau la source des journaux.",
+    "retry": "Réessayer",
+    "replicaOne": "{count} réplica",
+    "configuration": {
+      "configure": "Configurer les rôles",
+      "title": "Workers et planificateurs",
+      "hint": "Appliquer avec l’image active. L’application et les réplicas inchangés continuent de fonctionner.",
+      "sourceHint": "Ces réglages s’appliquent à cette version. Une liste roles explicite dans openship.json est prioritaire au prochain déploiement du code.",
+      "name": "Nom",
+      "command": "Commande",
+      "kind": "Type",
+      "replicas": "Réplicas",
+      "singleton": "Instance unique",
+      "addWorker": "Ajouter un worker",
+      "addScheduler": "Ajouter un planificateur",
+      "remove": "Supprimer le rôle",
+      "advanced": "Avancé",
+      "healthCommand": "Commande de santé (facultative)",
+      "stopGrace": "Délai d’arrêt",
+      "apply": "Appliquer",
+      "applying": "Application…",
+      "cancel": "Annuler",
+      "retry": "Réessayer"
     }
   }
 }

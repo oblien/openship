@@ -40,6 +40,9 @@ export const endpoints = {
     storage: (id: string | number) => `projects/${id}/storage`,
     connection: (id: string | number, linkId: string) => `projects/${id}/connections/${linkId}`,
     env: (id: string | number) => `projects/${id}/env`,
+    // GH-1836: POST { keys } — real (unmasked) values for named keys in the
+    // shared (project-level) environment store.
+    envReveal: (id: string | number) => `projects/${id}/env-reveal`,
     git: (id: string | number) => `projects/${id}/git`,
     gitLink: (id: string | number) => `projects/${id}/git/link`,
     releaseImageSource: (id: string | number) => `projects/${id}/release-image-source`,
@@ -61,6 +64,7 @@ export const endpoints = {
     sleepMode: (id: string | number) => `projects/${id}/sleep-mode`,
     deployments: (id: string | number) => `projects/${id}/deployments`,
     logs: (id: string | number) => `projects/${id}/logs`,
+    roles: (id: string | number) => `projects/${id}/roles`,
     logsStream: (id: string | number) => `projects/${id}/logs/stream`,
     serverLogsRecent: (id: string | number) => `projects/${id}/server-logs/recent`,
     serverLogsStreamToken: (id: string | number) => `projects/${id}/server-logs/stream-token`,
@@ -463,6 +467,7 @@ export const endpoints = {
         `mail/admin/${encodeURIComponent(serverId)}/components/${encodeURIComponent(key)}/logs`,
       componentsRestartAll: (serverId: string) =>
         `mail/admin/${encodeURIComponent(serverId)}/components/restart-all`,
+      fail2ban: (serverId: string) => `mail/admin/${encodeURIComponent(serverId)}/fail2ban`,
     },
     webmail: {
       targets: "mail/webmail/targets",
@@ -553,6 +558,8 @@ export const endpoints = {
     behind: "updates?behind=1",
     scan: "updates/scan",
     apply: (projectId: string) => `updates/${projectId}/apply`,
+    runtime: (projectId: string) => `updates/${projectId}/runtime`,
+    runtimeCheck: (projectId: string) => `updates/${projectId}/runtime/check`,
   },
 
   /* ---------------------------------------------------------------- */

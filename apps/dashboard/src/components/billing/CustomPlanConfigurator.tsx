@@ -23,6 +23,8 @@ export function CustomPlanConfigurator({
   quoteRevision = 0,
   allocatedDiskGb,
   actionLabel,
+  interval = "monthly",
+  annualSavings,
 }: {
   catalog: NonNullable<BillingPlans["custom"]>;
   plans: ApiPlan[];
@@ -34,6 +36,8 @@ export function CustomPlanConfigurator({
   quoteRevision?: number;
   allocatedDiskGb?: number | null;
   actionLabel?: string;
+  interval?: "monthly" | "annual";
+  annualSavings?: string;
   onSelect: (quote: BillingCustomQuote) => void;
 }) {
   const { t } = useI18n();
@@ -53,7 +57,7 @@ export function CustomPlanConfigurator({
   }));
   const resources = readServerResources(values, ranges);
   const valid = resources !== null;
-  const { quote, pending, error, retry } = useCustomPlanQuote(resources, quoteRevision);
+  const { quote, pending, error, retry } = useCustomPlanQuote(resources, quoteRevision, interval);
   const current = Boolean(
     quote &&
     subscription &&
@@ -63,9 +67,10 @@ export function CustomPlanConfigurator({
         saved.max_total_vcpus === quote.resources.cpuCores &&
         saved.max_total_ram_mb === quote.resources.memoryMb &&
         saved.max_total_disk_gb === quote.resources.diskGb &&
-        currentOffer?.price.monthly === quote.priceCents &&
+        currentOffer?.price[interval] === quote.priceCents &&
         currentOffer.monthlyCredits === quote.monthlyCredits)),
   );
+  const rates = interval === "annual" ? catalog.extraAnnualCents : catalog.extraMonthlyCents;
   const bundle = plans.find((plan) => plan.id === quote?.basePlanTierId);
   const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
 
@@ -97,7 +102,9 @@ export function CustomPlanConfigurator({
 
         <aside className="min-w-0 space-y-4 rounded-2xl bg-card p-5">
           <div>
-            <p className="text-sm font-medium">{copy.monthlyTotal}</p>
+            <p className="text-sm font-medium">
+              {interval === "annual" ? copy.yearlyTotal : copy.monthlyTotal}
+            </p>
             <div
               aria-live="polite"
               aria-busy={!quote && valid && !error}
@@ -113,9 +120,15 @@ export function CustomPlanConfigurator({
                   aria-label={valid ? copy.updating : copy.invalid}
                 />
               )}
-              <span className="text-sm text-muted-foreground">{ui.perMonth}</span>
+              <span className="text-sm text-muted-foreground">
+                {interval === "annual" ? ui.perYear : ui.perMonth}
+              </span>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">{ui.billedMonthly}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {interval === "annual"
+                ? annualSavings ?? t.billing.pricing.billedAnnually
+                : ui.billedMonthly}
+            </p>
           </div>
           <Button type="submit" className="w-full" disabled={!quote || disabled || busy || current}>
             {busy ? (
@@ -172,13 +185,15 @@ export function CustomPlanConfigurator({
                 ))}
               </div>
             )}
-            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-              {interpolate(copy.rates, {
-                cpu: money(catalog.extraMonthlyCents.cpuCore),
-                memory: money(catalog.extraMonthlyCents.memoryGb),
-                disk: money(catalog.extraMonthlyCents.diskGb),
-              })}
-            </p>
+            {rates && (
+              <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+                {interpolate(interval === "annual" ? copy.yearlyRates : copy.rates, {
+                  cpu: money(rates.cpuCore),
+                  memory: money(rates.memoryGb),
+                  disk: money(rates.diskGb),
+                })}
+              </p>
+            )}
           </details>
           {subscription && <p className="text-xs text-muted-foreground">{copy.applyNotice}</p>}
         </aside>

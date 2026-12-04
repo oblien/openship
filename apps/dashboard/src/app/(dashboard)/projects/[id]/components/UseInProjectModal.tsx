@@ -5,10 +5,11 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useEffect, useMemo, useState } from "react";
 import { resolveLocalized } from "@repo/core";
+import type { ProjectConnectionCandidate } from "@repo/contracts";
 import { Modal } from "@/components/ui/Modal";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Checkbox } from "@/components/ui/Checkbox";
-import { AppLogo } from "@/components/AppLogo";
+import { ProjectIcon } from "@/components/shared/ProjectIcon";
 import { connectionsApi, type ConnectionMode } from "@/lib/api/connections";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { useToast } from "@/context/ToastContext";
@@ -49,19 +50,12 @@ function InlineHint({ text }: { text: string }) {
   );
 }
 
-interface TargetProject {
-  id: string;
-  name: string;
-  description: string;
-  appTemplateId?: string;
-  favicon?: string | null;
-}
-
 interface ConnectionFormProps {
   onClose: () => void;
   hideHeader?: boolean;
   sourceProjectId?: string;
   sourceServiceId?: string;
+  sourceDatabaseId?: string;
   sourceAppTemplateId?: string | null;
   outputs?: AppConnectionOutput[];
   guide?: AppConnectionGuide;
@@ -82,6 +76,7 @@ export function ProjectConnectionForm({
   hideHeader = false,
   sourceProjectId: fixedSourceId,
   sourceServiceId,
+  sourceDatabaseId,
   sourceAppTemplateId: fixedTemplateId,
   outputs: suppliedOutputs,
   guide: suppliedGuide,
@@ -97,10 +92,11 @@ export function ProjectConnectionForm({
   const view = loaded?.id === sourceProjectId ? loaded.view : null;
   const guide = suppliedGuide ?? view?.guide;
   const injectable = useMemo(() => (suppliedOutputs ?? view?.outputs ?? []).filter(
-    output => output.value && (!sourceServiceId || output.sourceServiceId === sourceServiceId),
-  ), [suppliedOutputs, view, sourceServiceId]);
+    output => output.value && (!sourceServiceId || output.sourceServiceId === sourceServiceId) &&
+      (!sourceDatabaseId || output.sourceDatabaseId === sourceDatabaseId),
+  ), [suppliedOutputs, view, sourceServiceId, sourceDatabaseId]);
 
-  const [targets, setTargets] = useState<TargetProject[]>([]);
+  const [targets, setTargets] = useState<ProjectConnectionCandidate[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [targetId, setTargetId] = useState(fixedTargetId ?? "");
   const [mode, setMode] = useState<ConnectionMode>(guide?.defaultMode ?? "internal");
@@ -160,7 +156,7 @@ export function ProjectConnectionForm({
     setLoadingProjects(true);
     connectionsApi.candidates(fixedSourceId ?? fixedTargetId ?? "")
       .then(result => {
-        if (!cancelled) setTargets(result.data.map(project => ({ ...project, appTemplateId: project.appTemplateId ?? undefined })));
+        if (!cancelled) setTargets(result.data);
       })
       .catch(error => { if (!cancelled) setLoadError(getApiErrorMessage(error, c.failed)); })
       .finally(() => { if (!cancelled) setLoadingProjects(false); });
@@ -168,6 +164,11 @@ export function ProjectConnectionForm({
   }, [fixedSourceId, fixedTargetId, c.failed]);
 
   const selected = injectable.filter((o) => rows[o.id]?.checked && rows[o.id]?.envKey.trim());
+  const nativeClusters = new Set(selected.filter(output => output.sourceDatabaseId).map(output => output.clusterId));
+  const choices = fixedTargetId || !nativeClusters.size ? targets : targets.filter(project => nativeClusters.size === 1 && !!project.clusterId && nativeClusters.has(project.clusterId));
+  useEffect(() => {
+    if (!fixedTargetId && targetId && !loadingProjects && !loading && !choices.some(project => project.id === targetId)) setTargetId("");
+  }, [fixedTargetId, targetId, loadingProjects, loading, choices]);
   const privateOnly = selected.some(output => output.internal);
   useEffect(() => { if (privateOnly) setMode("internal"); }, [privateOnly]);
   const intro = resolveLocalized(guide?.intro, locale) || c.guideIntroFallback;
@@ -223,12 +224,12 @@ export function ProjectConnectionForm({
                   searchPlaceholder={t.dashboard.pages.projects.searchPlaceholder}
                   emptySearchMessage={query => interpolate(t.dashboard.pages.projects.noResultsFound, { query })}
                   value={fixedTargetId ? sourceProjectId : targetId}
-                  options={targets.map((p) => ({
+                  options={choices.map((p) => ({
                     value: p.id,
                     label: p.name,
                     description: p.description || undefined,
                     icon: (
-                      <AppLogo appId={p.appTemplateId} src={p.favicon ?? undefined} className="size-4" />
+                      <ProjectIcon project={p} appTemplateId={p.appTemplateId} className="size-4" />
                     ),
                   }))}
                   onChange={fixedTargetId ? setSourceProjectId : setTargetId}
@@ -243,8 +244,8 @@ export function ProjectConnectionForm({
             {!loading && !loadError && sourceProjectId && injectable.length === 0 && (
               <p className="rounded-xl border border-border/50 p-4 text-sm text-muted-foreground">{c.noConnections}</p>
             )}
-            {!loadingProjects && !loading && targets.length === 0 && !loadError && (
-              <p className="text-sm text-muted-foreground">{c.noSources}</p>
+            {!loadingProjects && !loading && choices.length === 0 && !loadError && (
+              <p className="text-sm text-muted-foreground">{nativeClusters.size && !fixedTargetId ? c.nativeNoTargets : c.noSources}</p>
             )}
             <div>
               <div className="flex items-center justify-between">
@@ -348,7 +349,7 @@ export function ProjectConnectionForm({
                 onSelect={() => setMode("internal")}
                 icon={<UiIcon name="network" className="size-4" />}
                 label={c.modeInternal}
-                desc={c.modeInternalDesc}
+                desc={nativeClusters.size ? c.nativeClusterHint : c.modeInternalDesc}
               />
               {!privateOnly && <ModeCard
                 selected={mode === "public"}

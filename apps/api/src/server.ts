@@ -1,9 +1,12 @@
+import { chatApps } from "./modules/chat-apps/chat-apps.service";
+import { assistantAutomations } from "./modules/assistant/automation.service";
 import { errorReporter, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { serve } from "@hono/node-server";
 import {
   setBackupCredentialSecret,
   setDefaultEdgeImage,
   setDefaultMailImage,
+  setDefaultBuildKitImage,
   setManagedImagesFromSource,
 } from "@repo/adapters";
 import { isDevWatchReload } from "@repo/db";
@@ -19,6 +22,8 @@ import { getAuthMode } from "@repo/platform/engine/lib/auth-mode";
 import { edgeBuildSpec, pinnedEdgeImage } from "@repo/platform/engine/lib/edge-image";
 import { reportHostChannelAtBoot } from "./lib/host-channel-banner";
 import { mailBuildSpec, pinnedMailImage } from "@repo/platform/engine/lib/mail-image";
+import { buildKitBuildSpec, pinnedBuildKitImage } from "@repo/platform/engine/lib/buildkit-image";
+import { deliverManagedImage } from "@repo/platform/engine/lib/deliver-managed-image";
 import { shutdownJobRunner } from "@repo/platform/engine/lib/job-runner/index";
 import { enforceRouteScanAtBoot } from "./lib/route-scanner";
 import { attachTunnelingLifecycle, type TunnelingLifecycle } from "./modules/tunneling";
@@ -53,6 +58,8 @@ setDefaultEdgeImage(pinnedEdgeImage());
 // ref, so declare it once here so a mail install that passes no image still runs
 // the engine matching this build (dev-suffixed the same way).
 setDefaultMailImage(pinnedMailImage());
+setDefaultBuildKitImage(pinnedBuildKitImage, (executor, image, onLog) =>
+  deliverManagedImage({ kind: "buildkit", image, targetExecutor: executor, onLog }));
 
 // Tell the adapters, PER COMPONENT, whether its managed image is FROM SOURCE (a dev
 // checkout with a build spec) vs a pulled published tag (prod). Same signal that
@@ -63,6 +70,7 @@ setDefaultMailImage(pinnedMailImage());
 // other's published tag. No build spec (prod / compiled) ⇒ false ⇒ pulls as before.
 setManagedImagesFromSource("edge", Boolean(edgeBuildSpec()));
 setManagedImagesFromSource("mail", Boolean(mailBuildSpec()));
+setManagedImagesFromSource("buildkit", Boolean(buildKitBuildSpec()));
 
 // Refuse to start if any registered route is mis-tagged or any
 // mutation route was mounted on a raw Hono instance (bypassing
@@ -133,6 +141,9 @@ if (await controllerIsActive()) await tunnelTransport.start();
   const { injectWebSocket } = await import("./lib/ws");
   injectWebSocket(server);
 }
+
+chatApps.start();
+assistantAutomations.start();
 
 // ─── Graceful shutdown ──────────────────────────────────────────────
 //
@@ -229,7 +240,11 @@ async function shutdown(signal: NodeJS.Signals, exitCode = 0): Promise<void> {
     // Budget must leave room for closeDb() inside the takeover grace; a dev
     // reload abandons in-flight jobs rather than the database.
     await Promise.all([
+      (await import("./modules/assistant/assistant.service")).assistant.close(),
+      chatApps.close(),
+      assistantAutomations.close(),
       (await import("@repo/platform/engine/modules/actions/lifecycle")).stopActionController(fastReload ? 500 : 20_000),
+      (await import("@repo/platform/engine/modules/ingress/lifecycle")).stopIngressController(),
       shutdownJobRunner(fastReload ? 500 : 20_000),
     ]);
   } catch (err) {
@@ -243,16 +258,6 @@ async function shutdown(signal: NodeJS.Signals, exitCode = 0): Promise<void> {
     });
   });
 
-  if (env.CLOUD_MODE) {
-    try {
-      const { cloudAnalytics } =
-        await import("@repo/platform/engine/modules/cloud-analytics/index");
-      await cloudAnalytics.drain();
-      await cloudAnalytics.flush();
-    } catch {
-      errorDiagnostics.warn("api/server", "[cloud-analytics] Pending deliveries will resume after restart.");
-    }
-  }
   // Close the DB after the HTTP server and jobs (both use it) have drained.
   // For embedded PGlite this frees the single-instance lock so the next start
   // opens the data dir cleanly instead of racing a not-yet-released lock.
@@ -292,6 +297,7 @@ async function shutdown(signal: NodeJS.Signals, exitCode = 0): Promise<void> {
   console.log("Shutdown complete.");
   await drainErrorResponses();
   await errorReporter.flush(fastReload ? 100 : 1500);
+  await (await import("./lib/cloud-telemetry")).stopCloudTelemetry(fastReload ? 100 : 2000);
   process.exit(exitCode);
 }
 

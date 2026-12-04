@@ -86,6 +86,7 @@ export const MigrationRequestSchemas = {
   source: MigrationSourceInputSchema,
   scan: Type.Object({ serverId: ResourceIdSchema, flatDocker: selectedServices.flatDocker }),
   repoCompose: Type.Object({
+    provider: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
     owner: Type.String({ minLength: 1 }),
     repo: Type.String({ minLength: 1 }),
     branch: Type.Optional(Type.String()),
@@ -122,7 +123,7 @@ export const MigrationRequestSchemas = {
     serviceEnv,
     gitSource: Type.Optional(
       Type.Object({
-        provider: Type.Literal("github"),
+        provider: Type.String({ minLength: 1, maxLength: 64 }),
         owner: Type.String({ minLength: 1 }),
         repo: Type.String({ minLength: 1 }),
         branch: Type.Optional(Type.String()),
@@ -149,6 +150,12 @@ export const MigrationRequestSchemas = {
   cutover: Type.Object({
     confirmationToken: Type.String({ minLength: 1 }),
     kill: Type.Optional(Type.Boolean()),
+    restartOriginals: Type.Optional(
+      Type.Boolean({
+        description:
+          "For kill=false external cross-server imports only. Defaults to true (restart previously running sources). False finishes without contacting either host or changing any containers or volumes.",
+      }),
+    ),
   }),
   respond: Type.Object({ promptId: ResourceIdSchema, action: Type.String({ minLength: 1 }) }),
   resume: Type.Object({

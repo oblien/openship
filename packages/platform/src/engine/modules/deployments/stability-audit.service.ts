@@ -125,7 +125,15 @@ export async function verifyDeployedContainers(
       let verdict: StabilityVerdict;
       try {
         verdict = await watchContainerStability(
-          { sample: () => sampler(target.containerId) },
+          {
+            sample: () => sampler(target.containerId),
+            onPending: (sample, elapsedMs, remainingMs) => logger.log(
+              `Waiting for "${target.serviceName}" startup verification: ${sample.state}, ` +
+                `health ${sample.health ?? "not configured"}, restarts ${sample.restartCount} ` +
+                `(${Math.floor(elapsedMs / 1000)}s observed, ${Math.ceil(remainingMs / 1000)}s remaining).\n`,
+              "info", { serviceName: target.serviceName, serviceId: target.serviceId },
+            ),
+          },
           {
             windowMs,
             pollMs,
@@ -175,7 +183,11 @@ export async function verifyDeployedContainers(
 
       // The full tail goes to the build log as well: the error message is capped
       // for the DB, the stream is where the operator reads the crash.
-      logger.log(`${summary}\n`, "error", { serviceName: target.serviceName });
+      logger.log(`${summary}\n`, "error", {
+        serviceName: target.serviceName,
+        serviceId: target.serviceId,
+        ...(verdict.oomKilled ? { resourceIssue: "container-oom" as const } : {}),
+      });
       if (tail.length > 0) {
         logger.log(
           `Last ${tail.length} log line${tail.length === 1 ? "" : "s"} from "${target.serviceName}":\n` +

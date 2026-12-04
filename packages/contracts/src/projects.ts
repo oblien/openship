@@ -14,6 +14,7 @@ export const ProjectSchema = Type.Object({
   groupId: Type.String({ minLength: 1 }),
   name: Type.String(),
   slug: Type.String(),
+  iconUrl: Type.Optional(nullableString()),
   createdAt: Type.String(),
   updatedAt: Type.String(),
   environmentName: Type.Optional(Type.String()),
@@ -32,6 +33,20 @@ export const ProjectSchema = Type.Object({
   workspaceId: Type.Optional(nullableString()),
   clusterId: Type.Optional(nullableString()),
   activeDeploymentId: Type.Optional(nullableString()),
+  /** Current open workload incident on the active release; not a live health probe. */
+  runtimeUnhealthy: Type.Optional(Type.Boolean()),
+  deletionInProgress: Type.Optional(Type.Boolean()),
+  lifecycleOperation: Type.Optional(
+    Type.Union([
+      Type.Null(),
+      Type.Object({ kind: Type.Literal("delete"), status: Type.Literal("running") }),
+      Type.Object({
+        kind: Type.Literal("delete"),
+        status: Type.Literal("failed"),
+        error: Type.String(),
+      }),
+    ]),
+  ),
   runtimeMode: Type.Optional(nullableString()),
   cloudStaticHosting: EnsureProjectBody.properties.cloudStaticHosting,
   deployTarget: Type.Optional(nullableString()),
@@ -40,11 +55,13 @@ export const ProjectSchema = Type.Object({
   installCommand: Type.Optional(nullableString()),
   startCommand: Type.Optional(nullableString()),
   releaseCommands: EnsureProjectBody.properties.releaseCommands,
+  roles: EnsureProjectBody.properties.roles,
   outputDirectory: Type.Optional(nullableString()),
   rootDirectory: Type.Optional(nullableString()),
   hasServer: Type.Optional(Type.Boolean()),
   hasBuild: Type.Optional(Type.Boolean()),
   autoDeploy: Type.Optional(Type.Boolean()),
+  autoDeployCancelBuilds: Type.Optional(Type.Boolean()),
   githubChecks: EnsureProjectBody.properties.githubChecks,
   port: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
 }, { additionalProperties: true });

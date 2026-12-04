@@ -15,9 +15,15 @@ import {
   notLike,
   sql,
 } from "drizzle-orm";
-import { ConflictError, generateId, DOMAIN_RETRY_DELAYS_MS } from "@repo/core";
+import {
+  ConflictError,
+  generateId,
+  DOMAIN_RETRY_DELAYS_MS,
+  normalizeCustomHostname,
+  resolveRedirectStatus,
+} from "@repo/core";
 import type { Database } from "../client";
-import { domain, orphanedResource, project, service } from "../schema";
+import { domain, orphanedResource, project, service, ingressConnection, ingressHostname } from "../schema";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -31,6 +37,42 @@ type RepoTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 export function createDomainRepo(db: Database) {
   const ownerPredicate = (id: string) => inArray(project.id,
     db.select({ id: domain.projectId }).from(domain).where(eq(domain.id, id)));
+
+  /** Domain API writes and service endpoint intent describe the same redirect.
+   * Commit them together so a later service edit cannot restore an older choice. */
+  async function syncServiceRedirect(tx: RepoTransaction, row: Domain, patch: Partial<NewDomain>) {
+    if (
+      !row.projectId ||
+      !row.serviceId ||
+      (patch.redirectTo === undefined && patch.redirectStatus === undefined)
+    )
+      return;
+    const [owner] = await tx
+      .select({ publicEndpoints: service.publicEndpoints })
+      .from(service)
+      .where(and(eq(service.id, row.serviceId), eq(service.projectId, row.projectId)))
+      .for("update");
+    if (!owner?.publicEndpoints?.length) return;
+    const redirectTo = row.redirectTo ?? "";
+    const redirectStatus = redirectTo ? resolveRedirectStatus(row.redirectStatus) : undefined;
+    let changed = false;
+    const endpoints = owner.publicEndpoints.map((endpoint) => {
+      if (
+        endpoint.domainType !== "custom" ||
+        normalizeCustomHostname(endpoint.customDomain ?? "") !== row.hostname ||
+        (endpoint.redirectTo === redirectTo && endpoint.redirectStatus === redirectStatus)
+      )
+        return endpoint;
+      changed = true;
+      return { ...endpoint, redirectTo, redirectStatus };
+    });
+    if (changed)
+      await tx
+        .update(service)
+        .set({ publicEndpoints: endpoints, updatedAt: new Date() })
+        .where(and(eq(service.id, row.serviceId), eq(service.projectId, row.projectId)));
+  }
+
   // Filter before LIMIT so recent failures cannot starve older, eligible rows.
   // The same persisted counter/timestamp drives the next-check time in clients.
   function retryDue(now = new Date()) {
@@ -126,10 +168,12 @@ export function createDomainRepo(db: Database) {
       .where(
         and(eq(domain.projectId, projectId), eq(domain.isPrimary, true), ne(domain.id, domainId)),
       );
-    await tx
+    const [updated] = await tx
       .update(domain)
       .set({ ...patch, isPrimary: true, updatedAt: now })
-      .where(eq(domain.id, domainId));
+      .where(eq(domain.id, domainId))
+      .returning();
+    if (updated) await syncServiceRedirect(tx, updated, patch);
     return true;
   }
 
@@ -159,7 +203,39 @@ export function createDomainRepo(db: Database) {
   async function insertAndRead(row: NewDomain & { id: string }): Promise<Domain> {
     await db.transaction(async (tx) => {
       if (row.projectId) await assertProjectConfigurationWritable(tx, eq(project.id, row.projectId));
+      let connection: typeof ingressConnection.$inferSelect | undefined;
+      if (row.projectId && row.domainType === "custom") {
+        const [binding] = await tx.select({ connection: ingressConnection })
+          .from(ingressConnection)
+          .innerJoin(project, and(
+            eq(project.serverId, ingressConnection.serverId),
+            eq(project.organizationId, ingressConnection.organizationId),
+          ))
+          .where(and(
+            eq(project.id, row.projectId),
+            eq(ingressConnection.defaultForDomains, true),
+            ne(ingressConnection.status, "removing"),
+          )).limit(1);
+        connection = binding?.connection;
+        if (connection) {
+          if (row.hostname.startsWith("*."))
+            throw new ConflictError("Use an exact hostname with the managed Cloudflare Tunnel, or disable the server's automatic domain connection first.");
+          row.externalIngress = true;
+        }
+      }
       await tx.insert(domain).values(row);
+      if (connection) {
+        const [hostname] = await tx.insert(ingressHostname).values({
+          id: generateId("igh"), connectionId: connection.id, domainId: row.id,
+          hostname: row.hostname, accessPolicyId: connection.defaultAccessPolicyId,
+        }).onConflictDoNothing({
+          target: [ingressHostname.connectionId, ingressHostname.hostname],
+        }).returning();
+        if (!hostname)
+          throw new ConflictError(
+            "This hostname still has a Cloudflare Tunnel binding. Retry the tunnel from Servers and wait for cleanup before adding the domain again.",
+          );
+      }
       // A force-deleted project's route orphan owns the hostname until its
       // physical vhost and managed registration are actually reclaimed. Check
       // AFTER the unique domain insert: if this insert waited for the old
@@ -404,16 +480,26 @@ export function createDomainRepo(db: Database) {
     },
 
     async update(id: string, data: Partial<NewDomain>) {
+      if (data.externalIngress === false || data.hostname !== undefined) {
+        const [binding] = await db.select().from(ingressHostname)
+          .where(eq(ingressHostname.domainId, id)).limit(1);
+        if (binding && (data.externalIngress === false || data.hostname?.toLowerCase() !== binding.hostname))
+          throw new ConflictError("Disconnect this hostname from Cloudflare Tunnel and wait for cleanup before changing its ingress mode or hostname.");
+      }
       if (data.isPrimary === true) {
         const row = await db.query.domain.findFirst({ where: eq(domain.id, id) });
         const targetProjectId = data.projectId === undefined ? row?.projectId : data.projectId;
         if (targetProjectId && (await promotePrimary(targetProjectId, id, data))) return;
       }
       const predicate = or(ownerPredicate(id), data.projectId ? eq(project.id, data.projectId) : undefined)!;
-      await withProjectConfigurationWrite(db, predicate, async (tx) => tx
-        .update(domain)
-        .set({ ...data, updatedAt: new Date() })
-        .where(eq(domain.id, id)));
+      await withProjectConfigurationWrite(db, predicate, async (tx) => {
+        const [updated] = await tx
+          .update(domain)
+          .set({ ...data, updatedAt: new Date() })
+          .where(eq(domain.id, id))
+          .returning();
+        if (updated) await syncServiceRedirect(tx, updated, data);
+      });
     },
 
     /** Return the primary domain for a project (or first domain, or null). */

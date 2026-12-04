@@ -24,9 +24,9 @@ import { HelpMenu } from "@/components/HelpMenu";
 
 // Stable display order for the category tab bar; only categories actually
 // present in the catalog are shown.
-const CATEGORY_ORDER = ["backend", "database", "cms", "analytics", "automation", "mail", "other"] as const;
+const CATEGORY_ORDER = ["backend", "database", "cms", "ai", "analytics", "automation", "mail", "other"] as const;
 
-/** Not installable right now: coming-soon OR needs a newer Openship. */
+/** Not installable right now: coming-soon OR needs a newer OpenShip. */
 const isLocked = (a: AppCatalogEntry) => !!a.comingSoon || !!a.requiresUpdate;
 
 export function AppCatalog({ embedded = false }: { embedded?: boolean } = {}) {
@@ -77,12 +77,12 @@ export function AppCatalog({ embedded = false }: { embedded?: boolean } = {}) {
         return `${a.name} ${a.description} ${localizedDesc} ${(a.tags ?? []).join(" ")}`.toLowerCase().includes(q);
       })
       // Installable apps lead (grouped up front); locked ones (coming-soon or
-      // needs-newer-Openship) after — a stable sort keeps order within a group.
+      // needs-newer-OpenShip) after — a stable sort keeps order within a group.
       .sort((a, b) => Number(isLocked(a)) - Number(isLocked(b)));
   }, [catalog, category, query, t.library]);
 
   const catLabel = (c: string) =>
-    (ap.categories as Record<string, string> | undefined)?.[c] ?? c;
+    (ap.categories as Record<string, string> | undefined)?.[c] ?? (c === "ai" ? "AI & models" : c);
 
   useEffect(() => {
     loadCatalog().finally(() => setLoading(false));
@@ -239,7 +239,7 @@ export function AppCatalog({ embedded = false }: { embedded?: boolean } = {}) {
                       <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
                         <span className="truncate">{app.name}</span>
                         {app.verified && <VerifiedBadge className="shrink-0" />}
-                        <HostingBadge hosting={app.hosting} />
+                        {!app.comingSoon && <HostingBadge hosting={app.hosting} />}
                       </span>
                       {needsUpdate ? (
                         <span className="shrink-0 rounded-full border border-warning/40 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-warning">
@@ -259,7 +259,7 @@ export function AppCatalog({ embedded = false }: { embedded?: boolean } = {}) {
                     </div>
                     <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
                       {needsUpdate
-                        ? (ap.needsUpdateDesc || "Update your Openship instance to install this app.")
+                        ? (ap.needsUpdateDesc || "Update your OpenShip instance to install this app.")
                         : (t.library as any)?.catalog?.apps?.[app.id] || app.description}
                     </p>
                   </div>

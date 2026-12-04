@@ -15,6 +15,8 @@ export interface CloudWorkspaceOperation {
   logs: string[];
   /** Retain the last result for logs and safe retries of a lost HTTP response. */
   completedAt?: string;
+  /** Failed initial setup is escalated through the existing support outbox. */
+  support?: { status: "pending" | "created"; ticketId?: string };
   revision?: string;
   /** Upstream revision for a linked server; local revision also covers its projects. */
   remoteRevision?: string;
@@ -96,13 +98,17 @@ export const cloudWorkspace = pgTable(
     // Durable purchase intents, not a payment ledger. Provider status alone
     // decides when a checkout can no longer charge this workspace.
     pendingCheckouts: jsonb("pending_checkouts")
-      .$type<Array<{
-        request: Record<string, unknown>;
-        checkoutId?: string;
-        /** Persist before asking the provider to cancel; uncertain responses
-         * must keep the same quote and retry key, with payment resumption blocked. */
-        cancellation?: { quoteId: string; idempotencyKey: string };
-      }>>()
+      .$type<
+        Array<{
+          request: Record<string, unknown>;
+          checkoutId?: string;
+          /** Persist before asking the provider to cancel; uncertain responses
+           * must keep the same purchase and retry key, with payment resumption blocked. */
+          cancellation?:
+            | { checkoutId: string; idempotencyKey: string }
+            | { quoteId: string; idempotencyKey: string };
+        }>
+      >()
       .notNull()
       .default([]),
     subscriptionChange: jsonb("subscription_change").$type<CloudSubscriptionChangeIntent>(),

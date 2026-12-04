@@ -1,8 +1,9 @@
-import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { diagnosticTraceparent, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { withDiagnosticSpan } from "@repo/core/diagnostics/node";
 import { z } from "zod";
 import { AppError } from "@repo/core";
 import { OperationError } from "@repo/contracts";
-import { Oblien } from "@repo/adapters";
+import { Oblien, oblienApiBaseUrl, oblienApiUrl, toOblienVmOffer, toOblienVmPolicy, cloudBillingContract } from "@repo/adapters";
 import { isDeepStrictEqual } from "node:util";
 import { computeBillingModeSchema, oblienCapacityCatalogSchema, oblienCapacityPoolSchema, oblienNamespaceCapacitySchema } from "./oblien-capacity";
 
@@ -33,6 +34,7 @@ const REJECTED_CHECKOUT_CODES = new Set([
   "invalid_plan", "invalid_pack", "invalid_offer", "invalid_redirect_url",
   "billing_redirect_not_allowed", "reseller_enterprise_required", "billing_offer_underfunded",
   "capacity_price_below_cost", "insufficient_redeemable_balance",
+  "capacity_checkout_limit",
 ]);
 const EXPIRED_CHECKOUT_CODES = new Set(["checkout_expired", "capacity_checkout_expired"]);
 
@@ -41,6 +43,8 @@ export const oblienCatalogSchema = z.object({
   reseller: z
     .object({
       contractVersion: amount.int().positive(),
+      checkoutCancellation: z.boolean().optional(),
+      serviceOffers: z.boolean().optional(),
       offerPolicy: z.boolean(),
       resourceLimits: z.boolean(),
       effectiveResourceLimits: z.boolean().optional(),
@@ -87,8 +91,9 @@ export const oblienEntitlementSchema = z.object({
   tierId: z.string().nullable(),
   status: z.enum(["active", "past_due", "canceled", "credit_exhausted"]),
   periodStart: date, periodEnd: date,
-  billingMode: computeBillingModeSchema.optional(),
+  billingMode: z.enum(["monthly", "payg", "service"]).optional(),
   computeCovered: z.boolean().optional(),
+  serviceCovered: z.boolean().optional(),
   capacity: oblienNamespaceCapacitySchema.nullable().optional(),
   // Preserve signed legacy usage; the provider's limit includes purchased credits.
   quota: z.object({
@@ -128,7 +133,7 @@ export const oblienOfferSchema = z.object({
   description: z.string().max(500).optional(),
   unitAmount: amount.int().nonnegative().max(1_000_000),
   currency: z.literal("usd"),
-  billingMode: computeBillingModeSchema.optional(),
+  billingMode: z.enum(["monthly", "payg", "service"]).optional(),
   capacity: oblienCapacityPoolSchema.optional(),
   tariffId: z.string().min(1).optional(),
   credits: amount.int().min(0).max(1_000_000_000),
@@ -146,7 +151,10 @@ export const oblienOfferSchema = z.object({
   // the reseller's wallet to fund its capacity before granting coverage.
   if (value.unitAmount < 100 && !(value.unitAmount === 0 && value.billingMode === "monthly"))
     ctx.addIssue({ code: "custom", path: ["unitAmount"], message: "Offers require at least 100 cents unless monthly capacity is fully sponsored" });
-  if (value.billingMode === "monthly") {
+  if (value.billingMode === "service") {
+    if (value.credits !== 0 || value.capacity !== undefined || value.tariffId !== undefined || value.policy !== undefined || value.resourceLimits !== undefined)
+      ctx.addIssue({ code: "custom", message: "Service offers cannot grant compute credits or capacity" });
+  } else if (value.billingMode === "monthly") {
     if (!value.capacity || value.credits !== 0 || value.policy !== undefined)
       ctx.addIssue({ code: "custom", message: "Monthly capacity requires a pool, zero credits and no credit policy" });
   } else if (value.credits <= 0 || value.capacity !== undefined || value.tariffId !== undefined) {
@@ -189,7 +197,7 @@ export type OblienPlanChangeQuote = z.infer<typeof oblienPlanChangeQuoteSchema>;
 export type OblienPlanChange = z.infer<typeof oblienPlanChangeSchema>;
 
 const policySchema = z.object({
-  success: z.literal(true), service: z.literal("workspace_vm"),
+  success: z.literal(true), service: z.literal("vm_compute"),
   quotaLimit: allowance, overdraft: amount.nonnegative(),
   onOverdraftAction: z.enum(["stop_workspaces", "block"]), suspendThreshold: allowance,
 });
@@ -223,6 +231,20 @@ export function assertOblienEntitlementMatchesSubscription(entitlement: OblienEn
   const monthly = subscription?.offer?.billingMode === "monthly";
   const expectedTier = monthly ? "capacity" : subscription?.tierId ?? "free";
   const capacity = entitlement.capacity;
+  // Stripe can advance an active subscription's period while its renewal invoice
+  // is still a draft, before attempting payment. An overdue renewal has the same
+  // period split: expired capacity describes the last funded month. Accept this
+  // uncovered state for billing/management reads without granting compute or
+  // inventing a grace period; billable work still requires provider coverage.
+  const unpaidRenewal = monthly && subscription &&
+    ["active", "past_due", "unpaid", "paused", "canceled"].includes(subscription.status) &&
+    entitlement.status !== "active" && entitlement.computeCovered === false &&
+    capacity?.computeCovered === false && capacity.status === "expired" &&
+    entitlement.periodStart !== null && entitlement.periodEnd !== null &&
+    subscription.periodStart !== null && subscription.periodEnd !== null &&
+    Date.parse(entitlement.periodStart) < Date.parse(entitlement.periodEnd) &&
+    Date.parse(entitlement.periodEnd) <= Date.parse(subscription.periodStart) &&
+    Date.parse(subscription.periodStart) < Date.parse(subscription.periodEnd);
   if ((entitlement.tierId ?? "free") !== expectedTier ||
       (monthly && (!capacity || capacity.namespace !== entitlement.namespace || capacity.provider !== "stripe" ||
         capacity.billingMode !== "monthly" || entitlement.billingMode !== "monthly" ||
@@ -230,23 +252,28 @@ export function assertOblienEntitlementMatchesSubscription(entitlement: OblienEn
         !isDeepStrictEqual(capacity.capacity, subscription!.offer!.capacity) ||
         timestamp(capacity.periodStart) !== timestamp(entitlement.periodStart) || timestamp(capacity.periodEnd) !== timestamp(entitlement.periodEnd))) ||
       (!subscription && (entitlement.periodStart !== null || entitlement.periodEnd !== null)) ||
-      (subscription && timestamp(subscription.periodStart) !== timestamp(entitlement.periodStart)) ||
-      (subscription && timestamp(subscription.periodEnd) !== timestamp(entitlement.periodEnd)) ||
+      (subscription && !unpaidRenewal && timestamp(subscription.periodStart) !== timestamp(entitlement.periodStart)) ||
+      (subscription && !unpaidRenewal && timestamp(subscription.periodEnd) !== timestamp(entitlement.periodEnd)) ||
       (!monthly && entitlement.status === "active" && subscription && !["active", "trialing"].includes(subscription.status))) {
     throw new AppError("Cloud billing returned an entitlement that does not match this organization's subscription", 502, "OBLIEN_ENTITLEMENT_MISMATCH");
   }
 }
 
 const checkoutInput = z.object({
+  allowPromotionCodes: z.literal(false).optional(),
   namespace: z.string().min(1), successUrl: z.url(), cancelUrl: z.url(),
   idempotencyKey: z.string().min(1), offer: oblienOfferSchema, metadata: z.record(z.string(), z.string()),
 });
 export const oblienCheckoutInputSchema = z.discriminatedUnion("kind", [
-  checkoutInput.extend({ kind: z.literal("subscription"), billingInterval: z.enum(["monthly", "yearly"]) }),
+  checkoutInput.extend({ kind: z.literal("subscription"), billingInterval: z.enum(["monthly", "yearly"]),
+    affiliateCode: z.string().regex(/^AF-[A-Z0-9][A-Z0-9-]{5,59}$/).optional(),
+    affiliateBuyer: z.object({ namespace: z.string(), buyerKey: z.string().regex(/^[a-f0-9]{64}$/),
+      relatedKeys: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(100) }).strict().optional(),
+  }),
   checkoutInput.extend({ kind: z.literal("topup") }),
 ]).refine(value => value.offer.billingMode !== "monthly" ||
-  (value.kind === "subscription" && value.billingInterval === "monthly"),
-  "Monthly capacity requires a monthly subscription");
+  value.kind === "subscription",
+  "Prepaid capacity requires a subscription");
 export type OblienCheckout = z.infer<typeof oblienCheckoutInputSchema>;
 
 /** Log only a bounded error identifier, never provider messages or payment data. */
@@ -276,6 +303,11 @@ const PROVIDER_FAILURES = new Set([
 ]);
 
 export class OblienBillingApi {
+  /** Uses the same authenticated, bounded provider transport as checkout. */
+  referralRequest(method: "GET" | "POST", path: string, input: Record<string, unknown>) {
+    if (!/^\/billing\/affiliates\/reseller\/[a-z0-9/-]+$/i.test(path)) throw new Error("Invalid referral endpoint");
+    return this.request<unknown>({ method, path, ...(method === "GET" ? { query: Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)])) } : { body: input }) });
+  }
   private readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
   private readonly billing: Oblien["billing"];
@@ -284,11 +316,7 @@ export class OblienBillingApi {
     clientId?: string; clientSecret?: string; baseUrl?: string;
     fetch?: typeof fetch; timeoutMs?: number;
   } = {}) {
-    const url = new URL(options.baseUrl ?? "https://api.oblien.com");
-    if (url.username || url.password || url.search || url.hash ||
-      (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) {
-      throw new Error("Oblien API URL must use HTTPS (HTTP is allowed for localhost tests)");
-    }
+    const url = oblienApiBaseUrl(options.baseUrl);
     this.baseUrl = url.toString().replace(/\/+$/, "");
     this.fetcher = options.fetch ?? fetch;
     // The SDK has no client-wide fetch/timeout option. Replace this transport
@@ -299,15 +327,21 @@ export class OblienBillingApi {
     this.billing = client.billing;
   }
 
-  private async request<T>({ method, path, body, query }: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> {
+  private request<T>(input: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> {
+    return withDiagnosticSpan({ kind: "operation", component: "oblien-billing", operation: "oblien.billing", method: input.method }, () => this.requestBilling<T>(input), { kind: "client" });
+  }
+
+  private async requestBilling<T>({ method, path, body, query }: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> {
     const meteredPricing = method === "GET" && path === "/pricing/calculator";
     if (!path.startsWith("/billing/") && !meteredPricing) throw new Error("Billing transport only accepts billing routes");
-    const url = new URL(`${this.baseUrl}${path}`);
+    const url = oblienApiUrl(oblienApiBaseUrl(this.baseUrl), path);
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
     const publicRead = meteredPricing || (method === "GET" && (path === "/billing/catalog" || path === "/billing/capacity/catalog"));
     const headers: Record<string, string> = { Accept: "application/json" };
+    const parent = diagnosticTraceparent();
+    if (parent) headers.traceparent = parent;
     if (!publicRead) {
       if (!this.options.clientId || !this.options.clientSecret) {
         throw new AppError("Cloud billing is not configured", 503, "BILLING_NOT_CONFIGURED");
@@ -352,6 +386,23 @@ export class OblienBillingApi {
         ...diagnostic,
       });
       const known: Record<string, string> = {
+        affiliate_unavailable: method === "POST" && path === "/billing/checkout"
+          ? "This referral code couldn’t be applied. You can’t use your own code or a workspace member’s code. Use an active code for your plan, or remove it before starting a new purchase."
+          : "This referral code is no longer available or does not apply to your purchase. Remove it or choose an eligible Cloud plan.",
+        affiliate_paused: "Referral access is paused. Contact support.",
+        affiliate_not_found: "This referral record was not found for your account.",
+        affiliate_payout_minimum: "The payout amount is below your minimum. Refresh your balance to see the current minimum.",
+        affiliate_payout_balance: "Your available earnings changed. Refresh your balance before requesting a payout.",
+        affiliate_payout_funding: "Payout funding is temporarily unavailable. Contact support.",
+        affiliate_payout_state: "This payout can no longer be changed. Refresh its status.",
+        affiliate_payout_destination_required: "Add a payout account before requesting a payout.",
+        affiliate_payout_destination_changed: "Your payout account changed. Review it before trying again.",
+        affiliate_payout_destination_invalid: "Your payout account needs review. Contact support.",
+        affiliate_payout_configuration: "Payout accounts are not available yet. Contact support.",
+        affiliate_settlement_pending: "Recent payments or refunds are still being reconciled. Please retry shortly.",
+        affiliate_idempotency_conflict: "This request no longer matches its original terms. Refresh its status before trying again.",
+        affiliate_payment_reference_used: "This transfer reference is already recorded for another payout. Reconcile the existing transfer before retrying.",
+        affiliate_rate_limit: "Please wait a minute before trying again.",
         invalid_plan: "This plan is no longer available. Refresh the plans page.",
         invalid_pack: "This credit pack is no longer available. Refresh the billing page.",
         no_customer: "No billing account exists yet. Complete a checkout first.",
@@ -365,6 +416,17 @@ export class OblienBillingApi {
         invalid_redirect_url: "Cloud billing requires a valid HTTPS return link. Contact Openship support.",
         billing_idempotency_conflict: "This checkout attempt no longer matches the original request. Contact Openship support before starting another payment.",
         billing_checkout_reconciliation_required: "An earlier checkout needs to be reviewed. Contact Openship support before starting another payment.",
+        capacity_checkout_pending:
+          "This Cloud space already has an unfinished purchase. Open Billing and complete or cancel it before starting another.",
+        capacity_checkout_limit:
+          "There are too many unfinished purchases. Open Billing and complete or cancel an existing purchase before starting another. If none is listed, contact Openship support.",
+        capacity_resource_update_pending:
+          "This Cloud space is still updating. Wait for the current operation to finish before changing its plan.",
+        billing_payment_mismatch:
+          "We could not verify this payment against your checkout. Contact Openship support before making another payment.",
+        checkout_cancellation_pending:
+          "Cancellation is still being confirmed. Refresh its status before starting another checkout.",
+        checkout_already_paid: "Payment already completed. Refresh its verification status.",
         checkout_expired: "This checkout has expired. Choose your plan again to start a new checkout.",
         capacity_checkout_expired: "This checkout has expired. Choose your plan again to start a new checkout.",
         invalid_offer: "This Cloud offer is not configured correctly. Contact Openship support.",
@@ -389,20 +451,22 @@ export class OblienBillingApi {
         insufficient_redeemable_balance: "Cloud server purchases are temporarily unavailable. Contact Openship support.",
       };
       const checkoutUnavailable = path === "/billing/checkout" && providerFailure;
+      const checkoutPending = !providerFailure && code === "capacity_checkout_pending";
       const message = Object.hasOwn(known, code) ? known[code]
         : checkoutUnavailable ? "Cloud checkout is temporarily unavailable. Please try again later."
           : "Cloud billing could not complete this request. Please retry.";
       throw new OperationError(diagnostic.reference ? `${message} Reference: ${diagnostic.reference}.` : message,
-        status, capacityUnavailable ? "CLOUD_CAPACITY_UNAVAILABLE"
+        status, checkoutPending ? "CLOUD_WORKSPACE_CHECKOUT_PENDING" : capacityUnavailable ? "CLOUD_CAPACITY_UNAVAILABLE"
           : checkoutUnavailable ? "OBLIEN_CHECKOUT_UNAVAILABLE" : "OBLIEN_BILLING_ERROR", {
           ...(Object.hasOwn(known, code) ? { providerCode: code } : {}),
           ...(checkoutExpired ? { checkoutExpired: true } : {}),
-          ...(path === "/billing/checkout" && [400, 402, 403, 409, 422].includes(response.status) && REJECTED_CHECKOUT_CODES.has(code)
+          ...(path === "/billing/checkout" && ([400, 402, 403, 409, 422].includes(response.status) ||
+            response.status === 429 && code === "capacity_checkout_limit") && REJECTED_CHECKOUT_CODES.has(code)
             ? { checkoutRejected: true } : {}),
           ...(Object.keys(diagnostic).length ? { details: diagnostic } : {}),
         });
     }
-    return payload as T;
+    return cloudBillingContract(payload) as T;
   }
 
   private async validate<T>(response: Promise<unknown>, schema: z.ZodType<T>, slug?: string): Promise<T> {
@@ -429,9 +493,10 @@ export class OblienBillingApi {
   }
 
   /** Sales check only. Existing contracts and renewal keep their saved tariff. */
-  async assertMonthlyCapacitySupport() {
+  async assertMonthlyCapacitySupport(interval: "monthly" | "yearly" = "monthly") {
     const catalog = await this.getCapacityCatalog();
-    if (!catalog.billingModes.includes("monthly") || !catalog.paymentSources.monthly.includes("stripe"))
+    if (!catalog.billingModes.includes("monthly") || !catalog.paymentSources.monthly.includes("stripe") ||
+        (interval === "yearly" && !catalog.resellerSubscriptionIntervals?.includes("yearly")))
       throw new AppError("Monthly server purchases are temporarily unavailable", 503, "OBLIEN_CAPACITY_UNAVAILABLE");
     return catalog;
   }
@@ -457,9 +522,9 @@ export class OblienBillingApi {
     return this.validate(this.billing.entitlement(slug), oblienEntitlementSchema, slug);
   }
 
-  getCheckout(slug: string, checkoutId: string) {
+  private checkoutResponse(response: Promise<unknown>, slug: string, checkoutId: string) {
     return this.validate(
-      this.billing.checkoutStatus(slug, checkoutId),
+      response,
       z.object({
         success: z.literal(true),
         namespace,
@@ -484,6 +549,24 @@ export class OblienBillingApi {
         }),
       }),
       slug,
+    );
+  }
+
+  getCheckout(slug: string, checkoutId: string) {
+    return this.checkoutResponse(this.billing.checkoutStatus(slug, checkoutId), slug, checkoutId);
+  }
+
+  cancelCheckout(slug: string, checkoutId: string, input: { idempotencyKey: string }) {
+    // Use the existing authenticated, bounded transport until the provider SDK
+    // release includes this endpoint. Validate the original checkout identity.
+    return this.checkoutResponse(
+      this.request({
+        method: "POST",
+        path: `/billing/checkout/${encodeURIComponent(checkoutId)}/cancel`,
+        body: { namespace: slug, idempotencyKey: input.idempotencyKey },
+      }),
+      slug,
+      checkoutId,
     );
   }
 
@@ -515,7 +598,7 @@ export class OblienBillingApi {
   getBalance(slug: string) {
     return this.validate(this.billing.balance(slug), z.object({
       success: z.literal(true), namespace, blocking: z.boolean(), balance: amount.nullable(),
-      billingMode: computeBillingModeSchema.optional(), computeCovered: z.boolean().optional(), paidThrough: date.optional(),
+      billingMode: z.enum(["monthly", "payg", "service"]).optional(), computeCovered: z.boolean().optional(), paidThrough: date.optional(),
     }), slug);
   }
 
@@ -529,7 +612,7 @@ export class OblienBillingApi {
 
   /** Mode A only: the complimentary-plan service owns these explicit grants. */
   setPolicy(slug: string, input: Pick<OblienBillingPolicy, "quotaLimit" | "overdraft" | "suspendThreshold" | "onOverdraftAction">) {
-    return this.validate(this.billing.setPolicy(slug, input), policySchema.extend({ namespace }), slug);
+    return this.validate(this.billing.setPolicy(slug, toOblienVmPolicy(input)), policySchema.extend({ namespace }), slug);
   }
 
   resetQuota(slug: string, periodEnd: string) {
@@ -558,7 +641,10 @@ export class OblienBillingApi {
 
   async previewPlanChange(slug: string, input: OblienPlanChangeInput) {
     const request = oblienPlanChangeInputSchema.parse(input);
-    const result = await this.validate(this.billing.previewPlanChange(slug, request), z.object({
+    const offer = toOblienVmOffer(request.offer);
+    const result = await this.validate(request.offer.billingMode === "service"
+      ? this.request({ method: "POST", path: "/billing/subscription/changes/preview", body: { namespace: slug, ...request, offer } })
+      : this.billing.previewPlanChange(slug, { ...request, offer: { ...offer, billingMode: request.offer.billingMode } }), z.object({
       success: z.literal(true), namespace, quote: oblienPlanChangeQuoteSchema,
     }), slug);
     if (result.quote.namespace !== slug || result.quote.billingInterval !== input.billingInterval)
@@ -605,8 +691,11 @@ export class OblienBillingApi {
     // Oblien validates admin-issued codes against the authenticated reseller
     // and this saved namespace offer before creating the Stripe session.
     const parsed = oblienCheckoutInputSchema.parse(input);
-    const request = { ...parsed, allowPromotionCodes: parsed.offer?.unitAmount !== 0 };
-    const result = await this.validate(this.billing.checkout(request), checkoutSchema);
+    const request = { ...parsed, allowPromotionCodes: parsed.allowPromotionCodes ?? (parsed.offer?.unitAmount !== 0) };
+    const offer = request.offer ? toOblienVmOffer(request.offer) : undefined;
+    const result = await this.validate((request.offer?.billingMode === "service" || (request.kind === "subscription" && !!request.affiliateBuyer))
+      ? this.request({ method: "POST", path: "/billing/checkout", body: { ...request, offer } })
+      : this.billing.checkout({ ...request, offer: offer ? { ...offer, billingMode: request.offer?.billingMode === "monthly" ? "monthly" : request.offer?.billingMode === "payg" ? "payg" : undefined } : undefined }), checkoutSchema);
     this.validateCheckoutUrl(result.url);
     return result;
   }
@@ -615,6 +704,7 @@ export class OblienBillingApi {
     const url = new URL(value);
     if (url.hostname === "api.oblien.com") {
       this.validateHostedUrl(value, "api.oblien.com");
+      // This is the hosted browser page, not a versioned control-plane endpoint.
       if (url.pathname === "/billing/pay" && !url.search && /^#[A-Za-z0-9_-]{43}$/.test(url.hash)) return;
       throw new AppError("Cloud billing returned an invalid hosted URL", 502, "OBLIEN_BILLING_INVALID_RESPONSE");
     }

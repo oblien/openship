@@ -1,9 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db, HOST_PORT_QUARANTINE_OWNER, repos, schema, type HostPortClaim } from "@repo/db";
-import type { Platform, RuntimeAdapter } from "@repo/adapters";
+import {
+  allocateHostPort,
+  loopbackPortInventoryFor,
+  NginxProvider,
+  OPENRESTY_DEFAULT_PATHS,
+  rootChecked,
+  type CommandExecutor,
+  type Platform,
+  type RuntimeAdapter,
+} from "@repo/adapters";
 import type { HostPortTargetIdentity } from "@repo/platform/engine/lib/host-port-target";
 import { reconcileProjectRoutes } from "@repo/platform/engine/lib/route-apply.service";
 import {
+  allocateAndReservePinnedHostPort,
+  prepareTargetPinnedHostPorts,
   reserveTargetPinnedHostPort,
   withHostPortTargetLock,
 } from "@repo/platform/engine/modules/deployments/pinned-host-ports";
@@ -68,8 +79,79 @@ function routeOptions(hostPortTarget = localTarget) {
 }
 
 describe("live route host-port recovery (#915)", () => {
+  beforeAll(async () => {
+    await db.insert(schema.organization).values({ id: project.organizationId, name: "Routing" });
+    const group = await repos.projectGroup.create({
+      organizationId: project.organizationId, name: "Routing", slug: "routing",
+    });
+    await db.insert(schema.project).values({ ...project, groupId: group.id, name: "App" });
+  });
+
   beforeEach(async () => {
     await db.delete(schema.hostPortClaim);
+  });
+
+  it("quarantines a stale route before allocating through a disabled host channel", async () => {
+    // There is no database claim or listener for this orphan vhost. A Docker
+    // bind on 20000 would succeed and serve the new workload on its old hostname.
+    let dump =
+      "http { server { listen 80; server_name old.example.com; location / { proxy_pass http://127.0.0.1:20000; } } }";
+    const command = vi.fn(async () => dump);
+    const routing = new NginxProvider({
+      paths: OPENRESTY_DEFAULT_PATHS,
+      containerEdge: true,
+      executor: rootChecked({ exec: command } as unknown as CommandExecutor, "test socket edge"),
+    });
+    const host = {
+      exec: vi.fn(async () => {
+        throw new Error("host channel unavailable");
+      }),
+    } as unknown as CommandExecutor;
+    const inventory = loopbackPortInventoryFor(routing, host);
+    const allocated = await withHostPortTargetLock(localTarget, async () => {
+      const claims = await prepareTargetPinnedHostPorts({
+        target: localTarget,
+        edgeProxy: inventory,
+      });
+      return allocateAndReservePinnedHostPort({
+        target: localTarget,
+        claims,
+        owner: { projectId: project.id, serviceId: owner.serviceId, containerPort: 8080 },
+        allocate: (options) => allocateHostPort(host, options),
+      });
+    });
+    expect(allocated.port).toBe(20001);
+    expect(await repos.hostPortClaim.listHostPortClaims(localTarget.targetKey)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ port: 20000, projectId: HOST_PORT_QUARANTINE_OWNER }),
+        expect.objectContaining({ port: 20001, projectId: project.id }),
+      ]),
+    );
+    // Route mutation must refresh through the same socket, not retain a stale dump.
+    dump = "http { server { listen 80; server_name _; return 404; } }";
+    await expect(inventory.listLoopbackUpstreamPortsStrict({ refresh: true })).resolves.toEqual(
+      new Set(),
+    );
+    dump = "";
+    await expect(inventory.listLoopbackUpstreamPortsStrict({ refresh: true })).rejects.toThrow(
+      "config dump was empty",
+    );
+  });
+
+  it("uses the routing provider's inventory when repairing a live loopback route", async () => {
+    const options = routeOptions();
+    options.edgeProxy.listLoopbackUpstreamPortsStrict = async () => {
+      throw new Error("host channel unavailable");
+    };
+    options.routing.listLoopbackUpstreamPortsStrict = async () => new Set([23000, 24000]);
+    await reconcileProjectRoutes(project, options);
+    expect(options.registerRoute).toHaveBeenCalledOnce();
+    expect(await repos.hostPortClaim.listHostPortClaims(localTarget.targetKey)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ ...owner }),
+        expect.objectContaining({ port: 24000, projectId: HOST_PORT_QUARANTINE_OWNER }),
+      ]),
+    );
   });
 
   describe.each([
@@ -263,5 +345,106 @@ describe("live route host-port recovery (#915)", () => {
     expect(await repos.hostPortClaim.listHostPortClaims(localTarget.targetKey)).toContainEqual(
       expect.objectContaining(owner),
     );
+  });
+});
+
+describe("control-plane dashboard route recovery (#1019)", () => {
+  const selfApp = {
+    ...project,
+    id: "proj_openship",
+    slug: "openship",
+    activeDeploymentId: "dep_adopt",
+  };
+  const dashboard = { serviceId: null, containerPort: 3001, hostPort: 3001 };
+
+  beforeAll(async () => {
+    await db
+      .insert(schema.organization)
+      .values({ id: project.organizationId, name: "Routing" })
+      .onConflictDoNothing();
+    const group = await repos.projectGroup.create({
+      organizationId: project.organizationId,
+      name: "Self app",
+      slug: "self-app",
+    });
+    await db.insert(schema.project).values({
+      ...selfApp,
+      groupId: group.id,
+      name: "Openship",
+      appTemplateId: "openship",
+    });
+  });
+
+  // The adopted dashboard is a host process: no container, no runtime proof.
+  function dashboardRoute(controlPlanePort?: number) {
+    const registerRoute = vi.fn(async () => {});
+    return {
+      hostPortTarget: localTarget,
+      runtime: { supports: vi.fn(() => false), getContainerInfo: vi.fn() },
+      routing: {
+        registerRoute,
+        removeRoute: vi.fn(async () => {}),
+      } as unknown as Platform["routing"],
+      registerRoute,
+      // A dashboard vhost from the previous setup run with no durable claim.
+      edgeProxy: { listLoopbackUpstreamPortsStrict: async () => new Set([3001]) },
+      ...(controlPlanePort ? { controlPlanePort } : {}),
+      registers: [
+        {
+          hostname: "new-domain.example.com",
+          isCustomDomain: true,
+          targetUrl: "http://127.0.0.1:3001",
+          observedLoopbackPublishes: [{ ...dashboard, containerId: undefined }],
+        },
+      ],
+    };
+  }
+
+  beforeEach(async () => {
+    await db.delete(schema.hostPortClaim);
+  });
+
+  it("recovers the quarantined dashboard port for the control plane's own route", async () => {
+    const options = dashboardRoute(3001);
+
+    await reconcileProjectRoutes(selfApp, options);
+    await reconcileProjectRoutes(selfApp, options);
+
+    expect(options.registerRoute).toHaveBeenCalledTimes(2);
+    expect(await repos.hostPortClaim.listHostPortClaims(localTarget.targetKey)).toEqual([
+      expect.objectContaining({
+        projectId: selfApp.id,
+        serviceId: null,
+        port: 3001,
+        containerPort: 3001,
+      }),
+    ]);
+  });
+
+  it("keeps the quarantine for a route that is not the control plane's", async () => {
+    const options = dashboardRoute();
+
+    await expect(reconcileProjectRoutes(selfApp, options)).rejects.toThrow(
+      "Host port 3001 is already reserved on local",
+    );
+    expect(options.registerRoute).not.toHaveBeenCalled();
+    expect(await repos.hostPortClaim.listHostPortClaims(localTarget.targetKey)).toEqual([
+      expect.objectContaining({ port: 3001, projectId: HOST_PORT_QUARANTINE_OWNER }),
+    ]);
+  });
+
+  it("never takes the dashboard port from another workload's claim", async () => {
+    const other = await repos.hostPortClaim.reserveHostPortClaim({
+      targetKey: localTarget.targetKey,
+      projectId: "another_project",
+      serviceId: "svc_other",
+      port: 3001,
+      containerPort: 3001,
+    });
+    const options = dashboardRoute(3001);
+
+    await expect(reconcileProjectRoutes(selfApp, options)).rejects.toThrow("already reserved");
+    expect(options.registerRoute).not.toHaveBeenCalled();
+    expect(await repos.hostPortClaim.listHostPortClaims(localTarget.targetKey)).toEqual([other]);
   });
 });

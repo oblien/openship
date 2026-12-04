@@ -13,6 +13,8 @@ import AppInstallPage from "./page";
 
 const h = vi.hoisted(() => ({
   template: vi.fn(),
+  getSettings: vi.fn(),
+  home: vi.fn(),
   hostFit: vi.fn(),
   services: vi.fn(),
   info: vi.fn(),
@@ -38,12 +40,13 @@ const h = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({
   appsApi: {
     template: h.template,
+    getSettings: h.getSettings,
     hostFit: h.hostFit,
     install: h.install,
     updateSettings: h.updateSettings,
   },
   servicesApi: { list: h.services, update: h.updateService },
-  projectsApi: { getInfo: h.info },
+  projectsApi: { getInfo: h.info, getHome: h.home },
   deployApi: { buildAccess: h.build, getBuildStatus: h.buildStatus, buildRedeploy: h.redeploy },
 }));
 vi.mock("next/navigation", () => ({
@@ -160,6 +163,8 @@ beforeEach(() => {
   h.appId = "convex";
   h.query = "projectId=draft";
   h.template.mockReset();
+  h.getSettings.mockReset().mockImplementation(async () => ({ data: { groups: getAppTemplate(h.appId)?.settings ?? [], values: [] } }));
+  h.home.mockResolvedValue({ projects: [] });
   h.hostFit.mockReset().mockResolvedValue({
     data: {
       minResources: null,
@@ -233,6 +238,107 @@ async function renderApp(
   });
   await render();
 }
+
+it.each([false, true])("installs Ollama using the catalog GPU choice (%s)", async useGpu => {
+  await renderApp({ appId: "ollama", cloud: false, template: { ...getAppTemplate("ollama")!, available: true } });
+  if (useGpu) {
+    await click("CPU");
+    await click("NVIDIA GPU");
+  }
+  await click(baseDictionary.projectSettings.appInstall.install);
+  expect(h.install).toHaveBeenCalledWith(expect.objectContaining({ templateId: "ollama", useGpu }));
+});
+
+it("refuses a self-hosted-only app in the Cloud wizard before checkout or installation", async () => {
+  await renderApp({ appId: "open-webui", cloud: true, template: { ...getAppTemplate("open-webui")!, available: true } });
+  expect(button(baseDictionary.projectSettings.appInstall.install).disabled).toBe(true);
+  expect(container.textContent).toContain("This app is self-hosted only");
+  expect(h.install).not.toHaveBeenCalled();
+  expect(h.showCloudPricing).not.toHaveBeenCalled();
+});
+
+it("offers an Ollama API provider without mistaking other AI apps for that protocol", async () => {
+  h.home.mockResolvedValue({ projects: [
+    { id: "provider", name: "My Ollama", appTemplateId: "ollama" },
+    { id: "incompatible", name: "My vLLM", appTemplateId: "vllm" },
+    { id: "frontend", name: "My chat", appTemplateId: "open-webui" },
+  ] });
+  await renderApp({ appId: "open-webui", cloud: false, template: { ...getAppTemplate("open-webui")!, available: true } });
+  await click("None");
+  expect(document.body.textContent).toContain("My Ollama");
+  expect(document.body.textContent).not.toContain("My vLLM");
+  expect(document.body.textContent).not.toContain("My chat");
+});
+
+it("opens a plan-owned Webmail draft with its locked VM, public address picker and managed settings", async () => {
+  h.info.mockResolvedValue({ data: { project: { slug: "team-webmail", managedMailServiceId: "business",
+    deployTarget: "cloud", serverId: "private-server", workspaceId: "private-workspace" } } });
+  h.getSettings.mockResolvedValue({ data: { groups: getAppTemplate("webmail")!.settings, values: [
+    { service: "webmail", key: "DEFAULT_IMAP_PORT", value: "993", set: true, secret: false },
+    { service: "webmail", key: "OPENSHIP_SENDING_KEY", value: "", set: true, secret: true },
+  ] } });
+  await renderApp({ appId: "webmail", cloud: true, draft: true });
+  expect(h.getSettings).toHaveBeenCalledWith("draft");
+  expect(container.textContent).toContain("993");
+  expect(container.textContent).toContain("Session encryption key");
+  expect(container.textContent).toContain("Sending configuration token");
+  expect(container.textContent).not.toContain("Create a send-only key");
+  expect(h.install).not.toHaveBeenCalled();
+});
+
+it("seeds an ordinary catalog draft from saved settings and submits only the user's changes", async () => {
+  const app = getAppTemplate("webmail")!;
+  h.getSettings.mockResolvedValue({ data: { groups: app.settings, values: [
+    { service: "webmail", key: "DEFAULT_IMAP_HOST", value: "imap.tenant.example", set: true, secret: false },
+    { service: "webmail", key: "OPENSHIP_SENDING_KEY", value: "", set: true, secret: true },
+  ] } });
+  await renderApp({ appId: "webmail", cloud: true, draft: true });
+  const inputs = [...container.querySelectorAll<HTMLInputElement>("input")];
+  expect(inputs.some(input => input.value === "imap.tenant.example")).toBe(true);
+  expect(inputs.find(input => input.type === "password")?.value).toBe("");
+  const smtp = [...container.querySelectorAll("label")].find(label => label.textContent?.trim() === "SMTP host")!;
+  const input = document.getElementById(smtp.htmlFor)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "smtp.tenant.example");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("Install");
+  await click("Use free domains");
+  expect(h.updateSettings).toHaveBeenCalledExactlyOnceWith("draft", [
+    { service: "webmail", key: "DEFAULT_SMTP_HOST", value: "smtp.tenant.example" },
+  ]);
+});
+
+it("installs Cloud webmail with external IMAP/SMTP settings through the normal app and deployment APIs", async () => {
+  await renderApp({ appId: "webmail", cloud: true });
+  for (const [label, value] of [
+    ["IMAP host", "imap.provider.example"],
+    ["SMTP host", "smtp.provider.example"],
+  ]) {
+    const fieldLabel = [...container.querySelectorAll<HTMLLabelElement>("label")].find(item => item.textContent?.trim() === label)!;
+    const input = document.getElementById(fieldLabel.htmlFor) as HTMLInputElement;
+    expect(input, label).toBeDefined();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  await click("Install");
+  await click("Use free domains");
+  expect(h.install).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    templateId: "webmail",
+    serverId: "managed-server",
+    routes: [{ service: "webmail", port: 4080, mode: "free" }],
+  }));
+  expect(h.updateSettings).toHaveBeenCalledExactlyOnceWith("installed-app", expect.arrayContaining([
+    { service: "webmail", key: "DEFAULT_IMAP_HOST", value: "imap.provider.example" },
+    { service: "webmail", key: "DEFAULT_SMTP_HOST", value: "smtp.provider.example" },
+  ]));
+  expect(h.build).toHaveBeenCalledExactlyOnceWith({
+    projectId: "installed-app", serviceDeploymentMode: "services", deployTarget: "cloud", serverId: "managed-server",
+  });
+  expect(h.updateSettings.mock.invocationCallOrder[0]).toBeLessThan(h.build.mock.invocationCallOrder[0]);
+});
 
 it("restores saved routes when a catalog refresh interrupts the draft read", async () => {
   const catalog = deferred<{ data: AppTemplate }>();
@@ -575,6 +681,7 @@ it("applies the confirmed port-only choice to an adopted draft without recreatin
 it.each([
   { cloud: true, deployTarget: "cloud", serverId: "managed-host", workspaceId: "paid-workspace" },
   { cloud: false, deployTarget: "server", serverId: "saved-host", workspaceId: undefined },
+  { cloud: true, deployTarget: "server", serverId: "customer-host", workspaceId: undefined },
 ])("restores the saved $deployTarget host when installing a draft", async ({ cloud, ...placement }) => {
   h.info.mockResolvedValue({ data: { project: { slug: "saved-app", ...placement } } });
   await renderApp({ cloud, draft: true });
@@ -796,6 +903,7 @@ it.each(["install", "advanced"])(
   "checks the renamed instance instead of an unrelated draft: %s",
   async (action) => {
     h.cloud = true;
+    h.info.mockResolvedValue({ data: { project: { slug: "supabase", serverId: "managed-server", workspaceId: "managed-workspace", deployTarget: "cloud" } } });
     h.appId = "supabase";
     h.query = "";
     h.template.mockResolvedValue({
@@ -932,4 +1040,31 @@ it("never converts an invalid nonempty hostname into a domainless install", asyn
   );
   expect(h.install).not.toHaveBeenCalled();
   expect(h.build).not.toHaveBeenCalled();
+});
+
+it("offers pgAdmin port-only access without Cloud and keeps PostgreSQL internal", async () => {
+  await renderApp({ appId: "postgresql", cloud: false });
+  const pgadmin = document.querySelector('section[aria-labelledby="endpoint-pgadmin:5050"]')!;
+  const picker = pgadmin.querySelector<HTMLElement>('[aria-haspopup="listbox"]');
+  expect(picker, "pgAdmin exposure selector").not.toBeNull();
+  await act(async () => picker!.click());
+  const port = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>
+    node.textContent?.includes("Port only"),
+  );
+  expect(port, "explicit port-only choice").toBeDefined();
+  await act(async () => port!.click());
+  await click("Install");
+  expect(h.install).not.toHaveBeenCalled();
+  const confirmation = document.querySelector('[role="alertdialog"]');
+  expect(confirmation?.textContent).toContain("pgAdmin");
+  expect(confirmation?.textContent).not.toContain("PostgreSQL");
+  await click("Continue without domains");
+  expect(h.install).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      templateId: "postgresql",
+      routes: [{ service: "pgadmin", port: 5050, mode: "port" }],
+    }),
+  );
+  expect(h.requireCloud).not.toHaveBeenCalled();
+  expect(h.build).toHaveBeenCalledOnce();
 });

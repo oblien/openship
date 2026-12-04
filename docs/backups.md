@@ -15,6 +15,15 @@ settings creates a service policy. Running the project policy from the project p
 backs up its eligible enabled services, with a separate run and progress stream for
 each. All child rows are admitted in one database transaction before workers start.
 
+For a standalone app with no service rows, the project policy backs up the app's
+persistent volumes, including framework storage defaults. No deployment service
+is created. These runs identify their source as `project` and keep `serviceId`
+null; scheduled, webhook and pre-deploy triggers use the same behavior. Restore
+uses the app's current deployment and requires confirmation of its name (or its
+project ID when a name is unavailable). If the project has since become a service
+stack, restore stops for review instead of selecting a different container.
+Deleted-service backups are never reinterpreted as app backups.
+
 The API and SDK return `runId` for compatibility and `runIds` for the complete batch.
 An optional `serviceId` selects one service within a project policy; services outside
 the policy's project are rejected. Reconnecting a progress stream never starts a
@@ -36,6 +45,54 @@ snapshots include the saved finish time and byte count. Reads do not overlap, an
 completion or disconnect removes the subscription and timer. The dashboard ticks
 elapsed time independently, updates history in place, and shows the current phase
 and transferred bytes without inventing a percentage for an unknown capture size.
+
+## Mail-server backups and migration
+
+Use **Emails → server → Backup** for mail data. It uses the same destinations,
+workers, integrity checks, retention and restore confirmation as other backups.
+New policies include message data and keys by default. Existing policies retain
+explicit exclusions; review them before relying on a backup for disaster recovery.
+
+The archive contains the complete `vmail` database schema and rows, including
+aliases, forwards, mailing lists, BCC/relay rules, quotas, and `mail_app` settings.
+The mail stack's `amavisd`, `iredapd` and `fail2ban` PostgreSQL databases are included
+when present. It never dumps unrelated databases or cluster-wide role passwords.
+With message data enabled it also captures the whole `/var/vmail` tree, Postfix's
+queued messages, and Amavis quarantine/filter data. With keys enabled it includes
+DKIM private keys and portable mail-server state, including managed mailbox and
+outbound-relay credentials. These are secrets: protect access to the destination.
+Mailbox stores must use the managed `/var/vmail` root, including bind mounts or a
+symlink at that root. A different configured root is refused before pausing mail,
+rather than reporting a full backup that omitted it.
+
+Full captures pause Postfix, Dovecot, Amavis and iRedAPD while copying the snapshot.
+Allow a maintenance window proportional to message volume and destination speed.
+Previously running daemons resume when capture succeeds or fails; daemons already
+stopped are not started. Bare installs use the existing local command transport;
+remote servers use the same flow over SSH. Local workload execution remains
+forbidden on a SaaS controller.
+
+**Restore** replaces the current server's data. **Migrate** restores to another
+registered, installed mail server with the **same primary domain**. Prepare that
+server first with a compatible PostgreSQL/mail version and the mail database roles;
+restoring does not install an operating system or daemons. The destination's engine,
+TLS installation and database-role credentials stay authoritative. Restored mailbox
+and relay credentials are encrypted for the destination controller. DKIM/DNS/relay
+setup uses the same operations as normal mail administration. The target registration
+is updated, while DNS and PTR acknowledgement is cleared for review before cutover.
+Moving mail does not automatically repoint public DNS or the instance SMTP settings.
+
+Each PostgreSQL database restores in a transaction. The complete operation spans
+multiple databases and filesystem stores, so it is not one atomic transaction.
+If a write or configuration recovery fails, the restore reports failure and leaves
+mail stopped for review/retry. Cancellation also stops the active restore command.
+Private staging files are removed after normal success/failure cleanup.
+
+Legacy archives keep their recorded restore command and their original contents;
+an old archive cannot recover messages, tables or state it never captured. Take a
+new full backup after updating. Settings → Instance export remains a control-plane
+export and does **not** include mailbox payloads by default; use the mail archive
+for mail recovery rather than treating an instance JSON export as a message backup.
 
 ## Global backup pages
 
@@ -164,6 +221,18 @@ Volume restores stop the writer and replace the volume contents. Files-and-folde
 restores merge by default, unless the policy explicitly requests clearing a safe
 target directory. Logical database restores execute through the running database.
 Runtime access and stop failures abort before the restore can replace data.
+
+Docker volume and bind restores receive and validate the complete archive in a
+temporary volume on the destination daemon before mounting the target for writes.
+A disconnected source, failed decompressor or truncated archive leaves existing
+contents untouched. The destination's received byte count must also match the source.
+The receipt uses Openship's bounded container logs independently of the daemon's
+default logging driver. Upload inactivity is checked until EOF; local validation
+and extraction then remain covered by the overall restore deadline and cancellation.
+Allow free disk space for the compressed and uncompressed archive in addition
+to the restored data. The temporary volume is removed after success or failure.
+Extraction itself is not transactional: a disk failure or cancellation after it
+starts can leave partial data, and the failed restore remains stopped for review.
 
 Only one restore can apply to a project or mail server at a time. Project services
 share this restriction because they may share volumes. Mail migrations reserve the

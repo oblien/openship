@@ -1,9 +1,14 @@
-import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { workspaceMetricsStream } from "./oblien-metrics";
+import { oblienApiBaseUrl, oblienApiUrl } from "./oblien-contract";
+import { diagnosticTraceparent, reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { withDiagnosticSpan } from "@repo/core/diagnostics/node";
 import {
   Oblien as OblienSdk, OblienError, AuthenticationError, ConflictError,
   NotFoundError, PaymentRequiredError, RateLimitError, ValidationError,
   type OblienOptions, type RequestOptions,
 } from "oblien";
+
+export { OblienError } from "oblien";
 
 const capacityErrors = new Map([
   [
@@ -32,13 +37,13 @@ const resourceUnits = {
   cpus: "vCPU",
   memory_mb: "MB",
   disk_size_mb: "MB",
-  workspaces: "workspaces",
+  vms: "VMs",
 } as const;
 const resourceLabels = {
   cpus: "CPU",
   memory_mb: "RAM",
   disk_size_mb: "Disk",
-  workspaces: "Workspaces",
+  vms: "VMs",
 } as const;
 type CapacityViolation = {
   resource: keyof typeof resourceUnits;
@@ -87,7 +92,7 @@ function namespaceCapacityDetails(raw: unknown) {
 }
 
 function workspaceIdFromDetails(details: unknown): string | undefined {
-  const id = (details as { workspace_id?: unknown } | null)?.workspace_id;
+  const id = (details as { vm_id?: unknown } | null)?.vm_id;
   return typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id) ? id : undefined;
 }
 
@@ -111,7 +116,7 @@ export function cloudWorkspaceCreationFailure(error: unknown): {
   };
 }
 
-function providerError(status: number, body: unknown): OblienError {
+function providerError(status: number, body: unknown, retryAfter: string | null = null): OblienError {
   const input = body as {
     code?: unknown;
     error?: unknown;
@@ -122,13 +127,23 @@ function providerError(status: number, body: unknown): OblienError {
   const code =
     typeof candidate === "string" && /^[a-z0-9_-]{1,128}$/i.test(candidate)
       ? candidate
-      : "OBLIEN_REQUEST_FAILED";
+      : status === 429 ? "OBLIEN_RATE_LIMITED" : "OBLIEN_REQUEST_FAILED";
   const capacity =
     code.toLowerCase() === "namespace_limit_reached"
       ? namespaceCapacityDetails(input?.details)
       : undefined;
   const workspaceId = workspaceIdFromDetails(input?.details);
-  const details = workspaceId ? { ...capacity, workspace_id: workspaceId } : capacity;
+  // Retry-After permits seconds or an HTTP date. Only carry a bounded numeric
+  // value across our public error boundary; never reflect an arbitrary header.
+  const delay = retryAfter === null ? NaN : /^\d+$/.test(retryAfter)
+    ? Number(retryAfter)
+    : /^[A-Za-z]{3}, /.test(retryAfter) ? Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000) : NaN;
+  const retryAfterSeconds = Number.isSafeInteger(delay) && delay >= 0 && delay <= 86400 ? delay : undefined;
+  const details = capacity || workspaceId || retryAfterSeconds !== undefined ? {
+    ...capacity,
+    ...(workspaceId ? { vm_id: workspaceId } : {}),
+    ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+  } : undefined;
   const requestId =
     typeof input?.requestId === "string" &&
     /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(input.requestId)
@@ -139,7 +154,7 @@ function providerError(status: number, body: unknown): OblienError {
       const scope =
         value.enforcementScope === "namespace_allocated_pool"
           ? "namespace total"
-          : value.resource === "workspaces"
+          : value.resource === "vms"
             ? "namespace workspace count"
             : "per workspace";
       return (
@@ -151,10 +166,11 @@ function providerError(status: number, body: unknown): OblienError {
     })
     .join(" ");
   const message =
-    `${capacityErrors.get(code.toLowerCase()) ?? "Oblien rejected the request"}` +
+    `${capacityErrors.get(code.toLowerCase()) ?? (status === 429 ? "Oblien temporarily throttled the request" : "Oblien rejected the request")}` +
     (allocation ? ` ${allocation}` : "") +
     ` (HTTP ${status}, ${code})` +
-    (requestId ? ` Request ID: ${requestId}.` : "");
+    (requestId ? ` Request ID: ${requestId}.` : "") +
+    (retryAfterSeconds !== undefined ? ` Retry after ${retryAfterSeconds} seconds.` : "");
   const ErrorType =
     status === 401 || status === 403
       ? AuthenticationError
@@ -178,6 +194,7 @@ function providerError(status: number, body: unknown): OblienError {
  * requests, reject credential redirects, and keep provider bodies private while
  * preserving SDK cancellation and token refresh/restore. */
 export class Oblien extends OblienSdk {
+  readonly streamWorkspaceMetrics: (workspaceId: string, signal?: AbortSignal) => AsyncIterable<unknown>;
   /** Provider's public egress picker. SDK 2.10 exposes applying an IP but not
    * listing it. Keep this fixed endpoint and strip all pool credentials here. */
   async listOutboundIps(): Promise<{ ip: string; countryCode: string | null }[]> {
@@ -196,12 +213,14 @@ export class Oblien extends OblienSdk {
     return [...ips.values()];
   }
 
-  constructor(options: OblienOptions) {
-    const base = new URL(options.baseUrl ?? "https://api.oblien.com");
-    if (base.username || base.password || base.search || base.hash ||
-        (base.protocol !== "https:" && !(base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)))) {
-      throw new Error("Oblien API URL must use HTTPS (HTTP is allowed for localhost tests)");
-    }
+  constructor(options: OblienOptions & {
+    tokenRefresh?: {
+      expiresAt: string;
+      refresh(): Promise<{ token: string; expiresAt: string }>;
+      invalidate?(rejectedToken: string): Promise<void>;
+    };
+  }) {
+    const base = oblienApiBaseUrl(options.baseUrl);
     super(options);
     const original = new Headers();
     if ("token" in options) { if (options.token) original.set("Authorization", `Bearer ${options.token}`); }
@@ -209,22 +228,60 @@ export class Oblien extends OblienSdk {
     let auth = new Headers(original);
     const setToken = this._http.setToken.bind(this._http);
     const restoreAuth = this._http.restoreAuth.bind(this._http);
+    let expiresAt = Date.parse(options.tokenRefresh?.expiresAt ?? "");
+    let refreshing: Promise<void> | undefined;
+    const ensureAuth = () => {
+      if (!options.tokenRefresh || expiresAt - Date.now() > 60_000) return;
+      return (refreshing ??= Promise.resolve().then(() => options.tokenRefresh!.refresh()).then(next => {
+        const expiry = Date.parse(next.expiresAt);
+        if (!next.token || !Number.isFinite(expiry) || expiry <= Date.now())
+          throw new Error("Cloud returned invalid execution credentials");
+        this._http.setToken(next.token);
+        expiresAt = expiry;
+      }).finally(() => { refreshing = undefined; }));
+    };
     this._http.setToken = token => {
       auth = new Headers({ Authorization: `Bearer ${token}` });
       setToken(token);
     };
-    this._http.restoreAuth = () => { auth = new Headers(original); restoreAuth(); };
-    this._http.request = async <T>(request: RequestOptions): Promise<T> => {
+    this._http.restoreAuth = () => { auth = new Headers(original); restoreAuth(); expiresAt = 0; };
+    const invalidateRejectedToken = async (rejectedAuthorization: string | null) => {
+      if (!options.tokenRefresh) return;
+      // Invalidate for the next explicit operation; never replay a mutation or
+      // subscription. A late rejection must not expire a newer generation.
+      if (rejectedAuthorization === auth.get("Authorization")) expiresAt = 0;
+      await options.tokenRefresh.invalidate?.(rejectedAuthorization?.replace(/^Bearer /, "") ?? "").catch(error => {
+        observeCaughtError(error, "adapters/oblien");
+      });
+    };
+    this.streamWorkspaceMetrics = (workspaceId, signal) => workspaceMetricsStream(async (subscriptionSignal) => {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(workspaceId)) throw new Error("Invalid Cloud workspace identity");
+      const renewal = ensureAuth();
+      if (renewal) await renewal;
+      subscriptionSignal.throwIfAborted();
+      const url = oblienApiUrl(base, `/vms/${encodeURIComponent(workspaceId)}/stats/stream`);
+      const headers = new Headers(auth);
+      headers.set("Accept", "text/event-stream");
+      const response = await fetch(url, { headers, redirect: "error", signal: subscriptionSignal });
+      if (response.status === 401) await invalidateRejectedToken(headers.get("Authorization"));
+      return response;
+    }, signal);
+    this._http.request = async <T>(request: RequestOptions): Promise<T> => withDiagnosticSpan({ kind: "operation", component: "oblien", operation: "oblien.request", method: request.method }, async () => {
       request.signal?.throwIfAborted();
-      const url = new URL(request.path, base);
+      const url = oblienApiUrl(base, request.path);
       if (url.origin !== base.origin || url.username || url.password) throw new Error("Oblien request escaped its API origin");
+      const renewal = ensureAuth();
+      if (renewal) await renewal;
+      request.signal?.throwIfAborted();
       for (const [key, value] of Object.entries(request.query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
       const headers = new Headers(request.headers);
+      const parent = diagnosticTraceparent();
+      if (parent) headers.set("traceparent", parent);
       for (const key of ["Authorization", "X-Client-ID", "X-Client-Secret"]) headers.delete(key);
       headers.set("Accept", "application/json");
       headers.set("Content-Type", "application/json");
       for (const [key, value] of auth) headers.set(key, value);
-      const waitingCreate = request.method === "POST" && /^\/workspace\/?$/.test(url.pathname) &&
+      const waitingCreate = request.method === "POST" && /^\/vms\/?$/.test(request.path) &&
         (request.body as { wait_ready?: boolean } | undefined)?.wait_ready !== false;
       let response: Response;
       let body: unknown;
@@ -241,7 +298,10 @@ export class Oblien extends OblienSdk {
         throw new OblienError("Oblien is temporarily unreachable. Retry the operation.", 503, "OBLIEN_UNAVAILABLE");
       }
       request.signal?.throwIfAborted();
-      if (!response.ok) throw providerError(response.status, body);
+      if (!response.ok) {
+        if (response.status === 401) await invalidateRejectedToken(headers.get("Authorization"));
+        throw providerError(response.status, body, response.headers.get("Retry-After"));
+      }
       if (!body || typeof body !== "object") throw providerError(502, body);
       const result = body as { success?: boolean; valid?: boolean; error?: unknown; code?: unknown };
       // Older provider deployments returned HTTP 200 with
@@ -259,19 +319,16 @@ export class Oblien extends OblienSdk {
         );
       }
       return body as T;
-    };
-    // SDK 2.5 types get() as WorkloadInfo but leaves the HTTP envelope intact,
-    // unlike create() and list(). Normalize at the provider boundary so process
-    // control and server-resize recovery read the same saved workload record.
-    const getWorkload = this.workspaces.workloads.get.bind(this.workspaces.workloads);
-    this.workspaces.workloads.get = async (workspaceId, workloadId) => {
-      const response = await getWorkload(workspaceId, workloadId);
-      const workload = response.workload ?? response;
+    }, { kind: "client" });
+    // Validate the native record before process control and resize recovery.
+    const getWorkload = this.vms.workloads.get.bind(this.vms.workloads);
+    this.vms.workloads.get = async (workspaceId, workloadId) => {
+      const workload = await getWorkload(workspaceId, workloadId);
       if (!workload || typeof workload !== "object" || Array.isArray(workload) ||
           !("id" in workload) || typeof workload.id !== "string") {
         throw new OblienError("Oblien returned an invalid application process record", 502, "OBLIEN_WORKLOAD_INVALID");
       }
-      return workload as typeof response;
+      return workload;
     };
   }
 }

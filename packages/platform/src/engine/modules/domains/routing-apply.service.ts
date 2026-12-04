@@ -13,6 +13,7 @@
  * by the caller, so a live-apply failure logs and defers to the next deploy.
  */
 
+import { registerProjectRoute } from "@repo/platform/engine/lib/project-route-registration";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import { repos } from "@repo/db";
@@ -466,7 +467,7 @@ export async function applyCloudRouting(opts: {
         await ensureRouteDomainRecord({ projectId: project.id, route, domainByHostname });
         const redirectHost = resolveRouteRedirect(route, domains.map(item => item.hostname));
         if (staticRoot) {
-          await routing.registerRoute({
+          await registerProjectRoute(project, routing, {
             ...routingFields, domain: route.hostname, tls: true, redirectHost: redirectHost ?? undefined,
             staticRoot: resolveServedStaticPath(staticRoot, route.targetPath ?? "/"),
           });
@@ -474,7 +475,7 @@ export async function applyCloudRouting(opts: {
           if (!deployment.containerId || !route.targetPort)
             throw new Error("This route has no deployed process or target port");
           const target = await routing.resolveRoutingTarget(deployment.containerId, route.targetPort);
-          await routing.registerRoute({
+          await registerProjectRoute(project, routing, {
             ...routingFields, domain: route.hostname, tls: true, redirectHost: redirectHost ?? undefined,
             targetUrl: `http://127.0.0.1:${target.port}`,
           });
@@ -537,7 +538,7 @@ export async function applyCloudRouting(opts: {
       !input.routes.some(
         (rule) =>
           rule.action.kind === "proxy" &&
-          rule.action.workspace === backend.workspace &&
+          rule.action.vm === backend.vm &&
           rule.action.port === backend.port,
       )
     ) {

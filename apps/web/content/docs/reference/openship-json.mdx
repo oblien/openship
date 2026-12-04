@@ -39,6 +39,29 @@ openship config validate   # check it against the schema
 
 It's **JSON, not JSONC** — no comments, no trailing commas.
 
+## Display
+
+Optional branding for the public [Deploy with OpenShip page](/docs/guides/deploy-button).
+These fields do not affect build detection or deployment settings.
+
+```json
+{
+  "display": {
+    "name": "My app",
+    "logo": "public/logo.svg"
+  }
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `display.name` | App name, 1–80 characters. Surrounding whitespace is trimmed; control characters are rejected. |
+| `display.logo` | Path from the repository root to a PNG, JPEG, WebP or SVG, up to 512 characters. URLs, absolute paths, `..`, encoded paths and inline image data are rejected. |
+
+Both fields are optional. The public page reads the root manifest from the selected branch
+without credentials, loads branding after the page renders, and caches it. Private repositories
+retain the repository name and GitHub icon; they still use the normal authenticated deployment flow.
+
 ## Build
 
 <TypeTable
@@ -240,18 +263,22 @@ repos without a JavaScript workspace at the root, are unaffected.
 ### Warm a worker or scheduler
 
 Warming a worker gives a small, one-time benefit, so prefer warming the web role
-only. To warm a worker anyway, re-declare the roles. A `roles` array replaces
-every preset, so list each role you want to keep. Prefix each command with
-`php artisan optimize && ` and keep the `exec` form.
+only. To warm a worker anyway, declare it in `roles`, and keep any other roles you
+declared there. Prefix its command with `php artisan optimize && ` and keep the
+`exec` form. The fields and rules are in
+[Runtime roles](#runtime-roles).
 
 ```json
 {
   "roles": [
     { "name": "queue", "kind": "worker", "command": "php artisan optimize && exec php artisan queue:work", "stopGracePeriod": "90s" },
-    { "name": "scheduler", "kind": "scheduler", "command": "php artisan optimize && exec php artisan schedule:work", "stopGracePeriod": "90s", "singleton": true }
+    { "name": "scheduler", "kind": "scheduler", "command": "php artisan optimize && exec php artisan schedule:work", "stopSignal": "SIGTERM", "stopGracePeriod": "10s", "singleton": true }
   ]
 }
 ```
+
+These are example shutdown budgets. Longer scheduled runs may need a larger grace period on
+a Laravel version verified to drain.
 
 ## Custom runtime images
 
@@ -334,13 +361,20 @@ release command and app use the same database on both Docker and Bare.
 </Callout>
 
 <Callout title="Runtime support" type="warn">
-Release commands currently require a **single-app Docker or Bare deployment**, including
-portless workers. A database deployed as its own app and connected to this project keeps it
-single-app: the connection is injected as an environment variable, and the release command
-reaches the database over the network. Adding any enabled service to the **same project**,
-a database included, makes it a multi-service deployment instead, so a deploy with release
-commands fails before it builds. To run migrations against a database, deploy the database
-as its own app and connect it.
+Release commands run on single-app Docker or Bare deployments, including portless
+workers. On self-hosted Docker and Desktop, one inherited source app can also have
+private image-based infrastructure in the same project, such as PostgreSQL or Redis.
+Openship prepares those services first, waits for their declared health checks and
+startup stability, then runs the candidate image's commands on the shared project
+network before starting its roles and activating web. Configure meaningful service
+health checks; container readiness does not prove your application credentials work.
+
+The primary app must retain its inherited project build/runtime settings. Multiple
+source apps, explicit Compose projects, public attached apps, and primary service-row
+command/environment/volume overrides remain on the general service pipeline. The primary
+app keeps its project port; additional service-row ports and explicit cross-service
+path tables also remain on the general pipeline. A database
+in its own connected project continues to work without changing the app's shape.
 
 Full Compose/monorepo deployments, static sites, and runtimes without one-off command
 support **fail before activation** when commands are configured. Per-service release
@@ -349,6 +383,16 @@ the main app's release commands.
 </Callout>
 
 <Callout title="Rollbacks and database changes" type="warn">
+App rollbacks and roles-only configuration carry the current attached infrastructure;
+they do not restore old database credentials, configuration or data. Attached service
+changes become independently live before the app activates and remain live if a later
+migration or role startup fails. Unchanged infrastructure keeps its container and volumes.
+Use the migration workflow to move the app and its attached data to another server.
+
+After a completed app build fails during activation, **Retry deployment** reuses that exact
+image and the saved release commands and roles without source or a rebuild. Confirmed
+attached infrastructure remains running, including after a failed first deployment.
+
 Rollbacks skip release commands, including rollbacks that rebuild from Git. Other redeploys
 run the commands saved on that deployment, even when they reuse an existing image.
 
@@ -356,6 +400,211 @@ Use idempotent commands and schema changes compatible with the previous applicat
 **Rolling code back does not undo database changes**, and a command may have made partial
 changes before failing. Openship does not promise a transaction across multiple commands.
 </Callout>
+
+## Runtime roles
+
+`roles` declares extra long-running processes that run **beside your web app, from the
+same built image**: queue workers and schedulers. Each replica is its own container, so a
+worker can scale without scaling the web app, and a scheduler runs exactly once.
+
+```json
+{
+  "roles": [
+    {
+      "name": "queue",
+      "kind": "worker",
+      "command": "exec php artisan queue:work --tries=3",
+      "replicas": 2,
+      "stopGracePeriod": "90s"
+    },
+    {
+      "name": "scheduler",
+      "kind": "scheduler",
+      "command": "exec php artisan schedule:work"
+    }
+  ]
+}
+```
+
+Roles are read from `openship.json` when a project is created from a repository scan.
+Like release commands, an existing project
+keeps the roles it has saved, so change those through the project API/SDK (`roles`; send
+`[]` to remove them). The list is frozen on each deployment, and a project holds at most
+20 roles.
+
+### Fields
+
+| Field             | Rules                                                                                                                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | Required. A DNS label: lowercase letters, digits and dashes, starting and ending with a letter or digit, at most 63 characters. Unique within the project.             |
+| `kind`            | Required. `worker` or `scheduler`. `web` is rejected: the web process always comes from `startCommand`.                                                                |
+| `command`         | Required, non-empty. Runs under `sh -c` in the same image as the web app.                                                                                              |
+| `replicas`        | Optional, workers only. An integer from 1 to 100. Defaults to 1. Cannot be above 1 on a singleton.                                                                     |
+| `singleton`       | Optional. Run exactly one instance. A `scheduler` is always a singleton, so `replicas` above 1 on a scheduler is an error.                                              |
+| `health`          | Optional. `{ "kind": "process" }` or `{ "kind": "exec", "command": "..." }`. `exec` requires a non-empty `command`. `http` is rejected, because roles have no port.   |
+| `stopSignal`      | Optional. A signal name such as `SIGQUIT`, or a positive integer. When omitted, the image's `STOPSIGNAL` applies, or `SIGTERM` if the image sets none.                 |
+| `stopGracePeriod` | Optional. How long to wait after the stop signal before the process is killed: `90s`, `1m30s`, `10m`, or a bare number of seconds. When omitted, the Docker daemon's default stop timeout applies. |
+
+### Where roles run
+
+Source scans expose matching framework roles as `rolePresets`. These are suggestions,
+separate from enabled `roles`; scanning a repository never starts a queue or scheduler.
+An explicit `roles` array, including `[]`, suppresses suggestions. Presets use file and
+dependency evidence, which can include development dependencies: review a suggested
+command before enabling it. Explicit roles remain the saved project configuration.
+Alternative queue backends share a preset slot; if both match, neither is suggested.
+Independent workers do not exclude each other merely because both are workers.
+
+Roles run on **single-app projects deployed to a Docker server**, including the bounded
+one-source-app plus private image-infrastructure arrangement described above. A deploy that declares
+roles is refused **before the build starts**, with no build, release command or container
+run, on:
+
+- Openship Cloud
+- direct (bare) hosts
+- Kubernetes
+- general multi-service projects (Compose or multiple source apps)
+- static sites
+
+Moving a project that has roles to another server is refused as well.
+
+### What a role container gets
+
+A role container starts from the same image as the web container and gets:
+
+- the web container's environment variables, **without `PORT`**
+- the project's persistent storage
+- the same resource limits and restart policy
+
+It publishes **no port, gets no route and no network alias**: only the web container
+answers to the app's network name. It joins the project network and the networks of any
+connected services **before its process starts**, so a worker can reach the database from
+its first instruction.
+
+### Deploy order
+
+1. The build runs.
+2. Release commands run.
+3. Roles start.
+4. The web container goes live.
+
+**Workers** start beside the previous version's workers. The old ones keep running, and
+are removed only once the new web container is live.
+
+**Singletons** (schedulers, or `singleton: true`) hand over stop-first. A new role continues
+a previous one only when it keeps the name, effective singleton status (`kind: "scheduler"` or
+`singleton: true`) and the command. For a continued singleton, the old container is stopped
+and retained before the new one starts.
+
+Continuation compares saved role fields. It does not detect changes in behavior caused by a
+new deployment image, environment, inherited image settings or application code behind an
+unchanged command.
+
+A previous singleton that no new role continues is outgoing. A rename, a command change, a
+name swap or a change to a scalable worker each make a singleton outgoing. When the deploy
+also adds or changes a role, Openship stops and retains each outgoing singleton after the
+unchanged workers pass their startup check, and before any added or changed role starts.
+Otherwise an outgoing singleton keeps running until the new web container is live.
+
+When unwinding a failed deploy, Openship attempts to remove the new containers and restore
+retained singletons. A continued singleton is restored only after its replacement is
+confirmed removed. An outgoing singleton is restored only after every added or changed role
+is confirmed removed.
+
+This ordering uses the previous deployment's saved role definitions. Without them, only a
+singleton that keeps its name hands over stop-first. Runtime failures or an interrupted
+deploy can leave containers unresolved. Reconcile them, and restart the scheduler if needed,
+before redeploying. A handover does not guarantee exactly-once scheduled execution, so keep
+application-level guards such as Laravel's `onOneServer()`.
+
+### Startup check
+
+Every role container must stay up through the stabilization window, **15 seconds** by
+default. This check always runs for roles, whatever the project's readiness settings,
+because a role has no port to probe. If the role declares an `exec` health command, it
+runs once, after the window. A failed startup check fails the deploy and triggers the
+rollback attempt described above. The startup check runs only during a deploy.
+Afterward, container monitoring watches each recorded role replica through the same
+health checks, incident history and notifications as the web container. It checks
+process state and restarts; it does not repeatedly execute a role's `health.command`.
+Deployments, intentionally stopped projects and loss of the observer's network use
+the same alert suppression rules as other workloads.
+
+<Callout title="Use exec so the stop signal reaches your process" type="warn">
+The command runs under `sh -c`. Without `exec`, the shell stays as the main process and
+the stop signal never reaches your worker, so it is killed after the grace period instead
+of finishing its job. Write `exec php artisan queue:work`, not `php artisan queue:work`,
+and set `stopSignal` and `stopGracePeriod` to match how long a job can run.
+
+`exec` lets the stop signal reach your process. Whether the process exits depends on the
+command. For example, Laravel 12.70.0's `schedule:work`, running as PID 1, kept ticking after
+SIGTERM until it was killed at the end of the grace period. A longer grace period only delayed
+scheduler replacement there.
+</Callout>
+
+### Lifecycle
+
+- Pausing, resuming and restarting the project act on its roles too.
+- Deleting a deployment removes its role containers.
+- Clearing a project's roles retires the running ones on the next deploy.
+- Failed retirement produces a deployment warning naming the affected roles and
+  containers. Deployment reconciliation retries incomplete handover cleanup.
+  Retention does not reclaim its records or artifacts while recovery is pending.
+
+### Interrupted deployments
+
+New deployments record role identities before Docker creation and record a
+singleton stop intent before sending its stop request. After a controller restart,
+an unpublished handover removes its replacements before restoring the still-active
+predecessor. Once the new web release passed readiness and routing and commit was
+recorded, recovery finishes forward instead of restarting an older scheduler.
+
+An unreachable server or uncertain cleanup keeps the handover pending. Another
+rollout, project edit or runtime write is refused until recovery finishes, so a
+timeout cannot authorize a second scheduler. Explicitly kept containers remain
+untouched; deleting that cancelled deployment discards its replacements safely.
+
+Older releases have no handover journal. If an earlier untracked role process is
+still present, a new role rollout stops with the container IDs requiring review.
+Openship does not delete them solely because their labels name another release.
+
+### Status and logs
+
+**Apps & Services** and **Topology** show the active deployment's roles, their replica
+counts, live status, and observed restart counts. Open **View logs** on a replica to
+read its output under **Monitoring & Logs**. The runtime log picker also lists role
+replicas alongside the application and its companion services.
+
+Status checks only inspect the runtime; they do not start processes or run health
+commands. An unreachable server shows unknown status with Retry. A saved log link
+is pinned to its deployment, so it cannot silently open a newer release's container.
+
+Role configuration is still set in `openship.json` or through the project API. The SDK
+exposes the same read-only inventory and log selection:
+
+```ts
+const projectId = "proj_example";
+const runtime = await ship.projects.getRuntimeRoles(projectId);
+if (runtime.deploymentId) {
+  const logs = await ship.projects.runtimeLogs(projectId, {
+    role: "queue",
+    replica: 1,
+    deploymentId: runtime.deploymentId,
+    tail: 100,
+  });
+}
+```
+
+From the CLI:
+
+```bash
+openship project roles proj_example
+openship project logs proj_example --role queue --replica 1 --follow
+```
+
+On the server, role containers are named
+`openship-<project slug>-<deployment id>-<role>-<replica>`; `docker logs <name>`
+remains available for direct inspection.
 
 ## Persistent storage
 
@@ -437,9 +686,30 @@ automatically; a value saved in the dashboard or CLI for the same key overrides 
       description: "Response headers per path.",
     },
     cleanUrls: { type: "boolean", description: "Strip .html extensions." },
+    spaFallback: { type: "boolean", default: "true", description: "Serve index.html for missing static paths. Set false for real 404 responses." },
     trailingSlash: { type: "boolean", description: "Enforce or remove trailing slashes." },
   }}
 />
+
+For single-page apps, including typical Vite builds, leave **SPA fallback** on so
+client-side routes work when opened directly. Adding `404.html` does not change this default.
+For a multi-page static site, disable it in **Domains & routing → URL behavior**, or declare:
+
+```json
+{
+  "routes": { "spaFallback": false }
+}
+```
+
+The project API accepts the same switch as `routingConfig.spaFallback`. When disabled,
+missing paths return HTTP 404 and use the build's top-level `404.html` when available;
+otherwise the static server returns its standard error page. Existing files, redirects
+and proxy rewrites keep working. The explicit switch takes precedence over an imported
+SPA rewrite to `index.html`.
+
+Saving reapplies edge routing through the normal route-update flow. Generated static
+containers use the same fallback policy at build time, so **redeploy those sites** after
+changing it. Custom Dockerfiles and application servers own their own fallback behavior.
 
 ## Resources
 
@@ -539,7 +809,7 @@ re-read on every deploy, and `build:` contexts resolve relative to it, exactly a
     resources: {
       type: "object",
       description:
-        "Per-service cpu/memory caps, overriding the top-level resources field by field. Same shape; 0 = no limit. Parity with compose mem_limit / deploy.resources.limits.",
+        "Per-service cpu/memory caps, overriding the top-level resources field by field. Same shape; 0 = no limit. Parity with compose mem_limit / deploy.resources.limits. swapDisabled runs the container without swap and requires a positive memory limit.",
     },
   }}
 />
@@ -557,6 +827,15 @@ arguments are not a secret-storage mechanism and can be retained in image metada
 A compose file's own limits are honored too — Openship reads `mem_limit` / `cpus` and
 `deploy.resources.limits.{memory,cpus}` off each service and applies them over the project-wide
 setting.
+
+Set a service's `resources.swapDisabled` to `true` to disable swap for its Docker container.
+It needs a positive `memoryMb` on that service or inherited from the project. Openship
+rejects edits that remove a required memory limit and refuses hosts whose swap-limit
+support cannot be verified before replacing the running container. This does not change
+the host's swap configuration or build-container limits. An explicit `false` enables
+normal Docker swap behavior on the next deployment; an omitted setting preserves a
+saved service override during Compose sync.
+
 
 ## Monorepo
 
@@ -621,6 +900,7 @@ the required roots and start commands.
 | `framework`, `packageManager`, `*Command`, `outputDirectory`, `buildImage`, `runtimeVersion`, `runtimeImage`, `productionPaths`, `rootDirectory` | Build settings                                    |
 | `port`, `productionMode`, `runtime`                                                                            | Runtime settings (`hasServer`, runtime isolation) |
 | `releaseCommands`                                                                                              | Build settings → Before activation                  |
+| `roles`                                                                                                        | No dashboard field: set in `openship.json` or the project API |
 | `volumes`                                                                                                      | Configuration → Persistent storage                |
 | `env`                                                                                                          | Environment variables (seeded as editable rows)   |
 | `domains`                                                                                                      | Public endpoints / custom domains                 |
@@ -633,3 +913,42 @@ the required roots and start commands.
 
 - [Guide: deploy with openship.json](/docs/guides/openship-json)
 - [Deploy from GitHub](/docs/guides/deploy-from-github) · [Auto-deploy on push](/docs/guides/auto-deploy)
+
+## Edit running role configuration
+
+For a supported Docker app, open **Apps & Services → Configure roles** to
+add workers or schedulers and adjust worker replicas. Apply creates a configuration
+deployment using the active container's immutable image and frozen environment.
+It does not rebuild, run release commands, restart web, or rewrite domains. Unchanged
+replicas keep their container identities; changed roles use the normal readiness,
+singleton handover, cancellation, monitoring and recovery flow. A scheduler remains
+one instance. Inspect the configuration deployment's logs if cleanup needs attention.
+
+The editor starts from the **active release's** definitions. Saving also updates the
+project's desired roles for later deployments. An explicit `roles` array in
+`openship.json` overrides those project settings on the next source deployment;
+update the repository when that file is your source of truth. Failed configuration
+attempts leave the active release unchanged; its frozen roles remain authoritative.
+A normal rollback restores the target release's frozen role definitions and replica
+counts through the existing retained-image deployment path.
+
+The SDK exposes `ship.projects.getRuntimeRoleConfiguration(id)` and
+`ship.projects.configureRuntimeRoles(id, { expectedDeploymentId, expectedUpdatedAt, roles })`.
+The expected release and project timestamp come from the configuration read and
+prevent stale edits. CLI equivalents are `openship project role-config <id>` and
+`openship project configure-roles <id> <file>`. The JSON file contains the same
+three fields. These controls do not enable runtime roles on Cloud, bare, cluster,
+static or general multi-service deployments. The one-primary-app plus private image
+infrastructure arrangement described above uses the same role configuration controls.
+
+
+## Automatic deploy paths
+
+`autoDeployPaths` optionally contains `include` and `exclude` arrays of repository-relative paths, with
+at most 50 patterns per array. Patterns support `*` and `**`; traversal, absolute paths and other glob
+operators are rejected. The selected app's file takes precedence over the repository-root file.
+
+This is a push-impact policy rather than a runtime setting. `include` replaces inferred workspace paths;
+`exclude` removes matching changes. Root build configuration, explicit shared paths and force-deploy
+requests still deploy. Omit `include` to keep automatic workspace dependency detection.
+See [Auto-deploy on push](/docs/guides/auto-deploy#monorepos-deploy-the-app-that-changed) for behavior and examples.

@@ -1,3 +1,4 @@
+import { referralDependencies } from "../modules/referrals/referral.operations";
 import { actionDependencies } from "../modules/actions/action.operations";
 /** Application composition shared by the HTTP process and each owned native worker. */
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
@@ -48,6 +49,7 @@ import { tokensDependencies } from "../modules/tokens/token.operations";
 
 import { permissionsDependencies } from "../modules/permissions/permissions.operations";
 
+import { gitDependencies } from "../modules/git/git.operations";
 import { githubDependencies } from "../modules/github/github.operations";
 
 import { noticesDependencies } from "../modules/notices/notice.operations";
@@ -72,8 +74,10 @@ export function getPlatformKernel(): PlatformKernel {
     backupDestinations: backupDestinationDependencies,
     backups: backupDependencies,
     billing: billingDependencies,
+    referralProgram: referralDependencies,
     notices: noticesDependencies,
     github: githubDependencies,
+    git: gitDependencies,
     permissions: permissionsDependencies,
     tokens: tokensDependencies,
     webhooks: webhooksDependencies,

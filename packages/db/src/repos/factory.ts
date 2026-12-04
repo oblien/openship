@@ -1,3 +1,13 @@
+import { createChatAppsRepo } from "./chat-apps.repo";
+export { type ChatAppConnection, type ChatAppIdentity } from "./chat-apps.repo";
+import { createAssistantAgentsRepo } from "./assistant-agents.repo";
+import { createAssistantRepo } from "./assistant.repo";
+import { createAssistantAutomationsRepo } from "./assistant-automations.repo";
+export { type AssistantRow, type AssistantConnectionRow, type AssistantOwner } from "./assistant.repo";
+import { createManagementBillingRepo } from "./management-billing.repo";
+import { createPullRequestPreviewRepo } from "./pull-request-preview.repo";
+import { createIngressRepo } from "./ingress.repo";
+export { createIngressRepo, type IngressConnection, type IngressHostname } from "./ingress.repo";
 import { createCloudBuildActivityRepo } from "./cloud-build-activity.repo";
 export { createCloudBuildActivityRepo, reserveCloudBuildActivity, type CloudBuildActivityIdentity, type CloudBuildResources } from "./cloud-build-activity.repo";
 import { createClusterStorageRepo } from "./cluster-storage.repo";
@@ -12,8 +22,10 @@ export {
   type ActionRun,
   type ActionJob,
 } from "./actions.repo";
-import { createCloudAnalyticsRepo } from "./cloud-analytics.repo";
 import { createCloudSupportRepo } from "./cloud-support.repo";
+import { createCloudCustomerEmailRepo } from "./cloud-customer-email.repo";
+import { createRateLimitRepo } from "./rate-limit.repo";
+export { createCloudCustomerEmailRepo, type CloudCustomerEmailRepo, type CustomerEmail, type CustomerEmailInput, type CustomerPaymentEmail, type CustomerCancellationEmail } from "./cloud-customer-email.repo";
 import { createCloudWorkspaceRepo } from "./cloud-workspace.repo";
 export { createCloudWorkspaceRepo, type CloudWorkspace } from "./cloud-workspace.repo";
 export {
@@ -22,13 +34,6 @@ export {
   type CloudSupportTicket,
   type CloudSupportMessage,
 } from "./cloud-support.repo";
-export {
-  createCloudAnalyticsRepo,
-  type CloudAnalyticsRepo,
-  type CloudAnalyticsOutboxInput,
-  type CloudAnalyticsOutboxEvent,
-  type CloudAnalyticsCheckout,
-} from "./cloud-analytics.repo";
 export { createClusterStorageRepo, type ClusterStorageRecord } from "./cluster-storage.repo";
 export { createUserRepo, type User, type NewUser } from "./user.repo";
 export {
@@ -76,6 +81,7 @@ export {
   type BuildSession,
   type NewBuildSession,
   type DeploymentResourceChanges,
+  type DeploymentRoleChanges,
 } from "./deployment.repo";
 export { createDomainRepo, type Domain, type NewDomain } from "./domain.repo";
 export { createDomainDnsChallengeRepo, type DomainDnsChallenge } from "./domain-dns-challenge.repo";
@@ -146,6 +152,7 @@ export {
   normalizeComposeRoutingFields,
   toComposeSpec,
   composeSpecsEqual,
+  composeValuesEqual,
   reconcileComposeSpec,
   unresolvedComposeEnvironmentKeys,
   composeSpecDiff,
@@ -332,11 +339,13 @@ import { createDomainRepo } from "./domain.repo";
 import { createDomainDnsChallengeRepo } from "./domain-dns-challenge.repo";
 import { createDnsCredentialRepo } from "./dns-credential.repo";
 import { createCredentialRepo } from "./credential.repo";
+import { createRouteProtectionRepo } from "./route-protection.repo";
 import { createRouteRuleRepo } from "./route-rule.repo";
 import { createWebhookSourceRepo } from "./webhook-source.repo";
 import { createIncomingWebhookRepo } from "./incoming-webhook.repo";
 import { createSystemNoticeRepo } from "./system-notice.repo";
 import { createUpdateStatusRepo } from "./update-status.repo";
+import { createSecurityAdvisoryRepo } from "./security-advisory.repo";
 import { createServerModuleStatusRepo } from "./server-module-status.repo";
 import { createServerContainerStatusRepo } from "./server-container-status.repo";
 import { createEdgeTargetVerificationRepo } from "./edge-target-verification.repo";
@@ -359,6 +368,7 @@ import { createNetworkPreparationRepo } from "./network-preparation.repo";
 import { createServerGithubAuthRepo } from "./server-github-auth.repo";
 import { createGithubDeployKeyRepo } from "./github-deploy-key.repo";
 import { createServerTunnelRepo } from "./server-tunnel.repo";
+import { createManagedMailRepo } from "./managed-mail.repo";
 import { createMailServerRepo } from "./mail-server.repo";
 import { createMailInboundRepo } from "./mail-inbound.repo";
 import { createAnalyticsRepo } from "./analytics.repo";
@@ -416,15 +426,19 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     project: createProjectRepo(db, encryption),
     deployment: createDeploymentRepo(db, encryption),
     deploymentCheck: createDeploymentCheckRepo(db),
+    pullRequestPreview: createPullRequestPreviewRepo(db, encryption),
     domain: createDomainRepo(db),
     domainDnsChallenge: createDomainDnsChallengeRepo(db),
     dnsCredential: createDnsCredentialRepo(db),
     credential: createCredentialRepo(db),
+    ingress: createIngressRepo(db),
     routeRule: createRouteRuleRepo(db),
+    routeProtection: createRouteProtectionRepo(db, encryption),
     webhookSource: createWebhookSourceRepo(db),
     incomingWebhook: createIncomingWebhookRepo(db),
     notice: createSystemNoticeRepo(db),
     updateStatus: createUpdateStatusRepo(db),
+    securityAdvisory: createSecurityAdvisoryRepo(db),
     serverModuleStatus: createServerModuleStatusRepo(db),
     serverContainerStatus: createServerContainerStatusRepo(db),
     edgeTargetVerification: createEdgeTargetVerificationRepo(db),
@@ -450,6 +464,7 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     serverGithubAuth: createServerGithubAuthRepo(db),
     githubDeployKey: createGithubDeployKeyRepo(db),
     serverTunnel: createServerTunnelRepo(db),
+    managedMail: createManagedMailRepo(db),
     mailServer: createMailServerRepo(db),
     mailInbound: createMailInboundRepo(db),
     analytics: createAnalyticsRepo(db),
@@ -458,8 +473,12 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     serviceTerminalSession: createServiceTerminalSessionRepo(db),
     cloudHandoffCode: createCloudHandoffCodeRepo(db),
     personalAccessToken: createPersonalAccessTokenRepo(db),
+    assistant: createAssistantRepo(db),
+    assistantAgents: createAssistantAgentsRepo(db),
+    assistantAutomations: createAssistantAutomationsRepo(db),
+    chatApps: createChatAppsRepo(db),
     patGrant: createPersonalAccessTokenGrantRepo(db),
-    oauth: createOAuthRepo(db),
+    oauth: createOAuthRepo(db, encryption),
     backupDestination: createBackupDestinationRepo(db),
     backupPolicy: createBackupPolicyRepo(db),
     backupRun: createBackupRunRepo(db),
@@ -475,6 +494,7 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     actionOidc: createActionOidcRepo(db),
     actionStorage: createActionStorageRepo(db),
     actionBilling: createActionBillingRepo(db),
+    managementBilling: createManagementBillingRepo(db),
     orphanedResource: createOrphanedResourceRepo(db),
     hostPortClaim: createHostPortClaimRepo(db),
     resourceGrant: createResourceGrantRepo(db),
@@ -488,8 +508,9 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     billingAnniversaryGrant: createBillingAnniversaryGrantRepo(db),
     billingUsageSnapshot: createBillingUsageSnapshotRepo(db),
     billingPlanGrant: createBillingPlanGrantRepo(db),
-    cloudAnalytics: createCloudAnalyticsRepo(db),
     cloudSupport: createCloudSupportRepo(db),
+    cloudCustomerEmail: createCloudCustomerEmailRepo(db),
+    rateLimit: createRateLimitRepo(db),
   } as const;
 }
 

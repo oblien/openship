@@ -22,9 +22,12 @@ import {
 } from "@repo/platform/engine/modules/billing/oblien-webhook-crypto";
 
 import { OBLIEN_WEBHOOK_EVENTS } from "../../lib/oblien-webhook-config";
-import { observeVerifiedBillingEvent } from "../cloud-analytics/billing";
 import { creditAlertNotification } from "./billing-credit-alert";
 import { findBillingOwnerByNamespace } from "./billing-namespace-owner";
+import { prepareCustomerBillingEmails } from "../customer-email/billing";
+import { isCancellationEvent } from "../customer-email/cancellation";
+import { getOblienBillingApi } from "../../lib/oblien-client";
+import { isDedicatedMailNamespace } from "../managed-mail/dedicated-contract";
 
 const ROUTED_EVENT_TYPES = new Set<string>(OBLIEN_WEBHOOK_EVENTS);
 
@@ -39,8 +42,8 @@ interface OblienUsageBucket {
 
 interface OblienWebhookData {
   namespace?: string;
-  workspace_id?: string;
-  workspace_name?: string;
+  vm_id?: string;
+  vm_name?: string;
   service?: string;
   /** credits.usage */
   balance?: number;
@@ -131,6 +134,19 @@ async function upsertWebhookEventProcessed(
 
 /* ───────── Public Hono handler ──────────────────────────────────────────── */
 
+async function recordCustomerBillingEvent(
+  eventId: string,
+  input: Parameters<typeof prepareCustomerBillingEmails>[0],
+) {
+  const enqueue = await prepareCustomerBillingEmails(input);
+  if (!enqueue) return upsertWebhookEventProcessed(db, eventId, input.eventType);
+  await db.transaction(async transaction => {
+    const tx = transaction as unknown as Database;
+    await enqueue(tx);
+    await upsertWebhookEventProcessed(tx, eventId, input.eventType);
+  });
+}
+
 /**
  * Hono handler for POST /api/billing/oblien-webhook.
  *
@@ -168,9 +184,56 @@ export async function handleOblienWebhook(
   if (!namespace) return { status: 400, payload: { error: "missing namespace" } };
   let orgId: string | undefined;
   try {
+    if (/^openship-mail-[a-f0-9]{32}-packs$/.test(namespace)) {
+      const checkoutId = payload.data?.checkoutId;
+      if (typeof checkoutId === "string") await repos.managedMail.queuePackReceipt(namespace, checkoutId);
+      await upsertWebhookEventProcessed(db, eventId, eventType);
+      return { status: 200, payload: { received: true } };
+    }
     const owner = await findBillingOwnerByNamespace(namespace);
     if (!owner) return { status: 200, payload: { received: true } };
     const organizationId = orgId = owner.organizationId;
+    if (owner.kind === "mail") {
+      let sendingSynced = false;
+      let serviceId: string | undefined;
+      const { reconcileMailChange } = await import("../managed-mail/plan-change");
+      if (isDedicatedMailNamespace(namespace)) {
+        const order = await repos.managedMail.orderByNamespace(namespace);
+        if (order && order.organizationId === organizationId) {
+          if (order.order && !order.order.reservedGrant) serviceId = order.id;
+          const { provisionDedicatedOrder } = await import("../managed-mail/dedicated");
+          if (order.change?.confirmationKey && !order.change.completed)
+            sendingSynced = !!(await reconcileMailChange(organizationId, order.id));
+          await provisionDedicatedOrder(organizationId, order.id);
+        }
+      }
+      const account = await repos.managedMail.account(organizationId);
+      if (account?.namespace === namespace && account.change?.confirmationKey && !account.change.completed)
+        sendingSynced = !!(await reconcileMailChange(organizationId, "account"));
+      if (account?.sendingEnabled && !sendingSynced) {
+        const { reconcileSending } = await import("../managed-mail/sending");
+        await reconcileSending(organizationId);
+      }
+      if (serviceId || account?.namespace === namespace) {
+        const subscription = isCancellationEvent(eventType)
+          ? (await getOblienBillingApi().getSubscription(namespace)).subscription
+          : undefined;
+        await recordCustomerBillingEvent(eventId, {
+          organizationId, namespace, scope: "mail", serviceId, eventType, data: payload.data, subscription,
+        });
+      } else {
+        await upsertWebhookEventProcessed(db, eventId, eventType);
+      }
+      return { status: 200, payload: { received: true } };
+    }
+    if (owner.kind === "management") {
+      const { syncManagementBilling } = await import("./management.service");
+      const { subscription } = await syncManagementBilling(organizationId);
+      await recordCustomerBillingEvent(eventId, {
+        organizationId, namespace, scope: "management", eventType, data: payload.data, subscription,
+      });
+      return { status: 200, payload: { received: true } };
+    }
     if (owner.kind === "actions") {
       // Actions funding is independent of a customer's monthly server. Only
       // enqueue a fresh receipt check; event amounts never grant retail funds.
@@ -195,25 +258,26 @@ export async function handleOblienWebhook(
         .from(schema.oblienWebhookEvent)
         .where(eq(schema.oblienWebhookEvent.oblienEventId, eventId)).limit(1);
       if (existing?.processedAt) {
-        await observeVerifiedBillingEvent(organizationId, eventType, payload.data, payload.timestamp);
         return;
       }
       // Every relevant notification refreshes provider truth. In particular,
       // old payment/suspension events cannot revert a newer paid entitlement.
-      const { entitlement, tier } = await sync({ syncResourceLimits: false });
+      const { entitlement, tier, subscription } = await sync({ syncResourceLimits: false });
       if (entitlement.namespace !== namespace) throw new Error("Billing namespace changed during delivery");
       // This historical display cache belongs to the old organization namespace.
       // Workspace billing reads its own provider usage; never overwrite siblings.
       if (eventType === "credits.usage" && !owner.workspaceId) await handleCreditsUsage(organizationId, payload, entitlement.quota.balance);
       const alert = creditAlertNotification({ eventType, eventId, data: payload.data ?? {},
         timestamp: payload.timestamp, organizationId, workspaceId: owner.workspaceId ?? undefined, entitlement, dashboardUrl: localDashboardUrl });
-      await observeVerifiedBillingEvent(organizationId, eventType, payload.data, payload.timestamp);
       const enqueue = alert ? await notification.prepare(alert) : null;
+      const enqueueEmail = await prepareCustomerBillingEmails({ organizationId, namespace, scope: "hosting",
+        workspaceId: owner.workspaceId, eventType, data: payload.data, subscription });
       // No email is sent while holding this transaction. The receiver only ACKs
       // once notifications, the exhaustion activity, and its checkpoint commit together.
       await db.transaction(async transaction => {
         const tx = transaction as unknown as Database;
         if (enqueue) await enqueue(tx);
+        if (enqueueEmail) await enqueueEmail(tx);
         if (alert?.eventType === "billing.credit_exhausted") {
           await createAuditEventRepo(tx, createAuditSettingsRepo(tx)).create({
             organizationId,
@@ -228,6 +292,10 @@ export async function handleOblienWebhook(
         await upsertWebhookEventProcessed(tx, eventId, eventType);
       });
     }, owner.workspaceId);
+    if (await repos.managementBilling.get(organizationId)) {
+      const { syncManagementBilling } = await import("./management.service");
+      await syncManagementBilling(organizationId);
+    }
     if (owner.workspaceId) {
       const { reconcileWorkspaceSubscriptionChange } = await import("./billing-plan-change");
       await reconcileWorkspaceSubscriptionChange(organizationId, owner.workspaceId);

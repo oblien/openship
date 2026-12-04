@@ -63,10 +63,12 @@ import {
 import { notification } from "../../lib/notification-dispatcher";
 import { prunePolicy } from "./retention-prune";
 import { assertPlausibleBackupSizes } from "./backup-size-check";
-import { withBackupPolicyLock } from "./backup-lock";
+import { withBackupDestinationLock, withBackupPolicyLock, withMailBackupLock } from "./backup-lock";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { serviceHandleFor, withContainerEnv } from "./service-handle";
 import { resolveSourceExecutor } from "./source-platform";
+import { projectBackupVolumes, resolveProjectBackupSource } from "./project-source";
+import type { prepareMailBackup } from "../mail/backup-lifecycle";
 import crypto from "node:crypto";
 import { detectDbImage, incrementalBackupStorage, payloadSpec, safeErrorMessage, ValidationError } from "@repo/core";
 import {
@@ -211,8 +213,7 @@ export class BackupOrchestrator {
     //  - mail_server policy → the mail server
     //  - per-service policy → its service
     //  - project-default policy (no serviceId) → fan out to every ENABLED
-    //    service of the project, one child run each. Single-app projects have
-    //    no service rows → nothing to back up (surfaced as an error).
+    //    service of the project, or its standalone app's persistent storage.
     if (input.serviceId) {
       const service = await repos.service.findById(input.serviceId);
       if (!service || service.projectId !== policy.projectId ||
@@ -259,7 +260,15 @@ export class BackupOrchestrator {
     if (!policy.projectId) {
       throw new Error(`Backup policy ${policy.id} has neither a service nor a project to back up`);
     }
-    const services = (await repos.service.listByProject(policy.projectId)).filter((s) => s.enabled);
+    const rows = await repos.service.listByProject(policy.projectId);
+    if (policyProject && projectBackupVolumes(policyProject, rows).length > 0) {
+      const runIds = await this.spawnRuns(
+        policy, destination, organizationId, batchId, batchStartedAt,
+        [{ projectId: policyProject.id }], input.trigger,
+      );
+      return { runId: runIds[0]!, runIds };
+    }
+    const services = rows.filter((s) => s.enabled);
     if (services.length === 0) {
       throw new Error("Project has no services to back up — add a service or pick one.");
     }
@@ -288,7 +297,7 @@ export class BackupOrchestrator {
     organizationId: string,
     batchId: string,
     batchStartedAt: Date,
-    targets: Array<{ serviceId: string } | { mailServerId: string | null }>,
+    targets: Array<{ serviceId: string } | { mailServerId: string | null } | { projectId: string }>,
     trigger: BackupTrigger,
   ): Promise<string[]> {
     const rows = targets.map(target => ({
@@ -296,7 +305,7 @@ export class BackupOrchestrator {
       batchId,
       policyId: policy.id,
       destinationId: destination.id,
-      sourceKind: policy.sourceKind,
+      sourceKind: "projectId" in target ? "project" : policy.sourceKind,
       projectId: policy.projectId,
       serviceId: "serviceId" in target ? target.serviceId : null,
       mailServerId: "mailServerId" in target ? target.mailServerId : null,
@@ -336,12 +345,18 @@ export class BackupOrchestrator {
     if (!pending || pending.status !== "queued") return;
     // Freeze the settings used by this worker; a policy edit applies to the next run.
     const policy = pending.policyId ? await repos.backupPolicy.findById(pending.policyId) : null;
-    const work = () => pending.projectId
+    const destinationId = pending.destinationId ?? policy?.destinationId;
+    const executeUnderProject = () => pending.projectId
       ? withProjectRuntimeLock(pending.projectId, () => this.executeRun(runId, policy ?? null))
-      : this.executeRun(runId, policy ?? null);
+      : pending.mailServerId
+        ? withMailBackupLock(pending.mailServerId, () => this.executeRun(runId, policy ?? null))
+        : this.executeRun(runId, policy ?? null);
+    const executeUnderDestination = () => destinationId
+      ? withBackupDestinationLock(destinationId, executeUnderProject)
+      : executeUnderProject();
     const completed = policy?.payloadConfig?.incremental === true
-      ? await withBackupPolicyLock(policy.id, work)
-      : await work();
+      ? await withBackupPolicyLock(policy.id, executeUnderDestination)
+      : await executeUnderDestination();
     // Pruning takes the same lock as incremental capture, after capture releases it.
     if (completed) {
       try { await prunePolicy(completed); }
@@ -390,6 +405,7 @@ export class BackupOrchestrator {
     // remote server it carries a Docker-over-SSH loopback bridge that only
     // `dispose()` closes, so a scheduled policy would otherwise strand one per run.
     let sourceRuntime: RuntimeAdapter | null = null;
+    let mailCapture: Awaited<ReturnType<typeof prepareMailBackup>> | null = null;
     /** Did `destination.preflight()` succeed this run? Gates the failure path's
      *  verdict on the destination — see the catch block. */
     let destinationProven = false;
@@ -441,9 +457,8 @@ export class BackupOrchestrator {
       // destination — see there.
       destinationProven = true;
 
-      // 3. Materialize the SOURCE — a deployed project service, or a bare
-      //    mail server. Both yield an opaque ServiceHandle + an executor +
-      //    the key/manifest metadata the shared pipeline below needs.
+      // 3. Resolve the source app, service or mail server to a ServiceHandle,
+      //    an executor and the key/manifest metadata the shared pipeline needs.
       if (policy.sourceKind === "mail_server") {
         if (!policy.mailServerId) throw new Error("mail_server policy has no mailServerId");
         const built = await this.buildMailSource(
@@ -455,17 +470,19 @@ export class BackupOrchestrator {
         sourceRuntime = built.runtime;
         ctx = built.ctx;
       } else {
-        // The concrete service lives on the RUN row (set at spawn for both
-        // per-service policies and project-default fan-out children), so a
-        // project-default policy resolves to a real service here.
-        if (!run.serviceId) {
+        // The durable run identifies its source. A null service FK on an old
+        // service run must never fall back to the standalone app.
+        if (run.sourceKind !== "project" && !run.serviceId) {
           throw new Error(`Backup run ${run.id} has no service to back up`);
         }
-        const serviceRow = await repos.service.findById(run.serviceId);
-        if (!serviceRow) throw new Error(`Service ${run.serviceId} disappeared`);
+        const app = run.sourceKind === "project"
+          ? await resolveProjectBackupSource(run.projectId, run.organizationId)
+          : null;
+        const serviceRow = app ? null : await repos.service.findById(run.serviceId!);
+        if (!app && !serviceRow) throw new Error(`Service ${run.serviceId} disappeared`);
 
-        const project = await repos.project.findById(serviceRow.projectId);
-        if (!project) throw new Error(`Project ${serviceRow.projectId} disappeared`);
+        const project = app?.project ?? await repos.project.findById(serviceRow!.projectId);
+        if (!project) throw new Error(`Project ${run.projectId} disappeared`);
 
         // Defense-in-depth: project + destination must be in the same org.
         if (project.organizationId !== destinationRow.organizationId) {
@@ -473,17 +490,17 @@ export class BackupOrchestrator {
             `Org mismatch — refusing to run: project.org=${project.organizationId}, destination.org=${destinationRow.organizationId}`,
           );
         }
-        if (serviceRow.projectId !== policy.projectId) {
+        if (project.id !== policy.projectId || (app && (policy.serviceId || run.serviceId))) {
           throw new Error(
-            `Service ${serviceRow.id} does not belong to policy's project ${policy.projectId}`,
+            `Backup source does not belong to policy's project ${policy.projectId}`,
           );
         }
 
-        serviceHandle = await this.buildServiceHandle(serviceRow);
+        serviceHandle = app?.handle ?? await this.buildServiceHandle(serviceRow!);
 
-        const activeDeployment = project.activeDeploymentId
+        const activeDeployment = app?.deployment ?? (project.activeDeploymentId
           ? await findActiveDeployment(project)
-          : null;
+          : null);
         // Resolved from the SERVICE, not just the snapshot: an adopted service (the
         // control plane's own compose stack above all) is a container whose adopt
         // deployment is recorded as bare, and the bare executor cannot see into a
@@ -492,7 +509,7 @@ export class BackupOrchestrator {
           meta: activeDeployment?.meta ?? {},
           organizationId: destinationRow.organizationId,
           containerId: serviceHandle.containerId,
-          serviceName: serviceRow.name,
+          serviceName: serviceHandle.name,
         });
         sourceRuntime = source.runtime;
         executor = source.executor;
@@ -504,16 +521,16 @@ export class BackupOrchestrator {
         ctx = {
           projectSlug: project.slug,
           projectName: project.name,
-          serviceName: serviceRow.name,
+          serviceName: serviceHandle.name,
           manifest: {
             projectId: project.id,
-            serviceId: serviceRow.id,
-            serviceName: serviceRow.name,
-            serviceImage: serviceRow.image,
-            ports: (serviceRow.ports as string[] | null) ?? [],
-            command: serviceRow.command,
+            serviceId: serviceHandle.id,
+            serviceName: serviceHandle.name,
+            serviceImage: serviceHandle.image,
+            ports: (serviceRow?.ports as string[] | null) ?? [],
+            command: serviceRow?.command ?? null,
             environmentKeys: Object.keys(
-              (serviceRow.environment as Record<string, string> | null) ?? {},
+              (serviceRow?.environment as Record<string, string> | null) ?? (app ? serviceHandle.env : {}),
             ),
           },
         };
@@ -577,12 +594,19 @@ export class BackupOrchestrator {
       // value outside the codec vocabulary reached the shell layer and produced an
       // artifact whose recorded codec no restore can read. See that function.
       const producerOpts = sanitizeProducerOpts(policy.payloadConfig);
+      if (policy.sourceKind === "mail_server") {
+        if (policy.payloadKind !== "custom_command")
+          throw new Error("The mail policy does not target a supported mail host");
+        const { prepareMailBackup } = await import("../mail/backup-lifecycle");
+        mailCapture = await prepareMailBackup(sourceRuntime, runId, policy.payloadConfig);
+        Object.assign(producerOpts, mailCapture.payload.payloadConfig);
+      }
       const incremental = producerOpts.incremental === true;
       // Compress blocks independently so editing one file does not change a
       // compressor's state for the remainder of a filesystem archive.
       if (incremental && payloadSpec(producer.kind).shape === "filesystem") producerOpts.compression = "none";
       const previous = incremental
-        ? await repos.backupRun.latestSucceededForSource(policy.id, destinationRow.id, run.serviceId, run.mailServerId)
+        ? await repos.backupRun.latestSucceededForSource(policy.id, destinationRow.id, run.serviceId, run.mailServerId, run.sourceKind)
         : undefined;
       const previousArtifacts = (previous?.artifacts ?? []) as typeof artifactsRecorded;
       const artifactNames = new Set<string>();
@@ -620,6 +644,7 @@ export class BackupOrchestrator {
       };
 
       for await (const artifact of producer.produce(serviceHandle, executor, producerOpts)) {
+        if (mailCapture) artifact.metadata = { ...artifact.metadata, mail: mailCapture.metadata };
         const key = artifactKey(baseKey, artifact.name);
         if (artifactNames.has(key) || key === manifestKey(baseKey)) {
           artifact.stream.destroy();
@@ -643,6 +668,11 @@ export class BackupOrchestrator {
           artifacts: storableArtifacts(artifactsRecorded),
           bytesTransferred: totalBytes,
         });
+      }
+
+      if (mailCapture) {
+        await mailCapture.cleanup();
+        mailCapture = null;
       }
 
       // 5b. A run that captured nothing is a FAILED run, whichever producer ran.
@@ -689,6 +719,7 @@ export class BackupOrchestrator {
           destinationRow.id,
           run.serviceId,
           run.mailServerId,
+          run.sourceKind,
         );
         assertPlausibleBackupSizes(artifactsRecorded, recent);
       }
@@ -780,7 +811,19 @@ export class BackupOrchestrator {
       await finishHook();
       // Both forms are scrubbed independently: a second `.slice` over an
       // already-scrubbed string can split a surrogate pair back open.
-      const raw = safeErrorMessage(err);
+      let raw = safeErrorMessage(err);
+      // Recover the source before recording the terminal verdict. A failed
+      // restart must be included in that verdict, not lost to the terminal guard.
+      if (mailCapture) {
+        const capture = mailCapture;
+        mailCapture = null;
+        try {
+          await capture.cleanup();
+        } catch (recoveryError) {
+          raw += `\nMail recovery needs attention: ${safeErrorMessage(recoveryError)}`;
+          observeCaughtError(recoveryError, "platform/engine/modules/backups/backup.orchestrator");
+        }
+      }
       const message = boundedStorableText(raw, TRUNCATE_ERROR);
       const summary = boundedStorableText(raw, TRUNCATE_ERROR_SUMMARY);
       const finalizedElsewhere = err instanceof BackupRunFinalizedElsewhereError;
@@ -905,7 +948,13 @@ export class BackupOrchestrator {
         });
       }
     } finally {
-      disposeRuntime(sourceRuntime);
+      try {
+        if (mailCapture) await mailCapture.cleanup();
+      } catch (error) {
+        errorDiagnostics.error("platform/engine/modules/backups/backup.orchestrator", "Mail backup cleanup/restart needs attention", error);
+      } finally {
+        disposeRuntime(sourceRuntime);
+      }
       // Status says what happened; this acknowledgement says the worker can no
       // longer mutate project resources. It must be the last durable write in
       // the outermost worker boundary so project teardown never treats an early

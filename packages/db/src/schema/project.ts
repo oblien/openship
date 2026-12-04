@@ -1,3 +1,4 @@
+import { DEFAULT_GIT_PROVIDER } from "@repo/core";
 import {
   pgTable,
   text,
@@ -20,6 +21,8 @@ import type {
   OpenshipReadiness,
   ClusterWorkloadConfig,
   GitHubDeploymentChecks,
+  StackRole,
+  ProjectLifecycleOperation,
 } from "@repo/core";
 import { organization } from "./organization";
 import { service } from "./service";
@@ -61,15 +64,11 @@ export const projectGroup = pgTable("project_app", {
   slug: text("slug").notNull(),
 
   /** Shared source identity */
-  gitProvider: text("git_provider").default("github"),
+  gitProvider: text("git_provider").default(DEFAULT_GIT_PROVIDER),
   gitOwner: text("git_owner"),
   gitRepo: text("git_repo"),
   gitUrl: text("git_url"),
   installationId: integer("installation_id"),
-
-  /** Shared favicon cache */
-  favicon: text("favicon"),
-  faviconCheckedAt: timestamp("favicon_checked_at"),
 
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -138,7 +137,7 @@ export const project = pgTable(
      *                Redeploys track a VERSION, not a commit. Config lives in
      *                `releaseSource`.
      */
-    gitProvider: text("git_provider").default("github"),
+    gitProvider: text("git_provider").default(DEFAULT_GIT_PROVIDER),
     /** Owner/org on the git provider */
     gitOwner: text("git_owner"),
     /** Repo name on the git provider */
@@ -151,6 +150,11 @@ export const project = pgTable(
     installationId: integer("installation_id"),
     /** Null uses the shared default: deployment and per-service GitHub Checks. */
     githubChecks: jsonb("github_checks").$type<GitHubDeploymentChecks | null>(),
+    /** Opt-in pull request environments. A custom base domain uses the server's wildcard DNS/TLS. */
+    previewSettings: jsonb("preview_settings").$type<{ enabled: boolean; baseDomain?: string; comments: boolean; protectionHostname?: string } | null>(),
+    previewScannedAt: timestamp("preview_scanned_at"),
+    /** Internal successful build receipts, keyed by project or service id. */
+    buildCacheReceipts: jsonb("build_cache_receipts").$type<Record<string, { targets: string[]; deploymentId: string; completedAt: string; durationMs?: number }> | null>(),
     /**
      * Per-project clone-token override (encrypted via lib/encryption).
      * When set, this is the first credential `resolveCloneToken` returns -
@@ -215,6 +219,14 @@ export const project = pgTable(
      * redeploy of an old release replays the commands as they were.
      */
     releaseCommands: jsonb("release_commands").$type<string[] | null>(),
+    /**
+     * Extra processes (queue workers, a scheduler) that run from the same built
+     * image as the web app (#935). NULL = web only, which is every existing
+     * project, so nothing changes for them; `[]` = explicitly no roles. Stored
+     * without the preset-only `when`/`unless` fields. Seeded from
+     * `openship.json`'s `roles`; snapshotted onto each deployment.
+     */
+    roles: jsonb("roles").$type<StackRole[] | null>(),
     /** Docker image for build environment (e.g. node:22, oven/bun:latest) */
     buildImage: text("build_image"),
     /** Explicit runtime version, validated by the selected stack; null preserves its defaults. */
@@ -334,7 +346,7 @@ export const project = pgTable(
     workloadType: text("workload_type"),
     /**
      * How many past releases stay restorable. Explicit operator override;
-     * NULL inherits `instance_settings.default_rollback_window` (default 5).
+     * NULL inherits the default for this installation.
      * Active and pinned releases are excluded from the count. Resolved in one
      * place: `resolveRollbackWindow` (modules/deployments/release-retention.ts).
      */
@@ -452,7 +464,7 @@ export const project = pgTable(
     /** Currently active deployment ID */
     activeDeploymentId: text("active_deployment_id"),
     /** GitHub webhook ID registered on the repo */
-    webhookId: integer("webhook_id"),
+    webhookId: text("webhook_id"),
     /** Domain hostname used for receiving GitHub webhooks (null = edge relay or none) */
     webhookDomain: text("webhook_domain"),
     /**
@@ -466,6 +478,8 @@ export const project = pgTable(
     webhookSecret: text("webhook_secret"),
     /** Whether pushes to the branch trigger auto-deploy */
     autoDeploy: boolean("auto_deploy").notNull().default(false),
+    /** Only obsolete automatic builds may be cancelled; activation always finishes. */
+    autoDeployCancelBuilds: boolean("auto_deploy_cancel_builds").notNull().default(false),
     /**
      * Collect per-path request counts at the edge ("Top Paths").
      *
@@ -482,10 +496,8 @@ export const project = pgTable(
      * nobody opted into paying for this, so nobody keeps paying for it silently.
      */
     collectPaths: boolean("collect_paths").notNull().default(false),
-    /** Auto-detected favicon URL from the deployed site */
-    favicon: text("favicon"),
-    /** Last time favicon detection was attempted for this project */
-    faviconCheckedAt: timestamp("favicon_checked_at"),
+    /** Project display image, managed in project settings. */
+    iconUrl: text("icon_url"),
     /** Soft delete */
     deletedAt: timestamp("deleted_at"),
     /**
@@ -499,10 +511,13 @@ export const project = pgTable(
     /**
      * Set true at the start of the atomic teardown flow so concurrent
      * requests refuse to operate on the row. The teardown either succeeds
-     * (row hard-deletes — flag disappears with it) or fails (flag is
-     * cleared so the caller can retry). NEVER stays true at rest.
+     * (row hard-deletes — flag disappears with it) or keeps this admission
+     * fence after destructive cleanup starts. The runtime advisory lock owns
+     * execution, so a failed/interrupted teardown can always be retried.
      */
     deletionInProgress: boolean("deletion_in_progress").notNull().default(false),
+    /** Set after workers quiesce, before destruction. Retained through cleanup retries. */
+    lifecycleOperation: jsonb("lifecycle_operation").$type<ProjectLifecycleOperation | null>(),
     /** Internal transfer journal; never accepted as a project setting. */
     cloudPromotion: jsonb("cloud_promotion").$type<ProjectCloudPromotion | null>(),
 

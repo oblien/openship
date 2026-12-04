@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { DEFAULT_GIT_PROVIDER, hasProjectRepository } from "@repo/core";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { Button } from "@/components/ui/button";
@@ -13,10 +14,12 @@ import { encodeLocalSlug, encodeRepoSlug, encodeProjectSlug } from "@/utils/repo
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
 import { DeleteConfirmationDialog } from "./DeleteConfirmationDialog";
+import { DeletionModal } from "./DeletionModal";
+import { InvestigationLink } from "@/components/assistant/InvestigationLink";
 
 interface DraftProjectViewProps {
   /** Deletes this environment using the page's normal cleanup policy. */
-  onDeleteProject: () => void | Promise<void>;
+  onDeleteProject: (wipeVolumes?: boolean, recordOnly?: boolean) => void | Promise<void>;
 }
 
 function relativeTime(iso: string | undefined, t: Dictionary): string {
@@ -39,13 +42,14 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
   const [deleting, setDeleting] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const status = getProjectStatus(projectData);
-  const busy = deleting || status === "deleting";
+  const deletingNow = deleting || status === "deleting";
+  const busy = deletingNow || !!projectData.deletionInProgress;
 
-  const hasRepoSource = Boolean(projectData?.gitOwner && projectData?.gitRepo);
+  const hasRepoSource = hasProjectRepository(projectData);
   const hasLocalSource = Boolean(projectData?.localPath);
   const isApp = Boolean(projectData?.isApp);
   const appTemplateId = (projectData as { appTemplateId?: string | null }).appTemplateId ?? undefined;
-  const hasSource = hasRepoSource || hasLocalSource || isApp;
+  const hasSource = hasRepoSource || hasLocalSource || isApp || Boolean(projectData.releaseSource);
   const framework = projectData.framework ? getFrameworkConfig(projectData.framework) : null;
   // The project already carries its latest deployment. Let the shared history
   // own the request, pagination and errors instead of fetching a second list.
@@ -63,8 +67,8 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
       router.push(`/apps/new/${appTemplateId}?projectId=${pid}`);
       return;
     }
-    const slug = hasRepoSource
-      ? encodeRepoSlug(projectData.gitOwner, projectData.gitRepo)
+    const slug = hasRepoSource && projectData.gitOwner && projectData.gitRepo
+      ? encodeRepoSlug(projectData.gitOwner, projectData.gitRepo, projectData.gitProvider ?? DEFAULT_GIT_PROVIDER)
       : hasLocalSource
         ? encodeLocalSlug(projectData.localPath)
         : encodeProjectSlug(pid);
@@ -113,11 +117,11 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
             : t.projects.draft.targetPending
   );
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = async (...options: [wipeVolumes?: boolean, recordOnly?: boolean]) => {
     setShowDeleteDialog(false);
     setDeleting(true);
     try {
-      await onDeleteProject();
+      await onDeleteProject(...options);
     } finally {
       setDeleting(false);
     }
@@ -136,15 +140,22 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
             {projectData.name || t.projects.detail.projectFallback}
           </h1>
         </div>
-        <Button
-          variant="ghost"
-          disabled={busy}
-          className="shrink-0 text-danger hover:bg-danger-bg hover:text-danger"
-          onClick={() => setShowDeleteDialog(true)}
-        >
-          <UiIcon name={busy ? "spinner" : "trash"} className={`size-4 ${busy ? "animate-spin" : ""}`} />
-          {t.projects.draft.delete}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {status === "failed" && projectData.latestDeploymentId && !busy && (
+            <InvestigationLink
+              target={{ kind: "deployment", deploymentId: projectData.latestDeploymentId, projectId: id }}
+            />
+          )}
+          <Button
+            variant="ghost"
+            disabled={busy}
+            className="shrink-0 text-danger hover:bg-danger-bg hover:text-danger"
+            onClick={() => setShowDeleteDialog(true)}
+          >
+            <UiIcon name={deletingNow ? "spinner" : "trash"} className={`size-4 ${deletingNow ? "animate-spin" : ""}`} />
+            {t.projects.draft.delete}
+          </Button>
+        </div>
       </header>
 
       <div className="grid grid-cols-1 items-start gap-6 @min-[60rem]/project-draft:grid-cols-[minmax(0,1fr)_340px]">
@@ -219,12 +230,23 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
           </section>
         </aside>
       </div>
-      <DeleteConfirmationDialog
-        isOpen={showDeleteDialog}
-        onClose={() => setShowDeleteDialog(false)}
-        onConfirm={handleConfirmDelete}
-        projectName={projectData.name || ""}
-      />
+      {hasAttempts ? (
+        <DeletionModal
+          isOpen={showDeleteDialog}
+          onClose={() => setShowDeleteDialog(false)}
+          onConfirm={handleConfirmDelete}
+          projectName={projectData.name || ""}
+          projectId={projectData.id}
+          selfHosted={projectData.deployTarget !== "cloud"}
+        />
+      ) : (
+        <DeleteConfirmationDialog
+          isOpen={showDeleteDialog}
+          onClose={() => setShowDeleteDialog(false)}
+          onConfirm={() => handleConfirmDelete()}
+          projectName={projectData.name || ""}
+        />
+      )}
     </>
   );
 }

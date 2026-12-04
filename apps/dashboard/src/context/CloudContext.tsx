@@ -24,12 +24,11 @@ import {
   CONNECT_PKCE_STORAGE_PREFIX,
 } from "@/lib/cloud-auth";
 import { canUseCloudConnection, usePlatform } from "@/context/PlatformContext";
-import { useGitHub } from "@/context/GitHubContext";
 import { Button } from "@/components/ui/button";
 import { openAuthWindow } from "@/utils/authWindow";
 import type { CloudCapability } from "@repo/core";
 import { useCloudCapabilityCopy, type CloudRequirementPrompt } from "./cloud/capability-copy";
-import { CloudResourceContext } from "./CloudResourceContext";
+import { CloudResourceContext, CloudResourceReadyContext } from "./CloudResourceContext";
 import { useRouter } from "next/navigation";
 import { setApiResourceScope } from "@/lib/api/client";
 import { clearProjectEndpointCaches } from "@/hooks/useProjectEndpoints";
@@ -48,7 +47,7 @@ interface CloudUser {
 }
 
 interface CloudState {
-  /** Whether connected to Openship Cloud */
+  /** Whether connected to OpenShip Cloud */
   connected: boolean;
   /** Cloud user info (available when connected) */
   cloudUser: CloudUser | null;
@@ -113,10 +112,6 @@ export function CloudProvider({ children }: { children: ReactNode }) {
   const { selfHosted, deployMode, cloudApiUrl } = usePlatform();
   const canConnectCloud = canUseCloudConnection({ selfHosted, deployMode });
   const hasNativeCloudAccess = !canConnectCloud;
-  // GitHubProvider is an ancestor of CloudProvider (see providers.tsx),
-  // so this consume is always safe. We use it to re-resolve GitHub state
-  // whenever the cloud connection flips (below).
-  const { refresh: refreshGitHub } = useGitHub();
   const cloudCapabilityCopy = useCloudCapabilityCopy();
   const { t } = useI18n();
   const modalLoc = t.settings.cloud.connectModal;
@@ -226,9 +221,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     const prev = previousResourceKey.current;
     previousResourceKey.current = resourceKey;
     if (prev === null || prev === resourceKey) return;
-    void refreshGitHub();
     router.refresh();
-  }, [resourceKey, loading, refreshGitHub, router]);
+  }, [resourceKey, loading, router]);
 
   // Settle every pending requireCloud promise once, then clear the batch
   // atomically (reassign before calling, so a resolver that re-enters can't
@@ -399,7 +393,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
         // served over private-LAN HTTP, where browser security APIs differ
         // from HTTPS. Keep the window open with an actionable local error if
         // setup still fails after the PKCE fallback.
-        errorDiagnostics.error("dashboard/context/CloudContext", "Unable to prepare Openship Cloud sign-in", error);
+        errorDiagnostics.error("dashboard/context/CloudContext", "Unable to prepare OpenShip Cloud sign-in", error);
         handle.navigate(`${window.location.origin}/cloud-connect-callback?setup_error=pkce`);
       });
     handle.onClose(() => checkStatus());
@@ -423,7 +417,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
     <CloudContext.Provider
       value={{ connected: isConnected, cloudUser, loading, connecting, requireCloud, startConnect, refresh: async () => { await checkStatus(); }, setConnected }}
     >
-      <CloudResourceContext.Provider value={resourceKey}>{children}</CloudResourceContext.Provider>
+      <CloudResourceContext.Provider value={resourceKey}>
+        <CloudResourceReadyContext.Provider value={hasNativeCloudAccess || current}>
+          {children}
+        </CloudResourceReadyContext.Provider>
+      </CloudResourceContext.Provider>
 
       {/* ── Connect Modal ──────────────────────────────────── */}
       {modalFeature && (
@@ -455,7 +453,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
             {/* Title */}
             <h2 className="text-lg font-semibold text-foreground">
-              {modalLoc?.title ?? "Connect Openship Cloud"}
+              {modalLoc?.title ?? "Connect OpenShip Cloud"}
             </h2>
             {modalFeature.description ? (
               <div className="mt-1 space-y-1.5 text-sm leading-relaxed">
@@ -466,7 +464,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
               <p className="mt-1 text-sm text-muted-foreground leading-relaxed">
                 {interpolate(
                   modalLoc?.requiresConnection ??
-                    "{feature} requires an Openship Cloud connection. Connect your account to unlock:",
+                    "{feature} requires an OpenShip Cloud connection. Connect your account to unlock:",
                   { feature: modalFeature.feature }
                 )}
               </p>
@@ -506,7 +504,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
                 )}
                 {connecting
                   ? (modalLoc?.waitingSignIn ?? "Waiting for sign in…")
-                  : (modalFeature.ctaLabel ?? modalLoc?.connect ?? "Connect to Openship Cloud")}
+                  : (modalFeature.ctaLabel ?? modalLoc?.connect ?? "Connect to OpenShip Cloud")}
               </Button>
               <Button
                 variant="ghost"

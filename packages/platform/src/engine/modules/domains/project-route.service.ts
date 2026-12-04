@@ -65,13 +65,13 @@ export interface ProjectRouteState {
 }
 
 export function deriveEnvironmentPublicEndpoints(
-  publicEndpoints: Array<Pick<StoredPublicEndpoint, "port" | "targetPath">>,
+  publicEndpoints: Array<Pick<StoredPublicEndpoint, "port" | "targetPath" | "redirectTo">>,
   slug: string,
 ): StoredPublicEndpoint[] {
   const normalizedSlug = slug.trim().toLowerCase();
   if (!normalizedSlug) return [];
 
-  const primaryEndpoint = publicEndpoints[0];
+  const primaryEndpoint = publicEndpoints.find((endpoint) => !endpoint.redirectTo);
   if (!primaryEndpoint) return [];
 
   if (primaryEndpoint.targetPath) {
@@ -112,13 +112,14 @@ function draftEndpointsWithIds(
     ]),
   );
 
+  const primaryIndex = endpoints.findIndex((endpoint) => !endpoint.redirectTo && !endpoint.customDomain?.startsWith("*."));
   return endpoints.map((endpoint, index) => {
     const hostname = publicEndpointHostname(endpoint) ?? "";
     return {
       ...endpoint,
       id: hostname ? idByHostname.get(hostname.toLowerCase()) : undefined,
       hostname,
-      isPrimary: index === 0,
+      isPrimary: index === primaryIndex,
     } satisfies ProjectRouteEndpoint;
   });
 }
@@ -145,7 +146,8 @@ function buildRouteState(
   projectDomains: Domain[],
   publicEndpoints: ProjectRouteEndpoint[],
 ): ProjectRouteState {
-  const primaryEndpoint = publicEndpoints[0];
+  const primaryEndpoint = publicEndpoints.find((endpoint) => endpoint.isPrimary && !endpoint.redirectTo)
+    ?? publicEndpoints.find((endpoint) => !endpoint.redirectTo);
 
   return {
     projectDomains,
@@ -757,6 +759,11 @@ export async function reapplyProjectLiveRoutes(
         port = resolveServicePort(staticContainerService);
         targetServiceId = staticContainerService.id;
       }
+      if (!port && redirectHost) {
+        // A redirect serves nothing of its own, so it needs no upstream port (#1418).
+        registers.push({ ...common, notFound: true });
+        continue;
+      }
       if (!port) {
         warn(
           `[project-route] ${project.slug}: select a target port for ${domain.hostname} in Domains & Routes` +
@@ -794,6 +801,7 @@ export async function reapplyProjectLiveRoutes(
       ...(resolved.platform.executor
         ? { edgeProxy: edgeProxyFor(resolved.platform.executor, "openresty", { ours: true }) }
         : {}),
+      ...(opts.isSelfApp ? { controlPlanePort: env.OPENSHIP_DASHBOARD_PORT || 3001 } : {}),
       registers,
       removes,
     });

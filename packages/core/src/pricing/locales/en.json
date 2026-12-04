@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "Shared mailboxes",
+      "description": "Team inboxes hosted by OpenShip."
+    },
+    "dedicated": {
+      "name": "Dedicated mail server",
+      "description": "A new private VM for your inboxes, with managed sending included."
+    },
+    "sending": {
+      "name": "Sending API",
+      "description": "Send transactional email from your app using a verified domain."
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "Solo",
+      "tagline": "For personal projects."
+    },
+    "team": {
+      "name": "Team",
+      "tagline": "For small teams."
+    },
+    "business": {
+      "name": "Business",
+      "tagline": "For teams with multiple brands."
+    },
+    "scale": {
+      "name": "Scale",
+      "tagline": "For platforms serving customers."
+    }
+  },
   "plans": {
     "free": {
       "name": "Free",
@@ -54,7 +86,7 @@
     "selfHostedServices": "Every managed service — Postgres, Redis, mail",
     "selfHostedClients": "CLI, web, and desktop — one backend",
     "selfHostedFreeSubdomains": "{freeSubdomains} free {freeDomainSuffix} subdomains when you connect to Cloud",
-    "monthlyCoverage": "CPU, RAM and storage covered for the paid month",
+    "monthlyCoverage": "CPU, RAM and storage covered for the paid period",
     "namespaceCapacity": "Total: {namespaceCpu} vCPU, {namespaceRamGb} GB RAM, {namespaceDiskGb} GB disk"
   },
   "selfHosted": {
@@ -76,7 +108,7 @@
   },
   "ui": {
     "perMonth": "/mo",
-    "perYear": "/yr",
+    "perYear": "/year",
     "custom": "Custom",
     "free": "Free",
     "unlimited": "Unlimited",

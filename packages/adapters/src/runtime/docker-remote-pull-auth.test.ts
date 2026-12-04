@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DockerRuntime, type DockerConnectionOptions } from "./docker";
+import { BuildLogger } from "./build-pipeline";
 
 /**
  * A REMOTE pull shells out on the target host, so it reads that host's credentials — which
@@ -20,6 +21,7 @@ const h = vi.hoisted(() => ({
   execs: [] as string[],
   writes: [] as { path: string; content: string }[],
   failPull: false,
+  pullFailures: [] as Error[],
 }));
 
 /** Minimal executor: records what it was asked to do. */
@@ -27,9 +29,10 @@ const executor = {
   exec: vi.fn(async (command: string) => {
     h.execs.push(command);
     if (h.failPull && command.includes("docker pull")) throw new Error("pull exploded");
+    if (command.includes("docker pull") && h.pullFailures.length) throw h.pullFailures.shift();
     return "";
   }),
-  streamExec: vi.fn(async () => ({ code: 0, output: "" })),
+  streamExec: vi.fn(async (_command: string, _onLog: BuildLogger["callback"], _opts?: { signal?: AbortSignal }) => ({ code: 0, output: "" })),
   writeFile: vi.fn(async (path: string, content: string) => {
     h.writes.push({ path, content });
   }),
@@ -63,7 +66,116 @@ beforeEach(() => {
   h.execs = [];
   h.writes = [];
   h.failPull = false;
+  h.pullFailures = [];
   vi.clearAllMocks();
+});
+
+describe("public image recovery after a rejected registry login", () => {
+  const auth = vi.fn(async () => ({ username: "bob", password: SECRET, serveraddress: "ghcr.io" }));
+
+  it.each(["ssh", "cloud"])("retries a %s pull with an empty private config and removes both configs", async transport => {
+    const runtime = Object.create(DockerRuntime.prototype) as DockerRuntime;
+    Object.assign(runtime, { transport: { kind: transport }, connectionOptions: { executor, resolveRegistryAuth: auth } });
+    h.pullFailures.push(new Error('Head "https://ghcr.io/v2/public/worker/manifests/1": denied: denied'));
+    await runtime.pullImage("ghcr.io/public/worker:1", { force: true });
+    expect(h.execs.filter(command => command.includes("docker pull"))).toHaveLength(2);
+    expect(JSON.parse(h.writes[0]!.content).auths["ghcr.io"]).toBeDefined();
+    expect(JSON.parse(h.writes[1]!.content)).toEqual({ auths: {} });
+    expect(h.writes[1]!.path).not.toBe(h.writes[0]!.path);
+    expect(h.execs.filter(command => command.startsWith("rm -rf"))).toHaveLength(2);
+    expect(allCommands()).not.toContain(SECRET);
+  });
+
+  it("excludes a stale host Docker login even when no credential resolver is configured", async () => {
+    h.pullFailures.push(new Error("unauthorized: authentication required"));
+    await (await runtimeWith()).pullImage("ghcr.io/public/worker:1", { force: true });
+    expect(h.execs[0]).toBe("docker pull 'ghcr.io/public/worker:1'");
+    expect(h.writes).toHaveLength(1);
+    expect(JSON.parse(h.writes[0]!.content)).toEqual({ auths: {} });
+  });
+
+  it("fails a private image after one anonymous attempt and preserves the original reason", async () => {
+    const original = new Error("unauthorized: saved login cannot access private repository");
+    h.pullFailures.push(original, new Error("denied: anonymous access forbidden"));
+    await expect((await runtimeWith(auth)).pullImage("ghcr.io/private/api:1", { force: true })).rejects.toMatchObject({
+      code: "REGISTRY_ACCESS_DENIED",
+      details: { registry: "ghcr.io", imageRef: "ghcr.io/private/api:1" },
+      message: expect.stringContaining(original.message),
+    });
+    expect(h.execs.filter(command => command.includes("docker pull"))).toHaveLength(2);
+  });
+
+  it.each(["ssh", "cloud"])("returns recovery metadata for a streamed %s Compose preparation failure", async transport => {
+    const runtime = Object.create(DockerRuntime.prototype) as DockerRuntime;
+    Object.assign(runtime, { transport: { kind: transport }, connectionOptions: { executor, resolveRegistryAuth: auth } });
+    executor.streamExec
+      .mockResolvedValueOnce({ code: 1, output: 'Head "https://ghcr.io/v2/private/api/manifests/main": unauthorized' })
+      .mockResolvedValueOnce({ code: 1, output: "denied: denied" });
+    await expect(runtime.pullImage("ghcr.io/private/api:main", { force: true, logger: new BuildLogger() }))
+      .rejects.toMatchObject({
+        code: "REGISTRY_ACCESS_DENIED",
+        details: { registry: "ghcr.io", imageRef: "ghcr.io/private/api:main" },
+        message: expect.stringContaining("unauthorized"),
+      });
+    expect(executor.streamExec).toHaveBeenCalledTimes(2);
+    expect(h.execs.filter(command => command.startsWith("rm -rf"))).toHaveLength(2);
+  });
+
+  it("does not retry network, missing manifest, storage, or cancelled failures", async () => {
+    for (const message of ["connection reset", "manifest unknown", "no space left on device", "permission denied while trying to connect to the Docker daemon socket"]) {
+      h.pullFailures.push(new Error(message));
+      const before = h.execs.filter(command => command.includes("docker pull")).length;
+      await expect((await runtimeWith(auth)).pullImage("ghcr.io/o/img:1", { force: true })).rejects.toThrow(message);
+      expect(h.execs.filter(command => command.includes("docker pull"))).toHaveLength(before + 1);
+    }
+    const controller = new AbortController();
+    executor.streamExec.mockImplementationOnce(async () => {
+      controller.abort();
+      return { code: 1, output: "denied" };
+    });
+    await expect((await runtimeWith(auth)).pullImage("ghcr.io/o/img:1", {
+      force: true, signal: controller.signal, logger: new BuildLogger(),
+    })).rejects.toThrow("denied");
+    expect(executor.streamExec).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers a streamed authentication denial while keeping diagnostics free of credentials", async () => {
+    executor.streamExec.mockResolvedValueOnce({ code: 1, output: "denied: denied" });
+    executor.streamExec.mockResolvedValueOnce({ code: 0, output: "Image is up to date" });
+    const messages: string[] = [];
+    await (await runtimeWith(auth)).pullImage("ghcr.io/public/worker:1", {
+      force: true, logger: new BuildLogger(entry => messages.push(entry.message)),
+    });
+    expect(executor.streamExec).toHaveBeenCalledTimes(2);
+    expect(messages.join("\n")).toContain("retrying public image access");
+    expect(messages.join("\n")).not.toContain(SECRET);
+  });
+});
+
+describe("remote image preparation progress", () => {
+  it("streams pull output using the existing private credential file", async () => {
+    const entries: string[] = [];
+    const logger = new BuildLogger(entry => entries.push(entry.message));
+    executor.streamExec.mockImplementationOnce(async (_command, onLog) => {
+      onLog({ timestamp: new Date().toISOString(), level: "info", message: "layer-a: Downloading 4 MB / 8 MB" });
+      return { code: 0, output: "Pull complete" };
+    });
+    const runtime = await runtimeWith(async () => ({ username: "bob", password: SECRET, serveraddress: "ghcr.io" }));
+    await runtime.pullImage("ghcr.io/o/img:1", { force: true, logger });
+    expect(entries).toContain("layer-a: Downloading 4 MB / 8 MB");
+    const [command] = executor.streamExec.mock.calls[0]!;
+    expect(command).toContain("DOCKER_CONFIG=");
+    expect(command).not.toContain(SECRET);
+    expect(entries.join("\n")).not.toContain(SECRET);
+    expect(h.execs.at(-1)).toMatch(/^rm -rf /);
+  });
+
+  it("fails a streamed pull on a nonzero exit and still cleans its credentials", async () => {
+    executor.streamExec.mockResolvedValueOnce({ code: 1, output: "registry unavailable" });
+    const runtime = await runtimeWith(async () => ({ username: "bob", password: SECRET, serveraddress: "ghcr.io" }));
+    await expect(runtime.pullImage("ghcr.io/o/img:1", { force: true, logger: new BuildLogger() })).rejects.toThrow("registry unavailable");
+    expect(h.execs.at(-1)).toMatch(/^rm -rf /);
+  });
 });
 
 describe("remote pull — no Openship credential", () => {
@@ -90,6 +202,24 @@ describe("remote pull — no Openship credential", () => {
 
 describe("remote pull — with an Openship credential", () => {
   const auth = async () => ({ username: "bob", password: SECRET, serveraddress: "ghcr.io" });
+
+  it.each(["ssh", "cloud"])("uses an updated credential on the next %s attempt without a runtime restart", async transport => {
+    let password = "expired-token";
+    const runtime = Object.create(DockerRuntime.prototype) as DockerRuntime;
+    Object.assign(runtime, {
+      transport: { kind: transport },
+      connectionOptions: { executor, resolveRegistryAuth: async () => ({ username: "bob", password, serveraddress: "ghcr.io" }) },
+    });
+    h.pullFailures.push(new Error("unauthorized"), new Error("denied"));
+    await expect(runtime.pullImage("ghcr.io/private/api:main", { force: true })).rejects.toMatchObject({ code: "REGISTRY_ACCESS_DENIED" });
+    password = "replacement-token";
+    await runtime.pullImage("ghcr.io/private/api:main", { force: true });
+    const last = JSON.parse(h.writes.at(-1)!.content).auths["ghcr.io"].auth;
+    expect(Buffer.from(last, "base64").toString()).toBe("bob:replacement-token");
+    expect(h.execs.filter(command => command.includes("docker pull"))).toHaveLength(3);
+    expect(allCommands()).not.toMatch(/expired-token|replacement-token/);
+    expect(allCommands()).not.toContain("docker login");
+  });
 
   it("never puts the secret in a command argument", async () => {
     // THE invariant: argv is world-readable via `ps` on that host.

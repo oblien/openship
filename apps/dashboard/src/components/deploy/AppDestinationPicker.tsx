@@ -4,6 +4,7 @@ import ServerSelector from "@/components/shared/ServerSelector";
 import type { DeployTarget } from "@/context/deployment/types";
 import { useI18n } from "@/components/i18n-provider";
 import { usePlatform } from "@/context/PlatformContext";
+import type { DeployDestination } from "@repo/core";
 
 export interface AppDestination {
   /**
@@ -21,6 +22,7 @@ export interface AppDestination {
   /** Display name of the selected server, so a summary can name the destination
    *  the operator recognises instead of re-fetching the server row for it. */
   serverName?: string;
+  hasGpu?: boolean;
 }
 
 /** Catalog apps use the same acquired/connected server destinations as source projects. */
@@ -31,6 +33,9 @@ export function AppDestinationPicker({
   readOnly = false,
   disabledReason,
   onReadyChange,
+  needsGpu = false,
+  selfHostedOnly = false,
+  destinationKind,
 }: {
   value: AppDestination | null;
   onChange: (d: AppDestination) => void;
@@ -38,6 +43,9 @@ export function AppDestinationPicker({
   readOnly?: boolean;
   disabledReason?: string;
   onReadyChange?: (ready: boolean) => void;
+  needsGpu?: boolean;
+  selfHostedOnly?: boolean;
+  destinationKind?: DeployDestination;
 }) {
   const { t } = useI18n();
   const { selfHosted } = usePlatform();
@@ -54,14 +62,18 @@ export function AppDestinationPicker({
       autoSelectFirst
       useSavedDefault
       compact
+      needsGpu={needsGpu}
+      selfHostedOnly={selfHostedOnly}
+      destinationKind={destinationKind}
       onSelect={(server) => {
         if (!server && selfHosted) return;
         onChange({
-          deployTarget: server?.raw.managed || !selfHosted ? "cloud" : "server",
+          deployTarget: server ? (server.raw.managed ? "cloud" : "server") : "cloud",
           serverId: server?.id,
           workspaceId: server?.raw.managed?.id,
           serverHost: server?.host,
           serverName: server?.name,
+          hasGpu: server?.raw.gpu?.available === true,
         });
       }}
     />

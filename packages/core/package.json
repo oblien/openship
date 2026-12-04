@@ -5,6 +5,10 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
+    "./locale": {
+      "types": "./src/locale.ts",
+      "import": "./src/locale.ts"
+    },
     "./diagnostics": {
       "types": "./src/diagnostics/index.ts",
       "import": "./src/diagnostics/index.ts"
@@ -17,6 +21,7 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./managed-mail": "./src/mail-server/managed-mail.ts",
     "./ports": {
       "types": "./src/ports.ts",
       "import": "./src/ports.ts"
@@ -31,6 +36,7 @@
     "*": {
       "diagnostics": ["./src/diagnostics/index.ts"],
       "diagnostics/node": ["./src/diagnostics/node.ts"],
+      "managed-mail": ["./src/mail-server/managed-mail.ts"],
       "ports": [
         "./src/ports.ts"
       ],
@@ -49,13 +55,13 @@
   },
   "dependencies": {
     "semver": "7.7.4",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
     "@types/semver": "^7.8.0",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
-    "vitest": "^4.0.18"
+    "vitest": "^4.1.12"
   }
 }

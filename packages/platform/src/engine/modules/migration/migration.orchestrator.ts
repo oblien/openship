@@ -24,6 +24,15 @@
 import { observedAllSettled, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import crypto from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { AppError } from "@repo/core";
+import { encrypt } from "../../lib/encryption";
+import { requireOrganizationAdmin } from "../../lib/organization-authorization";
+import { requireMigrationServer } from "./migration-access";
+import { authorization } from "../../lib/authorization";
+import { loadReviewedImport, type PrivateImportPlan } from "./platform-import-plan";
+import { executePlatformImport, pauseFailedPlatformImport } from "./platform-import-worker";
+import { revokeRailwayImportKey } from "./providers/railway-data";
 import { repos } from "@repo/db";
 import { isServiceFailureStatus, safeErrorMessage, sanitizeProxySettings } from "@repo/core";
 // The SHARED bounded-concurrency limiter. This module grew a private copy (`runPool`)
@@ -49,14 +58,13 @@ import type { ExecutionContext as RequestContext } from "@repo/platform";
 import {
   withDeploymentPlatform,
 } from "../../lib/deployment-runtime";
-import { createMigrationDockerRuntime as createServerDockerRuntime, withMigrationExecution, openMigrationTransferEndpoints, withMigrationActivity, setMigrationContainerState } from "./migration-runtime";
+import { createMigrationDockerRuntime as createServerDockerRuntime, withMigrationExecution, openMigrationTransferEndpoints, withMigrationActivity, setMigrationContainerState, prepareMigrationTarget } from "./migration-runtime";
 import { migrationTargetPath, scopeImportedStorage } from "./migration-storage";
 import { planMigrationData, prepareMigrationVolumes, resolveMigrationDataItem, transferMigrationItem, migrationUsesDirectLink } from "./migration-data";
 import { assertMigrationEndpoints } from "./migration-access";
 import { createProvisionLock, tryWithProvisionLock } from "../../lib/provision-lock";
 import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { assertManagedServerCanWork } from "../../lib/cloud-workspace-access";
-import { ensureCloudWorkspaceHost } from "../../lib/cloud-docker-workspace";
 import { withCloudWorkspaceActivity } from "../../lib/cloud-workspace-lock";
 import { captureExecutionAuthority, resolveExecutionAuthority } from "../../lib/execution-authority";
 import { establishDirectLink, cleanupDirectTrust, stopDirectTransfer, PathMissingError, sq } from "./direct-transfer";
@@ -66,6 +74,7 @@ import { PromptRegistry, type PromptPayload } from "../../lib/prompt-gateway";
 import { prepareServerEdge, applyProjectEdgeRoutes } from "../domains/project-edge.service";
 import { sizeOfMoveSet } from "./migration-size";
 import { requestBuildAccess, cancelBuildSession } from "../deployments/build.service";
+import { isMultiServiceProject } from "../deployments/compose/project-services";
 import { describeLiveState, resolveLiveServiceState } from "../services/live-state";
 import { linkProjectRepo } from "../projects/project-crud.service";
 import type { ProxySettings } from "@repo/core";
@@ -180,7 +189,7 @@ export interface StartMigrationInput {
   /** Optional project-level git repo to link to the migrated project (records
    *  source + binds push auto-deploy). The running image is still reused — no
    *  rebuild during migrate. Absent = no repo linked (today's behavior). */
-  gitSource?: { provider: "github"; owner: string; repo: string; branch?: string };
+  gitSource?: { provider: string; owner: string; repo: string; branch?: string };
   /** serviceName → build subpath inside the linked repo. Metadata only. */
   serviceSubpaths?: Record<string, string>;
   /** DISCOVERED service name → the repo compose service name to adopt the row AS
@@ -348,10 +357,15 @@ interface MoveResult {
   bytesMoved: number;
   pendingItems: PendingItem[];
   targetVolumes: string[];
+  /** Source image ID → the reference restored on the target daemon. */
+  imageRefs: ReadonlyMap<string, string>;
 }
 
 const VERIFY_TIMEOUT_MS = 20 * 60 * 1000; // 20 min for the target deploy
 const VERIFY_POLL_MS = 5000;
+const CANCELLABLE_MIGRATION_STATUSES = new Set([
+  "queued", "adopting", "moving_data", "deploying", "verifying",
+]);
 // Every status a deploy can SETTLE on. `action_required` is a settled failure
 // (blocked on something the operator must clear), so it belongs here — omitting
 // it would leave waitForDeployment polling for the full VERIFY_TIMEOUT_MS.
@@ -421,6 +435,17 @@ class MigrationOrchestratorImpl {
   /** Latest transfer progress for a run, or null. */
   getProgress(id: string): ProgressUpdate | null {
     return this.progressByRun.get(id) ?? null;
+  }
+
+  private progressReporter(id: string): (update: ProgressUpdate) => void {
+    let lastEmit = 0;
+    return (update) => {
+      this.progressByRun.set(id, update);
+      const now = Date.now();
+      if (now - lastEmit < 400) return;
+      lastEmit = now;
+      migrationRunBus.publish(id, { type: "progress", ...update });
+    };
   }
 
   /** The in-memory log tail for a still-running run (fresher than the throttled
@@ -593,6 +618,14 @@ class MigrationOrchestratorImpl {
     patch?: Parameters<typeof repos.dockerMigrationRun.transition>[2],
   ): Promise<void> {
     await repos.dockerMigrationRun.transition(id, status, patch);
+    await this.publishTransition(id, status, patch);
+  }
+
+  private async publishTransition(
+    id: string,
+    status: Parameters<typeof repos.dockerMigrationRun.transition>[1],
+    patch?: Parameters<typeof repos.dockerMigrationRun.transition>[2],
+  ): Promise<void> {
     migrationRunBus.publish(id, {
       type: "transition",
       status,
@@ -608,6 +641,172 @@ class MigrationOrchestratorImpl {
         errorMessage: (patch as { errorMessage?: string })?.errorMessage ??
           (await repos.dockerMigrationRun.findById(id))?.errorMessage ?? null,
       });
+    }
+  }
+
+  async beginPlatformImport(
+    ctx: RequestContext,
+    input: { planId: string; writesPaused: boolean; workersPaused: boolean },
+  ) {
+    await requireOrganizationAdmin(ctx);
+    return withServerInventoryLock(ctx.organizationId, async () => {
+      const existing = await repos.dockerMigrationRun.findByImportPlan(
+        ctx.organizationId,
+        input.planId,
+      );
+      if (existing)
+        return { migrationId: existing.id, confirmationToken: existing.confirmationToken ?? "" };
+      const plan = await loadReviewedImport(ctx, input.planId);
+      if (
+        (plan.requiresWritePause && !input.writesPaused) ||
+        (plan.requiresWorkerPause && !input.workersPaused)
+      )
+        throw new AppError(
+          plan.sourceControl === "railway-project"
+            ? "Allow the planned Railway downtime and pause other deployments before importing"
+            : "Confirm source writes and background workers are paused before copying",
+          409,
+          "IMPORT_SOURCE_PAUSE_REQUIRED",
+        );
+      await authorization.authorize(ctx, {
+        resourceType: "server",
+        resourceId: plan.targetServerId,
+        action: "write",
+      });
+      const target = await requireMigrationServer(
+        ctx.organizationId,
+        plan.targetServerId,
+        "target",
+      );
+      if (target.workspaceId)
+        await assertManagedServerCanWork(ctx.organizationId, target.workspaceId);
+      if ((await repos.dockerMigrationRun.findActiveForServer(target.id)).length)
+        throw new AppError(
+          "Finish this destination's current migration before starting another",
+          409,
+          "IMPORT_TARGET_BUSY",
+        );
+      const confirmationToken = crypto.randomBytes(16).toString("hex");
+      const run = await repos.dockerMigrationRun.create({
+        id: `dmr_${crypto.randomUUID()}`,
+        organizationId: ctx.organizationId,
+        targetServerId: target.id,
+        projectName: plan.projectName,
+        serviceNames: plan.services.map((s) => s.create.name),
+        status: "queued",
+        mode: "provider_import",
+        killOriginals: false,
+        confirmationToken,
+        executionStartedAt: new Date(),
+        inputSnapshot: {
+          provider: plan.inventory.provider,
+          source: plan.inventory.source,
+          services: plan.services.map((s) => ({
+            id: s.source.id,
+            name: s.create.name,
+            domains: s.source.domains,
+            data: s.data,
+          })),
+        },
+        recovery: {
+          worker: "initial",
+          authority: await captureExecutionAuthority(ctx),
+          providerImport: {
+            planId: plan.id,
+            planEnc: encrypt(JSON.stringify(plan)),
+            connectionId: plan.inventory.source.connectionId,
+            projects: {},
+            completed: [],
+            cleanupPending: true,
+          },
+        },
+      });
+      if (!run)
+        throw new AppError("The import could not be admitted", 409, "IMPORT_ADMISSION_CLOSED");
+      setImmediate(() => {
+        void this.runWorker(run.id, () => this.runPlatformImport(ctx, run.id, plan), ctx).catch(
+          (err) =>
+            errorDiagnostics.error(
+              "platform/engine/modules/migration/migration.orchestrator",
+              "Provider import worker failed",
+              err,
+            ),
+        );
+      });
+      return { migrationId: run.id, confirmationToken };
+    });
+  }
+
+  private async runPlatformImport(ctx: RequestContext, id: string, plan: PrivateImportPlan) {
+    const log = (text: string) => this.appendLog(id, text);
+    const emitProgress = this.progressReporter(id);
+    try {
+      await executePlatformImport(ctx, id, plan, {
+        signal: this.cancelByRun.get(id)!.abort!.signal,
+        log,
+        phase: async (status, deploymentId) => {
+          await this.transition(id, status, { deploymentId: deploymentId ?? null });
+          await this.throwIfCancelled(id);
+        },
+        wait: async (deploymentId) =>
+          (await this.waitForDeployment(deploymentId, id))?.status === "ready",
+        progress: (bytes, name) =>
+          emitProgress({ task: name, kind: "volume", movedBytes: bytes, totalBytes: null }),
+      });
+      await this.throwIfCancelled(id);
+      await revokeRailwayImportKey(id);
+      if (!(await repos.dockerMigrationRun.markProviderImportReady(id)))
+        throw new AppError(
+          "The import was stopped before final verification completed. Copied data was retained.",
+          409,
+          "IMPORT_COMPLETION_INTERRUPTED",
+        );
+      await this.publishTransition(id, "awaiting_cutover");
+      log(
+        "Import verified. Review the project and its services, move custom domains through Domains & Routes, then confirm completion. Source services and data were retained.",
+      );
+    } catch (error) {
+      const run = await repos.dockerMigrationRun.findById(id);
+      const cancelled =
+        run?.recovery.cancelRequested === true || this.cancelByRun.get(id)?.cancelled === true;
+      // Raw export/SSH stderr may contain source credentials or database data.
+      // Only our own reviewed errors are suitable for a client-visible log.
+      const message = cancelled
+        ? "Stopping import at your request. Copied data will be retained."
+        : error instanceof AppError &&
+            (/^(IMPORT_|CONNECTION_|RAILWAY_)/.test(error.code ?? "") ||
+              error.code === "BACKUP_SERVICE_NOT_READY")
+          ? error.message
+          : "The import could not complete. Review the destination deployment and the connection's data-export access. Source data was retained.";
+      if (!cancelled) {
+        errorDiagnostics.warn(
+          "platform/engine/modules/migration/migration.orchestrator",
+          `Provider import ${id} failed`,
+          new AppError(message, 502, "IMPORT_FAILED"),
+        );
+      }
+      log(message);
+      await this.stopTargetDeployment(run?.deploymentId);
+      await pauseFailedPlatformImport(id);
+      // Stopped and failed imports retain copied data. Neither can resume a
+      // partially restored database or silently overwrite operator changes.
+      await this.transition(id, cancelled ? "rolled_back" : "failed", {
+        errorMessage: cancelled
+          ? "Import stopped. Copied data and saved projects were retained."
+          : message.slice(0, 4096),
+      });
+    } finally {
+      try {
+        await revokeRailwayImportKey(id);
+      } catch {
+        // diagnostics-ignore: durable recovery retries the grant; record a sanitized operator-visible warning instead of provider credentials.
+        log(
+          "The temporary Railway key could not be revoked. Automatic recovery will retry; it can also be removed from Railway's SSH keys.",
+        );
+      }
+      await this.flushLogs(id);
+      this.logsByRun.delete(id);
+      this.logFlushAt.delete(id);
     }
   }
 
@@ -799,7 +998,7 @@ class MigrationOrchestratorImpl {
     const repoServices = await (async () => {
       const gs = input.gitSource;
       if (!gs?.owner || !gs?.repo) return undefined;
-      const parsed = await parseRepoCompose(ctx, gs.owner, gs.repo, gs.branch).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migration.orchestrator"); return []; });
+      const parsed = await parseRepoCompose(ctx, gs.owner, gs.repo, gs.branch, gs.provider).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migration.orchestrator"); return []; });
       return parsed.length ? new Map(parsed.map((s) => [s.name, s])) : undefined;
     })();
 
@@ -846,15 +1045,11 @@ class MigrationOrchestratorImpl {
       // ── adopt ──
       await this.throwIfCancelled(id);
       await this.transition(id, "adopting");
-      const { target: destination } = await assertMigrationEndpoints(organizationId, sourceServerId, targetServerId);
-      if (destination.workspaceId) {
-        log("Preparing the managed server before importing…");
-        await withMigrationActivity(organizationId, sourceServerId, targetServerId, id, () => ensureCloudWorkspaceHost({
-          organizationId, ownerWorkspaceId: destination.workspaceId!,
-          signal: this.cancelByRun.get(id)?.abort?.signal, onProgress: log,
-        }));
-        await this.throwIfCancelled(id);
-      }
+      await assertMigrationEndpoints(organizationId, sourceServerId, targetServerId);
+      await prepareMigrationTarget(organizationId, targetServerId, id, {
+        signal: this.cancelByRun.get(id)?.abort?.signal, onProgress: log,
+      });
+      await this.throwIfCancelled(id);
       // ── Which workload, and under whose project? ──
       //
       // The two DOORS into this pipeline meet here and nowhere else. Door A adopts what a
@@ -893,7 +1088,7 @@ class MigrationOrchestratorImpl {
       // Row-keyed too: moveData works in adopted service ROWS, so handing it the
       // request's identity-keyed map would match nothing.
       const rowVolumeStrategies: Record<string, VolumeStrategy> = Object.fromEntries(
-        chosen.map((s) => [rowNameOf(s), perService(input.volumeStrategies, s) ?? "reuse"]),
+        chosen.map((s) => [rowNameOf(s), input.projectMove?.intent === "copy" ? "copy" : perService(input.volumeStrategies, s) ?? "reuse"]),
       );
       // A scan/adopt run did not have a project at enqueue time, and a copy has
       // just minted a new target project. Bind the durable run through the same
@@ -995,6 +1190,21 @@ class MigrationOrchestratorImpl {
         ? [...repoServices.keys()].some((n) => !adoptedRowNames.has(n))
         : false;
 
+      // An owned single app has a project deployment, not service rows. Keep
+      // this exception separate from an empty Compose scope or attach-live set.
+      let singleAppName: string | undefined;
+      const singleApp = deployChosen.length === 1 ? deployChosen[0] : undefined;
+      if (
+        input.projectMove &&
+        projectRows.length === 0 &&
+        attachChosen.length === 0 &&
+        singleApp
+      ) {
+        const project = await repos.project.findById(projectId);
+        if (project && !isMultiServiceProject(project))
+          singleAppName = rowNameOf(singleApp);
+      }
+
       // Cancel checkpoint on the attach-live path too: a same-server reuse run
       // has an empty deploy set (skips every check below), so without this a
       // cancel during `adopting` would never take effect and the run would
@@ -1027,6 +1237,24 @@ class MigrationOrchestratorImpl {
       // only builds the new ones. Only a pure same-server reuse with NO new repo
       // services skips the deploy entirely (the `else`).
       if (deployChosen.length > 0 || hasNewRepoServices) {
+        // An empty service scope would redeploy reused containers. Validate
+        // before copying data or stopping production; only a proven app is unscoped.
+        if (!singleAppName && deployRowIds.length === 0) {
+          throw new Error(
+            "Nothing to deploy on the target — refusing an unscoped service deployment that would recreate reused containers.",
+          );
+        }
+        if (singleAppName && !adopt.handover[singleAppName]?.trim()) {
+          throw new Error(
+            "The running application's image is unavailable; refusing to rebuild it during migration.",
+          );
+        }
+        if (singleAppName && singleApp?.volumes.length) {
+          throw new Error(
+            "Moving a single application with mounted data is not supported yet; the source has not been stopped.",
+          );
+        }
+
         // ── moving_data: quiesce the deploy set's originals + copy volumes ──
         await this.throwIfCancelled(id);
         await this.transition(id, "moving_data");
@@ -1055,31 +1283,43 @@ class MigrationOrchestratorImpl {
         // Throttle progress to the SSE bus (a fast stream fires per chunk;
         // ~once/400ms is plenty for a bar). The snapshot is always updated (the
         // poll reads the latest); only the bus publish is throttled.
-        let lastEmit = 0;
-        const emitProgress = (u: ProgressUpdate) => {
-          this.progressByRun.set(id, u);
-          const now = Date.now();
-          if (now - lastEmit < 400) return;
-          lastEmit = now;
-          migrationRunBus.publish(id, { type: "progress", ...u });
-        };
-        const move = await withMigrationActivity(organizationId, sourceServerId, targetServerId, id, () => this.moveData(
-          projectId,
+        const emitProgress = this.progressReporter(id);
+        const move = await withMigrationActivity(
+          organizationId,
           sourceServerId,
           targetServerId,
-          organizationId,
-          scannedContainerIds,
-          sameServer,
-          rowVolumeStrategies,
-          builtImages,
-          input.customPaths ?? [],
-          { mode: input.transferMode, compression: input.transferCompression },
-          input.conflictResolution ?? {},
-          log,
-          emitProgress,
           id,
-        ));
+          () =>
+            this.moveData(
+              projectId,
+              sourceServerId,
+              targetServerId,
+              organizationId,
+              scannedContainerIds,
+              sameServer,
+              rowVolumeStrategies,
+              builtImages,
+              input.customPaths ?? [],
+              { mode: input.transferMode, compression: input.transferCompression },
+              input.conflictResolution ?? {},
+              log,
+              emitProgress,
+              id,
+              input.projectMove?.intent === "copy",
+            ),
+        );
+        // A digest may load under a different config ID. Hand that proven target
+        // ref to this deploy without rewriting the project's saved source recipe.
+        for (const service of deployChosen) {
+          const ref = move.imageRefs.get(service.imageId ?? service.image ?? "");
+          if (ref && ref !== service.image) adopt.handover[rowNameOf(service)] = ref;
+        }
         pendingItems = move.pendingItems;
+        // Copies have independent ports and storage. Resume production as soon
+        // as its snapshot is complete, without waiting for the copy to deploy.
+        if (input.projectMove?.intent === "copy" && pendingItems.length === 0) {
+          await this.restartSourceOriginals(sourceServerId, organizationId, scannedContainerIds, id);
+        }
         await this.transition(id, "moving_data", {
           bytesMoved: move.bytesMoved,
           targetVolumes: move.targetVolumes,
@@ -1126,22 +1366,9 @@ class MigrationOrchestratorImpl {
         }
 
         // ── deploying ──
-        // Scoped by `serviceIds` (see deployRowIds): the pipeline builds/deploys ONLY the
-        // new/moved services, carries the still-running reused containers forward
-        // untouched, and never reaps them — without mutating any persisted row.
+        // Service deployments stay exclusive; a single app uses its normal
+        // project pipeline with the transferred image pinned for this cutover.
         await this.throwIfCancelled(id);
-        // An EMPTY scope must never reach `requestBuildAccess`: it drops `serviceIds` when
-        // the list is empty, and an unscoped compose deploy recreates every service — the
-        // reuse set included, which is the one outcome adopt-in-place exists to prevent.
-        // Reaching here with nothing to deploy would be a bug in the branch condition
-        // above (`deployChosen.length > 0 || hasNewRepoServices`), so say so and stop
-        // rather than deploying the wrong thing.
-        if (deployRowIds.length === 0) {
-          throw new Error(
-            "Nothing to deploy on the target, but the run reached the deploy step — " +
-              "refusing to run an unscoped deploy that would recreate the reused containers.",
-          );
-        }
         await this.transition(id, "deploying");
         log(`deploying to target server…`);
         {
@@ -1152,49 +1379,15 @@ class MigrationOrchestratorImpl {
               deployTarget: "server",
               serverId: targetServerId,
               runtimeMode: "docker",
-              serviceDeploymentMode: "services",
-              // Deploy ONLY the new/moved rows. `requestBuildAccess` ignores an EMPTY list
-              // (`serviceIds && length > 0`), which would silently mean "deploy everything"
-              // and recreate the reuse set — so the caller refuses to get here with one
-              // (see the guard above this block).
-              serviceIds: deployRowIds,
+              serviceDeploymentMode: singleAppName ? "single" : "services",
+              ...(!singleAppName ? { serviceIds: deployRowIds } : {}),
             },
-            /**
-             * EXCLUSIVE scope, not just "prefer these".
-             *
-             * `serviceIds` on its own means "build these, CARRY the rest forward", and carry
-             * reads `project.activeDeploymentId` — which is null here: a freshly adopted
-             * project has no previous release, and this run's own runtime rows are written by
-             * `attachLiveRuntime` AFTER the deploy. So without this the reuse rows would be
-             * neither carried nor skipped: enabled and holding a real image, they'd deploy
-             * normally and put a SECOND container on the still-running originals' bare
-             * volumes (reuse rows keep `namespaceVolumes: false`) — two writers on one
-             * dataset, the exact opposite of what reuse mode promises.
-             */
             {
-              strictServiceScope: true,
-              // Internal-only artifact provenance. A public deploy request must
-              // never be able to bypass build/pull with an arbitrary host ref.
-              // One-time cutover: native `build:` rows reuse the transferred/running
-              // image on THIS deploy (no rebuild); a later Redeploy has no handover
-              // and rebuilds from the repo.
-              handoverImages: adopt.handover,
-              /**
-               * The SINGLE-APP twin of the map above, and the reason a moved single app rebuilt
-               * itself from source on the target.
-               *
-               * `handoverImages` is the COMPOSE field: `pinnedServiceImage` looks a service NAME up
-               * in it. A single-app deploy asks `pinnedAppImage`, which reads this scalar — and
-               * `snapshotNeedsGitSource` keys off the same thing, so with it unset the target cloned
-               * the repo and ran a full `docker build`. For `makieon` that meant streaming 725 MB of
-               * image across, then rebuilding it from git anyway: minutes of wasted work whose only
-               * visible symptom was a migration that looked stuck on its last step.
-               *
-               * Set only when the workload IS one service, so compose keeps using the map.
-               */
-              ...(Object.keys(adopt.handover).length === 1
-                ? { handoverAppImage: Object.values(adopt.handover)[0] }
-                : {}),
+              // Internal pins apply only to this cutover. Services stay scoped
+              // away from reused siblings; a single app skips its source build.
+              ...(singleAppName
+                ? { handoverAppImage: adopt.handover[singleAppName] }
+                : { strictServiceScope: true, handoverImages: adopt.handover }),
             },
           );
           deploymentId = dep.deployment_id;
@@ -1427,6 +1620,7 @@ class MigrationOrchestratorImpl {
     log: (message: string) => void,
     onProgress?: (u: ProgressUpdate) => void,
     runId?: string,
+    copying = false,
   ): Promise<MoveResult> {
     const { source, target } = await assertMigrationEndpoints(organizationId, sourceServerId, targetServerId);
     const rtA = await createServerDockerRuntime(sourceServerId, organizationId);
@@ -1479,11 +1673,14 @@ class MigrationOrchestratorImpl {
         onProgress?.({ task, kind, totalBytes, movedBytes: [...bytes.values()].reduce((a, b) => a + b, 0) });
       };
       // Image transfer is immutable; failures here must not stop production.
+      const imageRefs = new Map<string, string>();
       for (const image of images) {
         await this.throwIfCancelled(runId);
         const progress = track(`image:${image.tag}`, "image");
-        if (link) await link.transferImage(image, progress);
-        else await transferImage(rtA, rtB, image, { onProgress: progress, log, signal });
+        const ref = link
+          ? await link.transferImage(image, progress)
+          : (await transferImage(rtA, rtB, image, { onProgress: progress, log, signal })).imageRef;
+        imageRefs.set(image.id, ref);
       }
       // Record before creation, and require our exact label when cleaning up.
       if (runId) {
@@ -1496,10 +1693,14 @@ class MigrationOrchestratorImpl {
       for (const [name, cid] of Object.entries(scannedContainerIds)) {
         const container = await rtA.inspectContainer(cid);
         if (!container) throw new Error(`Source container ${name} disappeared; scan it again`);
-        if (["running", "restarting"].includes(container.state)) running[name] = cid;
+        // Stateless copies need no quiesce. Moves still stop the source before
+        // activation; stateful copies stop the selected group for consistency.
+        if ((!copying || plan.items.length > 0) && ["running", "restarting"].includes(container.state)) running[name] = cid;
       }
       if (runId) await repos.dockerMigrationRun.updateRecovery(runId, { sourceRunningContainerIds: running });
-      log("Stopping selected source containers for a consistent data copy…");
+      log(Object.keys(running).length
+        ? "Stopping selected source containers for a consistent data copy…"
+        : "No source containers need to stop for this copy.");
       for (const cid of Object.values(running)) await setMigrationContainerState(rtA, cid, false);
       const pendingItems: PendingItem[] = [];
       await mapWithLimit(plan.items, TRANSFER_CONCURRENCY, async item => {
@@ -1520,7 +1721,7 @@ class MigrationOrchestratorImpl {
       // sibling. Rejecting a pool worker early could race a still-live copy.
       await this.throwIfCancelled(runId);
       signal?.throwIfAborted();
-      return { bytesMoved: [...bytes.values()].reduce((a, b) => a + b, 0), pendingItems, targetVolumes: plan.createdVolumes };
+      return { bytesMoved: [...bytes.values()].reduce((a, b) => a + b, 0), pendingItems, targetVolumes: plan.createdVolumes, imageRefs };
     } finally {
       try {
         if (endpoints && runTag) {
@@ -1754,7 +1955,9 @@ class MigrationOrchestratorImpl {
       if (runId) await this.throwIfCancelled(runId); // a cancel during verify breaks out
       const dep = await repos.deployment.findById(deploymentId);
       if (dep && TERMINAL_DEPLOY.has(dep.status)) return dep;
-      await new Promise((r) => setTimeout(r, VERIFY_POLL_MS));
+      await delay(VERIFY_POLL_MS, undefined, {
+        signal: runId ? this.cancelByRun.get(runId)?.abort?.signal : undefined,
+      });
     }
     return null;
   }
@@ -1926,8 +2129,7 @@ class MigrationOrchestratorImpl {
     if (!run || run.organizationId !== organizationId) {
       return { ok: false, status: 404, error: "Migration not found" };
     }
-    const CANCELLABLE = ["queued", "adopting", "moving_data", "deploying", "verifying"];
-    if (!CANCELLABLE.includes(run.status)) {
+    if (!CANCELLABLE_MIGRATION_STATUSES.has(run.status)) {
       return {
         ok: false,
         status: 409,
@@ -1943,6 +2145,13 @@ class MigrationOrchestratorImpl {
     }
     this.prompts.reject(id, "Migration cancelled");
     await this.killTransfer(run.sourceServerId, run.targetServerId, run.organizationId, reg?.runTag ?? run.recovery?.transferRunTag ?? undefined);
+    if (run.mode === "provider_import") {
+      // A lost worker cannot observe the flag. Reuse recovery under the exact
+      // execution lock; a live worker keeps ownership and unwinds itself.
+      void this.recoverInterruptedMigrations({ id, organizationId }).catch(error => {
+        errorDiagnostics.warn("platform/engine/modules/migration/migration.orchestrator", `Stop recovery remains pending for ${id}`, error);
+      });
+    }
     return { ok: true };
   }
 
@@ -1979,6 +2188,7 @@ class MigrationOrchestratorImpl {
     organizationId: string,
     confirmationToken: string,
     kill: boolean,
+    restartOriginals = true,
   ): Promise<
     { ok: true; leftBehind: LeftBehindContainer[] } | { ok: false; status: number; error: string }
   > {
@@ -2000,10 +2210,45 @@ class MigrationOrchestratorImpl {
         error: "Source removal already started; retry with kill=true to finish cutover",
       };
     }
+    if (
+      !restartOriginals &&
+      (kill ||
+        !["cross_server", "provider_import"].includes(run.mode) ||
+        run.sourceServerId === run.targetServerId)
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        error: "restartOriginals=false requires a non-destructive external cross-server cutover",
+      };
+    }
     const expected = Buffer.from(run.confirmationToken ?? "");
     const supplied = Buffer.from(confirmationToken ?? "");
     if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
       return { ok: false, status: 403, error: "Invalid confirmation token" };
+    }
+
+    if (run.mode === "provider_import") {
+      if (kill)
+        return {
+          ok: false,
+          status: 400,
+          error:
+            "Provider imports never remove source workloads. Retire them at the provider after confirming your cutover.",
+        };
+      const claimed = await repos.dockerMigrationRun.claimExecution({
+        id,
+        organizationId,
+        from: "awaiting_cutover",
+        to: "awaiting_cutover",
+      });
+      if (!claimed)
+        return { ok: false, status: 409, error: "This import is already being finalized" };
+      await this.runWorker(id, async () => {
+        await revokeRailwayImportKey(id);
+        await this.transition(id, "succeeded");
+      });
+      return { ok: true, leftBehind: [] };
     }
 
     // The HTTP precheck above protects the token; the DB claim below owns the
@@ -2022,6 +2267,29 @@ class MigrationOrchestratorImpl {
         status: 409,
         error: "Migration state changed or one of its projects is being deleted",
       };
+    }
+
+    // Explicitly retaining originals AS THEY ARE is bookkeeping only. In
+    // particular, do not acquire host activity: that can wake a managed host.
+    // Use the same admitted worker claim/final acknowledgement as every other
+    // cutover, and never abandon unfinished transfer or rollback checkpoints.
+    if (!restartOriginals) {
+      return this.runWorker(id, async () => {
+        if (
+          claimed.pendingItems?.length ||
+          claimed.recovery.transferRunTag ||
+          claimed.recovery.targetRunningContainerIds?.length ||
+          claimed.recovery.sourceProject
+        ) {
+          return {
+            ok: false as const,
+            status: 409,
+            error: "Migration still has pending data or recovery work; resolve it before finishing",
+          };
+        }
+        await this.transition(id, "succeeded");
+        return { ok: true as const, leftBehind: [] };
+      });
     }
 
     return this.runWorker(id, () => withMigrationActivity(organizationId, claimed.sourceServerId!, claimed.targetServerId!, id, async () => {
@@ -2530,31 +2798,73 @@ class MigrationOrchestratorImpl {
   }
 
   /** Recovery is safe on any replica: acquire the run's advisory lock without
-   * waiting, then re-read its state. Recent claims get time to start their worker. */
-  async recoverInterruptedMigrations(): Promise<void> {
-    for (const candidate of await repos.dockerMigrationRun.listInFlight()) {
-      if (Date.now() - new Date(candidate.lastEventAt).getTime() < 30_000) continue;
+   * waiting, then re-read its state. Recent claims get time to start their worker,
+   * unless an explicit stop lets recovery fence that worker before it starts. */
+  async recoverInterruptedMigrations(requestedStop?: { id: string; organizationId: string }): Promise<void> {
+    const requested = requestedStop ? await repos.dockerMigrationRun.findById(requestedStop.id) : undefined;
+    const candidates = requestedStop ? (requested ? [requested] : []) : await repos.dockerMigrationRun.listInFlight();
+    for (const candidate of candidates) {
+      if (!requestedStop && Date.now() - new Date(candidate.lastEventAt).getTime() < 30_000) continue;
       await tryWithProvisionLock(`migration:run:${candidate.id}`, async () => {
         const run = await repos.dockerMigrationRun.findById(candidate.id);
         if (!run) return;
+        if (requestedStop && (
+          run.organizationId !== requestedStop.organizationId || run.mode !== "provider_import" ||
+          !run.recovery.cancelRequested || !CANCELLABLE_MIGRATION_STATUSES.has(run.status)
+        )) return;
         try {
-        const parked = ["awaiting_cutover", "partial", "succeeded", "failed", "rolled_back"].includes(run.status);
-        const artifacts = !!run.recovery?.transferRunTag || !!run.recovery?.targetRunningContainerIds?.length;
-        if (!parked || artifacts) {
-          if (!run.sourceServerId || !run.targetServerId) throw new Error("A migration endpoint is unavailable; reconnect it to recover");
-          if (run.status !== "cutover" && run.recovery?.worker !== "resume" && !parked)
+          const parked = [
+            "awaiting_cutover",
+            "partial",
+            "succeeded",
+            "failed",
+            "rolled_back",
+          ].includes(run.status);
+          if (run.mode === "provider_import") {
             await this.stopTargetDeployment(run.deploymentId);
-          await withMigrationActivity(run.organizationId, run.sourceServerId, run.targetServerId, run.id, async () => {
-            await this.restoreRecoveryArtifacts(run);
-            await this.recoverRun(run);
-          });
-        }
-        await repos.dockerMigrationRun.acknowledgeExecutionFinished(run.id);
-        const ended = await repos.dockerMigrationRun.findById(run.id);
-        if (ended?.status === "rolled_back" && ended.recovery.createdProjectId && ended.recovery.authority) {
-          const ctx = await resolveExecutionAuthority(ended.recovery.authority, `migration:${ended.id}`);
-          await this.cleanupDraft(ctx, ended);
-        }
+            await pauseFailedPlatformImport(run.id);
+            await revokeRailwayImportKey(run.id);
+            if (!parked)
+              await this.transition(run.id, run.recovery.cancelRequested ? "rolled_back" : "failed", {
+                errorMessage:
+                  run.recovery.cancelRequested
+                    ? "Import stopped. Copied data and saved projects were retained."
+                    : "The import was interrupted. Source data and copied destination data were retained. Review the imported projects before starting another import.",
+              });
+            await repos.dockerMigrationRun.acknowledgeExecutionFinished(run.id);
+            return;
+          }
+          const artifacts =
+            !!run.recovery?.transferRunTag || !!run.recovery?.targetRunningContainerIds?.length;
+          if (!parked || artifacts) {
+            if (!run.sourceServerId || !run.targetServerId)
+              throw new Error("A migration endpoint is unavailable; reconnect it to recover");
+            if (run.status !== "cutover" && run.recovery?.worker !== "resume" && !parked)
+              await this.stopTargetDeployment(run.deploymentId);
+            await withMigrationActivity(
+              run.organizationId,
+              run.sourceServerId,
+              run.targetServerId,
+              run.id,
+              async () => {
+                await this.restoreRecoveryArtifacts(run);
+                await this.recoverRun(run);
+              },
+            );
+          }
+          await repos.dockerMigrationRun.acknowledgeExecutionFinished(run.id);
+          const ended = await repos.dockerMigrationRun.findById(run.id);
+          if (
+            ended?.status === "rolled_back" &&
+            ended.recovery.createdProjectId &&
+            ended.recovery.authority
+          ) {
+            const ctx = await resolveExecutionAuthority(
+              ended.recovery.authority,
+              `migration:${ended.id}`,
+            );
+            await this.cleanupDraft(ctx, ended);
+          }
         } catch (error) {
           const message = safeErrorMessage(error);
           errorDiagnostics.warn("platform/engine/modules/migration/migration.orchestrator", `[migration] recovery ${run.id}: ${message}`, error);

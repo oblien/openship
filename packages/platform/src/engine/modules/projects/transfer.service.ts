@@ -1,3 +1,5 @@
+import { assertRouteProtectionTarget } from "../../lib/route-protection";
+import { assertProjectEdgePagesTarget } from "./project-routing-capabilities";
 /**
  * Project transfer service — local <-> Openship Cloud mobility.
  *
@@ -37,7 +39,7 @@ import {
   type SubgraphScope,
 } from "@repo/db";
 import { cloudClient } from "@repo/platform/engine/lib/cloud/client";
-import { AppError } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, AppError, type RoutingConfig } from "@repo/core";
 import { randomUUID } from "node:crypto";
 import { teardownProject, getActiveProjectState } from "@repo/platform/engine/modules/projects/project-teardown";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
@@ -102,6 +104,7 @@ interface ProjectRow {
   clusterId: string | null;
   cloudPromotion: ProjectPromotion | null;
   appTemplateId: string | null;
+  routingConfig: RoutingConfig | null;
 }
 
 async function loadProject(projectId: string, organizationId: string): Promise<ProjectRow | null> {
@@ -114,6 +117,7 @@ async function loadProject(projectId: string, organizationId: string): Promise<P
       clusterId: schema.project.clusterId,
       cloudPromotion: schema.project.cloudPromotion,
       appTemplateId: schema.project.appTemplateId,
+      routingConfig: schema.project.routingConfig,
     })
     .from(schema.project)
     .where(eq(schema.project.id, projectId));
@@ -155,6 +159,8 @@ async function transferProjectToCloudLocked(input: TransferToCloudInput): Promis
   // 1) Pre-flight: project exists in this org and isn't already on cloud.
   const project = await loadProject(input.projectId, input.organizationId);
   if (!project) throw new TransferProjectNotFoundError(input.projectId);
+  await assertRouteProtectionTarget(project, "cloud");
+  assertProjectEdgePagesTarget(project, "cloud");
   assertNotControlPlane(project);
   if (project.workspaceId) {
     throw new TransferAlreadyOnTargetError("cloud");
@@ -316,12 +322,14 @@ async function promoteProjectToCloudLocked(ctx: RequestContext, projectId: strin
     // of a snapshot that did not contain it.
     force: false,
     preserveWebhook: true,
+    failurePolicy: "release_claim",
     validateConfiguration: async () => {
       await assertUnchangedSource(projectId, receipt);
       if (local?.gitOwner && local?.gitRepo && local?.webhookId) {
         await repos.cloudWebhookBinding.upsert({
           organizationId: ctx.organizationId,
           cloudProjectId: projectId,
+          gitProvider: local.gitProvider ?? DEFAULT_GIT_PROVIDER,
           gitOwner: local.gitOwner,
           gitRepo: local.gitRepo,
           gitBranch: local.gitBranch ?? "",

@@ -1,4 +1,5 @@
 import { savedOffer as subscriptionOffer, savedMetadata as subscriptionMetadata } from "../../helpers/saved-cloud-offer";
+import { providerBillingFixture } from "../../helpers/oblien-vm-billing";
 import capacityCatalog from "../../fixtures/oblien-capacity-catalog.json";
 import { monthlyCloudBilling } from "../../helpers/monthly-cloud-offer";
 import managedTransfer from "../../fixtures/oblien-managed-transfer.json";
@@ -60,7 +61,7 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
     }),
   }),
   getOblienClient: () => ({
-    workspaces: { getQuota: provider.quota, get: provider.workspace },
+    vms: { getQuota: provider.quota, get: provider.workspace },
     namespaces: {
       ensure: provider.namespaces,
       get: provider.resourceRead,
@@ -192,8 +193,12 @@ describe("billing through the same SDK and HTTP application operations", () => {
     // Exercise the actual SDK/validator before the shared application operation;
     // a mock entitlement alone missed the provider's newly included transfer.
     const billing = new OblienBillingApi({ clientId: "test-id", clientSecret: "test-secret",
-      fetch: (async url => Response.json(new URL(String(url)).pathname === "/billing/balance"
-        ? monthly.balance : monthly.entitlement)) as typeof fetch });
+      fetch: (async url => {
+        const { pathname } = new URL(String(url));
+        if (pathname === "/v2/billing/balance") return Response.json(providerBillingFixture(monthly.balance));
+        if (pathname === "/v2/billing/entitlement") return Response.json(providerBillingFixture(monthly.entitlement));
+        throw new Error(`Unexpected billing path ${pathname}`);
+      }) as typeof fetch });
     provider.subscriptions.set(selected.namespace!, monthly.subscription);
     provider.entitlement.mockImplementation(async namespace => namespace === selected.namespace
       ? billing.getEntitlement(namespace) : { success: true, namespace, tierId: null, status: "credit_exhausted",
@@ -267,13 +272,13 @@ describe("billing through the same SDK and HTTP application operations", () => {
       data: {
         slug,
         effective_resource_limits: {
-          max_workspaces: 12,
+          max_vms: 12,
           max_total_vcpus: 8,
           max_total_ram_mb: 16384,
           max_total_disk_gb: 256,
         },
         allocated_resource_usage: {
-          workspaces: 0,
+          vms: 0,
           vcpus: 0,
           ram_mb: 0,
           disk_gb: 0,
@@ -631,10 +636,10 @@ describe("billing through the same SDK and HTTP application operations", () => {
     expect(await remote.billing.listPlans({ locale: "ar" })).toEqual(native);
     expect(native.locale).toBe("ar");
     for (const [id, monthlyPrice, monthlyCredits] of [
-      ["hobby", 500, null],
-      ["starter", 2000, null],
-      ["pro", 3900, null],
-      ["team", 9900, null],
+      ["hobby", 1200, null],
+      ["starter", 2400, null],
+      ["pro", 4700, null],
+      ["team", 11900, null],
     ] as const)
       expect(native.plans.find(plan => plan.id === id)).toMatchObject({
         price: { monthly: monthlyPrice, annual: null },
@@ -650,10 +655,10 @@ describe("billing through the same SDK and HTTP application operations", () => {
   });
 
   it.each([
-    ["hobby", 500, 0],
-    ["starter", 2000, 0],
-    ["pro", 3900, 0],
-    ["team", 9900, 0],
+    ["hobby", 1200, 0],
+    ["starter", 2400, 0],
+    ["pro", 4700, 0],
+    ["team", 11900, 0],
   ] as const)("uses the selected tenant and current %s offer without auditing checkout URLs", async (tier, unitAmount, credits) => {
     const owner = await seedOwner(), other = await seedOwner(), c = await clients(owner);
     await db.update(schema.organization).set({ planTierId: "team" }).where(eq(schema.organization.id, other.orgId));
@@ -668,9 +673,9 @@ describe("billing through the same SDK and HTTP application operations", () => {
       expect(input).toMatchObject({
         namespace: managed.namespace,
         kind: "subscription",
-        offer: { reference: `openship:${tier}:v11`, unitAmount, credits, billingMode: "monthly" },
+        offer: { reference: `openship:${tier}:v13`, unitAmount, credits, billingMode: "monthly" },
         billingInterval: "monthly",
-        metadata: { openship_organization: owner.orgId, openship_namespace: managed.namespace, openship_offer_version: "11" },
+        metadata: { openship_organization: owner.orgId, openship_namespace: managed.namespace, openship_offer_version: "13" },
       });
       expect(input).not.toHaveProperty("customer");
       expect(input).not.toHaveProperty("line_items");
@@ -680,6 +685,35 @@ describe("billing through the same SDK and HTTP application operations", () => {
     expect(events.filter(row => row.eventType === "billing:write")).toHaveLength(2);
     expect(events.every(row => row.actorUserId === owner.userId)).toBe(true);
     expect(JSON.stringify(events)).not.toContain("private-session");
+  });
+
+  it("shares annual catalog, custom quotes and exact yearly checkout terms across native and HTTP", async () => {
+    provider.monthlySupport.mockResolvedValue({ ...capacityCatalog, resellerSubscriptionIntervals: ["monthly", "yearly"] });
+    const owner = await seedOwner(), c = await clients(owner);
+    expect((await c.native.listPlans()).annual.enabled).toBe(true);
+    expect(await c.remote.listPlans()).toEqual(await c.native.listPlans());
+    expect((await c.native.listPlans()).plans.find(plan => plan.id === "hobby")?.price).toEqual({ monthly: 1200, annual: 12000 });
+    const resources = { cpuCores: 1, memoryMb: 4096, diskGb: 50 };
+    const annual = await c.native.quoteCustomPlan({ ...resources, interval: "annual" });
+    expect(await c.remote.quoteCustomPlan({ ...resources, interval: "annual" })).toEqual(annual);
+    expect(annual).toMatchObject({ priceCents: 12000, interval: "annual" });
+    const monthly = await c.remote.quoteCustomPlan(resources);
+    for (const client of [c.native, c.remote]) {
+      await expect(client.createSubscription({ planTierId: annual.basePlanTierId, interval: "annual",
+        custom: { resources, quoteReference: monthly.reference }, idempotencyKey: "wrong-interval-checkout" }))
+        .rejects.toMatchObject({ code: "BILLING_QUOTE_CHANGED" });
+    }
+    expect(provider.checkout).not.toHaveBeenCalled();
+    for (const client of [c.native, c.remote]) {
+      await client.createSubscription({ planTierId: annual.basePlanTierId, interval: "annual",
+        custom: { resources, quoteReference: annual.reference }, idempotencyKey: "annual-custom-checkout" });
+    }
+    const workspace = await billingWorkspace(owner);
+    for (const [input] of provider.checkout.mock.calls) expect(input).toMatchObject({
+      namespace: workspace.namespace, kind: "subscription", billingInterval: "yearly",
+      offer: { reference: annual.reference, unitAmount: 12000, credits: 0, billingMode: "monthly" },
+      metadata: { openship_organization: owner.orgId, openship_namespace: workspace.namespace },
+    });
   });
 
   it("enforces membership, billing grants, read-only limits and feature switches before provider calls", async () => {
@@ -698,6 +732,26 @@ describe("billing through the same SDK and HTTP application operations", () => {
       expect((await client.getState()).billing.enabled).toBe(false);
     }
     expect(provider.checkout).not.toHaveBeenCalled();
+    expect(provider.checkout).not.toHaveBeenCalled();
+  });
+
+  it("accepts empty request streams for optional billing actions", async () => {
+    const owner = await seedOwner(), c = await clients(owner);
+    await c.native.getState();
+    const namespace = (await billingWorkspace(owner)).namespace!;
+    provider.subscriptions.set(namespace, {
+      tierId: "hobby", status: "active", billingInterval: "yearly", periodStart: "2026-09-01T00:00:00Z", periodEnd: "2027-09-01T00:00:00Z",
+      cancelAtPeriodEnd: false, canceledAt: null,
+    });
+    for (const endpoint of ["portal", "cancel", "resume"]) {
+      const response = await app.request(`/api/billing/${endpoint}`, {
+        method: "POST", headers: { Authorization: `Bearer ${owner.token}`, "X-Organization-Id": owner.orgId }, body: "",
+      });
+      expect(response.status).toBe(200);
+    }
+    expect(provider.portal).toHaveBeenCalledWith(expect.objectContaining({ namespace }));
+    expect(provider.cancel).toHaveBeenCalledWith(namespace);
+    expect(provider.resume).toHaveBeenCalledWith(namespace);
     expect(provider.checkout).not.toHaveBeenCalled();
   });
 

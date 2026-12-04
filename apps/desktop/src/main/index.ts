@@ -1,5 +1,5 @@
 /**
- * Openship Desktop - Electron main process.
+ * OpenShip Desktop - Electron main process.
  *
  * Flow:
  *   1. App starts → check if onboarding is complete
@@ -26,6 +26,7 @@ import {
   CLOUD_API_URL as DEFAULT_CLOUD_API_URL,
   CLOUD_DASHBOARD_URL as DEFAULT_CLOUD_DASHBOARD_URL,
   DESKTOP_INSTANCE_SCHEME,
+  parseDesktopConnectionCallback,
 } from "@repo/core";
 import {
   type SystemSettings,
@@ -68,7 +69,7 @@ import { InstanceLinkInbox, registerInstanceLinks } from "./instance-links";
  */
 
 interface AppConfig {
-  /** URL of the Openship API server */
+  /** URL of the OpenShip API server */
   apiUrl: string;
   /** URL of the dashboard */
   dashboardUrl: string;
@@ -249,7 +250,14 @@ function notifyInstanceLink() {
 }
 
 const ownsInstance = registerInstanceLinks(app, (value) => {
-  if (instanceLinks.receive(value)) {
+  const callback = parseDesktopConnectionCallback(value);
+  if (callback) {
+    const frame = mainWindow?.webContents.mainFrame;
+    if (frame && isAllowedFrameUrl(frame.url, [getLocalDashboardUrl()])) {
+      frame.send("connection:callback", callback);
+      focusMainWindow();
+    }
+  } else if (instanceLinks.receive(value)) {
     focusMainWindow();
     notifyInstanceLink();
   }
@@ -283,7 +291,7 @@ function createWindow() {
     ...(hasStoredPosition ? { x: bounds?.x, y: bounds?.y } : { center: true }),
     minWidth: 800,
     minHeight: 560,
-    title: "Openship",
+    title: "OpenShip",
     // The app draws its own header row (DesktopChrome in the dashboard), so no
     // platform gets an OS title-bar strip above it.
     //
@@ -515,7 +523,7 @@ app.whenReady().then(async () => {
     } catch (err) {
       observeCaughtError(err, "desktop/main/index");
       dialog.showErrorBox(
-        "Openship failed to start",
+        "OpenShip failed to start",
         err instanceof Error ? err.message : String(err),
       );
       app.quit();
@@ -901,7 +909,7 @@ handleIpc("onboarding:cloud-auth", async () => {
         "Content-Type": "application/json",
         "X-Internal-Token": internalToken,
       },
-      body: JSON.stringify({ nonce, state, code_verifier: codeVerifier }),
+      body: JSON.stringify({ nonce, state, code_verifier: codeVerifier, intent: "sign-in" }),
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) throw new Error("nonce registration failed");
@@ -914,7 +922,7 @@ handleIpc("onboarding:cloud-auth", async () => {
   // it redirects to login first, then back to authorize after auth.
   const callbackUrl = `${getLocalApiUrl()}/api/auth/cloud-callback`;
   const machine = hostname();
-  const cloudAuthUrl = `${CLOUD_DASHBOARD_URL}/authorize?callback=${encodeURIComponent(callbackUrl)}&app=${encodeURIComponent("Openship Desktop")}&machine=${encodeURIComponent(machine)}&state=${encodeURIComponent(state)}&code_challenge=${encodeURIComponent(codeChallenge)}&flow=desktop-cloud`;
+  const cloudAuthUrl = `${CLOUD_DASHBOARD_URL}/authorize?callback=${encodeURIComponent(callbackUrl)}&app=${encodeURIComponent("OpenShip Desktop")}&machine=${encodeURIComponent(machine)}&state=${encodeURIComponent(state)}&code_challenge=${encodeURIComponent(codeChallenge)}&flow=desktop-cloud`;
   shell.openExternal(cloudAuthUrl);
 
   return { ok: true, cloudAuthUrl, nonce };
@@ -1007,7 +1015,7 @@ handleIpc("cloud:connect", async () => {
         "Content-Type": "application/json",
         "X-Internal-Token": internalToken,
       },
-      body: JSON.stringify({ nonce, state, code_verifier: codeVerifier }),
+      body: JSON.stringify({ nonce, state, code_verifier: codeVerifier, intent: "connect" }),
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) throw new Error("nonce registration failed");
@@ -1018,7 +1026,7 @@ handleIpc("cloud:connect", async () => {
 
   const callbackUrl = `${getLocalApiUrl()}/api/auth/cloud-callback`;
   const machine = hostname();
-  const cloudAuthUrl = `${CLOUD_DASHBOARD_URL}/authorize?callback=${encodeURIComponent(callbackUrl)}&app=${encodeURIComponent("Openship Desktop")}&machine=${encodeURIComponent(machine)}&state=${encodeURIComponent(state)}&code_challenge=${encodeURIComponent(codeChallenge)}&flow=desktop-cloud`;
+  const cloudAuthUrl = `${CLOUD_DASHBOARD_URL}/authorize?callback=${encodeURIComponent(callbackUrl)}&app=${encodeURIComponent("OpenShip Desktop")}&machine=${encodeURIComponent(machine)}&state=${encodeURIComponent(state)}&code_challenge=${encodeURIComponent(codeChallenge)}&flow=desktop-cloud`;
   shell.openExternal(cloudAuthUrl);
 
   return { ok: true, cloudAuthUrl, nonce };
@@ -1069,7 +1077,7 @@ handleIpc("onboarding:open-external", (_event, url: string) => {
     errorDiagnostics.warn("desktop/main/index", `[security] refused openExternal for ${url}`);
     return;
   }
-  shell.openExternal(url);
+  return shell.openExternal(url);
 });
 
 handleIpc("onboarding:browse-file", async () => {

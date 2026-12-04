@@ -1,6 +1,8 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { assertLocalHostExecutionAllowed, redactUrlCredentials } from "@repo/core";
 import { spawn } from "node:child_process";
-import { access, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 
@@ -10,9 +12,10 @@ import type { BuildConfig, LogCallback } from "../types";
 
 import { getTarCreateEnv, prepareSourceTarArgs } from "../archive";
 import { assembleGitClone } from "./build-pipeline";
-import { GIT_SUBMODULE_UPDATE_ARGS } from "./git-clone";
+import { exactCommitFetchArgs, GIT_SUBMODULE_UPDATE_ARGS } from "./git-clone";
 import { localGitSshWriter, materializeGitSsh, type GitSshMaterial } from "./git-ssh-material";
 import { generateDockerfile } from "./docker-build-plan";
+import { generatedBuildIgnore } from "./docker-recipes/cache";
 import { dockerfileNeedsBuildKit } from "./docker-buildkit-trace";
 import {
   dockerBuildContextDirectory,
@@ -66,7 +69,8 @@ function spawnGit(
     let stderr = "";
     const emit = opts.onLog;
     const flushLine = (line: string) => {
-      const trimmed = line.trimEnd();
+      // Git echoes the credentialed clone URL on some failures (submodules).
+      const trimmed = redactUrlCredentials(line.trimEnd());
       if (!trimmed) return;
       if (emit) {
         emit({ timestamp: new Date().toISOString(), message: trimmed, level: "info" });
@@ -113,7 +117,7 @@ function spawnGit(
     child.on("close", (code) => {
       clearTimeout(idleTimer);
       if (code === 0) resolve();
-      else reject(new Error(`git exited with code ${code}: ${stderr.trim().slice(-500) || "no stderr"}`));
+      else reject(new Error(`git exited with code ${code}: ${redactUrlCredentials(stderr.trim()).slice(-500) || "no stderr"}`));
     });
   });
 }
@@ -413,6 +417,7 @@ async function cloneGitSource(
   const { cloneUrl, env: gitEnv, credArgs } = assembleGitClone({
     repoUrl: config.repoUrl,
     gitToken: config.gitToken,
+    gitTokenRepositories: config.gitTokenRepositories,
     ssh: sshMaterial,
   });
 
@@ -433,6 +438,21 @@ async function cloneGitSource(
     );
 
     if (config.commitSha) {
+      const fetchArgs = exactCommitFetchArgs(config.commitSha);
+      const commitPresent = await spawnGit(
+        ["-C", targetPath, "cat-file", "-e", `${config.commitSha}^{commit}`],
+        { timeoutMs: GIT_CHECKOUT_IDLE_TIMEOUT_MS, env: gitEnv },
+      ).then(
+        () => true,
+        () => { /* diagnostics-ignore: A nonzero commit presence probe selects the exact fetch; a missing object still fails at checkout. */ return false; },
+      );
+      if (!commitPresent && fetchArgs) {
+        await spawnGit([...credArgs, "-C", targetPath, ...fetchArgs], {
+          timeoutMs: GIT_CLONE_IDLE_TIMEOUT_MS,
+          onLog,
+          env: gitEnv,
+        });
+      }
       await spawnGit([...credArgs, "-C", targetPath, "checkout", config.commitSha], {
         timeoutMs: GIT_CHECKOUT_IDLE_TIMEOUT_MS,
         onLog,
@@ -527,6 +547,7 @@ export async function prepareSourceTree(
   config: BuildConfig,
   opts?: { onLog?: LogCallback; perServiceBuildContexts?: boolean },
 ): Promise<SourceTree> {
+  assertLocalHostExecutionAllowed();
   const contextDir = await mkdtemp(join(tmpdir(), "openship-docker-context-"));
 
   try {
@@ -696,18 +717,34 @@ export async function resolveServiceDockerfile(
       }),
       "utf-8",
     );
+    if (config.buildCache) {
+      const ignoreFile = join(contextDir, ".dockerignore");
+      const info = await lstat(ignoreFile).catch(error => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      // Never follow a repository symlink to read or overwrite a host file.
+      if (!info || info.isFile()) {
+        const contents = info ? await readFile(ignoreFile, "utf8") : "";
+        const temporary = join(contextDir, `.openship-dockerignore-${randomUUID()}`);
+        try {
+          await writeFile(temporary, generatedBuildIgnore(contents));
+          await rename(temporary, ignoreFile);
+        } finally { await rm(temporary, { force: true }); }
+      }
+    }
   }
 
   const dockerfileName = repositoryDockerfileName ?? generatedName;
-  // Read only a repository Dockerfile: a generated recipe is ours and never uses
-  // BuildKit-only syntax, so re-reading it back off disk would be pure cost. A read
+  // Generated recipes require secret mounts independently of the cache setting.
+  // Repository Dockerfiles retain their own syntax-based builder selection. A read
   // failure here must not fail the build — the builder choice is an optimization,
   // and the build itself is about to read the same file.
   const requiresBuildKit = hasRepositoryDockerfile
     ? await readFile(join(buildContextDir, ...dockerfileName.split("/")), "utf-8")
         .then(dockerfileNeedsBuildKit)
         .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker-build-context"); return false; })
-    : false;
+    : true;
   const ignoreContextPath =
     opts?.dockerignorePruned === false
       ? await loadContextIgnore(buildContextDir, contextKeepPaths(dockerfileName))
@@ -716,7 +753,7 @@ export async function resolveServiceDockerfile(
   // walking — the seed `entries` list is queued unconditionally — so the top level
   // has to be filtered here or a `.dockerignore`d root directory would still ship.
   const contextEntries = (await readdir(buildContextDir)).filter(
-    (entry) => !ignoreContextPath?.(entry),
+    (entry) => !/^\.openship-dockerignore-[a-f0-9-]{36}$/.test(entry) && !ignoreContextPath?.(entry),
   );
 
   return {

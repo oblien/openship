@@ -177,6 +177,22 @@ async function seedRow(client: PGlite, table: string, id: string): Promise<void>
       col.column_name === "id" ? `'${id}'` : fillerFor(table, col.column_name, col.data_type),
     );
   }
+  // `servers` has a row-level CHECK (0156 `servers_connection_check`) that a SSH row needs
+  // `ssh_host`, a nullable column the NOT NULL introspection above never fills. The recent
+  // window slides forward with every new migration, so the first one added after 0156 moved
+  // the window's start past it and this seed began failing for a reason unrelated to the new
+  // migration. Fill it whenever the column exists at this point in the chain.
+  if (table === "servers" && !names.includes(`"ssh_host"`)) {
+    const hasSshHost = await client.query<{ n: number }>(
+      `select count(*)::int as n from information_schema.columns
+        where table_schema = 'public' and table_name = 'servers' and column_name = 'ssh_host'`,
+    );
+    if ((hasSshHost.rows[0]?.n ?? 0) > 0) {
+      names.push(`"ssh_host"`);
+      values.push(`'192.0.2.1'`);
+    }
+  }
+
   // `id` may carry a default (so it's excluded above) — force ours in anyway, because
   // the assertions find the row by it.
   if (!names.includes(`"id"`)) {
@@ -252,6 +268,85 @@ describe("migration chain applies to an existing, populated database", () => {
     expect(await appliedMigrations(client)).toBe(total);
   });
 
+  test("consolidates saved images into icon_url and preserves explicit icons and resets on retry", async () => {
+    const cutoff = journal.entries.findIndex((entry) => entry.tag === "0232_project_icon_cleanup");
+    expect(journal.entries[cutoff - 1]?.tag).toBe("0231_project_icon_url");
+    const legacy = migrationsPrefix(cutoff);
+    const { client, db } = await freshDb();
+    try {
+      await migrate(db, { migrationsFolder: legacy });
+      await client.exec(`
+        INSERT INTO organization (id, name) VALUES ('org', 'Existing organization');
+        INSERT INTO project_app (id, organization_id, name, slug, favicon) VALUES
+          ('group', 'org', 'Apps', 'apps', NULL),
+          ('group-icon', 'org', 'Group image', 'group-image', 'https://cdn.example.test/group.svg');
+        INSERT INTO project (id, organization_id, app_id, environment_slug, name, slug, favicon, icon_url) VALUES
+          ('legacy', 'org', 'group', 'legacy', 'Legacy', 'legacy', 'https://app.example.test/favicon.ico', NULL),
+          ('custom', 'org', 'group', 'custom', 'Custom', 'custom', 'https://old.example.test/favicon.ico', 'https://cdn.example.test/custom.svg'),
+          ('empty', 'org', 'group', 'empty', 'Empty', 'empty', NULL, NULL),
+          ('inherited', 'org', 'group-icon', 'inherited', 'Inherited', 'inherited', NULL, NULL);
+      `);
+      const projects = (await client.query<Record<string, unknown>>("SELECT * FROM project ORDER BY id")).rows;
+      const groups = (await client.query<Record<string, unknown>>("SELECT * FROM project_app ORDER BY id")).rows;
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      expect((await client.query("SELECT * FROM project ORDER BY id")).rows).toEqual(
+        projects.map(({ favicon, favicon_checked_at: _, ...project }) => ({
+          ...project,
+          icon_url: project.icon_url ?? favicon ?? (project.app_id === "group-icon" ? "https://cdn.example.test/group.svg" : null),
+        })),
+      );
+      expect((await client.query("SELECT * FROM project_app ORDER BY id")).rows).toEqual(
+        groups.map(({ favicon: _, favicon_checked_at: _checked, ...group }) => group),
+      );
+      await client.exec("UPDATE project SET icon_url = NULL WHERE id = 'legacy'");
+      const customized = (await client.query("SELECT * FROM project ORDER BY id")).rows;
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      expect((await client.query("SELECT * FROM project ORDER BY id")).rows).toEqual(customized);
+      expect(await appliedMigrations(client)).toBe(total);
+    } finally {
+      await client.close();
+      rmSync(legacy, { recursive: true, force: true });
+    }
+  });
+
+  test("adds runtime roles after the applied lifecycle migration without changing existing releases", async () => {
+    const cutoff = journal.entries.findIndex((entry) => entry.tag === "0192_runtime_roles");
+    expect(journal.entries[cutoff - 1]?.tag).toBe("0191_project_lifecycle_operation");
+    const legacy = migrationsPrefix(cutoff);
+    const { client, db } = await freshDb();
+    try {
+      await migrate(db, { migrationsFolder: legacy });
+      await client.exec("SET session_replication_role = replica;");
+      await seedRow(client, "project", SEED_ID);
+      await seedRow(client, "deployment", SEED_ID);
+      const projects = (await client.query<Record<string, unknown>>("SELECT * FROM project")).rows;
+      const deployments = (await client.query<Record<string, unknown>>("SELECT * FROM deployment"))
+        .rows;
+      const applied = (await client.query("SELECT * FROM drizzle.__drizzle_migrations ORDER BY id"))
+        .rows;
+
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      expect((await client.query("SELECT * FROM project")).rows).toEqual(
+        projects.map(({ favicon, favicon_checked_at: _, ...project }) => ({ ...project, roles: null, preview_settings: null, preview_scanned_at: null, build_cache_receipts: null, auto_deploy_cancel_builds: false, icon_url: favicon })),
+      );
+      expect((await client.query("SELECT * FROM deployment")).rows).toEqual(
+        deployments.map((deployment) => ({
+          ...deployment,
+          role_containers: null,
+          role_handover: null,
+        })),
+      );
+      expect((await client.query("SELECT * FROM drizzle.__drizzle_migrations ORDER BY id")).rows.slice(0, applied.length))
+        .toEqual(applied);
+      expect(await appliedMigrations(client)).toBe(total);
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      expect(await appliedMigrations(client)).toBe(total);
+    } finally {
+      await client.close();
+      rmSync(legacy, { recursive: true, force: true });
+    }
+  });
+
   test("upgrades the published Cloud Pages schema without losing project state", async () => {
     const cutoff =
       journal.entries.findIndex((entry) => entry.tag === "0168_cloud_static_hosting") + 1;
@@ -278,7 +373,7 @@ describe("migration chain applies to an existing, populated database", () => {
       expect(await db.select().from(schema.instanceController)).toEqual([]);
       expect(await db.select().from(schema.instanceHandoff)).toEqual([]);
       expect((await client.query("SELECT * FROM project")).rows).toEqual(
-        projects.map((project) => ({ ...project, github_checks: null, runtime_version: null, runtime_image: null })),
+        projects.map(({ favicon, favicon_checked_at: _, ...project }) => ({ ...project, github_checks: null, runtime_version: null, runtime_image: null, lifecycle_operation: null, roles: null, preview_settings: null, preview_scanned_at: null, build_cache_receipts: null, auto_deploy_cancel_builds: false, icon_url: favicon })),
       );
       expect(
         (await client.query("SELECT * FROM drizzle.__drizzle_migrations ORDER BY id")).rows.slice(
@@ -476,11 +571,14 @@ describe("migration chain applies to an existing, populated database", () => {
       expect(managed).toHaveLength(2);
       for (const row of (await selectProjects()).rows) {
         const old = original.find((project) => project.id === row.id)!;
-        const { cloud_workspace_id: _native, cloud_archive_strategy: _archive, ...previous } = old as typeof old & Record<string, unknown>;
+        const { cloud_workspace_id: _native, cloud_archive_strategy: _archive, favicon, favicon_checked_at: _checked, ...previous } = old as typeof old & Record<string, unknown>;
         expect(row).toEqual({
           ...previous,
-          runtime_version: null, runtime_image: null,
+          runtime_version: null, runtime_image: null, roles: null, preview_settings: null, preview_scanned_at: null, build_cache_receipts: null,
+          auto_deploy_cancel_builds: false,
+          icon_url: favicon,
           cloud_promotion: null,
+          lifecycle_operation: null,
           cloud_static_hosting: "pages",
           github_checks: null,
           server_id: previous.workspace_id
@@ -499,6 +597,9 @@ describe("migration chain applies to an existing, populated database", () => {
         workspace_id: null,
         purpose: "deployment",
         ssh_host_key: null,
+        mail_installer_binding: null,
+        gpu_override: null,
+        build_cache_budget_bytes: null,
       })));
       // Repeated startup retains execution IDs and cannot detach a managed project.
       await migrate(db, { migrationsFolder: MIGRATIONS_DIR });

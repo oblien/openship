@@ -6,7 +6,7 @@
  */
 
 import { Hono } from "hono";
-import { MigrationRequestSchemas } from "@repo/contracts";
+import { MigrationRequestSchemas , PlatformMigrationScopedSchemas } from "@repo/contracts";
 import { secureRouter } from "../../lib/secure-router";
 import * as migration from "./migration.controller";
 
@@ -15,6 +15,59 @@ const r = secureRouter(new Hono(), {
   basePath: "/api/migration",
   ids: { server: "serverId" },
 });
+
+r.get(
+  "/platforms/projects",
+  {
+    tag: "settings:admin",
+    collection: true,
+    query: PlatformMigrationScopedSchemas.platformProjects.input,
+    mcp: {
+      description:
+        "List projects accessible to a saved Railway or Vercel connection in this workspace.",
+    },
+  },
+  migration.platformProjects,
+);
+r.post(
+  "/platforms/discover",
+  {
+    tag: "settings:admin",
+    collection: true,
+    body: PlatformMigrationScopedSchemas.discoverPlatform.input,
+    mcp: {
+      description:
+        "Discover a platform environment for migration. Returns configuration names and data requirements, never secret values; does not change source workloads.",
+    },
+  },
+  migration.discoverPlatform,
+);
+r.post(
+  "/platforms/review",
+  {
+    tag: "settings:admin",
+    collection: true,
+    body: PlatformMigrationScopedSchemas.reviewPlatform.input,
+    mcp: {
+      description:
+        "Review selected provider services, destination and data choices. Supply missing environment values here. Does not create projects or deploy.",
+    },
+  },
+  migration.reviewPlatform,
+);
+r.post(
+  "/platforms/import",
+  {
+    tag: "server:write",
+    collection: true,
+    body: PlatformMigrationScopedSchemas.importPlatform.input,
+    mcp: {
+      description:
+        "Import a reviewed platform plan through the shared migration pipeline. Explicitly confirm source writes/workers are paused when required; source resources are never deleted. Poll the returned migration ID.",
+    },
+  },
+  migration.importPlatform,
+);
 
 r.get("/sources", { tag: "server:read", collection: true, mcp: { description: "List reusable migration-only SSH sources in the active organization. These connections cannot host Openship deployments or run general server commands." } }, migration.listSources);
 r.post("/sources/test", { tag: "server:write", collection: true, body: MigrationRequestSchemas.source, mcp: { description: "Verify a public SSH migration source using a password or uploaded private key. Returns its host fingerprint; does not save credentials or modify workloads." } }, migration.testSource);
@@ -47,7 +100,20 @@ r.post("/project", { tag: "server:write", collection: true, mcp: { description: 
 // Migration run status, live progress, and the opt-in destructive cutover.
 r.get("/migrations/:id", { tag: "server:read", collection: true, mcp: { description: "Read migration state, saved progress, logs and pendingPrompt. When awaiting_cutover, review target health/routing before confirmation. A partial run can be resumed; polling never starts another migration." } }, migration.getMigration);
 r.get("/migrations/:id/stream", { tag: "server:read", collection: true, mcpExcluded: "SSE transport for live progress. Use the resource’s JSON status/log tools over MCP, or an authenticated HTTP client for streaming." }, migration.streamMigration);
-r.post("/migrations/:id/cutover", { tag: "server:write", collection: true, mcp: { description: "Confirm migration cutover using the returned confirmationToken. kill:true destroys original containers. False retains them: external cross-server imports restart previously running sources; existing project moves and same-server imports leave them stopped. Source volumes remain. Failed destructive cutover can only resume that same choice.", destructive: true }, body: MigrationRequestSchemas.cutover }, migration.confirmCutover);
+r.post(
+  "/migrations/:id/cutover",
+  {
+    tag: "server:write",
+    collection: true,
+    mcp: {
+      description:
+        "Confirm migration cutover using the returned confirmationToken. kill:true destroys original containers. False retains them: external cross-server imports restart previously running sources; existing project moves and same-server imports leave them stopped. For external cross-server imports, kill:false with restartOriginals:false explicitly finishes without contacting either host or changing containers/volumes; pending transfer/recovery work must be resolved first. Source volumes remain. Failed destructive cutover can only resume that same choice.",
+      destructive: true,
+    },
+    body: MigrationRequestSchemas.cutover,
+  },
+  migration.confirmCutover,
+);
 // Abort an in-flight migration (kills the transfer + rolls back).
 r.post("/migrations/:id/cancel", { tag: "server:write", collection: true, mcp: { description: "Cancel an in-flight migration and request rollback of target changes. Poll until rollback finishes. Not available after awaiting_cutover or terminal completion; use explicit cutover at that point." } }, migration.cancelMigration);
 r.post("/migrations/:id/respond", { tag: "server:write", collection: true, mcp: { description: "Answer the migration’s current pendingPrompt with its promptId and an offered action ID. Use the run’s actual options and expiry; do not invent takeover decisions." }, body: MigrationRequestSchemas.respond }, migration.respondMigration);

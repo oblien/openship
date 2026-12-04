@@ -1,37 +1,40 @@
 # syntax=docker/dockerfile:1
-FROM --platform=$BUILDPLATFORM golang:1.26.4-bookworm AS actions-runner
+ARG NODE_IMAGE=node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS node-build
+FROM --platform=$BUILDPLATFORM golang:1.26.9-bookworm AS actions-runner
 WORKDIR /runner
 COPY packages/actions-runner/go.mod packages/actions-runner/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY packages/actions-runner/ ./
+COPY --from=node-build /usr/local/bin/node /usr/local/bin/node
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    apt-get update && apt-get install -y --no-install-recommends nodejs \
- && node build.mjs
+    node build.mjs
 
-# ─── Build stage ────────────────────────────────────────
-# Keep both stages on .bun-version; runtime tests cover private-CA HTTPS and async WebSocket upgrades.
-FROM oven/bun:1.3.14 AS builder
+# ─── Dependencies ───────────────────────────────────────
+# Keep the dependency installer on .bun-version.
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS dependencies
 WORKDIR /app
 
-COPY package.json bun.lock pnpm-workspace.yaml ./
-COPY tsconfig.base.json ./
+COPY package.json bun.lock bunfig.toml pnpm-workspace.yaml ./
+# Preserve workspace paths without making installation depend on source edits.
+# Email's postinstall also installs its two nested packages.
+COPY --parents apps/*/package.json packages/*/package.json apps/email/*/package.json apps/email/*/bun.lock ./
 COPY patches/ ./patches/
-COPY packages/ ./packages/
-COPY apps/ ./apps/
-COPY --from=actions-runner /runner/dist ./packages/actions-runner/dist
-
-# The build died in "Resolving dependencies" — bun's network metadata resolution
-# for the whole monorepo, slow enough to trip the build's idle timeout.
-# --frozen-lockfile skips resolution entirely (installs straight from bun.lock),
-# and the BuildKit cache mount reuses bun's download store across builds so a
-# rebuild doesn't re-fetch the graph. (Cache mount needs BuildKit — Compose v2
-# enables it by default.)
+COPY vendor/ ./vendor/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
-    bun install --frozen-lockfile \
- && cd apps/api && bun run build
+    bun install --frozen-lockfile
+
+# ─── Build stage ────────────────────────────────────────
+FROM dependencies AS builder
+COPY tsconfig.base.json ./
+COPY packages/ ./packages/
+COPY apps/api/ ./apps/api/
+COPY apps/email/engine/ ./apps/email/engine/
+COPY --from=actions-runner /runner/dist ./packages/actions-runner/dist
+RUN cd apps/api && bun run build
 
 # ─── Production stage ──────────────────────────────────
-FROM oven/bun:1.3.14 AS runner
+FROM ${NODE_IMAGE} AS runner
 WORKDIR /app
 
 # Remote-server management from the containerized control plane:
@@ -46,24 +49,13 @@ WORKDIR /app
 #     — so a containerized install could not deploy a private repo at all unless
 #     the server had its own credential. It is a build dependency of the control
 #     plane, not an optional extra.
-#   • ca-certificates — the TRUST STORE that `git` needs and `bun` does not.
-#     Bun embeds its own CA bundle, so every API call (repo listing, token mint,
-#     GitHub REST) worked from this image while `git clone https://…` died with
-#     `server certificate verification failed. CAfile: none CRLfile: none` —
-#     libcurl looks for a bundle ON DISK and this base image ships none. It is a
-#     Recommends of `git`, so `--no-install-recommends` (rightly kept, for
-#     everything else) is exactly what dropped it. Naming it explicitly means the
-#     flag can't take it away again. Symptom to recognise: authenticated in the
-#     UI, repos listing fine, every clone failing at the TLS handshake — before
-#     any credential is even presented.
+#   • ca-certificates provides the OS trust store used by git and SSH helpers.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-client rsync git ca-certificates \
+ && apt-get install -y --no-install-recommends openssh-client rsync git ca-certificates util-linux \
  && rm -rf /var/lib/apt/lists/*
 
-# @repo/* are TypeScript-SOURCE workspace packages (package.json main =
-# src/index.ts) resolved via the ROOT package.json "workspaces" field — there
-# is NO node_modules/@repo; bun points straight at packages/*. tsup externalizes
-# them (dist does `import { repos } from "@repo/db"`), so the runner MUST ship
+# @repo/* exports TypeScript source through workspace links under packages/.
+# tsup leaves those imports external, so the runner must ship
 # the whole workspace, not just apps/api/dist:
 #   • root manifests (the "workspaces" field is what resolves @repo/*)
 #   • packages/ — incl. packages/db/drizzle, which the DB client auto-migrates
@@ -72,9 +64,10 @@ RUN apt-get update \
 #   • the compiled apps/api/dist (+ apps/api/package.json)
 # Copying only apps/api/dist + node_modules (the previous version) made
 # @repo/db unresolvable and the API crashed on startup.
+# Keep this large, stable layer independent of application source and compilation.
+COPY --from=dependencies /app/node_modules ./node_modules
 COPY --from=builder /app/package.json /app/bun.lock /app/pnpm-workspace.yaml /app/tsconfig.base.json ./
 COPY --from=builder /app/packages ./packages
-COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/apps/api ./apps/api
 # The iRedMail engine is DATA, not code: mail setup step 7 tars this tree and
 # stages it onto the target box (see resolveLocalEngineDir). Without it the
@@ -83,4 +76,5 @@ COPY --from=builder /app/apps/email/engine ./apps/email/engine
 
 ENV NODE_ENV=production
 EXPOSE 4000
-CMD ["bun", "run", "apps/api/dist/index.js"]
+# tsx loads the TypeScript workspace packages that tsup leaves external.
+CMD ["node", "--import", "tsx", "apps/api/dist/index.js"]

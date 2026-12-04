@@ -1,3 +1,4 @@
+import { isCustomerServer } from "../billing/management.service";
 /**
  * Project CRUD service - create, read, update, list, ensure.
  */
@@ -12,8 +13,7 @@ import {
   type Project,
   type Server,
 } from "@repo/db";
-import {
-  slugify,
+import { DEFAULT_GIT_PROVIDER, isImageUrl, slugify,
   runtimeProjectUpdate,
   assertRuntimeVersionTarget,
   AppError,
@@ -31,15 +31,19 @@ import {
   validateReleaseRepository,
   validateReleaseVersionUrl,
   isBehind,
+  digestSha,
   GITHUB_REPO,
+  gitRepositoryUrl,
   normalizeRollbackWindow,
   normalizeAliasStrict,
   aliasConflictsWithSiblings,
   normalizeFramework,
   isServicesFramework,
+  missingBuildCommands,
   resolveWorkload,
   resolveGitHubDeploymentChecks,
   toWorkloadType,
+  parseOpenshipConfig,
   type ReleaseSource,
   type UpdatableIdentity,
   type WorkloadType,
@@ -53,22 +57,12 @@ import {
   readApiVersion,
 } from "../../lib/release-resolver";
 import { resolveLatestImageDigest } from "../../lib/image-registry";
-import { normalizeProjectRootDirectory } from "../../lib/project-root-detector";
 import { env } from "../../config/index";
 import { assertResourceInOrg } from "../../lib/resource-access";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
-import {
-  resolveDefaultBranch,
-  getBranch,
-  compareCommits,
-  getLatestCommit,
-  getWebhookStrategy,
-  resolveWebhookStrategy,
-} from "../github/github.service";
-import { projectMatchesChanges } from "../github/webhook-changed-files";
-import { getInstallationIdByOrg, resolveInstallUrl } from "../github/github.auth";
-import { hasActiveGitHubSource, resolveGitHubWebBaseUrl } from "../github/github-source.service";
-import { domainWebhookUrl } from "../../lib/public-url";
+import { getGitProvider, requireGitCapability, hasProjectRepository, gitRepository, projectGitProvider, projectRepository } from "../git/provider";
+import type { GitWebhookStrategy } from "../git/capabilities";
+import { resolveProjectChangeImpact } from "../git/project-change-impact";
 import { ensureSharedWebhook, findSharedWebhookId } from "./project-git-webhook";
 import {
   deriveNextProjectRouteState,
@@ -84,6 +78,9 @@ import { applyProjectRouting } from "../domains/routing-apply.service";
 import { markRoutingWarning, syncProjectManagedEdge } from "./project-runtime.service";
 import { normalizeStoredPublicEndpoints, publicEndpointHostname } from "../../lib/public-endpoints";
 import { resolveDeploymentEnvironment } from "../deployments/deployment-environment";
+import { projectToClass } from "../deployments/deployment-class";
+import { isMultiServiceProject } from "../deployments/compose/project-services";
+import { isMaterializedAppRow } from "../services/materialized-app-row";
 import { assertFreeEndpointsAllowed, composeEndpointChanges } from "../../lib/free-domain-guard";
 import { currentPlanTier, planProjectLimit, PlanUpgradeRequiredError } from "../../lib/plan-guard";
 import { assertValidCustomDomains, customHostnamesOf } from "../../lib/custom-domain-guard";
@@ -104,17 +101,63 @@ import { requireOrgServer } from "../../lib/server-target";
 import { resolveCloudProjectServer, requireCloudWorkspace } from "../../lib/cloud-workspace-scope";
 export { resolveProjectDeployTarget } from "./project-deploy-target";
 
+/**
+ * Reject explicitly blank required commands before saving the rest of an edit.
+ * Unrelated edits to an incomplete draft remain possible. Service-first projects
+ * validate their own recipes at deployment; adding a sidecar does not exempt the app.
+ */
+async function assertBuildCommandUpdate(
+  project: Project,
+  changes: Record<string, unknown>,
+  incomingCommandOwner?: "project" | "services",
+) {
+  if (changes.installCommand === undefined && changes.startCommand === undefined) return;
+  const next = { ...project, ...changes };
+  if (incomingCommandOwner === "services" || isMultiServiceProject(next)) return;
+  const missing = missingBuildCommands({
+    ...next,
+    ...projectToClass(next),
+    hasBuild: next.hasBuild ?? true,
+  }).filter((field) => changes[field] !== undefined);
+  if (!missing.length) return;
+  // An authoritative incoming app list replaces the saved monorepo topology.
+  if (incomingCommandOwner === undefined) {
+    const services = await repos.service.listByProject(project.id);
+    if (
+      services.some(
+        (service) =>
+          service.enabled !== false &&
+          service.kind === "monorepo" &&
+          !isMaterializedAppRow(project, service),
+      )
+    ) return;
+  }
+  const fields = missing.map((field) =>
+    field === "installCommand" ? "Install command" : "Start command",
+  );
+  throw new ValidationError(
+    `${fields.join(" and ")} cannot be empty for this build configuration. Enter the required commands in Configuration before saving.`,
+  );
+}
+
 /** A retention edit and its cleanup share the admission lock. A concurrent
  * increase/pin must not race a sweep operating on the previous policy. */
 async function persistProjectFields(projectId: string, update: Record<string, unknown>) {
   const save = async () => {
+    if ("routingConfig" in update) {
+      // Source/wizard/proxy edits do not own maintenance intent. Read under the
+      // same lock as the pages writer so a stale form cannot turn it off.
+      const current = await repos.project.findById(projectId);
+      if (current?.routingConfig?.edgePages)
+        update.routingConfig = { ...(update.routingConfig as object | null), edgePages: current.routingConfig.edgePages };
+    }
     await repos.project.update(projectId, update);
     if (update.rollbackWindow !== undefined) {
       const { reconcileProjectRetentionSafe } = await import("../deployments/rollback/rollback-orchestrator");
       await reconcileProjectRetentionSafe(projectId);
     }
   };
-  return update.rollbackWindow !== undefined ? withProjectRuntimeLock(projectId, save) : save();
+  return update.rollbackWindow !== undefined || "routingConfig" in update ? withProjectRuntimeLock(projectId, save) : save();
 }
 
 /**
@@ -175,6 +218,7 @@ export { deploymentIsBlocked, deploymentRoutingUnsynced };
 // Same reason: the run→payload projection is an allowlist that must be readable and
 // testable without this file's graph. See the module doc for what it deliberately drops.
 import { readActiveMigration } from "./active-migration";
+import { loadProjectRuntimeHealth } from "./project-runtime-health";
 
 /**
  * Is a live migration even POSSIBLE for a project on this instance?
@@ -300,7 +344,9 @@ export async function enrichProject(p: Project) {
   // that renders a project — cards, sidebar, the page header, its own Advanced tab — already
   // reads this payload. Anywhere else would be a second thing to fetch and a second place
   // for the answer to disagree.
-  const activeMigration = await loadActiveMigration(p.id);
+  const [activeMigration, runtimeHealth] = await Promise.all([
+    loadActiveMigration(p.id), loadProjectRuntimeHealth([p]),
+  ]);
 
   return {
     ...p,
@@ -308,6 +354,7 @@ export async function enrichProject(p: Project) {
     serverId,
     serverName,
     activeMigration,
+    runtimeUnhealthy: (runtimeHealth.get(p.id)?.length ?? 0) > 0,
     ...readEnabled(p),
     ...readActiveDeploymentSummary(activeDep),
     resources: encodeResources(production, build, p.sleepMode ?? "auto_sleep", p.port ?? 3000, {
@@ -325,7 +372,8 @@ export async function enrichProject(p: Project) {
  *
  * Per-project query count: 0 (data is pre-fetched).
  * Total SQL cost: 1 (deployment.findManyById) + 1 (server.getMany) + 1
- * (dockerMigrationRun.findActiveForProjects, self-hosted only).
+ * (dockerMigrationRun.findActiveForProjects, self-hosted only) + 1
+ * (serviceIncident.listOpenForActiveProjects, self-hosted only).
  */
 export async function enrichProjectsBatch(
   projects: Project[],
@@ -356,7 +404,9 @@ export async function enrichProjectsBatch(
   // ONE statement for every project's live run, so the "Migrating" pill on a list of 50
   // projects costs a query rather than 50. The map is empty on cloud (no migrations there)
   // and on any failure — a lookup for a status pill must never fail a project list.
-  const activeMigrations = await loadActiveMigrations(projects.map((p) => p.id));
+  const [activeMigrations, runtimeHealth] = await Promise.all([
+    loadActiveMigrations(projects.map((p) => p.id)), loadProjectRuntimeHealth(projects),
+  ]);
 
   return projects.map((p) => {
     const production = p.resources as ResourceConfig | null;
@@ -379,6 +429,7 @@ export async function enrichProjectsBatch(
       serverId,
       serverName,
       activeMigration: readActiveMigration(activeMigrations.get(p.id)),
+      runtimeUnhealthy: (runtimeHealth.get(p.id)?.length ?? 0) > 0,
       ...readEnabled(p),
       ...readActiveDeploymentSummary(activeDep),
       resources: encodeResources(production, build, p.sleepMode ?? "auto_sleep", p.port ?? 3000, {
@@ -388,9 +439,6 @@ export async function enrichProjectsBatch(
   });
 }
 
-function projectGitUrl(owner?: string | null, repo?: string | null) {
-  return owner && repo ? `https://github.com/${owner}/${repo}.git` : undefined;
-}
 
 /** Validate and normalize one complete release source before it can become a
  * project's source identity. Keeping this at the service boundary means create,
@@ -568,8 +616,8 @@ function resolveProjectSource(data: TCreateProjectBody) {
     safeLocalPath,
     gitOwner,
     gitRepo,
-    gitProvider: isRelease ? "release" : safeLocalPath ? "local" : (data.gitProvider ?? "github"),
-    gitUrl: projectGitUrl(gitOwner, gitRepo),
+    gitProvider: isRelease ? "release" : safeLocalPath ? "local" : (data.gitProvider ?? DEFAULT_GIT_PROVIDER),
+    gitUrl: gitRepositoryUrl(data.gitProvider, gitOwner, gitRepo),
     releaseSource,
   };
 }
@@ -589,6 +637,23 @@ function normalizeComposePath(value: string | null | undefined): string | null {
   return value?.trim() ? value.trim() : null;
 }
 
+/**
+ * Roles enter through the same rules as `openship.json`'s `roles`: run the value
+ * through the config parser so a hand-built request cannot persist what a repo
+ * file could not declare. undefined = not sent (leave unchanged / create NULL),
+ * null and [] pass through as given. The parsed result is what gets stored, so
+ * it never carries the preset-only `when`/`unless` fields.
+ */
+function validateRoles(roles: unknown): TCreateProjectBody["roles"] {
+  if (roles === undefined || roles === null) return roles;
+  const { config, errors } = parseOpenshipConfig({ roles });
+  if (errors.length > 0) {
+    throw new ValidationError(`Invalid roles: ${errors.join("; ")}`);
+  }
+  // parseRoles rejects kind "web", so the result fits the wire shape.
+  return (config?.roles ?? []) as NonNullable<TCreateProjectBody["roles"]>;
+}
+
 function environmentNameFromSlug(slug: string) {
   return (
     slug
@@ -605,7 +670,7 @@ async function ensureProjectApp(data: ResolvedCreateProjectBody, slug: string, o
   return withProjectCreationLock(organizationId, async () => {
     let app = await repos.projectGroup.findBySlugInOrg(organizationId, slug);
     if (app) return { app, created: false };
-    await assertProjectQuota(organizationId, data.workspaceId ?? null);
+    await assertProjectQuota(organizationId, data.workspaceId ?? null, data.serverId);
 
     const source = resolveProjectSource(data);
 
@@ -713,8 +778,9 @@ function buildProductionProjectInput(
     gitUrl: source.gitUrl,
     releaseSource: source.releaseSource,
     installationId: data.installationId,
-    autoDeploy: !!(env.CLOUD_MODE && source.gitOwner && source.gitRepo),
+    autoDeploy: !!(env.CLOUD_MODE && data.installationId && source.gitOwner && source.gitRepo),
     githubChecks: data.githubChecks,
+    autoDeployCancelBuilds: data.autoDeployCancelBuilds,
     framework: normalizeFramework(data.framework),
     packageManager: data.packageManager ?? "npm",
     installCommand: data.installCommand,
@@ -730,6 +796,9 @@ function buildProductionProjectInput(
     // undefined (not declared) leaves the column NULL = no release phase, which
     // is what every project did before the phase existed.
     releaseCommands: data.releaseCommands ?? null,
+    // undefined (not declared) leaves the column NULL = web only, which is what
+    // every project was before roles existed.
+    roles: data.roles ?? null,
     buildImage: data.buildImage,
     runtimeVersion: data.runtimeVersion,
     runtimeImage: data.runtimeImage,
@@ -771,6 +840,12 @@ function buildProductionProjectInput(
   };
 }
 
+function assertUniqueMonorepoNames(data: EnsureProjectBody): void {
+  const names = data.monorepoApps?.map((app) => app.name) ?? [];
+  if (new Set(names).size !== names.length)
+    throw new ValidationError("Each monorepo app must have a unique name.");
+}
+
 async function persistMonorepoApps(projectId: string, data: TCreateProjectBody): Promise<void> {
   if (data.projectType !== "monorepo" || !data.monorepoApps?.length) return;
 
@@ -785,9 +860,7 @@ async function persistMonorepoApps(projectId: string, data: TCreateProjectBody):
   const needsRows =
     data.monorepoApps.some((app) => hasMaskedValue(app.environment)) ||
     customHostnamesOf(data.monorepoApps).length > 0;
-  const storedRows = needsRows
-    ? await repos.service.listByProjectKind(projectId, "monorepo").catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return []; })
-    : [];
+  const storedRows = needsRows ? await repos.service.listByProjectKind(projectId, "monorepo") : [];
   const storedEnvByName = new Map<string, Record<string, string>>(
     storedRows.map((row) => [row.name, (row.environment as Record<string, string> | null) ?? {}]),
   );
@@ -806,6 +879,7 @@ async function persistMonorepoApps(projectId: string, data: TCreateProjectBody):
       startCommand: app.startCommand ?? null,
       outputDirectory: app.outputDirectory ?? null,
       port: app.port ?? null,
+      publicEndpoints: app.publicEndpoints,
       enabled: app.enabled ?? true,
       exposed: app.exposed ?? true,
       exposedPort: app.port != null ? String(app.port) : null,
@@ -903,6 +977,9 @@ async function createProductionProject(
   // Reject incompatible runtime settings before any group/project insert.
   assertRuntimeVersionTarget(data);
   data = { ...data, ...runtimeProjectUpdate(null, data) };
+  // Same rules as openship.json; before any group/project insert.
+  const roles = validateRoles(data.roles);
+  if (roles !== undefined) data = { ...data, roles };
   // The project type is derived from persisted service rows. Accepting an
   // explicit monorepo without app metadata creates a different project from
   // the one requested (including CLI --type monorepo). Reject before writes.
@@ -925,7 +1002,7 @@ async function createProductionProject(
   }
   // Workspace ownership is always derived from the selected server.
   data = { ...data, workspaceId: undefined };
-  if (env.CLOUD_MODE || selectedServer?.workspaceId) {
+  if ((env.CLOUD_MODE && !await isCustomerServer(organizationId, selectedServer?.id)) || selectedServer?.workspaceId) {
     const { workspace, server } = await resolveCloudProjectServer(organizationId, data.serverId);
     if (workspace) {
       if (!ctx) throw new AppError("Workspace placement requires an authenticated execution context", 403, "CLOUD_WORKSPACE_ACCESS_REQUIRED");
@@ -954,15 +1031,16 @@ async function createProductionProject(
   // force-enables autoDeploy. Same shape as every other gate we have had to move:
   // put it where the row is written, not on one of the roads leading there.
   // (linkProjectRepo resolves it server-side on its own path.)
-  if (
-    env.CLOUD_MODE ||
-    getWebhookStrategy() === "app" ||
-    (await hasActiveGitHubSource(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return false; }))
-  ) {
-    const owner = data.gitOwner?.trim();
-    data.installationId = owner
-      ? ((await getInstallationIdByOrg(organizationId, owner)) ?? undefined)
-      : undefined;
+  if (hasProjectRepository(data)) {
+    const provider = getGitProvider(data.gitProvider ?? DEFAULT_GIT_PROVIDER);
+    if (await provider.connections.managesInstallations(organizationId)) {
+      data.installationId =
+        (await provider.connections.installation(organizationId, data.gitOwner!.trim())) ?? undefined;
+    } else if (env.CLOUD_MODE) {
+      data.installationId = undefined;
+    }
+  } else {
+    data.installationId = undefined;
   }
 
   // Atomic free-domain gate — same rule and shape as updateProject. When the
@@ -1057,7 +1135,7 @@ export async function createServicesProjectWithId(opts: {
       gitProvider: opts.gitProvider ?? undefined,
       gitOwner: opts.gitOwner ?? undefined,
       gitRepo: opts.gitRepo ?? undefined,
-      gitUrl: projectGitUrl(opts.gitOwner, opts.gitRepo),
+      gitUrl: gitRepositoryUrl(opts.gitProvider, opts.gitOwner, opts.gitRepo),
     });
     return { group, slug };
   });
@@ -1073,11 +1151,11 @@ export async function createServicesProjectWithId(opts: {
       environmentName: "Production",
       environmentSlug: "production",
       environmentType: "production",
-      gitProvider: opts.gitProvider ?? "github",
+      gitProvider: opts.gitProvider ?? DEFAULT_GIT_PROVIDER,
       gitOwner: opts.gitOwner ?? undefined,
       gitRepo: opts.gitRepo ?? undefined,
       gitBranch: opts.gitBranch ?? "main",
-      gitUrl: projectGitUrl(opts.gitOwner, opts.gitRepo),
+      gitUrl: gitRepositoryUrl(opts.gitProvider, opts.gitOwner, opts.gitRepo),
       autoDeploy: !!opts.autoDeploy,
       framework: "unknown", // services project — the stack lives on each service row
       packageManager: "npm",
@@ -1099,7 +1177,7 @@ export async function createServicesProjectWithId(opts: {
 }
 
 /**
- * Link a GitHub repo to a project — the reusable core of the `linkRepo`
+ * Link a Git repository to a project — the reusable core of the `linkRepo`
  * controller, callable WITHOUT a Hono Context (the migration orchestrator links
  * a repo to a freshly-adopted project, and it only has a RequestContext). Sets
  * the project's git fields, resolves the default branch, registers a push
@@ -1117,7 +1195,7 @@ export type LinkProjectRepoOutcome =
 export async function linkProjectRepo(
   ctx: RequestContext,
   projectId: string,
-  input: { owner: string; repo: string; branch?: string; installationId?: number },
+  input: { owner: string; repo: string; branch?: string; installationId?: number; provider?: string },
 ): Promise<LinkProjectRepoOutcome> {
   const { organizationId } = ctx;
   const owner = input.owner?.trim();
@@ -1135,13 +1213,21 @@ export async function linkProjectRepo(
         return { ok: false, code: "not_found" } as const;
       }
 
-      const sourceWebBaseUrl = await resolveGitHubWebBaseUrl(organizationId, owner).catch(
-        (diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; },
-      );
-      const gitUrl = sourceWebBaseUrl
-        ? `${sourceWebBaseUrl.replace(/\/+$/, "")}/${owner}/${repo}.git`
-        : projectGitUrl(owner, repo);
-      const defaultBranch = await resolveDefaultBranch(ctx, owner, repo, input.branch);
+      const provider = getGitProvider(input.provider ?? DEFAULT_GIT_PROVIDER);
+      const ref = { provider: provider.id, namespace: owner, name: repo };
+      const repository = gitRepository(ctx, ref);
+      await repository.assertAccess("read");
+      const strategy = await provider.connections.strategy(project!, organizationId);
+      const installationId = strategy === "app"
+        ? await provider.connections.installation(organizationId, owner)
+        : null;
+      if (strategy === "app" && !installationId) {
+        const install = await provider.connections.installUrl(ctx);
+        return { ok: false, code: "app_not_installed", owner, installUrl: install.url };
+      }
+      const info = await repository.info();
+      const gitUrl = await provider.cloneUrl(organizationId, ref) ?? info.clone_url;
+      const defaultBranch = input.branch?.trim() || info.default_branch;
       // A project_app is one source identity even if an old/partial write left its
       // environments inconsistent. Linking Git converges the whole group, so clear
       // release-only class overrides when ANY sibling still carries that source.
@@ -1152,7 +1238,7 @@ export async function linkProjectRepo(
         : isReleaseProvider(project!.gitProvider);
 
       const gitFields: Record<string, unknown> = {
-        gitProvider: "github",
+        gitProvider: provider.id,
         gitOwner: owner,
         gitRepo: repo,
         gitBranch: defaultBranch,
@@ -1175,15 +1261,8 @@ export async function linkProjectRepo(
         autoDeploy: false,
       };
 
-      const strategy = await resolveWebhookStrategy(project!, organizationId);
-
       if (strategy === "app") {
-        const resolvedInstId = await getInstallationIdByOrg(organizationId, owner);
-        if (!resolvedInstId) {
-          const install = await resolveInstallUrl(ctx);
-          return { ok: false, code: "app_not_installed", owner, installUrl: install.url };
-        }
-        gitFields.installationId = resolvedInstId;
+        gitFields.installationId = installationId;
         gitFields.autoDeploy = true;
       } else if (strategy === "domain" || strategy === "repo") {
         // Register/reuse the repo webhook via the SHARED reconciler (org+repo scoped,
@@ -1192,8 +1271,10 @@ export async function linkProjectRepo(
         // A failure just means no auto-deploy yet; the link still succeeds and the
         // user can enable it later.
         const webhookUrl =
-          strategy === "domain" ? domainWebhookUrl(project!.webhookDomain!) : undefined;
-        const hookId = await ensureSharedWebhook(ctx, project!, owner, repo, webhookUrl).catch(
+          strategy === "domain"
+            ? await requireGitCapability(provider.connections.domainWebhookUrl, "domain webhooks")(project!.webhookDomain!)
+            : undefined;
+        const hookId = await ensureSharedWebhook(ctx, project!, ref, webhookUrl).catch(
           (diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; },
         );
         if (hookId) {
@@ -1204,25 +1285,25 @@ export async function linkProjectRepo(
 
       if (project!.groupId) {
         const sharedGitFields = {
-          gitProvider: "github",
+          gitProvider: provider.id,
           gitOwner: owner,
           gitRepo: repo,
           gitUrl,
           installationId:
             typeof gitFields.installationId === "number"
               ? gitFields.installationId
-              : (input.installationId ?? null),
+              : null,
           releaseSource: null,
           localPath: null,
           sourceKind: null,
           ...(leavingReleaseSource
             ? { buildKind: null, hasBuild: true, runtimeMode: null, startCommand: null }
             : {}),
-          webhookId: typeof gitFields.webhookId === "number" ? gitFields.webhookId : null,
+          webhookId: typeof gitFields.webhookId === "string" ? gitFields.webhookId : null,
           autoDeploy: Boolean(gitFields.autoDeploy),
         };
         await repos.project.updateSourceByApp(project!.groupId, sharedGitFields, {
-          gitProvider: "github",
+          gitProvider: provider.id,
           gitOwner: owner,
           gitRepo: repo,
           gitUrl,
@@ -1447,8 +1528,8 @@ async function findProjectByAppSlug(
  * Exported for the project CLONE: a duplicate is a new project and must count like one, or
  * "duplicate" becomes the way around the cap.
  */
-export async function assertProjectQuota(organizationId: string, workspaceId?: string | null): Promise<void> {
-  if (!env.CLOUD_MODE) {
+export async function assertProjectQuota(organizationId: string, workspaceId?: string | null, serverId?: string | null): Promise<void> {
+  if (!env.CLOUD_MODE || await isCustomerServer(organizationId, serverId)) {
     const { total } = await repos.projectGroup.listByOrganization(organizationId, {
       page: 1,
       perPage: 1,
@@ -1483,6 +1564,7 @@ export async function withProjectCreationLock<T>(organizationId: string, create:
 }
 
 export async function ensureProject(data: EnsureProjectBody, organizationId: string, ctx?: RequestContext, options?: { mustCreate: true }) {
+  assertUniqueMonorepoNames(data);
   const nameSlug = slugify(data.name);
   const desiredSlug = data.slug || nameSlug;
 
@@ -1536,6 +1618,7 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     if (data.composePath !== undefined) update.composePath = normalizeComposePath(data.composePath);
     if (data.startCommand !== undefined) update.startCommand = data.startCommand;
     if (data.releaseCommands !== undefined) update.releaseCommands = data.releaseCommands;
+    if (data.roles !== undefined) update.roles = validateRoles(data.roles);
     if (data.buildImage !== undefined) update.buildImage = data.buildImage;
     Object.assign(update, runtimeProjectUpdate(project, data));
     assertRuntimeVersionTarget({ ...project, ...data, ...update });
@@ -1589,6 +1672,15 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
       update.rollbackWindow =
         data.rollbackWindow === null ? null : normalizeRollbackWindow(data.rollbackWindow);
     }
+
+    let incomingCommandOwner: "project" | "services" | undefined;
+    if (data.projectType === "monorepo" && data.monorepoApps?.length) {
+      incomingCommandOwner = data.monorepoApps.some((app) => app.enabled !== false)
+        ? "services" : "project";
+    } else if (data.projectType === "services" && data.services?.length) {
+      incomingCommandOwner = "services";
+    }
+    await assertBuildCommandUpdate(project, update, incomingCommandOwner);
 
     // Validate explicit route changes before saving any of the accompanying
     // field edits. In particular, ensure must not silently accept a refused URL.
@@ -1685,7 +1777,12 @@ export async function listProjects(
 
   const start = (page - 1) * perPage;
   const rows = displays.slice(start, start + perPage);
-
+  if (rows.some(p => p.isApp && p.appTemplateId === "webmail")) {
+    const orders = await repos.managedMail.orders(organizationId);
+    const linked = new Set(orders.filter(row => row.orderState === "funded" && row.placement === "dedicated")
+      .map(row => row.order?.webmailProjectId));
+    return { rows: rows.map(p => linked.has(p.id) ? { ...p, managedMailApp: true } : p), total: displays.length, page, perPage };
+  }
   return { rows, total: displays.length, page, perPage };
 }
 
@@ -1701,6 +1798,7 @@ export async function getProject(projectId: string, organizationId: string) {
 
 /** @scope org — only reads organizationId as a DB key. */
 export async function createProject(data: EnsureProjectBody, organizationId: string, access?: { tokenId: string }, ctx?: RequestContext) {
+  assertUniqueMonorepoNames(data);
   const slug = slugify(data.name);
 
   const existing = await findProjectByAppSlug(organizationId, slug);
@@ -1756,6 +1854,31 @@ export async function updateProject(
   data: TUpdateProjectBody,
   organizationId: string,
 ) {
+  const changesRouting =
+    data.publicEndpoints !== undefined ||
+    data.port !== undefined ||
+    data.routeStrategy !== undefined ||
+    data.routingConfig !== undefined;
+  if (!changesRouting) return updateProjectUnlocked(projectId, data, organizationId);
+
+  // Authorize before admission. Preparation, domain-row persistence and live
+  // application share the existing project lock, so concurrent edits cannot
+  // interleave the two sides of a canonical redirect. Nested live writers reuse it.
+  const project = await repos.project.findById(projectId);
+  assertResourceInOrg(project, "Project", organizationId, projectId);
+  // Keep definitive capability refusals ahead of Cloud activity admission;
+  // the writer revalidates the current project again after acquiring the lock.
+  await assertProjectRoutingCapabilities(project, data.routingConfig);
+  return withProjectRuntimeLock(projectId, () =>
+    updateProjectUnlocked(projectId, data, organizationId),
+  );
+}
+
+async function updateProjectUnlocked(
+  projectId: string,
+  data: TUpdateProjectBody,
+  organizationId: string,
+) {
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
@@ -1783,8 +1906,14 @@ export async function updateProject(
     if (PROJECT_IDENTITY_KEYS.has(key)) continue;
     if (raw[key] !== undefined) update[key] = raw[key];
   }
+  if (data.iconUrl !== undefined) {
+    const iconUrl = typeof data.iconUrl === "string" ? data.iconUrl.trim() || null : data.iconUrl;
+    if (iconUrl !== null && !isImageUrl(iconUrl)) throw new ValidationError("Icon URL must be an HTTP or HTTPS URL without credentials.");
+    update.iconUrl = iconUrl;
+  }
   Object.assign(update, runtimeProjectUpdate(p, update));
   assertRuntimeVersionTarget({ ...p, ...update });
+  await assertBuildCommandUpdate(p, update);
   // A rename changes the DISPLAY NAME only — `slug` is deliberately NOT
   // recomputed. The slug is this project's infrastructure identity, not a label:
   // it names the `openship-<slug>` docker network, the `openship-<slug>-<svc>`
@@ -2054,7 +2183,7 @@ export async function createProjectEnvironment(
   if (!productionBranch && environmentType === "production" && base.gitOwner && base.gitRepo) {
     // userId here is the actor who triggered the action — used to authorize
     // the GitHub call against their installation token.
-    productionBranch = await resolveDefaultBranch(ctx, base.gitOwner, base.gitRepo);
+    productionBranch = (await projectRepository(ctx, base).info()).default_branch;
   }
 
   const gitBranch =
@@ -2062,7 +2191,7 @@ export async function createProjectEnvironment(
     (environmentType === "production" ? (productionBranch ?? "main") : environmentSlug);
 
   if ((data.sourceMode ?? "branch") === "branch" && base.gitOwner && base.gitRepo && gitBranch) {
-    const branch = await getBranch(ctx, base.gitOwner, base.gitRepo, gitBranch);
+    const branch = await projectRepository(ctx, base).branch(gitBranch);
     if (!branch) {
       throw new ValidationError(
         `Branch "${gitBranch}" was not found for ${base.gitOwner}/${base.gitRepo}`,
@@ -2096,6 +2225,7 @@ export async function createProjectEnvironment(
     gitUrl: app?.gitUrl ?? base.gitUrl,
     installationId: app?.installationId ?? base.installationId,
     githubChecks: base.githubChecks,
+    autoDeployCancelBuilds: base.autoDeployCancelBuilds,
     releaseSource: base.releaseSource,
     framework: base.framework,
     packageManager: base.packageManager,
@@ -2108,6 +2238,7 @@ export async function createProjectEnvironment(
     composePath: base.composePath,
     startCommand: base.startCommand,
     releaseCommands: base.releaseCommands,
+    roles: base.roles,
     buildImage: base.buildImage,
     runtimeVersion: base.runtimeVersion,
     runtimeImage: base.runtimeImage,
@@ -2376,7 +2507,7 @@ export async function resolveUpstreamDrift(
   }
 
   const head = ctx
-    ? await getLatestCommit(ctx, p.gitOwner!, p.gitRepo!, projectBranch(p)).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; })
+    ? await projectRepository(ctx, p).latestCommit(projectBranch(p)).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; })
     : null;
   return {
     supported: true,
@@ -2465,7 +2596,7 @@ export async function evaluateDrift(
   ]);
   // Use the deployment admission query, including a worker still finishing after
   // cancellation/cutover. A terminal-looking row alone cannot re-enable Update.
-  const active = inFlight[0];
+  const active = inFlight.at(0);
   const inProgressDeploymentId = active?.id ?? null;
 
   if (upstream.mode === "commit" && deployed.mode === "commit") {
@@ -2476,11 +2607,10 @@ export async function evaluateDrift(
     // drift — otherwise a project deployed at `1eeaf76` is told a new commit
     // `1eeaf76` is available, forever. See compareCommitSha.
     let behind = compareCommitSha(latestSha, deployedSha) === "different";
-    const root = normalizeProjectRootDirectory(p.rootDirectory ?? undefined);
-    if (behind && ctx && root) {
-      const compare = await compareCommits(ctx, p.gitOwner!, p.gitRepo!, deployedSha!, latestSha!);
+    if (behind && ctx) {
+      const compare = await projectRepository(ctx, p).compare(deployedSha!, latestSha!);
       if (compare && !compare.truncated) {
-        behind = projectMatchesChanges(root, compare.files, p.monorepoSharedPaths);
+        behind = (await resolveProjectChangeImpact(ctx, p, compare.files, latestSha)).affected;
       }
     }
     const latestInProgress = Boolean(
@@ -2531,10 +2661,12 @@ export async function evaluateDrift(
       const latestDigest = Object.hasOwn(upstream.digestByRef, ref)
         ? upstream.digestByRef[ref]
         : null;
+      const deployedDigest = running?.digest ||
+        (running?.ref?.includes("@sha256:") ? digestSha(running.ref) : undefined);
       const current: UpdatableIdentity = {
         kind: "image",
         ref: running?.ref ?? ref,
-        digest: running?.digest,
+        digest: deployedDigest,
       };
       const latest: UpdatableIdentity = {
         kind: "image",
@@ -2545,10 +2677,11 @@ export async function evaluateDrift(
         serviceId: svc.id,
         name: svc.name,
         ref,
-        deployedDigest: running?.digest ?? null,
+        deployedDigest: deployedDigest ?? null,
         latestDigest,
         // Fail-soft: a digest we couldn't resolve is not evidence of drift.
         behind: latestDigest ? isBehind(current, latest) : false,
+        unknown: !deployedDigest || !latestDigest,
       };
     });
     return {
@@ -2557,6 +2690,7 @@ export async function evaluateDrift(
       behind: services.some((s) => s.behind),
       latestInProgress: active?.trigger === "update",
       inProgressDeploymentId,
+      unverified: services.some((s) => s.unknown),
       services,
     };
   }
@@ -2612,38 +2746,42 @@ export async function getGitInfo(projectId: string, organizationId: string) {
  * column), while this answers whether GitHub has somewhere to deliver it.
  */
 export type ProjectWebhookState = {
-  strategy: Awaited<ReturnType<typeof resolveWebhookStrategy>>;
+  strategy: GitWebhookStrategy;
   webhookActive: boolean;
   installationInstalled: boolean;
-  sharedWebhookId: number | null;
+  sharedWebhookId: string | null;
 };
 
 export async function resolveProjectWebhookState(
   organizationId: string,
   project: {
+    gitProvider?: string | null;
     gitOwner?: string | null;
     gitRepo?: string | null;
-    webhookId?: number | null;
+    webhookId?: string | null;
     webhookDomain?: string | null;
     autoDeploy?: boolean | null;
     deployTarget?: string | null;
   },
 ): Promise<ProjectWebhookState> {
-  const strategy = await resolveWebhookStrategy(project, organizationId);
+  if (!project.gitOwner || !project.gitRepo)
+    return { strategy: "none", webhookActive: false, installationInstalled: false, sharedWebhookId: null };
+  const provider = projectGitProvider(project);
+  const strategy = await provider.connections.strategy(project, organizationId);
 
   // A native App strategy delivers pushes for every target through this
   // instance's App webhook. In cloud-proxy mode (non-App base strategy), only a
   // cloud-target project receives pushes through the SaaS App.
   let installationInstalled = false;
   if (project.gitOwner && (strategy === "app" || project.deployTarget === "cloud")) {
-    installationInstalled = !!(await getInstallationIdByOrg(organizationId, project.gitOwner));
+    installationInstalled = !!(await provider.connections.installation(organizationId, project.gitOwner));
   }
 
   // A webhook belongs to (owner, repo), so a sibling project in the org may own
   // the row that carries its id.
   let sharedWebhookId = project.webhookId ?? null;
   if (!sharedWebhookId && project.gitOwner && project.gitRepo) {
-    sharedWebhookId = await findSharedWebhookId(organizationId, project.gitOwner, project.gitRepo);
+    sharedWebhookId = await findSharedWebhookId(organizationId, { provider: provider.id, namespace: project.gitOwner, name: project.gitRepo });
   }
 
   const webhookActive =
@@ -2681,6 +2819,11 @@ export async function updateOptions(
     }
     update.gitBranch = options.gitBranch.trim();
   }
+  if (options.autoDeployCancelBuilds !== undefined) {
+    if (typeof options.autoDeployCancelBuilds !== "boolean")
+      throw new ValidationError("autoDeployCancelBuilds must be a boolean");
+    update.autoDeployCancelBuilds = options.autoDeployCancelBuilds;
+  }
   if (options.githubChecks !== undefined) update.githubChecks = options.githubChecks;
   if (options.buildCommand !== undefined) update.buildCommand = options.buildCommand;
   if (options.installCommand !== undefined) update.installCommand = options.installCommand;
@@ -2714,6 +2857,7 @@ export async function updateOptions(
     }
     update.releaseCommands = options.releaseCommands;
   }
+  if (options.roles !== undefined) update.roles = validateRoles(options.roles);
   if (options.productionPort !== undefined) update.port = options.productionPort;
   if (options.packageManager !== undefined) update.packageManager = options.packageManager;
   if (options.buildImage !== undefined) update.buildImage = options.buildImage;
@@ -2742,6 +2886,7 @@ export async function updateOptions(
 
   Object.assign(update, runtimeProjectUpdate(p, options));
   assertRuntimeVersionTarget({ ...p, ...update });
+  await assertBuildCommandUpdate(p, update);
 
   // Persist the canonical config FIRST, then reconcile routes (best-effort) on a
   // port change. Ordering the project write before route-sync means a route-sync

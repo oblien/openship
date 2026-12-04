@@ -97,11 +97,11 @@
       "serviceCountOne": "{count} 件のサービス",
       "serviceCountOther": "{count} 件のサービス",
       "searchPlaceholder": "名前、イメージ、またはタグで検索…",
-      "cloudConnectHint": "Openship Cloud を接続すると、クラウドサービスのカタログを参照できます。イメージは手動でも追加できます。",
+      "cloudConnectHint": "OpenShip Cloud を接続すると、クラウドサービスのカタログを参照できます。イメージは手動でも追加できます。",
       "noMatchesTitle": "一致するものがありません",
       "noMatchesBody": "別のカテゴリや検索語をお試しください。またはサイドバーから「カスタムイメージ」を選択してください。",
       "localImages": "ローカルイメージ",
-      "openshipCloud": "Openship Cloud",
+      "openshipCloud": "OpenShip Cloud",
       "localDocker": "ローカル Docker",
       "customEntryName": "カスタムイメージ",
       "customEntryDescription": "任意の公開または非公開の Docker イメージをタグで取得します。",
@@ -134,8 +134,24 @@
         "other": "その他"
       },
       "cloudConnectTitle": "マネージドデータベースまたはオブジェクトストレージが必要ですか？",
-      "cloudConnectBody": "Openship Cloud に接続して、このプロジェクトと一緒にサーバーレス Postgres、Redis、S3 互換バケットをプロビジョニングします。",
-      "cloudConnectButton": "Cloud アドオンを見る"
+      "cloudConnectBody": "OpenShip Cloud に接続して、このプロジェクトと一緒にサーバーレス Postgres、Redis、S3 互換バケットをプロビジョニングします。",
+      "cloudConnectButton": "Cloud アドオンを見る",
+      "repositorySource": {
+        "catalog": "カタログ",
+        "title": "リポジトリから",
+        "subtitle": "既製のサービス、リポジトリからのビルド、または既存サービスへの接続を選択します。",
+        "context": "ビルドコンテキスト",
+        "dockerfile": "Dockerfile",
+        "browseContext": "フォルダーを参照",
+        "browseDockerfile": "ファイルを参照",
+        "pathHint": "両方のパスはリポジトリのルートから指定します。Dockerfile はビルドコンテキスト内に配置してください。",
+        "deployHint": "サービスを保存してからデプロイすると、このプロジェクトのソースとデプロイ先を使用してイメージをビルドします。",
+        "noRepository": "このプロジェクトに GitHub リポジトリを接続して、コードからサービスをビルドします。",
+        "connectRepository": "リポジトリを接続",
+        "invalidPath": "「..」、バックスラッシュ、先頭のスラッシュを含まない相対パスを入力してください。",
+        "outsideContext": "Dockerfile はビルドコンテキスト内に必要です。親フォルダーを選択してください。",
+        "noMatches": "別の検索やカテゴリーを試すか、カスタムイメージを選択してください。"
+      }
     },
     "detail": {
       "tabs": {
@@ -173,8 +189,18 @@
       "startShellHint": "シェルを開くにはサービスを起動してください。",
       "saveEnvironment": "環境を保存",
       "environmentState": {
+        "shared": {
+          "title": "共有設定を更新しますか？",
+          "description": "連携するサービスで更新する値を選択してください。未選択の値は {name} のみで変更されます。",
+          "source": "共有元: {key}",
+          "repositoryHint": "共有値は、このプロジェクトとそのアプリに適用されます。リポジトリのファイルは変更されません。",
+          "onlyService": "このサービスのみ",
+          "updateSelected": "選択した値を更新",
+          "saved": "これらのサービスにも保存しました。新しい値を使用するには、環境を適用するか再デプロイしてください。",
+          "reviewFailed": "共有設定を確認できませんでした。変更は保存されていません。"
+        },
         "helpTitle": "環境変数の仕組み",
-        "description": "Openship に保存されています。サービスの上書き設定は、Compose とプロジェクトの共有値より優先されます。継承した値を編集すると、このサービスの上書き設定が作成されます。",
+        "description": "OpenShip に保存されます。プロジェクトの共有元がある場合、保存時に共有する変更を確認します。サービスの上書き値は Compose とプロジェクトの値より優先されます。",
         "sources": {
           "service": "サービスの上書き設定",
           "compose": "Compose",
@@ -185,27 +211,29 @@
         "loadFailed": "保存済みの環境変数を読み込めませんでした。変数は変更されていません。",
         "checkFailed": "実行中のサービスと比較できませんでした。保存済みの変数は引き続き利用できます。",
         "checking": "実行中のサービスと比較中…",
-        "check": "実行中のサービスを確認",
+        "check": "再確認",
         "reload": "環境変数を再読み込み",
         "removeOverride": "上書き設定を削除（継承した値に戻る場合があります）",
         "removeAtSource": "継承した変数は Compose またはプロジェクト設定で削除してください。値を変更するには、ここでサービスの上書き設定を指定します。",
         "status": {
           "unchecked": "実行中の環境変数はまだ確認されていません。",
           "synced": "実行中のサービスは保存済みの環境変数と一致しています。",
-          "pending": "次の保存済みの変更は、実行中のサービスにまだ適用されていません：",
+          "pending": "変更を保存しました。適用すると、新しい値でサービスを再起動します。",
           "unavailable": "実行中の環境変数を確認できませんでした。",
           "not-deployed": "これらの変数は、このサービスのデプロイ時に使用されます。",
           "unsupported": "保存済みの環境変数を適用するには、このサービスを再デプロイしてください。"
         },
-        "recoveryHint": "実行中のコンテナには Openship に保存されていない変数があります。保持する場合は、適用する前に復元してください：",
-        "recover": "実行中のサービスから復元",
-        "removeRuntime": "これらの変数を復元せずに適用し、実行中のサービスから削除します。",
-        "recovered": "実行中のサービスから復元済み — 未保存",
-        "recoveredHint": "復元した値を確認できます。Openship に保持するには保存してください。",
-        "recoveryFailed": "実行中のサービスから変数を復元できませんでした。保存済みの変数は変更されていません。"
+        "recoveryHint": "先にコピーして保存しない場合、適用時にこれらの値は削除されます。",
+        "recover": "エディターにコピー",
+        "removeRuntime": "適用時にこれらの値を削除する。",
+        "recovered": "コンテナからコピー済み — 保存してください",
+        "recoveredHint": "エディターにコピーしました。値を確認して保存してください。",
+        "recoveryFailed": "実行中のサービスから変数を復元できませんでした。保存済みの変数は変更されていません。",
+        "changedLabel": "更新する値",
+        "recoveryTitle": "コンテナ内にのみ存在する変数"
       },
       "environmentApply": {
-        "title": "環境の変更を適用",
+        "title": "適用して再起動",
         "applying": "変更を適用中…",
         "applied": "環境変数の変更を適用しました",
         "hint": "再ビルドせずに保存済みの変数をこのサービスに適用します。サービスは再起動されます。",
@@ -317,7 +345,20 @@
         "automaticStorage": "自動管理",
         "invalidMount": "サービス内のパスは / で始めてください。パスとボリューム名に : は使用できません。",
         "mountTooLong": "各ボリュームの設定は500文字以内にしてください。",
-        "saveAndBackup": "保存してバックアップ"
+        "saveAndBackup": "保存してバックアップ",
+        "emptyVolume": {
+          "menu": "ボリューム操作",
+          "title": "空のストレージで開始",
+          "description": "新しいボリュームでサービスを再デプロイします。以前のデータとバックアップは保持されます。",
+          "retained": "以前のボリューム — 保持",
+          "newVolume": "新しい空のボリューム",
+          "recoveryHint": "以前のデータに戻すには、このマウントを編集し、以前のボリューム名を設定してください。古いボリュームを使う他のサービスには影響しません。",
+          "confirm": "確認のため {name} を入力",
+          "action": "保存して再デプロイ",
+          "retry": "デプロイを再試行",
+          "retryHint": "新しいボリューム設定は保存されましたが、デプロイは開始していません。再試行してください。実行中のサービスは以前のボリュームを使用しています。",
+          "failed": "空のストレージを準備できませんでした。データは削除されていません。"
+        }
       },
       "internalAddress": "内部アドレス",
       "internalAddressHint": "このプロジェクト内のコンテナはここからこのサービスにアクセスします",
@@ -383,7 +424,7 @@
     "connection": {
       "terminal": "ターミナル",
       "statusTitle": "サービスの状態を確認できません",
-      "statusHint": "Openship は現在の状態を確認できませんでした。サービスは稼働している可能性があります。",
+      "statusHint": "OpenShip は現在の状態を確認できませんでした。サービスは稼働している可能性があります。",
       "checkingTitle": "サービスを確認中",
       "checkingHint": "サーバーの応答を待っています。今すぐターミナルへの接続を試すこともできます。",
       "startingTitle": "サービスを待機中",
@@ -408,7 +449,7 @@
       "errorTitle": "ターミナルを利用できません",
       "errors": {
         "auth": "アクセス権を確認できませんでした。再度ログインするか、権限を確認してください。",
-        "connect": "Openship はサービスのシェルに接続できませんでした。サーバーへの接続が回復してから再試行してください。",
+        "connect": "OpenShip はサービスのシェルに接続できませんでした。サーバーへの接続が回復してから再試行してください。",
         "notFound": "このサービスは利用できないか、アクセス権がありません。",
         "notDeployed": "接続できる稼働中のコンテナがありません。サービスの状態を確認して再試行してください。",
         "notSupported": "このサービスのランタイムは対話型ターミナルに対応していません。",
@@ -419,6 +460,43 @@
         "maxReconnects": "接続を復元できませんでした。再接続を試すことができます。",
         "transport": "接続が中断されました。サービスは稼働している可能性があります。"
       }
+    }
+  },
+  "runtimeRoles": {
+    "title": "実行ロール",
+    "kind": "ロール",
+    "web": "Web",
+    "worker": "ワーカー",
+    "scheduler": "スケジューラー",
+    "replicas": "レプリカ {count} 個",
+    "replica": "レプリカ {replica}",
+    "restarts": "再起動 {count} 回",
+    "missing": "見つかりません",
+    "logs": "ログを表示",
+    "checking": "実行ロールを確認中…",
+    "staleTarget": "このレプリカは現在のデプロイに含まれていません。ログの対象を選び直してください。",
+    "retry": "再試行",
+    "replicaOne": "レプリカ {count} 個",
+    "configuration": {
+      "configure": "ロールを設定",
+      "title": "ワーカーとスケジューラー",
+      "hint": "稼働中のイメージを使用します。アプリと変更のないレプリカは稼働を続けます。",
+      "sourceHint": "この設定は現在のリリースに適用されます。次回のソースデプロイでは、openship.jsonの明示的なroles配列が優先されます。",
+      "name": "名前",
+      "command": "コマンド",
+      "kind": "種類",
+      "replicas": "レプリカ数",
+      "singleton": "単一インスタンス",
+      "addWorker": "ワーカーを追加",
+      "addScheduler": "スケジューラーを追加",
+      "remove": "ロールを削除",
+      "advanced": "詳細設定",
+      "healthCommand": "ヘルスチェックコマンド（任意）",
+      "stopGrace": "停止猶予期間",
+      "apply": "変更を適用",
+      "applying": "適用中…",
+      "cancel": "キャンセル",
+      "retry": "再試行"
     }
   }
 }

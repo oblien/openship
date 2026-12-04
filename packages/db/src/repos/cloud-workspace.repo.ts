@@ -1,13 +1,16 @@
 import { assertNoCloudBuildActivities } from "./cloud-build-activity.repo";
-import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { AppError, generateId } from "@repo/core";
+import { dedicatedVmNamespace } from "@repo/core/managed-mail";
 import type { Database, DatabaseTransaction } from "../client";
 import {
   cloudDockerWorkspace,
+  managedMailService,
   cloudWorkspace,
   cloudServerDeletion,
   project,
   servers,
+  terminalSessions,
   dockerMigrationRun,
   type CloudWorkspaceOperation,
   type CloudWorkspaceActivity,
@@ -75,8 +78,81 @@ async function updatedLinkedProjects(
   return links;
 }
 
+async function insertWorkspace(tx: DatabaseTransaction, input: Pick<CloudWorkspace, "organizationId" | "name"> & { id?: string; namespace?: string }) {
+  const [workspace] = await tx.insert(cloudWorkspace).values({ ...input, id: input.id ?? generateId("cws") }).returning();
+  await tx.insert(servers).values({
+    organizationId: workspace!.organizationId, workspaceId: workspace!.id, name: workspace!.name,
+    sshHost: null, sshPort: null, sshUser: null,
+  });
+  return workspace!;
+}
+
 export function createCloudWorkspaceRepo(db: Database) {
   return {
+    /** Only this control plane may recover its own interrupted host terminals. */
+    async listLocalTerminalActivities(limit = 50) {
+      return db
+        .select()
+        .from(cloudWorkspace)
+        .where(
+          and(
+            sql`${cloudWorkspace.activity}->>'controllerId' = case when ${cloudWorkspace.remote} is null then 'saas' else 'installation:' || ${cloudWorkspace.id} end`,
+            sql`${cloudWorkspace.activity}->>'scope' = 'terminal'`,
+          ),
+        )
+        .orderBy(asc(cloudWorkspace.updatedAt))
+        .limit(limit);
+    },
+    /** Runtime exit has already been proved under this workspace's advisory
+     * lock. Close only audit rows predating that exact terminal admission. */
+    async finishTerminalRecovery(id: string, organizationId: string, activityId: string) {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(cloudWorkspace)
+          .where(and(eq(cloudWorkspace.id, id), eq(cloudWorkspace.organizationId, organizationId)))
+          .for("update");
+        if (
+          !row ||
+          row.activity?.id !== activityId ||
+          row.activity.controllerId !== (row.remote ? `installation:${row.id}` : "saas") ||
+          row.activity.scope !== "terminal" ||
+          row.activity.commands?.length ||
+          (row.remote && !row.activity.settled)
+        )
+          throw new AppError(
+            "Terminal recovery ownership changed",
+            409,
+            "CLOUD_WORKSPACE_ACTIVITY_CHANGED",
+          );
+        await assertNoCloudBuildActivities(tx, id);
+        const hostIds = tx
+          .select({ id: servers.id })
+          .from(servers)
+          .where(and(eq(servers.workspaceId, id), eq(servers.organizationId, organizationId)));
+        await tx
+          .update(terminalSessions)
+          .set({ endedAt: new Date(), exitReason: "server_error" })
+          .where(
+            and(
+              isNull(terminalSessions.endedAt),
+              inArray(terminalSessions.serverId, hostIds),
+              lte(terminalSessions.startedAt, new Date(row.activity.startedAt)),
+            ),
+          );
+        await tx.update(cloudWorkspace).set({ activity: null }).where(eq(cloudWorkspace.id, id));
+      });
+    },
+    /** Internal cache sweep includes hosts whose last project moved/deleted.
+     * Return the owner, never accept a provider namespace as scan authority. */
+    async listBuildCacheHosts() {
+      return db.select({ id: cloudWorkspace.id, organizationId: cloudWorkspace.organizationId })
+        .from(cloudWorkspace)
+        .innerJoin(cloudDockerWorkspace, eq(cloudDockerWorkspace.ownerWorkspaceId, cloudWorkspace.id))
+        .where(and(isNull(cloudWorkspace.remote), isNull(cloudWorkspace.deletionInProgress),
+          eq(cloudDockerWorkspace.state, "ready"), isNotNull(cloudDockerWorkspace.workspaceId)))
+        .orderBy(asc(cloudWorkspace.id));
+    },
     async findById(id: string) {
       return db.query.cloudWorkspace.findFirst({ where: eq(cloudWorkspace.id, id) });
     },
@@ -96,14 +172,35 @@ export function createCloudWorkspaceRepo(db: Database) {
         .orderBy(asc(cloudWorkspace.createdAt), asc(cloudWorkspace.id));
     },
     async create(input: Pick<CloudWorkspace, "organizationId" | "name"> & { id?: string }) {
-      return db.transaction(async (tx) => {
-        const [row] = await tx.insert(cloudWorkspace)
-          .values({ ...input, id: input.id ?? generateId("cws") }).returning();
-        await tx.insert(servers).values({
-          organizationId: input.organizationId, workspaceId: row!.id,
-          name: input.name, sshHost: null, sshPort: null, sshUser: null,
+      return db.transaction(tx => insertWorkspace(tx, input));
+    },
+    /** Publish the purchased host as a deployment destination in one transaction.
+     * A concurrent Apps install must never see an empty workspace and allocate another VM. */
+    async attachDedicatedMailVm(organizationId: string, serviceId: string, vmId: string, image: string) {
+      return db.transaction(async tx => {
+        const [mail] = await tx.select().from(managedMailService).where(and(
+          eq(managedMailService.id, serviceId), eq(managedMailService.organizationId, organizationId),
+          eq(managedMailService.placement, "dedicated"), eq(managedMailService.orderState, "funded"),
+          eq(managedMailService.cloudServerId, vmId),
+        )).for("update");
+        if (!mail?.order || !mail.billingNamespace || mail.shared)
+          throw new AppError("The dedicated VM does not belong to this mail order.", 409);
+        const namespace = dedicatedVmNamespace(mail.order, mail.billingNamespace);
+        const existing = await tx.query.cloudWorkspace.findFirst({ where: eq(cloudWorkspace.namespace, namespace) });
+        if (existing) {
+          const binding = await tx.query.cloudDockerWorkspace.findFirst({ where: eq(cloudDockerWorkspace.ownerWorkspaceId, existing.id) });
+          if (existing.organizationId !== organizationId || existing.remote || existing.deletionInProgress ||
+              binding?.workspaceId !== vmId || binding.namespace !== namespace)
+            throw new AppError("The Cloud destination belongs to a different host.", 409);
+          return existing;
+        }
+        const workspace = await insertWorkspace(tx, { organizationId, name: "OpenShip Mail", namespace });
+        await tx.insert(cloudDockerWorkspace).values({
+          ownerWorkspaceId: workspace.id, namespace, workspaceId: vmId,
+          provisionKey: mail.id, image,
+          resources: { cpuCores: mail.order.cpuCores, memoryMb: mail.order.memoryMB, diskMb: mail.order.diskGB * 1024 },
         });
-        return row!;
+        return workspace;
       });
     },
     /** Linking is idempotent and never copies a subscription or creates a VM. */
@@ -330,7 +427,8 @@ export function createCloudWorkspaceRepo(db: Database) {
         .where(
           and(
             isNotNull(cloudWorkspace.operation),
-            sql`${cloudWorkspace.operation}->>'status' IN ('queued', 'running')`,
+            sql`(${cloudWorkspace.operation}->>'status' IN ('queued', 'running') OR
+              (${cloudWorkspace.operation}->>'status' = 'failed' AND ${cloudWorkspace.operation}->'support'->>'status' = 'pending'))`,
           ),
         )
         .orderBy(asc(cloudWorkspace.updatedAt))

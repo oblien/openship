@@ -1,9 +1,13 @@
+import { EdgePagesSchema } from "./edge-pages";
+import { ServerSecuritySchemas } from "./server-security";
 import {
   NetworkCollectionSchemas,
   ComputeClusterCollectionSchemas,
+  ComputeClusterSchema,
   ServerInfrastructureSchema,
 } from "./infrastructure-resources";
 import { ClusterRuntimeCollectionSchemas } from "./cluster-runtime";
+import { SwarmInspectionInputSchema, SwarmInspectionSchema, ConnectSwarmInputSchema } from "./server-swarm";
 import { ClusterStorageCollectionSchemas } from "./cluster-storage";
 import { ManagedServerResourceSchemas } from "./server-managed";
 import { Type, type Static } from "@sinclair/typebox";
@@ -17,7 +21,7 @@ import {
   StartServerTunnelResultSchema,
 } from "./server-tunnels";
 import { AgentExecResultSchema } from "./services";
-import type { DeploymentEvent } from "./deployment-resources";
+import { ResourceIdSchema, type DeploymentEvent } from "./deployment-resources";
 import type {
   ResourceOperationSchema,
   ResourceOperations,
@@ -36,6 +40,18 @@ import {
   type ServerContainerInput,
   type ApplyServerContainerInput,
 } from "./server-containers";
+
+/** Default host stats remain compatible; usage is an opt-in managed resource sample. */
+export const ServerMonitorFormatSchema = Type.Union([Type.Literal("stats"), Type.Literal("usage")]);
+export interface ServerMonitorOptions {
+  signal?: AbortSignal;
+  format?: Static<typeof ServerMonitorFormatSchema>;
+}
+export const ResourceUsageSampleSchema = Type.Pick(CloudWorkspaceUsageSchema, [
+  "measuredAt", "cpuPercent", "memoryUsedMb", "memoryAvailableMb",
+  "diskUsedMb", "diskAvailableMb", "diskTotalMb",
+]);
+export type ResourceUsageSample = Static<typeof ResourceUsageSampleSchema>;
 
 const nullableString = Type.Union([Type.String(), Type.Null()]);
 export const ServerNetworkSettingsSchema = Type.Object({
@@ -63,6 +79,7 @@ const connectionFields = {
     ]),
   ),
   sshPassword: Type.Optional(nullableString),
+  sshHostFingerprint: Type.Optional(Type.String({ pattern: "^SHA256:[A-Za-z0-9+/]{43}$" })),
   sshKeyPath: Type.Optional(nullableString),
   sshPrivateKey: Type.Optional(nullableString),
   sshKeyPassphrase: Type.Optional(nullableString),
@@ -77,9 +94,42 @@ export const CreateServerInputSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-export const UpdateServerInputSchema = Type.Object(connectionFields, {
-  additionalProperties: false,
-});
+/** Manual GPU mark: "yes"/"no" override the probe, `null` goes back to following it. */
+export const GpuOverrideSchema = Type.Union([Type.Literal("yes"), Type.Literal("no"), Type.Null()]);
+/** Bounds shared with the `servers_build_cache_budget_check` database constraint. */
+export const BUILD_CACHE_BUDGET_MIN_BYTES = 1024 ** 3;
+export const BUILD_CACHE_BUDGET_MAX_BYTES = 64 * 1024 ** 4;
+/** Managed build-cache budget in bytes; `null` returns to the automatic share of the disk. */
+export const BuildCacheBudgetSchema = Type.Union([
+  Type.Integer({ minimum: BUILD_CACHE_BUDGET_MIN_BYTES, maximum: BUILD_CACHE_BUDGET_MAX_BYTES }),
+  Type.Null(),
+]);
+export const UpdateServerInputSchema = Type.Object(
+  {
+    ...connectionFields,
+    gpuOverride: Type.Optional(GpuOverrideSchema),
+    buildCacheBudgetBytes: Type.Optional(BuildCacheBudgetSchema),
+  },
+  { additionalProperties: false },
+);
+
+/**
+ * Whether a server can hand a GPU to a container. `detected` is what the daemon reported, `override`
+ * is the operator's manual mark, and `available` is the answer that wins (manual beats probe in both
+ * directions). `probed: false` means the daemon could not be read (unreachable / cloud), so
+ * `detected` says nothing; the UI must not read it as "no GPU".
+ */
+export const ServerGpuSchema = Type.Object(
+  {
+    available: Type.Boolean(),
+    detected: Type.Boolean(),
+    count: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+    override: GpuOverrideSchema,
+    probed: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
+export type ServerGpu = Static<typeof ServerGpuSchema>;
 export type CreateServerInput = Static<typeof CreateServerInputSchema>;
 export type UpdateServerInput = Static<typeof UpdateServerInputSchema>;
 
@@ -118,6 +168,13 @@ const serverFields = {
   connection: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("ssh"), Type.Literal("cloud")])),
   managed: Type.Optional(Type.Union([CloudWorkspaceSchema, Type.Null()])),
   terminalSessionLimit: Type.Optional(Type.Integer({ minimum: 0 })),
+  /** Absent on managed (cloud) servers, which have no GPU model. */
+  gpu: Type.Optional(ServerGpuSchema),
+  /**
+   * Configured managed build-cache budget; null = automatic. Absent on managed (cloud) servers,
+   * the local row and migration sources, which do not use managed build caches.
+   */
+  buildCacheBudgetBytes: Type.Optional(BuildCacheBudgetSchema),
   capabilities: Type.Optional(Type.Object({
     monitor: Type.Boolean(),
     terminal: Type.Boolean(),
@@ -125,6 +182,11 @@ const serverFields = {
     hostConfiguration: Type.Boolean(),
     ssh: Type.Boolean(),
     networkSettings: Type.Optional(Type.Boolean()),
+    /**
+     * The caller can change `buildCacheBudgetBytes`: a supported server, server admin and a
+     * writable credential.
+     */
+    buildCacheBudget: Type.Optional(Type.Boolean()),
   }, { additionalProperties: false })),
 };
 /** Explicitly excludes password, private-key material and passphrase, including ciphertext. */
@@ -133,6 +195,7 @@ export const ServerDetailSchema = Type.Object(
   {
     ...serverFields,
     projectCount: Type.Integer({ minimum: 0 }),
+    edgeRequired: Type.Optional(Type.Boolean()),
     hostChannel: Type.Union([HostChannelSchema, Type.Null()]),
   },
   { additionalProperties: false },
@@ -385,7 +448,10 @@ export const ServerPortScanSchema = Type.Object({
 });
 
 export const ServerInstallSessionInputSchema = Type.Object(
-  { sessionId: Type.Optional(Type.String({ minLength: 1 })) },
+  {
+    sessionId: Type.Optional(Type.String({ minLength: 1 })),
+    serverId: Type.Optional(ResourceIdSchema),
+  },
   { additionalProperties: false },
 );
 export type ServerInstallSessionInput = Static<typeof ServerInstallSessionInputSchema>;
@@ -473,6 +539,9 @@ export const ServerCollectionSchemas = {
   },
 } as const satisfies Record<string, ResourceOperationSchema>;
 export const ServerResourceSchemas = {
+  getEdgePages: { action: "read", output: Type.Object({ config: EdgePagesSchema }) },
+  updateEdgePages: { action: "admin", input: EdgePagesSchema, output: Type.Object({ config: EdgePagesSchema }) },
+  ...ServerSecuritySchemas,
   ...ManagedServerResourceSchemas,
   usage: { action: "read", output: CloudWorkspaceUsageSchema },
   getNetworkSettings: {
@@ -498,6 +567,8 @@ export const ServerResourceSchemas = {
   retry: { action: "admin", output: CloudWorkspaceSchema },
   removeManaged: { action: "admin", input: RemoveManagedServerInputSchema, output: CloudWorkspaceSchema },
   infrastructure: { action: "read", output: ServerInfrastructureSchema },
+  inspectSwarm: { action: "admin", input: SwarmInspectionInputSchema, optionalInput: true, output: SwarmInspectionSchema },
+  connectSwarm: { action: "admin", input: ConnectSwarmInputSchema, output: ComputeClusterSchema },
   inspectNetwork: { action: "admin", output: NetworkHostObservationSchema },
   githubStatus: {
     action: "read",
@@ -659,5 +730,6 @@ export interface ServerOperations
     input?: ServerInstallSessionInput,
     options?: { signal?: AbortSignal },
   ): AsyncIterable<DeploymentEvent>;
-  monitor(id: string, options?: { signal?: AbortSignal }): AsyncIterable<DeploymentEvent>;
+  securityRunEvents(id: string, runId: string, options?: { signal?: AbortSignal }): AsyncIterable<DeploymentEvent>;
+  monitor(id: string, options?: ServerMonitorOptions): AsyncIterable<DeploymentEvent>;
 }

@@ -4,6 +4,7 @@ import { cancelBuildSession } from "@repo/platform/engine/modules/deployments/bu
 const h = vi.hoisted(() => ({
   session: { id: "session-1", startedAt: null as Date | null },
   cancelInFlight: vi.fn(),
+  cancelObsolete: vi.fn(),
   acknowledgeUnstarted: vi.fn(),
   cancelWorker: vi.fn(),
   cancelDefaultRuntime: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock("@repo/db", async (importOriginal) => ({
       // object the mocked racing kickoff could retroactively change.
       findBuildSessionByDeploymentId: async () => ({ ...h.session }),
       cancelInFlight: h.cancelInFlight,
+      cancelObsoleteAutomaticBuild: h.cancelObsolete,
       acknowledgeUnstartedBuildSession: h.acknowledgeUnstarted,
       hasLiveBuildExecution: h.hasLiveExecution,
     },
@@ -59,7 +61,7 @@ vi.mock("@repo/platform/engine/modules/projects/project-cleanup.service", () => 
   collectDeploymentManifest: h.collect,
   executeCleanup: h.cleanup,
 }));
-vi.mock("@repo/platform/engine/modules/deployments/deployment-recovery", () => ({ recoverManagedDeploymentExecution: h.recover }));
+vi.mock("@repo/platform/engine/modules/deployments/deployment-recovery", () => ({ recoverDeploymentExecution: h.recover }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -76,6 +78,17 @@ beforeEach(() => {
 });
 
 describe("cancel request and worker ownership", () => {
+  it("rejects automatic cancellation after release work starts without signalling or cleanup", async () => {
+    h.status = "deploying";
+    const result = await cancelBuildSession("dep-1", { automaticRequest: {
+      organizationId: "org-1", projectId: "project-1", requestId: "request-1", owner: "controller",
+    } });
+    expect(result.success).toBe(false);
+    expect(h.cancelObsolete).not.toHaveBeenCalled();
+    expect(h.cancelWorker).not.toHaveBeenCalled();
+    expect(h.cleanup).not.toHaveBeenCalled();
+  });
+
   it("signals the owning worker without trying to cancel on the request process's default runtime", async () => {
     h.status = "building";
     h.session.startedAt = new Date();
@@ -110,6 +123,15 @@ describe("cancel request and worker ownership", () => {
     expect(h.cancelWorker).not.toHaveBeenCalled();
     expect(h.collect).not.toHaveBeenCalled();
     expect(h.acknowledgeUnstarted).not.toHaveBeenCalled();
+  });
+
+  it("recovers a cancelled SSH build through the same ownership-aware path", async () => {
+    h.status = "cancelled";
+    h.session.startedAt = new Date();
+    h.recover.mockResolvedValue(true);
+    await expect(cancelBuildSession("dep-1")).resolves.toMatchObject({ pending: false, success: true });
+    expect(h.recover).toHaveBeenCalledWith(expect.objectContaining({ id: "dep-1", status: "cancelled" }), expect.objectContaining({ workspaceId: undefined }));
+    expect(h.cleanup).not.toHaveBeenCalled();
   });
 
   it("can finish an already-requested cancellation after the managed worker dies", async () => {

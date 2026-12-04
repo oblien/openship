@@ -97,14 +97,14 @@
       "serviceCountOne": "{count} service",
       "serviceCountOther": "{count} services",
       "searchPlaceholder": "Search by name, image, or tag…",
-      "cloudConnectHint": "Connect Openship Cloud to browse the cloud service catalog. You can still add any image manually.",
-      "cloudConnectTitle": "Connect Openship Cloud",
-      "cloudConnectBody": "Link this instance to Openship Cloud to browse and add managed cloud images. You can still add any image manually from Local images.",
-      "cloudConnectButton": "Connect to Openship Cloud",
+      "cloudConnectHint": "Connect OpenShip Cloud to browse the cloud service catalog. You can still add any image manually.",
+      "cloudConnectTitle": "Connect OpenShip Cloud",
+      "cloudConnectBody": "Link this instance to OpenShip Cloud to browse and add managed cloud images. You can still add any image manually from Local images.",
+      "cloudConnectButton": "Connect to OpenShip Cloud",
       "noMatchesTitle": "No matches",
       "noMatchesBody": "Try a different category or search term - or pick Custom image from the rail.",
       "localImages": "Local images",
-      "openshipCloud": "Openship Cloud",
+      "openshipCloud": "OpenShip Cloud",
       "localDocker": "Local Docker",
       "customEntryName": "Custom image",
       "customEntryDescription": "Pull any public or private Docker image by tag.",
@@ -135,6 +135,22 @@
         "mail": "Mail & SMTP",
         "runtime": "Runtimes",
         "other": "Other"
+      },
+      "repositorySource": {
+        "catalog": "Catalog",
+        "title": "From repository",
+        "subtitle": "Choose a ready-made service, build from your repository, or connect an existing service.",
+        "context": "Build context",
+        "dockerfile": "Dockerfile",
+        "browseContext": "Browse folders",
+        "browseDockerfile": "Browse files",
+        "pathHint": "Both paths start at the repository root. The Dockerfile must be inside the build context.",
+        "deployHint": "Save the service, then deploy it to build the image using this project’s source and destination.",
+        "noRepository": "Connect a GitHub repository to this project to build a service from its code.",
+        "connectRepository": "Connect repository",
+        "invalidPath": "Enter a relative repository path without “..”, backslashes, or a leading slash.",
+        "outsideContext": "The Dockerfile must be inside the build context. Choose a parent folder to include it.",
+        "noMatches": "Try another search or category, or choose Custom image."
       }
     },
     "detail": {
@@ -177,8 +193,18 @@
       "startShellHint": "Start the service to open a shell.",
       "saveEnvironment": "Save environment",
       "environmentState": {
+        "shared": {
+          "title": "Update shared configuration?",
+          "description": "Select values to update for linked services. Unselected values change only for {name}.",
+          "source": "Shared source: {key}",
+          "repositoryHint": "Shared values apply across this project, including its apps. Repository files stay unchanged.",
+          "onlyService": "Only this service",
+          "updateSelected": "Update selected",
+          "saved": "Also saved for these services. Apply their environment or redeploy to use the new values.",
+          "reviewFailed": "Could not review shared configuration. Your changes have not been saved."
+        },
         "helpTitle": "How environment variables work",
-        "description": "Saved in Openship. Service overrides take precedence over Compose and shared project values. Editing an inherited value creates an override for this service.",
+        "description": "Saved in OpenShip. Save reviews shared changes when a project source is available. Service overrides take precedence over Compose and project values.",
         "sources": {
           "service": "Service override",
           "compose": "Compose",
@@ -189,27 +215,29 @@
         "loadFailed": "Could not load the saved environment. Your variables have not been changed.",
         "checkFailed": "Could not compare with the running service. Saved variables are still available.",
         "checking": "Comparing with the running service…",
-        "check": "Check running service",
+        "check": "Check again",
         "reload": "Reload environment",
         "removeOverride": "Remove override (an inherited value may take its place)",
         "removeAtSource": "Remove inherited variables in Compose or project settings. Set a service override here to change the value.",
         "status": {
           "unchecked": "The running environment has not been checked.",
           "synced": "The running service matches the saved environment.",
-          "pending": "These saved environment changes have not been applied to the running service:",
+          "pending": "Saved changes are ready. Apply to restart this service with the new values.",
           "unavailable": "The running environment could not be checked.",
           "not-deployed": "These variables will be used when this service is deployed.",
           "unsupported": "Redeploy this service to apply its saved environment."
         },
-        "recoveryHint": "The running container has variables that are not saved in Openship. Recover them before applying if you want to keep them:",
-        "recover": "Recover from running service",
-        "removeRuntime": "Apply without recovering these variables; remove them from the running service.",
-        "recovered": "Recovered from running service — not saved yet",
-        "recoveredHint": "Recovered values are ready for review. Save to keep them in Openship.",
-        "recoveryFailed": "Could not recover variables from the running service. Saved variables have not been changed."
+        "recoveryHint": "These values will be removed on Apply unless you copy and save them first.",
+        "recover": "Copy to editor",
+        "removeRuntime": "Remove these values when applying.",
+        "recovered": "Copied from container — save to keep",
+        "recoveredHint": "Copied to the editor. Review the values, then Save.",
+        "recoveryFailed": "Could not recover variables from the running service. Saved variables have not been changed.",
+        "changedLabel": "Values to update",
+        "recoveryTitle": "Variables found only in the container"
       },
       "environmentApply": {
-        "title": "Apply environment changes",
+        "title": "Apply & restart",
         "applying": "Applying changes…",
         "applied": "Environment changes applied",
         "hint": "Apply saved variables to this service without rebuilding. The service will restart.",
@@ -321,7 +349,20 @@
         "automaticStorage": "Managed automatically",
         "invalidMount": "Enter a path starting with / inside the service. Paths and volume names cannot contain :.",
         "mountTooLong": "Each volume entry must be 500 characters or fewer.",
-        "saveAndBackup": "Save and back up"
+        "saveAndBackup": "Save and back up",
+        "emptyVolume": {
+          "menu": "Volume actions",
+          "title": "Start with empty storage",
+          "description": "This service will redeploy with a new volume. Its previous data and backups will be kept.",
+          "retained": "Previous volume — kept",
+          "newVolume": "New empty volume",
+          "recoveryHint": "To recover the previous data later, edit this mount and restore the previous volume name. Other services using the old volume are unaffected.",
+          "confirm": "Type {name} to confirm",
+          "action": "Save & redeploy",
+          "retry": "Retry deployment",
+          "retryHint": "The new volume setting is saved, but deployment has not started. Retry to continue. The running service has not switched volumes.",
+          "failed": "Could not prepare empty storage. No data was erased."
+        }
       }
     },
     "settingsForm": {
@@ -383,7 +424,7 @@
     "connection": {
       "terminal": "Terminal",
       "statusTitle": "Service status unavailable",
-      "statusHint": "Openship couldn’t confirm the current status. Your service may still be running.",
+      "statusHint": "OpenShip couldn’t confirm the current status. Your service may still be running.",
       "checkingTitle": "Checking this service",
       "checkingHint": "Waiting for a response from the server. You can try opening the terminal now.",
       "startingTitle": "Waiting for the service",
@@ -408,7 +449,7 @@
       "errorTitle": "Terminal unavailable",
       "errors": {
         "auth": "Your access couldn’t be verified. Sign in again or check your permissions.",
-        "connect": "Openship couldn’t reach the service’s shell. Retry after the server reconnects.",
+        "connect": "OpenShip couldn’t reach the service’s shell. Retry after the server reconnects.",
         "notFound": "This service is unavailable or you don’t have access.",
         "notDeployed": "There is no running container to connect to. Check the service’s status and try again.",
         "notSupported": "This service’s runtime doesn’t support an interactive terminal.",
@@ -419,6 +460,43 @@
         "maxReconnects": "The connection couldn’t be restored. You can try reconnecting again.",
         "transport": "The connection was interrupted. Your service may still be running."
       }
+    }
+  },
+  "runtimeRoles": {
+    "title": "Runtime roles",
+    "kind": "Role",
+    "web": "Web",
+    "worker": "Worker",
+    "scheduler": "Scheduler",
+    "replicas": "{count} replicas",
+    "replica": "Replica {replica}",
+    "restarts": "{count} restarts",
+    "missing": "Missing",
+    "logs": "View logs",
+    "checking": "Checking runtime roles…",
+    "staleTarget": "This role replica is not in the active deployment. Select a log target again.",
+    "retry": "Retry",
+    "replicaOne": "{count} replica",
+    "configuration": {
+      "configure": "Configure roles",
+      "title": "Workers & schedulers",
+      "hint": "Apply using the active image. Your app and unchanged replicas keep running.",
+      "sourceHint": "These settings apply to this release. An explicit roles array in openship.json takes precedence on the next source deployment.",
+      "name": "Name",
+      "command": "Command",
+      "kind": "Type",
+      "replicas": "Replicas",
+      "singleton": "Single instance",
+      "addWorker": "Add worker",
+      "addScheduler": "Add scheduler",
+      "remove": "Remove role",
+      "advanced": "Advanced",
+      "healthCommand": "Health command (optional)",
+      "stopGrace": "Stop grace period",
+      "apply": "Apply changes",
+      "applying": "Applying…",
+      "cancel": "Cancel",
+      "retry": "Try again"
     }
   }
 }

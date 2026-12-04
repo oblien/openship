@@ -8,7 +8,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { systemApi, type ServerInfo } from "@/lib/api/system";
 import { useServerDestinations } from "@/hooks/useServerDestinations";
 import { useAddServerModal } from "@/components/servers/add-server-modal";
-import { ServerPicker, ServerRowContent } from "@/components/shared/ServerPicker";
+import { ServerPicker } from "@/components/shared/ServerPicker";
 import { Button } from "@/components/ui/button";
 import { usePlatform } from "@/context/PlatformContext";
 import { settingsApi } from "@/lib/api/settings";
@@ -17,6 +17,8 @@ import { DESKTOP_LOCAL_DEPLOY_ENABLED } from "@/hooks/useLocalDeployGate";
 import { dockerMigrationApi } from "@/lib/api/server-migration";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { matchesServer } from "@/lib/server-reference";
+import { sortForGpu } from "@/lib/server-gpu";
+import type { DeployDestination } from "@repo/core";
 
 export interface ServerOption {
   id: string;
@@ -45,6 +47,15 @@ export interface ServerSelectorProps {
   requiredCapability?: keyof NonNullable<ServerDetail["capabilities"]>;
   /** Cloud import sources use this same picker with a restricted inventory. */
   migrationSource?: boolean;
+  /**
+   * The deployment has a service that asks for a GPU. GPU servers are listed (and auto-selected)
+   * first; no server is hidden, because a manual mark and the deploy-time warning are how the
+   * operator overrides a wrong guess.
+   */
+  needsGpu?: boolean;
+  selfHostedOnly?: boolean;
+  /** Explicit destination choice from the public deploy button; never a saved project's binding. */
+  destinationKind?: DeployDestination;
 }
 
 function option(server: ServerDetail | ServerInfo): ServerOption {
@@ -82,20 +93,30 @@ export function useServerSelection({
   forDeployment = false,
   requiredCapability,
   migrationSource = false,
+  needsGpu = false,
+  selfHostedOnly = false,
+  destinationKind,
 }: ServerSelectorProps, enabled = true) {
   const { selfHosted, deployMode } = usePlatform();
   const restrictedSource = migrationSource && !selfHosted;
+  const connectedOnly = selfHostedOnly || requiredCapability === "ssh" || restrictedSource || destinationKind === "server";
+  const requiresExplicitChoice = forDeployment && destinationKind === "server";
+  const shouldUseSavedDefault = useSavedDefault && !requiresExplicitChoice;
   const { data, loading: destinationsLoading, error, refresh, contextKey, resourceKey } = useServerDestinations(enabled && !readOnly, restrictedSource ? "migration-source" : "deployment");
   const [linking, setLinking] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [preference, setPreference] = useState<{ contextKey: string; serverId: string | null } | null>(null);
-  const loadingPreference = useSavedDefault && !readOnly && preference?.contextKey !== contextKey;
+  const loadingPreference = shouldUseSavedDefault && !readOnly && preference?.contextKey !== contextKey;
   const loading = destinationsLoading || loadingPreference || linking;
   const [internalId, setInternalId] = useState<string | null>(null);
   const autoSelected = useRef(false);
-  const canAddServer = restrictedSource || selfHosted || requiredCapability !== "ssh";
-  const openAddServer = useAddServerModal({ connectedOnly: requiredCapability === "ssh" || restrictedSource, migrationSource: restrictedSource });
+  const canAddServer = true;
+  const openAddServer = useAddServerModal({
+    connectedOnly,
+    migrationSource: restrictedSource,
+    initialMode: destinationKind === "server" ? "connected" : destinationKind === "cloud" ? "managed" : undefined,
+  });
   const requestedId = value === undefined ? internalId : value;
   const selectedId = data?.servers.find(server => matchesServer(server, requestedId))?.id ?? requestedId;
   const onSelectRef = useRef(onSelect);
@@ -141,7 +162,7 @@ export function useServerSelection({
   }
 
   useEffect(() => {
-    if (!enabled || readOnly || !useSavedDefault) return;
+    if (!enabled || readOnly || !shouldUseSavedDefault) return;
     let active = true;
     void settingsApi.get().then(
       (settings) => { if (active) setPreference({ contextKey, serverId: settings.defaultServerId }); },
@@ -150,9 +171,12 @@ export function useServerSelection({
  if (active) setPreference({ contextKey, serverId: null }); },
     );
     return () => { active = false; };
-  }, [enabled, readOnly, useSavedDefault, contextKey]);
+  }, [enabled, readOnly, shouldUseSavedDefault, contextKey]);
 
-  const rows = (data?.servers ?? []).filter((server) => {
+  const rows = sortForGpu(data?.servers ?? [], needsGpu).filter((server) => {
+    if (destinationKind === "cloud" && !server.managed) return false;
+    if (destinationKind === "server" && server.managed) return false;
+    if (selfHostedOnly && server.managed) return false;
     if (!restrictedSource && requiredCapability && !server.capabilities?.[requiredCapability]) return false;
     if (excludeIds?.includes(server.id)) return false;
     if (!server.managed) return true;
@@ -164,10 +188,11 @@ export function useServerSelection({
   });
   const ids = rows.map((row) => row.id).join(",");
   const automaticCloud =
-    !selfHosted && forDeployment && data?.servers.length === 0 && !selectedId;
+    destinationKind !== "server" && !selfHostedOnly && !selfHosted && forDeployment &&
+    (destinationKind === "cloud" ? rows.length === 0 : data?.servers.length === 0) && !selectedId;
   useEffect(() => {
     if (
-      !enabled || disabled || readOnly || loading || error ||
+      !enabled || disabled || readOnly || loading || error || requiresExplicitChoice ||
       selectedId ||
       (!autoSelectFirst && value === null) ||
       autoSelected.current
@@ -178,16 +203,22 @@ export function useServerSelection({
       onSelectRef.current(null);
     } else if (rows.length === 1 || (autoSelectFirst && rows.length > 0)) {
       autoSelected.current = true;
-      const remembered = useSavedDefault ? serverPreference(contextKey).read() : null;
-      const preferred = rows.find(row => row.id === preference?.serverId)
-        ?? rows.find(row => row.id === remembered)
-        ?? (useSavedDefault ? rows.find(row => deployMode === "desktop" && !DESKTOP_LOCAL_DEPLOY_ENABLED ? !row.isLocal : row.isLocal) : undefined)
-        ?? rows[0]!;
+      const remembered = shouldUseSavedDefault ? serverPreference(contextKey).read() : null;
+      // A checkout can leave a Cloud space in the inventory before it can host
+      // projects. Keep it available for manual selection and first-plan setup.
+      const hasDeploymentServer = !selfHosted && forDeployment && rows.some(({ connection, managed }) =>
+        connection === "ssh" || (managed && !managed.connectionIssue && ["ready", "running", "active"].includes(managed.state)),
+      );
+      const defaults = hasDeploymentServer ? rows.filter(row => row.managed?.state !== "needs_plan") : rows;
+      const preferred = defaults.find(row => row.id === preference?.serverId)
+        ?? defaults.find(row => row.id === remembered)
+        ?? (shouldUseSavedDefault ? defaults.find(row => deployMode === "desktop" && !DESKTOP_LOCAL_DEPLOY_ENABLED ? !row.isLocal : row.isLocal) : undefined)
+        ?? defaults[0]!;
       void selectServer(preferred);
     }
-  }, [ids, enabled, disabled, readOnly, loading, error, selectedId, autoSelectFirst, value, contextKey, automaticCloud, useSavedDefault, preference, deployMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ids, enabled, disabled, readOnly, loading, error, selectedId, autoSelectFirst, value, contextKey, automaticCloud, shouldUseSavedDefault, preference, deployMode, requiresExplicitChoice]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const selectionReady = enabled && (readOnly ? Boolean(selectedId) : !loading && !error && (
+  const selectionReady = enabled && (readOnly ? Boolean(selectedId) : !loading && !error && !(forDeployment && actionError) && (
     automaticCloud || rows.some((server) => server.id === selectedId && server.managed?.state !== "deleting")
   ));
   useEffect(() => {
@@ -204,6 +235,7 @@ export function useServerSelection({
         return;
       }
       autoSelected.current = true;
+      setActionError(null);
       setInternalId(server.id);
       onSelectRef.current(option(server));
       refresh();
@@ -232,7 +264,8 @@ export function useServerSelection({
     rows, selectedId, selected: rows.find(server => server.id === selectedId),
     loading, error, refresh, automaticCloud, ready: selectionReady,
     disabled, readOnly, selectedName, disabledReason, forDeployment, canAddServer, addServer, select,
-    restrictedSource, removeSource, removing, actionError,
+    restrictedSource, connectedOnly, removeSource, removing, actionError,
+    requiresExplicitChoice, resourceKey,
     remember: () => { if (selectionReady && selectedId) serverPreference(contextKey).write(selectedId); },
   };
 }
@@ -245,7 +278,8 @@ export function ServerSelectorView({
   label,
   compact = false,
   emptyHint,
-}: Pick<ServerSelectorProps, "label" | "compact" | "emptyHint"> & { selection: ServerSelection }) {
+  deploymentReview = false,
+}: Pick<ServerSelectorProps, "label" | "compact" | "emptyHint"> & { selection: ServerSelection; deploymentReview?: boolean }) {
   const { t } = useI18n();
   const copy = t.widgets.shared.serverSelector;
   const managedCopy = t.billing.workspaces;
@@ -253,15 +287,16 @@ export function ServerSelectorView({
   const {
     rows, selectedId, loading, error, refresh, automaticCloud, disabled,
     readOnly, selectedName, disabledReason, forDeployment, canAddServer, addServer, select,
-    restrictedSource, removeSource, removing, actionError,
+    restrictedSource, connectedOnly, removeSource, removing, actionError,
   } = selection;
   const effective = selectedId ?? "";
-  const addLabel = restrictedSource ? t.migration.sources.connect : !selfHosted && forDeployment ? managedCopy.newProjectServer : copy.addNewServer;
+  const fieldLabel = label ?? (!selfHosted && !connectedOnly ? "Deployment destination" : copy.serverLabel);
+  const addLabel = restrictedSource ? t.migration.sources.connect : !selfHosted && forDeployment && !connectedOnly ? managedCopy.newProjectServer : copy.addNewServer;
   return (
     <div className={compact ? "space-y-2" : "mb-5 space-y-2"}>
       {!compact && (
         <label className="block text-sm font-medium text-foreground">
-          {label ?? copy.serverLabel}
+          {fieldLabel}
         </label>
       )}
       {readOnly ? (
@@ -285,28 +320,22 @@ export function ServerSelectorView({
       ) : automaticCloud ? (
         <ServerSummary name={t.deploy.targetStep.options.cloud} description={managedCopy.defaultHint} />
       ) : rows.length > 0 ? (
-        <>
-          {rows.length === 1 && effective === rows[0]!.id ? (
-            <div className="flex items-center gap-3 rounded-xl bg-muted/30 px-4 py-3">
-              <ServerRowContent server={rows[0]!} active />
-            </div>
-          ) : (
-            <ServerPicker
-              label={label ?? copy.serverLabel}
-              showLabel={false}
-              selectedId={effective}
-              servers={rows}
-              disabled={disabled}
-              onSelect={server => select(server.id)}
-              onAddServer={canAddServer && !disabled && !disabledReason ? addServer : undefined}
-              addServerLabel={addLabel}
-            />
-          )}
-        </>
+        <ServerPicker
+          label={fieldLabel}
+          showLabel={false}
+          selectedId={effective}
+          servers={rows}
+          details={deploymentReview ? "plan" : "capacity"}
+          showStatus={deploymentReview}
+          disabled={disabled}
+          onSelect={server => select(server.id)}
+          onAddServer={canAddServer && !disabled && !disabledReason ? addServer : undefined}
+          addServerLabel={addLabel}
+        />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/30 p-4">
           <p className="min-w-0 text-sm text-muted-foreground">
-            {emptyHint ?? (restrictedSource ? t.migration.sources.empty : selfHosted ? copy.noServerConnected : managedCopy.noneAvailable)}
+            {emptyHint ?? (restrictedSource ? t.migration.sources.empty : selfHosted || connectedOnly ? copy.noServerConnected : managedCopy.noneAvailable)}
           </p>
           <Button
             type="button"
@@ -316,7 +345,7 @@ export function ServerSelectorView({
             onClick={addServer}
           >
             <Icon name="plus" className="size-3.5" aria-hidden />
-            {restrictedSource ? addLabel : copy.addServer}
+            {selfHosted && !restrictedSource ? copy.addServer : addLabel}
           </Button>
         </div>
       )}
@@ -325,12 +354,12 @@ export function ServerSelectorView({
           <p className="text-xs text-muted-foreground">{disabledReason}</p>
         ) : !disabled && (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {!selfHosted && (
+            {!deploymentReview && !selfHosted && !connectedOnly && (
               <p className="text-xs text-muted-foreground">
                 {restrictedSource ? t.migration.sources.hint : forDeployment && !automaticCloud ? managedCopy.existingServerHint : managedCopy.subscriptionHint}
               </p>
             )}
-            {canAddServer && (automaticCloud || rows.length === 1) && (
+            {canAddServer && automaticCloud && (
               <Button type="button" variant="secondary" size="sm" onClick={addServer}>
                 <Icon name="plus" className="size-3.5" aria-hidden />
                 {addLabel}

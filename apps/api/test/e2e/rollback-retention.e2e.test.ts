@@ -13,12 +13,19 @@ const h = vi.hoisted(() => ({ runtime: null as DockerRuntime | null }));
 vi.mock("@repo/platform/engine/lib/deployment-runtime", async (original) => ({
   ...await original<typeof import("@repo/platform/engine/lib/deployment-runtime")>(),
   resolveDeploymentRuntime: async () => ({ runtime: h.runtime!, serverId: null }),
+  // The automatic disk-pressure policy also resolves a read connection. This
+  // fixture has no control-plane platform/host identity; both seams must use
+  // its real daemon, with host-pressure measurement left to its own journey.
+  resolveDeploymentRuntimeForRead: async () => ({
+    runtime: h.runtime!, serverId: null, hostPortTarget: null,
+  }),
 }));
 
 import { onDeploymentReady, setPin, reconcileProjectRetention } from "@repo/platform/engine/modules/deployments/rollback/rollback-orchestrator";
 import { reconcileDeployment } from "@repo/platform/engine/modules/deployments/reconcile.service";
 import { runImageGcSweep } from "@repo/platform/engine/modules/deployments/image-gc";
 import { updateProject } from "@repo/platform/engine/modules/projects/project-crud.service";
+import { retirePreviousRoleContainers } from "@repo/platform/engine/modules/deployments/role-runtime";
 
 describeDockerE2E("rollback retention matches rows and real artifacts", () => {
   let runtime: DockerRuntime;
@@ -35,7 +42,7 @@ describeDockerE2E("rollback retention matches rows and real artifacts", () => {
     await runtime.pullImage(BASE_IMAGE);
     contextDir = await mkdtemp(join(tmpdir(), "openship-retention-e2e-"));
     await writeFile(join(contextDir, "Dockerfile"), `FROM ${BASE_IMAGE}\nCMD ["sleep", "3600"]\n`);
-    await repos.instanceSettings.upsert({ defaultRollbackWindow: 5 });
+    await repos.instanceSettings.upsert({ authMode: "local" });
   });
 
   afterEach(async () => {
@@ -122,12 +129,12 @@ describeDockerE2E("rollback retention matches rows and real artifacts", () => {
       .filter((row) => row.id !== project.activeDeploymentId && !row.pinned && row.artifactRetainedAt);
   }
 
-  it("keeps exactly five past snapshots after a deploy and removes expired tags", async () => {
+  it("keeps two past releases by default and removes expired tags after a deploy", async () => {
     const f = await fixture();
     await onDeploymentReady({ newDeployment: f.rows.at(-1)!, previousActive: f.rows.at(-2)! });
-    expect(await snapshots(f.project.id)).toHaveLength(5);
+    expect(await snapshots(f.project.id)).toHaveLength(2);
     for (let index = 0; index < f.tags.length; index += 1) {
-      const kept = index >= f.tags.length - 6;
+      const kept = index >= f.tags.length - 3;
       expect(Boolean((await repos.deployment.findById(f.rows[index]!.id))!.artifactRetainedAt)).toBe(kept);
       expect(await runtime.imageExistsLocally(f.tags[index]!)).toBe(kept);
     }
@@ -150,7 +157,7 @@ describeDockerE2E("rollback retention matches rows and real artifacts", () => {
   it("counts multi-service releases once and protects carried images and live containers", async () => {
     const f = await fixture({ compose: true });
     await reconcileProjectRetention(f.project.id);
-    expect(await snapshots(f.project.id)).toHaveLength(5);
+    expect(await snapshots(f.project.id)).toHaveLength(2);
     expect((await repos.deployment.findById(f.rows[0]!.id))!.artifactRetainedAt).toBeNull();
     expect(await runtime.imageExistsLocally(f.tags[0]!)).toBe(true); // carried worker
     expect(await runtime.imageExistsLocally(f.tags[1]!)).toBe(false); // expired partial release
@@ -177,6 +184,49 @@ describeDockerE2E("rollback retention matches rows and real artifacts", () => {
     expect((await runImageGcSweep()).errors).toBe(0);
     expect((await repos.deployment.findById(f.rows[1]!.id))!.artifactRetainedAt).toBeNull();
     expect(await runtime.imageExistsLocally(f.tags[1]!)).toBe(false);
+  });
+
+  it("retries failed role retirement before removing its image and keeps the active roles running", async () => {
+    const f = await fixture({ count: 2 });
+    const oldWorker = await container(f.project.id, f.tags[0]!);
+    const activeWorker = await container(f.project.id, f.tags[1]!);
+    const previous = {
+      ...f.rows[0]!,
+      roleContainers: [{ role: "queue", replica: 1, containerId: oldWorker }],
+    };
+    await repos.deployment.setRoleContainers(previous.id, previous.roleContainers);
+    await repos.deployment.setRoleContainers(f.rows[1]!.id, [
+      { role: "queue", replica: 1, containerId: activeWorker },
+    ]);
+    let refuseRemoval = true;
+    const destroy = runtime.destroy.bind(runtime);
+    vi.spyOn(runtime, "destroy").mockImplementation(async (id) => {
+      if (id === oldWorker && refuseRemoval) throw new Error("temporary role removal failure");
+      await destroy(id);
+    });
+    const warning = await retirePreviousRoleContainers({
+      previous,
+      currentDeploymentId: f.rows[1]!.id,
+      log: () => {},
+      withRuntime: async (_dep, work) => work(runtime),
+    });
+    expect(warning).toContain(`queue replica 1 (${oldWorker.slice(0, 12)})`);
+    expect((await runtime.docker.getContainer(oldWorker).inspect()).State.Running).toBe(true);
+
+    await updateProject(f.project.id, { rollbackWindow: 0 }, f.project.organizationId);
+    expect((await reconcileProjectRetention(f.project.id)).errors).toBe(1);
+    expect((await repos.deployment.findById(previous.id))!.artifactRetainedAt).not.toBeNull();
+    expect(await runtime.imageExistsLocally(f.tags[0]!)).toBe(true);
+
+    refuseRemoval = false;
+    expect((await runImageGcSweep()).errors).toBe(0);
+    await expect(runtime.docker.getContainer(oldWorker).inspect()).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect((await repos.deployment.findById(previous.id))!.artifactRetainedAt).toBeNull();
+    expect(await runtime.imageExistsLocally(f.tags[0]!)).toBe(false);
+    expect((await runtime.docker.getContainer(activeWorker).inspect()).State.Running).toBe(true);
+    expect((await runtime.docker.getContainer(f.activeContainer).inspect()).State.Running).toBe(true);
   });
 
   it("defers cleanup until a cancelled worker has actually finished", async () => {

@@ -4,7 +4,7 @@ import { reportClientError } from "../error-reporting";
 import { localizeDiagnosisMessage } from "../i18n/localize-issues";
 
 /**
- * Standard API client for the Openship dashboard.
+ * Standard API client for the OpenShip dashboard.
  *
  * Use this for all non-auth API calls (projects, deployments, domains, etc.).
  * Auth calls should go through `auth-client.ts` (Better Auth SDK).
@@ -50,7 +50,7 @@ function reportReachability(sequence: number, reachable: boolean): void {
   reachabilitySequence = sequence;
   try {
     if (reachable) _networkRecoveryHandler?.();
-    else _networkErrorHandler?.("Cannot reach Openship. Check the connection and server availability.");
+    else _networkErrorHandler?.("Cannot reach OpenShip. Check the connection and server availability.");
   } catch (error) {
     // A notice subscriber must not change the original request's outcome.
     observeCaughtError(error, "dashboard/lib/api/client");
@@ -131,6 +131,9 @@ export function getApiErrorMessage(
     const body = err.body as Record<string, unknown> | undefined;
     if (body && typeof body.message === "string") return msgs ? localizeDiagnosisMessage(body.message, msgs) : body.message;
     if (body && typeof body.error === "string") return msgs ? localizeDiagnosisMessage(body.error, msgs) : body.error;
+    // Gateways can negotiate RFC 9457 problem JSON instead of an HTML error page.
+    if (body && typeof body.detail === "string" && body.detail.trim())
+      return msgs ? localizeDiagnosisMessage(body.detail, msgs) : body.detail;
     // TypeBox schema-validation 400s carry `{ success:false, errors:[{path,message}] }`
     // with no top-level message/error, so they used to collapse to the opaque
     // "API 400: Bad Request" (#427). Surface the first field error instead.
@@ -139,6 +142,16 @@ export function getApiErrorMessage(
       const message = typeof first.message === "string" ? first.message : "";
       const path = typeof first.path === "string" ? first.path : "";
       if (message) return path ? `${path} ${message}` : message;
+    }
+    // A proxy/CDN may replace the API's JSON with HTML and omit statusText over
+    // HTTP/2. Keep that page out of toasts and give the failed action a recovery.
+    if ([502, 503, 504, 520, 521, 522, 523, 524, 525, 526].includes(err.status)) {
+      const reason =
+        err.status === 503
+          ? "This service is temporarily unavailable."
+          : "OpenShip could not get a valid response from an upstream service.";
+      const raw = `${fallback.replace(/[.!?]$/, "")}. ${reason} Try again shortly, or contact OpenShip support if this continues. (HTTP ${err.status})`;
+      return msgs ? localizeDiagnosisMessage(raw, msgs) : raw;
     }
     const raw = err.message || fallback;
     return msgs ? localizeDiagnosisMessage(raw, msgs) : raw;
@@ -202,12 +215,19 @@ export type RequestOptions = Omit<RequestInit, "body"> & {
 
 const inflightRequests = new Map<string, Promise<unknown>>();
 let resourceScope = "";
+let requestScopeVersion = 0;
+
+/** Snapshot before queuing a mutation; discard it if the account/org changes. */
+export function getApiRequestScopeVersion(): number {
+  return requestScopeVersion;
+}
 
 /** Connection identity is non-secret. A new account must start new requests,
  * even if the previous account still has an identical GET in flight. */
 export function setApiResourceScope(scope: string): void {
   if (resourceScope === scope) return;
   resourceScope = scope;
+  requestScopeVersion++;
   inflightRequests.clear();
   // Old-account requests must not update the new connection's notice.
   reachabilitySequence = ++requestSequence;
@@ -292,7 +312,10 @@ export function subscribeActiveOrganization(listener: () => void): () => void {
 export function setActiveOrganizationId(orgId: string | null) {
   const changed = _currentOrgId !== orgId;
   _currentOrgId = orgId;
-  if (changed) organizationListeners.forEach(listener => listener());
+  if (changed) {
+    requestScopeVersion++;
+    organizationListeners.forEach(listener => listener());
+  }
   if (typeof window !== "undefined") {
     try {
       if (window.localStorage) {
@@ -346,6 +369,7 @@ async function doFetch<T>(
     // Preparation errors (e.g. circular JSON or invalid headers) are not
     // transport failures. Serialize before entering the fetch-only catch.
     const headers = new Headers(init.headers);
+    if (!headers.has("Accept")) headers.set("Accept", "application/json");
     const rawBody =
       body instanceof FormData ||
       (typeof Blob !== "undefined" && body instanceof Blob) ||

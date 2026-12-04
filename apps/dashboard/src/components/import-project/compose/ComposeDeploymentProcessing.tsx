@@ -1,5 +1,6 @@
 "use client";
 
+import { useComposeReview } from "@/hooks/useComposeReview";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -10,6 +11,9 @@ import BuildTerminal from "../BuildTerminal";
 import { DeploymentHeader } from "../DeploymentHeader";
 import { DeploymentHealthWarning } from "../DeploymentHealthWarning";
 import { CloudBuildQueueNotice } from "../CloudBuildQueueNotice";
+import { CloudDeploymentResourceNotice } from "../CloudDeploymentResourceNotice";
+import { DeploymentRegistryAccessNotice } from "../DeploymentRegistryAccessNotice";
+import { DeploymentContainerConflictNotice } from "../DeploymentContainerConflictNotice";
 import { DeploymentLayout } from "../DeploymentLayout";
 import { DeploymentLogsPanel } from "../DeploymentLogsPanel";
 import { PageContainer } from "@/components/ui/PageContainer";
@@ -41,13 +45,14 @@ const PREPARE_TAB = "__prepare__";
 
 interface Props {
   // Resolves to the new deployment id (navigates on success) or null on failure.
-  onRedeploy: () => void | Promise<string | null>;
+  onRedeploy: (options?: { reuseBuild?: boolean }) => void | Promise<string | null>;
 }
 
 const ComposeDeploymentProcessing: React.FC<Props> = ({ onRedeploy }) => {
   const { config, state, onTerminalReady, respondToPrompt, resolvePortCheck, deploymentStatus } =
     useDeployment();
   const showCloudPricing = useCloudDeployPricing(config.workspaceId);
+  const showComposeReview = useComposeReview(state.projectId);
   const { showToast } = useToast();
   const { resolvedTheme } = useTheme();
   const { t } = useI18n();
@@ -208,7 +213,7 @@ const ComposeDeploymentProcessing: React.FC<Props> = ({ onRedeploy }) => {
   }, [state.deploymentId, state.projectId, router, showToast, cd]);
 
   const retryInFlightRef = React.useRef(false);
-  const handleRetryFailed = React.useCallback(async () => {
+  const handleRetryFailed = React.useCallback(async function retryFailed(composeRevision?: string): Promise<void> {
     if (retryInFlightRef.current) return; // one retry press = one POST
     // Rebuild ONLY the failed services — the successful ones carry forward on
     // their existing containers (compose carry-forward). Prefer the live
@@ -232,12 +237,13 @@ const ComposeDeploymentProcessing: React.FC<Props> = ({ onRedeploy }) => {
     setDecisionResolved(true);
     setDecisionModalOpen(false);
     try {
-      const res = await deployApi.trigger({ projectId: state.projectId, serviceIds: failedIds });
+      const res = await deployApi.trigger({ projectId: state.projectId, serviceIds: failedIds, ...(composeRevision && { composeRevision }) });
       const newId = res?.data?.deployment?.id;
       router.push(newId ? `/build/${newId}` : `/projects/${state.projectId}`);
     } catch (err) {
       observeCaughtError(err, "dashboard/components/import-project/compose/ComposeDeploymentProcessing");
-      if (showCloudPricing(err)) {
+      if (composeRevision) throw err;
+      if (showComposeReview(err, retryFailed) || showCloudPricing(err)) {
         // A quota refusal created no build. Keep the failed-service retry available.
         setDecisionResolved(false);
         return;
@@ -249,7 +255,7 @@ const ComposeDeploymentProcessing: React.FC<Props> = ({ onRedeploy }) => {
     } finally {
       retryInFlightRef.current = false;
     }
-  }, [state.serviceStatuses, state.decisionFailedServiceIds, state.projectId, router, showToast, showCloudPricing, cd]);
+  }, [state.serviceStatuses, state.decisionFailedServiceIds, state.projectId, router, showToast, showCloudPricing, showComposeReview, cd]);
 
   // Auto-open the decision dialog once per deployment when a partial failure is
   // awaiting a decision. Closing it leaves the persistent banner in place, so the
@@ -560,6 +566,7 @@ function ComposeDeploymentBody({
   const prepareIndicator = {
     building: { status: "building", label: deploymentLabels.building },
     deploying: { status: "deploying", label: t.importProject.serviceStatus.deploying },
+    verifying: { status: "deploying", label: deploymentLabels.verifying },
     ready: { status: "running", label: deploymentLabels.ready },
     failed: { status: "failed", label: deploymentLabels.failed },
     cancelled: { status: "stopped", label: deploymentLabels.cancelled },
@@ -572,6 +579,7 @@ function ComposeDeploymentBody({
 
   return (
     <DeploymentLayout
+      notice={<><DeploymentContainerConflictNotice /><DeploymentRegistryAccessNotice /><CloudDeploymentResourceNotice /></>}
       details={<DeploymentDetails />}
       navigation={
         <div className="rounded-2xl bg-card p-3">

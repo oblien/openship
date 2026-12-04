@@ -97,11 +97,11 @@
       "serviceCountOne": "{count} Dienst",
       "serviceCountOther": "{count} Dienste",
       "searchPlaceholder": "Nach Name, Image oder Tag suchen…",
-      "cloudConnectHint": "Verbinden Sie Openship Cloud, um den Cloud-Dienstkatalog zu durchsuchen. Sie können weiterhin jedes Image manuell hinzufügen.",
+      "cloudConnectHint": "Verbinden Sie OpenShip Cloud, um den Cloud-Dienstkatalog zu durchsuchen. Sie können weiterhin jedes Image manuell hinzufügen.",
       "noMatchesTitle": "Keine Treffer",
       "noMatchesBody": "Versuchen Sie eine andere Kategorie oder einen anderen Suchbegriff - oder wählen Sie Benutzerdefiniertes Image aus der Leiste.",
       "localImages": "Lokale Images",
-      "openshipCloud": "Openship Cloud",
+      "openshipCloud": "OpenShip Cloud",
       "localDocker": "Lokales Docker",
       "customEntryName": "Benutzerdefiniertes Image",
       "customEntryDescription": "Beliebiges öffentliches oder privates Docker-Image per Tag beziehen.",
@@ -134,8 +134,24 @@
         "other": "Sonstiges"
       },
       "cloudConnectTitle": "Benötigen Sie verwaltete Datenbanken oder Objektspeicher?",
-      "cloudConnectBody": "Verbinden Sie Openship Cloud, um serverlose Postgres-, Redis- und S3-kompatible Buckets neben diesem Projekt bereitzustellen.",
-      "cloudConnectButton": "Cloud-Add-ons entdecken"
+      "cloudConnectBody": "Verbinden Sie OpenShip Cloud, um serverlose Postgres-, Redis- und S3-kompatible Buckets neben diesem Projekt bereitzustellen.",
+      "cloudConnectButton": "Cloud-Add-ons entdecken",
+      "repositorySource": {
+        "catalog": "Katalog",
+        "title": "Aus Repository",
+        "subtitle": "Wähle einen fertigen Dienst, baue aus deinem Repository oder verbinde einen vorhandenen Dienst.",
+        "context": "Build-Kontext",
+        "dockerfile": "Dockerfile",
+        "browseContext": "Ordner durchsuchen",
+        "browseDockerfile": "Dateien durchsuchen",
+        "pathHint": "Beide Pfade beginnen im Repository-Stamm. Das Dockerfile muss im Build-Kontext liegen.",
+        "deployHint": "Speichere den Dienst und deploye ihn anschließend, um das Image mit Quelle und Ziel dieses Projekts zu bauen.",
+        "noRepository": "Verbinde ein GitHub-Repository mit diesem Projekt, um einen Dienst aus dessen Code zu bauen.",
+        "connectRepository": "Repository verbinden",
+        "invalidPath": "Gib einen relativen Repository-Pfad ohne „..“, Rückstriche oder führenden Schrägstrich ein.",
+        "outsideContext": "Das Dockerfile muss im Build-Kontext liegen. Wähle einen übergeordneten Ordner.",
+        "noMatches": "Versuche eine andere Suche oder Kategorie oder wähle ein eigenes Image."
+      }
     },
     "detail": {
       "tabs": {
@@ -173,8 +189,18 @@
       "startShellHint": "Starten Sie den Dienst, um eine Shell zu öffnen.",
       "saveEnvironment": "Umgebung speichern",
       "environmentState": {
+        "shared": {
+          "title": "Gemeinsame Konfiguration aktualisieren?",
+          "description": "Werte für verknüpfte Dienste auswählen. Nicht ausgewählte Werte ändern sich nur für {name}.",
+          "source": "Gemeinsame Quelle: {key}",
+          "repositoryHint": "Gemeinsame Werte gelten für dieses Projekt und seine Apps. Dateien im Repository bleiben unverändert.",
+          "onlyService": "Nur dieser Dienst",
+          "updateSelected": "Auswahl aktualisieren",
+          "saved": "Auch für diese Dienste gespeichert. Umgebung anwenden oder erneut bereitstellen, um die neuen Werte zu verwenden.",
+          "reviewFailed": "Gemeinsame Konfiguration konnte nicht geprüft werden. Ihre Änderungen wurden nicht gespeichert."
+        },
         "helpTitle": "So funktionieren Umgebungsvariablen",
-        "description": "In Openship gespeichert. Dienstspezifische Werte haben Vorrang vor Compose und gemeinsamen Projektwerten. Das Bearbeiten eines geerbten Werts erstellt eine Überschreibung für diesen Dienst.",
+        "description": "In OpenShip gespeichert. Beim Speichern werden gemeinsame Änderungen geprüft, wenn eine Projektquelle vorhanden ist. Dienstüberschreibungen haben Vorrang vor Compose- und Projektwerten.",
         "sources": {
           "service": "Dienstspezifische Überschreibung",
           "compose": "Compose",
@@ -185,27 +211,29 @@
         "loadFailed": "Die gespeicherte Umgebung konnte nicht geladen werden. Deine Variablen wurden nicht geändert.",
         "checkFailed": "Der Vergleich mit dem laufenden Dienst ist fehlgeschlagen. Gespeicherte Variablen sind weiterhin verfügbar.",
         "checking": "Vergleich mit dem laufenden Dienst…",
-        "check": "Laufenden Dienst prüfen",
+        "check": "Erneut prüfen",
         "reload": "Umgebung neu laden",
         "removeOverride": "Überschreibung entfernen (ein geerbter Wert kann sie ersetzen)",
         "removeAtSource": "Entferne geerbte Variablen in Compose oder den Projekteinstellungen. Lege hier einen dienstspezifischen Wert fest, um den Wert zu ändern.",
         "status": {
           "unchecked": "Die laufende Umgebung wurde noch nicht geprüft.",
           "synced": "Der laufende Dienst entspricht der gespeicherten Umgebung.",
-          "pending": "Diese gespeicherten Umgebungsänderungen wurden noch nicht auf den laufenden Dienst angewendet:",
+          "pending": "Die Änderungen sind gespeichert. Anwenden startet diesen Dienst mit den neuen Werten neu.",
           "unavailable": "Die laufende Umgebung konnte nicht geprüft werden.",
           "not-deployed": "Diese Variablen werden beim Deployment dieses Dienstes verwendet.",
           "unsupported": "Stelle diesen Dienst erneut bereit, um seine gespeicherte Umgebung anzuwenden."
         },
-        "recoveryHint": "Der laufende Container enthält Variablen, die nicht in Openship gespeichert sind. Stelle sie vor dem Anwenden wieder her, wenn du sie behalten möchtest:",
-        "recover": "Aus laufendem Dienst wiederherstellen",
-        "removeRuntime": "Ohne Wiederherstellung dieser Variablen anwenden und sie aus dem laufenden Dienst entfernen.",
-        "recovered": "Aus laufendem Dienst wiederhergestellt — noch nicht gespeichert",
-        "recoveredHint": "Die wiederhergestellten Werte können geprüft werden. Speichere sie, um sie in Openship zu behalten.",
-        "recoveryFailed": "Die Variablen konnten nicht aus dem laufenden Dienst wiederhergestellt werden. Gespeicherte Variablen wurden nicht geändert."
+        "recoveryHint": "Diese Werte werden beim Anwenden entfernt, wenn Sie sie nicht zuerst kopieren und speichern.",
+        "recover": "In den Editor kopieren",
+        "removeRuntime": "Diese Werte beim Anwenden entfernen.",
+        "recovered": "Aus dem Container kopiert — noch nicht gespeichert",
+        "recoveredHint": "In den Editor kopiert. Prüfen Sie die Werte und speichern Sie sie.",
+        "recoveryFailed": "Die Variablen konnten nicht aus dem laufenden Dienst wiederhergestellt werden. Gespeicherte Variablen wurden nicht geändert.",
+        "changedLabel": "Zu ändernde Werte",
+        "recoveryTitle": "Variablen nur im Container"
       },
       "environmentApply": {
-        "title": "Umgebungsänderungen anwenden",
+        "title": "Anwenden & neu starten",
         "applying": "Änderungen werden angewendet…",
         "applied": "Umgebungsänderungen angewendet",
         "hint": "Gespeicherte Variablen ohne erneuten Build auf diesen Dienst anwenden. Der Dienst wird neu gestartet.",
@@ -317,7 +345,20 @@
         "automaticStorage": "Automatisch verwaltet",
         "invalidMount": "Der Pfad innerhalb des Dienstes muss mit / beginnen. Pfade und Volume-Namen dürfen kein : enthalten.",
         "mountTooLong": "Jeder Volume-Eintrag darf höchstens 500 Zeichen enthalten.",
-        "saveAndBackup": "Speichern und sichern"
+        "saveAndBackup": "Speichern und sichern",
+        "emptyVolume": {
+          "menu": "Volume-Aktionen",
+          "title": "Mit leerem Speicher starten",
+          "description": "Dieser Dienst wird mit einem neuen Volume bereitgestellt. Vorherige Daten und Backups bleiben erhalten.",
+          "retained": "Vorheriges Volume — behalten",
+          "newVolume": "Neues leeres Volume",
+          "recoveryHint": "Um die bisherigen Daten wiederherzustellen, tragen Sie hier wieder den vorherigen Volume-Namen ein. Andere Dienste mit dem alten Volume bleiben unverändert.",
+          "confirm": "Geben Sie {name} zur Bestätigung ein",
+          "action": "Speichern & neu bereitstellen",
+          "retry": "Bereitstellung wiederholen",
+          "retryHint": "Die neue Volume-Einstellung ist gespeichert, die Bereitstellung wurde jedoch nicht gestartet. Wiederholen Sie den Vorgang. Der laufende Dienst nutzt weiterhin das bisherige Volume.",
+          "failed": "Leerer Speicher konnte nicht vorbereitet werden. Es wurden keine Daten gelöscht."
+        }
       },
       "internalAddress": "Interne Adresse",
       "internalAddressHint": "Container in diesem Projekt erreichen diesen Dienst hier",
@@ -383,7 +424,7 @@
     "connection": {
       "terminal": "Terminal",
       "statusTitle": "Dienststatus nicht verfügbar",
-      "statusHint": "Openship konnte den aktuellen Status nicht bestätigen. Dein Dienst läuft möglicherweise noch.",
+      "statusHint": "OpenShip konnte den aktuellen Status nicht bestätigen. Dein Dienst läuft möglicherweise noch.",
       "checkingTitle": "Dienst wird geprüft",
       "checkingHint": "Warten auf eine Antwort des Servers. Du kannst schon versuchen, das Terminal zu öffnen.",
       "startingTitle": "Warten auf den Dienst",
@@ -408,7 +449,7 @@
       "errorTitle": "Terminal nicht verfügbar",
       "errors": {
         "auth": "Dein Zugriff konnte nicht bestätigt werden. Melde dich erneut an oder prüfe deine Berechtigungen.",
-        "connect": "Openship konnte die Shell des Dienstes nicht erreichen. Versuche es erneut, sobald der Server wieder erreichbar ist.",
+        "connect": "OpenShip konnte die Shell des Dienstes nicht erreichen. Versuche es erneut, sobald der Server wieder erreichbar ist.",
         "notFound": "Dieser Dienst ist nicht verfügbar oder du hast keinen Zugriff.",
         "notDeployed": "Es läuft kein Container, mit dem du dich verbinden kannst. Prüfe den Dienststatus und versuche es erneut.",
         "notSupported": "Die Laufzeitumgebung dieses Dienstes unterstützt kein interaktives Terminal.",
@@ -419,6 +460,43 @@
         "maxReconnects": "Die Verbindung konnte nicht wiederhergestellt werden. Du kannst es erneut versuchen.",
         "transport": "Die Verbindung wurde unterbrochen. Dein Dienst läuft möglicherweise noch."
       }
+    }
+  },
+  "runtimeRoles": {
+    "title": "Laufzeitrollen",
+    "kind": "Rolle",
+    "web": "Web",
+    "worker": "Worker",
+    "scheduler": "Scheduler",
+    "replicas": "{count} Replikate",
+    "replica": "Replikat {replica}",
+    "restarts": "{count} Neustarts",
+    "missing": "Fehlt",
+    "logs": "Logs anzeigen",
+    "checking": "Laufzeitrollen werden geprüft…",
+    "staleTarget": "Dieses Rollenreplikat gehört nicht zur aktiven Bereitstellung. Wähle die Logquelle erneut aus.",
+    "retry": "Erneut versuchen",
+    "replicaOne": "{count} Replikat",
+    "configuration": {
+      "configure": "Rollen konfigurieren",
+      "title": "Worker & Scheduler",
+      "hint": "Mit dem aktiven Image anwenden. Die App und unveränderte Replikate laufen weiter.",
+      "sourceHint": "Diese Einstellungen gelten für diese Version. Eine explizite roles-Liste in openship.json hat beim nächsten Quell-Deployment Vorrang.",
+      "name": "Name",
+      "command": "Befehl",
+      "kind": "Typ",
+      "replicas": "Replikate",
+      "singleton": "Einzelne Instanz",
+      "addWorker": "Worker hinzufügen",
+      "addScheduler": "Scheduler hinzufügen",
+      "remove": "Rolle entfernen",
+      "advanced": "Erweitert",
+      "healthCommand": "Integritätsbefehl (optional)",
+      "stopGrace": "Frist zum Beenden",
+      "apply": "Änderungen anwenden",
+      "applying": "Wird angewendet…",
+      "cancel": "Abbrechen",
+      "retry": "Erneut versuchen"
     }
   }
 }

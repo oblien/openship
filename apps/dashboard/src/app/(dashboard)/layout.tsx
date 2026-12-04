@@ -150,10 +150,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
     );
   }
 
-  const initialGithubData = await serverApi
-    .get("github/home", { cache: "no-store" })
-    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/layout"); return null; });
-
   // Resolve the rail HERE, on the server, so the first painted sidebar is already
   // the right one. Doing it client-side from document.cookie would render the
   // platform rail and then flip the entire nav after hydration. Passing the
@@ -162,7 +158,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   return (
     <DashboardProviders
-      initialGithubData={initialGithubData}
       initialUser={session.user}
       selfHosted={deploymentInfo.selfHosted}
       deployMode={deploymentInfo.deployMode}
@@ -178,10 +173,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
       hostDomain={deploymentInfo.hostDomain}
     >
       <div className="flex flex-col h-dvh">
-        {/* Update + platform-status surface — full app width, ABOVE the sidebar.
-            Renders nothing unless there's an advisory / platform notice (SaaS:
-            partial outage, maintenance) / available update / what's-new, so it
-            adds no chrome when idle. */}
+        {/* Full-width update surface. Managed Cloud shows workload security;
+            Desktop and self-hosted also show installation updates, operator
+            notices and what's new. Empty state adds no chrome. */}
         <UpdateCenter />
         <DashboardShell>{children}</DashboardShell>
       </div>

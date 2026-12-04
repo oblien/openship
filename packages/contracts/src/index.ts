@@ -1,5 +1,6 @@
 export * from "./deployments";
 export * from "./cloud-support";
+export * from "./cloud-auth";
 export * from "./deployment-resources";
 export * from "./deployment-controls";
 export * from "./validation";
@@ -35,6 +36,7 @@ export * from "./dns-inputs";
 export * from "./dns";
 export * from "./project-routing";
 export * from "./project-logs";
+export * from "./project-runtime";
 export * from "./project-transfer";
 export * from "./migration";
 export * from "./migration-types";
@@ -43,6 +45,7 @@ export * from "./credential-inputs";
 export * from "./credentials";
 export * from "./servers";
 export * from "./server-clusters";
+export * from "./server-swarm";
 export * from "./server-containers";
 export * from "./server-tunnels";
 export * from "./system";
@@ -85,6 +88,8 @@ export * from "./github";
 export * from "./notices";
 
 export * from "./billing";
+export * from "./referrals";
+export * from "./affiliates"; // Compatibility for existing SDK consumers.
 export * from "./cloud-workspaces";
 export * from "./server-managed";
 
@@ -96,9 +101,37 @@ export * from "./cluster-storage";
 export * from "./project-cluster";
 export * from "./cluster-database";
 export * from "./mail-inputs";
+export * from "./mail-security";
 export * from "./mail";
-export * from "./cloud-analytics";
 export * from "./terminal";
 export * from "./instance";
 
 export * from "./action-routes";
+
+export * from "./ingress";
+
+export * from "./management-billing";
+
+export * from "./assistant";
+export * from "./assistant-transcript";
+export * from "./assistant-questions";
+export * from "./assistant-fields";
+export * from "./chat-apps";
+export * from "./chat-app-setup";
+export * from "./chat-app-commands";
+export * from "./assistant-automations";
+export * from "./repository-changes";
+
+export * from "./assistant-agents";
+
+export * from "./server-security";
+export * from "./platform-migration";
+
+export * from "./edge-pages";
+
+export * from "./compose-review";
+
+export type { GitRepositorySummary, GitRepositoryInfo } from "./git-types";
+export * from "./git";
+
+export * from "./managed-mail";

@@ -121,6 +121,7 @@ describe("owned native platform on Node", () => {
       expect(Object.keys(scope.notices)).toEqual(["list"]);
       expect((await scope.notices.list()).advisories.map(row => row.id)).toEqual([notice.id]);
       expect((await scope.billing.listPlans({ locale: "ar" })).locale).toBe("ar");
+      await expect(scope.referralProgram.overview()).rejects.toMatchObject({ code: "CLOUD_SCOPE_UNAVAILABLE" });
       await expect(scope.billing.getState()).rejects.toMatchObject({ code: "CLOUD_NOT_CONNECTED" });
       await ship.close();
       ship = await createShip(options);
@@ -728,7 +729,7 @@ describe("owned native platform on Node", () => {
       await controls.setSleepMode(projectId, { sleep_mode: "always_on" });
       expect((await controls.getResources(projectId)).sleepMode).toBe("always_on");
       const bobScope = await first!.ship.scope({ identity: "bob", organizationId: first!.customer.organizationId });
-      await expect(bobScope.credentials.create({ provider: "docker-registry", name: "Not an admin", values: { secret: "value" } })).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
+      await expect(bobScope.credentials.create({ provider: "docker-registry", name: "Not an admin", values: { secret: "value" } })).rejects.toMatchObject({ code: "NOT_FOUND" });
       await first!.ship.operator!.setMembership({ organizationId: first!.customer.organizationId, userId: first!.bob.user.id, role: null });
       await expect(bobScope.projects.get(projects[0]!.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
       await expect(bobScope.projects.setBranch(projectId, { branch: "forbidden" })).rejects.toMatchObject({ code: "NOT_FOUND" });

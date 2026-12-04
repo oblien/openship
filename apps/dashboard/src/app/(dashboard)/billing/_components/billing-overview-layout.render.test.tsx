@@ -39,7 +39,7 @@ describe("billing sidebar", () => {
   it("shows the paid plan's live price with access to the full comparison", () => {
     const html = render(<BillingSidebar state={state("starter")} />);
     const out = text(html);
-    expect(out).toContain("Current plan");
+    expect(html).toContain('aria-label="Current plan"');
     expect(out).toContain("Live Cloud plan");
     expect(out).toContain("$17");
     expect(html).toContain('href="/billing/plans"');
@@ -48,7 +48,7 @@ describe("billing sidebar", () => {
 
   it("keeps the no-plan promotion visible when the provider has no free product", () => {
     const out = render(<BillingSidebar state={state("free")} />);
-    expect(text(out)).toContain("Launch on Openship Cloud");
+    expect(text(out)).toContain("Launch on OpenShip Cloud");
     expect(out).toContain("/billing/plans");
     expect(text(out)).not.toContain("Unlimited");
   });
@@ -105,14 +105,14 @@ describe("custom plan presentation", () => {
 
 describe("plan comparison", () => {
   it("keeps the cards focused on resources and places shared information below the comparison", () => {
-    const plans = (["hobby", "starter", "pro", "team"] as const).map((id) => ({
+    const plans = (["starter", "pro", "team"] as const).map((id) => ({
       ...PLANS[id], features: [...PLANS[id].features], resourceLimits: PLANS[id].oblienLimits,
       listPrice: { monthly: PLANS[id].price.monthly }, effectivePrice: { monthly: PLANS[id].price.monthly }, campaign: null,
     }));
     const out = render(<PricingCards plans={plans} ui={ui} />);
     const cards = [...out.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/g)].map(([card]) => text(card));
     const copy = baseDictionary.billing.resourcesGuide;
-    expect(cards).toHaveLength(4);
+    expect(cards).toHaveLength(3);
     for (const card of cards) {
       expect(card).toContain("vCPU");
       expect(card).toContain("RAM");

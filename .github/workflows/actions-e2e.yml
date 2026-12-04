@@ -51,7 +51,7 @@ jobs:
 
   macos:
     name: Actions (native macOS)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -72,7 +72,7 @@ jobs:
       - uses: actions/setup-go@v6
         if: steps.resume.outputs.reused != 'true'
         with:
-          go-version: "1.26.4"
+          go-version: "1.26.9"
           cache-dependency-path: packages/actions-runner/go.sum
       - name: Execute native jobs, cancel and recover interrupted process groups
         if: steps.resume.outputs.reused != 'true'

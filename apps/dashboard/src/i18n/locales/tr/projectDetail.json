@@ -97,14 +97,14 @@
       "serviceCountOne": "{count} servis",
       "serviceCountOther": "{count} servis",
       "searchPlaceholder": "Ad, imaj veya etikete göre ara…",
-      "cloudConnectHint": "Bulut servis kataloğuna göz atmak için Openship Bulut'a bağlanın. Yine de herhangi bir imajı manuel ekleyebilirsiniz.",
-      "cloudConnectTitle": "Openship Bulut'a Bağlan",
-      "cloudConnectBody": "Yönetilen bulut imajlarına göz atmak ve eklemek için bu kurulumu Openship Bulut'a bağlayın. Yerel imajlardan istediğinizi yine manuel olarak ekleyebilirsiniz.",
-      "cloudConnectButton": "Openship Bulut'a Bağlan",
+      "cloudConnectHint": "Bulut servis kataloğuna göz atmak için OpenShip Bulut'a bağlanın. Yine de herhangi bir imajı manuel ekleyebilirsiniz.",
+      "cloudConnectTitle": "OpenShip Bulut'a Bağlan",
+      "cloudConnectBody": "Yönetilen bulut imajlarına göz atmak ve eklemek için bu kurulumu OpenShip Bulut'a bağlayın. Yerel imajlardan istediğinizi yine manuel olarak ekleyebilirsiniz.",
+      "cloudConnectButton": "OpenShip Bulut'a Bağlan",
       "noMatchesTitle": "Eşleşme yok",
       "noMatchesBody": "Farklı bir kategori veya arama terimi deneyin - ya da menüden Özel imaj seçeneğini belirleyin.",
       "localImages": "Yerel imajlar",
-      "openshipCloud": "Openship Bulut",
+      "openshipCloud": "OpenShip Bulut",
       "localDocker": "Yerel Docker",
       "customEntryName": "Özel imaj",
       "customEntryDescription": "Etiketine göre herkese açık veya özel bir Docker imajı çekin.",
@@ -135,6 +135,22 @@
         "mail": "E-posta ve SMTP",
         "runtime": "Çalışma Zamanları",
         "other": "Diğer"
+      },
+      "repositorySource": {
+        "catalog": "Katalog",
+        "title": "Depodan",
+        "subtitle": "Hazır bir hizmet seçin, deponuzdan derleyin veya mevcut bir hizmeti bağlayın.",
+        "context": "Derleme bağlamı",
+        "dockerfile": "Dockerfile",
+        "browseContext": "Klasörlere göz at",
+        "browseDockerfile": "Dosyalara göz at",
+        "pathHint": "Her iki yol da depo kökünden başlar. Dockerfile, derleme bağlamının içinde olmalıdır.",
+        "deployHint": "Hizmeti kaydedip dağıtarak bu projenin kaynağı ve hedefiyle imajı derleyin.",
+        "noRepository": "Koddan hizmet derlemek için bu projeye bir GitHub deposu bağlayın.",
+        "connectRepository": "Depo bağla",
+        "invalidPath": "“..”, ters eğik çizgi veya başında eğik çizgi olmayan göreli bir depo yolu girin.",
+        "outsideContext": "Dockerfile, derleme bağlamının içinde olmalıdır. Üst klasörü seçin.",
+        "noMatches": "Başka bir arama veya kategori deneyin ya da özel imaj seçin."
       }
     },
     "detail": {
@@ -177,8 +193,18 @@
       "startShellHint": "Bir kabuk (shell) açmak için servisi başlatın.",
       "saveEnvironment": "Ortamı kaydet",
       "environmentState": {
+        "shared": {
+          "title": "Paylaşılan yapılandırma güncellensin mi?",
+          "description": "Bağlı hizmetlerde güncellenecek değerleri seçin. Seçilmeyenler yalnızca {name} için değişir.",
+          "source": "Paylaşılan kaynak: {key}",
+          "repositoryHint": "Paylaşılan değerler, uygulamaları dahil bu proje genelinde geçerlidir. Depo dosyaları değiştirilmez.",
+          "onlyService": "Yalnızca bu hizmet",
+          "updateSelected": "Seçilenleri güncelle",
+          "saved": "Bu hizmetler için de kaydedildi. Yeni değerleri kullanmak için ortamlarını uygulayın veya yeniden dağıtın.",
+          "reviewFailed": "Paylaşılan yapılandırma incelenemedi. Değişiklikleriniz kaydedilmedi."
+        },
         "helpTitle": "Ortam değişkenleri nasıl çalışır",
-        "description": "Openship üzerinde kaydedildi. Hizmetin özel değerleri, Compose ve paylaşılan proje değerlerinden önceliklidir. Devralınan bir değeri düzenlemek bu hizmet için özel bir değer oluşturur.",
+        "description": "OpenShip’e kaydedilir. Proje kaynağı varsa kaydederken paylaşılan değişiklikler incelenir. Hizmetin geçersiz kılmaları Compose ve proje değerlerinden önceliklidir.",
         "sources": {
           "service": "Hizmete özel değer",
           "compose": "Compose",
@@ -189,27 +215,29 @@
         "loadFailed": "Kaydedilmiş ortam yüklenemedi. Değişkenleriniz değiştirilmedi.",
         "checkFailed": "Çalışan hizmetle karşılaştırılamadı. Kaydedilmiş değişkenler kullanılabilir durumda.",
         "checking": "Çalışan hizmetle karşılaştırılıyor…",
-        "check": "Çalışan hizmeti kontrol et",
+        "check": "Tekrar kontrol et",
         "reload": "Ortamı yeniden yükle",
         "removeOverride": "Özel değeri kaldır (yerini devralınan bir değer alabilir)",
         "removeAtSource": "Devralınan değişkenleri Compose veya proje ayarlarından kaldırın. Değeri değiştirmek için burada hizmete özel bir değer belirleyin.",
         "status": {
           "unchecked": "Çalışan ortam henüz kontrol edilmedi.",
           "synced": "Çalışan hizmet kaydedilmiş ortamla eşleşiyor.",
-          "pending": "Kaydedilmiş şu ortam değişiklikleri çalışan hizmete henüz uygulanmadı:",
+          "pending": "Değişiklikler kaydedildi. Hizmeti yeni değerlerle yeniden başlatmak için uygulayın.",
           "unavailable": "Çalışan ortam kontrol edilemedi.",
           "not-deployed": "Bu değişkenler hizmet dağıtıldığında kullanılacak.",
           "unsupported": "Kaydedilmiş ortamı uygulamak için bu hizmeti yeniden dağıtın."
         },
-        "recoveryHint": "Çalışan kapsayıcıda Openship üzerinde kaydedilmemiş değişkenler var. Bunları korumak istiyorsanız uygulamadan önce kurtarın:",
-        "recover": "Çalışan hizmetten kurtar",
-        "removeRuntime": "Bu değişkenleri kurtarmadan uygula ve çalışan hizmetten kaldır.",
-        "recovered": "Çalışan hizmetten kurtarıldı — henüz kaydedilmedi",
-        "recoveredHint": "Kurtarılan değerler incelemeye hazır. Openship üzerinde tutmak için kaydedin.",
-        "recoveryFailed": "Değişkenler çalışan hizmetten kurtarılamadı. Kaydedilmiş değişkenler değiştirilmedi."
+        "recoveryHint": "Önce kopyalayıp kaydetmezseniz bu değerler uygulama sırasında kaldırılır.",
+        "recover": "Düzenleyiciye kopyala",
+        "removeRuntime": "Uygularken bu değerleri kaldır.",
+        "recovered": "Kapsayıcıdan kopyalandı — saklamak için kaydedin",
+        "recoveredHint": "Düzenleyiciye kopyalandı. Değerleri kontrol edip kaydedin.",
+        "recoveryFailed": "Değişkenler çalışan hizmetten kurtarılamadı. Kaydedilmiş değişkenler değiştirilmedi.",
+        "changedLabel": "Güncellenecek değerler",
+        "recoveryTitle": "Yalnızca kapsayıcıda bulunan değişkenler"
       },
       "environmentApply": {
-        "title": "Ortam değişikliklerini uygula",
+        "title": "Uygula ve yeniden başlat",
         "applying": "Değişiklikler uygulanıyor…",
         "applied": "Ortam değişiklikleri uygulandı",
         "hint": "Kaydedilen değişkenleri yeniden derlemeden bu hizmete uygulayın. Hizmet yeniden başlatılacak.",
@@ -321,7 +349,20 @@
         "automaticStorage": "Otomatik yönetilir",
         "invalidMount": "Servis içinde / ile başlayan bir yol girin. Yollar ve birim adları : içeremez.",
         "mountTooLong": "Her birim girdisi en fazla 500 karakter olmalıdır.",
-        "saveAndBackup": "Kaydet ve yedekle"
+        "saveAndBackup": "Kaydet ve yedekle",
+        "emptyVolume": {
+          "menu": "Birim işlemleri",
+          "title": "Boş depolamayla başlat",
+          "description": "Bu hizmet yeni bir birimle yeniden dağıtılır. Önceki veriler ve yedekler korunur.",
+          "retained": "Önceki birim — korunur",
+          "newVolume": "Yeni boş birim",
+          "recoveryHint": "Önceki verileri geri almak için bu bağlamayı düzenleyip eski birim adını girin. Eski birimi kullanan diğer hizmetler etkilenmez.",
+          "confirm": "Onaylamak için {name} yazın",
+          "action": "Kaydet ve yeniden dağıt",
+          "retry": "Dağıtımı yeniden dene",
+          "retryHint": "Yeni birim ayarı kaydedildi, ancak dağıtım başlamadı. Devam etmek için yeniden deneyin. Çalışan hizmet hâlâ önceki birimi kullanıyor.",
+          "failed": "Boş depolama hazırlanamadı. Hiçbir veri silinmedi."
+        }
       }
     },
     "settingsForm": {
@@ -383,7 +424,7 @@
     "connection": {
       "terminal": "Terminal",
       "statusTitle": "Servis durumu alınamıyor",
-      "statusHint": "Openship güncel durumu doğrulayamadı. Servisiniz hâlâ çalışıyor olabilir.",
+      "statusHint": "OpenShip güncel durumu doğrulayamadı. Servisiniz hâlâ çalışıyor olabilir.",
       "checkingTitle": "Servis kontrol ediliyor",
       "checkingHint": "Sunucudan yanıt bekleniyor. Terminali açmayı şimdi de deneyebilirsiniz.",
       "startingTitle": "Servis bekleniyor",
@@ -408,7 +449,7 @@
       "errorTitle": "Terminal kullanılamıyor",
       "errors": {
         "auth": "Erişiminiz doğrulanamadı. Yeniden oturum açın veya izinlerinizi kontrol edin.",
-        "connect": "Openship servisin kabuğuna ulaşamadı. Sunucu yeniden erişilebilir olduğunda tekrar deneyin.",
+        "connect": "OpenShip servisin kabuğuna ulaşamadı. Sunucu yeniden erişilebilir olduğunda tekrar deneyin.",
         "notFound": "Bu servis kullanılamıyor veya erişim izniniz yok.",
         "notDeployed": "Bağlanılabilecek çalışan bir konteyner yok. Servisin durumunu kontrol edip tekrar deneyin.",
         "notSupported": "Bu servisin çalışma ortamı etkileşimli terminali desteklemiyor.",
@@ -419,6 +460,43 @@
         "maxReconnects": "Bağlantı geri yüklenemedi. Yeniden bağlanmayı deneyebilirsiniz.",
         "transport": "Bağlantı kesildi. Servisiniz hâlâ çalışıyor olabilir."
       }
+    }
+  },
+  "runtimeRoles": {
+    "title": "Çalışma zamanı rolleri",
+    "kind": "Rol",
+    "web": "Web",
+    "worker": "İşçi",
+    "scheduler": "Zamanlayıcı",
+    "replicas": "{count} kopya",
+    "replica": "Kopya {replica}",
+    "restarts": "{count} yeniden başlatma",
+    "missing": "Bulunamadı",
+    "logs": "Günlükleri görüntüle",
+    "checking": "Çalışma zamanı rolleri denetleniyor…",
+    "staleTarget": "Bu kopya etkin dağıtımda bulunmuyor. Günlük kaynağını yeniden seçin.",
+    "retry": "Yeniden dene",
+    "replicaOne": "{count} kopya",
+    "configuration": {
+      "configure": "Rolleri yapılandır",
+      "title": "İşçiler ve zamanlayıcılar",
+      "hint": "Etkin imajı kullanarak uygula. Uygulama ve değişmeyen kopyalar çalışmaya devam eder.",
+      "sourceHint": "Bu ayarlar bu sürüme uygulanır. Sonraki kaynak dağıtımında openship.json içindeki açık roles dizisi önceliklidir.",
+      "name": "Ad",
+      "command": "Komut",
+      "kind": "Tür",
+      "replicas": "Kopyalar",
+      "singleton": "Tek örnek",
+      "addWorker": "İşçi ekle",
+      "addScheduler": "Zamanlayıcı ekle",
+      "remove": "Rolü kaldır",
+      "advanced": "Gelişmiş",
+      "healthCommand": "Sağlık komutu (isteğe bağlı)",
+      "stopGrace": "Durdurma süresi",
+      "apply": "Değişiklikleri uygula",
+      "applying": "Uygulanıyor…",
+      "cancel": "İptal",
+      "retry": "Tekrar dene"
     }
   }
 }

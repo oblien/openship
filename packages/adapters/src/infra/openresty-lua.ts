@@ -118,6 +118,8 @@ export const EDGE_SHARED_DICTS: ReadonlyArray<{ name: string; size: string }> = 
    *  by rules_guard.lua in the access phase. The DB (route_rule) is the source
    *  of truth, so losing this dict costs a re-push, not a ruleset. */
   { name: "rules", size: "32m" },
+  /** Bounded sign-in attempts only. Policy never lives in this evictable zone. */
+  { name: "route_auth_limits", size: "1m" },
   /** Rate-limit COUNTERS, kept apart from `rules` so a high-cardinality flood (a
    *  fresh key per source IP per second) can't LRU-evict the rulesets and
    *  silently disable enforcement mid-attack.
@@ -952,6 +954,12 @@ const LUA_SCRIPTS = [
   "maxminddb.lua",
   "rules_lib.lua",
   "rules_guard.lua",
+  "route_auth.lua",
+  "response_headers.lua",
+  "edge_pages.lua",
+  "route_auth_crypto.lua",
+  "route_auth_login.lua",
+  "route_auth_headers.lua",
 ] as const;
 
 /** Version stamp so the self-heal detects a STALE box (an upgrade shipped new
@@ -1078,6 +1086,8 @@ async function installGeoDeps(executor: CommandExecutor): Promise<void> {
           dnf: answered(["libmaxminddb", "libmaxminddb-devel"]),
           yum: answered(["libmaxminddb", "libmaxminddb-devel"]),
           apk: answered(["libmaxminddb"]),
+          // Arch does not split a -dev package; the library and the headers are this one.
+          pacman: answered(["libmaxminddb"]),
           brew: refused("the bare edge is Linux-only, so Openship has no macOS package for it."),
         });
 

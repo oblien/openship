@@ -202,6 +202,44 @@
     "pageOf": "Página {page} de {total}",
     "range": "Implantações {from}–{to} de {total}"
   },
+  "registryAccess": {
+    "title": "Acesso à imagem negado",
+    "description": "Verifique se esta imagem existe. Em Configurações → Conexões → Registro de contêineres, adicione ou atualize a credencial do registro e conceda permissão para baixar esta imagem.",
+    "githubHint": "As credenciais de clonagem do GitHub são separadas das credenciais do registro de contêineres. No GHCR, use um token clássico com read:packages e acesso ao pacote; autorize o SSO se sua organização exigir.",
+    "retryHint": "Após salvar, use Atualizar imagens e reimplantar para baixar a imagem mais recente.",
+    "manageAccess": "Gerenciar acesso ao registro"
+  },
+  "containerConflict": {
+    "title": "Resolver contêineres duplicados",
+    "description": "Inspecione os contêineres e seus volumes montados no servidor de destino. Mantenha o contêiner correto e seus dados, remova apenas uma duplicata confirmada como não utilizada e implante novamente. Em caso de dúvida sobre qual manter, contate o suporte com esta referência da implantação.",
+    "containers": "Contêineres correspondentes",
+    "reviewServer": "Revisar servidor",
+    "reference": "Referência da implantação"
+  },
+  "resourceGuidance": {
+    "label": "Orientações sobre recursos da implantação",
+    "reviewCapacity": "Revisar capacidade",
+    "reviewTitle": "Revisar a capacidade do espaço Cloud",
+    "reviewHint": "Verifique primeiro o uso e os limites configurados. O upgrade é opcional; abrir esta revisão não altera nem repete a implantação.",
+    "slowTitle": "Esta compilação está demorando",
+    "slowDescription": "Downloads, a rede ou comandos podem ser lentos. Mais capacidade pode ajudar em compilações intensivas; verifique os logs primeiro.",
+    "titles": {
+      "container-oom": "O contêiner ficou sem memória",
+      "memory-allocation": "Falha ao alocar memória",
+      "process-heap": "Limite de heap do aplicativo atingido",
+      "storage-full": "Falha ao alocar armazenamento",
+      "storage-low": "Armazenamento livre insuficiente para compilar",
+      "process-killed": "O processo de compilação foi encerrado"
+    },
+    "causes": {
+      "container-oom": "O Docker confirmou um encerramento por falta de memória. Verifique o limite do contêiner e a capacidade do espaço Cloud antes de tentar novamente.",
+      "memory-allocation": "O processo não conseguiu alocar memória. Verifique os limites configurados e a capacidade disponível antes de escolher um plano maior.",
+      "process-heap": "O processo atingiu seu próprio limite de heap. Verifique as configurações de execução; apenas aumentar o plano pode não resolver.",
+      "storage-full": "A operação esgotou o espaço em disco ou os inodes. Revise o uso e os artefatos não utilizados, preservando os dados do aplicativo.",
+      "storage-low": "O sistema de arquivos do Docker tem pouco espaço livre ou nenhum inode livre. Revise o uso ou aumente o armazenamento.",
+      "process-killed": "O processo recebeu SIGKILL (código de saída 137). Isso sozinho não comprova falta de memória. Verifique os logs."
+    }
+  },
   "cloudBuildQueue": {
     "label": "Fila de compilação na nuvem",
     "title": "Compilação na fila",

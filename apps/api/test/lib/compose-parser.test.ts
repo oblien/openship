@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { serializeEnvFile } from "@repo/core";
+import { resolveComposeCommandTemplate, serializeEnvFile } from "@repo/core";
 import { toDockerHealthcheck, toStopConfig } from "../../../../packages/adapters/src/runtime/docker";
 import {
   blockingComposeFields,
@@ -9,9 +9,27 @@ import {
 } from "@repo/platform/engine/lib/compose-parser";
 
 describe("parseComposeFile", () => {
+  it("keeps the container ports a compose file declares with `expose`", () => {
+    const parsed = parseComposeFile(
+      "services:\n  web:\n    image: app:test\n    expose:\n      - 3000\n      - \"8080/udp\"\n",
+    );
+    expect(parsed.services[0]?.expose).toEqual(["3000", "8080/udp"]);
+    // `expose` is read now, so it is no longer reported as a dropped key.
+    expect(parsed.unsupported).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: "expose" })]),
+    );
+  });
+  it("keeps shared memory capacity and reports invalid values as blocking", () => {
+    const parsed = parseComposeFile("services:\n  inference:\n    image: vllm:test\n    shm_size: ${SHM}\n", { envFileContent: "SHM=2g\n" });
+    expect(parsed.services[0]?.advanced?.shmSize).toBe(2147483648);
+    const invalid = parseComposeFile("services:\n  inference:\n    image: vllm:test\n    shm_size: wrong\n");
+    expect(invalid.unsupported).toEqual(expect.arrayContaining([expect.objectContaining({ field: "shm_size", blocking: true })]));
+  });
   it("preserves host-gateway aliases with one interpolation pass", () => {
     const parsed = parseComposeFile('services:\n  webmail:\n    image: webmail:test\n    extra_hosts:\n      - "mail.example.com=${ADDRESS}"\n', { envFileContent: 'ADDRESS=host-gateway\n' });
     expect(parsed.services[0]?.advanced?.extraHosts).toEqual({ "mail.example.com": "host-gateway" });
+    // Honoured on deploy, so it must not also be reported as dropped.
+    expect(parsed.unsupported.map((field) => field.field)).not.toContain("extra_hosts");
     expect(() => parseComposeFile('services:\n  app:\n    image: app:test\n    extra_hosts:\n      mail: "invalid"\n')).toThrow(/addresses/);
   });
   it("resolves Docker Compose environment interpolation from .env content", () => {
@@ -656,6 +674,23 @@ services:
       - cache
 `);
     expect(parsed.services[0]?.dependsOn).toEqual(["db", "cache"]);
+    expect(parsed.services[0]?.advanced?.dependsOnConditions).toBeUndefined();
+  });
+
+  it("preserves long-form startup conditions without turning build order into startup order", () => {
+    const parsed = parseComposeFile(`services:
+  api:
+    image: api:test
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      cache: { condition: service_started }
+`);
+    expect(parsed.services[0]?.dependsOn).toEqual(["db", "migrate", "cache"]);
+    expect(parsed.services[0]?.advanced?.dependsOnConditions).toEqual({
+      db: "service_healthy", migrate: "service_completed_successfully",
+    });
+    expect(parsed.unsupported).toEqual([]);
   });
 
   it("extracts restart policy", () => {
@@ -736,6 +771,117 @@ services:
       "--port",
       "3000",
     ]);
+  });
+
+  it("keeps a command template when a variable is missing so deploy can re-resolve it (#1613)", () => {
+    const parsed = parseComposeFile(`
+services:
+  redis:
+    image: redis:7
+    command: redis-server --requirepass \${REDIS_PASSWORD}
+`);
+    // The bug: the stored command resolved to empty and the expression was
+    // lost, so adding REDIS_PASSWORD later could never fix the crash-loop.
+    expect(parsed.services[0]?.command).toBe("redis-server --requirepass ");
+    expect(parsed.services[0]?.commandArgv).toEqual(["redis-server", "--requirepass"]);
+    expect(parsed.services[0]?.advanced?.commandTemplate).toEqual({
+      expression: "redis-server --requirepass ${REDIS_PASSWORD}",
+      unresolvedVariables: ["REDIS_PASSWORD"],
+      sourceValue: "redis-server --requirepass ",
+    });
+  });
+
+  it("keeps a list command template with one expression per argv element (#1613)", () => {
+    const parsed = parseComposeFile(`
+services:
+  redis:
+    image: redis:7
+    command: ["redis-server", "--requirepass", "\${REDIS_PASSWORD}"]
+`);
+    expect(parsed.services[0]?.command).toBe("redis-server --requirepass ");
+    expect(parsed.services[0]?.commandArgv).toEqual(["redis-server", "--requirepass", ""]);
+    expect(parsed.services[0]?.advanced?.commandTemplate).toEqual({
+      expression: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"],
+      unresolvedVariables: ["REDIS_PASSWORD"],
+      // sourceValue is the display string (what the row stores in `command`),
+      // so the drift merge can compare it directly.
+      sourceValue: "redis-server --requirepass ",
+    });
+  });
+
+  it("keeps a command template even when every variable resolves (#1613)", () => {
+    const parsed = parseComposeFile(
+      `
+services:
+  redis:
+    image: redis:7
+    command: redis-server --requirepass \${REDIS_PASSWORD}
+`,
+      { envFileContent: "REDIS_PASSWORD=s3cret\n" },
+    );
+    expect(parsed.services[0]?.command).toBe("redis-server --requirepass s3cret");
+    expect(parsed.services[0]?.advanced?.commandTemplate).toEqual({
+      expression: "redis-server --requirepass ${REDIS_PASSWORD}",
+      unresolvedVariables: [],
+      sourceValue: "redis-server --requirepass s3cret",
+      sourceEnvironment: { REDIS_PASSWORD: "s3cret" },
+    });
+  });
+
+  it("keeps only referenced file defaults and overlays the final command environment", () => {
+    const parsed = parseComposeFile(JSON.stringify({ services: { worker: { image: "busybox",
+      command: ["echo", "${FIRST:?required}", "${CHOICE:-${SECOND}}", "$${UNRELATED}", "$FIRST$$suffix"],
+    } } }), { envFileContent: "FIRST=file-only\nSECOND=fallback\nCHOICE=original\nUNRELATED=never-copy\n" });
+    const template = parsed.services[0]!.advanced!.commandTemplate!;
+    expect(template.sourceEnvironment).toEqual({ FIRST: "file-only", SECOND: "fallback", CHOICE: "original" });
+    expect(resolveComposeCommandTemplate(template, { CHOICE: "" }).commandArgv)
+      .toEqual(["echo", "file-only", "fallback", "${UNRELATED}", "file-only$suffix"]);
+    expect(resolveComposeCommandTemplate(template, { FIRST: "operator value", CHOICE: "new" }).commandArgv)
+      .toEqual(["echo", "operator value", "new", "${UNRELATED}", "operator value$suffix"]);
+    expect(() => resolveComposeCommandTemplate(template, { FIRST: "" })).toThrow("Missing required Compose command variables: FIRST");
+  });
+
+  it("no command template when the command has no interpolation (#1613)", () => {
+    const parsed = parseComposeFile(`
+services:
+  worker:
+    image: node:22
+    command: node worker.js --concurrency 4
+`);
+    expect(parsed.services[0]?.command).toBe("node worker.js --concurrency 4");
+    expect(parsed.services[0]?.advanced?.commandTemplate).toBeUndefined();
+  });
+
+  it("resolveComposeCommandTemplate re-evaluates a stored template against new env (#1613)", () => {
+    expect(
+      resolveComposeCommandTemplate(
+        { expression: "redis-server --requirepass ${REDIS_PASSWORD}" },
+        { REDIS_PASSWORD: "s3cret" },
+      ),
+    ).toEqual({
+      command: "redis-server --requirepass s3cret",
+      commandArgv: ["redis-server", "--requirepass", "s3cret"],
+    });
+    // List form interpolates each element in place, so quoting survives.
+    expect(
+      resolveComposeCommandTemplate(
+        { expression: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"] },
+        { REDIS_PASSWORD: "s3cret" },
+      ),
+    ).toEqual({
+      command: "redis-server --requirepass s3cret",
+      commandArgv: ["redis-server", "--requirepass", "s3cret"],
+    });
+    // A variable still unresolved resolves to empty, as at import time.
+    expect(
+      resolveComposeCommandTemplate(
+        { expression: "redis-server --requirepass ${REDIS_PASSWORD}" },
+        {},
+      ),
+    ).toEqual({
+      command: "redis-server --requirepass ",
+      commandArgv: ["redis-server", "--requirepass"],
+    });
   });
 
   it("empty list command → [] (clears image CMD) (#332)", () => {
@@ -1075,6 +1221,23 @@ describe("parseComposeFile — service resource limits", () => {
     expect(mem("1073741824")).toBe(1024); // bare number = bytes
   });
 
+  // compose-go reads the IEC spellings (KiB/MiB/GiB) as the same powers of 1024.
+  // They used to fall through as unparseable, dropping a declared cap silently.
+  it("accepts the KiB/MiB/GiB spellings compose allows", () => {
+    const mem = (v: string) =>
+      parseComposeFile(svc(`    mem_limit: ${v}\n`)).services[0]?.advanced?.resources?.memoryMb;
+    expect(mem("512MiB")).toBe(512);
+    expect(mem("1GiB")).toBe(1024);
+    expect(mem("2gib")).toBe(2048);
+    expect(mem("1048576KiB")).toBe(1024);
+    expect(mem("1073741824b")).toBe(1024); // a lone `b` is still bytes
+    expect(mem("512ib")).toBeUndefined();
+    const deploy = parseComposeFile(
+      svc("    deploy:\n      resources:\n        limits:\n          memory: 3GiB\n"),
+    );
+    expect(deploy.services[0]?.advanced?.resources?.memoryMb).toBe(3072);
+  });
+
   it("interpolates a limit from the env file", () => {
     const parsed = parseComposeFile(svc("    mem_limit: ${API_MEM}\n"), {
       envFileContent: "API_MEM=6g\n",
@@ -1131,11 +1294,17 @@ describe("parseComposeFile — shared namespaces (network_mode / pid)", () => {
 
   it("stores the sharing forms on advanced, keyed the way the runtime reads them", () => {
     const parsed = parseComposeFile(
-      svc("    network_mode: service:gluetun\n    pid: container:abc123\n"),
+      svc("    network_mode: service:gluetun\n    pid: service:gluetun\n"),
     );
     expect(parsed.services[0]?.advanced?.networkMode).toBe("service:gluetun");
-    expect(parsed.services[0]?.advanced?.pidMode).toBe("container:abc123");
+    expect(parsed.services[0]?.advanced?.pidMode).toBe("service:gluetun");
     expect(parsed.unsupported).toEqual([]);
+  });
+
+  it.each(["network_mode", "pid"])("reports direct container references in %s as blocking", (field) => {
+    const parsed = parseComposeFile(svc(`    ${field}: container:openship-edge\n`));
+    expect(parsed.unsupported).toEqual([expect.objectContaining({ field, blocking: true })]);
+    expect(parsed.services[0]?.advanced?.[field === "pid" ? "pidMode" : "networkMode"]).toBeUndefined();
   });
 
   it("stores network_mode: none", () => {
@@ -1524,5 +1693,166 @@ services:
     );
 
     expect(resolved.env.PATH).toBe("/usr/bin:/app/bin");
+  });
+});
+
+/**
+ * GPU. Docker has no "GPU" field: the container only sees a card if the CREATE carried a device
+ * request, and OpenShip used to drop every spelling of it (`devices`/`runtime` were reported as not
+ * modeled, `deploy.resources.reservations` was never read). So a GPU service deployed fine, ran, and
+ * silently fell back to CPU.
+ */
+describe("parseComposeFile — GPU", () => {
+  const svc = (body: string) => `services:\n  app:\n    image: nvidia/cuda\n${body}`;
+  const gpuOf = (body: string) => {
+    const value = parseComposeFile(svc(body)).services[0]?.advanced?.gpus;
+    return Array.isArray(value) ? value[0] : value;
+  };
+
+  it("reads deploy.resources.reservations.devices (the Compose Specification form)", () => {
+    expect(
+      gpuOf(
+        "    deploy:\n      resources:\n        reservations:\n          devices:\n" +
+          "            - driver: nvidia\n              count: 1\n              capabilities: [gpu]\n",
+      ),
+    ).toEqual({ driver: "nvidia", count: 1, capabilities: ["gpu"] });
+  });
+
+  it("treats a missing count and `count: all` as every GPU (Compose's own default)", () => {
+    const body = (count: string) =>
+      "    deploy:\n      resources:\n        reservations:\n          devices:\n" +
+      `            - capabilities: [gpu]\n${count}`;
+    expect(gpuOf(body(""))?.count).toBe("all");
+    expect(gpuOf(body("              count: all\n"))?.count).toBe("all");
+    expect(gpuOf(body("              count: -1\n"))?.count).toBe("all");
+  });
+
+  it("keeps device_ids instead of a count", () => {
+    expect(
+      gpuOf(
+        "    deploy:\n      resources:\n        reservations:\n          devices:\n" +
+          "            - driver: nvidia\n              device_ids: ['0', 'GPU-abc']\n              capabilities: [gpu]\n",
+      ),
+    ).toEqual({ driver: "nvidia", deviceIds: ["0", "GPU-abc"], capabilities: ["gpu"] });
+  });
+
+  it("reads the short `gpus: all` form", () => {
+    expect(gpuOf("    gpus: all\n")).toEqual({
+      driver: "nvidia",
+      count: "all",
+      capabilities: ["gpu"],
+    });
+  });
+
+  it("keeps `runtime: nvidia` distinct from an all-GPU device request", () => {
+    const parsed = parseComposeFile(svc("    runtime: nvidia\n"));
+    expect(parsed.services[0]?.advanced).toMatchObject({ runtime: "nvidia" });
+    expect(parsed.services[0]?.advanced?.gpus).toBeUndefined();
+    expect(parsed.unsupported.map((u) => u.field)).not.toContain("runtime");
+  });
+
+  it("still reports a non-nvidia runtime (it is not a GPU and is still ignored)", () => {
+    const parsed = parseComposeFile(svc("    runtime: runsc\n"));
+    expect(parsed.services[0]?.advanced?.gpus).toBeUndefined();
+    expect(parsed.unsupported.map((u) => u.field)).toContain("runtime");
+  });
+
+  it("ignores reservations.devices entries that are not GPUs", () => {
+    expect(
+      gpuOf(
+        "    deploy:\n      resources:\n        reservations:\n          devices:\n" +
+          "            - driver: tpu\n              capabilities: [tpu]\n",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("memory/CPU reservations alone are not a GPU and are not an error", () => {
+    const parsed = parseComposeFile(
+      svc(
+        "    deploy:\n      resources:\n        reservations:\n          memory: 512M\n          cpus: '0.5'\n",
+      ),
+    );
+    expect(parsed.services[0]?.advanced?.gpus).toBeUndefined();
+  });
+
+  it("keeps the limits next to a GPU reservation", () => {
+    const parsed = parseComposeFile(
+      svc(
+        "    deploy:\n      resources:\n        limits:\n          memory: 2G\n" +
+          "        reservations:\n          devices:\n            - capabilities: [gpu]\n",
+      ),
+    );
+    const adv = parsed.services[0]?.advanced;
+    expect(adv?.resources?.memoryMb).toBe(2048);
+    expect(adv?.gpus).toMatchObject({ count: "all" });
+  });
+
+  it("a service with no GPU key has no `gpus` at all (absent, not empty)", () => {
+    expect(gpuOf("")).toBeUndefined();
+  });
+});
+
+describe("Compose GPU selectors are never broadened or silently discarded", () => {
+  const parse = (body: string) =>
+    parseComposeFile(`services:\n  app:\n    image: nvidia/cuda\n${body}`);
+
+  it.each(["wrong", "0.5", "-2", "65"])(
+    "blocks invalid count %s instead of allocating all devices",
+    (count) => {
+      const parsed = parse(`    gpus:\n      - driver: nvidia\n        count: ${count}\n`);
+      expect(parsed.unsupported).toContainEqual(
+        expect.objectContaining({ field: "gpus", blocking: true }),
+      );
+      expect(parsed.services[0]?.advanced?.gpus).toBeUndefined();
+    },
+  );
+
+  it("preserves explicit zero and every valid device group from both Compose spellings", () => {
+    const parsed = parse(
+      "    deploy:\n      resources:\n        reservations:\n          devices:\n            - driver: nvidia\n              count: 0\n              capabilities: [gpu]\n    gpus:\n      - driver: nvidia\n        device_ids: ['0']\n        options: {mode: passthrough}\n      - driver: nvidia\n        device_ids: ['1']\n",
+    );
+    expect(parsed.unsupported).toEqual([]);
+    expect(parsed.services[0]?.advanced?.gpus).toEqual([
+      { driver: "nvidia", count: 0, capabilities: ["gpu"] },
+      {
+        driver: "nvidia",
+        deviceIds: ["0"],
+        capabilities: ["gpu"],
+        options: { mode: "passthrough" },
+      },
+      { driver: "nvidia", deviceIds: ["1"], capabilities: ["gpu"] },
+    ]);
+  });
+
+  it("preserves legacy device selection from a runtime environment without inventing DeviceRequests", () => {
+    const parsed = parse(
+      "    runtime: nvidia\n    environment:\n      NVIDIA_VISIBLE_DEVICES: '0'\n",
+    );
+    expect(parsed.services[0]?.advanced?.runtime).toBe("nvidia");
+    expect(parsed.services[0]?.advanced?.gpus).toBeUndefined();
+    expect(parsed.services[0]?.environment.NVIDIA_VISIBLE_DEVICES).toBe("0");
+  });
+
+  it.each([
+    "    gpus:\n      - driver: amd\n        count: 1\n",
+    "    gpus:\n      - device_ids: ['0']\n        count: 1\n",
+    "    gpus:\n      - device_ids: []\n",
+    "    gpus:\n      - countt: 1\n",
+    "    gpus: wrong\n",
+    "    deploy:\n      resources:\n        reservations:\n          devices:\n            - driver: nvidia\n              count: 1\n",
+  ])("blocks GPU requests whose semantics cannot be honored", (body) => {
+    expect(parse(body).unsupported).toContainEqual(expect.objectContaining({ blocking: true }));
+  });
+
+  it("interpolates device selectors without turning missing mandatory values into all", () => {
+    const body = "    gpus:\n      - device_ids: ['${GPU_ID:?choose a GPU}']\n";
+    const missing = parse(body);
+    expect(missing.missingRequired).toMatchObject([{ variable: "GPU_ID" }]);
+    expect(missing.unsupported).toContainEqual(expect.objectContaining({ blocking: true }));
+    const configured = parseComposeFile(`services:\n  app:\n    image: nvidia/cuda\n${body}`, {
+      env: { GPU_ID: "GPU-specific" },
+    });
+    expect(configured.unsupported).toEqual([]);
+    expect(configured.services[0]?.advanced?.gpus).toMatchObject({ deviceIds: ["GPU-specific"] });
   });
 });

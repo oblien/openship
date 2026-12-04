@@ -13,13 +13,14 @@
 # nginx.conf + the openship Lua are BAKED here (complete, no runtime edits), so
 # the api never installs OpenResty or Lua in docker mode.
 # ─────────────────────────────────────────────────────────────────────────────
-FROM openresty/openresty:1.27.1.1-alpine
+# OpenResty 1.31.9.1 includes upstream fixes for the November 2026 NGINX advisories.
+FROM openresty/openresty:1.31.9.1-1-alpine@sha256:40b124f4e477efb8c67ea997c3eef3a9b1619eef3aa3f5c394d14b68e42b564d
 
 # certbot → managed TLS via http-01 STANDALONE: certbot binds a loopback alt-port
 # (49180) transiently and the edge proxies /.well-known/acme-challenge/ to it
 # (see nginx.conf) — zero downtime, no webroot, no port-80 fight.
 # procps → `pkill` for the reload command's restart fallback.
-# curl   → the mgmt-API exec transport (project-analytics.ts execMgmt) reaches
+# curl   → the mgmt-API exec transport (edge-management.ts execMgmt) reaches
 #          127.0.0.1:9145 from INSIDE this container, since network_mode: host
 #          puts that loopback out of the api container's reach.
 # openssl → the CLI (the base image ships only the libraries) for the temporary

@@ -18,6 +18,7 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { env } from "../config/env";
+import { readRegistryToken } from "./registry-auth";
 import { safeFetch, type SafeFetchResponse } from "./safe-fetch";
 
 interface ParsedRef {
@@ -103,8 +104,7 @@ async function fetchToken(challenge: string): Promise<string | null> {
       maxRedirects: 3,
     });
     if (!res.ok) return null;
-    const body = (await res.json()) as { token?: string; access_token?: string };
-    return body.token ?? body.access_token ?? null;
+    return readRegistryToken(await res.text());
   } catch (diagnosticFailure) {
     observeCaughtError(diagnosticFailure, "platform/engine/lib/image-registry");
     return null;
@@ -143,11 +143,11 @@ async function headManifest(
  * Returns null on ANY failure (unknown/private registry, network, auth, rate
  * limit) — the caller treats null as "no update info" and never blocks.
  */
-export async function resolveLatestImageDigest(image: string): Promise<string | null> {
+export async function resolveLatestImageDigest(image: string, options?: { refresh?: boolean }): Promise<string | null> {
   const cached = cache.get(image);
   // Note: cache read uses the wall clock; callers pass real images, and a stale
   // few-minute entry is acceptable for a background scan.
-  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.digest;
+  if (!options?.refresh && cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.digest;
 
   const digest = await resolveUncached(image);
   cache.set(image, { digest, at: Date.now() });

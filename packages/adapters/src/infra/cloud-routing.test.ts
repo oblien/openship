@@ -5,6 +5,19 @@ beforeEach(() => { h = managedRoutingFixture(); });
 const route = { domain: "app.opsh.io", targetUrl: "http://127.0.0.1:3000", tls: true };
 
 describe("project routes on a managed server", () => {
+  it.each([301, 302, 307, 308])("publishes a terminal canonical redirect and can return to serving the app (%s)", async statusCode => {
+    const redirect = { ...route, redirectHost: { target: "primary.example.com", statusCode } };
+    await h.infra.registerRoute(redirect);
+    await h.infra.registerRoute(redirect);
+    expect(h.routes.set).toHaveBeenLastCalledWith(route.domain, {
+      routes: [{ match: { path: "/(.*)", type: "wildcard" }, action: { kind: "redirect", status: statusCode, to: "https://primary.example.com/$1" } }],
+    });
+    expect(h.pages.create).toHaveBeenCalledOnce();
+    await h.infra.registerRoute(route);
+    expect(h.routes.set).toHaveBeenLastCalledWith(route.domain, { routes: [{ match: { path: "/", type: "prefix" }, action: { kind: "proxy", vm: h.workspaceId, port: 3000 } }] });
+    expect(h.pages.create).toHaveBeenCalledOnce();
+  });
+
   it("publishes only explicit paths without adding a root proxy or static fallback", async () => {
     await h.infra.registerRoute({
       domain: route.domain, tls: true, notFound: true,
@@ -12,7 +25,7 @@ describe("project routes on a managed server", () => {
     });
     expect(h.routes.set).toHaveBeenCalledWith(route.domain, {
       spa: false,
-      routes: [{ match: { path: "/v3", type: "prefix" }, action: { kind: "proxy", workspace: h.workspaceId, port: 3000 } }],
+      routes: [{ match: { path: "/v3", type: "prefix" }, action: { kind: "proxy", vm: h.workspaceId, port: 3000 } }],
     });
   });
   it("updates one project-owned Page repeatedly without a new workspace", async () => {
@@ -20,10 +33,10 @@ describe("project routes on a managed server", () => {
     await h.infra.registerRoute(route);
     expect(h.pages.create).toHaveBeenCalledOnce();
     expect(h.routes.set).toHaveBeenCalledTimes(2);
-    expect(h.routes.set).toHaveBeenLastCalledWith(route.domain, { routes: [{ match: { path: "/", type: "prefix" }, action: { kind: "proxy", workspace: h.workspaceId, port: 3000 } }] });
+    expect(h.routes.set).toHaveBeenLastCalledWith(route.domain, { routes: [{ match: { path: "/", type: "prefix" }, action: { kind: "proxy", vm: h.workspaceId, port: 3000 } }] });
     expect(h.workspace.network.update).toHaveBeenCalledWith({ ingress_ports: [443, 3000] });
   });
-  it.each(["namespace", "source_workspace_id", "exported_path"])("refuses a changed %s before mutating the route", async field => {
+  it.each(["namespace", "source_vm_id", "exported_path"])("refuses a changed %s before mutating the route", async field => {
     await h.infra.registerRoute(route);
     h.records.get("app")![field] = "another-owner";
     h.routes.set.mockClear(); h.pages.enable.mockClear();
@@ -45,8 +58,8 @@ describe("project routes on a managed server", () => {
   it("validates every composite backend, not only the root", async () => {
     await h.infra.registerRoute(route);
     h.routes.set.mockClear();
-    await expect(h.infra.setDomainRoutes(route.domain, { routes: [{ match: { path: "/admin", type: "prefix" }, action: { kind: "proxy", workspace: "another-vm", port: 3000 } }] })).rejects.toThrow("does not belong");
-    await expect(h.infra.setDomainRoutes(route.domain, { routes: [{ match: { path: "/admin", type: "prefix" }, action: { kind: "proxy", workspace: h.workspaceId, port: 4000 } }] })).rejects.toThrow("unowned");
+    await expect(h.infra.setDomainRoutes(route.domain, { routes: [{ match: { path: "/admin", type: "prefix" }, action: { kind: "proxy", vm: "another-vm", port: 3000 } }] })).rejects.toThrow("does not belong");
+    await expect(h.infra.setDomainRoutes(route.domain, { routes: [{ match: { path: "/admin", type: "prefix" }, action: { kind: "proxy", vm: h.workspaceId, port: 4000 } }] })).rejects.toThrow("unowned");
     expect(h.routes.set).not.toHaveBeenCalled();
   });
   it("keeps unrelated ingress ports when adding an application", async () => {
@@ -54,4 +67,11 @@ describe("project routes on a managed server", () => {
     await h.infra.registerRoute(route);
     expect(h.workspace.network.update).toHaveBeenCalledWith({ ingress_ports: [22, 443, 8080, 3000] });
   });
+});
+
+
+it.each([true, false])("publishes the static SPA policy through the existing owned Page: %s", async (spaFallback) => {
+  await h.infra.registerRoute({ domain: route.domain, tls: true,
+    staticRoot: `${h.scope.staticReleaseRoot}/release-one`, spaFallback });
+  expect(h.routes.set).toHaveBeenLastCalledWith(route.domain, { routes: [], static: { page: "app" }, spa: spaFallback });
 });

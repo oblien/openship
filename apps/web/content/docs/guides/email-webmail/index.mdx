@@ -1,29 +1,37 @@
 ---
 title: Email & webmail
-description: Run your own self-hosted mail server and a webmail app with Openship — provision it, manage domains and mailboxes, and put an inbox in the browser.
+description: Connect existing IMAP/SMTP mailboxes through webmail on Cloud, or run and manage your own mail server with Desktop and self-hosted Openship.
 ---
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-Most people rent their email from someone else — Gmail, Outlook, and the like. Openship lets you run the
-whole post office yourself: a real mail server on your own machine, with your own domain, that sends and
-receives mail and even gives you a webmail inbox in the browser. Think of it as the difference between renting
-a PO box and owning the building.
+On self-hosted OpenShip and Desktop, provision and manage mail servers on connected hosts. Each server
+has its own domain, mailbox, sending, DNS, and health configuration. Cloud connects existing IMAP/SMTP
+accounts through webmail rather than exposing self-hosted mail-server administration.
 
-You're not limited to one, either. Each mail server runs on its own host (one mail setup per server), and
-Openship keeps them all in a single **Mail servers** list — provision as many as you like and switch between
-them from one place. A lone server opens straight into its admin panel; once you have more than one, you land
-on the list first.
+This guide follows setup, DNS verification, and mailbox access. Review deliverability and reverse DNS
+before relying on a server for production email.
 
-This is a big, hands-on feature, so this guide stays at the map level: what each screen does and the order you
-go through them. The fiddly bits — the exact DNS records and the reverse-DNS setup — are called out where they
-happen, because the wizard walks you through those live.
-
-<Callout title="Self-hosted only" type="warn">
-Email lives entirely in **self-hosted Openship**. The **Emails** item only appears in the sidebar when you're
-running Openship on your own infrastructure — it isn't part of the managed cloud. If you don't see it, you're
-on a hosted plan. See [Installation](/docs/getting-started/installation) to self-host.
+<Callout title="Cloud webmail and self-hosted mail servers">
+**Emails** is available on Cloud, Desktop and self-hosted Openship. On Cloud, it connects your existing
+IMAP/SMTP mailboxes through the webmail app. **Managed email is coming soon**: Cloud application plans
+do not provision SMTP/IMAP servers or mailboxes. Mail-server setup and administration remain available
+through Desktop and self-hosted Openship. See [Installation](/docs/getting-started/installation).
 </Callout>
+
+## Connect existing mailboxes on Cloud
+
+Open **Emails → Connect existing mail server**. The standard webmail app installer asks for your
+IMAP and SMTP hosts, the managed server that will run the client, and its public route. You can configure
+ports in the backend's advanced fields; IMAP and SMTP connections require TLS. Confirming installation
+deploys the webmail app through the normal application pipeline.
+
+Sign in to the deployed webmail with your mailbox email address and password. Your existing provider
+keeps the mailboxes and mail delivery; Openship hosts the browser client. Manage that client through
+**Apps** or its project page, including domains, settings, logs and redeployment. This flow does not
+install a new mail server, change MX records or create a mailbox at your provider.
+
+The remaining steps in this guide apply to mail-server setup on Desktop and self-hosted instances.
 
 <Callout title="What you need first">
 - Openship running self-hosted, with at least one **connected server** (a clean Ubuntu or Debian machine is
@@ -82,8 +90,7 @@ access, port 25 open, a clean server).
 ### Press Start Setup and watch it run
 
 Click **Start Setup**. Openship connects to your server and works through the install one step at a time
-(system update, mail stack, SSL, and so on), streaming the logs live — like watching the oven through the
-glass door. You don't have to do anything while it runs.
+(system update, mail stack, SSL, and so on), streaming the logs live. You don't have to do anything while it runs.
 
 Partway through, it pauses twice to wait for you. Those two pauses are the next two steps.
 

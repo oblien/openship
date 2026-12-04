@@ -19,6 +19,8 @@
     "declarationMap": false,
     "noEmit": true,
     "paths": {
+      "@zero/server/trpc": ["../server/src/trpc/index.ts"],
+      "@zero/server/schemas": ["../server/src/lib/schemas.ts"],
       "@/*": ["./*"]
     },
     "rootDirs": [".", "./.react-router/types"]

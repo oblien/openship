@@ -1,8 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
-import { proxy } from "./proxy";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
+import { config, proxy } from "./proxy";
 
 describe("dashboard proxy middleware", () => {
+  it.each(["/api", "/api/proxy/api/projects/folder/upload/session", "/api/auth/sign-in/email", "/api/mcp"])(
+    "does not buffer API request bodies through middleware: %s", (url) => {
+      expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url })).toBe(false);
+    },
+  );
+  it.each(["/projects", "/login", "/api-docs"])("still matches page requests: %s", (url) => {
+    expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url })).toBe(true);
+  });
+  it("mirrors a valid theme cookie for the initial server render", () => {
+    const response = proxy(new NextRequest("https://app.openship.io/login", {
+      headers: { cookie: "openship-theme=system:dim", "x-openship-theme": "light:light" },
+    }));
+    expect(response.headers.get("x-middleware-request-x-openship-theme")).toBe("system:dim");
+  });
+
+  it.each([undefined, "dim:dark", "custom:dim", "dim:dim:extra"])(
+    "rejects an invalid or absent theme cookie (%s) and a spoofed header", (cookie) => {
+      const headers = new Headers({ "x-openship-theme": "dark:dark" });
+      if (cookie) headers.set("cookie", `openship-theme=${cookie}`);
+      const response = proxy(new NextRequest("https://app.openship.io/login", { headers }));
+      expect(response.headers.get("x-middleware-request-x-openship-theme")).toBeNull();
+    },
+  );
+
   it("allows unauthenticated access to /accept-invite without redirecting to /login", () => {
     const req = new NextRequest("http://localhost:3001/accept-invite/inv_12345");
     const res = proxy(req);
@@ -50,6 +75,29 @@ describe("dashboard proxy middleware", () => {
     const response = proxy(new NextRequest(`https://app.openship.io${destination}`));
     expect(new URL(response.headers.get("location")!).searchParams.get("returnTo")).toBe(destination);
   });
+
+  it.each([
+    "/support?new=1",
+    "/billing/payment?organizationId=org_one&workspaceId=ws_one",
+    "/billing/overview?organizationId=org_one&workspaceId=ws_one",
+    "/billing/manage?organizationId=org_one",
+    "/resources?product=email&organizationId=org_one&tab=payment",
+    "/resources?product=email&serviceId=managed-mail-one&organizationId=org_one",
+  ])("retains the customer email destination %s through login", (destination) => {
+    const response = proxy(new NextRequest(`https://app.openship.io${destination}`));
+    const login = new URL(response.headers.get("location")!);
+    expect(login.pathname).toBe("/login");
+    expect(login.searchParams.get("returnTo")).toBe(destination);
+  });
+
+  it.each(["/library", "/library/migrate", "/library/migrate?from=railway", "/library/migrate?from=vercel", "/library/migrate?from=server"])(
+    "retains the library entry %s through login", (destination) => {
+      const response = proxy(new NextRequest(`https://app.openship.io${destination}`));
+      const login = new URL(response.headers.get("location")!);
+      expect(login.pathname).toBe("/login");
+      expect(login.searchParams.get("returnTo")).toBe(destination);
+    },
+  );
 
   it.each([
     "/auth/callback/install?state=install-nonce",

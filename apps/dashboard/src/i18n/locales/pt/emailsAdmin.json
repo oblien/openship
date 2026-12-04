@@ -136,6 +136,9 @@
     "dnsHint": "Os registros de envio do provedor agora aparecem na aba DNS. Publique e verifique-os para entregabilidade máxima."
   },
   "overview": {
+    "calendarContacts": "Calendários e contatos",
+    "calendarContactsDesc": "Sincronize calendários e contatos nos seus aplicativos com o Radicale. Use o servidor IMAP acima e suas contas de e-mail existentes.",
+    "calendarContactsSetup": "Configurar Radicale",
     "mailServer": "Servidor de e-mail",
     "protocolDetails": "Detalhes do protocolo →",
     "hostname": "Nome do host",
@@ -166,7 +169,7 @@
     "addMailbox": "Adicionar uma caixa de correio",
     "addDomain": "Adicionar um domínio",
     "reviewDns": "Revisar registros DNS",
-    "legacyWebmail": "Implantado por uma versão mais antiga do Openship — pode ser substituído pelo aplicativo de webmail, que se atualiza com seus lançamentos.",
+    "legacyWebmail": "Implantado por uma versão mais antiga do OpenShip — pode ser substituído pelo aplicativo de webmail, que se atualiza com seus lançamentos.",
     "upgradeWebmail": "Substituir webmail"
   },
   "webmail": {
@@ -187,7 +190,7 @@
   },
   "domains": {
     "heading": "Domínios",
-    "description": "Cada linha corresponde a uma linha em vmail.domain no VPS de e-mail. Domínios adicionais aceitam e-mail assim que o registro MX apontar para cá.",
+    "description": "Receba e-mails em endereços dos seus próprios domínios.",
     "addDomain": "Adicionar domínio",
     "editAction": "Editar",
     "deleteAction": "Excluir",
@@ -210,7 +213,7 @@
     "loadFailed": "Falha ao carregar domínios",
     "create": {
       "title": "Adicionar domínio",
-      "description": "Adiciona uma nova entrada em vmail.domain no VPS de e-mail. Verifique se o registro MX deste domínio aponta para o servidor de e-mail antes de enviar mensagens por ele.",
+      "description": "Adicione o domínio que deseja usar para e-mail.",
       "submit": "Criar domínio",
       "submitting": "Criando…",
       "domainLabel": "Domínio",
@@ -276,7 +279,7 @@
   },
   "mailboxes": {
     "heading": "Caixas de correio",
-    "description": "Cada linha é uma conta IMAP/SMTP no servidor de e-mail. As senhas são criptografadas com doveadm SSHA512 antes do armazenamento.",
+    "description": "Gerencie os endereços usados para enviar e receber e-mails.",
     "addMailbox": "Adicionar caixa de correio",
     "domainLabel": "Domínio",
     "loading": "Carregando…",
@@ -296,18 +299,21 @@
     "rotateSubmitting": "A reparar…",
     "rotateFailed": "Não foi possível reparar a caixa da plataforma",
     "rotateNote": "As caixas dos utilizadores e as mensagens guardadas não são alteradas.",
+    "readOnlyServer": "Este servidor de e-mail é somente leitura. Para gerenciar as contas, é necessário um servidor OpenShip Mail.",
+    "manageAction": "Gerenciar",
+    "changePassword": "Alterar senha",
     "editAction": "Editar",
     "deleteAction": "Excluir",
     "loadDomainsFailed": "Falha ao carregar domínios",
     "loadFailed": "Falha ao carregar caixas de correio",
     "emptyTitle": "Nenhuma caixa de correio ainda",
-    "emptyDesc": "Crie a primeira caixa de correio para {domain}. As senhas são criptografadas com doveadm SSHA512 - apenas o hash é armazenado no disco.",
+    "emptyDesc": "Crie a primeira caixa de correio para {domain}. As senhas são criptografadas com SSHA512 - apenas o hash é armazenado no disco.",
     "create": {
       "title": "Nova caixa de correio · {domain}",
-      "description": "Cria uma conta IMAP/SMTP no servidor de e-mail. A senha é criptografada com doveadm SSHA512 no VPS - apenas o hash é armazenado.",
+      "description": "Escolha um endereço e uma senha para esta caixa de e-mail.",
       "submit": "Criar caixa de correio",
       "submitting": "Criando…",
-      "localPartLabel": "Parte local",
+      "localPartLabel": "Endereço de email",
       "localPartHint": "A parte antes do @. Minúsculas, alfanumérica.",
       "fullNameLabel": "Nome completo",
       "fullNameHint": "Nome de exibição mostrado nos clientes de e-mail. Opcional.",
@@ -335,13 +341,13 @@
     },
     "deleteForm": {
       "title": "Excluir {username}?",
-      "descHard": "Exclusão definitiva: remove as linhas do BD E o Maildir no disco. Não pode ser desfeita.",
-      "descSoft": "Exclusão suave: define active = 0 e insere uma linha em vmail.deleted_mailboxes. O cron de limpeza do servidor de e-mail a processa mais tarde. O Maildir permanece no disco até então.",
-      "submitHard": "Excluir definitivamente a caixa de correio",
-      "submitSoft": "Excluir suavemente a caixa de correio",
+      "descHard": "A caixa de correio e todas as mensagens serão excluídas permanentemente.",
+      "descSoft": "O acesso e a entrega de mensagens param imediatamente. As mensagens ficam armazenadas até a limpeza do servidor.",
+      "submitHard": "Excluir permanentemente",
+      "submitSoft": "Excluir caixa de correio",
       "submitting": "Excluindo…",
-      "hardDeleteLabel": "Exclusão definitiva",
-      "hardDeleteDesc": "Remove as linhas do BD e os arquivos Maildir imediatamente. Não pode ser desfeita.",
+      "hardDeleteLabel": "Excluir agora as mensagens armazenadas",
+      "hardDeleteDesc": "Isso remove permanentemente a caixa de correio e suas mensagens do servidor.",
       "postmasterNote": "A caixa de correio do postmaster é protegida contra exclusão definitiva - apenas a exclusão suave está disponível, para que a conta de inicialização do servidor de e-mail permaneça intacta."
     }
   },
@@ -360,7 +366,7 @@
     "dnsEmpty": "Nenhum registro DNS em arquivo ainda. Conclua o assistente de instalação para preencher a varredura.",
     "reachability": {
       "title": "Portas públicas de e-mail",
-      "desc": "Verifica os listeners locais e depois conecta do plano de controle do Openship ao endereço público de e-mail.",
+      "desc": "Verifica os listeners locais e depois conecta do plano de controle do OpenShip ao endereço público de e-mail.",
       "descFor": "Verifica os listeners locais e o acesso externo a {hostname} em {address}.",
       "remediation": "O servidor está escutando, mas uma ou mais portas públicas estão indisponíveis. Permita TCP 25, 465, 587 e 993 no firewall do host e no firewall/grupo de segurança/NSG do provedor.",
       "reachableHint": "Escutando no host e acessível pelo plano de controle.",
@@ -516,7 +522,7 @@
     "accountsTitle": "Contas, domínios e aliases",
     "accountsDesc": "Caixas de correio (com hashes de senha), domínios e aliases — o banco de dados vmail.",
     "messageTitle": "Dados de mensagens das caixas de correio",
-    "messageDesc": "Cada e-mail armazenado (os maildirs em /var/vmail). Pode ser grande.",
+    "messageDesc": "Mensagens, pastas, fila e quarentena. A entrega e o IMAP ficam pausados durante a cópia.",
     "keysTitle": "Chaves DKIM e segredos",
     "keysDesc": "Chaves DKIM + config + mail-state.json. Mantém o DKIM válido na restauração — mas o arquivo então contém chaves privadas e segredos.",
     "keysWarning": "O backup conterá hashes de senha, chaves privadas DKIM e segredos em texto puro. Mantenha o destino privado.",
@@ -641,7 +647,7 @@
     "legacyNote": "Este servidor usa o motor antigo instalado diretamente no host (Postfix/Dovecot com systemd), portanto não há contêiner para inspecionar.",
     "start": "Iniciar o motor",
     "missingTitle": "Nenhum motor de e-mail neste servidor",
-    "missingBody": "O Openship não encontra nenhum motor de e-mail aqui — nem o contêiner do motor nem as unidades do Postfix/Dovecot. Execute a configuração de e-mail novamente para reinstalá-lo.",
+    "missingBody": "O OpenShip não encontra nenhum motor de e-mail aqui — nem o contêiner do motor nem as unidades do Postfix/Dovecot. Execute a configuração de e-mail novamente para reinstalá-lo.",
     "rerunSetup": "Executar a configuração novamente",
     "cardBlocked": "Indisponível até o motor de e-mail estar em execução."
   },
@@ -738,7 +744,7 @@
     "renewing": "Renovando…",
     "autoRenew": "Renovação automática",
     "autoRenewHint": "Renovar antes de expirar e recarregar os serviços de e-mail.",
-    "desktopHint": "Mantenha o Openship aberto para renovar automaticamente.",
+    "desktopHint": "Mantenha o OpenShip aberto para renovar automaticamente.",
     "jobDisabled": "A tarefa compartilhada de renovação SSL está desativada.",
     "manageJob": "Abrir tarefa de renovação",
     "failed": "Não foi possível atualizar o certificado de e-mail.",
@@ -784,7 +790,8 @@
       "localPartLabel": "Parte local",
       "localPartHint": "A parte antes do @. Minúsculas, alfanumérico.",
       "destinationLabel": "Encaminha para",
-      "destinationHint": "Qualquer endereço de e-mail válido — uma caixa postal neste servidor ou externa (ex.: Gmail)."
+      "destinationHint": "Qualquer endereço de e-mail válido — uma caixa postal neste servidor ou externa (ex.: Gmail).",
+      "senderNote": "Para enviar como alias, entre com a caixa postal de destino direto. Encaminhamentos externos e regras catch-all apenas recebem mensagens. Requer o mecanismo de e-mail mais recente."
     },
     "deleteForm": {
       "title": "Excluir este alias?",
@@ -797,5 +804,29 @@
       "mailboxConflict": "{address} é uma caixa postal real — criar um alias aqui redirecionaria seus e-mails. Em vez disso, edite ou exclua a caixa postal.",
       "alreadyExists": "Esse encaminhamento exato já existe."
     }
+  },
+  "fail2ban": {
+    "manage": "Gerir bloqueios",
+    "title": "Bloqueios do Fail2ban",
+    "description": "Consulte os endereços bloqueados e gira o acesso a este servidor de correio.",
+    "checkedAt": "Última verificação: {time}",
+    "failed": "O estado do Fail2ban está indisponível.",
+    "stale": "É apresentada a última leitura bem-sucedida. Atualize antes de fazer alterações.",
+    "completed": "Pedido concluído.",
+    "emptyJails": "Não há jails ativos.",
+    "emptyBans": "Não há endereços bloqueados atualmente neste jail.",
+    "banned": "Bloqueados agora",
+    "failedNow": "Falhas atuais",
+    "totalBans": "Total de bloqueios",
+    "readOnly": "Pode consultar os bloqueios. A gestão requer permissões de administrador de correio.",
+    "ban": "Bloquear IP",
+    "unban": "Desbloquear",
+    "jail": "Jail",
+    "chooseJail": "Escolher um jail",
+    "address": "Endereço IP",
+    "banHint": "Use um endereço IPv4 ou IPv6. Bloquear o seu próprio endereço pode impedir o acesso ao correio.",
+    "reviewBan": "Rever bloqueio",
+    "banReview": "Bloquear {ip} em {jail}?",
+    "unbanReview": "Desbloquear {ip} de {jail}?"
   }
 }

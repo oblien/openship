@@ -90,6 +90,7 @@ export interface PlatformConfig {
     | "provisionLock"
     | "bridgeLock"
     | "resolveRegistryAuth"
+    | "buildCacheProtection"
   >;
   /**
    * Admin-scoped Oblien operations that namespace tokens can't perform.
@@ -302,7 +303,7 @@ async function createCloudPlatform(config: PlatformConfig): Promise<Platform> {
   const { BareRuntime } = await import("./runtime/bare");
   const { CloudServerConnection } = await import("./runtime/cloud/server-connection");
   const { CloudProcessSupervisor } = await import("./runtime/cloud/process-supervisor");
-  const { prepareManagedSource } = await import("./runtime/cloud/source");
+  const { prepareRemoteSource } = await import("./runtime/remote-source");
   const { managedProjectRoutingScope } = await import("./runtime/cloud/routing-scope");
   const connection = new CloudServerConnection(client, {
     ...config.cloudServer,
@@ -324,7 +325,7 @@ async function createCloudPlatform(config: PlatformConfig): Promise<Platform> {
     beforeWork: () => connection.resume(),
     supervisorFactory: async () => supervisor,
     prepareSource: (build, directory, logger) =>
-      prepareManagedSource(connection, build, directory, logger),
+      prepareRemoteSource(connection, build, directory, logger),
   });
   // One routing scope handles host processes, static releases and Docker
   // sidecars. Open its Docker transport only if this platform changes routes.
@@ -390,7 +391,7 @@ async function createDesktopPlatform(config: PlatformConfig): Promise<Platform> 
  * the provider with the actual paths - no hardcoded fallbacks.
  */
 async function createInfraProvider(
-  _mode: "docker" | "bare",
+  mode: "docker" | "bare",
   config: PlatformConfig,
   executor: CommandExecutor,
   edgeContainer?: string,
@@ -436,6 +437,17 @@ async function createInfraProvider(
     return { routing: noop, ssl: noop };
   }
 
+  // Docker deployments install a container edge. Keep that provider even while
+  // the edge is stopped or being replaced; an old host nginx binary/config is
+  // not evidence that it serves these domains. Retaining the bare provider here
+  // made later route writes target unused host config after edge recovery.
+  if (mode === "docker") {
+    const { detectEdgeContainer, EDGE_CONTAINER_NAME } = await import("./system/proxy/detect");
+    const installed = await detectEdgeContainer(executor);
+    const nginx = await containerEdgeProvider(executor, installed?.name ?? EDGE_CONTAINER_NAME, config.nginx);
+    return { routing: nginx, ssl: nginx };
+  }
+
   // Bare host OpenResty: legacy boxes not yet converted, and Docker-less servers.
   // No longer something we install — see `installContainerEdge`.
   const { detectOpenRestyPaths, ensureOpenRestyConfig, ensureLuaScripts } =
@@ -461,6 +473,15 @@ async function createInfraProvider(
     const { NoopInfraProvider } = await import("./infra/noop");
     const noop = new NoopInfraProvider();
     return { routing: noop, ssl: noop };
+  }
+
+  // Fresh hosts have no bare OpenResty to drive. Provisioning below installs
+  // the canonical container edge, so select that provider before installation
+  // rather than retaining a host-binary executor for the whole first deploy.
+  if (!(await executor.exists(paths.bin))) {
+    const { EDGE_CONTAINER_NAME } = await import("./system/port-owner");
+    const nginx = await containerEdgeProvider(executor, EDGE_CONTAINER_NAME, config.nginx);
+    return { routing: nginx, ssl: nginx };
   }
 
   // Everything from here on WRITES to root-owned paths — nginx.conf, the Lua dir, the

@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
 # ─── openship-webmail ────────────────────────────────────────────────────────
 # Zero webmail as a self-contained image: the pre-built client SPA plus the
-# Hono/Bun server that serves it and talks IMAP/SMTP.
+# Hono/Bun server that serves it and connects to its mail transports.
 #
 # This is the WEBMAIL CLIENT, not the mail engine. `apps/email/Dockerfile` (no
 # suffix) builds `openship-mail` — the iRedMail daemon set. The two share this
-# directory and nothing else: webmail speaks only IMAP/SMTP, so it runs against
-# any backend (our engine, Gmail, Fastmail, a corporate Exchange) and is
+# directory. Webmail reads through IMAP and supports SMTP or managed API
+# submission. It runs against our engine and external mailbox providers and is
 # versioned as its own product. It is installed like every other catalog app
 # (packages/core/src/apps/catalog/webmail.json) — openship's TypeScript holds no
 # webmail deployment facts.
@@ -26,20 +26,25 @@
 #       -t ghcr.io/oblien/openship-webmail:latest .
 #
 # Context is the repo root only because .github/workflows/docker-images.yml
-# builds every image with `context: .`; the COPYs below take four paths.
+# builds every image with `context: .`; the COPYs below take only the mail app
+# and its pinned UI dependency.
 # ─────────────────────────────────────────────────────────────────────────────
 
-FROM oven/bun:1.3.3 AS builder
-WORKDIR /src
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS builder
+WORKDIR /src/apps/email
 
 # apps/email/{client,server} are NOT workspace members — the root package.json's
 # "workspaces" is ["apps/*", "packages/*"], which matches apps/email but not its
 # subdirectories — and they carry no @repo/* dependency. So there are no root
-# manifests to copy and no monorepo install: this image builds from these four
-# paths alone. (node_modules and dist are excluded by the root .dockerignore.)
+# manifests to copy and no monorepo install. Preserve the repository layout so
+# the client's relative file: dependency resolves to /src/vendor.
+# (node_modules and dist are excluded by the root .dockerignore.)
+COPY vendor/ /src/vendor/
+COPY patches/ /src/patches/
 COPY apps/email/package.json ./package.json
 COPY apps/email/scripts ./scripts
-COPY apps/email/server ./server
+COPY apps/email/server/package.json apps/email/server/bun.lock apps/email/server/tsconfig.json ./server/
+COPY apps/email/server/src ./server/src
 COPY apps/email/client ./client
 
 # `resolve-catalog-refs` rewrites `"foo": "catalog:"` in the two vendored Zero
@@ -77,7 +82,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
  && cd /out/server && bun install --production --frozen-lockfile
 
 # ─── Runtime ─────────────────────────────────────────────────────────────────
-FROM oven/bun:1.3.3 AS runner
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS runner
 WORKDIR /app
 
 # The release layout verbatim: client/ (static SPA), server/{src,node_modules,
@@ -117,3 +122,16 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD \
   ["bun", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 4080) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 CMD ["bun", "run", "server/src/main.ts"]
+
+# Select this target only for a private image with the native Mindwire SDK.
+# The named build context carries the vendor archive outside the application tree.
+FROM runner AS dedicated-webmail
+COPY apps/email/server/mindwire/package.json apps/email/server/mindwire/bun.lock apps/email/server/mindwire/mindwire.sha256 /app/server/mindwire/
+RUN --mount=type=bind,from=mindwire-sdk,target=/sdk \
+    --mount=type=cache,target=/root/.bun/install/cache \
+    cd /app/server/mindwire && ln -s /sdk/mindwire.tgz mindwire.tgz && \
+    sha256sum -c mindwire.sha256 && bun install --production --frozen-lockfile --ignore-scripts && \
+    bun -e 'if (!require("mindwire").Runtime || !require("mindwire").createGateway) process.exit(1)' && \
+    rm mindwire.tgz
+
+FROM runner AS webmail

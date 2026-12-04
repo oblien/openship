@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { assertProjectMovable, planProjectMove, ProjectMoveRefused } from "@repo/platform/engine/modules/migration/project-move";
+import {
+  assertProjectMovable,
+  planProjectMove,
+  ProjectMoveRefused,
+  type ProjectRoleWork,
+  type RoleWorkDeployment,
+} from "@repo/platform/engine/modules/migration/project-move";
+import type { StackRole } from "@repo/core";
 import type { DiscoveredService } from "@repo/platform/engine/modules/migration/docker-reconcile";
 
 /**
@@ -27,12 +34,18 @@ const svc = (over: Partial<DiscoveredService> = {}): DiscoveredService =>
 
 const project = { id: "p1", name: "clincai", slug: "clincai", serverId: "srv_a" };
 
+const worker: StackRole = { name: "queue", kind: "worker", command: "php artisan queue:work" };
+
+/** No active deployment and nothing unfinished: what a project that never ran roles has. */
+const NO_ROLE_WORK: ProjectRoleWork = { active: null, unsettled: [] };
+
 const plan = (over: Partial<Parameters<typeof planProjectMove>[0]> = {}) =>
   planProjectMove({
     project,
     targetServerId: "srv_b",
     discovered: [svc()],
     ourContainerIds: ["c_web"],
+    roleWork: NO_ROLE_WORK,
     ...over,
   });
 
@@ -62,6 +75,28 @@ describe("planProjectMove refusals", () => {
     expect(() => plan({ targetServerId: "srv_a" })).toThrow(/already runs on that server/);
   });
 
+  it("allows an independent copy on the same server while retaining ownership and scope checks", () => {
+    expect(plan({ targetServerId: "srv_a", intent: "copy", serviceNames: ["web"] }).chosen).toHaveLength(1);
+    expect(() => plan({ targetServerId: "srv_a", intent: "copy", serviceNames: ["foreign"] })).toThrow(/No running container/);
+    expect(() => plan({ targetServerId: "srv_a", intent: "copy", ourContainerIds: [] })).toThrow(/No running containers/);
+  });
+
+  it("refuses an explicit empty copy scope instead of copying everything", () => {
+    expect(() => plan({ intent: "copy", serviceNames: [] })).toThrow(/Select at least one/);
+    expect(() => plan({ intent: "copy", serviceNames: [" "] })).toThrow(/Select at least one/);
+    expect(plan({ intent: "copy" }).chosen).toHaveLength(1);
+  });
+
+  it("requires other writers sharing a volume, but allows unselected read-only consumers", () => {
+    const volumes = [{ type: "volume" as const, source: "shared", target: "/data", rw: true }];
+    const input = { intent: "copy" as const, serviceNames: ["web"], ourContainerIds: ["c_web", "c_worker"],
+      discovered: [svc({ volumes }), svc({ name: "worker", containerId: "c_worker", volumes })] };
+    expect(() => plan(input)).toThrow(/Include worker/);
+    expect(plan({ ...input, serviceNames: ["web", "worker"] }).chosen).toHaveLength(2);
+    input.discovered[1]!.volumes = [{ ...volumes[0]!, rw: false }];
+    expect(plan(input).chosen).toHaveLength(1);
+  });
+
   it("refuses when no live container carries the project's label", () => {
     expect(() => plan({ ourContainerIds: [] })).toThrow(/No running containers/);
   });
@@ -89,6 +124,7 @@ describe("planProjectMove refusals", () => {
     const codes = [
       [() => plan({ isControlPlane: true }), "control_plane"],
       [() => plan({ project: { ...project, serverId: null } }), "not_server_hosted"],
+      [() => plan({ project: { ...project, roles: [worker] } }), "has_roles"],
       [() => plan({ targetServerId: "srv_a" }), "same_server"],
       [() => plan({ ourContainerIds: [] }), "nothing_running"],
       [() => plan({ discovered: [svc({ build: ".", image: undefined })] }), "builds_from_source"],
@@ -101,6 +137,155 @@ describe("planProjectMove refusals", () => {
         expect((err as ProjectMoveRefused).code).toBe(code);
       }
     }
+  });
+});
+
+describe("runtime roles", () => {
+  const withRoles = (roles: readonly StackRole[] | null) => ({ ...project, roles });
+  const refusal = (fn: () => unknown) => {
+    try {
+      fn();
+      return null;
+    } catch (err) {
+      return err as ProjectMoveRefused;
+    }
+  };
+
+  it("refuses a project that declares roles, for both a move and a copy", () => {
+    for (const intent of ["move", "copy"] as const) {
+      const err = refusal(() =>
+        assertProjectMovable({
+          project: withRoles([worker]),
+          targetServerId: "srv_b",
+          intent,
+          roleWork: NO_ROLE_WORK,
+        }),
+      );
+      expect(err).toBeInstanceOf(ProjectMoveRefused);
+      expect(err?.code).toBe("has_roles");
+      expect(err?.message).toContain('"clincai" runs worker or scheduler roles');
+      expect(err?.message).toContain("Remove its roles and redeploy");
+    }
+  });
+
+  it("refuses through the full plan too", () => {
+    expect(refusal(() => plan({ project: withRoles([worker]) }))?.code).toBe("has_roles");
+  });
+
+  it("does not refuse an empty or null roles list", () => {
+    for (const roles of [[], null]) {
+      expect(() =>
+        assertProjectMovable({
+          project: withRoles(roles),
+          targetServerId: "srv_b",
+          roleWork: NO_ROLE_WORK,
+        }),
+      ).not.toThrow();
+    }
+  });
+
+  it("keeps the existing refusal order: the control plane and an unbound project win", () => {
+    const roled = withRoles([worker]);
+    expect(
+      refusal(() =>
+        assertProjectMovable({
+          project: roled,
+          targetServerId: "srv_b",
+          isControlPlane: true,
+          roleWork: NO_ROLE_WORK,
+        }),
+      )?.code,
+    ).toBe("control_plane");
+    expect(
+      refusal(() =>
+        assertProjectMovable({
+          project: { ...roled, serverId: null },
+          targetServerId: "srv_b",
+          roleWork: NO_ROLE_WORK,
+        }),
+      )?.code,
+    ).toBe("not_server_hosted");
+  });
+
+  describe("role work that has not been retired", () => {
+    const dep = (over: Partial<RoleWorkDeployment> = {}): RoleWorkDeployment => ({
+      id: "dep_1",
+      status: "ready",
+      meta: null,
+      roleContainers: null,
+      ...over,
+    });
+    const app = { ...project, name: "example-app", slug: "example-app", roles: [] };
+    const scheduler = { role: "scheduler", replica: 1, containerId: "c_sched" };
+    const runningRoles = dep({ meta: { roles: [worker] }, roleContainers: [scheduler] });
+    const kept = { cancellation: { keepProvisioned: true } };
+    const movable = (roleWork: ProjectRoleWork) =>
+      refusal(() => assertProjectMovable({ project: app, targetServerId: "srv_b", roleWork }));
+
+    it("refuses saved `roles: []` while the active deployment still runs roles, for both a move and a copy", () => {
+      for (const intent of ["move", "copy"] as const) {
+        const err = refusal(() =>
+          assertProjectMovable({
+            project: app,
+            targetServerId: "srv_b",
+            intent,
+            roleWork: { active: runningRoles, unsettled: [] },
+          }),
+        );
+        expect(err?.code).toBe("has_roles");
+        expect(err?.message).toBe(
+          '"example-app" still runs worker or scheduler roles from its active deployment, and moving roles between servers is not supported yet. Redeploy it without roles before moving it.',
+        );
+      }
+      expect(refusal(() => plan({ roleWork: { active: runningRoles, unsettled: [] } }))?.code).toBe(
+        "has_roles",
+      );
+    });
+
+    it("refuses recorded role containers on the active deployment even without frozen roles", () => {
+      expect(movable({ active: dep({ roleContainers: [scheduler] }), unsettled: [] })?.code).toBe(
+        "has_roles",
+      );
+    });
+
+    it("refuses unfinished work with frozen roles before its containers are recorded", () => {
+      const err = movable({
+        active: null,
+        unsettled: [dep({ status: "deploying", meta: { roles: [worker] }, roleContainers: null })],
+      });
+      expect(err?.code).toBe("has_roles");
+      expect(err?.message).toBe(
+        '"example-app" has an unfinished deployment with worker or scheduler roles, and moving roles between servers is not supported yet. Wait for it to finish, then redeploy without roles before moving it.',
+      );
+    });
+
+    it("refuses a finished cancellation that kept its role containers, and names the fix", () => {
+      const err = movable({
+        active: null,
+        unsettled: [
+          dep({ id: "dep_kept", status: "cancelled", meta: kept, roleContainers: [scheduler] }),
+        ],
+      });
+      expect(err?.code).toBe("has_roles");
+      expect(err?.message).toBe(
+        '"example-app" has a cancelled deployment (dep_kept) that kept its worker or scheduler role containers, and moving roles between servers is not supported yet. Once its execution has stopped, remove any remaining worker or scheduler containers belonging to that deployment from the source server, then delete that deployment before moving the project.',
+      );
+    });
+
+    it("allows a cancellation that kept its containers but ran no roles", () => {
+      expect(
+        movable({ active: null, unsettled: [dep({ status: "cancelled", meta: kept })] }),
+      ).toBeNull();
+    });
+
+    it("allows a clean role-free active deployment and role-free unfinished work", () => {
+      expect(
+        movable({
+          active: dep({ meta: { roles: [] } }),
+          unsettled: [dep({ id: "dep_2", status: "deploying", meta: {} })],
+        }),
+      ).toBeNull();
+    });
   });
 });
 
@@ -202,9 +387,9 @@ describe("planProjectMove service scope", () => {
     }
   });
 
-  it("takes every service when the scope is absent or empty", () => {
+  it("takes every service only when the scope is absent", () => {
     expect(plan({ ...twoSvc, intent: "copy" }).chosen).toHaveLength(2);
-    expect(plan({ ...twoSvc, intent: "copy", serviceNames: [] }).chosen).toHaveLength(2);
+    expect(() => plan({ ...twoSvc, intent: "copy", serviceNames: [] })).toThrow(/Select at least one/);
   });
 
   it("names a service it couldn't find rather than copying a partial set", () => {
@@ -243,7 +428,7 @@ describe("planProjectMove service scope", () => {
 describe("the same-server refusal names the server", () => {
   const onSame = (sourceServerName?: string | null) => {
     try {
-      assertProjectMovable({ project, targetServerId: "srv_a", sourceServerName });
+      assertProjectMovable({ project, targetServerId: "srv_a", sourceServerName, roleWork: NO_ROLE_WORK });
       return null;
     } catch (err) {
       return err as ProjectMoveRefused;

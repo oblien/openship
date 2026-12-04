@@ -171,7 +171,7 @@ function dockerConfigMountYaml(indent: string): string {
  * would freeze it at import, which both hides a config created since startup and makes
  * the generator untestable (a test setting DOCKER_CONFIG would never be observed).
  */
-function renderComposeYaml(): string {
+export function renderComposeYaml(): string {
   const mount = dockerConfigMountYaml("      ");
   return COMPOSE_YAML.split(`${DOCKER_CONFIG_MOUNT_MARKER}\n`).join(mount ? `${mount}\n` : "");
 }
@@ -490,6 +490,8 @@ export interface ComposeUpOpts {
    * why `composeUp` cannot work it out for itself once the prefetch has written `.env`.
    */
   envChanged?: boolean;
+  /** Force-recreate the env-consuming services even if .env was already written or unchanged. */
+  forceRecreate?: boolean;
   /**
    * Proceed even though this run would regenerate secrets an existing data volume was
    * created with (see secretRotationRisk). The DB keeps its old password until
@@ -603,7 +605,7 @@ ${edgeVolumeYaml("      ")}
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "bun -e \\"fetch('http://127.0.0.1:\${API_PORT:-4000}/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\\""]
+      test: ["CMD-SHELL", "node -e \\"fetch('http://127.0.0.1:\${API_PORT:-4000}/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\\""]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -619,9 +621,16 @@ ${edgeVolumeYaml("      ")}
     environment:
       NODE_ENV: production
       PORT: "\${DASHBOARD_PORT:-3001}"
+      HOSTNAME: "0.0.0.0"
       INTERNAL_API_URL: http://api:\${API_PORT:-4000}
     depends_on:
       api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
 
   edge:
     image: \${OPENSHIP_IMAGE_REGISTRY:-ghcr.io/oblien}/openship-edge:\${OPENSHIP_VERSION:-latest}
@@ -636,6 +645,9 @@ ${edgeVolumeYaml("      ")}
     restart: unless-stopped
     logging: *default-logging
     network_mode: host
+    depends_on:
+      api: { condition: service_healthy }
+      dashboard: { condition: service_healthy }
     volumes:
 ${edgeVolumeYaml("      ")}
 
@@ -3175,8 +3187,7 @@ function writeEnvFile(rendered: string, before: string): void {
   renameSync(ENV_TMP_FILE, ENV_FILE);
 }
 
-/** `.env` keys whose VALUE must never be printed. Suffix-matched so a key added
- *  to renderEnv later is masked by default rather than leaked by omission. */
+/** Managed `.env` secret keys. Operator-set values are always hidden in the preview. */
 const SECRET_ENV_KEY = /(PASSWORD|SECRET|TOKEN|HMAC_KEY)$/;
 
 /**
@@ -3196,7 +3207,7 @@ export interface ComposePlan {
   buildFile?: string;
   /** The compose file that would be written, verbatim. */
   yaml: string;
-  /** The `.env` that would be written, with secret values masked. */
+  /** The `.env` that would be written, with managed secrets and operator-set values masked. */
   settings: Array<{ key: string; value: string }>;
   /** Secret keys this run would GENERATE (absent from the current `.env`). */
   newSecrets: string[];
@@ -3229,13 +3240,18 @@ export function composePlan(opts: ComposeUpOpts): ComposePlan {
   const settings: Array<{ key: string; value: string }> = [];
   const newSecrets: string[] = [];
   const pgData = resolvePgData(prev);
-  const rendered = renderEnvAndCarried(
+  const { text: rendered, carried } = renderEnvAndCarried(
     opts, hostChannel, cfg, prev, pgData.path ?? "<unresolved>",
-  ).text;
+  );
+  const operatorKeys = new Set(carried);
   for (const line of rendered.split("\n")) {
     const at = line.indexOf("=");
     if (at < 1 || line.startsWith("#")) continue;
     const key = line.slice(0, at);
+    if (operatorKeys.has(key)) {
+      settings.push({ key, value: "<preserved>" });
+      continue;
+    }
     const value = line.slice(at + 1);
     if (!SECRET_ENV_KEY.test(key)) {
       settings.push({ key, value });
@@ -3500,6 +3516,7 @@ export async function composeUp(
   // own `rendered` compared `.env` against the prefetch's write and so always said
   // "unchanged". See ComposePrefetchResult.envChanged.
   const envChanged = opts.envChanged ?? rendered;
+  const shouldRecreate = opts.forceRecreate || envChanged;
   // The edge container mounts EDGE_SITES_HOST_DIR. A conf left there by an older or
   // failed attempt (a carried catch-all claiming `default_server`) crash-loops it with
   // `[emerg] a duplicate default server` — every time, forever, because the file is on
@@ -3508,8 +3525,15 @@ export async function composeUp(
   // `openship up` after it. Sanitize what we're about to mount, every start.
   const up = (extra: { withBuildOverride?: boolean } = {}) =>
     compose(
-      envChanged
-        ? ["up", "-d", "--force-recreate", ...ENV_CONSUMING_SERVICES]
+      shouldRecreate
+        ? [
+            "up",
+            "-d",
+            "--force-recreate",
+            // An explicit update is not applied until the replacements are ready.
+            ...(opts.forceRecreate ? ["--wait", "--wait-timeout", "180"] : []),
+            ...ENV_CONSUMING_SERVICES,
+          ]
         : ["up", "-d"],
       extra,
     );
@@ -3673,7 +3697,7 @@ export async function composeUpdate(
   version?: string,
 ): Promise<{ applied: boolean; refused: boolean }> {
   if (!existsSync(COMPOSE_FILE)) return { applied: false, refused: false };
-  const r = await composeUp(version ? { version } : {});
+  const r = await composeUp({ forceRecreate: true, ...(version ? { version } : {}) });
   return { applied: r.ok, refused: !!r.refused };
 }
 

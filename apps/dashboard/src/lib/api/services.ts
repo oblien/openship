@@ -5,6 +5,7 @@ import type {
   ServiceEnvironment,
   ServiceEnvironmentInput,
   MergeServiceEnvVarsInput,
+  ServiceEnvironmentReview,
   TUpdateServiceBody,
 } from "@repo/contracts";
 
@@ -47,7 +48,7 @@ export function sortServicesByPublicFirst<T extends { exposed?: boolean | null }
  *   - PIPELINE (true): compose stack, monorepo sub-app, or anything that BUILDS
  *     from source → keeps per-service Redeploy (build page) + reload-env.
  *   - APP (false): an image app added to a normal/static project → Start/Stop,
- *     internal IP, no Redeploy, no build page.
+ *     internal IP, and the shared image refresh/redeploy operation.
  */
 export function serviceUsesDeployPipeline(
   service: { kind?: "compose" | "monorepo" | string | null; build?: string | null; volumes?: string[] | null },
@@ -75,6 +76,8 @@ export function serviceCanStartWithoutBuild(
 
 export interface Service {
   id: string;
+  /** Server-resolved primary application; never infer ownership from its name. */
+  applicationMode?: "project" | "service";
   /** Discriminator. "compose" (default) or "monorepo" sub-app. */
   kind?: "compose" | "monorepo";
   name: string;
@@ -97,10 +100,12 @@ export interface Service {
   domainType: "free" | "custom" | null;
   /** Additional public routes (one per port). Entry[0] mirrors the scalars. */
   publicEndpoints?: Array<{
-    port: number;
+    port?: number;
     domainType: "free" | "custom";
     domain?: string;
     customDomain?: string;
+    redirectTo?: string;
+    redirectStatus?: number;
   }> | null;
   enabled: boolean;
   sortOrder: number;
@@ -209,6 +214,8 @@ export type ServiceInput = {
     port?: number | string;
     domain?: string;
     customDomain?: string;
+    redirectTo?: string;
+    redirectStatus?: number;
     domainType?: "free" | "custom";
   }>;
   enabled?: boolean;
@@ -315,7 +322,10 @@ export const servicesApi = {
   },
 
   mergeEnv: (projectId: string | number, serviceId: string, input: MergeServiceEnvVarsInput) =>
-    api.patch<{ success: boolean }>(endpoints.services.envSet(projectId, serviceId), input),
+    api.patch<{ success: boolean; affectedServices?: Array<{ id: string; name: string }> }>(endpoints.services.envSet(projectId, serviceId), input),
+
+  reviewEnv: (projectId: string | number, serviceId: string, input: Omit<MergeServiceEnvVarsInput, "shared">) =>
+    api.post<ServiceEnvironmentReview>(`${endpoints.services.envSet(projectId, serviceId)}/review`, input),
 
   /** Real values for named keys only. Pass environment for service-scoped
    * env_var rows; omit it for compose-inline values. */

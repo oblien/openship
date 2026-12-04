@@ -1,4 +1,5 @@
 "use client";
+import { parseDeployDestination } from "@repo/core";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
@@ -7,13 +8,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   getAppTemplate,
+  appGpuRequirement,
+  appServiceGpuConfig,
+  appGpuEnvironment,
+  hasComposeGpuRequest,
   getAppSettings,
   getAppEndpoints,
   getAppPrepareSteps,
   getAppFirstLogin,
   flattenSettingFields,
-  envToSettingValue,
-  settingToEnvValue,
   isFieldVisible,
   resolveLocalized,
   declaredServiceRoutes,
@@ -34,7 +37,7 @@ import {
   type InstallPhaseStatus,
 } from "@repo/core";
 import { appsApi, deployApi, servicesApi, projectsApi } from "@/lib/api";
-import type { AppHostFitView, InstallAppRoute } from "@/lib/api/apps";
+import type { AppHostFitView, AppSettingValue, InstallAppRoute } from "@/lib/api/apps";
 import { type Service } from "@/lib/api/services";
 import { connectionsApi } from "@/lib/api/connections";
 import { ApiError, getApiErrorMessage } from "@/lib/api/client";
@@ -42,6 +45,8 @@ import {
   AppSettingsForm,
   fk,
   withSettingDefaults,
+  seedFormValues,
+  buildChanges,
   type FormValue,
   type FormValidity,
 } from "@/components/app-settings/AppSettingsForm";
@@ -168,6 +173,10 @@ function rehydrateExpo(
     if (!svc) continue;
     if (e.kind === "http") {
       const stored = storedRouteFor(svc, e.port);
+      if (!stored && !getAppEndpointModes(e).includes("port")) {
+        out[endpointKey(e)] = defaultAppEndpointExposure(e, cloudConnected);
+        continue;
+      }
       out[endpointKey(e)] = stored
         ? {
             kind: "http",
@@ -198,10 +207,11 @@ function rehydrateExpo(
  *  `provides` bundle ref, else the recommended (or first) connection output.
  *  Read from the BUNDLED catalog; an overlay-only source app resolves to null
  *  (the manual "Use in a project" flow remains the fallback). */
-function primaryProvidedOutputId(sourceAppTemplateId: string | undefined): string | null {
+function primaryProvidedOutputId(sourceAppTemplateId: string | undefined, bundleId?: string): string | null {
   const tpl = sourceAppTemplateId ? getAppTemplate(sourceAppTemplateId) : undefined;
   if (!tpl) return null;
-  const provRef = tpl.provides?.[0]?.outputRefs?.[0];
+  const provRef = (bundleId ? tpl.provides?.find((bundle) => bundle.id === bundleId) : tpl.provides?.[0])?.outputRefs?.[0];
+  if (bundleId) return provRef ?? null;
   if (provRef) return provRef;
   const outs = tpl.connection?.outputs ?? [];
   return (outs.find((o) => o.recommended) ?? outs[0])?.id ?? null;
@@ -334,8 +344,8 @@ export default function AppInstallPage() {
       })
       .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/apps/new/[appId]/page"); return setCandidates([]); });
   }, [requires.length]);
-  const candidatesFor = (category?: string) =>
-    candidates.filter((p) => !category || p.category === category);
+  const candidatesFor = (category?: string, bundleId?: string) =>
+    candidates.filter((p) => (!category || p.category === category) && (!bundleId || (p.appTemplateId && getAppTemplate(p.appTemplateId)?.provides?.some((bundle) => bundle.id === bundleId))));
 
   const [values, setValues] = useState<Record<string, FormValue>>(() =>
     withSettingDefaults(installFields),
@@ -366,8 +376,12 @@ export default function AppInstallPage() {
   }, [appEndpoints, cloudConnected, cloudLoading]);
   const [destination, setDestination] = useState<AppDestination | null>(null);
   const [destinationReady, setDestinationReady] = useState(false);
+  const [gpuChoice, setGpuChoice] = useState<boolean | null>(null);
+  const gpuRequirement = template ? appGpuRequirement(template) : undefined;
+  const useGpu = gpuRequirement === "required" || (gpuRequirement === "recommended" && (gpuChoice ?? destination?.hasGpu === true));
   const showCloudPricing = useCloudDeployPricing(destination?.workspaceId);
   const cloudDestination = destination?.deployTarget === "cloud" || (!destination && !selfHosted);
+  const cloudUnsupported = cloudDestination && template?.supportsCloud === false;
   const exposureModeLabels = {
     domain: { label: w.routeDomainLabel, description: w.routeDomainDesc },
     port: {
@@ -526,13 +540,15 @@ export default function AppInstallPage() {
   const checkingCloudCapacity = cloudDestination && capacityLoading;
 
   const [draftRouting, setDraftRouting] = useState<
-    | { projectId: string; status: "ready"; slug: string | null }
+    | { projectId: string; status: "ready"; slug: string | null; initialSettings: Record<string, FormValue>; storedSettings: AppSettingValue[]; managed: boolean }
     | { projectId: string; status: "error" }
     | null
   >(null);
   const currentDraftRouting = draftRouting?.projectId === targetDraftId ? draftRouting : null;
+  const savedDraft = currentDraftRouting?.status === "ready" ? currentDraftRouting : null;
+  const managedSettings = savedDraft?.managed ? savedDraft.storedSettings : undefined;
   const draftRoutingReady =
-    !targetDraftId || !needsExposure || currentDraftRouting?.status === "ready";
+    !targetDraftId || (!needsExposure && !installFields.length) || !!savedDraft;
   const draftSlug = currentDraftRouting?.status === "ready" ? currentDraftRouting.slug : null;
   const configurationReady = catalogStatus === "ready" && draftRoutingReady;
   const exposureReady =
@@ -559,18 +575,24 @@ export default function AppInstallPage() {
   // would overwrite picker edits the operator had already made.
   useEffect(() => {
     if (!targetDraftId) {
+      if (draftRouting) setValues(withSettingDefaults(installFields));
       setDraftRouting(null);
       return;
     }
     if (draftRouting?.projectId === targetDraftId) return;
     let cancelled = false;
     void Promise.all([projectsApi.getInfo(targetDraftId), servicesApi.list(targetDraftId)])
-      .then(([info, svcRes]) => {
+      .then(async ([info, svcRes]) => {
         if (cancelled) return;
-        const project = info?.data?.project as { slug?: string; name?: string; workspaceId?: string; serverId?: string; serverName?: string; deployTarget?: string } | undefined;
+        const project = info?.data?.project as { managedMailServiceId?: string; slug?: string; name?: string; workspaceId?: string; serverId?: string; serverName?: string; deployTarget?: string } | undefined;
         if (!project || !Array.isArray(svcRes?.services))
           throw new Error("Incomplete draft response");
-        if (!selfHosted || project.deployTarget === "cloud" || project.workspaceId) {
+        const settings = installFields.length ? (await appsApi.getSettings(targetDraftId)).data : undefined;
+        const initialSettings = settings ? seedFormValues(settings) : {};
+        if (cancelled) return;
+        setValues(initialSettings);
+        if (template?.gpu) setGpuChoice(svcRes.services.some((service) => hasComposeGpuRequest(service.advanced)));
+        if (project.deployTarget === "cloud" || project.workspaceId) {
           setDestination({ deployTarget: "cloud", workspaceId: project.workspaceId ?? undefined, serverId: project.serverId ?? undefined, serverName: project.serverName });
         } else if (project.serverId) {
           setDestination({ deployTarget: "server", serverId: project.serverId, serverName: project.serverName });
@@ -585,6 +607,7 @@ export default function AppInstallPage() {
           projectId: targetDraftId,
           status: "ready",
           slug: project.slug ?? (project.name ? slugify(project.name) : null),
+          initialSettings, storedSettings: settings?.values.filter(setting => setting.set) ?? [], managed: !!project.managedMailServiceId,
         });
       })
       .catch((diagnosticFailure) => {
@@ -594,7 +617,7 @@ export default function AppInstallPage() {
     return () => {
       cancelled = true;
     };
-  }, [targetDraftId, appEndpoints, draftRouting, cloudConnected, selfHosted]);
+  }, [targetDraftId, appEndpoints, draftRouting, cloudConnected, selfHosted, installFields, template?.gpu]);
 
   /**
    * The URL an endpoint is ACTUALLY reachable at, read back from the service rows
@@ -910,20 +933,10 @@ export default function AppInstallPage() {
   const setField = (f: AppSettingField, v: FormValue) =>
     setValues((prev) => ({ ...prev, [fk(f.service, f.key)]: v }));
 
-  /** Business-field changes vs the template defaults → the settings to persist.
-   *  Skips fields hidden by their `showIf` (their value shouldn't be applied). */
   const settingChanges = () => {
-    const valueGet = (service: string, key: string) => values[fk(service, key)];
-    const out: { service: string; key: string; value: string }[] = [];
-    for (const f of installFields) {
-      if (!isFieldVisible(f, valueGet)) continue;
-      const cur = values[fk(f.service, f.key)];
-      const def = envToSettingValue(f, undefined);
-      if (cur !== def && !(f.secret && cur === "")) {
-        out.push({ service: f.service, key: f.key, value: settingToEnvValue(f, cur ?? "") });
-      }
-    }
-    return out;
+    if (managedSettings) return [];
+    const visible = installFields.filter(field => isFieldVisible(field, (service, key) => values[fk(service, key)]));
+    return buildChanges(visible, values, savedDraft?.initialSettings ?? withSettingDefaults(installFields));
   };
 
   /** The routing decision, in the shape the install write takes. This is the ONLY
@@ -982,12 +995,13 @@ export default function AppInstallPage() {
    *  Nothing is carried over: the wizard now asks about every DECLARED route, so a
    *  stored route for an unasked port is one no operator was ever shown. */
   const applyDraftRouting = async (pid: string, choices: InstallAppRoute[]) => {
-    if (choices.length === 0) return;
+    if (choices.length === 0 && !gpuRequirement) return;
     const svcRes = await servicesApi.list(pid);
     const services = (svcRes?.services ?? []) as Service[];
     for (const svc of services) {
       const mine = choices.filter((c) => c.service === svc.name);
-      if (mine.length === 0) continue;
+      const spec = template?.services?.find((service) => service.name === svc.name);
+      if (mine.length === 0 && !spec?.gpus) continue;
       const publicEndpoints: StoredRoute[] = mine.flatMap((c): StoredRoute[] =>
         c.mode === "custom"
           ? [{ port: c.port, domainType: "custom", customDomain: c.customDomain! }]
@@ -1012,14 +1026,18 @@ export default function AppInstallPage() {
             : [],
       );
       await servicesApi.update(pid, svc.id, {
-        ...serviceRoutingPatch({ exposed: publicEndpoints.length > 0, publicEndpoints }),
-        ports: installServicePorts(
+        ...(mine.length ? serviceRoutingPatch({ exposed: publicEndpoints.length > 0, publicEndpoints }) : {}),
+        ...(spec?.gpus ? {
+          advanced: useGpu ? appServiceGpuConfig(spec, true) : { gpus: null },
+          environment: appGpuEnvironment(spec, useGpu, svc.environment as Record<string, string>),
+        } : {}),
+        ...(mine.length ? { ports: installServicePorts(
           svc.name,
           template?.services?.find((service) => service.name === svc.name)?.ports,
           choices,
           svc.ports as string[] | null,
           cloudDestination ? "cloud" : "server",
-        ),
+        ) } : {}),
       });
     }
   };
@@ -1176,7 +1194,7 @@ export default function AppInstallPage() {
   };
 
   const install = withSubmission(async () => {
-    if (!destinationReady) return;
+    if (!destinationReady || cloudUnsupported) return;
     // Business-field validity gate (required + per-field rules). The form reports
     // this; block with a clear message rather than shipping an invalid install.
     if (formValidity && !formValidity.valid) {
@@ -1258,6 +1276,7 @@ export default function AppInstallPage() {
       if (!pid) {
         const res = await appsApi.install({
           templateId: appId,
+          ...(gpuRequirement ? { useGpu } : {}),
           serverId: destination?.serverId,
           name: appName.trim() || undefined,
           routes,
@@ -1284,7 +1303,7 @@ export default function AppInstallPage() {
         const src = connChoices[req.id];
         if (!src) continue;
         const cand = candidates.find((p) => p.id === src);
-        const outputId = primaryProvidedOutputId(cand?.appTemplateId);
+        const outputId = primaryProvidedOutputId(cand?.appTemplateId, req.bundleId);
         if (!outputId) continue;
         try {
           await connectionsApi.bundle(pid, {
@@ -1356,7 +1375,7 @@ export default function AppInstallPage() {
    *  picked so far travels with the create write — the /deploy wizard then edits
    *  real stored routes instead of ones the server guessed. */
   const goAdvanced = withSubmission(async () => {
-    if (!destinationReady) return;
+    if (!destinationReady || cloudUnsupported) return;
     const routes = await validatedRouteChoices();
     if (!routes) return;
     try {
@@ -1368,6 +1387,7 @@ export default function AppInstallPage() {
       }
       const res = await appsApi.install({
         templateId: appId,
+        ...(gpuRequirement ? { useGpu } : {}),
         serverId: destination?.serverId,
         name: appName.trim() || undefined,
         routes,
@@ -1641,7 +1661,28 @@ export default function AppInstallPage() {
         <div className="mt-6 grid grid-cols-1 items-start gap-6 @5xl/app-install:grid-cols-[minmax(0,1fr)_340px]">
           {/* LEFT — business settings + public URL */}
           <div className="min-w-0 space-y-5">
-            {(nameField || installFields.length > 0) && (
+            {managedSettings ? (
+              <section className="rounded-2xl bg-card p-5">
+                <h3 className="text-sm font-semibold">{t.projectSettings.appSettings.modeApp}</h3>
+                <dl className="mt-3 divide-y divide-border/50 text-sm">
+                  {installFields.map(field => {
+                    const value = managedSettings.find(item => item.service === field.service && item.key === field.key);
+                    return value && (
+                      <div key={fk(field.service, field.key)} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <dt className="text-muted-foreground">{field.label}</dt>
+                        <dd>{value.secret ? t.settings.email.configuredBadge : value.value}</dd>
+                      </div>
+                    );
+                  })}
+                  {template.configFields?.filter(field => field.generate && field.secret).map(field => (
+                    <div key={fk(field.service, field.key)} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <dt className="text-muted-foreground">{field.label}</dt>
+                      <dd>{t.settings.email.configuredBadge}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ) : (nameField || installFields.length > 0) && (!targetDraftId || draftRoutingReady) && (
               <div
                 className={
                   splitSettingsCards
@@ -1658,6 +1699,7 @@ export default function AppInstallPage() {
                     groups={groups}
                     values={values}
                     onChange={setField}
+                    isSet={field => savedDraft?.storedSettings.some(setting => setting.service === field.service && setting.key === field.key) ?? false}
                     secretSetLabel={t.projectSettings.appSettings.secretSet}
                     showAdvanced
                     filter={isInstallField}
@@ -1682,27 +1724,26 @@ export default function AppInstallPage() {
                 </p>
                 <div className="mt-4 space-y-4">
                   {requires.map((req) => {
-                    const opts = candidatesFor(req.category);
+                    const opts = candidatesFor(req.category, req.bundleId);
                     return (
                       <div key={req.id}>
                         <label className="text-sm font-medium text-foreground">
                           {resolveLocalized(req.label, locale)}
                           {!req.optional && <span className="ms-0.5 text-danger">*</span>}
                         </label>
-                        <select
-                          className="mt-2 w-full rounded-xl border border-border/50 bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
+                        <CustomSelect
+                          aria-label={resolveLocalized(req.label, locale)}
+                          className="mt-2"
                           value={connChoices[req.id] ?? ""}
-                          onChange={(e) =>
-                            setConnChoices((p) => ({ ...p, [req.id]: e.target.value }))
+                          onChange={(value) =>
+                            setConnChoices((p) => ({ ...p, [req.id]: value }))
                           }
-                        >
-                          <option value="">{req.optional ? "None" : "Select an app…"}</option>
-                          {opts.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            { value: "", label: req.optional ? "None" : "Select an app…" },
+                            ...opts.map((p) => ({ value: p.id, label: p.name })),
+                          ]}
+                          disabled={busy}
+                        />
                         {opts.length === 0 && (
                           <p className="mt-1.5 text-xs text-warning">
                             No matching app installed yet — install one first, then connect.
@@ -1871,6 +1912,11 @@ export default function AppInstallPage() {
 
               <div className="mt-4">
                 <AppDestinationPicker
+                  needsGpu={useGpu}
+                  selfHostedOnly={template.supportsCloud === false}
+                  destinationKind={!targetDraftId && !projectId
+                    ? template.supportsCloud === false ? "server" : parseDeployDestination(searchParams.get("destination"))
+                    : undefined}
                   value={destination}
                   onChange={setDestination}
                   onReadyChange={setDestinationReady}
@@ -1879,6 +1925,23 @@ export default function AppInstallPage() {
                   disabledReason={targetDraftId || projectId ? t.billing.workspaces.savedDestinationHint : undefined}
                 />
               </div>
+
+              {gpuRequirement && <div className="mt-4 space-y-2">
+                <p className="text-sm font-medium">{t.dashboard.pages.apps.gpu.mode}</p>
+                {gpuRequirement === "recommended" ? <CustomSelect
+                  aria-label={t.dashboard.pages.apps.gpu.mode}
+                  value={useGpu ? "nvidia" : "cpu"}
+                  onChange={(value) => setGpuChoice(value === "nvidia")}
+                  options={[
+                    { value: "cpu", label: t.dashboard.pages.apps.gpu.cpu },
+                    { value: "nvidia", label: t.dashboard.pages.apps.gpu.nvidia },
+                  ]}
+                  disabled={busy}
+                /> : <p className="text-sm">{t.dashboard.pages.apps.gpu.required}</p>}
+                {useGpu && <p className="text-xs leading-relaxed text-muted-foreground">{t.dashboard.pages.apps.gpu.hint}</p>}
+                {useGpu && destination?.hasGpu === false && !cloudDestination && <p className="text-xs text-warning">{t.dashboard.pages.apps.gpu.noGpu}</p>}
+              </div>}
+              {cloudUnsupported && <p role="status" className="mt-4 text-sm text-warning">{t.dashboard.pages.apps.gpu.cloudUnsupported}</p>}
 
               {/* Declared minimum vs. the destination's measured capacity. Shown
                   only on a real shortfall — an unmeasurable box reports "unknown",
@@ -1946,6 +2009,7 @@ export default function AppInstallPage() {
                 disabled={
                   busy ||
                   !destinationReady ||
+                  cloudUnsupported ||
                   checkingCloudCapacity ||
                   !exposureReady ||
                   (formValidity ? !formValidity.valid : false)
@@ -1962,7 +2026,7 @@ export default function AppInstallPage() {
               <button
                 type="button"
                 onClick={goAdvanced}
-                disabled={busy || !exposureReady || !destinationReady}
+                disabled={busy || !exposureReady || !destinationReady || cloudUnsupported}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground disabled:opacity-50"
               >
                 <UiIcon name="sliders" className="size-4" /> {w.advanced}

@@ -1,6 +1,6 @@
 {
   "home": {
-    "label": "Openship Cloud",
+    "label": "OpenShip Cloud",
     "title": "公開の準備はできましたか？",
     "plansAndBilling": "プランと請求",
     "description": "ビルドとホスティングの管理を任せて、成長に集中。",
@@ -17,11 +17,11 @@
     "viewPlan": "自分のプランを見る",
     "serverTitle": "{name} の準備ができました",
     "serverDescription": "{plan} プランが有効になりました。アプリとビルドはこのサーバーのリソースを共有します。",
-    "openServer": "サーバーを開く"
+    "openServer": "クラウドスペースを表示"
   },
   "capacity": {
     "title": "容量と使用状況",
-    "subtitle": "プランに含まれる容量と使用量です。ライブの数値は Openship Cloud から同期されます。",
+    "subtitle": "プランに含まれる容量と使用量です。ライブの数値は OpenShip Cloud から同期されます。",
     "routes": "無料ルート",
     "runningServices": "稼働中のサービス",
     "projects": "プロジェクト",
@@ -61,30 +61,30 @@
   },
   "unavailable": {
     "notConnected": {
-      "title": "請求を管理するにはOpenship Cloudに接続してください",
-      "description": "ローカルインスタンスはまだOpenship Cloudに接続されていません。接続すると、サブスクリプションの状態、使用量、請求書、追加購入を確認できます。",
-      "connect": "Openship Cloudに接続",
+      "title": "請求を管理するにはOpenShip Cloudに接続してください",
+      "description": "ローカルインスタンスはまだOpenShip Cloudに接続されていません。接続すると、サブスクリプションの状態、使用量、請求書、追加購入を確認できます。",
+      "connect": "OpenShip Cloudに接続",
       "connecting": "サインインを待機しています…"
     },
     "sessionExpired": {
-      "title": "Openship Cloudのセッションが期限切れになりました",
-      "description": "リンクは維持されていますが、Openship Cloudが発行したセッショントークンは無効になりました。再接続して更新してください。先に切断する必要はありません。",
-      "reconnect": "Openship Cloudに再接続",
+      "title": "OpenShip Cloudのセッションが期限切れになりました",
+      "description": "リンクは維持されていますが、OpenShip Cloudが発行したセッショントークンは無効になりました。再接続して更新してください。先に切断する必要はありません。",
+      "reconnect": "OpenShip Cloudに再接続",
       "connecting": "サインインを待機しています…"
     },
     "unreachable": {
-      "title": "Openship Cloudの請求に接続できませんでした",
+      "title": "OpenShip Cloudの請求に接続できませんでした",
       "description": "クラウドセッションの期限が切れているか、クラウドが一時的に利用できない可能性があります。もう一度お試しいただくか、設定 → クラウドから再接続してください。",
       "tryAgain": "もう一度試す",
       "reconnect": "再接続"
     },
     "notEnabled": {
       "title": "Cloud の購入はまだ利用できません",
-      "description": "Openship ではサブスクリプションとクレジットの購入がまだ有効になっていません。しばらくしてからもう一度お試しください。"
+      "description": "OpenShip ではサブスクリプションとクレジットの購入がまだ有効になっていません。しばらくしてからもう一度お試しください。"
     },
     "notConfigured": {
       "title": "Cloud の請求設定が完了していません",
-      "description": "Openship 側で請求の設定を完了する必要があります。Openship サポートにお問い合わせください。"
+      "description": "OpenShip 側で請求の設定を完了する必要があります。OpenShip サポートにお問い合わせください。"
     },
     "forbidden": {
       "title": "請求情報へのアクセス権がありません",
@@ -97,7 +97,7 @@
     },
     "loadFailed": {
       "title": "請求情報を読み込めませんでした",
-      "description": "請求機能は一時的に利用できません。もう一度お試しください。問題が続く場合は Openship サポートにお問い合わせください。"
+      "description": "請求機能は一時的に利用できません。もう一度お試しください。問題が続く場合は OpenShip サポートにお問い合わせください。"
     }
   },
   "plansRoute": {
@@ -136,7 +136,8 @@
     "billingInterval": "請求間隔",
     "monthly": "月払い",
     "annual": "年払い",
-    "billedAnnually": "年払いで請求"
+    "billedAnnually": "年払いで請求",
+    "annualTotal": "年額 {price} を一括請求。更新はいつでも解約できます"
   },
   "topups": {
     "loadError": "追加購入パックの読み込みに失敗しました",
@@ -245,8 +246,8 @@
     "weekTick": "第{n}週"
   },
   "layout": {
-    "title": "請求と使用状況",
-    "subtitle": "サブスクリプション、使用量、支払い方法を管理します。",
+    "title": "プランと請求",
+    "subtitle": "Cloudスペースと接続済みサーバーのプランを管理します。",
     "getServer": "サーバーを購入"
   },
   "sidebar": {
@@ -408,7 +409,7 @@
     "planRequired": "プランが必要です",
     "savedCredits": "保存された利用残高",
     "savedCreditsHint": "前払いの利用残高はこのワークスペースに保持されます。Cloudデプロイで使うにはプランを選択してください。",
-    "offerTitle": "Openship Cloud で公開",
+    "offerTitle": "OpenShip Cloud で公開",
     "offerLabel": "デプロイを始める",
     "offerDescription": "プロジェクト向けのマネージドリソース。",
     "startingWith": "{name} で始める",
@@ -449,7 +450,7 @@
     "diskHint": "アプリのディスクへの読み書き量です。保存容量ではありません。",
     "transfer": "アプリのデータ転送",
     "transferHint": "アプリの受信・送信データです。Edgeの配信量は別に表示します。",
-    "edgeTitle": "Openship Edge",
+    "edgeTitle": "OpenShip Edge",
     "bandwidth": "Edge転送量",
     "bandwidthHint": "ワークスペースのEdgeルートの受信・送信トラフィックです。月間枠はコンピュートとは別です。上限に達すると更新またはアップグレードまでルートが停止します。",
     "requests": "Edgeリクエスト",
@@ -534,12 +535,12 @@
     "customBuildLimit": "上限を設定"
   },
   "workspaces": {
-    "title": "マネージド Cloud サーバー",
-    "singular": "Cloud サーバー",
-    "description": "プランを選んでデプロイするだけ。サーバーは Openship が管理し、プロジェクトは CPU、メモリ、ストレージを共有します。",
-    "loading": "サーバーを読み込み中…",
+    "title": "クラウドスペース",
+    "singular": "クラウドスペース",
+    "description": "プランを選んでデプロイするだけ。サーバーは OpenShip が管理し、プロジェクトは CPU、メモリ、ストレージを共有します。",
+    "loading": "クラウドスペースを読み込み中…",
     "choose": "サーバーを選択",
-    "chooseBilling": "サーバーを選択して請求情報を表示します。",
+    "chooseBilling": "請求を表示するクラウドスペースを選択してください。",
     "dedicatedProjects": "専用プロジェクトの請求",
     "dedicatedProjectsHint": "個別の Cloud マシンを持つ既存のプロジェクト。",
     "shared": "複数のプロジェクト",
@@ -552,13 +553,13 @@
     "defaultName": "Production",
     "defaultHint": "プランを選んでデプロイしてください。サーバーの作成と管理は自動で行います。",
     "noneAvailable": "このプロジェクトを配置するには、互換性のあるサーバーを作成するか、専用サーバーを空にしてください。",
-    "manage": "サーバーを管理",
+    "manage": "クラウドスペースを管理",
     "subscriptionHint": "新しいサーバーは個別に請求されます。",
     "placementHint": "プロジェクトはこのサーバーのリソースを共有します。1つを削除しても他のプロジェクトは維持されます。",
-    "create": "サーバーを作成",
+    "create": "クラウドスペースを追加",
     "mode": "プロジェクトの分離",
     "createHint": "サーバーの作成は無料です。次にプランを選択してください。課金は購入手続きの完了後に始まります。",
-    "cloudOnly": "管理サーバーは Openship Cloud で利用できます。セルフホストのインフラは「サーバー」で管理してください。",
+    "cloudOnly": "管理サーバーは OpenShip Cloud で利用できます。セルフホストのインフラは「サーバー」で管理してください。",
     "projectCount": "{count} 件のプロジェクト",
     "noProjects": "このサーバーにはまだプロジェクトがありません。",
     "liveUsage": "現在の使用量",
@@ -573,7 +574,7 @@
     "provision": "サーバーを起動",
     "resume": "サーバーを再開",
     "resize": "プランの容量を適用",
-    "operation": "サーバーのアクティビティ",
+    "operation": "アクティビティ",
     "nextAttempt": "次の再試行：",
     "resizeConfirm": "現在のプランの容量を適用しますか？",
     "before": "現在のホスト",
@@ -583,12 +584,12 @@
     "confirmResize": "適用して再起動",
     "rename": "名前を変更",
     "save": "保存",
-    "delete": "サーバーを削除",
-    "confirmDelete": "この空のサーバーを削除",
+    "delete": "クラウドスペースを削除",
+    "confirmDelete": "未使用のクラウドスペースを削除",
     "deleteHint": "プロジェクトを削除してもサブスクリプションはキャンセルされません。「請求」で更新を停止し、有料期間が終了してから契約中のサーバーを削除してください。 削除すると、空のサーバーと残りのディスクデータは完全に失われます。",
     "buildCapacityTitle": "サーバーの容量を確認してください",
     "buildCapacityHint": "ビルドはサーバーの空き容量を使用します。未使用のサービスを停止するか容量を増やしてから、再試行してください。",
-    "openWorkspace": "サーバーを開く",
+    "openWorkspace": "クラウドスペースを表示",
     "retryDeployment": "デプロイを再試行",
     "states": {
       "ready": "準備完了",
@@ -615,7 +616,7 @@
     "plan": "サーバーのプラン",
     "actions": "サーバーの操作",
     "changePlan": "プランを変更",
-    "managedBy": "Openship Cloud が管理",
+    "managedBy": "OpenShip Cloud が管理",
     "network": {
       "title": "ネットワーク",
       "description": "このマネージドサーバーのプロバイダー設定です。",
@@ -629,7 +630,7 @@
     },
     "existingServerHint": "このサーバーのプランを使用します。",
     "destination": "デプロイ先",
-    "newProjectServer": "新しい専用サーバー",
+    "newProjectServer": "新しいクラウドスペース",
     "oneProject": "1 件のプロジェクト",
     "savedDestinationHint": "このプロジェクトは保存済みのサーバーとデータを維持します。",
     "uploadDestinationHint": "ソースファイルはこのサーバー上にあります。別のデプロイ先を使うには、新しくアップロードしてください。",
@@ -641,7 +642,7 @@
     "resourceSummary": "{cpu} vCPU · {memory} GB RAM · {disk} GB ストレージ",
     "switchingBilling": "{name} の請求情報を読み込み中…",
     "activity": {
-      "empty": "サーバー操作はまだありません。",
+      "empty": "セットアップや容量の変更はまだありません。",
       "waitingForLogs": "操作ログを待機中…",
       "noLogs": "この操作のログは記録されていません。",
       "status": {
@@ -649,10 +650,11 @@
         "running": "実行中",
         "succeeded": "完了",
         "failed": "失敗"
-      }
+      },
+      "description": "このクラウドスペースのセットアップ、容量変更、復旧の状況です。"
     },
-    "billingServers": "サーバー",
-    "billingServersUnavailable": "サーバーを読み込めませんでした。"
+    "billingServers": "クラウドスペース",
+    "billingServersUnavailable": "クラウドスペースを読み込めませんでした。"
   },
   "custom": {
     "name": "カスタム",
@@ -666,6 +668,7 @@
     "diskGrowth": "既存のディスクは拡張できます。縮小するには、データを新しいサーバーに移す必要があります。",
     "range": "{min}～{max} {unit}",
     "monthlyTotal": "月額合計",
+    "yearlyTotal": "年間合計",
     "choose": "カスタムを選択",
     "updating": "価格を更新中",
     "invalid": "各リソースの範囲内で有効な値を入力してください。",
@@ -677,12 +680,13 @@
     "extraMemory": "追加メモリ",
     "extraDisk": "追加ストレージ",
     "rates": "追加リソースの月額料金：{cpu}/vCPU、{memory}/GB RAM、{disk}/GB ストレージ。選択したパッケージを超える分のみ課金されます。",
+    "yearlyRates": "年間追加料金：{cpu}/vCPU、{memory}/GB RAM、{disk}/GBストレージ。選択したプランを超えるリソースにのみ課金されます。",
     "applyNotice": "アップグレードは支払い後に適用されます。料金が下がる変更は更新時から有効です。",
     "resizeTitle": "契約したリソースを適用",
     "resizeDescription": "プランが変更されました。新しい容量と影響を受けるプロジェクトを確認してからサーバーを再起動してください。",
     "applying": "サーバーのリソースを更新中です。サーバーページで進行状況を確認できます。",
     "reviewResize": "リソース変更を確認",
-    "openServer": "サーバーを開く"
+    "openServer": "クラウドスペースを表示"
   },
   "planChange": {
     "title": "プラン変更の確認",
@@ -718,60 +722,13 @@
     "nextPlan": "新しいプラン"
   },
   "purchase": {
+    "manage": "自分のサーバーを管理",
+    "manageDescription": "自分のサーバーを接続して、デプロイ、ドメイン、監視、バックアップを管理します。",
     "mode": "課金方式",
-    "monthly": "月額ホスト",
-    "payg": "前払い従量課金",
-    "title": "前払いホスティング",
-    "description": "リソースティアを選び、クレジットを追加してサーバーの使用量に応じて支払います。",
-    "rates": "リソース使用量",
-    "cpuUnit": "稼働vCPU時間あたり",
-    "memoryUnit": "GiB時間あたり",
-    "diskUnit": "GiB月あたり",
-    "transfer": "データ転送",
-    "transferUnit": "GiBあたり",
-    "compareMonthly": "月額ホストを比較",
-    "preview": "料金プレビュー",
-    "ratesUnavailable": "現在、従量料金を取得できません。月額ホストは比較できます。",
-    "packages": "クレジットパッケージ",
-    "packagesHint": "従量課金ホスト間で共有します。",
-    "conversion": "{credits}クレジット = {amount}",
-    "credits": "{amount}クレジット",
-    "sizeHosts": "サーバーリソース",
-    "sizeHint": "リソースを選んで、サーバー1台の時間あたりの料金を確認できます。",
-    "activityHint": "1 vCPU時間は、1 vCPUが100%の使用率で実時間の1時間稼働する量です。予約済みRAMとストレージは引き続き課金されます。",
-    "invalid": "CPU、メモリ、ストレージの範囲を確認してください。",
-    "ratesDetails": "リソース単価と課金の詳細",
-    "extras": "任意の管理プロキシ：{amount}/GiB（別料金）。アプリの公開ルートとは別です。",
-    "retentionHint": "一時停止してもRAMの料金は発生します。保持したストレージは削除するまで課金されます。",
-    "estimate": "時間あたりの推定費用",
-    "packageSummary": "{amount}を前払い · {credits}クレジット",
-    "runtime": "残高での稼働期間",
-    "addCredits": "{amount}クレジットを追加",
-    "previewHint": "プレビューのみです。まだ購入できません。",
-    "hourlyBasis": "経過時間1時間あたり · サーバー1台",
-    "cpuFormula": "{cpu} vCPU × {percent}% = {hours} vCPU時間",
-    "cpuHours": "{amount} vCPU時間",
-    "gibHours": "{amount} GiB時間",
-    "rangeMinimum": "CPU最大使用 · 100%",
-    "rangeMaximum": "CPUアイドル · 0%",
-    "rangeHint": "表示されている使用料金で計算。RAMとストレージを含みます。",
-    "perHour": "/ 時間",
-    "creditsPerHour": "{amount}クレジット/時間",
-    "hourlyHint": "サーバー1台あたり · CPU使用率100%",
-    "tiers": {
-      "label": "リソースティア",
-      "name": "ティア {level}",
-      "servers": "サーバー",
-      "unlock": "クレジット購入累計 {amount} で解放",
-      "hint": "従量課金サーバー全体で共有するリソースの上限。",
-      "exceeded": "この設定は{tier}の上限を超えています。上限に収まるようリソースを減らしてください。",
-      "choose": "{tier}を表示",
-      "fundingHint": "クレジットの購入でティアが解放されます。残高を使ってもティアは下がりません。",
-      "packageUnlock": "このパックで{tier}を解放",
-      "packageTooSmall": "{tier}には累計{amount}のクレジット購入が必要です。"
-    }
+    "monthly": "クラウドプラン"
   },
   "compute": {
+    "title": "月額プランの適用範囲",
     "covered": "コンピュートは支払い済み",
     "needsAttention": "利用期間をご確認ください",
     "included": "CPU、RAM、付属ストレージは支払い済みの月に24時間利用できます。コンピュートクレジットや追加購入は不要です。",
@@ -786,14 +743,13 @@
     "recovery": "更新または支払いを確認し、コンピュートへのアクセスを復旧してください。",
     "storageDue": "保持ストレージの未払い額: {amount}",
     "details": "使用量・転送量・ストレージの条件",
-    "paygComparison": "従量課金単価での記録済み使用量",
+    "usageComparison": "記録されたリソース使用量",
     "comparisonHint": "使用量の比較のみです。実際の節約額や追加料金ではありません。",
     "proxyTransfer": "マネージドプロキシ転送量",
     "transferRemaining": "{amount} GiB 利用可能",
     "proxyHint": "Gitクローン、パッケージのダウンロード、その他のマネージドインターネット通信が対象です。アプリの公開ルートは別扱いです。",
     "transferRecovery": "利用可能なプロキシ転送量がありません。追加はサポートにお問い合わせください。支払い済みコンピュートには影響しません。",
     "retention": "コンピュートの期限後も、保持ストレージには削除まで {amount}/GiB・月がかかります。ディスクは最低 {days} 日保持され、自動削除されません。",
-    "paygMetering": "従量課金は稼働中のCPU、実行中または一時停止中に予約されたRAM、保持中のプロビジョニング済みストレージを計測します。",
     "buildHint": "ビルドはこのサーバーで実行され、アプリとリソースを共有します。",
     "usageIncluded": "リソースの利用は支払い済みサーバーに含まれ、コンピュートクレジットを消費しません。"
   },
@@ -827,7 +783,8 @@
     "monthly": "月額",
     "annual": "年額",
     "oneTime": "一回払い",
-    "cancelUnavailable": "このお支払いは現在キャンセルできません。更新するか、サポートにお問い合わせください。",
+    "cancelUnavailable": "キャンセルできるか確認できませんでした。支払い状況を更新してください。",
+    "cancelUnsupported": "この支払いはここではキャンセルできません。支払いを完了するか、有効期限が切れるのを待ってから別のプランを選択してください。",
     "support": "サポートに問い合わせる",
     "cancelHint": "お支払いリンクを閉じます。その後、別のプランを選べます。",
     "confirmCancel": "キャンセルを確定",
@@ -841,7 +798,7 @@
     "choosePlan": "プランを選ぶ",
     "deleteServer": "未使用のサーバーを削除",
     "openPayment": "お支払いを開く",
-    "removing": "サーバーの削除をリクエストしました。サーバーページで進捗を確認できます。",
+    "removing": "クラウドスペースの削除をリクエストしました。クラウドスペースで進捗を確認できます。",
     "states": {
       "open": "お支払い待ち",
       "unconfirmed": "元のお支払いリンクを復元してください",
@@ -849,5 +806,72 @@
       "canceling": "キャンセルを確認中…",
       "unavailable": "お支払い状況は一時的に利用できません"
     }
+  },
+  "managementPlans": {
+    "checkingAccess": "サーバー管理の利用権限を確認しています…",
+    "accessUnavailable": "サーバー管理の利用権限を確認できませんでした",
+    "checkingAccessHint": "ワークスペースの確認中も SSH 接続情報を入力できます。",
+    "label": "サポートプラン",
+    "basic": "ベーシック",
+    "priority": "優先",
+    "email": "メールサポート",
+    "prioritySupport": "優先サポート",
+    "description": "アプリのデプロイと更新、稼働状況の監視、データのバックアップ。OpenShipからお使いのサーバーを管理できます。",
+    "basicDescription": "日常的なアプリや個人プロジェクト向け。",
+    "priorityDescription": "優先サポートが必要な本番アプリ向け。",
+    "serversIncluded": "接続サーバー {count} 台",
+    "serverCount": "サーバー数",
+    "extraServers": "{included} 台込み · 追加1台につき月額 {price}",
+    "billingNote": "月払い、いつでも解約可能",
+    "selected": "選択中",
+    "select": "{name}を選択",
+    "monthlyTotal": "月額合計",
+    "includedTitle": "両プランに含まれる機能",
+    "cloudIncluded": "有料Cloud SpaceにはBasicが含まれます。Priorityは月額 {price} の追加です。",
+    "cloudBasic": "Cloudに含まれます",
+    "perMonth": "/月",
+    "features": {
+      "updates": "アプリのデプロイとイメージ更新",
+      "health": "アプリのヘルスチェックとアラート",
+      "monitoring": "CPU・メモリ・ストレージの監視",
+      "domains": "ドメインと自動HTTPS",
+      "backups": "定期バックアップと復元",
+      "automation": "API・SDK・CLIアクセス"
+    }
+  },
+  "hub": {
+    "addPlan": "プランを追加",
+    "addHint": "Cloud容量を選択するか、ご自身のサーバーを管理します。",
+    "viewPlan": "プランを表示",
+    "active": "有効",
+    "inactive": "無効",
+    "management": "サーバー管理",
+    "paymentPending": "支払い待ち",
+    "paymentRequired": "支払いの確認が必要です",
+    "reviewPayment": "支払いを確認",
+    "paymentNotice": "このプランに保存された支払いを確認してください。アクセスは支払い確認後に更新されます。"
+  },
+  "managementDetail": {
+    "servers": "このプランのサーバー",
+    "description": "OpenShip Manageプランの対象となるサーバー。",
+    "empty": "サーバーはまだ接続されていません",
+    "emptyHint": "所有するサーバーを接続して、アプリのデプロイと管理をOpenShipで行えます。",
+    "addServer": "サーバーを追加",
+    "addSlots": "サーバー枠を追加",
+    "additionalServers": "追加サーバー数",
+    "unitPrice": "追加サーバー1台あたり月額 {price}",
+    "slotHint": "サポートプランは変わりません。続行する前に請求額をご確認ください。",
+    "currentTotal": "現在の月額合計",
+    "newTotal": "新しい月額合計",
+    "dueNow": "今回のお支払い",
+    "checkingPrice": "価格を確認中…",
+    "refreshPrice": "価格を再確認",
+    "checkout": "お支払いに進む",
+    "confirmAddition": "変更を確定",
+    "selectedPlan": "選択したプラン",
+    "monthlyChange": "月額変更の見積もり",
+    "processing": "更新中…",
+    "effective": "適用日：{date}",
+    "totalSlots": "合計 {count} 台のサーバー枠"
   }
 }

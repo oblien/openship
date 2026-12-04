@@ -1,4 +1,5 @@
-import { AppError, normalizeRegistryHost, registryForImage } from "@repo/core";
+import { AppError, isMutableImageRef, normalizeRegistryHost, registryForImage } from "@repo/core";
+import type { BuildLogger } from "./build-pipeline";
 
 export interface PreparedDockerImage {
   imageId: string;
@@ -7,17 +8,19 @@ export interface PreparedDockerImage {
 }
 
 export interface DockerImagePreparationOptions {
+  /** Pull a mutable tag even if the daemon has no registry digest for its cached copy. */
   force?: boolean;
   /** Refresh only a cached image with a digest for this exact repository. */
   refreshMutableTag?: boolean;
   /** Built, pinned and refresh artifacts must already exist; never pull substitutes. */
   requirePresent?: boolean;
   signal?: AbortSignal;
+  logger?: BuildLogger;
 }
 
 interface ImageInspection {
   Id: string;
-  RepoDigests?: string[];
+  RepoDigests?: string[] | null;
 }
 
 function repository(ref: string): string {
@@ -36,17 +39,13 @@ function repository(ref: string): string {
 
 export function matchingRegistryDigest(
   ref: string,
-  digests: readonly string[] = [],
+  digests: readonly string[] | null = [],
 ): string | undefined {
   if (/^sha256:[a-f0-9]{64}$/.test(ref)) return undefined;
   const expected = repository(ref);
-  return digests.find(
+  return digests?.find(
     (digest) => /@sha256:[a-f0-9]{64}$/.test(digest) && repository(digest) === expected,
   );
-}
-
-export function isMutableDockerImageRef(ref: string): boolean {
-  return !/(?:^|@)sha256:[a-f0-9]{64}$/.test(ref.trim());
 }
 
 /** Acquire and freeze an image before activation. Unknown daemon state fails closed. */
@@ -72,13 +71,18 @@ export async function prepareDockerImage(
   }
   checkCancellation();
   if (!image && (options.requirePresent || /^sha256:[a-f0-9]{64}$/.test(ref))) {
-    throw new Error(`Retained image ${ref} is unavailable. Redeploy to rebuild it.`);
+    throw new AppError(
+      `Retained image ${ref} is unavailable. Redeploy to rebuild it.`,
+      409,
+      "RETAINED_IMAGE_UNAVAILABLE",
+    );
   }
+  const mutable = isMutableImageRef(ref);
+  const force = options.force === true && mutable;
+  // A cached digest is useful for opportunistic redeploys. An explicit refresh
+  // cannot depend on it: transferring a registry image can lose that metadata.
   const refresh =
-    options.refreshMutableTag &&
-    isMutableDockerImageRef(ref) &&
-    !!matchingRegistryDigest(ref, image?.RepoDigests);
-  const force = options.force === true && isMutableDockerImageRef(ref);
+    options.refreshMutableTag && mutable && !!matchingRegistryDigest(ref, image?.RepoDigests);
   if (!image || (!options.requirePresent && (force || refresh))) {
     await io.pull(ref, { force: force || !!image });
     checkCancellation();

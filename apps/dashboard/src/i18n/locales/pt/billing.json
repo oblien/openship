@@ -1,6 +1,6 @@
 {
   "home": {
-    "label": "Openship Cloud",
+    "label": "OpenShip Cloud",
     "title": "Pronto para lançar?",
     "plansAndBilling": "Planos e faturação",
     "description": "Builds e alojamento geridos, com espaço para crescer.",
@@ -17,11 +17,11 @@
     "viewPlan": "Ver o meu plano",
     "serverTitle": "{name} está pronto",
     "serverDescription": "Seu plano {plan} está ativo. Aplicativos e builds compartilham os recursos deste servidor.",
-    "openServer": "Abrir servidor"
+    "openServer": "Ver espaço Cloud"
   },
   "capacity": {
     "title": "Capacidade e uso",
-    "subtitle": "Capacidade incluída no seu plano e quanto você usou. Os números ao vivo são sincronizados do Openship Cloud.",
+    "subtitle": "Capacidade incluída no seu plano e quanto você usou. Os números ao vivo são sincronizados do OpenShip Cloud.",
     "routes": "Rotas gratuitas",
     "runningServices": "Serviços em execução",
     "projects": "Projetos",
@@ -61,30 +61,30 @@
   },
   "unavailable": {
     "notConnected": {
-      "title": "Conecte-se ao Openship Cloud para gerenciar a cobrança",
-      "description": "Sua instância local ainda não está conectada ao Openship Cloud. Conecte-se para ver o estado da assinatura, o uso, as faturas e as recargas.",
-      "connect": "Conectar ao Openship Cloud",
+      "title": "Conecte-se ao OpenShip Cloud para gerenciar a cobrança",
+      "description": "Sua instância local ainda não está conectada ao OpenShip Cloud. Conecte-se para ver o estado da assinatura, o uso, as faturas e as recargas.",
+      "connect": "Conectar ao OpenShip Cloud",
       "connecting": "Aguardando login…"
     },
     "sessionExpired": {
-      "title": "Sua sessão do Openship Cloud expirou",
-      "description": "Você ainda está vinculado, mas o token de sessão emitido pelo Openship Cloud não é mais válido. Reconecte-se para atualizá-lo — não é necessário desconectar primeiro.",
-      "reconnect": "Reconectar ao Openship Cloud",
+      "title": "Sua sessão do OpenShip Cloud expirou",
+      "description": "Você ainda está vinculado, mas o token de sessão emitido pelo OpenShip Cloud não é mais válido. Reconecte-se para atualizá-lo — não é necessário desconectar primeiro.",
+      "reconnect": "Reconectar ao OpenShip Cloud",
       "connecting": "Aguardando login…"
     },
     "unreachable": {
-      "title": "Não foi possível acessar a cobrança do Openship Cloud",
+      "title": "Não foi possível acessar a cobrança do OpenShip Cloud",
       "description": "Sua sessão na nuvem pode ter expirado ou a nuvem está temporariamente indisponível. Tente novamente ou reconecte-se em Configurações → Nuvem.",
       "tryAgain": "Tentar novamente",
       "reconnect": "Reconectar"
     },
     "notEnabled": {
       "title": "As compras do Cloud ainda não estão disponíveis",
-      "description": "O Openship ainda não ativou as assinaturas e a compra de créditos. Tente novamente mais tarde."
+      "description": "O OpenShip ainda não ativou as assinaturas e a compra de créditos. Tente novamente mais tarde."
     },
     "notConfigured": {
       "title": "A configuração de cobrança do Cloud está incompleta",
-      "description": "O Openship precisa concluir a configuração de cobrança. Entre em contato com o suporte do Openship."
+      "description": "O OpenShip precisa concluir a configuração de cobrança. Entre em contato com o suporte do OpenShip."
     },
     "forbidden": {
       "title": "Você não tem acesso à cobrança",
@@ -97,7 +97,7 @@
     },
     "loadFailed": {
       "title": "Não foi possível carregar a cobrança",
-      "description": "A cobrança está temporariamente indisponível. Tente novamente. Se o problema persistir, entre em contato com o suporte do Openship."
+      "description": "A cobrança está temporariamente indisponível. Tente novamente. Se o problema persistir, entre em contato com o suporte do OpenShip."
     }
   },
   "plansRoute": {
@@ -136,7 +136,8 @@
     "billingInterval": "Intervalo de cobrança",
     "monthly": "Mensal",
     "annual": "Anual",
-    "billedAnnually": "Cobrança anual"
+    "billedAnnually": "Cobrança anual",
+    "annualTotal": "{price} cobrados por ano; cancele a renovação quando quiser"
   },
   "topups": {
     "loadError": "Falha ao carregar os pacotes de recarga",
@@ -245,8 +246,8 @@
     "weekTick": "Sem {n}"
   },
   "layout": {
-    "title": "Faturamento e uso",
-    "subtitle": "Gerencie sua assinatura, uso e formas de pagamento.",
+    "title": "Planos e faturação",
+    "subtitle": "Gerencie seus espaços Cloud e planos de servidores conectados.",
     "getServer": "Obter servidor"
   },
   "sidebar": {
@@ -408,7 +409,7 @@
     "planRequired": "Requer um plano",
     "savedCredits": "Saldo de uso salvo",
     "savedCreditsHint": "Seu uso pré-pago permanece neste espaço de trabalho. Escolha um plano para usá-lo em deploys na Cloud.",
-    "offerTitle": "Lance no Openship Cloud",
+    "offerTitle": "Lance no OpenShip Cloud",
     "offerLabel": "Comece a implantar",
     "offerDescription": "Recursos gerenciados para seus projetos.",
     "startingWith": "Comece com {name}",
@@ -449,7 +450,7 @@
     "diskHint": "Dados lidos e gravados nos discos dos apps, não o espaço armazenado.",
     "transfer": "Transferência dos apps",
     "transferHint": "Dados de entrada e saída dos seus apps. O tráfego Edge é exibido separadamente.",
-    "edgeTitle": "Openship Edge",
+    "edgeTitle": "OpenShip Edge",
     "bandwidth": "Transferência Edge",
     "bandwidthHint": "Tráfego de entrada e saída das rotas do seu espaço. A franquia mensal é separada da computação. No limite, as rotas pausam até a renovação ou o upgrade.",
     "requests": "Requisições Edge",
@@ -534,12 +535,12 @@
     "customBuildLimit": "Definir limite"
   },
   "workspaces": {
-    "title": "Servidores Cloud gerenciados",
-    "singular": "Servidor Cloud",
-    "description": "Escolha um plano e implante. O Openship gerencia o servidor; seus projetos compartilham CPU, memória e armazenamento.",
-    "loading": "Carregando servidor…",
+    "title": "Espaços Cloud",
+    "singular": "Espaço Cloud",
+    "description": "Escolha um plano e implante. O OpenShip gerencia o servidor; seus projetos compartilham CPU, memória e armazenamento.",
+    "loading": "Carregando espaços Cloud…",
     "choose": "Escolha um servidor",
-    "chooseBilling": "Selecione um servidor para ver seu faturamento.",
+    "chooseBilling": "Escolha um espaço Cloud para ver a cobrança.",
     "dedicatedProjects": "Cobrança de projetos dedicados",
     "dedicatedProjectsHint": "Projetos existentes com suas próprias máquinas Cloud.",
     "shared": "Vários projetos",
@@ -552,13 +553,13 @@
     "defaultName": "Production",
     "defaultHint": "Escolha um plano e implante. Criamos e gerenciamos seu servidor automaticamente.",
     "noneAvailable": "Crie um servidor compatível ou libere um dedicado antes de alocar este projeto.",
-    "manage": "Gerenciar servidores",
+    "manage": "Gerenciar espaço Cloud",
     "subscriptionHint": "Novos servidores são cobrados separadamente.",
     "placementHint": "Os projetos compartilham a capacidade deste servidor. Excluir um mantém os demais.",
-    "create": "Criar servidor",
+    "create": "Adicionar espaço Cloud",
     "mode": "Isolamento de projetos",
     "createHint": "Criar um servidor é grátis. Escolha o plano em seguida; a cobrança começa após concluir o pagamento.",
-    "cloudOnly": "Servidores gerenciados estão disponíveis no Openship Cloud. Use Servidores para gerenciar a infraestrutura auto-hospedada.",
+    "cloudOnly": "Servidores gerenciados estão disponíveis no OpenShip Cloud. Use Servidores para gerenciar a infraestrutura auto-hospedada.",
     "projectCount": "{count} projetos",
     "noProjects": "Ainda não há projetos neste servidor.",
     "liveUsage": "Uso atual",
@@ -573,7 +574,7 @@
     "provision": "Iniciar servidor",
     "resume": "Retomar servidor",
     "resize": "Aplicar capacidade do plano",
-    "operation": "Atividade do servidor",
+    "operation": "Atividade",
     "nextAttempt": "Próxima tentativa:",
     "resizeConfirm": "Aplicar a capacidade do plano atual?",
     "before": "Host atual",
@@ -583,12 +584,12 @@
     "confirmResize": "Aplicar e reiniciar",
     "rename": "Renomear",
     "save": "Salvar",
-    "delete": "Excluir servidor",
-    "confirmDelete": "Excluir este servidor vazio",
+    "delete": "Remover espaço Cloud",
+    "confirmDelete": "Remover este espaço Cloud sem uso",
     "deleteHint": "Excluir projetos não cancela a assinatura. Interrompa a renovação em Faturamento e aguarde o fim do período pago antes de excluir um servidor com assinatura. A exclusão remove permanentemente o servidor vazio e os dados restantes no disco.",
     "buildCapacityTitle": "Verifique a capacidade do servidor",
     "buildCapacityHint": "Os builds usam a capacidade livre deste servidor. Pare um serviço ocioso ou aumente a capacidade e tente novamente.",
-    "openWorkspace": "Abrir servidor",
+    "openWorkspace": "Ver espaço Cloud",
     "retryDeployment": "Tentar implantar novamente",
     "states": {
       "ready": "Pronto",
@@ -615,7 +616,7 @@
     "plan": "Plano do servidor",
     "actions": "Ações do servidor",
     "changePlan": "Alterar plano",
-    "managedBy": "Gerenciado pelo Openship Cloud",
+    "managedBy": "Gerenciado pelo OpenShip Cloud",
     "network": {
       "title": "Rede",
       "description": "Configurações do provedor para este servidor gerenciado.",
@@ -629,7 +630,7 @@
     },
     "existingServerHint": "Usa o plano deste servidor.",
     "destination": "Destino",
-    "newProjectServer": "Novo servidor dedicado",
+    "newProjectServer": "Novo espaço Cloud",
     "oneProject": "1 projeto",
     "savedDestinationHint": "Este projeto mantém seu servidor e seus dados.",
     "uploadDestinationHint": "Os arquivos fonte estão neste servidor. Inicie um novo envio para usar outro destino.",
@@ -641,7 +642,7 @@
     "resourceSummary": "{cpu} vCPU · {memory} GB de RAM · {disk} GB de armazenamento",
     "switchingBilling": "Carregando faturamento de {name}…",
     "activity": {
-      "empty": "Nenhuma operação do servidor ainda.",
+      "empty": "Ainda não há operações de configuração nem alterações de capacidade.",
       "waitingForLogs": "Aguardando logs da operação…",
       "noLogs": "Nenhum log foi registrado para esta operação.",
       "status": {
@@ -649,10 +650,11 @@
         "running": "Em andamento",
         "succeeded": "Concluída",
         "failed": "Falhou"
-      }
+      },
+      "description": "Configuração, alterações de capacidade e recuperação deste espaço Cloud."
     },
-    "billingServers": "Seus servidores",
-    "billingServersUnavailable": "Não foi possível carregar seus servidores."
+    "billingServers": "Espaços Cloud",
+    "billingServersUnavailable": "Não foi possível carregar seus espaços Cloud."
   },
   "custom": {
     "name": "Personalizado",
@@ -666,6 +668,7 @@
     "diskGrowth": "Os discos existentes podem ser ampliados. Para reduzir o armazenamento, é necessário mover os dados para um novo servidor.",
     "range": "De {min} a {max} {unit}",
     "monthlyTotal": "Total mensal",
+    "yearlyTotal": "Total anual",
     "choose": "Escolher Personalizado",
     "updating": "Atualizando preço",
     "invalid": "Insira um valor válido dentro do intervalo de cada recurso.",
@@ -677,12 +680,13 @@
     "extraMemory": "Memória adicional",
     "extraDisk": "Armazenamento adicional",
     "rates": "Extras mensais: {cpu}/vCPU, {memory}/GB de RAM, {disk}/GB de armazenamento. Cobrança somente acima do pacote escolhido.",
+    "yearlyRates": "Extras anuais: {cpu}/vCPU, {memory}/GB de RAM, {disk}/GB de armazenamento. Cobrados apenas pelos recursos que excedem o pacote selecionado.",
     "applyNotice": "As ampliações são aplicadas após o pagamento. Alterações de menor custo começam na renovação.",
     "resizeTitle": "Aplicar os recursos da assinatura",
     "resizeDescription": "Seu plano mudou. Revise a nova capacidade e os projetos afetados antes de reiniciar este servidor.",
     "applying": "Atualizando os recursos do servidor. Acompanhe o progresso na página dele.",
     "reviewResize": "Revisar alteração de recursos",
-    "openServer": "Abrir servidor"
+    "openServer": "Ver espaço Cloud"
   },
   "planChange": {
     "title": "Rever alteração de plano",
@@ -718,60 +722,13 @@
     "nextPlan": "Novo plano"
   },
   "purchase": {
+    "manage": "Gerencie seu servidor",
+    "manageDescription": "Conecte seus servidores para gerenciar implantações, domínios, monitoramento e backups.",
     "mode": "Modelo de cobrança",
-    "monthly": "Servidores mensais",
-    "payg": "Uso pré-pago",
-    "title": "Hospedagem pré-paga",
-    "description": "Escolha um nível de recursos, adicione créditos e pague pela utilização dos servidores.",
-    "rates": "Uso de recursos",
-    "cpuUnit": "Por hora-vCPU ativa",
-    "memoryUnit": "Por GiB-hora",
-    "diskUnit": "Por GiB-mês",
-    "transfer": "Transferência de dados",
-    "transferUnit": "Por GiB",
-    "compareMonthly": "Comparar servidores mensais",
-    "preview": "Prévia de preços",
-    "ratesUnavailable": "Os preços por uso estão indisponíveis agora. Você pode comparar servidores mensais.",
-    "packages": "Pacote de créditos",
-    "packagesHint": "Compartilhado entre seus servidores por uso.",
-    "conversion": "{credits} créditos = {amount}",
-    "credits": "{amount} créditos",
-    "sizeHosts": "Recursos do servidor",
-    "sizeHint": "Escolha os recursos para estimar o custo por hora de um servidor.",
-    "activityHint": "Uma hora-vCPU equivale a uma vCPU a 100% por uma hora decorrida. RAM e armazenamento reservados continuam gerando uso.",
-    "invalid": "Confira os limites de CPU, memória e armazenamento.",
-    "ratesDetails": "Tarifas de recursos e cobrança",
-    "extras": "Proxy gerenciado opcional: {amount}/GiB, cobrado separadamente. As rotas públicas dos apps são independentes.",
-    "retentionHint": "Pausar não elimina as cobranças de RAM. O armazenamento retido é cobrado até ser excluído.",
-    "estimate": "Custo estimado por hora",
-    "packageSummary": "{amount} antecipados · {credits} créditos",
-    "runtime": "Duração do saldo",
-    "addCredits": "Adicionar {amount} créditos",
-    "previewHint": "Apenas prévia. As compras ainda não estão disponíveis.",
-    "hourlyBasis": "Por hora decorrida · um servidor",
-    "cpuFormula": "{cpu} vCPU × {percent}% = {hours} horas-vCPU",
-    "cpuHours": "{amount} horas-vCPU",
-    "gibHours": "{amount} GiB-horas",
-    "rangeMinimum": "CPU em carga total · 100%",
-    "rangeMaximum": "CPU ociosa · 0%",
-    "rangeHint": "Com as tarifas de uso exibidas, incluindo RAM e armazenamento.",
-    "perHour": "/ hora",
-    "creditsPerHour": "{amount} créditos/hora",
-    "hourlyHint": "Por servidor · 100% de uso de CPU",
-    "tiers": {
-      "label": "Nível de recursos",
-      "name": "Nível {level}",
-      "servers": "Servidores",
-      "unlock": "Desbloqueado após {amount} em compras de créditos",
-      "hint": "Limites de recursos compartilhados entre seus servidores PAYG.",
-      "exceeded": "Esta configuração excede {tier}. Reduza os recursos para respeitar os limites.",
-      "choose": "Ver {tier}",
-      "fundingHint": "As compras de créditos desbloqueiam níveis. Gastar o saldo não reduz o seu nível.",
-      "packageUnlock": "Este pacote desbloqueia {tier}",
-      "packageTooSmall": "{tier} requer um total de {amount} em compras de créditos."
-    }
+    "monthly": "Planos Cloud"
   },
   "compute": {
+    "title": "Cobertura mensal",
     "covered": "Computação coberta",
     "needsAttention": "Verifique a cobertura",
     "included": "CPU, RAM e armazenamento incluído estão cobertos 24 horas por dia durante o mês pago. Sem créditos de computação ou recargas.",
@@ -786,14 +743,13 @@
     "recovery": "Verifique a renovação ou o pagamento para restaurar o acesso à computação.",
     "storageDue": "Saldo do armazenamento retido: {amount}",
     "details": "Uso, tráfego e condições de armazenamento",
-    "paygComparison": "Uso registrado pelas tarifas sob demanda",
+    "usageComparison": "Uso de recursos registrado",
     "comparisonHint": "Apenas uma comparação de uso; não é economia em dinheiro nem cobrança adicional.",
     "proxyTransfer": "Tráfego do proxy gerenciado",
     "transferRemaining": "{amount} GiB disponíveis",
     "proxyHint": "Inclui clones do Git, downloads de pacotes e outro tráfego de internet gerenciado. As rotas públicas dos apps são separadas.",
     "transferRecovery": "Não há tráfego de proxy disponível. Contate o suporte para adicionar; a computação paga continua coberta.",
     "retention": "Após o fim da computação, o armazenamento retido custa {amount}/GiB-mês até ser excluído. Os discos são mantidos por pelo menos {days} dias, sem exclusão automática.",
-    "paygMetering": "A cobrança sob demanda mede CPU ativa, RAM reservada durante execução ou pausa e armazenamento provisionado enquanto mantido.",
     "buildHint": "Os builds são executados neste servidor e compartilham recursos com seus apps.",
     "usageIncluded": "A atividade dos recursos está incluída no servidor pago e não consome créditos de computação."
   },
@@ -827,7 +783,8 @@
     "monthly": "por mês",
     "annual": "por ano",
     "oneTime": "pagamento único",
-    "cancelUnavailable": "O cancelamento deste pagamento não está disponível agora. Atualize ou contate o suporte.",
+    "cancelUnavailable": "Não foi possível verificar o cancelamento. Atualize o status do pagamento.",
+    "cancelUnsupported": "Este pagamento não pode ser cancelado aqui. Conclua-o ou aguarde sua expiração antes de escolher outro plano.",
     "support": "Contatar o suporte",
     "cancelHint": "O link de pagamento será fechado. Depois, você poderá escolher outro plano.",
     "confirmCancel": "Confirmar cancelamento",
@@ -841,7 +798,7 @@
     "choosePlan": "Escolher um plano",
     "deleteServer": "Excluir servidor não utilizado",
     "openPayment": "Abrir pagamento",
-    "removing": "A exclusão do servidor foi solicitada. Acompanhe o progresso em Servidores.",
+    "removing": "A exclusão do espaço Cloud foi solicitada. Acompanhe o progresso em Espaços Cloud.",
     "states": {
       "open": "Aguardando pagamento",
       "unconfirmed": "Recupere o link de pagamento original",
@@ -849,5 +806,72 @@
       "canceling": "Confirmando cancelamento…",
       "unavailable": "O status do pagamento está temporariamente indisponível"
     }
+  },
+  "managementPlans": {
+    "checkingAccess": "Verificando o acesso ao gerenciamento…",
+    "accessUnavailable": "Não foi possível verificar o acesso ao gerenciamento",
+    "checkingAccessHint": "Você pode inserir os dados de SSH enquanto verificamos este workspace.",
+    "label": "Plano de suporte",
+    "basic": "Básico",
+    "priority": "Prioritário",
+    "email": "Suporte por e-mail",
+    "prioritySupport": "Suporte prioritário",
+    "description": "Implante e atualize aplicativos, monitore a integridade e faça backup dos dados. Seus servidores, gerenciados pelo OpenShip.",
+    "basicDescription": "Para aplicativos do dia a dia e projetos pessoais.",
+    "priorityDescription": "Para aplicativos em produção que precisam de suporte prioritário.",
+    "serversIncluded": "{count} servidores conectados",
+    "serverCount": "Servidores",
+    "extraServers": "{included} incluídos · {price}/mês por servidor adicional",
+    "billingNote": "Cobrança mensal, cancele quando quiser",
+    "selected": "Selecionado",
+    "select": "Escolher {name}",
+    "monthlyTotal": "Total mensal",
+    "includedTitle": "Incluído nos dois planos",
+    "cloudIncluded": "O Basic está incluído no seu Cloud Space pago. O Priority acrescenta {price}/mês.",
+    "cloudBasic": "Incluído com o Cloud",
+    "perMonth": "/mês",
+    "features": {
+      "updates": "Implantação de apps e atualização de imagens",
+      "health": "Verificações de integridade e alertas",
+      "monitoring": "Monitoramento de CPU, memória e armazenamento",
+      "domains": "Domínios e HTTPS automático",
+      "backups": "Backups agendados e restauração",
+      "automation": "Acesso por API, SDK e CLI"
+    }
+  },
+  "hub": {
+    "addPlan": "Adicionar plano",
+    "addHint": "Escolha capacidade Cloud ou gerencie seus próprios servidores.",
+    "viewPlan": "Ver plano",
+    "active": "Ativo",
+    "inactive": "Inativo",
+    "management": "Gestão de servidores",
+    "paymentPending": "Pagamento pendente",
+    "paymentRequired": "O pagamento requer atenção",
+    "reviewPayment": "Rever pagamento",
+    "paymentNotice": "Reveja o pagamento guardado para este plano. O acesso só é atualizado após a confirmação do pagamento."
+  },
+  "managementDetail": {
+    "servers": "Servidores neste plano",
+    "description": "Servidores incluídos no seu plano OpenShip Manage.",
+    "empty": "Ainda não há servidores conectados",
+    "emptyHint": "Conecte um servidor próprio para implantar aplicações e gerenciá-lo pelo OpenShip.",
+    "addServer": "Adicionar servidor",
+    "addSlots": "Adicionar capacidade para servidores",
+    "additionalServers": "Servidores adicionais",
+    "unitPrice": "{price} por servidor adicional / mês",
+    "slotHint": "O plano de suporte permanece igual. Confira o valor devido antes de continuar.",
+    "currentTotal": "Total mensal atual",
+    "newTotal": "Novo total mensal",
+    "dueNow": "Devido agora",
+    "checkingPrice": "Verificando preço…",
+    "refreshPrice": "Atualizar preço",
+    "checkout": "Continuar para pagamento",
+    "confirmAddition": "Confirmar alteração",
+    "selectedPlan": "Plano selecionado",
+    "monthlyChange": "Alteração mensal estimada",
+    "processing": "Atualizando…",
+    "effective": "Válido em {date}",
+    "totalSlots": "{count} vagas de servidor no total"
   }
 }

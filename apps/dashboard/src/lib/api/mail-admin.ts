@@ -10,9 +10,10 @@ import type { MailDomainSchema, MailMailboxSchema, MailAliasSchema, MailStatsSch
  */
 
 import type { RelayProviderId, MailCertificateStatus } from "@repo/core";
+import type { MailFail2banStatus, MailFail2banAction } from "@repo/contracts";
 import { api } from "./client";
 import { endpoints } from "./endpoints";
-import type { DnsRecords, DnsRecord, MailComponentStatus } from "./mail";
+import type { DnsRecords, MailComponentStatus } from "./mail";
 import type { DnsPlanResult, DnsProvisionResult } from "./dns";
 import type { BackupRun } from "./backups";
 
@@ -74,6 +75,7 @@ export type AdminDomain = Static<typeof MailDomainSchema>;
 
 export interface CreateDomainPayload {
   domain: string;
+  senderId?: string;
   description?: string;
   maxMailboxes?: number;
   maxAliases?: number;
@@ -104,12 +106,7 @@ export interface DomainDependents {
  */
 export interface AdditionalDomainDnsState {
   domain: string;
-  records: {
-    mx: DnsRecord;
-    spf: DnsRecord;
-    dkim: DnsRecord;
-    dmarc: DnsRecord;
-  };
+  records: DnsRecords;
   acknowledgedAt: string | null;
   createdAt: string;
 }
@@ -265,7 +262,7 @@ export const mailAdminApi = {
   },
   mailboxes: {
     list: (serverId: string, domain: string) =>
-      api.get<{ mailboxes: AdminMailbox[] }>(
+      api.get<{ mailboxes: AdminMailbox[]; readOnly?: boolean }>(
         `${endpoints.mail.admin.mailboxes(serverId)}?domain=${encodeURIComponent(domain)}`,
       ),
     get: (serverId: string, email: string) =>
@@ -330,8 +327,8 @@ export const mailAdminApi = {
       api.post<InboundTestResult>(endpoints.mail.admin.inboundRulesTest(serverId), {}),
   },
   stats: {
-    get: (serverId: string) =>
-      api.get<MailServerStats>(endpoints.mail.admin.stats(serverId)),
+    get: (serverId: string, options?: { inbox: boolean }) =>
+      api.get<MailServerStats>(endpoints.mail.admin.stats(serverId) + (options?.inbox ? "?inbox=1" : "")),
   },
   dns: {
     /**
@@ -356,7 +353,7 @@ export const mailAdminApi = {
       api.post<{ relay: OutboundRelayStatus | null }>(endpoints.mail.admin.relay(serverId), body),
     /** Disable the relay — revert Postfix to direct-to-MX. */
     disable: (serverId: string) =>
-      api.delete<{ ok: boolean }>(endpoints.mail.admin.relay(serverId)),
+      api.delete<{ ok: boolean; cloudKeyRetained?: boolean }>(endpoints.mail.admin.relay(serverId)),
   },
   backup: {
     /** The mail server's backup policy, or null if none yet. */
@@ -391,6 +388,17 @@ export const mailAdminApi = {
         endpoints.mail.admin.testEmail(serverId),
         fromDomain ? { to, fromDomain } : { to },
       ),
+  },
+  fail2ban: {
+    status: (serverId: string) => api.get<MailFail2banStatus>(
+      `${endpoints.mail.admin.fail2ban(serverId)}/status`, { timeout: 90_000, dedupe: false },
+    ),
+    ban: (serverId: string, ip: string, jail: string) => api.post<MailFail2banAction>(
+      `${endpoints.mail.admin.fail2ban(serverId)}/ban`, { ip, jail },
+    ),
+    unban: (serverId: string, ip: string, jail: string) => api.post<MailFail2banAction>(
+      `${endpoints.mail.admin.fail2ban(serverId)}/unban`, { ip, jail },
+    ),
   },
   components: {
     action: (serverId: string, key: string, action: ComponentAction) =>

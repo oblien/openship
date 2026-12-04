@@ -38,6 +38,14 @@ afterEach(async () => {
 });
 const button = (name: string) => [...container.querySelectorAll("button")].find(node => node.textContent?.includes(name))!;
 
+it("opens customer-server apps through the shared install flow", async () => {
+  h.catalog.mockResolvedValue({ data: [{ id: "ollama", name: "Ollama", kind: "template", category: "ai", description: "Models", gpu: "recommended", supportsCloud: false }] });
+  await act(async () => root.render(<AppCatalog />));
+  expect(button("Ollama").disabled).toBe(false);
+  await act(async () => button("Ollama").click());
+  expect(h.push).toHaveBeenCalledWith("/apps/new/ollama");
+});
+
 it("uses existing template and flow install routes without starting an installation", async () => {
   await act(async () => root.render(<AppCatalog />));
   await act(async () => button("Automation app").click());

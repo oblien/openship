@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { ReferralCodeSchema } from "./referrals";
 import { PLAN_IDS, PLANS, PRICING } from "@repo/core";
 
 export const BillingScopeSchema = Type.Object({
@@ -17,13 +18,16 @@ export const CustomServerResourcesSchema = Type.Object({
 }, { additionalProperties: false });
 export const CustomSubscriptionSelectionSchema = Type.Object({
   resources: CustomServerResourcesSchema,
-  quoteReference: Type.String({ pattern: "^openship:custom:v2:[a-f0-9]{64}$" }),
+  quoteReference: Type.String({ pattern: "^openship:custom:v[23]:[a-f0-9]{64}$" }),
 }, { additionalProperties: false });
 export type CustomSubscriptionSelection = Static<typeof CustomSubscriptionSelectionSchema>;
 
 export const CreateSubscriptionBody = Type.Object(
   {
     ...BillingScopeSchema.properties,
+    referralCode: Type.Optional(ReferralCodeSchema),
+    /** @deprecated Use referralCode. */
+    affiliateCode: Type.Optional(ReferralCodeSchema),
     planTierId: Type.Union(purchasableTiers.map((id) => Type.Literal(id))),
     interval: Type.Union([Type.Literal("monthly"), Type.Literal("annual")]),
     custom: Type.Optional(CustomSubscriptionSelectionSchema),

@@ -13,14 +13,19 @@
  * catalog's package icon at render time.
  *
  * Default env keys cover the minimum needed to boot the image - the
- * user will paste their real secrets in the configure step.
+ * user will paste their real secrets in the configure step. A credential
+ * the image refuses to start without uses `generate: "secret"`, so the
+ * default Add boots. The configure step can still replace the value.
  */
 
 import type { ImageCatalogEntry } from "@/lib/api/images";
-import { getAppTemplate } from "@repo/core";
+import { getAppTemplate, appGpuEnvironment } from "@repo/core";
 
 // The app and companion-service entry points must use the same reviewed image
 // and its required command. Keep these defaults in the canonical app template.
+const ollamaTemplate = getAppTemplate("ollama")!;
+const ollama = ollamaTemplate.services![0]!;
+
 const minio = getAppTemplate("minio")!.services!.find((service) => service.name === "minio")!;
 
 function si(slug: string): string {
@@ -47,7 +52,7 @@ export const LOCAL_SERVICE_CATALOG: ImageCatalogEntry[] = [
     ports: [5432],
     defaultEnv: [
       { key: "POSTGRES_USER", value: "postgres" },
-      { key: "POSTGRES_PASSWORD", value: "" },
+      { key: "POSTGRES_PASSWORD", generate: "secret" },
       { key: "POSTGRES_DB", value: "app" },
     ],
     defaultVolumes: ["pgdata:/var/lib/postgresql/data"],
@@ -61,7 +66,7 @@ export const LOCAL_SERVICE_CATALOG: ImageCatalogEntry[] = [
     description: "Popular relational database, especially common with PHP and WordPress.",
     ports: [3306],
     defaultEnv: [
-      { key: "MYSQL_ROOT_PASSWORD", value: "" },
+      { key: "MYSQL_ROOT_PASSWORD", generate: "secret" },
       { key: "MYSQL_DATABASE", value: "app" },
     ],
     defaultVolumes: ["mysql_data:/var/lib/mysql"],
@@ -75,7 +80,7 @@ export const LOCAL_SERVICE_CATALOG: ImageCatalogEntry[] = [
     description: "MySQL-compatible drop-in maintained by the original authors.",
     ports: [3306],
     defaultEnv: [
-      { key: "MARIADB_ROOT_PASSWORD", value: "" },
+      { key: "MARIADB_ROOT_PASSWORD", generate: "secret" },
       { key: "MARIADB_DATABASE", value: "app" },
     ],
     defaultVolumes: ["mariadb_data:/var/lib/mysql"],
@@ -90,7 +95,7 @@ export const LOCAL_SERVICE_CATALOG: ImageCatalogEntry[] = [
     ports: [27017],
     defaultEnv: [
       { key: "MONGO_INITDB_ROOT_USERNAME", value: "root" },
-      { key: "MONGO_INITDB_ROOT_PASSWORD", value: "" },
+      { key: "MONGO_INITDB_ROOT_PASSWORD", generate: "secret" },
     ],
     defaultVolumes: ["mongo_data:/data/db"],
   },
@@ -112,15 +117,20 @@ export const LOCAL_SERVICE_CATALOG: ImageCatalogEntry[] = [
     id: "cockroachdb",
     name: "CockroachDB",
     image: "cockroachdb/cockroach:latest",
+    commandArgv: ["start-single-node", "--certs-dir=/cockroach/certs"],
     logo: gh("cockroachdb"),
     category: "database",
     description: "Distributed SQL database with PostgreSQL wire compatibility.",
     ports: [26257, 8080],
     defaultEnv: [
       { key: "COCKROACH_DATABASE", value: "app" },
-      { key: "COCKROACH_USER", value: "root" },
+      { key: "COCKROACH_USER", value: "app" },
+      { key: "COCKROACH_PASSWORD", generate: "secret" },
     ],
-    defaultVolumes: ["cockroach_data:/cockroach/cockroach-data"],
+    defaultVolumes: [
+      "cockroach_data:/cockroach/cockroach-data",
+      "cockroach_certs:/cockroach/certs",
+    ],
   },
 
   /* ── Caches ───────────────────────────────────────────────────────── */
@@ -206,7 +216,7 @@ export const LOCAL_SERVICE_CATALOG: ImageCatalogEntry[] = [
     description: "Fast, open-source search engine with first-class typo tolerance.",
     ports: [8108],
     defaultEnv: [
-      { key: "TYPESENSE_API_KEY", value: "" },
+      { key: "TYPESENSE_API_KEY", generate: "secret" },
       { key: "TYPESENSE_DATA_DIR", value: "/data" },
     ],
     defaultVolumes: ["typesense_data:/data"],
@@ -272,12 +282,28 @@ export const LOCAL_SERVICE_CATALOG: ImageCatalogEntry[] = [
   {
     id: "ollama",
     name: "Ollama",
-    image: "ollama/ollama:latest",
+    image: ollama.image!,
     logo: si("ollama"),
     category: "vector",
     description: "Run local LLMs (Llama, Mistral, etc.) with an OpenAI-compatible API.",
     ports: [11434],
-    defaultVolumes: ["ollama_data:/root/.ollama"],
+    defaultVolumes: [...ollama.volumes!],
+    defaultEnv: Object.entries(appGpuEnvironment(ollama, false)).map(([key, value]) => ({ key, value })),
+    supportsCloud: ollamaTemplate.supportsCloud,
+  },
+  {
+    id: "ollama-gpu",
+    name: "Ollama (NVIDIA GPU)",
+    image: ollama.image!,
+    logo: si("ollama"),
+    category: "vector",
+    description:
+      "Ollama with one NVIDIA GPU on the server. Needs a GPU server with the NVIDIA Container Toolkit.",
+    ports: [11434],
+    defaultVolumes: [...ollama.volumes!],
+    defaultEnv: Object.entries(ollama.environment ?? {}).map(([key, value]) => ({ key, value })),
+    supportsCloud: ollamaTemplate.supportsCloud,
+    gpus: Array.isArray(ollama.gpus) ? ollama.gpus[0] : ollama.gpus,
   },
 
   /* ── Queues & Streams ─────────────────────────────────────────────── */

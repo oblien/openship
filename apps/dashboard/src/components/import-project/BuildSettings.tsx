@@ -11,9 +11,10 @@ import { Toggle } from "@/components/project-settings/ServerSideSwitch";
 import { useOptionalDeployment } from "@/context/DeploymentContext";
 import { usePlatform } from "@/context/PlatformContext";
 import { getPublicEndpointHosts, getRecommendedSingleAppBuildImage, workloadOf, type PublicEndpoint } from "@/context/deployment/types";
-import { getRuntimeVersionPolicy, runtimeProjectUpdate, runtimeNeedsInstall, getRuntimeImage, STACKS, type StackId, type WorkloadType } from "@repo/core";
+import { getRuntimeVersionPolicy, supportsBuildImageOverride, supportsRuntimeImageOverride, runtimeProjectUpdate, runtimeNeedsInstall, getRuntimeImage, STACKS, type StackId, type WorkloadType } from "@repo/core";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { useI18n, interpolate } from "@/components/i18n-provider";
+import { CommandEnvironmentNotice } from "./CommandEnvironmentNotice";
 
 interface InputField {
   key: string;
@@ -29,27 +30,34 @@ interface InputField {
 }
 
 interface BuildSettingsProps {
-  variant?: 'deploy' | 'import';
-  mode?: 'simple' | 'advanced';
+  /** Saved app settings use the same fields without draft environment or route editors. */
+  surface?: "deploy" | "settings";
+  allowWorker?: boolean;
+  variant?: "deploy" | "import";
+  mode?: "simple" | "advanced";
   buildData?: any;
   onSave?: (field: string, value: string) => Promise<void>;
   loading?: { [key: string]: boolean };
   buildConfig?: any;
   updateOptions?: (options: any) => void;
+  updateConfig?: (config: any) => void;
 }
 
 const BuildSettings: React.FC<BuildSettingsProps> = ({
-  mode = 'simple',
+  surface = "deploy",
+  mode = "simple",
+  allowWorker = true,
   buildData: externalBuildData,
   onSave,
   loading = {},
   buildConfig,
-  updateOptions: externalUpdateOptions
+  updateOptions: externalUpdateOptions,
+  updateConfig: externalUpdateConfig,
 }) => {
   const deploymentContext = useOptionalDeployment();
-  const fallbackContext = { config: buildConfig || {}, updateOptions: externalUpdateOptions || (() => {}), updateConfig: () => {} };
+  const fallbackContext = { config: buildConfig || {}, updateOptions: externalUpdateOptions || (() => {}), updateConfig: externalUpdateConfig || (() => {}) };
   const resolvedContext = mode === 'simple'
-    ? (deploymentContext ?? fallbackContext)
+    ? (buildConfig ? fallbackContext : deploymentContext ?? fallbackContext)
     : fallbackContext;
   const { config, updateOptions, updateConfig } = resolvedContext;
   const { baseDomain } = usePlatform();
@@ -84,19 +92,18 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   // Only a host the config actually names. The old fallback labelled the port
   // field "Port for <projectName>.<baseDomain>" for a config with no chosen
   // route at all — a hostname nobody created.
-  const primaryEndpointHost = getPublicEndpointHosts(config?.publicEndpoints, baseDomain)[0] ?? "";
-  const additionalServerEndpoints: PublicEndpoint[] = hasServer
-    ? (config?.publicEndpoints ?? []).slice(1)
-    : [];
-  const staticEndpoints: PublicEndpoint[] = hasServer
-    ? []
-    : (config?.publicEndpoints ?? []);
+  const servingEndpoints: PublicEndpoint[] = (config?.publicEndpoints ?? []).filter(
+    (endpoint: PublicEndpoint) => !endpoint.redirectTo,
+  );
+  const primaryEndpointHost = getPublicEndpointHosts(servingEndpoints, baseDomain)[0] ?? "";
+  const additionalServerEndpoints = hasServer ? servingEndpoints.slice(1) : [];
+  const staticEndpoints = hasServer ? [] : servingEndpoints;
   const recommendedBuildImage = getRecommendedSingleAppBuildImage({
     framework: config?.framework || "unknown",
     packageManager: config?.packageManager || "npm",
     buildImage: config?.buildImage || "",
   });
-  const primaryPortLabel = primaryEndpointHost
+  const primaryPortLabel = surface === "settings" ? bs.productionPort : primaryEndpointHost
     ? (
       <>
         {bs.portForPrefix} <span className="text-foreground font-semibold">{primaryEndpointHost}</span>
@@ -145,28 +152,6 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
       optional: true,
       icon: <UiIcon name="folder-out" className="size-4" />
     },
-    {
-      key: 'buildImage',
-      label: bs.buildImageLabel,
-      placeholder: recommendedBuildImage,
-      description: bs.buildImageDesc,
-      type: 'text',
-      optional: true,
-      icon: <UiIcon name="select" className="size-4" />,
-      source: 'config',
-    },
-    ...((config?.runtimeMode !== "bare" && workload !== "static" && !["compose", "monorepo", "services", "docker"].includes(config?.projectType)) || config?.runtimeImage != null ? [{
-      key: 'runtimeImage',
-      label: bs.runtimeImageLabel,
-      placeholder: runtimePolicy
-        ? runtimePolicy.images(runtimePolicy.versions.includes(config?.runtimeVersion) ? config.runtimeVersion : runtimePolicy.defaultVersion).runtimeImage
-        : getRuntimeImage((config?.framework && Object.hasOwn(STACKS, config.framework) ? config.framework : 'unknown') as StackId, config?.packageManager, config?.buildImage),
-      description: bs.runtimeImageDesc,
-      type: 'text' as const,
-      optional: true,
-      icon: <UiIcon name="select" className="size-4" />,
-      source: 'config' as const,
-    }] : []),
     ...(needsBuild ? [
       {
         key: 'productionPaths',
@@ -203,6 +188,43 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
     },
   ];
 
+  const buildImageSupported = supportsBuildImageOverride(config ?? {});
+  const buildImageField: InputField = {
+    key: 'buildImage',
+    label: bs.buildImageLabel,
+    placeholder: recommendedBuildImage,
+    description: bs.buildImageDesc,
+    type: 'text',
+    optional: true,
+    icon: <UiIcon name="select" className="size-4" />,
+    source: 'config',
+  };
+  const runtimeImageSupported = supportsRuntimeImageOverride({ ...config, workloadType: workload });
+  const hasRuntimeOverrides = config?.runtimeVersion != null || config?.runtimeImage != null;
+  const runtimeImageField: InputField = {
+    key: 'runtimeImage',
+    label: bs.runtimeImageLabel,
+    placeholder: runtimePolicy
+      ? runtimePolicy.images(runtimePolicy.versions.includes(config?.runtimeVersion) ? config.runtimeVersion : runtimePolicy.defaultVersion).runtimeImage
+      : getRuntimeImage((config?.framework && Object.hasOwn(STACKS, config.framework) ? config.framework : 'unknown') as StackId, config?.packageManager, config?.buildImage),
+    description: bs.runtimeImageDesc,
+    type: 'text',
+    optional: true,
+    icon: <UiIcon name="select" className="size-4" />,
+    source: 'config',
+  };
+  const runtimeDescription = runtimeImageSupported
+    ? bs.runtimeDesc
+    : config?.runtimeMode === "bare"
+      ? bs.runtimeBareDesc
+      : workload === "static"
+        ? bs.runtimeStaticDesc
+        : config?.sourceKind === "image"
+          ? bs.runtimePrebuiltDesc
+          : config?.projectType === "docker" || config?.buildKind === "dockerfile"
+            ? bs.runtimeDockerfileDesc
+            : bs.runtimeServicesDesc;
+
   // ── General fields (always visible) ──────────────────────────────
   const generalFields: InputField[] = [];
 
@@ -225,8 +247,8 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
 
   const handleChange = (field: InputField, value: string) => {
     if (mode === 'simple' && updateOptions) {
-      if (field.key === 'productionPort' && config?.options?.hasServer && updateConfig) {
-        const [primaryEndpoint, ...remainingEndpoints] = config.publicEndpoints || [];
+      if (surface === "deploy" && field.key === 'productionPort' && config?.options?.hasServer && updateConfig) {
+        const primaryEndpoint = servingEndpoints[0];
         updateConfig({
           productionPortTouched: true,
           lastAutoDetectedEnvPort: null,
@@ -235,10 +257,8 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
             productionPort: value,
           },
           publicEndpoints: primaryEndpoint
-            ? [{
-                ...primaryEndpoint,
-                port: value,
-              }, ...remainingEndpoints]
+            ? config.publicEndpoints.map((endpoint: PublicEndpoint) => endpoint.id === primaryEndpoint.id
+              ? { ...endpoint, port: value } : endpoint)
             : config.publicEndpoints,
         } as any);
         return;
@@ -285,13 +305,16 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
             value={displayValue || ''}
             onChange={(e) => handleChange(field, e.target.value)}
             placeholder={field.placeholder}
-            onBlur={field.key === 'runtimeImage' ? () => {
+            onBlur={field.key === 'runtimeImage' || (field.key === 'buildImage' && config?.runtimeVersion != null) ? (event) => {
               try {
-                runtimeProjectUpdate(config, { runtimeImage: config.runtimeImage || null });
+                const value = event.currentTarget.value;
+                runtimeProjectUpdate(config, {
+                  [field.key]: field.key === 'runtimeImage' && !value.trim() ? null : value,
+                });
                 setRuntimeError(null);
               } catch (error) {
-                observeCaughtError(error, "dashboard/components/import-project/BuildSettings/runtimeImage");
-                setRuntimeError(error instanceof Error ? error.message : bs.runtimeImageDesc);
+                observeCaughtError(error, "dashboard/components/import-project/BuildSettings");
+                setRuntimeError(error instanceof Error ? error.message : bs.runtimeVersionDesc);
               }
             } : undefined}
             className={field.type === 'text' ? "min-w-0 font-mono" : "min-w-0"}
@@ -347,7 +370,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
           <div className="relative p-3 bg-background rounded-xl group">
             <div className="flex items-center gap-3">
               {field.icon}
-              <p className="min-w-0 flex-1 truncate pe-8 font-mono text-sm text-foreground">{displayValue || field.placeholder}</p>
+              <p className="min-w-0 flex-1 truncate pe-8 font-mono text-sm text-foreground">{displayValue || "—"}</p>
             </div>
             <button
               onClick={() => handleEdit(field.key, value)}
@@ -360,6 +383,88 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
       </div>
     );
   };
+
+  const renderRuntimeSettings = () => (
+    <section aria-labelledby={`${fieldPrefix}-runtime-title`} className="space-y-4">
+      <div className="flex items-center gap-2 rounded-xl bg-card px-3 py-3">
+        <UiIcon name="play" className="size-3.5 shrink-0 text-muted-foreground" />
+        <h3 id={`${fieldPrefix}-runtime-title`} className="text-sm font-medium text-foreground">{bs.runtimeTitle}</h3>
+      </div>
+      <p className="text-xs text-muted-foreground">{runtimeDescription}</p>
+      {(buildImageSupported || runtimeImageSupported) && (
+        <div className="grid gap-5 @min-[40rem]/build-settings:grid-cols-2">
+          {runtimeImageSupported && (runtimePolicy || config?.runtimeVersion != null) && (
+            <div className="space-y-1.5">
+              <label
+                htmlFor={`${fieldPrefix}-runtime-version`}
+                className="block text-sm font-medium text-foreground"
+              >
+                {bs.runtimeVersionLabel}
+              </label>
+              <CustomSelect
+                id={`${fieldPrefix}-runtime-version`}
+                variant="filled"
+                triggerClassName="bg-muted/60 hover:bg-muted"
+                value={config.runtimeVersion ?? ""}
+                options={[
+                  { value: "", label: runtimePolicy ? `${bs.runtimeVersionDefault} (${runtimePolicy.defaultVersion})` : bs.runtimeVersionDefault },
+                  ...(config.runtimeVersion && !runtimePolicy?.versions.includes(config.runtimeVersion)
+                    ? [{ value: config.runtimeVersion, label: config.runtimeVersion }]
+                    : []),
+                  ...(runtimePolicy?.versions ?? []).map((version) => ({
+                    value: version,
+                    label: `${runtimePolicy!.label} ${version}`,
+                  })),
+                ]}
+                onChange={(value) => {
+                  const runtimeVersion = value || null;
+                  try {
+                    const runtime = !runtimePolicy && runtimeVersion == null
+                      ? { runtimeVersion: null }
+                      : runtimeProjectUpdate(config, { runtimeVersion });
+                    // Keep Composer enabled on first selection, even if detection
+                    // found no separate JavaScript asset build.
+                    updateConfig?.({
+                      ...runtime,
+                      ...(!config.runtimeVersion && !hasBuild && runtimeNeedsInstall(config.framework, runtimeVersion, config.options?.installCommand)
+                        ? { options: { ...config.options, hasBuild: true } }
+                        : {}),
+                    });
+                    setRuntimeError(null);
+                  } catch (error) {
+                    observeCaughtError(error, "dashboard/components/import-project/BuildSettings");
+                    setRuntimeError(error instanceof Error ? error.message : bs.runtimeVersionDesc);
+                  }
+                }}
+              />
+              <p className="text-xs text-muted-foreground">{bs.runtimeVersionDesc}</p>
+            </div>
+          )}
+
+          {buildImageSupported && <div className="space-y-1.5">
+            {renderInput(buildImageField)}
+            <p className="text-xs text-muted-foreground">{bs.buildImageDesc}</p>
+          </div>}
+          {runtimeImageSupported && <div className="space-y-1.5">
+            {renderInput(runtimeImageField)}
+            <p className="text-xs text-muted-foreground">{bs.runtimeImageDesc}</p>
+          </div>}
+        </div>
+      )}
+      {!runtimeImageSupported && hasRuntimeOverrides && (
+        <div className="space-y-3 rounded-xl bg-card p-3">
+          <p className="text-xs text-muted-foreground">{bs.runtimeOverrideUnused}</p>
+          {config.runtimeVersion != null && <p className="text-sm text-foreground">{bs.runtimeVersionLabel}: {config.runtimeVersion}</p>}
+          {config.runtimeImage != null && <p dir="ltr" className="break-all font-mono text-xs text-foreground">{config.runtimeImage}</p>}
+          <Button type="button" variant="secondary" onClick={() => {
+            updateConfig?.({ runtimeVersion: null, runtimeImage: null });
+            setRuntimeError(null);
+          }}>{bs.clearRuntimeOverrides}</Button>
+        </div>
+      )}
+      {runtimeError && <p role="alert" className="text-xs text-danger">{runtimeError}</p>}
+    </section>
+  );
 
   const visibleBuildFields = hasBuild ? buildFields : [];
   // web → start command + port; worker → start command only (no port); static → none.
@@ -419,7 +524,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   };
 
   const renderEndpointTargetInputs = () => {
-    if (mode !== 'simple') {
+    if (mode !== 'simple' || surface === "settings") {
       return null;
     }
 
@@ -484,6 +589,14 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   if (mode === 'simple') {
     return (
       <div className="@container/build-settings bg-card rounded-2xl">
+        {surface === "deploy" && <CommandEnvironmentNotice commands={buildData ?? {}} migrateDraft={(commands, variables) => {
+          const existing = config.envVars ?? [];
+          for (const [key, value] of Object.entries(variables)) {
+            const row = existing.find((item: { key: string }) => item.key === key);
+            if (row && row.value !== value) throw new Error(`Environment already has a different or masked value for ${key}. Resolve it before migrating.`);
+          }
+          updateConfig({ options: { ...config.options, ...commands }, envVars: [...existing, ...Object.entries(variables).filter(([key]) => !existing.some((row: { key: string }) => row.key === key)).map(([key, value]) => ({ key, value, isSecret: true }))] });
+        }} />}
         <button
           type="button"
           aria-expanded={expanded}
@@ -495,9 +608,9 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
               <UiIcon name="sliders" className="size-[18px] text-warning" />
             </div>
             <div>
-              <p className="text-sm font-semibold text-foreground">{bs.deployConfig}</p>
+              <p className="text-sm font-semibold text-foreground">{surface === "settings" ? t.projectSettings.build.runtime.title : bs.deployConfig}</p>
               <p className="text-xs text-muted-foreground">
-                {config?.framework
+                {surface === "settings" ? t.projectSettings.build.runtime.description : config?.framework
                   ? interpolate(bs.defaultsApplied, { framework: config.framework })
                   : bs.configureOptions}
               </p>
@@ -526,55 +639,6 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
                 />
               </div>
               <div className="min-w-0 space-y-4 empty:hidden @min-[40rem]/build-settings:col-start-1 @min-[40rem]/build-settings:row-start-2">
-                {(runtimePolicy || config?.runtimeVersion != null) && (
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor={`${fieldPrefix}-runtime-version`}
-                      className="block text-sm font-medium text-foreground"
-                    >
-                      {bs.runtimeVersionLabel}
-                    </label>
-                    <CustomSelect
-                      id={`${fieldPrefix}-runtime-version`}
-                      variant="filled"
-                      triggerClassName="bg-muted/60 hover:bg-muted"
-                      value={config.runtimeVersion ?? ""}
-                      options={[
-                        { value: "", label: runtimePolicy ? `${bs.runtimeVersionDefault} (${runtimePolicy.defaultVersion})` : bs.runtimeVersionDefault },
-                        ...(runtimePolicy?.versions ?? []).map((version) => ({
-                          value: version,
-                          label: `${runtimePolicy!.label} ${version}`,
-                        })),
-                      ]}
-                      onChange={(value) => {
-                        const runtimeVersion = value || null;
-                        try {
-                          const runtime = !runtimePolicy && runtimeVersion == null
-                            ? { runtimeVersion: null }
-                            : runtimeProjectUpdate(config, { runtimeVersion });
-                          // Keep Composer enabled on first selection, even if detection
-                          // found no separate JavaScript asset build.
-                          updateConfig?.({
-                            ...runtime,
-                            ...(!config.runtimeVersion && !hasBuild && runtimeNeedsInstall(config.framework, runtimeVersion, config.options?.installCommand)
-                              ? { options: { ...config.options, hasBuild: true } }
-                              : {}),
-                          });
-                          setRuntimeError(null);
-                        } catch (error) {
-                          observeCaughtError(error, "dashboard/components/import-project/BuildSettings");
-                          setRuntimeError(error instanceof Error ? error.message : bs.runtimeVersionDesc);
-                        }
-                      }}
-                    />
-                    <p className="text-xs text-muted-foreground">{bs.runtimeVersionDesc}</p>
-                    {runtimeError && (
-                      <p role="alert" className="text-xs text-danger">
-                        {runtimeError}
-                      </p>
-                    )}
-                  </div>
-                )}
                 {visibleBuildFields.map(renderInput)}
                 {generalFields.map(renderInput)}
               </div>
@@ -585,22 +649,28 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
                   <UiIcon name="play" className="size-3.5 shrink-0 text-muted-foreground" />
                   <p className="text-sm font-medium text-foreground">{bs.start}</p>
                 </div>
-                <div role="group" aria-label={bs.start} className="grid grid-cols-3 gap-1">
-                  {workloadOptions.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setWorkload(opt.value)}
-                      aria-pressed={workload === opt.value}
-                      className={`px-2 py-1.5 text-sm font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-                        workload === opt.value
-                          ? "bg-foreground text-background"
-                          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                <div
+                  role="group"
+                  aria-label={bs.start}
+                  className={`grid ${allowWorker ? "grid-cols-3" : "grid-cols-2"} gap-1`}
+                >
+                  {workloadOptions
+                    .filter((opt) => allowWorker || opt.value !== "worker")
+                    .map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setWorkload(opt.value)}
+                        aria-pressed={workload === opt.value}
+                        className={`px-2 py-1.5 text-sm font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                          workload === opt.value
+                            ? "bg-foreground text-background"
+                            : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                 </div>
               </div>
               <div className="min-w-0 space-y-4 empty:hidden @min-[40rem]/build-settings:col-start-2 @min-[40rem]/build-settings:row-start-2">
@@ -608,6 +678,8 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
                 {renderEndpointTargetInputs()}
               </div>
             </div>
+
+            {renderRuntimeSettings()}
 
             {/* ── Advanced (collapsible) ──────────────────── */}
             {advancedFields.length > 0 && (
@@ -716,7 +788,10 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   }
 
   // Advanced mode
-  const allVisibleFields = [...visibleBuildFields, ...visibleStartFields, ...generalFields];
+  const allVisibleFields = [...visibleBuildFields, ...visibleStartFields, ...generalFields,
+    ...(buildImageSupported ? [buildImageField] : []),
+    ...(runtimeImageSupported || hasRuntimeOverrides ? [runtimeImageField] : []),
+  ];
   return (
     <div className="bg-card rounded-2xl p-5">
       <h2 className="text-lg font-semibold text-foreground mb-6">

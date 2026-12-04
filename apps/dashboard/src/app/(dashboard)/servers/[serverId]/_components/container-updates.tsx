@@ -5,7 +5,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { systemApi, type ServerContainerStatus } from "@/lib/api/system";
-import { ContainerStatusRow, EdgeInstallRow } from "@/components/infra/ContainerStatusRow";
+import { ContainerStatusRow } from "@/components/infra/ContainerStatusRow";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useReattachActiveFix } from "@/hooks/useReattachActiveFix";
 
@@ -31,6 +31,7 @@ export function ServerContainerUpdates({ serverId }: { serverId: string }) {
   const { t } = useI18n();
   const [rows, setRows] = useState<ServerContainerStatus[]>([]);
   const [projectCount, setProjectCount] = useState(0);
+  const [edgeRequired, setEdgeRequired] = useState(false);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
 
@@ -39,7 +40,6 @@ export function ServerContainerUpdates({ serverId }: { serverId: string }) {
       setRows(await systemApi.listServerContainers(serverId));
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/servers/[serverId]/_components/container-updates");
-      setRows([]);
     } finally {
       setLoading(false);
     }
@@ -83,15 +83,19 @@ export function ServerContainerUpdates({ serverId }: { serverId: string }) {
   );
   useReattachActiveFix({ containerTargets: applyTargets });
 
-  // projectCount decides whether an ABSENT edge is an issue (box hosts projects)
-  // or just an offer — same rule the fleet view uses. Read once; cheap.
+  // Reuse the fleet's cached routing requirement; private projects need no edge.
   useEffect(() => {
-    void systemApi
-      .getServerById(serverId)
-      .then((s) => setProjectCount(s.projectCount ?? 0))
-      .catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/servers/[serverId]/_components/container-updates");
-      });
+    let active = true;
+    setProjectCount(0);
+    setEdgeRequired(false);
+    void systemApi.getServerById(serverId).then((server) => {
+      if (!active) return;
+      setProjectCount(server.projectCount ?? 0);
+      setEdgeRequired(server.edgeRequired ?? (server.projectCount ?? 0) > 0);
+    }).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/servers/[serverId]/_components/container-updates");
+    });
+    return () => { active = false; };
   }, [serverId]);
 
   const scan = useCallback(async () => {
@@ -108,10 +112,10 @@ export function ServerContainerUpdates({ serverId }: { serverId: string }) {
     }
   }, [serverId, load]);
 
-  const hasEdge = rows.some((r) => r.component === "edge");
-  // Render once loaded if there's anything to show OR an edge to offer. A bare,
-  // never-scanned box with an edge already present (nothing else) stays hidden.
-  if (loading || (rows.length === 0 && hasEdge)) return null;
+  const edge = rows.find((r) => r.component === "edge");
+  // No cached observation is unverified. Only a confirmed missing-container
+  // observation can offer installation or warn about routing being absent.
+  if (loading) return null;
 
   // Work still to do — a component mid-swap is reported by its own row, so counting
   // it here too would keep announcing an update that is already being applied.
@@ -150,24 +154,19 @@ export function ServerContainerUpdates({ serverId }: { serverId: string }) {
         {rows.map((r) => (
           <ContainerStatusRow key={r.id} serverId={serverId} row={r} onApplied={() => void load()} />
         ))}
-        {!hasEdge && (
-          <>
-            <EdgeInstallRow
-              serverId={serverId}
-              emphasize={projectCount > 0}
-              onInstalled={() => void load()}
-            />
-            {/* Says WHY the row is emphasized — the colour alone doesn't tell an
-                operator that live projects are the reason. */}
-            {projectCount > 0 && (
-              <p className="px-3.5 text-xs text-warning">
-                {interpolate(
-                  projectCount === 1 ? c.edgeAbsentImpactOne : c.edgeAbsentImpactMany,
-                  { n: String(projectCount) },
-                )}
-              </p>
+        {!edge && (
+          <div className="rounded-xl bg-muted/30 px-3.5 py-2.5">
+            <p className="text-sm font-medium text-foreground">{c.componentEdge}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{c.notChecked}</p>
+          </div>
+        )}
+        {edge?.detail?.containerMissing && edgeRequired && (
+          <p className="px-3.5 text-xs text-warning">
+            {interpolate(
+              projectCount === 1 ? c.edgeAbsentImpactOne : c.edgeAbsentImpactMany,
+              { n: String(projectCount) },
             )}
-          </>
+          </p>
         )}
       </div>
     </div>

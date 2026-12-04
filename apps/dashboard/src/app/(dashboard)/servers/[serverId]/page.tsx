@@ -1,4 +1,5 @@
 "use client";
+import { ServerIngressCard } from "@/components/ingress/ServerIngressCard";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
@@ -21,6 +22,7 @@ import { useServerTunnels } from "@/hooks/useServerTunnels";
 import type { ServerInfo, ComponentStatus, SetupComponentProgress, SetupLogEvent } from "@/lib/api/system";
 import { PromptDetails } from "@/components/import-project/PromptDetails";
 import { ServerForm } from "@/components/servers/server-form";
+import { ServerSecurityRuns } from "@/components/updates/ServerSecurityRuns";
 import { OverviewTab } from "./_components/overview-tab";
 import { ComponentsTab } from "./_components/components-tab";
 import { ServerModuleUpdates } from "./_components/module-updates";
@@ -34,31 +36,24 @@ import {
   type ConnectionErrorKind,
 } from "./_components/connection-banner";
 
+import { EdgePagesPanel } from "@/components/routing/EdgePagesPanel";
 import { RateLimitSettings } from "./_components/rate-limit-settings";
+import { GpuCard } from "./_components/gpu-card";
+import { BuildCacheCard } from "./_components/build-cache-card";
 import { ExposedPortsCard } from "./_components/exposed-ports-card";
 import { PortForwardingCard } from "./_components/port-forwarding-card";
-import { ServerGitHubConnect } from "@/components/github/ServerGitHubConnect";
+import { useServerGitHubConnectModal } from "@/components/github/ServerGitHubConnect";
 import { MigrationsTab } from "@/components/migration/MigrationsTab";
 import { ServerConnectionCard } from "./_components/connection-card";
 import { ServerDeletionModal } from "@/components/servers/ServerDeletionModal";
 import { usePlatform } from "@/context/PlatformContext";
 import { ServerInfrastructure } from "@/components/servers/ServerInfrastructure";
+import { ServerSwarm } from "@/components/servers/ServerSwarm";
 import { Button } from "@/components/ui/button";
-import DropdownMenu from "@/components/ui/DropdownMenu";
-import { ManagedServerPlan } from "@/components/servers/managed/ManagedServerPlan";
-import { ManagedServerActivity } from "@/components/servers/managed/ManagedServerActivity";
-import { ManagedServerActionFeedback } from "@/components/servers/managed/ManagedServerActionFeedback";
-import { ManagedServerStatus } from "@/components/servers/managed/ManagedServerStatus";
-import { ManagedServerConnectionNotice } from "@/components/servers/managed/ManagedServerConnectionNotice";
-import { useManagedServerActions } from "@/components/servers/managed/useManagedServerActions";
+import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
 import { ServerUsage } from "@/components/servers/ServerUsage";
-import { ManagedServerNetwork } from "@/components/servers/managed/ManagedServerNetwork";
-import { ManagedServerOutbound } from "@/components/servers/managed/ManagedServerOutbound";
-import { ManagedServerSsh } from "@/components/servers/managed/ManagedServerSsh";
-import { ManagedServerRuntime } from "@/components/servers/managed/ManagedServerRuntime";
-import { ManagedServerSettings } from "@/components/servers/managed/ManagedServerSettings";
-import { ManagedServerWorkloads } from "@/components/servers/managed/ManagedServerWorkloads";
-import { SERVER_TABS as TABS, serverTabNavigation, type ServerTab as Tab } from "./_components/server-tabs";
+import { SERVER_TABS as TABS, type ServerTab as Tab } from "./_components/server-tabs";
+import { ManagedResourceDetail } from "@/components/resources/ManagedResourcesPage";
 
 
 type ManualActionMode = "remove" | null;
@@ -81,10 +76,12 @@ function ServerDetail({ serverId }: { serverId: string }) {
   const { showToast } = useToast();
   const { showModal, hideModal } = useModal();
   const { t } = useI18n();
+  const openServerGitHub = useServerGitHubConnectModal();
   // Port forwarding is meaningful only in desktop mode (the orchestrator IS
   // the user's machine). Backend routes are independently gated by assertDesktop.
-  const { deployMode } = usePlatform();
+  const { deployMode, selfHosted } = usePlatform();
   const isDesktop = deployMode === "desktop";
+  const [server, setServer] = useState<ServerInfo | null>(null);
   // Single source of truth for saved port-forwards: drives the "Ports" tab
   // count badge (live even when the card is unmounted) AND the card's list.
   // No-ops off desktop, where the feature is gated away.
@@ -92,8 +89,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
     tunnels,
     loading: tunnelsLoading,
     refresh: refreshTunnels,
-  } = useServerTunnels(isDesktop ? serverId : null);
-  const [server, setServer] = useState<ServerInfo | null>(null);
+  } = useServerTunnels(isDesktop && server && !server.managed ? serverId : null);
   const [components, setComponents] = useState<ComponentStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -105,12 +101,9 @@ function ServerDetail({ serverId }: { serverId: string }) {
   const connectionIssue = managed?.connectionIssue;
   const hostConfiguration = server?.capabilities?.hostConfiguration ?? !managed;
   const ready = !managed || (!connectionIssue && ["ready", "running", "active"].includes(managed.state));
-  const canInspect = !!server && (server.capabilities?.exec ?? !managed) && ready;
-  const canMonitor = (server?.capabilities?.monitor ?? !managed) && ready;
-  const canTerminal = (server?.capabilities?.terminal ?? !managed) && ready;
-  const managedActions = useManagedServerActions(serverId, row => {
-    setServer(current => current ? { ...current, name: row.name, managed: row, projectCount: row.projectCount } : current);
-  });
+  const canInspect = !!server && !managed && (server.capabilities?.exec ?? !managed) && ready;
+  const canMonitor = !managed && (server?.capabilities?.monitor ?? !managed) && ready;
+  const canTerminal = !managed && (server?.capabilities?.terminal ?? !managed) && ready;
   const pending = ["queued", "running"].includes(managed?.operation?.status ?? "");
   const deleting = useRef(false);
   deleting.current = managed?.state === "deleting" || (pending && managed?.operation?.kind === "delete");
@@ -124,21 +117,23 @@ function ServerDetail({ serverId }: { serverId: string }) {
   const [requestedTab, setActiveTab] = useState<Tab>("overview");
   const visibleTabs = TABS.filter(tab => {
     if (tab.desktopOnly && !isDesktop) return false;
-    if (["ssh", "runtimeApi", "settings", "workloads"].includes(tab.key)) return !!managed && !!server?.capabilities?.networkSettings && server.purpose !== "migration_source";
-    if (tab.key === "activity") return !!managed;
     if (tab.key === "terminal") return canTerminal;
-    if (tab.key === "networking") return !!server?.capabilities?.networkSettings;
     if (tab.key === "components" || tab.key === "security") return canInspect;
     return tab.key === "overview" || hostConfiguration;
   });
   const activeTab = visibleTabs.some(tab => tab.key === requestedTab) ? requestedTab : "overview";
-  const navigation = serverTabNavigation(visibleTabs, activeTab, !!managed);
-  const fullWidth = activeTab === "migrations" || (managed && activeTab === "terminal");
+  const fullWidth = activeTab === "migrations" || activeTab === "runs";
   // Follow real tab links and browser navigation as well as the initial URL.
   useEffect(() => {
     const tab = searchParams.get("tab");
     setActiveTab(tab && TABS.some(td => td.key === tab) ? tab as Tab : "overview");
   }, [searchParams]);
+  // Bookmarks from before Git setup moved to Settings still lead to a working connection flow.
+  useEffect(() => {
+    if (server && !server.managed && searchParams.get("tab") === "github") {
+      router.replace("/settings?tab=git");
+    }
+  }, [server, searchParams, router]);
   // Switch tab AND persist it in the URL (?tab=), so a reload / "service restart"
   // reopens the same tab. Shallow replace (no scroll) preserves other params.
   const changeTab = useCallback(
@@ -531,7 +526,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
     // Check for active install session (page reload recovery)
     void (async () => {
       try {
-        const session = await systemApi.getInstallSession();
+        const session = await systemApi.getInstallSession(undefined, serverId);
         if (
           session.active &&
           session.status === "running" &&
@@ -586,6 +581,8 @@ function ServerDetail({ serverId }: { serverId: string }) {
 
   // Edit view shares the same route as the detail page (?edit=true) and reuses
   // the credentials form so add/edit stay in sync.
+  if (Boolean(managed)) return <ManagedResourceDetail server={server} onRefresh={fetchData} refreshing={refreshing} error={loadError} />;
+
   if (editing && !connectionIssue) {
     return (
       <PageContainer>
@@ -622,6 +619,33 @@ function ServerDetail({ serverId }: { serverId: string }) {
           </div>
       </PageContainer>
     );
+  }
+
+  const serverActions: MenuAction[] = [];
+  if (selfHosted && hostConfiguration) {
+    serverActions.push({
+      id: "git-credentials",
+      label: t.servers.github.title,
+      icon: <UiIcon name="git-branch" className="size-4" />,
+      onClick: () => openServerGitHub(serverId),
+    });
+  }
+  if (isDesktop && hostConfiguration && !server.isLocal && !connectionIssue) {
+    serverActions.push({
+      id: "recover-project",
+      label: t.migration.entry.tab,
+      icon: <UiIcon name="folder" className="size-4" />,
+      onClick: () => changeTab("migrations"),
+    });
+  }
+  if (!server.isLocal && !connectionIssue) {
+    serverActions.push({
+      id: "remove",
+      label: t.servers.detail.removeServer,
+      icon: <UiIcon name="trash" className="size-4" />,
+      variant: "danger",
+      onClick: handleDelete,
+    });
   }
 
   const allHealthy =
@@ -673,13 +697,13 @@ function ServerDetail({ serverId }: { serverId: string }) {
               <span className="hidden sm:inline">{t.servers.detail.edit}</span>
             </button>
             <Button variant="ghost" size="icon" disabled={refreshing || checking} aria-label={t.servers.networks.refresh} onClick={() => { void fetchData(); void runHealthCheck(); monitor.reconnect(); }}><UiIcon name="refresh" className={`size-4 ${refreshing || checking ? "animate-spin" : ""}`} /></Button>
-            {!server.isLocal && !connectionIssue && <DropdownMenu triggerLabel={t.servers.detail.removeServer} actions={[{ id: "remove", label: t.servers.detail.removeServer, icon: <UiIcon name="trash" className="size-4" />, variant: "danger", onClick: handleDelete }]} />}
+            {serverActions.length > 0 && <DropdownMenu triggerLabel={t.actions.title} actions={serverActions} />}
           </div>
           <div className="col-span-2 col-start-2 flex min-w-0 flex-wrap items-center gap-2 [.is-desktop_&]:col-start-1">
-            {managed ? <><p className="text-sm text-muted-foreground">{t.billing.workspaces.managedBy}</p><ManagedServerStatus workspace={managed} /></> : <>
+            <>
               <p className="min-w-0 break-all text-sm text-muted-foreground font-mono">{server.sshUser ?? "root"}@<BlurIp>{server.sshHost ?? ""}</BlurIp></p>
               {allHealthy ? <span className="rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">{t.servers.detail.healthy}</span> : components.length > 0 ? <span className="rounded-full bg-warning/10 text-xs px-2 py-0.5 text-warning">{t.servers.detail.issues}</span> : null}
-            </>}
+            </>
           </div>
         </div>
 
@@ -712,14 +736,12 @@ function ServerDetail({ serverId }: { serverId: string }) {
             a hand-rolled copy of it). `href` keeps the tabs deep-linkable and
             cmd-clickable; a plain click still switches client-side. */}
         <Tabs
-          className={navigation.secondary.length > 1 ? "mb-3" : "mb-6"}
-          value={navigation.selected}
+          className="mb-6"
+          value={activeTab}
           onChange={(key) => changeTab(key)}
-          tabs={navigation.primary.map(({ key, icon, desktopOnly }) => ({
+          tabs={visibleTabs.map(({ key, icon, desktopOnly }) => ({
             key,
-            label: key === "networking" ? t.servers.tabsNav.networking
-              : key === "ssh" && managed ? t.servers.managedControls.navigation.ssh
-              : t.servers.detail.tabs[key],
+            label: t.servers.detail.tabs[key],
             icon,
             href: tabHref(key),
             hidden: desktopOnly && !isDesktop,
@@ -727,29 +749,14 @@ function ServerDetail({ serverId }: { serverId: string }) {
             count: key === "ports" && isDesktop ? tunnels.length : undefined,
           }))}
         />
-        {navigation.secondary.length > 1 && <Tabs className="mb-6" size="sm" value={activeTab} onChange={changeTab}
-          tabs={navigation.secondary.map(({ key }) => ({ key, href: tabHref(key),
-            label: key === "networking" ? t.servers.managedControls.navigation.connection
-              : key === "security" ? t.servers.managedControls.navigation.listeners
-              : key === "settings" ? t.servers.managedControls.navigation.general
-              : t.servers.detail.tabs[key],
-          }))} />}
 
         {/* Main Grid — the Migrations tab spans full width (its flow renders its
             own right column: connection card → migrate config / live progress). */}
-        {connectionIssue ? (
-          <ManagedServerConnectionNotice issue={connectionIssue} refresh={() => void fetchData()} busy={refreshing} />
-        ) : <div className={`grid grid-cols-1 gap-6 items-start ${fullWidth ? "" : "@min-[60rem]/server-detail:grid-cols-[minmax(0,1fr)_340px]"}`}>
+        <div className={`grid grid-cols-1 gap-6 items-start ${fullWidth ? "" : "@min-[60rem]/server-detail:grid-cols-[minmax(0,1fr)_340px]"}`}>
           {/* Left column */}
           <div className="min-w-0 space-y-5">
             {loadError && <p role="alert" className="rounded-xl bg-danger/5 p-4 text-sm text-danger">{loadError}</p>}
-            {managed && <ManagedServerActionFeedback server={managed} actions={managedActions} deleting={removeOpen} onCancelDelete={() => setRemoveOpen(false)} />}
             {/* Tab content */}
-            {activeTab === "ssh" && managed && <ManagedServerSsh serverId={serverId} />}
-            {activeTab === "runtimeApi" && managed && <ManagedServerRuntime serverId={serverId} />}
-            {activeTab === "settings" && managed && <ManagedServerSettings serverId={serverId} actions={managedActions} />}
-            {activeTab === "workloads" && managed && <ManagedServerWorkloads serverId={serverId} />}
-            {activeTab === "activity" && managed && <ManagedServerActivity server={managed} actions={managedActions} />}
             {activeTab === "overview" && <>
               {canMonitor && <OverviewTab
                 stats={monitor.stats}
@@ -760,8 +767,13 @@ function ServerDetail({ serverId }: { serverId: string }) {
                 onReconnectMonitor={monitor.reconnect}
                 showComponents={canInspect}
               />}
-              <ServerUsage key={`${serverId}:${managed?.state ?? "connected"}`} serverId={serverId} resources={managed?.resources} showProjects metrics={!canMonitor} />
+              {server.gpu && <GpuCard key={`${serverId}:${server.gpu.override ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
+              {server.buildCacheBudgetBytes !== undefined && server.capabilities?.buildCacheBudget && <BuildCacheCard key={`${serverId}:${server.buildCacheBudgetBytes ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
+              {canInspect && components.some(component => component.name === "docker" && component.installed) && <ServerSwarm serverId={serverId} />}
+              <ServerUsage serverId={serverId} showProjects metrics={!canMonitor} />
             </>}
+
+            {activeTab === "runs" && <ServerSecurityRuns serverId={serverId} />}
 
             {activeTab === "components" && (
               <>
@@ -793,21 +805,14 @@ function ServerDetail({ serverId }: { serverId: string }) {
               </>
             )}
 
-            {activeTab === "github" && serverId && (
-              <ServerGitHubConnect serverId={serverId} variant="card" />
-            )}
-
+            {activeTab === "pages" && hostConfiguration && <EdgePagesPanel serverId={serverId} />}
             {activeTab === "security" && (
               <div className="space-y-6">
-                <ExposedPortsCard serverId={serverId} managedIngress={!!managed} />
+                {hostConfiguration && <ServerIngressCard serverId={serverId} />}
+                <ExposedPortsCard serverId={serverId} />
                 {hostConfiguration && <RateLimitSettings serverId={serverId} />}
               </div>
             )}
-            {activeTab === "networking" && <>
-              {managed && <ManagedServerOutbound serverId={serverId} />}
-              <ManagedServerNetwork key={serverId} serverId={serverId} />
-            </>}
-
             {activeTab === "ports" && isDesktop && serverId && (
               <PortForwardingCard
                 serverId={serverId}
@@ -841,19 +846,19 @@ function ServerDetail({ serverId }: { serverId: string }) {
               whose flow renders its own right column. */}
           {!fullWidth && (
             <div className="space-y-4 @min-[60rem]/server-detail:sticky @min-[60rem]/server-detail:top-6 @min-[60rem]/server-detail:self-start">
-              {managed ? <ManagedServerPlan server={managed} actions={managedActions} /> : <><ServerConnectionCard server={{ ...server, sshHost: server.sshHost ?? "" }} /><ServerInfrastructure serverId={serverId} /></>}
+              <ServerConnectionCard server={{ ...server, sshHost: server.sshHost ?? "" }} /><ServerInfrastructure serverId={serverId} />
             </div>
           )}
-        </div>}
+        </div>
 
-        {!managed && <ServerDeletionModal
+        <ServerDeletionModal
           isOpen={removeOpen}
           onClose={() => setRemoveOpen(false)}
           onRemoved={() => router.push("/servers")}
           key={serverId}
           serverId={serverId}
           serverName={server?.name ?? ""}
-        />}
+        />
     </PageContainer>
   );
 }

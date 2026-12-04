@@ -57,7 +57,7 @@ vi.mock("./AdvancedSettings", () => ({
     <button onClick={() => void onDeleteProject()}>Delete project</button>
   ),
 }));
-vi.mock("./DomainSettings", () => ({ DomainSettings: () => null }));
+vi.mock("./DomainSettings", () => ({ DomainSettings: () => <section>App domain settings</section> }));
 vi.mock("./GitSettings", () => ({ GitSettings: () => null }));
 vi.mock("./IncomingWebhooks", () => ({ IncomingWebhooks: () => null }));
 vi.mock("./LogsSettings", () => ({ LogsSettings: () => null }));
@@ -69,7 +69,11 @@ vi.mock("./OverviewTab", () => ({ OverviewTab: () => null }));
 vi.mock("./ServicesTab", () => ({ ServicesTab: () => null }));
 vi.mock("./ProjectSidebar", () => ({ ProjectSidebar: () => null, ProjectMobileTabs: () => null }));
 vi.mock("./ProjectTabSections", () => ({ ProjectTabSections: () => null }));
-vi.mock("./DraftProjectView", () => ({ DraftProjectView: () => null }));
+vi.mock("./DraftProjectView", () => ({
+  DraftProjectView: ({ onDeleteProject }: { onDeleteProject(wipeVolumes: boolean, recordOnly: boolean): void }) => (
+    <button onClick={() => void onDeleteProject(true, false)}>Delete failed project and data</button>
+  ),
+}));
 vi.mock("@/components/topology/ProjectTopologyPage", () => ({ ProjectTopologyPage: () => null }));
 vi.mock("@/components/HelpMenu", () => ({ HelpMenu: () => null }));
 
@@ -111,11 +115,11 @@ function Probe() {
   return <ProjectSettingsContent />;
 }
 
-async function renderProject(id: string) {
-  window.history.replaceState(null, "", `/projects/${id}/advanced`);
+async function renderProject(id: string, tab = "advanced") {
+  window.history.replaceState(null, "", `/projects/${id}/${tab}`);
   await act(async () =>
     root.render(
-      <ProjectSettingsProvider id={id} slug={["advanced"]}>
+      <ProjectSettingsProvider id={id} slug={[tab]}>
         <Probe />
       </ProjectSettingsProvider>,
     ),
@@ -168,6 +172,27 @@ const outcomes = [
 ];
 
 describe("project deletion completion", () => {
+  it("preserves a failed Cloud project's explicit volume cleanup choice at the API boundary", async () => {
+    seed("failed-cloud");
+    Object.assign(h.projects.get("failed-cloud")!.project, {
+      activeDeploymentId: null,
+      latestDeploymentStatus: "failed",
+      deployTarget: "cloud",
+    });
+    h.remove.mockResolvedValue({ ok: true });
+    await renderProject("failed-cloud");
+    const remove = [...host.querySelectorAll("button")].find(
+      (node) => node.textContent === "Delete failed project and data",
+    )!;
+    await act(async () => remove.click());
+    expect(h.remove).toHaveBeenCalledExactlyOnceWith("failed-cloud", {
+      wipeVolumes: true,
+      recordOnly: false,
+      force: false,
+      forceOrphan: false,
+    });
+  });
+
   it.each(outcomes)(
     "keeps the normal redirect after $name when still viewing the deleted project",
     async (outcome) => {
@@ -306,4 +331,54 @@ describe("project deletion completion", () => {
     expect(h.replace).toHaveBeenCalledExactlyOnceWith("/");
     expect(h.sidebar).toHaveBeenCalledOnce();
   });
+});
+
+it("reconciles failed teardown with the durable cleanup error instead of returning to Live", async () => {
+  h.remove.mockRejectedValue(
+    new ApiError(409, "Cleanup failed", {
+      code: "PROJECT_TEARDOWN_FAILED",
+      unrecoverable: [{ step: "runtime_cleanup", error: "cache in use" }],
+    }),
+  );
+  h.info.mockResolvedValue({
+    project: { id: "project-a", deletionInProgress: true, lifecycleOperation: { kind: "delete", status: "failed", error: "cache in use" } },
+  });
+  await renderProject("project-a");
+  await startDelete();
+  expect(settings.projectData).toMatchObject({
+    deletedAt: null,
+    deletionInProgress: true,
+    lifecycleOperation: { kind: "delete", status: "failed", error: "cache in use" },
+  });
+  expect(host.textContent).toContain(baseDictionary.projects.delete.retryCleanup);
+  expect(host.textContent).toContain("cache in use");
+  expect(h.replace).not.toHaveBeenCalled();
+});
+
+it("keeps an unconfirmed deletion pending after connection loss and reconciles when the API returns", async () => {
+  vi.useFakeTimers();
+  h.remove.mockRejectedValue(new ApiError(502, "Connection lost", {}));
+  h.info.mockRejectedValueOnce(new ApiError(502, "Connection lost", {}));
+  await renderProject("project-a");
+  await startDelete();
+  expect(settings.projectData.deletedAt).toBeTruthy();
+  expect(host.textContent).toContain(baseDictionary.projects.delete.retryCleanup);
+  h.info.mockResolvedValue({ project: { id: "project-a", deletionInProgress: true, lifecycleOperation: { kind: "delete", status: "failed", error: "cache in use" } } });
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(settings.projectData).toMatchObject({ deletedAt: null, deletionInProgress: true, lifecycleOperation: { kind: "delete", status: "failed", error: "cache in use" } });
+});
+
+it("recognizes a completed deletion when its response was lost", async () => {
+  h.remove.mockRejectedValue(new ApiError(502, "Connection lost", {}));
+  h.info.mockRejectedValue(new ApiError(404, "Not Found", {}));
+  await renderProject("project-a");
+  await startDelete();
+  expect(h.replace).toHaveBeenCalledExactlyOnceWith("/");
+  expect(h.sidebar).toHaveBeenCalledOnce();
+});
+
+it("opens Domains on an undeployed Webmail App", async () => {
+  Object.assign(h.projects.get("project-a")!.project, { activeDeploymentId: null, isApp: true, appTemplateId: "webmail" });
+  await renderProject("project-a", "domains");
+  expect(host.textContent).toContain("App domain settings");
 });

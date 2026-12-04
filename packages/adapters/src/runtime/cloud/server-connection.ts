@@ -60,7 +60,7 @@ export function managedProcessState(workload: WorkloadInfo): ContainerStatus {
 /** Workload GET is saved configuration and can retain an old state after a VM
  * restart. The provider's status endpoint is the live process authority. */
 export async function readManagedProcessStatus(
-  workloads: ReturnType<Oblien["workspace"]>["workloads"],
+  workloads: ReturnType<Oblien["vm"]>["workloads"],
   saved: WorkloadInfo,
 ): Promise<WorkloadInfo> {
   let result: Awaited<ReturnType<typeof workloads.status>>;
@@ -131,6 +131,9 @@ async function bridgeVersionMatches(response: Response): Promise<boolean> {
 export class CloudServerConnection {
   readonly executor: CloudWorkspaceExecutor;
   readonly workspaceId: string;
+  /** Oblien's optional, immutable software attachment. Generic Docker execution
+   * accepts this capability without knowing a provider-specific filesystem path. */
+  readonly softwareCacheRoot = "/opt/oblien/build-cache";
   private bridgePromise?: Promise<void>;
 
   constructor(
@@ -140,16 +143,16 @@ export class CloudServerConnection {
     if (!options.namespace || !options.workspaceId)
       throw new Error("Managed server requires a workspace and organization scope");
     this.workspaceId = options.workspaceId;
-    this.executor = new CloudWorkspaceExecutor(() => this.runtime(), this.workspaceId);
+    this.executor = new CloudWorkspaceExecutor(options => this.runtime(options), this.workspaceId);
   }
 
   workspace() {
-    return this.client.workspace(this.workspaceId);
+    return this.client.vm(this.workspaceId);
   }
 
-  runtime(): Promise<Runtime> {
+  runtime(options?: { force?: boolean }): Promise<Runtime> {
     // Runtime tokens are refreshed by the SDK; never cache a token in a project adapter.
-    return this.workspace().runtime();
+    return options ? this.workspace().runtime(options) : this.workspace().runtime();
   }
 
   async state(): Promise<ContainerStatus> {
@@ -227,7 +230,7 @@ export class CloudServerConnection {
 
   private ensureBridge(): Promise<void> {
     const initialize = async () => {
-      const info = await this.client.workspaces.get(this.workspaceId);
+      const info = await this.client.vms.get(this.workspaceId);
       assertDockerWorkspaceOwner(info, this.options.namespace, this.workspaceId);
       assertCloudWorkspaceRunning(info);
       let runtime = await this.runtime();
@@ -260,7 +263,7 @@ export class CloudServerConnection {
             try {
               // Refresh only through this namespace's existing client. A revoked
               // namespace credential must still fail the control-plane check.
-              runtime = await this.client.workspace(this.workspaceId).runtime({ force: true });
+              runtime = await this.client.vm(this.workspaceId).runtime({ force: true });
             } catch (diagnosticFailure) {
               observeCaughtError(diagnosticFailure, "adapters/runtime/cloud/server-connection");
               throw new AppError(
@@ -301,7 +304,7 @@ export class CloudServerConnection {
       // A modified image missing it must fail at that boundary, not attempt to
       // bootstrap Python through the transport which already requires it.
       await this.executor.writeFile(BRIDGE_SCRIPT, CLOUD_DOCKER_BRIDGE_SOURCE, { mode: 0o700 });
-      const workspace = this.client.workspace(this.workspaceId);
+      const workspace = this.client.vm(this.workspaceId);
       const workload = (await workspace.workloads.list({ name: BRIDGE_WORKLOAD })).find(
         (item) => item.name === BRIDGE_WORKLOAD,
       );
@@ -351,7 +354,7 @@ export class CloudServerConnection {
 
   async resume(): Promise<void> {
     await this.options.beforeProvision?.();
-    const ws = this.client.workspace(this.workspaceId);
+    const ws = this.client.vm(this.workspaceId);
     const data = await ws.get();
     assertDockerWorkspaceOwner(data, this.options.namespace, this.workspaceId);
     if (isDockerWorkspaceRunning(data)) return;

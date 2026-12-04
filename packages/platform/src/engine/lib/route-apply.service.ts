@@ -22,8 +22,9 @@
  * failure logs and defers to the next deploy rather than failing the request.
  */
 
+import { registerProjectRoute } from "@repo/platform/engine/lib/project-route-registration";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import type { Deployment } from "@repo/db";
+import { repos, type Deployment } from "@repo/db";
 import type {
   EdgeProxyApi,
   Platform,
@@ -110,6 +111,8 @@ export interface RouteRegister {
   /** vercel.json `cleanUrls` / `trailingSlash`. Honoured for a `staticRoot` route only
    *  (registerRoute enforces that) — a proxied app's framework owns its URL shape. */
   cleanUrls?: boolean;
+  /** Missing static paths serve index.html unless explicitly disabled. */
+  spaFallback?: boolean;
   trailingSlash?: boolean;
   /**
    * Canonical redirect to another host instead of serving (see
@@ -144,6 +147,8 @@ export async function reconcileProjectRoutes(
     hostPortTarget?: HostPortTargetIdentity | null;
     /** Strict inventory for a pre-resolved routing target. */
     edgeProxy?: Pick<EdgeProxyApi, "listLoopbackUpstreamPortsStrict">;
+    /** The control plane's dashboard port; set only for the self-app's own routes. */
+    controlPlanePort?: number;
     registers?: RouteRegister[];
     removes?: RouteRemove[];
     /** Repair actions surface best-effort failures without rolling back saved routes. */
@@ -266,9 +271,15 @@ export async function reconcileProjectRoutes(
     // mutations need this context too: they create no new loopback publish, but
     // they are exactly when an obsolete durable claim becomes reclaimable.
     const hostPortTarget = resolved?.hostPortTarget ?? opts.hostPortTarget ?? null;
-    const edgeProxy = resolved?.platform.executor
-      ? edgeProxyFor(resolved.platform.executor, "openresty", { ours: true })
-      : (opts.edgeProxy ?? null);
+    const readEdgePorts = routing.listLoopbackUpstreamPortsStrict;
+    const edgeProxy = readEdgePorts
+      ? {
+          listLoopbackUpstreamPortsStrict: (options?: { refresh?: boolean }) =>
+            readEdgePorts.call(routing, options),
+        }
+      : resolved?.platform.executor
+        ? edgeProxyFor(resolved.platform.executor, "openresty", { ours: true })
+        : (opts.edgeProxy ?? null);
     const claimContext =
       hostPortTarget && edgeProxy ? { target: hostPortTarget, edgeProxy } : undefined;
 
@@ -318,6 +329,7 @@ export async function reconcileProjectRoutes(
           projectId: project.id,
           runtime: resolved?.platform.runtime ?? opts.runtime,
           publishes: loopbackGuard.publishes,
+          controlPlanePort: opts.controlPlanePort,
         });
       }
 
@@ -327,6 +339,11 @@ export async function reconcileProjectRoutes(
       // this string is interpolated into generated nginx config.
       const proxy = sanitizeProxySettings(project.routingConfig?.proxy);
       const successfulPublishes: ObservedLoopbackPublish[] = [];
+
+      const externalHosts = new Set(
+        (registers.length ? await repos.domain.listByProject(project.id) : [])
+          .filter(d => d.externalIngress).map(d => d.hostname),
+      );
 
       for (const r of removes) {
         await routing
@@ -349,16 +366,16 @@ export async function reconcileProjectRoutes(
         }
         const isWebhook = r.webhook ?? (!!webhookHost && r.hostname.toLowerCase() === webhookHost);
         try {
-          await routing.registerRoute({
+          await registerProjectRoute(project, routing, {
             domain: r.hostname,
-            tls: true,
+            tls: !externalHosts.has(r.hostname),
             // A custom domain's TLS is ours to terminate, so the edge must keep a :443
             // listener up for it even before its cert exists — otherwise HTTPS for it
             // falls through to the edge's 443 catch-all, which answers with a
             // domain-less placeholder cert and the branded not-found page, i.e. the
             // domain reads as unconfigured rather than pending (#308).
             // A free *.opsh.io host is fronted by Cloud's edge; not ours.
-            terminatesTlsLocally: r.isCustomDomain,
+            terminatesTlsLocally: r.isCustomDomain && !externalHosts.has(r.hostname),
             // Preserve the planned root behavior: paths only, static files,
             // or the resolved upstream.
             ...(r.notFound
@@ -373,6 +390,7 @@ export async function reconcileProjectRoutes(
             ...(r.redirects?.length ? { redirects: r.redirects } : {}),
             ...(r.headerRules?.length ? { headerRules: r.headerRules } : {}),
             ...(r.cleanUrls ? { cleanUrls: true } : {}),
+            ...(r.spaFallback === undefined ? {} : { spaFallback: r.spaFallback }),
             ...(r.trailingSlash === undefined ? {} : { trailingSlash: r.trailingSlash }),
             ...(r.redirectHost ? { redirectHost: r.redirectHost } : {}),
           });

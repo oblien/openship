@@ -28,8 +28,8 @@ import {
 } from "./mcp-access-templates";
 import type { PickerGrant } from "@/lib/api";
 
-const CTX = { githubAccounts: ["acme", "hydra"] };
-const NO_GH = { githubAccounts: [] };
+const CTX = { gitAccounts: ["acme", "hydra"].map(namespace => ({ provider: "github", namespace })) };
+const NO_GH = { gitAccounts: [] };
 
 const project = (id: string, ...permissions: PickerGrant["permissions"]): PickerGrant => ({
   resourceType: "project",
@@ -669,5 +669,26 @@ describe("the digest answers the file-contents question", () => {
     const d = capabilityDigest({ template: "custom", readOnly: false, grants: [] });
     expect(d.can).not.toContain("readSource");
     expect(d.cannot).not.toContain("notReadSource");
+  });
+});
+
+describe("capability grants", () => {
+  const domainsOnly: PickerGrant = {
+    resourceType: "project",
+    resourceId: "p1",
+    permissions: ["domains:read", "domains:write", "domains:delete"],
+  };
+
+  it("a capability-only row states no level, and lists its capabilities", () => {
+    const [row] = summaryRows([domainsOnly]);
+    expect(row).toMatchObject({ level: null, capabilities: ["domains:read", "domains:write", "domains:delete"] });
+    expect(summaryGroups([row!])[0]!.sharedLevel).toBeNull();
+  });
+
+  it("counts capability writes as writes and domains:delete as a delete", () => {
+    const d = capabilityDigest(sel({ grants: [domainsOnly] }));
+    expect(d.can).toContain("operatePickedProjects");
+    expect(d.cannot).not.toContain("notDelete");
+    expect(readOnlyContradictions(sel({ grants: [domainsOnly], readOnly: true })).writes).toBe(1);
   });
 });

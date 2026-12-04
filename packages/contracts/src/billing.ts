@@ -1,3 +1,5 @@
+import { ManagementBillingOperationSchemas, ManagementPricingSchema } from "./management-billing";
+import { MailPricingSchema } from "./managed-mail";
 import { Type, type Static } from "@sinclair/typebox";
 import { PLAN_IDS, RESOURCE_TIER_ORDER, WORKLOAD_TYPES } from "@repo/core";
 import { BillingScopeSchema, CreateSubscriptionBody, CreateTopupBody, CustomServerResourcesSchema, PreviewSubscriptionChangeBody, ConfirmSubscriptionChangeBody, SubscriptionChangeScopeSchema } from "./billing-inputs";
@@ -43,6 +45,7 @@ const namespaceResourceLimits = Type.Object({
 const resourceRange = Type.Object({ min: Type.Integer(), max: Type.Integer(), step: Type.Integer() });
 const planConfiguration = Type.Optional(Type.Union([Type.Literal("preset"), Type.Literal("custom")]));
 export const BillingCustomQuoteSchema = Type.Object({
+  interval: Type.Optional(Type.Union([Type.Literal("monthly"), Type.Literal("annual")])),
   basePlanTierId: tier,
   resources: CustomServerResourcesSchema,
   reference: Type.String(),
@@ -53,34 +56,21 @@ export const BillingCustomQuoteSchema = Type.Object({
 });
 export const BillingPlansSchema = Type.Object({
   provider: Type.Optional(Type.Literal("oblien")),
+  management: Type.Optional(ManagementPricingSchema),
+  mail: Type.Optional(MailPricingSchema),
   locale: Type.String(), annual: Type.Object({ enabled: Type.Boolean(), monthsFree: Type.Number() }),
   ui: Type.Record(Type.String(), Type.String()),
-  computePricing: Type.Optional(Type.Object({
-    tariffId: Type.String(), currency: Type.Literal("usd"),
-    creditsPerDollar: Type.Number(), paygCapPercent: Type.Number(),
-    usage: Type.Object({ activeVcpuHourCents: Type.Number(), reservedGiBHourCents: Type.Number(), retainedGiBMonthCents: Type.Number(), monthHours: Type.Number() }),
-    network: Type.Object({ managedProxyGiBCents: Type.Number(), minimumTopupCents: Type.Number() }),
-    retentionDays: Type.Number(), paygCheckoutAvailable: Type.Boolean(),
-  })),
   custom: Type.Optional(Type.Object({
     resources: Type.Object({ cpuCores: resourceRange, memoryMb: resourceRange, diskGb: resourceRange }),
     extraMonthlyCents: Type.Object({ cpuCore: Type.Integer(), memoryGb: Type.Integer(), diskGb: Type.Integer() }),
+    extraAnnualCents: Type.Optional(Type.Object({ cpuCore: Type.Integer(), memoryGb: Type.Integer(), diskGb: Type.Integer() })),
   })),
-  payg: Type.Optional(Type.Object({
-    version: Type.Integer({ minimum: 1 }),
-    creditPackagesCents: Type.Array(Type.Integer({ minimum: 1 }), { minItems: 1 }),
-    tiers: Type.Array(Type.Object({
-      id: Type.String({ pattern: "^tier_[1-9]\\d*$" }),
-      level: Type.Integer({ minimum: 1 }),
-      minimumFundingCents: Type.Integer({ minimum: 1 }),
-      pool: Type.Object({
-        cpuCores: Type.Integer({ minimum: 1 }), memoryMb: Type.Integer({ minimum: 1 }),
-        diskGb: Type.Integer({ minimum: 1 }), servers: Type.Integer({ minimum: 1 }),
-      }, { additionalProperties: false }),
-    }, { additionalProperties: false }), { minItems: 1 }),
-  }, { additionalProperties: false })),
   plans: Type.Array(Type.Object({
-    id: tier, name: Type.String(), description: Type.String(), popular: Type.Boolean(),
+    includedMail: Type.Optional(Type.Object({
+      recipients: Type.Integer(), dailyRecipients: Type.Integer(), domains: Type.Integer(),
+      mailboxes: Type.Integer(), storageMB: Type.Integer(),
+    })),
+    id: tier, availableForPurchase: Type.Optional(Type.Boolean()), name: Type.String(), description: Type.String(), popular: Type.Boolean(),
     billingMode: Type.Optional(Type.Union([Type.Literal("monthly"), Type.Literal("metered")])),
     configuration: planConfiguration,
     offerReference: Type.Optional(Type.String()),
@@ -148,6 +138,9 @@ export const BillingPendingCheckoutSchema = Type.Object({
   interval: Type.Union([Type.Literal("monthly"), Type.Literal("annual"), Type.Null()]),
   state: Type.Union((["open", "unconfirmed", "processing", "canceling", "unavailable"] as const).map(value => Type.Literal(value))),
   canResume: Type.Boolean(), canCancel: Type.Boolean(),
+  cancelUnavailableReason: Type.Optional(Type.Union([
+    Type.Literal("provider_unavailable"), Type.Literal("unsupported"),
+  ], { description: "Why an open payment cannot currently be canceled. A failed provider read is distinct from a checkout without supported cancellation." })),
 });
 export const BillingPendingCheckoutsSchema = Type.Object({ items: Type.Array(BillingPendingCheckoutSchema) });
 export const BillingCheckoutActionInputSchema = Type.Object({
@@ -222,8 +215,11 @@ export const BillingPublicSchemas = {
   listPlans: { action: "read", input: Type.Object({ locale: Type.Optional(Type.String({ maxLength: 512 })) }), optionalInput: true, output: BillingPlansSchema },
 } as const satisfies Record<string, ResourceOperationSchema>;
 export const BillingOperationSchemas = {
+  ...ManagementBillingOperationSchemas,
   ...ActionBillingOperationSchemas,
-  quoteCustomPlan: { action: "read", input: CustomServerResourcesSchema, output: BillingCustomQuoteSchema },
+  quoteCustomPlan: { action: "read", input: Type.Object({ ...CustomServerResourcesSchema.properties,
+    interval: Type.Optional(Type.Union([Type.Literal("monthly"), Type.Literal("annual")])),
+  }, { additionalProperties: false }), output: BillingCustomQuoteSchema },
   listCheckouts: { action: "read", input: BillingScopeSchema, optionalInput: true, output: BillingPendingCheckoutsSchema },
   resumeCheckout: { action: "write", input: BillingCheckoutActionInputSchema, output: BillingCheckoutActionResultSchema },
   cancelCheckout: { action: "admin", input: BillingCheckoutActionInputSchema, output: BillingCheckoutActionResultSchema },

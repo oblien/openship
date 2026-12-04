@@ -1,3 +1,4 @@
+import { isCustomerServer } from "../billing/management.service";
 /**
  * Apps catalog + one-click installer.
  *
@@ -13,6 +14,10 @@ import { randomBytes, createHmac } from "node:crypto";
 export { installServicePorts, serviceRoutingPatch, type InstallAppRoute } from "@repo/core";
 import {
   getAppManagement,
+  appGpuRequirement,
+  resolveAppGpuMode,
+  appServiceGpuConfig,
+  appGpuEnvironment,
   getAppEndpoints,
   declaredServiceRoutes,
   defaultAppRouteLabel,
@@ -115,6 +120,8 @@ export async function getAppCatalog(ctx: RequestContext) {
     // What the app needs from the machine — the wizard shows it against the
     // chosen destination's real capacity as an advisory recommendation.
     minResources: t.minResources,
+    gpu: appGpuRequirement(t),
+    supportsCloud: t.supportsCloud ?? true,
     // A per-org user-uploaded app — always unverified; dashboard shows the warning.
     custom: !!t.custom,
     // Not installable this version → dashboard dims it + blocks the click.
@@ -160,7 +167,7 @@ export async function getAppHostFit(
     fit: { ok: true },
   };
 
-  if (env.CLOUD_MODE && template?.kind === "template") {
+  if (env.CLOUD_MODE && template?.kind === "template" && !await isCustomerServer(ctx.organizationId, target.serverId)) {
     const configuration = await appCloudConfiguration(
       ctx.organizationId,
       template,
@@ -387,14 +394,70 @@ export async function installApp(
     return { kind: "flow", flowHref: template.flowHref ?? "/" };
   }
 
-  assertInstallRoutes(template, input.routes);
+  // Resolve config values. Secrets sharing a `generateGroup` get ONE generated
+  // value (e.g. a DB password that must match across two services).
+  const groupSecret = new Map<string, string>();
+  // Pre-generate every grouped secret so generate:"jwt" fields can sign with
+  // them regardless of field order (the JWT secret must exist before the keys).
+  for (const field of template.configFields ?? []) {
+    if (field.generate === "secret" && field.generateGroup && !groupSecret.has(field.generateGroup)) {
+      groupSecret.set(field.generateGroup, generateSecret());
+    }
+  }
+  const valueFor = (field: AppConfigField): string => {
+    if (field.generate === "secret") {
+      if (field.generateGroup) {
+        const existing = groupSecret.get(field.generateGroup);
+        if (existing) return existing;
+        const secret = generateSecret();
+        groupSecret.set(field.generateGroup, secret);
+        return secret;
+      }
+      return generateSecret();
+    }
+    if (field.generate === "jwt") {
+      const secret = field.jwtSecretGroup ? groupSecret.get(field.jwtSecretGroup) : undefined;
+      if (!secret || !field.jwtRole) return "";
+      return signHs256Jwt(secret, field.jwtRole);
+    }
+    return input.config?.[field.key] ?? field.default ?? "";
+  };
+
+  // Resolve each field's final value EXACTLY once (a non-grouped secret would
+  // otherwise differ between the env write and the file substitution below).
+  const resolved = new Map<string, string>();
+  for (const field of template.configFields ?? []) resolved.set(field.key, valueFor(field));
+
+  // Inline generated config values (`{{config:KEY}}`) now — in both service env
+  // and mounted files — while leaving `{{publicUrl:…}}` for deploy-time. This
+  // lets a service env embed a generated secret it can't otherwise interpolate
+  // (e.g. a full `postgres://user:PASSWORD@db/…` connection URL).
+  const inlineConfig = (s: string): string =>
+    s.replace(CONFIG_TOKEN_RE, (_m, k) => resolved.get(k) ?? "");
+
+  // Resolve the same specs for route validation, fresh rows and draft repair.
+  // Never mutate the catalog template shared by other installations.
+  const serviceSpecs = (template.services ?? []).map(service => ({
+    ...service, ports: service.ports?.map(inlineConfig),
+  }));
+  assertInstallRoutes({ services: serviceSpecs }, input.routes);
 
   let workspaceId: string | undefined;
   // Linked Cloud servers retain their workspace on self-hosted control planes
   // too. Draft adoption must use the same owner as project creation.
-  const placement = env.CLOUD_MODE
+  const customerTarget = await isCustomerServer(ctx.organizationId, input.serverId);
+  const localPlacement = input.serverId
+    ? await workspaceForServer(ctx.organizationId, input.serverId)
+    : null;
+  const cloudTarget = (env.CLOUD_MODE && !customerTarget) || !!localPlacement?.workspace;
+  // Default Cloud placement may create the initial workspace. Refuse unsupported
+  // apps and GPU requests before invoking that write path.
+  if (template.supportsCloud === false && cloudTarget)
+    throw new AppError("This app supports self-hosted servers only. Choose a connected self-hosted server.", 400, "APP_CLOUD_UNSUPPORTED");
+  const useGpu = resolveAppGpuMode(template, input.useGpu, cloudTarget);
+  const placement = env.CLOUD_MODE && !customerTarget
     ? await resolveCloudProjectServer(ctx.organizationId, input.serverId)
-    : input.serverId ? await workspaceForServer(ctx.organizationId, input.serverId) : null;
+    : localPlacement;
   if (placement?.workspace) {
     workspaceId = placement.workspace.id;
     input = { ...input, serverId: placement.server!.id };
@@ -404,7 +467,7 @@ export async function installApp(
   // `services` project with image-backed service rows, so it can never be
   // static — a static-only tier is refused here, at the moment the operator
   // clicks Install, rather than at the deploy that follows.
-  await assertPlanAllowsServices(ctx.organizationId, workspaceId);
+  await assertPlanAllowsServices(ctx.organizationId, workspaceId, input.serverId);
 
   // Gate the operator's CHOSEN routing before the first row is written: a free
   // *.opsh.io hostname only resolves behind the Cloud edge, so a disconnected
@@ -472,47 +535,6 @@ export async function installApp(
     project = created!;
   }
 
-  // Resolve config values. Secrets sharing a `generateGroup` get ONE generated
-  // value (e.g. a DB password that must match across two services).
-  const groupSecret = new Map<string, string>();
-  // Pre-generate every grouped secret so generate:"jwt" fields can sign with
-  // them regardless of field order (the JWT secret must exist before the keys).
-  for (const field of template.configFields ?? []) {
-    if (field.generate === "secret" && field.generateGroup && !groupSecret.has(field.generateGroup)) {
-      groupSecret.set(field.generateGroup, generateSecret());
-    }
-  }
-  const valueFor = (field: AppConfigField): string => {
-    if (field.generate === "secret") {
-      if (field.generateGroup) {
-        const existing = groupSecret.get(field.generateGroup);
-        if (existing) return existing;
-        const secret = generateSecret();
-        groupSecret.set(field.generateGroup, secret);
-        return secret;
-      }
-      return generateSecret();
-    }
-    if (field.generate === "jwt") {
-      const secret = field.jwtSecretGroup ? groupSecret.get(field.jwtSecretGroup) : undefined;
-      if (!secret || !field.jwtRole) return "";
-      return signHs256Jwt(secret, field.jwtRole);
-    }
-    return input.config?.[field.key] ?? field.default ?? "";
-  };
-
-  // Resolve each field's final value EXACTLY once (a non-grouped secret would
-  // otherwise differ between the env write and the file substitution below).
-  const resolved = new Map<string, string>();
-  for (const field of template.configFields ?? []) resolved.set(field.key, valueFor(field));
-
-  // Inline generated config values (`{{config:KEY}}`) now — in both service env
-  // and mounted files — while leaving `{{publicUrl:…}}` for deploy-time. This
-  // lets a service env embed a generated secret it can't otherwise interpolate
-  // (e.g. a full `postgres://user:PASSWORD@db/…` connection URL).
-  const inlineConfig = (s: string): string =>
-    s.replace(CONFIG_TOKEN_RE, (_m, k) => resolved.get(k) ?? "");
-
   // Resolve template files per service.
   const filesByService = new Map<string, { path: string; content: string }[]>();
   for (const f of template.files ?? []) {
@@ -545,7 +567,7 @@ export async function installApp(
   const varsByService = new Map<string, { key: string; value: string; isSecret: boolean }[]>();
 
   // The operator's routing, resolved once for the whole stack.
-  const routingPlan = planInstallRouting(template, project.slug ?? project.name, input.routes);
+  const routingPlan = planInstallRouting({ services: serviceSpecs }, project.slug ?? project.name, input.routes);
 
   // Rows the adopted draft already has. A fresh project has none, so the loop
   // below reduces to a plain seed.
@@ -561,23 +583,27 @@ export async function installApp(
   // Seed the compose service rows — or, on an adopted draft, re-apply the chosen
   // routing to the rows that already exist and seed only what's missing (a first
   // install that died part-way left the project with fewer rows than the template).
-  for (const svc of template.services ?? []) {
+  for (const svc of serviceSpecs) {
     const routing = routingPlan.get(svc.name) ?? { exposed: false, publicEndpoints: [] };
     const existingRow = rowByName.get(svc.name);
 
     if (existingRow) {
       // No `routes` in the request = no decision expressed; leave the draft's
       // stored routing alone rather than silently unrouting it.
-      if ((input.routes ?? []).length > 0) {
+      if ((input.routes ?? []).length > 0 || (svc.gpus && input.useGpu !== undefined)) {
         await updateService(ctx, project.id, existingRow.id, {
-          ...serviceRoutingPatch(routing),
-          ports: installServicePorts(
+          ...((input.routes ?? []).length > 0 ? serviceRoutingPatch(routing) : {}),
+          ...(svc.gpus && input.useGpu !== undefined ? {
+            advanced: useGpu ? appServiceGpuConfig(svc, true) : { gpus: null },
+            environment: appGpuEnvironment(svc, useGpu, existingRow.environment as Record<string, string>),
+          } : {}),
+          ...((input.routes ?? []).length > 0 ? { ports: installServicePorts(
             svc.name,
             svc.ports,
             input.routes,
             existingRow.ports as string[] | null,
             workspaceId ? "cloud" : "server",
-          ),
+          ) } : {}),
         });
       }
       continue;
@@ -609,7 +635,7 @@ export async function installApp(
         workspaceId ? "cloud" : "server",
       ),
       dependsOn: svc.dependsOn ? [...svc.dependsOn] : [],
-      environment: plainEnv,
+      environment: appGpuEnvironment({ ...svc, environment: plainEnv }, useGpu),
       volumes: svc.volumes ? [...svc.volumes] : [],
       command: svc.command,
       // Structured argv bypasses the `sh -c` wrap resolveComposeCmd applies to a
@@ -617,12 +643,26 @@ export async function installApp(
       commandArgv: svc.commandArgv ? [...svc.commandArgv] : undefined,
       restart: svc.restart,
       advanced: {
+        ...appServiceGpuConfig(svc, useGpu),
+        ...(svc.shmSize !== undefined ? { shmSize: svc.shmSize } : {}),
+        ...(svc.entrypointArgv ? { entrypoint: [...svc.entrypointArgv] } : {}),
         ...(svc.healthcheck ? { healthcheck: svc.healthcheck } : {}),
         ...(filesByService.get(svc.name)?.length
           ? { files: filesByService.get(svc.name) }
           : {}),
         ...(svc.build ? { build: resolveBuild(svc.build) } : {}),
         ...(svc.stopGracePeriod ? { stopGracePeriod: svc.stopGracePeriod } : {}),
+        // Advisory CPU/disk sizing is deliberately NOT installed, but swap
+        // behavior is a runtime guarantee rather than a recommendation — and
+        // Docker requires the memory cap that makes it enforceable.
+        ...(svc.resources?.swapDisabled
+          ? {
+              resources: {
+                memoryMb: svc.resources.memoryMb,
+                swapDisabled: true,
+              },
+            }
+          : {}),
       },
       // Routing is exactly what the operator chose — never the template's
       // `exposed` flag turned into a hostname.
@@ -654,7 +694,10 @@ export async function installApp(
     for (const [svcName, vars] of varsByService) {
       const serviceId = idByName.get(svcName);
       if (serviceId) {
-        await setServiceEnvVars(ctx, project.id, serviceId, { environment: "production", vars });
+        // A generated config field may also be referenced by a secretEnv key
+        // of the same name. The environment API rejects duplicate keys.
+        const uniqueVars = [...new Map(vars.map((variable) => [variable.key, variable])).values()];
+        await setServiceEnvVars(ctx, project.id, serviceId, { environment: "production", vars: uniqueVars });
       }
     }
   }
@@ -691,9 +734,10 @@ function inlinedConfigKeys(template: AppTemplate): ReadonlySet<string> {
     if (!text) return;
     for (const [, key] of text.matchAll(CONFIG_TOKEN_RE)) keys.add(key);
   };
-  // The four places `inlineConfig` is applied, and only those.
+  // Every surface that copies a resolved config value at installation.
   for (const svc of template.services ?? []) {
     for (const value of Object.values(svc.environment ?? {})) scan(value);
+    for (const port of svc.ports ?? []) scan(port);
     scan(svc.build?.dockerfile);
     for (const file of svc.build?.files ?? []) scan(file.content);
   }

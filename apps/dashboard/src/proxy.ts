@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PRODUCT_VIEW_COOKIE, PRODUCT_VIEW_HEADER } from "@/lib/product-view";
 import { authContinuationHref } from "@/lib/cloud-auth";
+import { parseThemeCookie, THEME_COOKIE, THEME_HEADER } from "@/lib/theme-cookie";
 
 // Cookie presence only — never proof of a valid session. Server-side
 // `getSession()` in (dashboard) layout is the real authoritative
@@ -8,6 +9,7 @@ import { authContinuationHref } from "@/lib/cloud-auth";
 // case to skip the layout fetch.
 
 const PUBLIC_ROUTES = [
+  "/r/",
   "/login",
   "/two-factor",
   "/register",
@@ -48,7 +50,7 @@ export function proxy(req: NextRequest) {
   // enforced by the API process, which returns 401 rather than a redirect.
   if (pathname.startsWith("/api/")) return NextResponse.next();
 
-  const isPublic = PUBLIC_ROUTES.some((r) => pathname.startsWith(r));
+  const isPublic = pathname === "/connections/callback" || PUBLIC_ROUTES.some((r) => pathname.startsWith(r));
   const hasCookie = req.cookies.getAll().some((c) => c.name.endsWith(SESSION_COOKIE_SUFFIX));
 
   if (!hasCookie && !isPublic) {
@@ -71,6 +73,12 @@ export function proxy(req: NextRequest) {
   const locale = req.cookies.get("openship-locale")?.value;
   if (locale) requestHeaders.set("x-openship-locale", locale);
 
+  // Forward the validated browser preference so SSR paints the chosen palette.
+  // Never accept a request header in place of an absent/invalid cookie.
+  requestHeaders.delete(THEME_HEADER);
+  const theme = req.cookies.get(THEME_COOKIE)?.value;
+  if (parseThemeCookie(theme)) requestHeaders.set(THEME_HEADER, theme!);
+
   // Same trick for the per-user product view (full platform vs Openship Mail).
   // The (dashboard) layout resolves the rail on the server so first paint is
   // already correct — reading it from an unreliable cookies() would flip the
@@ -82,5 +90,7 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\..*).*)"],
+  // API routes authenticate in the API process. Matching them here makes Next
+  // clone/buffer uploads, truncating the stream at its middleware body limit.
+  matcher: ["/((?!api(?:/|$)|_next/static|_next/image|favicon.ico|.*\\..*).*)"],
 };

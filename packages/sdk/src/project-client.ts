@@ -14,7 +14,7 @@ import {
   isProject,
   isProjectPage,
   isProjectHome,
-  RuntimeLogsInputSchema,
+  ProjectRuntimeLogsInputSchema,
   ServerLogsInputSchema,
   isEnsureProjectResult,
   type ProjectOperations,
@@ -67,6 +67,10 @@ export function createRemoteProjectOperations(
         path: (id) => path(id) + "/server-logs/stream-token",
       },
       recentServerLogs: { method: "GET", path: (id) => path(id) + "/server-logs/recent" },
+      getEdgePages: { method: "GET", path: (id) => path(id) + "/edge-pages" },
+      updateEdgePages: { method: "PUT", path: (id) => path(id) + "/edge-pages" },
+      listRouteProtection: { method: "GET", path: (id) => path(id) + "/route-protection", envelope: "data" },
+      changeRouteProtection: { method: "PUT", path: (id) => path(id) + "/route-protection", envelope: "data" },
       listRouteRules: { method: "GET", path: (id) => path(id) + "/route-rules", envelope: "rules" },
       createRouteRule: {
         method: "POST",
@@ -136,6 +140,18 @@ export function createRemoteProjectOperations(
       listDeployments: { method: "GET", path: (id) => path(id) + "/deployments" },
       deploymentSession: { method: "POST", path: (id) => path(id) + "/deployment-session" },
       clearBuildCache: { method: "POST", path: (id) => path(id) + "/clear-build" },
+      buildCacheMigration: {
+        method: "POST",
+        path: (id) => path(id) + "/build-cache/migration",
+        envelope: "data",
+      },
+      configurePreviews: { method: "POST", path: (id) => path(id) + "/previews", envelope: "data" },
+      listPreviews: { method: "GET", path: (id) => path(id) + "/previews", envelope: "data" },
+      migrateCommandEnvironment: {
+        method: "POST",
+        path: (id) => path(id) + "/env/migrate-commands",
+        envelope: "data",
+      },
       getRollbackCapacity: {
         method: "GET",
         path: (id) => path(id) + "/rollback-capacity",
@@ -165,6 +181,7 @@ export function createRemoteProjectOperations(
       },
       listEnvVars: { method: "GET", path: (id) => path(id) + "/env", envelope: "data" },
       mergeEnvVars: { method: "PATCH", path: (id) => path(id) + "/env" },
+      revealEnv: { method: "POST", path: (id) => path(id) + "/env-reveal", envelope: "environment" },
       getResources: { method: "GET", path: (id) => path(id) + "/resources", envelope: "data" },
       getClusterWorkload: { method: "GET", path: (id) => path(id) + "/cluster", envelope: "data" },
       listClusterDatabases: {
@@ -266,6 +283,9 @@ export function createRemoteProjectOperations(
       disable: { method: "POST", path: (id) => path(id) + "/disable" },
       retryRouting: { method: "POST", path: (id) => path(id) + "/routing/retry" },
       runtimeLogs: { method: "GET", path: (id) => path(id) + "/logs", envelope: "data" },
+      getRuntimeRoles: { method: "GET", path: (id) => path(id) + "/roles", envelope: "data" },
+      getRuntimeRoleConfiguration: { method: "GET", path: (id) => path(id) + "/roles/configuration", envelope: "data" },
+      configureRuntimeRoles: { method: "POST", path: (id) => path(id) + "/roles/configuration", envelope: "data" },
       getCloneToken: { method: "GET", path: (id) => path(id) + "/clone-token" },
       updateCloneToken: { method: "PATCH", path: (id) => path(id) + "/clone-token" },
       deletionPreview: {
@@ -298,9 +318,12 @@ export function createRemoteProjectOperations(
       });
     },
     async *streamRuntimeLogs(id, command = {}, options = {}) {
-      const input = parseInput(RuntimeLogsInputSchema, command);
+      const input = parseInput(ProjectRuntimeLogsInputSchema, command);
       const url = http.url(path(id) + "/logs/stream");
       if (input.tail !== undefined) url.searchParams.set("tail", String(input.tail));
+      if (input.role !== undefined) url.searchParams.set("role", input.role);
+      if (input.replica !== undefined) url.searchParams.set("replica", String(input.replica));
+      if (input.deploymentId !== undefined) url.searchParams.set("deploymentId", input.deploymentId);
       yield* http.events(url.href, { signal: options.signal });
     },
     async *streamServerLogs(id, command = {}, options = {}) {

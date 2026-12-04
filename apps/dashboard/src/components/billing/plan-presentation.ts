@@ -1,3 +1,5 @@
+import type { Dictionary } from "@/i18n";
+import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
 import type { ApiPlan } from "./PricingCards";
 
 /** Offer choices use the saved purchase, not today's tier name or price.
@@ -14,7 +16,7 @@ export function serverPlanChoices({ plans, currentOffer, interval, allocatedDisk
   const available = plans.filter(plan => {
     const amount = plan.price[interval];
     const disk = plan.resourceLimits?.max_total_disk_gb;
-    return amount != null && amount > 0 && (minimumDisk <= 0 || (disk != null && disk >= minimumDisk));
+    return plan.availableForPurchase !== false && amount != null && amount > 0 && (minimumDisk <= 0 || (disk != null && disk >= minimumDisk));
   });
   const matchesCurrent = (plan: ApiPlan) => {
     if (!currentOffer || currentOffer.configuration === "custom" || plan.id !== currentOffer.id || plan.price[interval] !== price) return false;
@@ -44,4 +46,40 @@ export function planCapacity(plan: ApiPlan) {
   if (cpu === null || ram === null || disk === null || ![cpu, ram, disk].every(Number.isFinite))
     return null;
   return { cpu, memoryGb: ram / 1024, diskGb: disk };
+}
+
+export function mailAccountProduct(data: ManagedMailSummary | null | undefined) {
+  return data?.product ?? (data?.mailboxPlan === null ? "sending" : "mailboxes");
+}
+
+export function mailServiceLabel(
+  product: ManagedMailSummary["product"],
+  placement: NonNullable<ManagedMailSummary["service"]>["placement"] | undefined,
+  copy: Dictionary["emails"]["cloudClient"],
+) {
+  if (product === "sending") return copy.apiTitle;
+  if (placement === "dedicated" || product === "dedicated") return copy.dedicatedTitle;
+  return placement === "standard" ? copy.sharedTitle : copy.mailboxesLabel;
+}
+
+export function mailPlanLabel(name: ManagedMailSummary["plan"] | undefined, included: string) {
+  return name === "included"
+    ? included
+    : name
+      ? name[0]!.toUpperCase() + name.slice(1)
+      : "OpenShip Mail";
+}
+
+export function mailPlanFacts(
+  limits: { recipients: number; domains: number; mailboxes?: number | null; storageGB?: number },
+  copy: Dictionary["emails"]["cloudClient"],
+  locale: string,
+) {
+  const facts = [
+    [copy.recipientsLabel, limits.recipients.toLocaleString(locale)],
+    [copy.domainsLabel, limits.domains.toLocaleString(locale)],
+  ];
+  if (limits.mailboxes != null) facts.push([copy.mailboxesLabel, limits.mailboxes.toLocaleString(locale)]);
+  if (limits.storageGB != null) facts.push([copy.storageLabel, limits.storageGB.toLocaleString(locale) + " GB"]);
+  return facts;
 }

@@ -19,6 +19,7 @@ import auth from "./locales/en/auth.json";
 import dashboard from "./locales/en/dashboard.json";
 import settings from "./locales/en/settings.json";
 import servers from "./locales/en/servers.json";
+import referrals from "./locales/en/referrals.json";
 import billing from "./locales/en/billing.json";
 import library from "./locales/en/library.json";
 import onboarding from "./locales/en/onboarding.json";
@@ -40,12 +41,14 @@ import issues from "./locales/en/issues.json";
 import autoDns from "./locales/en/autoDns.json";
 import support from "./locales/en/support.json";
 import actions from "./locales/en/actions.json";
+import ingress from "./locales/en/ingress.json";
 
 /** The base (English) dictionary — bundled, used as the type + fallback. */
-export const baseDictionary = { brand, auth, dashboard, settings, servers, billing, library, onboarding, deploy, deployments, importProject, projects, projectSettings, projectDetail, emails, emailsAdmin, chrome, overview, widgets, misc, migration, jobs, issues, autoDns, support, actions };
+export const baseDictionary = { brand, auth, dashboard, settings, servers, billing, referrals, library, onboarding, deploy, deployments, importProject, projects, projectSettings, projectDetail, emails, emailsAdmin, chrome, overview, widgets, misc, migration, jobs, issues, autoDns, support, actions, ingress };
 export type Dictionary = typeof baseDictionary;
 
-export const locales = ["en", "ar", "es", "fr", "de", "pt", "ja", "zh", "tr", "ru"] as const;
+export { APP_LOCALES as locales } from "@repo/core";
+import { APP_LOCALES as locales } from "@repo/core";
 export type Locale = (typeof locales)[number];
 export const defaultLocale: Locale = "en";
 export const LOCALE_COOKIE = "openship-locale";

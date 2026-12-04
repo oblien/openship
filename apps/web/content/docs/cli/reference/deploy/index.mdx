@@ -8,11 +8,15 @@ See the [workflow guide](/docs/cli/deploy) for examples. Global flags such as `-
 
 ## openship deploy
 
-Trigger a deployment for the current project
+Deploy a project or upload local source without a Git connection
 
 ```text
-openship deploy [options]
+openship deploy [options] [path]
 ```
+
+| Argument | Meaning |
+| --- | --- |
+| `path` | Upload this source directory (defaults to the current directory with --folder) |
 
 | Option | Meaning |
 | --- | --- |
@@ -24,6 +28,7 @@ openship deploy [options]
 | `--service-ids <ids>` | Comma-separated service IDs to deploy (smart routing) |
 | `--smart-route` | Rebuild only services changed since the active deploy |
 | `--refresh` | Re-apply current env to the active deploy (no git pull, no rebuild) |
+| `--accept-compose-changes` | Accept the current Compose source as reviewed for this deploy |
 | `--folder` | Upload the current folder as source (also works inside a Git repository) |
 | `--name <name>` | Project name for a folder (non-git) deploy (defaults to the directory name) |
 | `--server <id>` | Registered server ID (see `openship server list`) |

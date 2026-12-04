@@ -28,7 +28,34 @@ const certificate = {
   health: null,
 };
 
+it("submits mail to the OpenShip endpoint with a bearer key and no workspace configuration", async () => {
+  const input = { from: "hello@team.test", fromName: "Team Support", to: ["reader@example.test"], subject: "Welcome", text: "Hi", idempotencyKey: "welcome-01" };
+  const receipt = { id: "m_1", state: "queued", reason: null };
+  const client = new OpenshipClient({
+    baseUrl: "https://controller.example.test",
+    token: "opsh_pat_fixture",
+    fetch: async (url, options) => {
+      expect(url).toBe("https://controller.example.test/api/mail/send");
+      expect(options?.method).toBe("POST");
+      expect(new Headers(options?.headers).get("authorization")).toBe("Bearer opsh_pat_fixture");
+      expect(JSON.parse(String(options?.body))).toEqual(input);
+      return Response.json(receipt, { status: 202 });
+    },
+  });
+  expect(await client.mail.send(input)).toEqual(receipt);
+});
+
 describe("mail administration uses the existing authenticated controller", () => {
+  it("uses shared Fail2ban contracts and rejects option injection before any HTTP request", async () => {
+    const f = fixture((url) => Response.json(url.pathname.endsWith("status") ? { jails: [], details: {}, checkedAt: "2026-11-06T08:00:00Z", canManage: true } : { success: true, output: "1" }));
+    await f.ship.mail.fail2banStatus("srv/one", { jail: "postfix" });
+    expect(f.calls[0].url.pathname).toBe("/control/api/mail/admin/srv%2Fone/fail2ban/status");
+    expect(f.calls[0].url.search).toBe("?jail=postfix");
+    await f.ship.mail.fail2banBan("srv/one", { ip: "2001:db8::7", jail: "postfix" });
+    expect(JSON.parse(f.calls[1].request.body as string)).toEqual({ ip: "2001:db8::7", jail: "postfix" });
+    await expect(f.ship.mail.fail2banUnban("srv/one", { ip: "--all" })).rejects.toThrow();
+    expect(f.calls).toHaveLength(2);
+  });
   it("preserves scope and encoding and sends destructive flags as query parameters", async () => {
     const f = fixture(() => Response.json({ ok: true, mode: "soft" }));
     await f.ship.mail.removeMailbox("srv/one", "user+ops@example.com", { hard: false });

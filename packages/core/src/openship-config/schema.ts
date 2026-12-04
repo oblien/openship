@@ -8,8 +8,8 @@
  *
  * This is the typed shape. `parse.ts` validates/coerces raw JSON into it; the
  * published JSON Schema (for editor autocomplete) is generated from the same
- * field set. Every field maps 1:1 to an existing API option — see the docs
- * reference page for the mapping table.
+ * field set. Deployment fields map to existing API options; `display` only
+ * describes the public deploy-button preview.
  */
 
 import type { StackId, StackRole } from "../stacks";
@@ -117,7 +117,10 @@ export interface OpenshipService {
   readiness?: OpenshipReadiness;
   /** Per-service cpu/memory caps, overriding the top-level `resources` field by
    *  field. Parity with compose `mem_limit` / `deploy.resources.limits`, which
-   *  the compose parser now honors. `0` = no limit. */
+   *  the compose parser now honors. `0` = no limit.
+   *
+   *  `swapDisabled` runs this service's container with no swap and requires a
+   *  positive effective memory limit (its own or the project default). */
   resources?: OpenshipResources;
 }
 
@@ -151,13 +154,25 @@ export interface OpenshipResources {
   cpuCores?: number;
   memoryMb?: number;
   diskMb?: number;
+  /** Service-only: run the container with no swap (requires positive memoryMb). */
+  swapDisabled?: boolean;
+}
+
+export interface OpenshipDisplay {
+  name?: string;
+  /** Repository-relative PNG, JPEG, WebP or SVG. Never a URL or inline markup. */
+  logo?: string;
 }
 
 export interface OpenshipConfig {
+  /** Optional presentation metadata; does not change deployment configuration. */
+  display?: OpenshipDisplay;
   // ── Build ──
   framework?: StackId;
   packageManager?: string;
   rootDirectory?: string;
+  /** Push-only repo-relative path overrides. Root build configuration still triggers deployment. */
+  autoDeployPaths?: { include?: string[]; exclude?: string[] };
   /**
    * Where the compose file lives, when it isn't at the project root — either the
    * file itself (`"deploy/stack.yml"`, which also covers non-standard filenames)

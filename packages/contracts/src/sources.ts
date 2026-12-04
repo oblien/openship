@@ -1,11 +1,22 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { BuildServiceInput } from "./deployment-inputs";
-import { EnsureProjectBody } from "./project-inputs";
+import { EnsureProjectBody, FolderSessionBody } from "./project-inputs";
 import { EnvRevealKeysSchema, type SourceScanOptions } from "./env-reveal";
 
 export type CodeSource = { type: "directory"; path: string } | { type: "files"; files: Readonly<Record<string, string | Uint8Array>> };
 export interface StageSourceInput { source: CodeSource; projectId?: string; serverId?: string; name?: string; stack?: string; packageManager?: string }
+
+/** Small UTF-8 source trees can travel over JSON, including authenticated MCP. */
+export const MAX_SOURCE_FILES_BODY_BYTES = 4_000_000;
+export const SourceFilesBody = Type.Object({
+  ...FolderSessionBody.properties,
+  files: Type.Record(Type.String(), Type.String(), {
+    minProperties: 1,
+    maxProperties: 10_000,
+    description: "Relative POSIX file paths mapped to UTF-8 contents. The complete JSON body must fit within 4MB. Use the archive upload for larger trees or binary files.",
+  }),
+}, { additionalProperties: false });
 export const StagedSourceSchema = Type.Object({
   serverId: Type.Optional(Type.String()),
   workspaceId: Type.Optional(Type.String()),
@@ -32,6 +43,9 @@ export const SourceScanSchema = Type.Object({
   composePath: Type.Optional(Type.String()), volumes: EnsureProjectBody.properties.volumes,
   routing: EnsureProjectBody.properties.routingConfig,
   releaseCommands: EnsureProjectBody.properties.releaseCommands,
+  roles: EnsureProjectBody.properties.roles,
+  /** Detected suggestions only; never enabled by scanning a source. */
+  rolePresets: EnsureProjectBody.properties.roles,
   services: Type.Optional(Type.Array(Type.Object({
     ...BuildServiceInput.properties,
     commandArgv: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Null()])),

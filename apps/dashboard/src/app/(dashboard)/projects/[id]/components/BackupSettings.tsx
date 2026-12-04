@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "@repo/ui/icons";
+import { FeatureIllustration } from "@repo/ui/illustrations";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import {
@@ -16,7 +17,6 @@ import { Button } from "@/components/ui/button";
 import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
 import { CreateDestinationModal } from "@/components/backup/CreateDestinationModal";
 import { PolicyEditor } from "@/components/backup/PolicyEditor";
-import { BackupIllustration } from "@/components/backup/BackupIllustration";
 import { BackupRunCard } from "@/components/backup/BackupRunCard";
 import { BackupStatusChip } from "@/components/backup/BackupStatusChip";
 import { RestoreWizard } from "@/components/backup/RestoreWizard";
@@ -312,6 +312,8 @@ export function BackupSettings(): React.JSX.Element {
   const liveRunIds = trackedRunIds.filter((id) => !dismissedRunIds.has(id));
   const scopeName = (serviceId: string | null) =>
     scopes.find((scope) => scope.serviceId === serviceId)?.serviceName ?? b.overview.serviceBackup;
+  const runName = (run: BackupRun) =>
+    run.sourceKind === "project" ? projectData.name : scopeName(run.serviceId);
 
   return (
     <div className="space-y-5">
@@ -388,7 +390,10 @@ export function BackupSettings(): React.JSX.Element {
                 <SectionHeading title={b.recent.title} description={b.recent.description} />
                 {recentRuns.length === 0 ? (
                   <div className="flex flex-1 flex-col items-center justify-center px-5 py-8 text-center">
-                    <BackupIllustration />
+                    <FeatureIllustration
+                      name="backups-restore"
+                      className="illustration-color mb-4 h-auto w-20"
+                    />
                     <p className="text-sm font-medium text-foreground">{b.recent.empty}</p>
                     <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
                       {b.recent.emptyHint}
@@ -423,7 +428,7 @@ export function BackupSettings(): React.JSX.Element {
                             <tr key={run.id} className="transition-colors hover:bg-muted/20">
                               <td className="max-w-[240px] px-5 py-3.5">
                                 <div className="flex items-center gap-1.5 font-medium text-foreground">
-                                  <span className="truncate">{scopeName(run.serviceId)}</span>
+                                  <span className="truncate">{runName(run)}</span>
                                   {protectedRun && (
                                     <Icon
                                       name="lock"
@@ -517,7 +522,7 @@ export function BackupSettings(): React.JSX.Element {
                                       });
                                     }}
                                     title={b.recent.viewDetails}
-                                    aria-label={`${b.recent.viewDetails}: ${scopeName(run.serviceId)}`}
+                                    aria-label={`${b.recent.viewDetails}: ${runName(run)}`}
                                   >
                                     <Icon name="activity" className="size-3.5" />
                                   </Button>
@@ -576,7 +581,7 @@ export function BackupSettings(): React.JSX.Element {
                         runId={runId}
                         initial={run}
                         visible={!dismissedRunIds.has(runId)}
-                        serviceName={run ? scopeName(run.serviceId) : undefined}
+                        serviceName={run ? runName(run) : undefined}
                         onUpdate={updateRun}
                       />
                     );
@@ -783,7 +788,11 @@ export function BackupSettings(): React.JSX.Element {
       {restoreFromRun && (
         <RestoreWizard
           sourceRun={restoreFromRun}
-          serviceName={restoreFromRun.serviceId ? scopeName(restoreFromRun.serviceId) : undefined}
+          serviceName={
+            restoreFromRun.sourceKind === "project" || restoreFromRun.serviceId
+              ? runName(restoreFromRun)
+              : undefined
+          }
           onClose={() => {
             setRestoreFromRun(null);
             void reload();

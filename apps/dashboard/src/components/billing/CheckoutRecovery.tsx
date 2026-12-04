@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { cloudSpaceHref } from "@/lib/cloud-spaces";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { BillingCheckoutActionResult, BillingPendingCheckout } from "@repo/contracts";
@@ -13,11 +14,13 @@ import { billingApi } from "@/lib/api/billing";
 import { getApiErrorCode, getApiErrorMessage } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
-import { scopedBillingHref } from "@/lib/billing-links";
-import { beginCheckoutNavigation } from "@/lib/checkout-navigation";
+import { newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
+import { navigateToCheckout } from "@/lib/checkout-navigation";
+import { invalidatePayments } from "@/lib/billing-events";
 import { ManagedServerActionFeedback } from "@/components/servers/managed/ManagedServerActionFeedback";
 import { useManagedServerActions } from "@/components/servers/managed/useManagedServerActions";
 import { useBillingScope } from "./BillingWorkspaceContext";
+import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
 
 interface RecoveryProps {
   workspaceId?: string;
@@ -26,25 +29,6 @@ interface RecoveryProps {
   onCheckoutStarted?: (url: string) => void;
   onServerRemoved?: (workspaceId: string) => void;
   onChoosePlan?: () => void;
-}
-
-/** Always accessible from Billing, including servers which have never been paid for. */
-export function PendingPaymentsButton({ workspaceId }: { workspaceId?: string }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button variant="secondary" onClick={() => setOpen(true)}>
-        <Icon name="credit-card" className="size-4" aria-hidden="true" />
-        {t.billing.pendingPayments.title}
-      </Button>
-      <CheckoutRecoveryDialog
-        isOpen={open}
-        workspaceId={workspaceId}
-        onClose={() => setOpen(false)}
-      />
-    </>
-  );
 }
 
 export function CheckoutRecoveryDialog({
@@ -103,48 +87,29 @@ export function PendingCheckoutsPanel(props: RecoveryProps & { titleId?: string 
   const { data: session, isPending } = useSession();
   const cloudKey = useCloudResourceKey();
   const { organizationId } = useBillingScope();
+  const shared = usePendingCheckouts();
   if (isPending || (organizationId && organizationId !== session?.session.activeOrganizationId))
     return null;
   const owner = `${cloudKey}:${session?.user.id ?? "local"}:${session?.session.activeOrganizationId ?? ""}`;
-  return <CheckoutList key={`${owner}:${props.workspaceId ?? "all"}`} {...props} />;
+  if (shared && shared.workspaceId === props.workspaceId)
+    return <CheckoutList key={`${owner}:${props.workspaceId ?? "all"}`} {...props} />;
+  return (
+    <PendingCheckoutsProvider workspaceId={props.workspaceId}>
+      <CheckoutList {...props} />
+    </PendingCheckoutsProvider>
+  );
 }
 
 function CheckoutList({ titleId, ...props }: RecoveryProps & { titleId?: string }) {
   const { t } = useI18n();
   const copy = t.billing.pendingPayments;
-  const [items, setItems] = useState<BillingPendingCheckout[]>([]);
-  const [closed, setClosed] = useState<Set<string>>(() => new Set());
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const mounted = useRef(false);
-  const revision = useRef(0);
+  const checkouts = usePendingCheckouts()!;
+  const { items, count, loading, error, refresh, markCleared } = checkouts;
   const onCleared = useRef(props.onCleared);
   onCleared.current = props.onCleared;
-  const refresh = useCallback(async () => {
-    const request = ++revision.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await billingApi.listCheckouts(props.workspaceId);
-      if (!mounted.current || revision.current !== request) return;
-      if (!Array.isArray(result?.items)) throw new Error(copy.loadError);
-      setItems(result.items);
-      if (!result.items.length) onCleared.current?.();
-    } catch (err) {
-      if (mounted.current && revision.current === request)
-        setError(getApiErrorMessage(err, copy.loadError));
-    } finally {
-      if (mounted.current && revision.current === request) setLoading(false);
-    }
-  }, [props.workspaceId, copy.loadError]);
   useEffect(() => {
-    mounted.current = true;
-    void refresh();
-    return () => {
-      mounted.current = false;
-      revision.current++;
-    };
-  }, [refresh]);
+    if (!loading && !error && items.length === 0) onCleared.current?.();
+  }, [items, loading, error]);
 
   return (
     <section className="space-y-4" aria-busy={loading}>
@@ -161,7 +126,7 @@ function CheckoutList({ titleId, ...props }: RecoveryProps & { titleId?: string 
           {loading
             ? copy.loading
             : interpolate(copy.count, {
-                count: String(items.filter((item) => !closed.has(item.id)).length),
+                count: String(count),
               })}
         </span>
         <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}>
@@ -185,7 +150,7 @@ function CheckoutList({ titleId, ...props }: RecoveryProps & { titleId?: string 
             item={item}
             onRefresh={refresh}
             onCleared={() => {
-              setClosed((previous) => new Set(previous).add(item.id));
+              markCleared(item.id);
               props.onCleared?.();
             }}
           />
@@ -236,7 +201,22 @@ function CheckoutRow({
     setRemoved(true);
     setDeleting(false);
     onServerRemoved?.(item.server.id);
-    router.refresh();
+    const current = new URL(window.location.href);
+    if (
+      current.pathname === "/resources" &&
+      current.searchParams.get("pool") === item.server.serverId
+    ) {
+      router.replace(scopedBillingHref("/billing", {
+        organizationId: current.searchParams.get("organizationId"),
+      }), { scroll: false });
+    } else if (
+      (current.pathname === "/billing" || current.pathname.startsWith("/billing/")) &&
+      current.searchParams.get("workspaceId") === item.server.id
+    ) {
+      router.replace(newServerBillingHref(current.searchParams.get("organizationId") ?? undefined), { scroll: false });
+    } else {
+      router.refresh();
+    }
   });
   const expired = result?.status === "expired";
   const processing = result?.status === "processing" || item.state === "processing";
@@ -265,33 +245,27 @@ function CheckoutRow({
     setBusy(operation);
     setError(null);
     setConfirmCancel(false);
-    const navigation = operation === "resume" ? beginCheckoutNavigation(preserveProject) : null;
     if (operation === "cancel") setCancelAttempted(true);
     try {
       const response = await billingApi[
         operation === "resume" ? "resumeCheckout" : "cancelCheckout"
       ]({ workspaceId: item.server.id, id: item.id });
-      if (!mounted.current) {
-        navigation?.close();
-        return;
-      }
+      if (!mounted.current) return;
       setResult(response);
       if (response.status === "ready") {
-        if (!response.checkoutUrl || !navigation) throw new Error(copy.actionError);
-        const url = navigation.navigate(response.checkoutUrl);
+        if (!response.checkoutUrl || operation !== "resume") throw new Error(copy.actionError);
+        const url = navigateToCheckout(response.checkoutUrl, preserveProject);
         if (preserveProject) {
           setCheckoutUrl(url);
           onCheckoutStarted?.(url);
         }
         void onRefresh();
       } else {
-        navigation?.close();
         setCheckoutUrl(null);
         if (response.status === "expired") onCleared?.();
         router.refresh();
       }
     } catch (err) {
-      navigation?.close();
       if (!mounted.current) return;
       setError(getApiErrorMessage(err, copy.actionError));
       if (getApiErrorCode(err) === "BILLING_CHECKOUT_CANCEL_UNAVAILABLE") setCancelAttempted(false);
@@ -299,6 +273,7 @@ function CheckoutRow({
       // Refresh reads persisted recovery state; it never starts another checkout.
       void onRefresh();
     } finally {
+      if (mounted.current) invalidatePayments();
       busyRef.current = false;
       if (mounted.current) setBusy(null);
     }
@@ -316,7 +291,7 @@ function CheckoutRow({
         <div className="min-w-0">
           <h3 className="truncate text-base font-medium">{item.name}</h3>
           <Link
-            href={`/servers/${encodeURIComponent(item.server.serverId)}`}
+            href={cloudSpaceHref(item.server.serverId)}
             className="mt-1 inline-block text-sm text-muted-foreground hover:text-foreground focus-visible:outline-ring"
           >
             {item.server.name}
@@ -346,10 +321,17 @@ function CheckoutRow({
       )}
       {!expired && !processing && !canceling && item.state === "open" && !item.canCancel && (
         <p className="text-xs leading-5 text-muted-foreground">
-          {copy.cancelUnavailable}{" "}
-          <Link href="/support" className="underline underline-offset-2">
-            {copy.support}
-          </Link>
+          {item.cancelUnavailableReason === "unsupported"
+            ? copy.cancelUnsupported
+            : copy.cancelUnavailable}
+          {item.cancelUnavailableReason !== "provider_unavailable" && (
+            <>
+              {" "}
+              <Link href="/support" className="underline underline-offset-2">
+                {copy.support}
+              </Link>
+            </>
+          )}
         </p>
       )}
       {confirmCancel ? (

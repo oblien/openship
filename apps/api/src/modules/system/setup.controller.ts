@@ -15,7 +15,6 @@ import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { getSetup as readSetup, validateAuthModeChange } from "@repo/platform/engine/modules/system/settings.operations";
 import { operationContext, operationData } from "../../lib/operation-context";
 import type { Context } from "hono";
-import { setSignedCookie } from "hono/cookie";
 import { db, repos, schema, eq, and } from "@repo/db";
 import { assertSshSettings, generateId, normalizeRollbackWindow, normalizeSshTransport, safeErrorMessage } from "@repo/core";
 import { hashPassword } from "better-auth/crypto";
@@ -36,7 +35,7 @@ import { encryptSecretField } from "@repo/platform/engine/lib/credential-encrypt
 import { ensureLocalUser, invalidateLocalUserCache } from "../../lib/local-user";
 import { ensureLocalServer } from "@repo/platform/engine/lib/startup/self-server";
 import { provisionUser } from "@repo/platform/engine/lib/provision-user";
-import { COOKIE_PREFIX } from "@repo/platform/engine/lib/auth";
+import { setSessionCookie } from "../../lib/session-cookie";
 import { mintSession } from "../../lib/cloud-auth-proxy";
 import { invalidatePlatformTransport } from "@repo/platform/engine/lib/mail";
 
@@ -73,8 +72,10 @@ export async function setup(c: Context) {
     tunnelProvider: body.tunnelProvider || null,
     tunnelToken: body.tunnelToken || null,
     defaultBuildMode: body.defaultBuildMode || "auto",
-    defaultRollbackWindow: normalizeRollbackWindow(body.defaultRollbackWindow),
   };
+  if (body.defaultRollbackWindow !== undefined) {
+    settingsPatch.defaultRollbackWindow = normalizeRollbackWindow(body.defaultRollbackWindow);
+  }
   if (body.authMode !== undefined) {
     const validation = validateAuthModeChange(body);
     if (!validation.ok) return c.json(validation.body, validation.status);
@@ -357,7 +358,7 @@ export async function resetAdminPassword(c: Context) {
   // multi-user box the reset never lands on an arbitrary member row.
   const admin = await repos.user.findFoundingAdmin();
   if (!admin) {
-    return c.json({ error: "No admin account exists yet — run `openship` to create one." }, 409);
+    return c.json({ error: "No admin account exists yet — run `openship` and choose Create first admin, or run `openship up --non-interactive --admin-email <email>` with OPENSHIP_ADMIN_PASSWORD set." }, 409);
   }
 
   const email =
@@ -583,19 +584,7 @@ export async function upgradeToAuth(c: Context) {
     ipAddress,
     userAgent,
   });
-  await setSignedCookie(
-    c,
-    `${COOKIE_PREFIX}.session_token`,
-    session.token,
-    env.BETTER_AUTH_SECRET,
-    {
-      httpOnly: true,
-      secure: false,
-      sameSite: "Lax",
-      path: "/",
-      expires: session.expiresAt,
-    },
-  );
+  await setSessionCookie(c, session.token);
 
   return c.json({
     ok: true,

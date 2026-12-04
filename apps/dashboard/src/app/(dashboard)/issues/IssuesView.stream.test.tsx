@@ -8,6 +8,16 @@ import { setActiveOrganizationId } from "@/lib/api/client";
 import type { IssueFeed } from "@/lib/api/issues";
 import { IssuesView } from "./IssuesView";
 
+// Keep the streaming fixture's session settled and avoid Better Auth's delayed
+// browser cleanup running after happy-dom has been disposed.
+vi.mock("@/lib/auth-client", () => ({
+  useSession: () => ({ data: null, isPending: false }),
+}));
+
+vi.mock("@/components/updates/useUpdates", () => ({
+  useUpdates: () => ({ securityOverview: { projects: [], pendingProjects: 0, unknownProjects: 0 }, securityAvailable: true, refresh: vi.fn() }),
+}));
+
 const navigationListeners = new Set<() => void>();
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(useSyncExternalStore(
@@ -696,4 +706,15 @@ describe("Issues page operation logs (#660)", () => {
     expect(fetcher).toHaveBeenCalledOnce();
     expect(panel()?.textContent).toContain("Update Edge");
   });
+});
+
+
+it("opens the persistent security review without polling the hidden incident feed", async () => {
+  mocks.serverIds = [];
+  window.history.replaceState(null, "", "/monitoring?tab=security");
+  await render();
+  expect(container.textContent).toContain("Security advisories");
+  expect(container.textContent).toContain("Findings for apps and servers you can access in this workspace.");
+  expect(buttons("Refresh")).toHaveLength(1);
+  expect(mocks.list).not.toHaveBeenCalled();
 });

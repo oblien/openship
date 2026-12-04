@@ -175,6 +175,47 @@ describe("release continuation", () => {
     }
   });
 
+  it.each([502, 503, 504])("retries a transient GitHub %s while reading publication history", async (status) => {
+    const initialFetch = globalThis.fetch;
+    const initialToken = process.env.GITHUB_TOKEN;
+    const paths: string[] = [];
+    process.env.GITHUB_TOKEN = "test-only";
+    globalThis.fetch = (async (url) => {
+      paths.push(String(url));
+      return paths.length === 1
+        ? new Response("Temporary gateway failure", { status })
+        : Response.json({ workflow_runs: [] });
+    }) as typeof fetch;
+    try {
+      expect(await unpublishedReleaseRuns(repository, "v0.8.0")).toEqual([]);
+      expect(paths).toHaveLength(3);
+      expect(paths[0]).toBe(paths[1]);
+    } finally {
+      globalThis.fetch = initialFetch;
+      if (initialToken === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = initialToken;
+    }
+  });
+
+  it.each([[502, 3], [401, 1]])("refuses to certify publication history after HTTP %s", async (status, attempts) => {
+    const initialFetch = globalThis.fetch;
+    const initialToken = process.env.GITHUB_TOKEN;
+    let calls = 0;
+    process.env.GITHUB_TOKEN = "test-only";
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response("Unavailable", { status });
+    }) as typeof fetch;
+    try {
+      await expect(unpublishedReleaseRuns(repository, "v0.8.0")).rejects.toThrow(`HTTP ${status}`);
+      expect(calls).toBe(attempts);
+    } finally {
+      globalThis.fetch = initialFetch;
+      if (initialToken === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = initialToken;
+    }
+  });
+
   it("keeps production, dependency and unknown helper changes in every scope", () => {
     for (const scope of [
       "application",
@@ -188,6 +229,7 @@ describe("release continuation", () => {
     ])
       for (const file of [
         "packages/adapters/src/cluster/job.ts",
+        "apps/dashboard/src/app/(dashboard)/servers/[serverId]/page.tsx",
         "bun.lock",
         "apps/api/test/helpers/new-helper.ts",
       ])
@@ -200,6 +242,17 @@ describe("release continuation", () => {
     expect(affectsScope("apps/api/test/e2e/scaling-databases.e2e.test.ts", "application")).toBe(
       false,
     );
+  });
+
+  it.each([
+    "apps/dashboard/src/app/(dashboard)/servers/[serverId]/offline-server.render.test.tsx",
+    "packages/platform/src/engine/modules/actions/github-checks.test.ts",
+    "packages/adapters/src/system/proxy/replace-edge-container.test.ts",
+  ])("reruns fixture-dependent checks after changes to %s", (file) => {
+    for (const scope of ["application", "databases", "storage", "actions-linux", "actions-macos", "fast", "heavy", "update"])
+      expect(affectsScope(file, scope)).toBe(false);
+    for (const scope of ["unit", "build", "sdk"])
+      expect(affectsScope(file, scope)).toBe(true);
   });
 
   it("ignores the resume wrapper but detects altered commands, conditions, runners and environment", () => {
@@ -284,8 +337,10 @@ describe("release continuation", () => {
       process.env.GITHUB_TOKEN = "test-only";
       let expired = false;
       let successful = true;
+      let jobReads = 0;
       globalThis.fetch = (async (url) => {
         const path = String(url);
+        if (path.includes("/jobs?")) jobReads++;
         return Response.json(
           path.includes("/jobs?")
             ? {
@@ -323,6 +378,15 @@ describe("release continuation", () => {
         artifact: undefined,
       };
       expect(await findReusableJob(unitOptions)).toEqual({ runId: "123", url: job.html_url });
+      const baseline = "apps/api/test/fixtures/upgrade/compose-0.9.11.yml";
+      write(baseline, "the frozen previous-release Compose template");
+      commit();
+      expect(await findReusableJob(options)).toEqual({ runId: "123", url: job.html_url, artifactId: 789 });
+      expect(await findReusableJob(unitOptions)).toEqual({ runId: "123", url: job.html_url });
+      // A baseline-only correction cannot reuse the affected upgrade or archive
+      // builds, even though unrelated successful runtime journeys still match.
+      expect(affectsScope(baseline, "update")).toBe(true);
+      expect(affectsScope(baseline, "build")).toBe(true);
       write(
         "packages/platform/src/engine/modules/actions/github-checks.test.ts",
         "corrected typed Checks fixture",
@@ -343,7 +407,9 @@ describe("release continuation", () => {
       write("packages/adapters/src/cluster/job.ts", "changed production code");
       expect(await findReusableJob(options)).toBeUndefined();
       commit();
+      const previousJobReads = jobReads;
       expect(await findReusableJob(options)).toBeUndefined();
+      expect(jobReads).toBe(previousJobReads);
     } finally {
       process.chdir(initialDirectory);
       globalThis.fetch = initialFetch;

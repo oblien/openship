@@ -2,6 +2,7 @@ import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostic
 import { z } from "zod";
 import { createPrivateKey } from "crypto";
 import { assertCloudBillingEnvironment } from "./cloud-billing-env";
+import { oidcEndpointAllowed } from "../lib/oidc-endpoint";
 import { DEFAULT_ENCRYPTION_SECRET as DEFAULT_BETTER_AUTH_SECRET } from "@repo/db/encryption";
 import {
   runtimeTarget,
@@ -177,13 +178,14 @@ const envSchema = z.object({
 
   /* ---------- Mode ---------- */
   CLOUD_MODE: envBool("false"),
-  /** Optional product analytics. Production SaaS only; never enabled locally. */
-  POSTHOG_ENABLED: envBool("false"),
-  POSTHOG_PROJECT_KEY: z.string().optional(),
-  POSTHOG_HOST: z.string().default("https://us.i.posthog.com"),
-  /** Internal/demo workspaces and users, excluded on both ingestion paths. */
-  POSTHOG_EXCLUDED_ORGANIZATION_IDS: z.string().optional(),
-  POSTHOG_EXCLUDED_USER_IDS: z.string().optional(),
+  /** Cloud control-plane telemetry. Credentials are never sent to browsers or native workers. */
+  OPENSHIP_BYTESMAP_ENABLED: envBool("false"),
+  OPENSHIP_BYTESMAP_ENDPOINT: z.string().optional(),
+  OPENSHIP_BYTESMAP_DATASET: z.string().optional(),
+  OPENSHIP_BYTESMAP_TOKEN: z.string().optional(),
+  // Validate optional telemetry only after the Cloud/enable guards; it cannot block local startup.
+  OPENSHIP_BYTESMAP_SAMPLE_RATE: z.string().optional(),
+  OPENSHIP_BYTESMAP_ENVIRONMENT: z.string().optional(),
   /**
    * MASTER switch for the whole Openship Cloud billing feature (subscriptions,
    * top-ups). OFF by default → the billing state reports
@@ -195,6 +197,8 @@ const envSchema = z.object({
    * "coming soon" surface and live usage/capacity.
    */
   BILLING_ENABLED: envBool("false"),
+  REFERRALS_ENABLED: z.preprocess(value => value ?? process.env.AFFILIATES_ENABLED, envBool("false")),
+  REFERRAL_NAMESPACE: z.string().max(128).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).default(process.env.OBLIEN_AFFILIATE_NAMESPACE ?? "openship"),
   /**
    * Sub-switch for one-time credit top-ups WITHIN billing. Top-ups are
    * available only when BILLING_ENABLED is also on. OFF by default → the state
@@ -286,6 +290,12 @@ const envSchema = z.object({
   GITHUB_DEVICE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  /** Generic OIDC issuer. Registered only together with client id and secret. */
+  OIDC_ISSUER: z.string().optional(),
+  OIDC_CLIENT_ID: z.string().optional(),
+  OIDC_CLIENT_SECRET: z.string().optional(),
+  /** Login button label. Defaults to "SSO" when the provider is registered. */
+  OIDC_DISPLAY_NAME: z.string().optional(),
 
   /* ---------- GitHub Auth Strategy ---------- */
   /**
@@ -318,12 +328,16 @@ const envSchema = z.object({
   GITHUB_PRIVATE_KEY_BASE64: z.string().optional(),
   GITHUB_WEBHOOK_SECRET: z.string().optional(),
 
-  /* ---------- Email (SMTP) ---------- */
+  /* ---------- System email ---------- */
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().optional(),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().default("Openship <noreply@openship.io>"),
+  /** Public contact intake fails closed until a production Turnstile widget is configured. */
+  CONTACT_TURNSTILE_SECRET: z.string().trim().optional(),
+  CONTACT_TURNSTILE_HOSTNAMES: z.string().default("openship.io,www.openship.io"),
+  CONTACT_EMAIL: z.string().email().default("contact@openship.io"),
 
   /* ---------- Network (self-hosted) ---------- */
   /**
@@ -366,11 +380,21 @@ const envSchema = z.object({
   HOST_DOMAIN: z.string().optional(),
 
   /* ---------- Oblien Cloud ---------- */
+  OPENSHIP_MAIL_DEDICATED_FLEET: z.string().optional(),
+  OPENSHIP_MAIL_DEDICATED_PROVISIONER_TOKEN_ID: z.string().min(1).optional(),
+  OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED: envBool("false"),
+  OPENSHIP_MAIL_SHARED_PILOT_ORGS: z.string().optional(),
+  OPENSHIP_MAIL_DEDICATED_PILOT_ORGS: z.string().optional(),
+  OPENSHIP_MAIL_ENGINES: z.string().optional(),
+  OPENSHIP_MAIL_PLAN_GRANTS: z.string().optional(),
+  OPENSHIP_SYSTEM_MAIL_API_KEY: z.string().min(1).optional(),
   OBLIEN_CLIENT_ID: z.string().optional(),
   OBLIEN_CLIENT_SECRET: z.string().optional(),
   /** Control-plane endpoint. Override only for an Oblien staging installation. */
-  OBLIEN_API_URL: z.url().default("https://api.oblien.com"),
-  OBLIEN_RUNTIME_URL: z.url().default("https://workspace.oblien.com"),
+  OBLIEN_API_URL: z.url().optional(),
+  OBLIEN_RUNTIME_URL: z.url().default("https://vm.oblien.com"),
+  /** Optional published software preset for NEW managed Docker workspaces. */
+  OBLIEN_DOCKER_PRESET: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
   /**
    * Shared secret we hand Oblien when registering our webhook via
    * `webhooks.create` (see `ensureOblienWebhook`). Oblien signs each delivery
@@ -525,6 +549,9 @@ type Env = z.infer<typeof envSchema>;
 
 export const env: Env = envSchema.parse(process.env);
 assertCloudBillingEnvironment(env, runtimeTarget.api);
+
+/** Instance-wide OIDC is for self-hosted local accounts, never the Cloud SaaS. */
+export const selfHostedOidcAllowed = runtimeTarget.selfHosted && !env.CLOUD_MODE;
 
 /**
  * One configuration verdict shared by auth mode resolution, capabilities,
@@ -775,6 +802,37 @@ if (env.OPENSHIP_ADVERTISED_ORIGIN) {
     throw new Error(
       `OPENSHIP_ADVERTISED_ORIGIN must use http or https (got "${parsed.protocol}" in "${raw}").`,
     );
+  }
+}
+
+// ─── OIDC_ISSUER validation ───────────────────────────────────────────────
+// Validate that OIDC_ISSUER, when provided, is a valid URL so discovery
+// requests to `${OIDC_ISSUER}/.well-known/openid-configuration` fail fast at boot.
+// Production requires HTTPS. Development/test HTTP is limited to loopback.
+// Discovered endpoints are checked again at runtime.
+if (selfHostedOidcAllowed && env.OIDC_ISSUER) {
+  const raw = env.OIDC_ISSUER.trim();
+  if (raw) {
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "platform/engine/config/env");
+      throw new Error(
+        `OIDC_ISSUER="${raw}" is not a valid absolute URL (expected e.g. https://idp.example.com).`,
+      );
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(
+        `OIDC_ISSUER must use http or https (got "${parsed.protocol}" in "${raw}").`,
+      );
+    }
+    if (!oidcEndpointAllowed(parsed, env.NODE_ENV) || parsed.search) {
+      throw new Error(
+        "OIDC_ISSUER must use HTTPS without credentials, query or fragment. " +
+          "HTTP is allowed only on loopback during development or tests.",
+      );
+    }
   }
 }
 

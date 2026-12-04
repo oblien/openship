@@ -46,6 +46,7 @@ export type {
 // The one clone-command assembler (token / relay / ssh / ambient) + its shell
 // quoting, shared with the API so a probe and the clone it predicts can't drift.
 export { projectBuildKitWorker, removeProjectBuildKitWorker } from "./runtime/docker-buildkit-worker";
+export { setDefaultBuildKitImage, resolveBuildKitImage } from "./runtime/docker-buildkit-image";
 export {
   sq,
   assembleGitClone,
@@ -86,11 +87,13 @@ export {
   DockerRuntime,
   buildNetworkAliases,
   ownsBuiltImage,
+  toStopConfig,
   type BuildCachePruneOptions,
   type BuildCachePruneResult,
   type DockerConnectionOptions,
 } from "./runtime/docker";
 export { containerInfoFromDockerSummary } from "./runtime/docker-container-info";
+export { DEFAULT_BUILD_CACHE_KEEP_BYTES, BUILD_STORAGE_GC_FREE_FRACTION } from "./runtime/docker-build-cache";
 // The pull-auth shape, so the API can type the credential resolver it injects (#581).
 export type { DockerRegistryAuth } from "./runtime/docker-auth";
 export {
@@ -99,6 +102,7 @@ export {
 } from "./runtime/docker-transport";
 export {
   transferImage,
+  resolveTransferredImageRef,
   type ImageTransferOptions,
   type ImageTransferResult,
 } from "./runtime/image-transfer";
@@ -125,7 +129,7 @@ export {
   waitForCloudDockerWorkspace,
   waitForCloudWorkspaceStopped,
 } from "./runtime/cloud/workspace-ready";
-export { cloudDockerProjectPaths } from "./runtime/cloud/docker-paths";
+export { cloudDockerProjectPaths, isCloudProjectMountSource } from "./runtime/cloud/docker-paths";
 export { ensureCloudProjectVolume } from "./runtime/cloud/docker-volume";
 export { updateCloudWorkspaceResources } from "./runtime/cloud/workspace-resources";
 export { CloudWorkspaceExecutor } from "./runtime/cloud/workspace-executor";
@@ -134,7 +138,7 @@ export {
   withManagedCommandTracking,
   currentManagedCommandTracking,
 } from "./runtime/cloud/command-tracking";
-export { BuildLogger } from "./runtime/build-pipeline";
+export { BuildLogger, BuildLogger as PipelineLogger } from "./runtime/build-pipeline";
 export {
   type DeployEnvironment,
   type DeployRouting,
@@ -143,6 +147,7 @@ export {
   type PromptPayload,
   type PromptUserFn,
   runDeployPipeline,
+  DeployCancelledError,
 } from "./runtime/deploy-pipeline";
 export {
   type RoutedDomainInput,
@@ -166,6 +171,7 @@ export {
   type AlternativeHostPort,
   type SuggestAlternativeHostPort,
   probeListeningPort,
+  probeListeningPortOwners,
   isDockerHostPortAvailable,
   ensurePortAvailable,
 } from "./runtime/port-conflict";
@@ -196,6 +202,7 @@ export type {
   ProvisionCertOptions,
   DnsCertificateProvider,
 } from "./infra/types";
+export { createRouteProtection, revokeRouteSessions, assertRouteProtection, type RouteProtection } from "./infra/route-protection";
 export { NginxProvider, type NginxProviderOptions, type RateLimitConfig } from "./infra/nginx";
 // For the upstream-down e2e in apps/api: it asserts on the real marker rather than a copy of
 // the string, which could drift from the page it is checking for.
@@ -361,6 +368,7 @@ export type { UnreachableStaticRoot } from "./system/proxy/import";
 export {
   edgeProxy,
   edgeProxyFor,
+  loopbackPortInventoryFor,
   buildProxyRouteIndex,
   collectProxyCerts,
 } from "./system/proxy/api";
@@ -597,8 +605,10 @@ export {
 } from "./platform";
 
 // ─── Oblien SDK (re-export for single source of truth) ───────────────────────
-export { Oblien, cloudWorkspaceCreationFailure } from "./oblien";
+export { Oblien, OblienError, cloudWorkspaceCreationFailure } from "./oblien";
+export { oblienApiBaseUrl, oblienApiUrl, toOblienVmLimits, toOblienVmCapacity, toOblienVmPolicy, toOblienVmOffer, cloudBillingContract } from "./oblien-contract";
 export type {
+  NamespaceResourceLimits,
   NamespaceUsageUnits,
   NamespaceUsageUnitBucket,
   NamespaceUsageUnitsParams,
@@ -628,6 +638,7 @@ export * from "./cluster/storage";
 export * from "./cluster/storage-host";
 export * from "./cluster/volumes";
 export * from "./cluster/kubernetes-label";
+export * from "./cluster/project-manifests";
 export * from "./cluster/database";
 export { databaseArchiveName } from "./cluster/redis-backups";
 export * from "./runtime/kubernetes";
@@ -640,6 +651,7 @@ export {
 } from "./runtime/cloud/server-connection";
 
 export { resolveSshAuthSock } from "./system/ssh-support";
+export { readLocalGlabToken } from "./system/local-gitlab";
 export { probeLocalGitHubToken } from "./system/local-github";
 export {
   ActionsWorker,
@@ -652,3 +664,9 @@ export {
   probeDockerExecutionPlatforms,
   DOCKER_BINFMT_IMAGE,
 } from "./runtime/docker-platforms";
+export { inspectDockerSwarm } from "./runtime/swarm/inspect";
+export { SwarmRuntime } from "./runtime/swarm/runtime";
+export { assertSwarmServiceConfig } from "./runtime/swarm/spec";
+export { prepareRemoteSource } from "./runtime/remote-source";
+
+export { withDeploymentProgress } from "./runtime/deployment-progress";

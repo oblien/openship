@@ -9,10 +9,10 @@ import { ProjectTabSections } from "./ProjectTabSections";
 import { ReleaseImageSourceSettings } from "./ReleaseImageSourceSettings";
 import type { ProjectUpdateStatus } from "@/lib/api/projects";
 
-const platform = vi.hoisted(() => ({ selfHosted: true, commitStatus: vi.fn() }));
+const platform = vi.hoisted(() => ({ selfHosted: true, commitStatus: vi.fn(), getGit: vi.fn() }));
 
 vi.mock("@/lib/api", () => ({
-  projectsApi: { getCommitStatus: platform.commitStatus },
+  projectsApi: { getCommitStatus: platform.commitStatus, getGit: platform.getGit },
   servicesApi: { list: async () => ({ services: [] }) },
 }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
@@ -108,6 +108,7 @@ beforeEach(() => {
   platform.selfHosted = true;
   showReleaseSource = false;
   platform.commitStatus.mockReset().mockResolvedValue({ data: { supported: false } });
+  platform.getGit.mockReset();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -121,27 +122,27 @@ afterEach(async () => {
 
 describe("merged project navigation", () => {
   it.each(["server", "local"] as const)(
-    "opens Health links under Monitoring and switches between both sections on %s",
+    "opens Health links under Monitoring & Logs and switches sections on %s",
     async (deployTarget) => {
       await render("health", deployTarget);
-      expectSelected("Monitoring", "health");
+      expectSelected("Monitoring & Logs", "health");
       expect([...host.querySelectorAll("nav a")].map((link) => link.textContent)).toEqual([
-        "Monitoring", "Health",
+        "Monitoring", "Logs", "Health",
       ]);
       for (const layout of ["desktop", "mobile"]) {
         expect(host.querySelector(`[data-layout="${layout}"] a[href="/projects/project/health"]`)).toBeNull();
       }
 
       await act(async () => sectionLink("monitoring").click());
-      expectSelected("Monitoring", "monitoring");
+      expectSelected("Monitoring & Logs", "monitoring");
       expect(window.location.pathname).toBe("/projects/project/monitoring");
       await act(async () => sectionLink("health").click());
-      expectSelected("Monitoring", "health");
+      expectSelected("Monitoring & Logs", "health");
       expect(window.location.pathname).toBe("/projects/project/health");
 
       await render("overview", deployTarget);
       await render("health", deployTarget);
-      expectSelected("Monitoring", "health");
+      expectSelected("Monitoring & Logs", "health");
     },
   );
 
@@ -155,12 +156,43 @@ describe("merged project navigation", () => {
     expect(host.querySelector("output")?.textContent).toBe("overview");
     await render("monitoring", deployTarget);
     expect(host.querySelector("output")?.textContent).toBe("monitoring");
-    expect(host.querySelector("nav")).toBeNull();
+    expect([...host.querySelectorAll("nav a")].map((link) => link.textContent)).toEqual([
+      "Monitoring", "Logs",
+    ]);
     expect(host.querySelector('a[href="/projects/project/health"]')).toBeNull();
     for (const layout of ["desktop", "mobile"]) {
       const selected = host.querySelector(`[data-layout="${layout}"] a[aria-current="page"]`);
-      expect(selected?.textContent).toBe("Monitoring");
+      expect(selected?.textContent).toBe("Monitoring & Logs");
     }
+  });
+
+  it.each([
+    { selfHosted: true, deployTarget: "server" as const },
+    { selfHosted: true, deployTarget: "local" as const },
+    { selfHosted: true, deployTarget: "cloud" as const },
+    { selfHosted: false, deployTarget: "cloud" as const },
+    { selfHosted: false, deployTarget: "server" as const },
+  ])("keeps existing Logs links in the shared group for $deployTarget with selfHosted=$selfHosted", async ({ selfHosted, deployTarget }) => {
+    platform.selfHosted = selfHosted;
+    await render("logs", deployTarget);
+    expectSelected("Monitoring & Logs", "logs");
+    for (const layout of ["desktop", "mobile"]) {
+      expect(host.querySelector(`[data-layout="${layout}"] a[href="/projects/project/logs"]`)).toBeNull();
+      const group = host.querySelector<HTMLAnchorElement>(
+        `[data-layout="${layout}"] a[href="/projects/project/monitoring"]`,
+      );
+      expect(group?.textContent).toBe("Monitoring & Logs");
+      await act(async () => group!.click());
+      expectSelected("Monitoring & Logs", "monitoring");
+      await act(async () => sectionLink("logs").click());
+      expectSelected("Monitoring & Logs", "logs");
+      expect(window.location.pathname).toBe("/projects/project/logs");
+    }
+
+    // Reloading or following a saved Logs URL selects the same section.
+    await render("overview", deployTarget);
+    await render("logs", deployTarget);
+    expectSelected("Monitoring & Logs", "logs");
   });
 
   it.each(["server", "cloud"] as const)(
@@ -325,5 +357,57 @@ describe("project update indicator", () => {
     expect(platform.commitStatus).toHaveBeenCalledExactlyOnceWith("project");
     expect(indicators()).toHaveLength(0);
     expect(host.textContent).toContain("1.2.3");
+  });
+});
+
+describe("source refresh while switching environments", () => {
+  const git = (branch: string) => ({ success: true, owner: "acme", repo: "app", branch, commits: [] });
+
+  it.each(["success", "failure"])("discards an old source %s without blocking the new environment", async (outcome) => {
+    let finish!: (value: ReturnType<typeof git>) => void;
+    let fail!: (error: Error) => void;
+    platform.getGit.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    }));
+    await render("source", "server", { id: "preview" });
+    let oldRequest!: Promise<void>;
+    const staleRefresh = settings.refreshGit;
+    await act(async () => { oldRequest = settings.refreshGit(); });
+    expect(settings.gitData.isLoading).toBe(true);
+
+    await render("source", "server", { id: "production" });
+    platform.getGit.mockResolvedValueOnce(git("main"));
+    await act(async () => settings.refreshGit());
+    expect(platform.getGit).toHaveBeenLastCalledWith("production");
+    expect(settings.gitData.branch).toBe("main");
+    await act(async () => {
+      if (outcome === "success") finish(git("dev"));
+      else fail(new Error("old source failed"));
+      await oldRequest;
+      await staleRefresh();
+    });
+    expect(settings.gitData.branch).toBe("main");
+    expect(settings.gitData.error).toBeNull();
+    expect(settings.gitData.isLoading).toBe(false);
+    expect(platform.getGit).toHaveBeenCalledTimes(2);
+  });
+
+  it("deduplicates a source read and keeps the current branch visible during later refreshes", async () => {
+    await render("source");
+    platform.getGit.mockResolvedValueOnce(git("main"));
+    await act(async () => settings.refreshGit());
+    let finish!: (value: ReturnType<typeof git>) => void;
+    platform.getGit.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let request!: Promise<void>;
+    await act(async () => {
+      request = settings.refreshGit();
+      void settings.refreshGit();
+    });
+    expect(platform.getGit).toHaveBeenCalledTimes(2);
+    expect(settings.gitData.isLoading).toBe(false);
+    expect(settings.gitData.branch).toBe("main");
+    await act(async () => { finish(git("release")); await request; });
+    expect(settings.gitData.branch).toBe("release");
   });
 });

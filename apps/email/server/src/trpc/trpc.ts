@@ -9,6 +9,7 @@
 import { initTRPC, TRPCError } from '@trpc/server';
 import superjson from 'superjson';
 import type { AppContext } from '../ctx';
+import { permitsBrowserOrigin } from '../lib/request-origin';
 
 const t = initTRPC.context<AppContext>().create({
   transformer: superjson,
@@ -21,9 +22,12 @@ export const router = t.router;
 export const middleware = t.middleware;
 export const publicProcedure = t.procedure;
 
-const requireSession = t.middleware(({ ctx, next }) => {
+const requireSession = t.middleware(({ ctx, next, type }) => {
   if (!ctx.session || !ctx.imap || !ctx.smtp) {
     throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Sign in required' });
+  }
+  if (type === 'mutation' && ctx.hono && !permitsBrowserOrigin(ctx.hono)) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'Origin not allowed' });
   }
   return next({
     ctx: {

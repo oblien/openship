@@ -14,6 +14,7 @@
 
 import { Hono } from "hono";
 import {
+  UpdateProjectEdgePagesSchema,
   WebhookPageInputSchema,
   RecentServerLogsInputSchema,
   ListProjectsSchema,
@@ -22,6 +23,7 @@ import {
   ImportLocalProjectBody,
   ProjectControlSchemas,
   RouteRuleInputSchema,
+  RouteProtectionInputSchema,
   ConnectProjectDomainInputSchema,
   SourceScanOptionsSchema,
   UpdateCloneTokenSchema,
@@ -31,6 +33,8 @@ import {
   CreateProjectBody,
   EnsureProjectBody,
   FolderSessionBody,
+  SourceFilesBody,
+  MAX_SOURCE_FILES_BODY_BYTES,
   UpdateProjectBody,
   CreateProjectEnvironmentBody,
   MergeEnvVarsBody,
@@ -46,7 +50,6 @@ import {
 } from "@repo/contracts";
 import { bodyLimit } from "hono/body-limit";
 import { secureRouter } from "../../lib/secure-router";
-import { requireInstanceAdmin } from "../../middleware/instance-admin";
 import * as ctrl from "./project.controller";
 import * as folder from "./folder/folder.controller";
 import * as transfer from "./transfer.controller";
@@ -129,12 +132,29 @@ r.get(
   edgeConfig.getEdgeConfig,
 );
 
+r.get("/:id/edge-pages", {
+  tag: "project:read", localOnly: true,
+  mcp: { description: "Read saved project and hostname maintenance/error pages, their revision, and whether the self-hosted edge has applied them." },
+}, routeRules.getEdgePages);
+r.put("/:id/edge-pages", {
+  tag: "project:write", localOnly: true, body: UpdateProjectEdgePagesSchema, auditHandledByOperation: true,
+  mcp: { description: "Update maintenance and custom error HTML for a self-hosted project or its hostnames. Read edge-pages first and supply expectedRevision to avoid overwriting concurrent edits. Inspect the returned apply status before reporting success." },
+}, routeRules.updateEdgePages);
+
+r.get("/:id/route-protection", {
+  tag: "project:read", localOnly: true,
+  mcp: { description: "List saved hostname password protection and whether the self-hosted edge acknowledged it. Never returns passwords or signing keys." },
+}, routeRules.listRouteProtection);
+r.put("/:id/route-protection", {
+  tag: "project:write", localOnly: true, body: RouteProtectionInputSchema, auditHandledByOperation: true,
+  mcp: { description: "Protect a self-hosted HTTPS hostname with a shared password, unlock it, revoke browser sessions, or retry a pending edge update. Cloud is unsupported. Public routes and direct origin ports are separate." },
+}, routeRules.changeRouteProtection);
+
 /* ─── Route rules (self-hosted OpenResty edge: rate-limit · ban · allow/deny) ── */
 r.get(
   "/:id/route-rules",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "List project edge rules for rate limits, access restrictions and traffic filtering.",
@@ -146,12 +166,12 @@ r.post(
   "/:id/route-rules",
   {
     tag: "project:write",
-    localOnly: true,
     body: RouteRuleInputSchema,
     auditHandledByOperation: true,
     mcp: {
       description:
         "Create an edge traffic rule for this project, optionally scoped to a domain or path. A rule can block live traffic; read the existing rules before changing access.",
+      destructive: true,
     },
   },
   routeRules.createRouteRule,
@@ -160,11 +180,11 @@ r.patch(
   "/:id/route-rules/:ruleId",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     mcp: {
       description:
-        "Update this project’s edge traffic rule. Supply the complete replacement rule spec when changing it; omitted top-level fields are preserved.",
+        "Update this project’s edge traffic rule. Changes can block live traffic or remove access restrictions. Supply the complete replacement rule spec when changing it; omitted top-level fields are preserved.",
+      destructive: true,
     },
     body: RouteRuleInputSchema,
   },
@@ -174,7 +194,6 @@ r.delete(
   "/:id/route-rules/:ruleId",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     mcp: {
       description:
@@ -189,10 +208,9 @@ r.get(
   "/:id/incidents",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
-        "Container runtime health for this project: OPEN incidents (a workload the health watch found `unhealthy`, `crash_loop`, or `down`, each with its reason, exit code, restart count, OOM flag and a log excerpt) plus recently-resolved ones. Two fields decide whether an empty list means anything, so always read them: `watching` is false when health monitoring is turned OFF — with it off, the absence of incidents is NOT evidence of health; `serverUnreachable` is non-null when the box itself is unreachable, in which case this project's rows are frozen and stale (nothing is being observed). Read this whenever a project looks unhealthy, or a deploy that reported success still isn't serving — it reports the RUNTIME state and complements the pending-actions tool (which covers deploy/domain/routing items that each carry a concrete fix). Incidents auto-resolve when the workload recovers; the usual move for an open one is to redeploy or inspect its `logExcerpt`. Self-hosted only.",
+        "Container runtime health for this project: OPEN incidents (a workload the health watch found `unhealthy`, `crash_loop`, or `down`, each with its reason, exit code, restart count, OOM flag and a log excerpt) plus recently-resolved ones. Two fields decide whether an empty list means anything, so always read them: `watching` is false when health monitoring is turned OFF — with it off, the absence of incidents is NOT evidence of health; `serverUnreachable` is non-null when the box itself is unreachable, in which case this project's rows are frozen and stale (nothing is being observed). Read this whenever a project looks unhealthy, or a deploy that reported success still isn't serving — it reports the RUNTIME state and complements the pending-actions tool (which covers deploy/domain/routing items that each carry a concrete fix). Incidents auto-resolve when the workload recovers; the usual move for an open one is to redeploy or inspect its `logExcerpt`. For customer-owned servers, including hosted Manage.",
     },
   },
   incidents.listProjectIncidents,
@@ -202,8 +220,28 @@ r.get(
  * Browser-based folder deploy for clients with no filesystem-shared API.
  * `session` returns an authenticated upload target for private source staging.
  * Builds transfer that source to the selected connected or managed server. The
- * binary /folder/upload route is excluded from MCP (see mcp-tools). */
+ * binary /folder/upload route is excluded from MCP; /folder/files accepts JSON. */
 // Session, upload and scan share the same path on SaaS and self-hosted installs.
+r.post(
+  "/folder/files",
+  {
+    tag: "project:write",
+    collection: true,
+    collectionProject: true,
+    auditHandledByOperation: true,
+    body: SourceFilesBody,
+    bodyValidatedByOperation: true,
+    mcp: {
+      description:
+        "Stage source code directly through MCP or HTTP without Git or a separate uploader. Send files as an object mapping relative POSIX paths to UTF-8 contents (4MB maximum JSON body). Returns an already-uploaded sessionId; continue with folder/scan, projects/ensure (gitProvider:'upload', uploadSessionId, explicit projectId), then deployments/build/access. A credential limited to its own projects must create the project first and pass projectId. For larger trees or binary files use folder/session and an authenticated archive upload. No controller filesystem paths are accepted.",
+    },
+  },
+  bodyLimit({
+    maxSize: MAX_SOURCE_FILES_BODY_BYTES,
+    onError: (c) => c.json({ error: "Source files exceed the 4MB JSON limit. Use an archive upload.", code: "PAYLOAD_TOO_LARGE" }, 413),
+  }),
+  folder.stageFiles,
+);
 r.post(
   "/folder/session",
   {
@@ -212,9 +250,10 @@ r.post(
     collectionProject: true,
     auditHandledByOperation: true,
     body: FolderSessionBody,
+    bodyValidatedByOperation: true,
     mcp: {
       description:
-        "Open a folder-upload session for projectId. Credentials limited to their own projects must create a project first and pass its id; omitting projectId requires wildcard project write access. Returns upload = { url, absoluteUrl, method, headers, requiresAuth }. An authenticated HTTP uploader must POST the gzipped tarball with the returned headers and the same API credential. Binary upload is not an MCP tool and MCP does not expose its OAuth bearer. For a folder on the desktop controller's machine, use projects/import with localPath instead. After upload: folder/scan → projects/ensure (explicit projectId) → deployments/build/access.",
+        "Open a folder-upload session for projectId. Credentials limited to their own projects must create a project first and pass its id; omitting projectId requires wildcard project write access. Returns upload = { url, absoluteUrl, method, headers, requiresAuth }. An authenticated HTTP uploader must POST the gzipped tarball with the returned headers and the same API credential. Binary upload is not an MCP tool and MCP does not expose its OAuth bearer. To send UTF-8 source files directly through MCP, use folder/files instead. For a folder on the desktop controller's machine, use projects/import with localPath instead. After upload: folder/scan → projects/ensure (explicit projectId) → deployments/build/access.",
     },
   },
   folder.createSession,
@@ -227,9 +266,10 @@ r.post(
     collectionProject: true,
     auditHandledByOperation: true,
     body: SourceScanOptionsSchema,
+    bodyValidatedByOperation: true,
     mcp: {
       description:
-        "Folder-upload deploy — STEP 2/4. Run AFTER the tarball is uploaded. Detects the uploaded source's framework/build config (stack, packageManager, install/build/start commands, outputDirectory, productionPaths, port) and, for a docker-compose folder, the `services` array. Body may be empty ({}). Feed the result into projects/ensure (STEP 3) — including `services` verbatim when present.",
+        "Folder-upload deploy — STEP 2/4. Run AFTER staging source with folder/files or uploading the tarball. Detects the uploaded source's framework/build config (stack, packageManager, install/build/start commands, outputDirectory, productionPaths, port) and, for a docker-compose folder, the `services` array. Body may be empty ({}). Feed the result into projects/ensure (STEP 3) — including `services` verbatim when present.",
     },
   },
   folder.scanSession,
@@ -429,13 +469,13 @@ r.post(
   {
     auditHandledByOperation: true,
     tag: "project:admin",
+    instanceAdmin: true,
     localOnly: true,
     mcp: {
       description:
         "Clear all unused Docker build cache on the project's self-hosted Docker server. Build cache is host-wide, so other projects on that server may rebuild dependencies on their next deployment. Returns reclaimed bytes.",
     },
   },
-  requireInstanceAdmin(),
   ctrl.clearBuildCache,
 );
 
@@ -526,6 +566,19 @@ r.post(
 );
 
 /* ─── Environment variables ────────────────────────────────────────────── */
+r.get("/:id/previews", { tag: "project:read", mcp: { description: "List managed pull request previews, URLs, lifecycle state, and configuration." } }, ctrl.listPreviews);
+r.post("/:id/previews", { tag: "project:write", body: ProjectControlSchemas.configurePreviews.input,
+  mcp: { description: "Enable or disable isolated same-repository pull request previews. Preview Environment values are used; disabling schedules deletion of managed preview projects, their runtime resources and persistent volumes.", destructive: true },
+}, ctrl.configurePreviews);
+r.post("/:id/build-cache/migration", {
+  tag: "project:write", body: ProjectControlSchemas.buildCacheMigration.input,
+  mcp: { description: "Inspect manual build cache mounts and migrate selected mounts after a successful managed-cache deployment. Cached volume data is retained." },
+}, ctrl.buildCacheMigration);
+r.post("/:id/env/migrate-commands", {
+  tag: "project:write",
+  body: ProjectControlSchemas.migrateCommandEnvironment.input,
+  mcp: { description: "Atomically move literal command variables into encrypted project or service Environment. Refuses changed commands, shell expressions, and conflicting values." },
+}, ctrl.migrateCommandEnvironment);
 // Project-scoped bulk routes (no per-env_var id in the URL) → gate on the
 // project, matching what the controllers already assert (permission.assert
 // project:read/write) and how /:id/options works. The previous
@@ -553,10 +606,25 @@ r.patch(
     // is a 400, not a 500 in the service's data.upserts.map. #231
     body: MergeEnvVarsBody,
     mcp: {
-      description: "Merge env var changes (upserts + deletes); untouched vars are preserved.",
+      description: "Merge project environment changes: upserts overwrite existing values and deletes remove named variables, including secrets. Untouched variables are preserved.",
+      destructive: true,
     },
   },
   ctrl.mergeEnvVars,
+);
+r.post(
+  // GH-1836: real env for the SHARED (project-level) store, named keys only —
+  // the project-level counterpart of services/:serviceId/env-reveal. Same
+  // write-gated bar as PATCH /:id/env; POST keeps key names out of URLs.
+  // No mcp block: revealing secrets stays a dashboard action, off automation.
+  "/:id/env-reveal",
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    mcpExcluded:
+      "Explicit dashboard secret reveal. MCP reads masked project environment and saves named merges without retrieving plaintext.",
+  },
+  ctrl.revealEnv,
 );
 
 /* ─── Per-project clone token (git credential override) ────────────────── */
@@ -710,7 +778,7 @@ r.post(
   {
     tag: "project:write",
     auditHandledByOperation: true,
-    mcp: { description: "Rotate an incoming webhook's token / HMAC secret." },
+    mcp: { description: "Rotate an incoming webhook's token / HMAC secret, immediately invalidating its previous credentials. Update webhook senders to use the returned credentials.", destructive: true },
   },
   incomingWebhooks.rotate,
 );
@@ -1132,7 +1200,25 @@ r.post(
   ctrl.connectDomain,
 );
 
+/* ─── Runtime role configuration ───────────────────────────────────────── */
+r.get("/:id/roles/configuration", { tag: "project:read", readOnly: true,
+  mcp: { description: "Read editable runtime role settings from the active Docker release." } }, ctrl.runtimeRoleConfiguration);
+r.post("/:id/roles/configuration", { tag: "project:write", body: ProjectControlSchemas.configureRuntimeRoles.input,
+  mcp: { description: "Apply runtime role settings using the active image without rebuilding or restarting web. Expected release and project revision prevent stale edits." } }, ctrl.configureRuntimeRoles);
+
 /* ─── Runtime logs ─────────────────────────────────────────────────────── */
+r.get(
+  "/:id/roles",
+  {
+    tag: "project:read",
+    readOnly: true,
+    mcp: {
+      description:
+        "Read the active deployment's runtime roles, replicas, live status, and restart counts.",
+    },
+  },
+  ctrl.runtimeRoles,
+);
 r.get(
   "/:id/logs",
   {
@@ -1146,6 +1232,7 @@ r.get(
   "/:id/logs/stream",
   {
     tag: "project:read",
+    query: ProjectControlSchemas.runtimeLogs.input,
     mcpExcluded:
       "SSE transport for live progress. Use the resource’s JSON status/log tools over MCP, or an authenticated HTTP client for streaming.",
   },

@@ -1,3 +1,8 @@
+import { assertServiceRedirects } from "../../lib/service-redirects";
+import { resolveRouteRedirect } from "../../lib/domain-redirect";
+import { isMaterializedAppRow } from "./materialized-app-row";
+import { primaryAppWithInfrastructure, isMultiServiceProject } from "../deployments/compose/project-services";
+export { isMaterializedAppRow } from "./materialized-app-row";
 /**
  * Service business logic - CRUD and compose sync.
  */
@@ -23,9 +28,12 @@ import {
   looksLikeSecretKey,
   mergeAdvanced,
   parseContainerHosts,
+  validateComposeGpuConfig,
+  validateComposeNamespaces,
   normalizeServiceLabel,
   normalizeAliasStrict,
   resolveCommandArgv,
+  resolveWorkload,
   safeErrorMessage,
   type ComposeAdvanced,
   type ServiceContainerState,
@@ -277,7 +285,23 @@ function withDrift(svc: Service) {
 export async function listServices(ctx: RequestContext, projectId: string) {
   const project = await repos.project.findById(projectId);
   assertResourceInOrg(project, "Project", ctx.organizationId, projectId);
-  return (await repos.service.listByProject(projectId)).map(withDrift);
+  const services = await repos.service.listByProject(projectId);
+  const primary = !env.CLOUD_MODE && !project.workspaceId && !project.clusterId &&
+    !project.releaseSource && resolveWorkload(project.workloadType, project.hasServer) !== "static"
+    ? primaryAppWithInfrastructure(project, services) : null;
+  // Runtime overrides live in env_vars, separately from Compose's environment
+  // map. Never hide an existing override behind the project editor.
+  const hasPrimaryOverrides = primary
+    ? (await repos.project.listEnvVars(projectId, undefined, primary.app.id)).length > 0
+    : false;
+  return services.map((service) => ({
+    ...withDrift(service),
+    // The materializer alone reserves -1. Keep the identity after renaming or
+    // adding overrides; those edits must still use their service-owned config.
+    ...((!isMultiServiceProject(project) || project.framework === "docker") && !project.composePath?.trim() && service.kind === "monorepo" && service.sortOrder === -1
+      ? { applicationMode: primary?.app.id === service.id && !hasPrimaryOverrides ? "project" as const : "service" as const }
+      : {}),
+  }));
 }
 
 export async function getService(ctx: RequestContext, projectId: string, serviceId: string) {
@@ -386,6 +410,10 @@ export async function keepServiceDrift(ctx: RequestContext, projectId: string, s
  * evidence, and `healPhantomAppServiceRow` for what makes the removal safe.
  */
 async function reconcileAppServiceRow(project: Project): Promise<void> {
+  // An explicit Compose source already declares the app as a service. Framework
+  // detection and inherited build commands can still describe its source app;
+  // they must not make the stack look like a standalone app with sidecars.
+  if (project.composePath?.trim()) return;
   // A web app AND a worker are both long-running containers that must survive a
   // sidecar being added; only a STATIC site has no container to keep (#538-B).
   if (deploymentWorkload(project) === "static") return;
@@ -466,53 +494,6 @@ async function reconcileAppServiceRow(project: Project): Promise<void> {
     // compose/deploy.service.ts), so editing it on the project keeps reaching the
     // app after a sidecar is added — copying it here would freeze it instead.
   });
-}
-
-/**
- * Is this row one the materializer above WROTE, rather than one a person
- * configured? Keyed on the full signature it creates: the project slug as the
- * name, `sortOrder: -1` (which nothing else in the codebase writes), and every
- * build-identity field left null so it inherits the project snapshot.
- *
- * A row is only reclaimable while its build identity is pristine. `enabled` is
- * deliberately NOT part of the signature — disabling the mystery service is the
- * first thing an operator hit by #589 tries, and that workaround must not make
- * the row un-healable. Nor are `environment` / `ports` / `volumes`: the caller
- * gates on the row never having deployed successfully, which is the real
- * data-safety property (no container was ever created from it, so no volume
- * holds anything), and a few unused form fields are not worth leaving a project
- * un-deployable over.
- */
-export function isMaterializedAppRow(
-  project: Pick<Project, "slug">,
-  row: Pick<
-    Service,
-    | "kind"
-    | "name"
-    | "sortOrder"
-    | "image"
-    | "build"
-    | "dockerfile"
-    | "framework"
-    | "installCommand"
-    | "buildCommand"
-    | "startCommand"
-    | "outputDirectory"
-  >,
-): boolean {
-  return (
-    row.kind === "monorepo" &&
-    row.name === project.slug &&
-    row.sortOrder === -1 &&
-    !row.image &&
-    !row.build &&
-    !row.dockerfile &&
-    !row.framework &&
-    !row.installCommand &&
-    !row.buildCommand &&
-    !row.startCommand &&
-    !row.outputDirectory
-  );
 }
 
 /**
@@ -652,6 +633,8 @@ export async function createService(
     }),
   );
 
+  await assertServiceRedirects(project, [{ ...data, ...routing, name }]);
+
   // Atomic gate, same rule and placement as updateService: a free (*.opsh.io)
   // route only resolves behind the Openship Cloud edge, so refuse BEFORE the
   // insert. Without this a create could PERSIST a route that is dead by
@@ -666,12 +649,14 @@ export async function createService(
   // Refuse the row too, not just its start: a static-only tier can never run
   // this container, and persisting a service the org will be blocked from
   // starting is a worse experience than refusing it here.
-  await assertPlanAllowsServices(ctx.organizationId, project.workspaceId ?? null);
+  await assertPlanAllowsServices(ctx.organizationId, project.workspaceId ?? null, project.serverId);
 
   // Through mergeAdvanced even on CREATE: there is nothing to preserve, but it
   // strips the `null`-means-remove sentinels the update path accepts, so a
   // caller can send one payload shape to both.
   const advanced = mergeAdvanced(null, data.advanced);
+  validateComposeGpuConfig(advanced);
+  validateComposeNamespaces(advanced);
   if (advanced.extraHosts !== undefined) {
     advanced.extraHosts = parseContainerHosts(advanced.extraHosts);
   }
@@ -747,6 +732,7 @@ export async function createService(
       serviceId: created.id,
       hostname: row.hostname,
       targetPort: row.targetPort,
+      ...(row.redirectTo !== undefined ? { redirectTo: row.redirectTo, redirectStatus: row.redirectStatus } : {}),
     });
   }
 
@@ -807,6 +793,8 @@ export async function updateService(
   // deep merge would make a partially-specified healthcheck inherit stale fields.
   if ("advanced" in patch) {
     patch.advanced = mergeAdvanced(svc.advanced as ComposeAdvanced | null, patch.advanced);
+    validateComposeGpuConfig(patch.advanced as ComposeAdvanced);
+    validateComposeNamespaces(patch.advanced as ComposeAdvanced);
     const extraHosts = (patch.advanced as ComposeAdvanced).extraHosts;
     if (extraHosts !== undefined) {
       (patch.advanced as ComposeAdvanced).extraHosts = parseContainerHosts(extraHosts);
@@ -897,6 +885,15 @@ export async function updateService(
     storedArgv: svc.commandArgv as string[] | null,
   });
   if (nextCommandArgv !== undefined) patch.commandArgv = nextCommandArgv;
+  if (
+    ("command" in patch && patch.command !== svc.command) ||
+    (data.commandArgv !== undefined && JSON.stringify(data.commandArgv) !== JSON.stringify(svc.commandArgv))
+  ) {
+    patch.advanced = mergeAdvanced(
+      ("advanced" in patch ? patch.advanced : svc.advanced) as ComposeAdvanced | null,
+      { commandTemplate: null },
+    );
+  }
   // Monorepo sub-app build settings: same trim-or-null treatment so empty
   // strings become null in DB (matches the rest of the service columns).
   for (const key of [
@@ -944,7 +941,13 @@ export async function updateService(
     patch.customDomain = normalized.customDomain;
     patch.domainType = normalized.domainType;
     patch.publicEndpoints = normalized.publicEndpoints;
+  }
 
+  if (touchesRouting || nameChanged) {
+    await assertServiceRedirects(project, [{ ...svc, ...patch }]);
+  }
+
+  if (touchesRouting) {
     const nextEndpoints = resolveServicePublicEndpoints({
       exposed: patch.exposed,
       exposedPort: patch.exposedPort,
@@ -980,7 +983,7 @@ export async function updateService(
 
   if (env.CLOUD_MODE && patch.enabled === true) {
     await createProvisionLock(`cloud:service-quota:${ctx.organizationId}`).run(async () => {
-      await assertPlanAllowsServices(ctx.organizationId, project.workspaceId ?? null);
+      await assertPlanAllowsServices(ctx.organizationId, project.workspaceId ?? null, project.serverId);
       await assertServiceDefinitionQuota(ctx.organizationId, projectId, 1, [serviceId]);
       await repos.service.update(serviceId, patch);
     });
@@ -1004,9 +1007,9 @@ export async function updateService(
       // `enabled` / `exposed` are non-nullable DB columns - no need to
       // fall back to `svc.*` on the updated row.
       const isRoutable = updated.enabled && updated.exposed;
-      const domainByHostname = project.compositeRoutes?.length
-        ? new Map((await repos.domain.listByProject(project.id)).map((domain) => [domain.hostname, domain]))
-        : undefined;
+      const domainByHostname = new Map(
+        (await repos.domain.listByProject(project.id)).map((domain) => [domain.hostname, domain]),
+      );
       // Diff the SET of routes (a service can publish several ports). A hostname
       // present before but gone now is removed; every current route is
       // (re-)registered (register is additive/idempotent upstream).
@@ -1111,24 +1114,27 @@ export async function updateService(
       // REPLACES the vhost — so an edit here that omitted them silently deleted the
       // project's redirects/headers/URL shape from that domain until the next deploy.
       const routingFields = compileProjectRoutingFields(project.routingConfig);
-      const registers: RouteRegister[] = nextRoutes.map((route, i) => ({
-        ...routingFields,
-        hostname: route.hostname,
-        targetUrl: targetUrls[i],
-        port: route.targetPort,
-        isCustomDomain: route.domainType === "custom",
-        ...(() => {
-          const observed = route.targetPort
-            ? observedLoopbackPublishFromUrl({
-                targetUrl: targetUrls[i],
-                serviceId,
-                containerId,
-                containerPort: route.targetPort,
-              })
-            : null;
-          return observed ? { observedLoopbackPublishes: [observed] } : {};
-        })(),
-      }));
+      const redirectHosts = [...domainByHostname.keys(), ...nextByHost.keys()];
+      const registers: RouteRegister[] = nextRoutes.map((route, i) => {
+        const redirect = resolveRouteRedirect(route, redirectHosts);
+        const observed = route.targetPort
+          ? observedLoopbackPublishFromUrl({
+              targetUrl: targetUrls[i],
+              serviceId,
+              containerId,
+              containerPort: route.targetPort,
+            })
+          : null;
+        return {
+          ...routingFields,
+          hostname: route.hostname,
+          ...(redirect ? { redirectHost: redirect } : {}),
+          targetUrl: targetUrls[i],
+          port: route.targetPort,
+          isCustomDomain: route.domainType === "custom",
+          ...(observed ? { observedLoopbackPublishes: [observed] } : {}),
+        };
+      });
 
       // Authoritative port: the upstream above is rebuilt from the LIVE
       // deployment's published port on every publish, so reconcileProjectRoutes
@@ -1165,6 +1171,7 @@ export async function updateService(
           serviceId,
           hostname: row.hostname,
           targetPort: row.targetPort,
+          ...(row.redirectTo !== undefined ? { redirectTo: row.redirectTo, redirectStatus: row.redirectStatus } : {}),
         });
         if (ensured.created && ensured.domainId) freshlyPublishedDomainIds.push(ensured.domainId);
       }
@@ -1483,6 +1490,7 @@ export async function syncComposeServices(
   // Hostnames the stored rows already carry are exempt: a re-sync of a project
   // holding a bad one (persisted before #342) must not be refused wholesale.
   assertValidCustomDomains(parsed, { known: customHostnamesOf(stored) });
+  await assertServiceRedirects(project, parsed);
   const routes = composeEndpointChanges(parsed, stored);
   await assertFreeEndpointsAllowed(ctx.organizationId, routes.endpoints, {
     capability: "managed-compose-domains", workspaceId: project.workspaceId,
@@ -1499,6 +1507,8 @@ export async function syncComposeServices(
       ? unmaskEnv(svc.environment, storedEnvByName.get(svc.name) ?? null)
       : svc.environment;
     const advanced = svc.advanced as ComposeAdvanced | undefined;
+    validateComposeGpuConfig(advanced);
+    validateComposeNamespaces(advanced);
     if (advanced?.extraHosts !== undefined) {
       advanced.extraHosts = parseContainerHosts(advanced.extraHosts);
     }
@@ -1596,6 +1606,7 @@ export async function syncComposeServices(
         serviceId: svc.id,
         hostname: row.hostname,
         targetPort: row.targetPort,
+        ...(row.redirectTo !== undefined ? { redirectTo: row.redirectTo, redirectStatus: row.redirectStatus } : {}),
       }).catch((err: unknown) => {
         errorDiagnostics.warn("platform/engine/modules/services/service.service",
           `[services] ${svc.name}: could not record domain "${row.hostname}" — ${safeErrorMessage(err)}`, err,
@@ -2147,7 +2158,7 @@ async function provisionServiceContainer(
   // never sees it. A provisioned service container IS a container, so a
   // static-only tier can't have one, and without this a free org could add a
   // Postgres service and start it with no gating at all.
-  await assertPlanAllowsServices(ctx.organizationId, project.workspaceId ?? null);
+  await assertPlanAllowsServices(ctx.organizationId, project.workspaceId ?? null, project.serverId);
 
   if (!project.activeDeploymentId) {
     throw new Error("Deploy the project first, then start its services.");
@@ -2283,14 +2294,14 @@ async function prepareServiceStart(ctx: RequestContext, projectId: string, servi
     const services = await repos.service.listByProject(projectId);
     const service = services.find(item => item.id === serviceId);
     if (!service) throw new Error("Service not found");
-    await assertPlanAllowsServices(ctx.organizationId, project.workspaceId ?? null);
-    await assertRunningServiceQuota(ctx.organizationId, 1, [serviceId], project.workspaceId ?? null);
+    await assertPlanAllowsServices(ctx.organizationId, project.workspaceId ?? null, project.serverId);
+    await assertRunningServiceQuota(ctx.organizationId, 1, [serviceId], project.workspaceId ?? null, project.serverId);
     const existing = await resolve();
     try {
       if (existing) {
         await assertCloudRuntimeLimits(ctx.organizationId, existing.runtime, [{
           containerId: existing.containerId, allocatedResources: existing.row?.allocatedResources,
-        }], project.workspaceId ?? null);
+        }], project.workspaceId ?? null, project.serverId);
       } else {
         await assertCloudDeploymentLimits(ctx.organizationId, {
           projectId, resources: project.resources as Record<string, unknown> | null,

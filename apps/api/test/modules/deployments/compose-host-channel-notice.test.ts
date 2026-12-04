@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BuildLogger, CommandExecutor, MultiServiceRuntimeAdapter } from "@repo/adapters";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BuildLogger, CommandExecutor, MultiServiceRuntimeAdapter, DockerRuntime as DockerRuntimeType, CloudDockerRuntime as CloudDockerRuntimeType } from "@repo/adapters";
 import type { Deployment, Project } from "@repo/db";
 
 /**
@@ -20,6 +20,10 @@ import type { Deployment, Project } from "@repo/db";
 
 const h = vi.hoisted(() => ({
   localImageRefs: new Set<string>(),
+  targetLockHeld: false,
+  probeDeployedReadiness: vi.fn(),
+  applyProjectRouting: vi.fn(),
+  reapplyProjectLiveRoutes: vi.fn(),
   localRow: {
     id: "srv-local",
     isLocal: true,
@@ -35,8 +39,11 @@ const h = vi.hoisted(() => ({
   reserveResolvedLoopbackRoutes: vi.fn(),
   upsertServiceDeployment: vi.fn(),
   updateServiceDeployment: vi.fn(),
+  startServiceDeploymentTiming: vi.fn(),
+  finishStartedServiceDeploymentTimings: vi.fn(),
   services: [] as Array<Record<string, unknown>>,
   previousServiceRows: [] as Array<Record<string, unknown>>,
+  deploymentById: new Map<string, Record<string, unknown>>(),
   previousDeployment: { id: "d-old", projectId: "p1", organizationId: "org1", containerId: "compose", createdAt: null } as Record<
     string,
     unknown
@@ -45,6 +52,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@repo/db", () => ({
   repos: {
+    routeProtection: { readPrivate: async () => null },
+    pullRequestPreview: { findByProject: async () => null },
     server: {
       get: async () => h.localRow,
       getInOrganization: async () => h.localRow,
@@ -55,12 +64,16 @@ vi.mock("@repo/db", () => ({
       listByDeployment: async () => h.previousServiceRows,
       upsertServiceDeployment: (...args: unknown[]) => h.upsertServiceDeployment(...args),
       updateServiceDeployment: (...args: unknown[]) => h.updateServiceDeployment(...args),
+      startServiceDeploymentTiming: (...args: unknown[]) => h.startServiceDeploymentTiming(...args),
+      finishStartedServiceDeploymentTimings: (...args: unknown[]) => h.finishStartedServiceDeploymentTimings(...args),
       markServiceDeploymentFailed: async () => undefined,
     },
     deployment: {
-      findById: async () => h.previousDeployment,
+      setVerification: vi.fn(async () => true),
+      findById: async (id: string) => h.deploymentById.get(id) ?? h.previousDeployment,
     },
     project: {
+      findById: async (id: string) => ({ id, workspaceId: null }),
       getEnvMap: async () => ({}),
       listEnvVarChangeMeta: async () => [],
     },
@@ -93,7 +106,11 @@ vi.mock("@repo/platform/engine/lib/provision-lock", () => ({
 }));
 
 vi.mock("@repo/platform/engine/modules/deployments/pinned-host-ports", () => ({
-  withHostPortTargetLock: (_target: unknown, fn: () => unknown) => fn(),
+  withHostPortTargetLock: async (_target: unknown, fn: () => unknown) => {
+    if (h.targetLockHeld) throw new Error("nested physical target lock");
+    h.targetLockHeld = true;
+    try { return await fn(); } finally { h.targetLockHeld = false; }
+  },
   prepareTargetPinnedHostPorts: (...args: unknown[]) => h.prepareTargetPinnedHostPorts(...args),
   convergeTargetHostPortClaims: (...args: unknown[]) => h.convergeTargetHostPortClaims(...args),
   convergeTargetHostPortClaimsUnlocked: (...args: unknown[]) =>
@@ -107,9 +124,22 @@ vi.mock("@repo/platform/engine/modules/deployments/observed-host-port-claims", (
   reserveResolvedLoopbackRoutes: (...args: unknown[]) => h.reserveResolvedLoopbackRoutes(...args),
 }));
 
+vi.mock("@repo/platform/engine/modules/deployments/readiness-probe", () => ({
+  probeDeployedReadiness: (...args: unknown[]) => h.probeDeployedReadiness(...args),
+}));
+vi.mock("@repo/platform/engine/modules/domains/project-route.service", () => ({
+  reapplyProjectLiveRoutes: (...args: unknown[]) => h.reapplyProjectLiveRoutes(...args),
+}));
+
 const { resolveServerExecutor } = await import("@repo/platform/engine/lib/deployment-runtime");
+// Spy after the shared runtime has loaded; an eager partial-module mock would
+// await that same runtime through routing's circular import during collection.
+const routingApply = await import("@repo/platform/engine/modules/domains/routing-apply.service");
+vi.spyOn(routingApply, "applyProjectRouting").mockImplementation((...args) => h.applyProjectRouting(...args));
 const { deployComposeServices } =
   await import("@repo/platform/engine/modules/deployments/compose/deploy.service");
+const { buildComposeImages } =
+  await import("@repo/platform/engine/modules/deployments/compose/build.service");
 const { DockerRuntime, CloudDockerRuntime } = await import("@repo/adapters");
 const IMAGE_ID = `sha256:${"a".repeat(64)}`;
 
@@ -140,7 +170,7 @@ function imageRefreshFixture() {
     if (!image) throw Object.assign(new Error("No such image"), { statusCode: 404 });
     return image;
   });
-  const pull = vi.fn(async (_ref: string, _options?: { force?: boolean }) => undefined);
+  const pull = vi.fn<DockerRuntimeType["pullImage"]>(async () => undefined);
   const activate = vi.fn(async (_group: unknown, config: { serviceName: string; image: string }) => ({
     status: "running", containerId: `new-${config.serviceName}`, ip: "172.18.0.3",
   }));
@@ -153,7 +183,7 @@ function imageRefreshFixture() {
       containerId: id, status: "running", imageId: id === "old-db" ? dbId : apiId, ip: "172.18.0.2",
     })),
     getContainerIp: vi.fn(async () => "172.18.0.3"), destroy: vi.fn(async () => undefined),
-  }) as DockerRuntime;
+  }) as DockerRuntimeType;
   h.services = [
     { id: "svc-db", projectId: "p1", name: "db", image: dbRef, enabled: true,
       updatedAt: new Date(0), dependsOn: [], advanced: null, ports: [], exposed: false },
@@ -165,10 +195,70 @@ function imageRefreshFixture() {
     containerId: `old-${service.name}`, imageRef: service.image, status: "success", ip: "172.18.0.2",
   }));
   h.previousDeployment.createdAt = new Date(1_000);
-  const run = (options: Parameters<typeof deployComposeServices>[4] = {}, trigger = "manual") =>
-    deployComposeServices({ ...project, activeDeploymentId: "d-old", routeStrategy: "container-ip" } as Project,
-      { ...dep, trigger }, runtime, recordingLogger().logger, options);
-  return { runtime, run, images, inspect, pull, activate, metadata, dbRef, apiRef, dbId, apiId, nextId };
+  const { logger } = recordingLogger();
+  const run = (options: Parameters<typeof deployComposeServices>[4] = {}, trigger = "manual", projectOverrides: Partial<Project> = {}) =>
+    deployComposeServices({ ...project, activeDeploymentId: "d-old", routeStrategy: "container-ip", ...projectOverrides } as Project,
+      { ...dep, trigger }, runtime, logger, options);
+  return { runtime, run, logger, images, inspect, pull, activate, metadata, dbRef, apiRef, dbId, apiId, nextId };
+}
+
+function gate() {
+  let release!: () => void;
+  let fail!: (error: Error) => void;
+  const promise = new Promise<void>((resolve, reject) => { release = resolve; fail = reject; });
+  return { promise, release, fail };
+}
+
+/** Real build orchestration + image preparation; only compiler and daemon I/O wait on gates. */
+async function mixedImageFixture(cloud = false) {
+  const f = imageRefreshFixture();
+  const { BuildLogger, DEFAULT_RESOURCE_CONFIG } = await import("@repo/adapters");
+  const buildGate = gate();
+  const builtRef = "openship/app-worker:bld_attempt";
+  const builtId = `sha256:${"4".repeat(64)}`;
+  h.services.push({ id: "svc-worker", projectId: "p1", name: "worker", kind: "compose",
+    build: ".", image: null, enabled: true, advanced: null, dependsOn: [], ports: [], exposed: false });
+  if (cloud) Object.setPrototypeOf(f.runtime, CloudDockerRuntime.prototype);
+  const buildImages = vi.fn<DockerRuntimeType["buildImages"]>(async (specs, _logger, options) => {
+    const controller = new AbortController();
+    const preparation = options?.prepareImages?.(controller.signal);
+    try {
+      await buildGate.promise;
+      f.images.set(builtRef, { Id: builtId, RepoDigests: [] });
+      return specs.map(spec => {
+        const result = { sessionId: spec.config.sessionId, status: "deploying" as const,
+          imageRef: builtRef, durationMs: 10 };
+        spec.onResult?.(result);
+        return { serviceName: spec.serviceName, result };
+      });
+    } catch (error) {
+      controller.abort();
+      throw error;
+    } finally {
+      await preparation;
+    }
+  });
+  Object.assign(f.runtime, {
+    assertReachable: vi.fn(async () => {}), buildImages,
+    prepareComposeSource: vi.fn(async () => {}),
+    executor: { runWithAbortSignal: (_signal: AbortSignal, work: () => unknown) => work() },
+  });
+  type BuildOptions = Parameters<typeof buildComposeImages>[0];
+  const build = (options: Partial<BuildOptions> = {}) => buildComposeImages({
+    project: { ...project, activeDeploymentId: "d-old" }, dep: { ...dep, trigger: "manual" },
+    runtime: f.runtime, logger: new BuildLogger(() => {}), buildSessionId: "bld_attempt",
+    snapshot: { repoUrl: "https://example.test/source.git", branch: "main", framework: "docker",
+      buildImage: "", runtimeImage: "", packageManager: "", installCommand: "", buildCommand: "",
+      outputDirectory: "", productionPaths: [], rootDirectory: "", port: 3000, startCommand: "",
+      hasServer: true, hasBuild: false },
+    composeInterpolationEnv: {}, buildEnvVars: {},
+    buildResources: DEFAULT_RESOURCE_CONFIG,
+    ...options,
+  });
+  const deploy = (result: Awaited<ReturnType<typeof build>>, options: Parameters<typeof f.run>[0] = {}) =>
+    f.run({ builtImages: result.imageRefs, preparedLocalImages: result.preparedLocalImages,
+      imagePreparation: result.imagePreparation, buildFailures: result.buildFailures, ...options });
+  return { ...f, build, deploy, buildGate, buildImages, builtRef, builtId };
 }
 
 /** Stops the deploy at the first thing after the notice, so the test exercises the
@@ -221,6 +311,8 @@ it("deploys Cloud Compose endpoints, internal paths, generated files and contain
   const configurations: Array<Record<string, any>> = [];
   const publishRoute = vi.fn(async () => undefined);
   const pullImage = vi.fn(async () => undefined);
+  const resolveRoutingTarget = vi.fn(async (id: string, port: number) => ({ vm: "shared-vm",
+    port: id === "web-container" ? (port === 8080 ? 30001 : 30002) : 30003 }));
   const runtime = Object.assign(Object.create(CloudDockerRuntime.prototype), {
     name: "docker", workspaceId: "shared-vm", projectId: "p1", unsupportedComposeKeys: new Set(),
     supports: (cap: string) => cap === "dockerHost",
@@ -230,20 +322,19 @@ it("deploys Cloud Compose endpoints, internal paths, generated files and contain
       const hostPortByContainerPort = config.serviceName === "web" ? { 8080: 30001, 9090: 30002 } : { 8080: 30003 };
       return { status: "running", containerId: `${config.serviceName}-container`, hostPortByContainerPort };
     }),
-    resolveRoutingTarget: vi.fn(async (id: string, port: number) => ({ workspace: "shared-vm",
-      port: id === "web-container" ? (port === 8080 ? 30001 : 30002) : 30003 })),
+    resolveRoutingTarget,
     getContainerIp: vi.fn(async () => "172.18.0.2"), listAllContainers: vi.fn(async () => []),
     destroy: vi.fn(async () => undefined), publishRoute, pullImage,
-  }) as CloudDockerRuntime;
+  }) as CloudDockerRuntimeType;
   const routing = Object.assign(Object.create(CloudInfraProvider.prototype), {
-    publishRoute, resolveRoutingTarget: runtime.resolveRoutingTarget,
+    publishRoute, resolveRoutingTarget,
   });
   const executor = {
     exec: vi.fn(async () => ""), mkdir: vi.fn(async () => undefined), rm: vi.fn(async () => undefined),
     rename: vi.fn(async () => undefined), writeFile: vi.fn(async () => undefined),
   } as unknown as CommandExecutor;
   h.services = [{ id: "svc-web", name: "web", projectId: "p1", kind: "compose", enabled: true, exposed: true,
-    ports: ["8080", "9090"], image: "web:v1", dependsOn: [], environment: {}, volumes: ["data:/data"],
+    ports: ["8080", "9090"], image: "web:v1", dependsOn: [], environment: {}, volumes: ["data:/data", "./config:/etc/web:ro"],
     exposedPort: "8080", domainType: "free", domain: "app", advanced: null,
     publicEndpoints: [{ port: 8080, domain: "app", domainType: "free" }, { port: 9090, domain: "console", domainType: "free" }] },
   { id: "svc-api", name: "api", projectId: "p1", kind: "compose", enabled: true, exposed: false,
@@ -264,6 +355,7 @@ it("deploys Cloud Compose endpoints, internal paths, generated files and contain
     routing, ssl: { provisionCert: vi.fn(), verifyCert: vi.fn() } as never });
   expect(result.status).toBe("ready");
   expect(result.routeWarnings ?? []).toEqual([]);
+  expect(configurations.find(config => config.serviceName === "web")?.volumes).toEqual(["data:/data", "./config:/etc/web:ro"]);
   expect(configurations.find(config => config.serviceName === "web")?.cloudEndpoints).toEqual([
     { hostname: "app.opsh.io", port: 8080, custom: false }, { hostname: "console.opsh.io", port: 9090, custom: false },
   ]);
@@ -272,8 +364,8 @@ it("deploys Cloud Compose endpoints, internal paths, generated files and contain
   expect(api.cloudProxyPorts).toEqual([8080]);
   expect(api.volumes.some((volume: string) => volume.endsWith(":/etc/app.yml:ro"))).toBe(true);
   expect(executor.writeFile).toHaveBeenCalledWith(expect.any(String), "enabled: true", expect.any(Object));
-  expect(pullImage).toHaveBeenCalledWith("web:v1", { force: true });
-  expect(pullImage).toHaveBeenCalledWith("api:v1", { force: true });
+  expect(pullImage).toHaveBeenCalledWith("web:v1", { force: true, logger });
+  expect(pullImage).toHaveBeenCalledWith("api:v1", { force: true, logger });
   expect(h.upsertServiceDeployment).toHaveBeenCalledWith(expect.objectContaining({
     serviceId: "svc-web", containerId: "web-container", hostPorts: { 8080: 30001, 9090: 30002 },
     allocatedResources: { containerId: "web-container", cpuCores: 1, memoryMb: 1024 },
@@ -283,8 +375,8 @@ it("deploys Cloud Compose endpoints, internal paths, generated files and contain
     serviceId: "svc-api", allocatedResources: { containerId: "api-container", cpuCores: 2, memoryMb: 2048 },
   }));
   expect(publishRoute).toHaveBeenCalledWith("app.opsh.io", 30001, false, expect.objectContaining({ routes: [
-    { match: { path: "/api/", type: "prefix" }, action: { kind: "proxy", workspace: "shared-vm", port: 30003 } },
-    { match: { path: "/", type: "prefix" }, action: { kind: "proxy", workspace: "shared-vm", port: 30001 } },
+    { match: { path: "/api/", type: "prefix" }, action: { kind: "proxy", vm: "shared-vm", port: 30003 } },
+    { match: { path: "/", type: "prefix" }, action: { kind: "proxy", vm: "shared-vm", port: 30001 } },
   ] }));
 });
 
@@ -308,6 +400,15 @@ async function demotedExecutor(): Promise<CommandExecutor> {
 beforeEach(() => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
+  h.targetLockHeld = false;
+  h.deploymentById.clear();
+  h.probeDeployedReadiness.mockReset().mockResolvedValue({ failure: null });
+  h.applyProjectRouting.mockReset().mockResolvedValue(undefined);
+  h.reapplyProjectLiveRoutes.mockReset().mockResolvedValue(undefined);
+  vi.spyOn(DockerRuntime.prototype, "prepareServiceCutover").mockResolvedValue(null);
+  // These fixtures stub daemon I/O/activation and intentionally skip constructors.
+  // Real volume preparation/cutover is covered by image-volume-persistence.e2e.
+  vi.spyOn(DockerRuntime.prototype, "prepareServiceVolumes").mockResolvedValue(undefined);
   h.localImageRefs.clear();
   const inspectImage = async (ref: string) => {
     if (ref.startsWith("/")) throw new Error("invalid image reference");
@@ -376,6 +477,212 @@ beforeEach(() => {
   h.convergeTargetHostPortClaimsUnlocked.mockResolvedValue({ released: 0, retained: [] });
   h.upsertServiceDeployment.mockResolvedValue(undefined);
   h.updateServiceDeployment.mockResolvedValue(undefined);
+  h.startServiceDeploymentTiming.mockResolvedValue(undefined);
+  h.finishStartedServiceDeploymentTimings.mockResolvedValue(undefined);
+});
+
+afterEach(() => vi.useRealTimers());
+
+describe("Compose pulls alongside source builds", () => {
+  it.each([false, true])("overlaps pulls and drains them after the compiler finishes (Cloud: %s)", async cloud => {
+    const f = await mixedImageFixture(cloud);
+    const pulls = gate();
+    f.pull.mockImplementation(async ref => {
+      await pulls.promise;
+      f.images.set(ref, f.metadata(ref, f.nextId));
+    });
+    const measured = vi.fn();
+    const pending = f.build({ onBuildMeasured: measured });
+    let settled = false;
+    void pending.then(() => { settled = true; });
+    try {
+      await expect.poll(() => f.pull.mock.calls.length).toBe(2);
+      expect(f.buildImages).toHaveBeenCalledOnce();
+      expect(settled).toBe(false);
+      expect(f.activate).not.toHaveBeenCalled();
+      f.buildGate.release();
+      await expect.poll(() => measured.mock.calls.length).toBe(1);
+      expect(settled).toBe(false);
+      pulls.release();
+      const result = await pending;
+      expect(result.durationMs).toBe(measured.mock.calls[0]![0]);
+      expect(f.pull).toHaveBeenCalledTimes(2);
+    } finally {
+      f.buildGate.release();
+      pulls.release();
+      await pending;
+    }
+  });
+
+  it("reserves a host slot for a source batch and releases it when compilation ends", async () => {
+    const f = await mixedImageFixture();
+    const release = vi.fn();
+    const takeBuildSlot = vi.fn(async () => release);
+    const downloads = gate();
+    f.pull.mockImplementation(async () => { await downloads.promise; });
+    const pending = f.build({ takeBuildSlot });
+    try {
+      await expect.poll(() => f.buildImages.mock.calls.length).toBe(1);
+      expect(takeBuildSlot).toHaveBeenCalledOnce();
+      f.buildGate.release();
+      await expect.poll(() => release.mock.calls.length).toBe(1);
+    } finally {
+      f.buildGate.release();
+      downloads.release();
+      await pending;
+    }
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("leaves registry-only selections outside the source build queue", async () => {
+    const f = await mixedImageFixture();
+    const takeBuildSlot = vi.fn(async () => () => {});
+    f.buildGate.release();
+    await f.build({ takeBuildSlot, targetServiceIds: new Set(["svc-db"]) });
+    expect(takeBuildSlot).not.toHaveBeenCalled();
+  });
+
+  it("uses prefetched immutable images at cutover without a second pull", async () => {
+    const f = await mixedImageFixture();
+    f.pull.mockImplementation(async ref => { f.images.set(ref, f.metadata(ref, f.nextId)); });
+    const pending = f.build();
+    await expect.poll(() => f.pull.mock.calls.length).toBe(2);
+    f.buildGate.release();
+    const result = await pending;
+    // Another writer moves the tags after acquisition. Activation uses the receipts.
+    f.images.set(f.apiRef, f.metadata(f.apiRef, f.apiId));
+    f.images.set(f.dbRef, f.metadata(f.dbRef, f.dbId));
+    await f.deploy(result);
+    expect(f.pull).toHaveBeenCalledTimes(2);
+    expect(Object.fromEntries(f.activate.mock.calls.map(call => [call[1].serviceName, call[1].image])))
+      .toEqual({ db: `postgres@${f.nextId}`, api: `ghcr.io/acme/api@${f.nextId}`, worker: f.builtId });
+  });
+
+  it("freezes a pinned sibling before refreshing its shared tag", async () => {
+    const f = await mixedImageFixture();
+    f.pull.mockImplementation(async ref => { f.images.set(ref, f.metadata(ref, f.nextId)); });
+    f.buildGate.release();
+    const result = await f.build({ snapshot: {
+      repoUrl: "https://example.test/source.git", branch: "main", framework: "docker",
+      handoverImages: { db: f.apiRef },
+    } as Parameters<typeof buildComposeImages>[0]["snapshot"] });
+    await expect(result.imagePreparation?.receipt(f.apiRef, { retained: true, refresh: true }))
+      .resolves.toMatchObject({ imageId: f.apiId });
+    await f.deploy(result);
+    expect(f.pull).toHaveBeenCalledTimes(1);
+    expect(Object.fromEntries(f.activate.mock.calls.map(call => [call[1].serviceName, call[1].image])))
+      .toEqual({ db: `ghcr.io/acme/api@${f.apiId}`, api: `ghcr.io/acme/api@${f.nextId}`, worker: f.builtId });
+  });
+
+  it("prefetches selected services even when an untargeted service's tag is missing", async () => {
+    const f = await mixedImageFixture();
+    const targetServiceIds = new Set(["svc-api", "svc-worker"]);
+    f.images.delete(f.dbRef);
+    const pending = f.build({ targetServiceIds });
+    try {
+      await expect.poll(() => f.pull.mock.calls.map(([ref]) => ref)).toEqual([f.apiRef]);
+      f.buildGate.release();
+      await f.deploy(await pending, { targetServiceIds });
+      expect(f.pull).toHaveBeenCalledTimes(1);
+      expect(new Set(f.activate.mock.calls.map(call => call[1].serviceName))).toEqual(new Set(["api", "worker"]));
+    } finally {
+      f.buildGate.release();
+      await pending;
+    }
+  });
+
+  it("rejects a missing required pin even if prefetch later fills its tag", async () => {
+    const f = await mixedImageFixture();
+    f.images.delete(f.apiRef);
+    f.pull.mockImplementation(async ref => { f.images.set(ref, f.metadata(ref, f.nextId)); });
+    const pending = f.build({ snapshot: {
+      repoUrl: "https://example.test/source.git", branch: "main", framework: "docker",
+      handoverImages: { db: f.apiRef },
+    } as Parameters<typeof buildComposeImages>[0]["snapshot"] });
+    try {
+      await expect.poll(() => f.pull.mock.calls.map(([ref]) => ref)).toEqual([f.apiRef]);
+      f.buildGate.release();
+      const result = await pending;
+      await expect(result.imagePreparation?.receipt(f.apiRef, { retained: true, refresh: true }))
+        .rejects.toMatchObject({ code: "RETAINED_IMAGE_UNAVAILABLE" });
+      await expect(f.deploy(result)).rejects.toThrow("Retained image");
+      expect(f.activate).not.toHaveBeenCalled();
+      expect(f.runtime.destroy).not.toHaveBeenCalled();
+    } finally {
+      f.buildGate.release();
+      await pending;
+    }
+  });
+
+  it("retains a failed pull and refuses cutover after the source build finishes", async () => {
+    const f = await mixedImageFixture();
+    f.pull.mockRejectedValue(new Error("registry refused access"));
+    const pending = f.build();
+    await expect.poll(() => f.pull.mock.calls.length).toBe(2);
+    expect(f.activate).not.toHaveBeenCalled();
+    f.buildGate.release();
+    const result = await pending;
+    await expect(f.deploy(result)).rejects.toThrow("registry refused access");
+    expect(f.pull).toHaveBeenCalledTimes(2);
+    expect(f.activate).not.toHaveBeenCalled();
+    expect(f.runtime.destroy).not.toHaveBeenCalled();
+  });
+
+  it("cancels and drains active pulls when a compiler throws", async () => {
+    const f = await mixedImageFixture();
+    const pulling = gate();
+    let active = 0;
+    f.pull.mockImplementation(async (_ref, options) => {
+      active++;
+      pulling.release();
+      try {
+        const signal = options!.signal!;
+        await new Promise<void>((_resolve, reject) => {
+          if (signal.aborted) reject(new Error("cancelled"));
+          else signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+        });
+      } finally { active--; }
+    });
+    const pending = f.build();
+    const rejected = expect(pending).rejects.toThrow("compiler connection lost");
+    await pulling.promise;
+    f.buildGate.fail(new Error("compiler connection lost"));
+    await rejected;
+    expect(active).toBe(0);
+    expect(f.activate).not.toHaveBeenCalled();
+    expect(f.runtime.destroy).not.toHaveBeenCalled();
+  });
+
+  it("bounds registry downloads to four and deduplicates shared refs", async () => {
+    const f = await mixedImageFixture();
+    for (let index = 0; index < 8; index++) {
+      const ref = `registry.example.test/service-${Math.floor(index / 2)}:latest`;
+      h.services.push({ ...h.services[0], id: `sidecar-${index}`, name: `sidecar-${index}`, image: ref });
+      f.images.set(ref, f.metadata(ref, f.dbId));
+    }
+    const pulls = gate();
+    let active = 0;
+    let maximum = 0;
+    f.pull.mockImplementation(async () => {
+      active++;
+      maximum = Math.max(maximum, active);
+      await pulls.promise;
+      active--;
+    });
+    const pending = f.build();
+    try {
+      await expect.poll(() => active).toBe(4);
+      f.buildGate.release();
+      pulls.release();
+      await pending;
+      expect(maximum).toBe(4);
+      expect(f.pull).toHaveBeenCalledTimes(6);
+    } finally {
+      f.buildGate.release();
+      pulls.release();
+      await pending;
+    }
+  });
 });
 
 function addDisabledPreviousService() {
@@ -414,6 +721,114 @@ describe("compose deploy — host channel unavailable", () => {
     expect(f.runtime.destroy).not.toHaveBeenCalled();
     expect(result.summary.deployed).toBe(0);
     expect(result.services.every(service => service.carried)).toBe(true);
+    expect(h.startServiceDeploymentTiming).not.toHaveBeenCalled();
+    expect(h.finishStartedServiceDeploymentTimings).not.toHaveBeenCalled();
+  });
+
+  it("includes image preparation in a changed service's clock without timing the unchanged sibling", async () => {
+    const f = imageRefreshFixture();
+    const start = new Date("2026-10-20T10:00:00Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(start);
+    f.pull.mockImplementation(async ref => {
+      vi.setSystemTime(Date.now() + 10_000);
+      if (ref === f.apiRef) f.images.set(ref, f.metadata(ref, f.nextId));
+    });
+    await f.run();
+    expect(h.startServiceDeploymentTiming).toHaveBeenCalledExactlyOnceWith({
+      deploymentId: dep.id, serviceId: "svc-api", serviceName: "api",
+      startedAt: start,
+    });
+    expect(h.finishStartedServiceDeploymentTimings).not.toHaveBeenCalled();
+    expect(f.activate).toHaveBeenCalledOnce();
+    expect(f.pull).toHaveBeenCalledTimes(2);
+  });
+
+  it("settles only the failed image preparation attempt before returning its original refusal", async () => {
+    const f = imageRefreshFixture();
+    const start = new Date("2026-10-20T11:00:00Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(start);
+    f.pull.mockImplementation(async ref => {
+      vi.setSystemTime(Date.now() + 10_000);
+      if (ref === f.apiRef) throw new Error("registry unavailable");
+    });
+    await expect(f.run()).rejects.toThrow("registry unavailable");
+    expect(h.startServiceDeploymentTiming).toHaveBeenCalledExactlyOnceWith({
+      deploymentId: dep.id, serviceId: "svc-api", serviceName: "api",
+      startedAt: start,
+    });
+    expect(h.finishStartedServiceDeploymentTimings).toHaveBeenCalledExactlyOnceWith(
+      dep.id, new Date(start.getTime() + 20_000),
+    );
+    expect(h.upsertServiceDeployment).not.toHaveBeenCalled();
+    expect(f.activate).not.toHaveBeenCalled();
+    expect(f.runtime.destroy).not.toHaveBeenCalled();
+  });
+
+  it("includes a shared image's single preparation in each selected service that activates", async () => {
+    const f = imageRefreshFixture();
+    const start = new Date("2026-10-20T12:00:00Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(start);
+    h.services[0]!.image = f.apiRef;
+    f.pull.mockImplementation(async ref => {
+      vi.setSystemTime(Date.now() + 10_000);
+      f.images.set(ref, f.metadata(ref, f.nextId));
+    });
+    await f.run({ targetServiceIds: new Set(["svc-db", "svc-api"]) });
+    expect(f.pull).toHaveBeenCalledOnce();
+    expect(h.startServiceDeploymentTiming).toHaveBeenCalledTimes(2);
+    for (const [input] of h.startServiceDeploymentTiming.mock.calls)
+      expect(input.startedAt).toEqual(start);
+    expect(f.activate).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps strictly untargeted siblings outside preparation and activation clocks", async () => {
+    const f = imageRefreshFixture();
+    f.pull.mockImplementation(async ref => {
+      f.images.set(ref, f.metadata(ref, f.nextId));
+    });
+    const result = await f.run({ targetServiceIds: new Set(["svc-api"]), strictScope: true });
+    expect(f.pull).toHaveBeenCalledExactlyOnceWith(f.apiRef, { force: true, logger: f.logger });
+    expect(h.startServiceDeploymentTiming).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ serviceId: "svc-api", startedAt: expect.any(Date) }),
+    );
+    expect(result.services).toContainEqual(
+      expect.objectContaining({ serviceId: "svc-db", carried: true, containerId: "old-db" }),
+    );
+  });
+
+  it("does not advertise an unchanged image again after a sibling update", async () => {
+    const { isBehind } = await import("@repo/core");
+    const f = imageRefreshFixture();
+    h.previousServiceRows[0]!.imageRef = "postgres:16.15";
+    h.previousServiceRows[0]!.imageDigest = `postgres@${f.dbId}`;
+    f.pull.mockImplementation(async (ref) => {
+      f.images.set(ref, f.metadata(ref, f.nextId));
+    });
+
+    await f.run({ targetServiceIds: new Set(["svc-api"]), strictScope: true }, "update");
+
+    const carried = h.upsertServiceDeployment.mock.calls
+      .map(([row]) => row)
+      .find((row) => row.serviceId === "svc-db");
+    const current = { kind: "image" as const, ref: carried.imageRef, digest: carried.imageDigest };
+    expect(isBehind(current, { kind: "image", ref: f.dbRef, digest: f.dbId })).toBe(false);
+    expect(isBehind(current, { kind: "image", ref: f.dbRef, digest: f.nextId })).toBe(true);
+    expect(f.runtime.destroy).not.toHaveBeenCalledWith("old-db");
+  });
+
+  it("applies a project replica change even when service image and configuration are unchanged", async () => {
+    const f = imageRefreshFixture();
+    h.previousDeployment.meta = { clusterConfig: { replicas: 2 } };
+    const result = await deployComposeServices(
+      { ...project, activeDeploymentId: "d-old", routeStrategy: "container-ip" } as Project,
+      { ...dep, meta: { clusterConfig: { replicas: 3 } } }, f.runtime, f.logger,
+    );
+    expect(result.status).toBe("ready");
+    expect(f.activate).toHaveBeenCalledTimes(2);
+    expect(result.services.some(service => service.carried)).toBe(false);
   });
 
   it("recreates only changed image content and deploys the immutable image acquired", async () => {
@@ -431,6 +846,257 @@ describe("compose deploy — host channel unavailable", () => {
     expect(h.upsertServiceDeployment).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: "svc-api", imageRef: f.apiRef, imageDigest: `ghcr.io/acme/api@${f.nextId}`,
     }));
+  });
+
+  it("keeps existing replacement order when overlap prerequisites are unavailable", async () => {
+    const f = imageRefreshFixture();
+    f.pull.mockImplementation(async ref => {
+      if (ref === f.apiRef) f.images.set(ref, f.metadata(ref, f.nextId));
+    });
+    const result = await f.run();
+    expect(result.status).toBe("ready");
+    expect(f.runtime.destroy).toHaveBeenCalledWith("old-api");
+    expect(vi.mocked(f.runtime.destroy).mock.invocationCallOrder[0]).toBeLessThan(
+      f.activate.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  function stagedFixture() {
+    const f = imageRefreshFixture();
+    h.services = h.services.filter(service => service.id === "svc-api");
+    Object.assign(h.services[0]!, { ports: ["8080"], exposed: true, exposedPort: "8080",
+      customDomain: "api.example.com", domainType: "custom", dependsOn: [],
+      advanced: { resources: { cpuCores: 1, memoryMb: 512 } } });
+    h.previousServiceRows = h.previousServiceRows.filter(row => row.serviceId === "svc-api");
+    h.previousDeployment.meta = { port: 8080, composeServices: structuredClone(h.services) };
+    const publish = vi.fn(async () => ({ ip: "172.18.0.4" }));
+    const retire = vi.fn(async () => undefined);
+    const prepared = vi.mocked(f.runtime.prepareServiceCutover).mockImplementation(async (_group, config) => ({
+      config: { ...config }, previousContainerId: "old-api", previousDeploymentId: "d-old", publish, retire,
+    }));
+    f.runtime.sampleStability = vi.fn(async () => ({ state: "running" as const, exitCode: null, restartCount: 0,
+      health: null, errorLine: null, oomKilled: false, restartPolicy: "always" }));
+    f.pull.mockImplementation(async ref => {
+      if (ref === f.apiRef) f.images.set(ref, f.metadata(ref, f.nextId));
+    });
+    const registerRoute = vi.fn(async () => undefined);
+    const routingOptions = { hostPortTarget: localHostPortTarget,
+      executor: { exec: vi.fn(async () => "") } as unknown as CommandExecutor,
+      routing: { registerRoute, removeRoute: vi.fn() } as never,
+      ssl: { provisionCert: vi.fn(), verifyCert: vi.fn() } as never, usesManagedRouting: false };
+    return { ...f, publish, retire, prepared, registerRoute, routingOptions };
+  }
+
+  it("retires a verified candidate's predecessor only after all routing and persistence", async () => {
+    const f = stagedFixture();
+    const result = await f.run(f.routingOptions);
+    expect(result.status).toBe("ready");
+    expect(f.publish).toHaveBeenCalledWith("new-api");
+    expect(f.runtime.destroy).not.toHaveBeenCalledWith("old-api");
+    expect(f.retire).not.toHaveBeenCalled();
+    await result.cutover?.commit();
+    expect(f.retire).toHaveBeenCalledWith("new-api");
+    expect(f.retire.mock.invocationCallOrder[0]).toBeGreaterThan(h.upsertServiceDeployment.mock.invocationCallOrder.at(-1)!);
+    expect(f.retire.mock.invocationCallOrder[0]).toBeGreaterThan(f.registerRoute.mock.invocationCallOrder.at(-1)!);
+    expect(h.upsertServiceDeployment).toHaveBeenCalledWith(expect.objectContaining({ serviceId: "svc-api", ip: "172.18.0.4" }));
+  });
+
+  it.each(["changed port", "unknown snapshot", "unowned snapshot"])("keeps normal replacement for %s", async reason => {
+    const f = stagedFixture();
+    if (reason === "changed port") Object.assign(h.services[0]!, { exposedPort: "9090", ports: ["9090"] });
+    if (reason === "unknown snapshot") h.previousDeployment.meta = {};
+    if (reason === "unowned snapshot") {
+      h.deploymentById.set("d-unowned", { ...h.previousDeployment, id: "d-unowned",
+        organizationId: "another-organization" });
+      f.prepared.mockImplementation(async (_group, config) => ({ config: { ...config },
+        previousContainerId: "old-api", previousDeploymentId: "d-unowned",
+        publish: f.publish, retire: f.retire }));
+    }
+    const result = await f.run(f.routingOptions);
+    expect(result.cutover).toBeUndefined();
+    expect(f.publish).not.toHaveBeenCalled();
+    expect(f.retire).not.toHaveBeenCalled();
+  });
+
+  it("includes a composite route's additional upstream in the predecessor port proof", async () => {
+    const f = stagedFixture();
+    const result = await f.run(f.routingOptions, "manual", { compositeRoutes: [{
+      hostname: "api.example.com", isCustomDomain: true, rootServiceId: "svc-api",
+      rootPort: 8080, locations: [{ pathPrefix: "/other", serviceId: "svc-api", port: 9090 }],
+    }] });
+    expect(f.prepared).toHaveBeenCalled();
+    expect(result.cutover).toBeUndefined();
+    expect(f.publish).not.toHaveBeenCalled();
+  });
+
+  it("checks a carried container's own deployment instead of the active release's pending port edit", async () => {
+    const f = stagedFixture();
+    h.deploymentById.set("d-container-owner", { ...h.previousDeployment, id: "d-container-owner" });
+    Object.assign(h.services[0]!, { exposedPort: "9090", ports: ["9090"] });
+    h.previousDeployment.meta = { port: 9090, composeServices: structuredClone(h.services) };
+    f.prepared.mockImplementation(async (_group, config) => ({ config: { ...config },
+      previousContainerId: "old-api", previousDeploymentId: "d-container-owner",
+      publish: f.publish, retire: f.retire }));
+    const result = await f.run(f.routingOptions);
+    expect(result.cutover).toBeUndefined();
+    expect(f.publish).not.toHaveBeenCalled();
+  });
+
+  it("waits for the final composite route before retiring the old container", async () => {
+    const f = stagedFixture();
+    f.registerRoute.mockImplementation(async () => { expect(f.retire).not.toHaveBeenCalled(); });
+    const result = await f.run(f.routingOptions, "manual", { compositeRoutes: [{
+      hostname: "api.example.com", isCustomDomain: true, rootServiceId: "svc-api", locations: [],
+    }] });
+    expect(result.status).toBe("ready");
+    expect(f.registerRoute.mock.calls.length).toBeGreaterThan(1);
+    expect(f.retire).not.toHaveBeenCalled();
+    await result.cutover?.commit();
+    expect(f.retire.mock.invocationCallOrder[0]).toBeGreaterThan(f.registerRoute.mock.invocationCallOrder.at(-1)!);
+  });
+
+  it("restores the incumbent before cleanup when a composite route fails after a service route succeeded", async () => {
+    const f = stagedFixture();
+    f.registerRoute.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("composite edge reload failed"));
+    h.applyProjectRouting.mockImplementation(async () => {
+      expect(h.targetLockHeld).toBe(false);
+      expect(f.runtime.destroy).not.toHaveBeenCalledWith("new-api");
+      expect(f.retire).not.toHaveBeenCalled();
+    });
+    const result = await f.run(f.routingOptions, "manual", { compositeRoutes: [{
+      hostname: "api.example.com", isCustomDomain: true, rootServiceId: "svc-api", locations: [],
+    }] });
+    expect(f.registerRoute).toHaveBeenCalledTimes(2);
+    expect(result.status).toBe("failed");
+    expect(result.routeWarnings?.join(" ")).toContain("composite edge reload failed");
+    expect(result.cutover).toBeUndefined();
+    expect(f.retire).not.toHaveBeenCalled();
+    expect(f.runtime.destroy).not.toHaveBeenCalledWith("old-api");
+    expect(f.runtime.destroy).toHaveBeenCalledWith("new-api");
+    expect(h.applyProjectRouting.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(f.runtime.destroy).mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("keeps the incumbent when an existing composite shape cannot resolve its frontend hostname", async () => {
+    const f = stagedFixture();
+    Object.assign(h.services[0]!, { kind: "monorepo", framework: "nextjs", startCommand: "node server.js" });
+    h.services.push({ id: "svc-front", projectId: "p1", name: "front", image: f.apiRef, enabled: true,
+      kind: "monorepo", framework: "vite", startCommand: null, updatedAt: new Date(0), dependsOn: [],
+      advanced: null, ports: [], exposed: false });
+    h.previousServiceRows.push({ id: "sd-front", deploymentId: "d-old", serviceId: "svc-front", serviceName: "front",
+      containerId: "old-front", imageRef: f.apiRef, status: "success", ip: "172.18.0.2" });
+    const result = await f.run({ ...f.routingOptions, targetServiceIds: new Set(["svc-api"]) });
+    expect(f.prepared).toHaveBeenCalledOnce();
+    expect(result.status).toBe("failed");
+    expect(result.routeWarnings?.join(" ")).toContain("could not resolve every upstream and hostname");
+    expect(f.retire).not.toHaveBeenCalled();
+    expect(f.runtime.destroy).not.toHaveBeenCalledWith("old-api");
+    expect(h.applyProjectRouting).toHaveBeenCalled();
+    expect(f.runtime.destroy).toHaveBeenCalledWith("new-api");
+  });
+
+  it.each([{ failure: "candidate is not ready" }, { failure: null, skipped: "host probe unavailable" }])(
+    "keeps the old container and never publishes a failed or unverifiable candidate (%j)", async verdict => {
+      const f = stagedFixture();
+      h.probeDeployedReadiness.mockResolvedValue(verdict);
+      await f.run(f.routingOptions);
+      expect(f.publish).not.toHaveBeenCalled();
+      expect(f.retire).not.toHaveBeenCalled();
+      expect(f.runtime.destroy).not.toHaveBeenCalledWith("old-api");
+      expect(f.runtime.destroy).toHaveBeenCalledWith("new-api");
+    },
+  );
+
+  it("restores previous routing before reaping a candidate cancelled after partial route writes", async () => {
+    const f = stagedFixture();
+    const controller = new AbortController();
+    f.registerRoute.mockImplementation(async () => { controller.abort(); });
+    h.applyProjectRouting.mockImplementation(async () => {
+      expect(h.targetLockHeld).toBe(false);
+      expect(f.runtime.destroy).not.toHaveBeenCalledWith("new-api");
+    });
+    await expect(f.run({ ...f.routingOptions, signal: controller.signal })).rejects.toThrow("cancelled");
+    expect(h.applyProjectRouting).toHaveBeenCalledWith("p1", expect.anything());
+    expect(f.retire).not.toHaveBeenCalled();
+    expect(f.runtime.destroy).not.toHaveBeenCalledWith("old-api");
+    expect(f.runtime.destroy).toHaveBeenCalledWith("new-api");
+    expect(h.applyProjectRouting.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(f.runtime.destroy).mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("preserves both containers and tracks the candidate when routing restoration fails", async () => {
+    const f = stagedFixture();
+    const controller = new AbortController();
+    f.registerRoute.mockImplementation(async () => { controller.abort(); });
+    h.applyProjectRouting.mockRejectedValue(new Error("edge is unavailable"));
+    await expect(f.run({ ...f.routingOptions, signal: controller.signal })).rejects.toThrow("Both containers were preserved");
+    expect(f.runtime.destroy).not.toHaveBeenCalled();
+    expect(f.retire).not.toHaveBeenCalled();
+    expect(h.upsertServiceDeployment).toHaveBeenCalledWith(expect.objectContaining({
+      containerId: "new-api", status: "failed", errorMessage: expect.stringContaining("Routing recovery incomplete"),
+    }));
+  });
+
+  it("preserves both containers after a recovery deadline without abandoning the active route writer", async () => {
+    const f = stagedFixture();
+    const result = await f.run(f.routingOptions);
+    let releaseRoute!: () => void;
+    const routeSettled = new Promise<void>(resolve => { releaseRoute = resolve; });
+    let routeStarted!: () => void;
+    const started = new Promise<void>(resolve => { routeStarted = resolve; });
+    h.reapplyProjectLiveRoutes.mockImplementation(async () => {
+      routeStarted();
+      await routeSettled;
+    });
+    const setTimeout = globalThis.setTimeout;
+    let expire!: () => void;
+    const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, delay, ...args) => {
+      if (delay === 30_000) expire = () => (callback as () => void)();
+      return setTimeout(callback, delay, ...args);
+    });
+    try {
+      let released = false;
+      const recovery = result.cutover!.rollback().finally(() => { released = true; });
+      await started;
+      expire();
+      await Promise.resolve();
+      expect(released).toBe(false);
+      expect(f.runtime.destroy).not.toHaveBeenCalled();
+      releaseRoute();
+      await expect(recovery).resolves.toBe(false);
+      expect(h.applyProjectRouting).not.toHaveBeenCalled();
+      expect(f.retire).not.toHaveBeenCalled();
+      expect(f.runtime.destroy).not.toHaveBeenCalled();
+      expect(h.upsertServiceDeployment).toHaveBeenCalledWith(expect.objectContaining({
+        containerId: "new-api", status: "failed", errorMessage: expect.stringContaining("routing recovery timed out"),
+      }));
+    } finally {
+      releaseRoute();
+      timer.mockRestore();
+    }
+  });
+
+  it("does not retire the predecessor when route registration reports a warning", async () => {
+    const f = stagedFixture();
+    f.registerRoute.mockRejectedValue(new Error("edge reload failed"));
+    const result = await f.run(f.routingOptions);
+    expect(result.routeWarnings?.join(" ")).toContain("edge reload failed");
+    expect(result.status).toBe("failed");
+    expect(h.applyProjectRouting).toHaveBeenCalled();
+    expect(f.retire).not.toHaveBeenCalled();
+    expect(f.runtime.destroy).not.toHaveBeenCalledWith("old-api");
+    expect(f.runtime.destroy).toHaveBeenCalledWith("new-api");
+  });
+
+  it("keeps larger cohorts on their existing path without preparing overlap", async () => {
+    const f = imageRefreshFixture();
+    f.pull.mockImplementation(async ref => { f.images.set(ref, f.metadata(ref, f.nextId)); });
+    await f.run();
+    expect(f.runtime.prepareServiceCutover).not.toHaveBeenCalled();
+    expect(f.runtime.destroy).toHaveBeenCalledWith("old-api");
+    expect(f.runtime.destroy).toHaveBeenCalledWith("old-db");
   });
 
   it("aborts the whole cohort when a later registry pull fails, preserving every old service", async () => {
@@ -480,7 +1146,7 @@ describe("compose deploy — host channel unavailable", () => {
       f.images.set(ref, f.metadata(ref, f.nextId));
     });
     await expect(f.run()).rejects.toThrow("pinned image unavailable");
-    expect(f.pull).toHaveBeenCalledWith(pinned, { force: false });
+    expect(f.pull).toHaveBeenCalledWith(pinned, { force: false, logger: f.logger });
     expect(f.activate).not.toHaveBeenCalled();
     expect(f.runtime.destroy).not.toHaveBeenCalled();
   });
@@ -493,6 +1159,12 @@ describe("compose deploy — host channel unavailable", () => {
     expect(f.pull).toHaveBeenCalledTimes(1);
     expect(f.activate).not.toHaveBeenCalled();
     expect(f.runtime.destroy).not.toHaveBeenCalled();
+    // Both image requests were admitted before cancellation. Neither may activate;
+    // each attempted service keeps its own timing instead of inheriting a sibling's.
+    expect(h.startServiceDeploymentTiming).toHaveBeenCalledTimes(2);
+    expect(h.startServiceDeploymentTiming.mock.calls.map(([input]) => input.serviceId).sort())
+      .toEqual(["svc-api", "svc-db"]);
+    expect(h.finishStartedServiceDeploymentTimings).toHaveBeenCalledExactlyOnceWith(dep.id, expect.any(Date));
   });
 
   it("prepares a shared registry tag once and freezes every selected service to it", async () => {
@@ -500,7 +1172,7 @@ describe("compose deploy — host channel unavailable", () => {
     h.services[0]!.image = f.apiRef;
     f.pull.mockImplementation(async ref => { f.images.set(ref, f.metadata(ref, f.nextId)); });
     await f.run({ targetServiceIds: new Set(["svc-db", "svc-api"]) });
-    expect(f.pull).toHaveBeenCalledExactlyOnceWith(f.apiRef, { force: true });
+    expect(f.pull).toHaveBeenCalledExactlyOnceWith(f.apiRef, { force: true, logger: f.logger });
     expect(f.activate).toHaveBeenCalledTimes(2);
     expect(f.activate.mock.calls.every(call => call[1].image === `ghcr.io/acme/api@${f.nextId}`)).toBe(true);
   });
@@ -524,7 +1196,7 @@ describe("compose deploy — host channel unavailable", () => {
     const result = await f.run({ targetServiceIds: new Set(["svc-db"]) });
     expect(result.status).toBe("ready");
     expect(f.inspect).toHaveBeenCalledWith(f.apiId);
-    expect(f.pull).toHaveBeenCalledExactlyOnceWith(f.dbRef, { force: true });
+    expect(f.pull).toHaveBeenCalledExactlyOnceWith(f.dbRef, { force: true, logger: f.logger });
     expect(f.activate.mock.calls.map(call => call[1].image)).toEqual([`postgres@${f.dbId}`, f.apiId]);
     expect(f.inspect.mock.invocationCallOrder[0]).toBeLessThan(f.activate.mock.invocationCallOrder[0]!);
   });
@@ -566,7 +1238,7 @@ describe("compose deploy — host channel unavailable", () => {
       })),
       getContainerIp: vi.fn(async () => "172.18.0.3"),
       destroy: vi.fn(async () => undefined), pullImage, deployServiceWorkload,
-    }) as DockerRuntime;
+    }) as DockerRuntimeType;
     h.services = [{
       id: "svc-api", projectId: "p1", name: "api", image: rowImage, build,
       enabled: true, dependsOn: [], advanced: null, ports: [], exposed: false,
@@ -583,7 +1255,7 @@ describe("compose deploy — host channel unavailable", () => {
       { targetServiceIds: new Set(["svc-api"]) },
     );
     expect(result.status).toBe("ready");
-    expect(pullImage).not.toHaveBeenCalledWith(image, { force: true });
+    expect(pullImage).not.toHaveBeenCalledWith(image, { force: true, logger });
     expect(deployServiceWorkload).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       image: IMAGE_ID, forcePull: false,
     }), expect.anything());
@@ -816,7 +1488,7 @@ describe("compose deploy — host channel unavailable", () => {
         hostPorts: { 3000: 20_008 },
       },
     ];
-    h.allocateAndReservePinnedHostPort.mockResolvedValueOnce({
+    const apiReplacement = {
       port: 20_001,
       preferred: 20_008,
       scanned: true,
@@ -837,7 +1509,12 @@ describe("compose deploy — host channel unavailable", () => {
         createdAt: new Date(0),
         updatedAt: new Date(0),
       },
-    });
+    };
+    // postgres and redis publish port-only specs, so they are pinned as well.
+    const allocateOthers = h.allocateAndReservePinnedHostPort.getMockImplementation()!;
+    h.allocateAndReservePinnedHostPort.mockImplementation(async (input) =>
+      input.owner.serviceId === "svc-api" ? apiReplacement : allocateOthers(input),
+    );
 
     const { logger } = recordingLogger();
     const result = await deployComposeServices(
@@ -866,12 +1543,97 @@ describe("compose deploy — host channel unavailable", () => {
     expect(h.allocateAndReservePinnedHostPort.mock.invocationCallOrder[0]).toBeLessThan(
       deployServiceWorkload.mock.invocationCallOrder[0]!,
     );
-    const occupancyPolicy = h.allocateAndReservePinnedHostPort.mock.calls[0]![0]
-      .reuseOccupiedPreferred as (port: number) => boolean;
+    const apiAllocation = h.allocateAndReservePinnedHostPort.mock.calls.find(
+      ([input]) => input.owner.serviceId === "svc-api",
+    )![0];
+    const occupancyPolicy = apiAllocation.reuseOccupiedPreferred as (port: number) => boolean;
     expect(occupancyPolicy(20_008)).toBe(false);
     expect(deployServiceWorkload).toHaveBeenCalledTimes(3);
     expect(destroy).toHaveBeenCalled();
     expect(h.upsertServiceDeployment).toHaveBeenCalled();
+  });
+
+  it("pins port-only publishes outside the ephemeral range instead of letting Docker pick", async () => {
+    // Regression: an unrouted service publishing "8800" got `HostPort: ""`, so
+    // Docker drew a fresh host port from the kernel's ephemeral range on every
+    // deploy (56787 → 56792 → 56796) and the saved-port move never applied.
+    const runtime = startingRuntime();
+    const deployServiceWorkload = vi.mocked(runtime.deployServiceWorkload);
+    h.services = [
+      {
+        id: "svc-hub",
+        projectId: "p1",
+        name: "hub",
+        enabled: true,
+        dependsOn: [],
+        advanced: null,
+        ports: ["8800", "8801/tcp", "5353/udp"],
+        image: "ghcr.io/acme/hub:next",
+        exposed: false,
+        publicEndpoints: [],
+      },
+    ];
+    h.previousServiceRows = [
+      {
+        id: "sd-hub",
+        deploymentId: "d-old",
+        serviceId: "svc-hub",
+        serviceName: "hub",
+        containerId: "container-hub",
+        status: "success",
+        imageRef: "ghcr.io/acme/hub:old",
+        hostPorts: { 8800: 56_792, 8801: 56_793 },
+      },
+    ];
+    const safePorts = new Map([
+      [8800, 20_010],
+      [8801, 20_011],
+    ]);
+    h.allocateAndReservePinnedHostPort.mockImplementation(async (input) => {
+      const port = safePorts.get(input.owner.containerPort)!;
+      return {
+        port,
+        preferred: input.cachedPreferred,
+        scanned: true,
+        claimWasCreated: true,
+        claim: {
+          id: `hpc-${input.owner.containerPort}`,
+          targetKey: "local",
+          ...input.owner,
+          port,
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+        },
+      };
+    });
+
+    const { logger } = recordingLogger();
+    const result = await deployComposeServices(
+      { ...project, activeDeploymentId: "d-old", routeStrategy: "loopback-port" } as never,
+      dep,
+      runtime,
+      logger,
+      { executor: {} as CommandExecutor, hostPortTarget: localHostPortTarget },
+    );
+
+    expect(result.status).toBe("ready");
+    const owners = h.allocateAndReservePinnedHostPort.mock.calls.map(([input]) => ({
+      containerPort: input.owner.containerPort,
+      cachedPreferred: input.cachedPreferred,
+    }));
+    expect(owners).toEqual([
+      { containerPort: 8800, cachedPreferred: 56_792 },
+      { containerPort: 8801, cachedPreferred: 56_793 },
+    ]);
+    const [, config] = deployServiceWorkload.mock.calls[0]!;
+    expect((config as { ports: string[] }).ports).toEqual([
+      "5353/udp",
+      "127.0.0.1:20010:8800",
+      "127.0.0.1:20011:8801",
+    ]);
+    expect(h.upsertServiceDeployment).toHaveBeenCalledWith(
+      expect.objectContaining({ serviceId: "svc-hub", hostPorts: { 8800: 20_010, 8801: 20_011 } }),
+    );
   });
 
   it("recovers a stale active container id from one live Docker inventory before port reconciliation", async () => {
@@ -1100,7 +1862,8 @@ describe("compose deploy — host channel unavailable", () => {
     expect(base.deployServiceWorkload).not.toHaveBeenCalled();
   });
 
-  it("refuses ambiguous duplicate containers before repairing or activating anything", async () => {
+  it.each([null, "server-original"])("refuses ambiguous duplicate containers on %s before repairing or activating anything", async (serverId) => {
+    h.previousDeployment.meta = { serverId };
     const base = startingRuntime();
     const liveContainer = (id: string, name: string) => ({
       id,
@@ -1166,11 +1929,18 @@ describe("compose deploy — host channel unavailable", () => {
         {
           executor: {} as CommandExecutor,
           hostPortTarget: localHostPortTarget,
+          serverId: serverId ?? undefined,
         },
       ),
-    ).rejects.toThrow(
-      /more than one container matching active service "api".*no service activation/i,
-    );
+    ).rejects.toMatchObject({
+      code: "SERVICE_CONTAINER_CONFLICT",
+      message: expect.stringMatching(/more than one container matching active service "api".*no service activation/i),
+      details: {
+        projectId: "p1", serviceId: "svc-api", serviceName: "api",
+        containerNames: ["openship-app-api-a", "openship-app-api-b"],
+        serverId, workspaceId: null,
+      },
+    });
 
     expect(h.updateServiceDeployment).not.toHaveBeenCalled();
     expect(h.allocateAndReservePinnedHostPort).not.toHaveBeenCalled();
@@ -1489,8 +2259,8 @@ describe("compose deploy — host channel unavailable", () => {
       ),
     ).rejects.toThrow("registry unavailable");
 
-    expect(pullImage).toHaveBeenNthCalledWith(1, "ghcr.io/acme/api:staging", { force: true });
-    expect(pullImage).toHaveBeenNthCalledWith(2, "ghcr.io/acme/worker:staging", { force: true });
+    expect(pullImage).toHaveBeenNthCalledWith(1, "ghcr.io/acme/api:staging", { force: true, logger });
+    expect(pullImage).toHaveBeenNthCalledWith(2, "ghcr.io/acme/worker:staging", { force: true, logger });
     expect(pullImage).toHaveBeenCalledTimes(2);
     expect(pullImage).not.toHaveBeenCalledWith("postgres:17", expect.anything());
     expect(pullImage).not.toHaveBeenCalledWith("my-private-app:local", expect.anything());
@@ -1514,7 +2284,7 @@ describe("compose deploy — host channel unavailable", () => {
       getContainerIp: vi.fn(async () => "172.18.0.3"),
       destroy: vi.fn(async () => undefined),
       pullImage, deployServiceWorkload,
-    }) as DockerRuntime;
+    }) as DockerRuntimeType;
     h.services = [
       { id: "svc-local", projectId: "p1", name: "local-app", image: "my-app:custom",
         enabled: true, dependsOn: [], advanced: null, ports: [], exposed: false },
@@ -1533,7 +2303,7 @@ describe("compose deploy — host channel unavailable", () => {
       { targetServiceIds: new Set(["svc-api"]), strictScope: true },
     );
     expect(result.status).toBe("ready");
-    expect(pullImage).toHaveBeenCalledExactlyOnceWith("ghcr.io/acme/api:stable", { force: true });
+    expect(pullImage).toHaveBeenCalledExactlyOnceWith("ghcr.io/acme/api:stable", { force: true, logger });
     expect(deployServiceWorkload).toHaveBeenCalledOnce();
     expect(deployServiceWorkload).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       serviceName: "api", forcePull: false,
@@ -1607,7 +2377,7 @@ describe("compose deploy — host channel unavailable", () => {
     ).rejects.toThrow("stop after cohort classification");
 
     expect(pullImage).toHaveBeenCalledTimes(1);
-    expect(pullImage).toHaveBeenCalledWith("ghcr.io/acme/api:staging", { force: true });
+    expect(pullImage).toHaveBeenCalledWith("ghcr.io/acme/api:staging", { force: true, logger });
     expect(deployServiceWorkload).not.toHaveBeenCalled();
   });
 
@@ -1802,6 +2572,47 @@ describe("compose deploy — host channel unavailable", () => {
       ).toBe(true);
     }
   });
+
+  it.each([false, true])(
+    "uses real edge inventory with an unavailable host channel (read failure: %s)",
+    async (unreadable) => {
+      vi.stubEnv("OPENSHIP_HOST_CONTROL", "false");
+      const executor = await demotedExecutor();
+      const f = imageRefreshFixture();
+      h.services[1]!.ports = ["8080"];
+      h.services[1]!.updatedAt = new Date(2000);
+      const read = vi.fn(async () => {
+        if (unreadable) throw new Error("socket edge unreadable");
+        return new Set([20000]);
+      });
+      h.prepareTargetPinnedHostPorts.mockImplementation(async ({ edgeProxy }) => {
+        await edgeProxy.listLoopbackUpstreamPortsStrict();
+        return [];
+      });
+      const run = () =>
+        f.run(
+          {
+            executor,
+            hostPortTarget: localHostPortTarget,
+            routing: {
+              registerRoute: vi.fn(),
+              removeRoute: vi.fn(),
+              listLoopbackUpstreamPortsStrict: read,
+            },
+          },
+          "manual",
+          { routeStrategy: "loopback-port" },
+        );
+      if (unreadable) {
+        await expect(run()).rejects.toThrow("socket edge unreadable");
+        expect(f.activate).not.toHaveBeenCalled();
+        expect(h.allocateAndReservePinnedHostPort).not.toHaveBeenCalled();
+      } else {
+        expect((await run()).status).toBe("ready");
+      }
+      expect(read).toHaveBeenCalled();
+    },
+  );
 
   it("stays quiet when the channel is fine", async () => {
     // Nothing was demoted, so there is nothing to report — a notice here would be a
@@ -2166,11 +2977,12 @@ describe("compose deploy — host channel unavailable", () => {
     expect(h.convergeTargetHostPortClaimsUnlocked).not.toHaveBeenCalled();
   });
 
-  it("retains every claim while a started service has an indeterminate outcome", async () => {
+  it.each(["Channel open failure: connection lost", "database unavailable"])("retains a released runtime and claims when publication is indeterminate (%s)", async failure => {
     h.upsertServiceDeployment
-      .mockRejectedValueOnce(new Error("Channel open failure: connection lost"))
+      .mockRejectedValueOnce(new Error(failure))
       .mockResolvedValueOnce(undefined);
     const { logger } = recordingLogger();
+    const runtime = startingRuntime();
 
     const result = await deployComposeServices(
       {
@@ -2179,7 +2991,7 @@ describe("compose deploy — host channel unavailable", () => {
         routeStrategy: "loopback-port",
       } as unknown as Project,
       dep,
-      startingRuntime(),
+      runtime,
       logger,
       {
         executor: { exec: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })) } as never,
@@ -2199,6 +3011,7 @@ describe("compose deploy — host channel unavailable", () => {
     );
 
     expect(result.status).toBe("reconciling");
+    expect(runtime.destroy).not.toHaveBeenCalled();
     expect(h.allocateAndReservePinnedHostPort).toHaveBeenCalled();
     expect(h.releaseNewPinnedHostPortClaims).not.toHaveBeenCalled();
     expect(h.convergeTargetHostPortClaims).not.toHaveBeenCalled();
@@ -2207,3 +3020,89 @@ describe("compose deploy — host channel unavailable", () => {
 });
 
 vi.mock("@repo/platform/engine/lib/platform-config", () => ({ platform: () => ({ target: "selfhosted" }) }));
+
+it("rejects an invalid GPU request before pulling images or replacing any sibling", async () => {
+  const fixture = imageRefreshFixture();
+  h.services[0]!.updatedAt = new Date(2000);
+  h.services[1]!.advanced = { gpus: { driver: "amd", count: 1 } };
+  await expect(fixture.run()).rejects.toThrow(/only.*NVIDIA/);
+  expect(fixture.pull).not.toHaveBeenCalled();
+  expect(fixture.activate).not.toHaveBeenCalled();
+  expect(fixture.runtime.destroy).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("refuses an external namespace provider before any cutover (scoped=%s)", async (strictScope) => {
+  const fixture = imageRefreshFixture();
+  h.services[0]!.advanced = { networkMode: "container:openship-edge" };
+  h.services[1]!.advanced = { networkMode: "service:db" };
+  await expect(fixture.run(strictScope
+    ? { strictScope: true, targetServiceIds: new Set(["svc-api"]) }
+    : {})).rejects.toThrow("direct container references");
+  expect(fixture.pull).not.toHaveBeenCalled();
+  expect(fixture.activate).not.toHaveBeenCalled();
+  expect(fixture.runtime.destroy).not.toHaveBeenCalled();
+});
+
+it.each([{ ports: [] }, { ports: ["127.0.0.1:25774:25774"] }])(
+  "deploys private services without taking over the edge ($ports)",
+  async ({ ports }) => {
+    h.services = [{ ...h.services[0], exposed: false, customDomain: null, ports }];
+    h.previousServiceRows = [];
+    const runtime = startingRuntime();
+    const exec = vi.fn(async () => {
+      throw new Error("foreign proxy must not be touched");
+    });
+    const system = { ensureFeature: vi.fn(async (_feature: string) => undefined) };
+    const { logger, lines } = recordingLogger();
+    const result = await deployComposeServices(project, dep, runtime, logger, {
+      executor: { exec } as unknown as CommandExecutor,
+      hostPortTarget: localHostPortTarget,
+      system: system as never,
+    });
+    expect(result.status).toBe("ready");
+    expect(system.ensureFeature.mock.calls.map((call) => call[0])).toEqual(["deploy"]);
+    expect(h.prepareTargetPinnedHostPorts).not.toHaveBeenCalled();
+    expect(h.allocateAndReservePinnedHostPort).not.toHaveBeenCalled();
+    expect(runtime.deployServiceWorkload).toHaveBeenCalled();
+    expect(vi.mocked(runtime.deployServiceWorkload).mock.calls[0]?.[1].ports).toEqual(ports);
+    expect(lines.some((line) => line.message.includes("Edge/routing setup failed"))).toBe(false);
+  },
+);
+
+it("passes generated config through scheduler-native files without requiring a host writer", async () => {
+  h.services = [{id: "svc-web", projectId: "p1", name: "web", enabled: true, dependsOn: [],
+    image: "busybox:1.37", ports: [], volumes: [], exposed: false, environment: {GREETING: "${GREETING:-hello}"},
+    advanced: {environmentTemplateKeys: ["GREETING"], files: [{path: "/etc/app.yml", content: "enabled: true"}]},
+  }];
+  h.previousServiceRows = [];
+  const runtime = startingRuntime();
+  Object.assign(runtime, {name: "swarm", supports: (cap: string) => ["clusterStatus", "containerIp", "serviceConfigFiles"].includes(cap)});
+  const {logger} = recordingLogger();
+  const result = await deployComposeServices(project, dep, runtime, logger);
+  expect(result.status, JSON.stringify(result.services)).toBe("ready");
+  expect(runtime.deployServiceWorkload).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    environment: expect.objectContaining({GREETING: "hello"}),
+    advanced: expect.objectContaining({files: [{path: "/etc/app.yml", content: "enabled: true"}]}),
+    volumes: [],
+  }), expect.any(Function));
+});
+
+it("refuses automatic private publishes when route inventory is unreadable without preparing the edge", async () => {
+  h.services = [{ ...h.services[0], exposed: false, customDomain: null, ports: ["8800"] }];
+  h.previousServiceRows = [];
+  h.prepareTargetPinnedHostPorts.mockRejectedValueOnce(new Error("route inventory unreadable"));
+  const runtime = startingRuntime();
+  const system = { ensureFeature: vi.fn(async (_feature: string) => undefined) };
+  const { logger } = recordingLogger();
+  await expect(
+    deployComposeServices(project, dep, runtime, logger, {
+      executor: { exec: vi.fn(async () => "") } as unknown as CommandExecutor,
+      hostPortTarget: localHostPortTarget,
+      system: system as never,
+    }),
+  ).rejects.toThrow("route inventory unreadable");
+  expect(system.ensureFeature.mock.calls.map((call) => call[0])).toEqual(["deploy"]);
+  expect(h.prepareTargetPinnedHostPorts).toHaveBeenCalledTimes(1);
+  expect(h.allocateAndReservePinnedHostPort).not.toHaveBeenCalled();
+  expect(runtime.deployServiceWorkload).not.toHaveBeenCalled();
+});

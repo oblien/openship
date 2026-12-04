@@ -44,6 +44,7 @@ const SCHEME_BY_KEY: Record<string, { table: AnyTable; scheme: SecretScheme }> =
   "two_factor.backupCodes": { table: schema.twoFactor, scheme: "better-auth" },
   "cluster_database.secretEncrypted": { table: schema.clusterDatabase, scheme: "scalar" },
   "cluster_database.envValueEncrypted": { table: schema.clusterDatabase, scheme: "scalar" },
+  "cluster_database.readEnvValueEncrypted": { table: schema.clusterDatabase, scheme: "scalar" },
   "user_settings.cloudSessionToken": { table: schema.userSettings, scheme: "scalar" },
   "user_settings.cloneTokenEncrypted": { table: schema.userSettings, scheme: "scalar" },
   "user_settings.githubAuthorizationEncrypted": { table: schema.userSettings, scheme: "scalar" },
@@ -54,6 +55,7 @@ const SCHEME_BY_KEY: Record<string, { table: AnyTable; scheme: SecretScheme }> =
   "incoming_webhook.tokenEncrypted": { table: schema.incomingWebhook, scheme: "scalar" },
   "incoming_webhook.hmacSecretEncrypted": { table: schema.incomingWebhook, scheme: "scalar" },
   "env_var.value": { table: schema.envVar, scheme: "scalar" },
+  "route_protection.secret": { table: schema.routeProtection, scheme: "scalar" },
   "backup_destination.accessKeyIdEnc": { table: schema.backupDestination, scheme: "enc1" },
   "backup_destination.secretAccessKeyEnc": { table: schema.backupDestination, scheme: "enc1" },
   "backup_destination.sftpPasswordEnc": { table: schema.backupDestination, scheme: "enc1" },
@@ -74,6 +76,7 @@ const SCHEME_BY_KEY: Record<string, { table: AnyTable; scheme: SecretScheme }> =
   "github_deploy_key.privateKeyEncrypted": { table: schema.githubDeployKey, scheme: "scalar" },
   // Plaintext at rest (the Better Auth plugin owns the column) — "plaintext" moves it
   // into the sealed bundle verbatim rather than pretending it was encrypted.
+  "oauth_client.clientSecret": { table: schema.oauthClient, scheme: "plaintext" },
   "oauth_application.clientSecret": { table: schema.oauthApplication, scheme: "plaintext" },
   "instance_settings.tunnelToken": { table: schema.instanceSettings, scheme: "plaintext" },
   "instance_settings.ghDeviceTokenEncrypted": { table: schema.instanceSettings, scheme: "scalar" },

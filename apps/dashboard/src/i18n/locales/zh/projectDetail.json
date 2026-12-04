@@ -97,11 +97,11 @@
       "serviceCountOne": "{count} 个服务",
       "serviceCountOther": "{count} 个服务",
       "searchPlaceholder": "按名称、镜像或标签搜索……",
-      "cloudConnectHint": "连接 Openship Cloud 以浏览云服务目录。您仍可手动添加任意镜像。",
+      "cloudConnectHint": "连接 OpenShip Cloud 以浏览云服务目录。您仍可手动添加任意镜像。",
       "noMatchesTitle": "无匹配项",
       "noMatchesBody": "请尝试其他类别或搜索词，或从侧栏选择“自定义镜像”。",
       "localImages": "本地镜像",
-      "openshipCloud": "Openship Cloud",
+      "openshipCloud": "OpenShip Cloud",
       "localDocker": "本地 Docker",
       "customEntryName": "自定义镜像",
       "customEntryDescription": "按标签拉取任意公共或私有 Docker 镜像。",
@@ -134,8 +134,24 @@
         "other": "其他"
       },
       "cloudConnectTitle": "需要托管数据库或对象存储吗？",
-      "cloudConnectBody": "连接 Openship Cloud，在此项目旁配置无服务器 Postgres、Redis 和兼容 S3 的存储桶。",
-      "cloudConnectButton": "浏览 Cloud 附加组件"
+      "cloudConnectBody": "连接 OpenShip Cloud，在此项目旁配置无服务器 Postgres、Redis 和兼容 S3 的存储桶。",
+      "cloudConnectButton": "浏览 Cloud 附加组件",
+      "repositorySource": {
+        "catalog": "目录",
+        "title": "从仓库构建",
+        "subtitle": "选择现成的服务、从仓库构建或连接已有服务。",
+        "context": "构建上下文",
+        "dockerfile": "Dockerfile",
+        "browseContext": "浏览文件夹",
+        "browseDockerfile": "浏览文件",
+        "pathHint": "两个路径均从仓库根目录开始。Dockerfile 必须位于构建上下文内。",
+        "deployHint": "保存服务后部署，使用此项目的源代码和目标构建镜像。",
+        "noRepository": "将 GitHub 仓库连接到此项目，以从代码构建服务。",
+        "connectRepository": "连接仓库",
+        "invalidPath": "请输入不含“..”、反斜杠或开头斜杠的仓库相对路径。",
+        "outsideContext": "Dockerfile 必须位于构建上下文内。请选择包含它的上级文件夹。",
+        "noMatches": "尝试其他搜索或分类，或选择自定义镜像。"
+      }
     },
     "detail": {
       "tabs": {
@@ -173,8 +189,18 @@
       "startShellHint": "启动服务以打开 shell。",
       "saveEnvironment": "保存环境",
       "environmentState": {
+        "shared": {
+          "title": "更新共享配置？",
+          "description": "选择要为关联服务更新的值。未选中的值仅在 {name} 中更改。",
+          "source": "共享来源：{key}",
+          "repositoryHint": "共享值适用于整个项目及其应用。仓库文件保持不变。",
+          "onlyService": "仅此服务",
+          "updateSelected": "更新所选项",
+          "saved": "也已为这些服务保存。请应用其环境或重新部署以使用新值。",
+          "reviewFailed": "无法检查共享配置。您的更改尚未保存。"
+        },
         "helpTitle": "环境变量的工作方式",
-        "description": "已保存在 Openship 中。服务覆盖值优先于 Compose 和项目共享值。编辑继承的值会为此服务创建覆盖值。",
+        "description": "保存在 OpenShip 中。存在项目共享来源时，保存会让您检查共享更改。服务覆盖值优先于 Compose 和项目值。",
         "sources": {
           "service": "服务覆盖值",
           "compose": "Compose",
@@ -185,27 +211,29 @@
         "loadFailed": "无法加载已保存的环境变量。你的变量未被更改。",
         "checkFailed": "无法与运行中的服务比较。已保存的变量仍然可用。",
         "checking": "正在与运行中的服务比较…",
-        "check": "检查运行中的服务",
+        "check": "重新检查",
         "reload": "重新加载环境变量",
         "removeOverride": "删除覆盖值（可能恢复为继承的值）",
         "removeAtSource": "请在 Compose 或项目设置中删除继承的变量。在此设置服务覆盖值以更改其值。",
         "status": {
           "unchecked": "尚未检查运行中的环境变量。",
           "synced": "运行中的服务与已保存的环境变量一致。",
-          "pending": "以下已保存的环境变量更改尚未应用到运行中的服务：",
+          "pending": "更改已保存。应用后将使用新值重启此服务。",
           "unavailable": "无法检查运行中的环境变量。",
           "not-deployed": "这些变量将在此服务部署时使用。",
           "unsupported": "请重新部署此服务以应用已保存的环境变量。"
         },
-        "recoveryHint": "运行中的容器包含尚未保存在 Openship 中的变量。如果希望保留它们，请在应用前恢复：",
-        "recover": "从运行中的服务恢复",
-        "removeRuntime": "不恢复这些变量并直接应用；从运行中的服务中删除它们。",
-        "recovered": "已从运行中的服务恢复 — 尚未保存",
-        "recoveredHint": "恢复的值已准备好供你检查。请保存以将其保留在 Openship 中。",
-        "recoveryFailed": "无法从运行中的服务恢复变量。已保存的变量未被更改。"
+        "recoveryHint": "如果不先复制并保存，这些值将在应用时移除。",
+        "recover": "复制到编辑器",
+        "removeRuntime": "应用时移除这些值。",
+        "recovered": "已从容器复制 — 请保存以保留",
+        "recoveredHint": "已复制到编辑器。请检查这些值，然后保存。",
+        "recoveryFailed": "无法从运行中的服务恢复变量。已保存的变量未被更改。",
+        "changedLabel": "将更新的值",
+        "recoveryTitle": "仅存在于容器中的变量"
       },
       "environmentApply": {
-        "title": "应用环境更改",
+        "title": "应用并重启",
         "applying": "正在应用更改…",
         "applied": "环境变量更改已应用",
         "hint": "无需重新构建即可将已保存的变量应用到此服务。服务将重新启动。",
@@ -317,7 +345,20 @@
         "automaticStorage": "自动管理",
         "invalidMount": "服务内的路径必须以 / 开头。路径和存储卷名称不能包含 :。",
         "mountTooLong": "每个存储卷条目不得超过 500 个字符。",
-        "saveAndBackup": "保存并备份"
+        "saveAndBackup": "保存并备份",
+        "emptyVolume": {
+          "menu": "卷操作",
+          "title": "使用空存储启动",
+          "description": "此服务将使用新卷重新部署。原有数据和备份将保留。",
+          "retained": "原有卷 — 保留",
+          "newVolume": "新的空卷",
+          "recoveryHint": "如需恢复原有数据，请编辑此挂载并改回原有卷名。使用旧卷的其他服务不受影响。",
+          "confirm": "输入 {name} 以确认",
+          "action": "保存并重新部署",
+          "retry": "重试部署",
+          "retryHint": "新卷设置已保存，但部署尚未开始。请重试。运行中的服务仍使用原有卷。",
+          "failed": "无法准备空存储。未删除任何数据。"
+        }
       },
       "internalAddress": "内部地址",
       "internalAddressHint": "此项目中的容器在此处访问此服务",
@@ -383,7 +424,7 @@
     "connection": {
       "terminal": "终端",
       "statusTitle": "无法获取服务状态",
-      "statusHint": "Openship 无法确认当前状态。您的服务可能仍在运行。",
+      "statusHint": "OpenShip 无法确认当前状态。您的服务可能仍在运行。",
       "checkingTitle": "正在检查服务",
       "checkingHint": "正在等待服务器响应。您也可以立即尝试打开终端。",
       "startingTitle": "正在等待服务",
@@ -408,7 +449,7 @@
       "errorTitle": "终端不可用",
       "errors": {
         "auth": "无法验证您的访问权限。请重新登录或检查权限。",
-        "connect": "Openship 无法连接到服务的 Shell。请在服务器恢复连接后重试。",
+        "connect": "OpenShip 无法连接到服务的 Shell。请在服务器恢复连接后重试。",
         "notFound": "此服务不可用，或您没有访问权限。",
         "notDeployed": "没有可连接的运行中容器。请检查服务状态后重试。",
         "notSupported": "此服务的运行环境不支持交互式终端。",
@@ -419,6 +460,43 @@
         "maxReconnects": "无法恢复连接。您可以尝试重新连接。",
         "transport": "连接已中断。您的服务可能仍在运行。"
       }
+    }
+  },
+  "runtimeRoles": {
+    "title": "运行角色",
+    "kind": "角色",
+    "web": "Web",
+    "worker": "工作进程",
+    "scheduler": "调度器",
+    "replicas": "{count} 个副本",
+    "replica": "副本 {replica}",
+    "restarts": "重启 {count} 次",
+    "missing": "未找到",
+    "logs": "查看日志",
+    "checking": "正在检查运行角色…",
+    "staleTarget": "此角色副本不属于当前部署。请重新选择日志来源。",
+    "retry": "重试",
+    "replicaOne": "{count} 个副本",
+    "configuration": {
+      "configure": "配置角色",
+      "title": "工作进程与调度器",
+      "hint": "使用当前镜像应用更改。应用和未变更的副本继续运行。",
+      "sourceHint": "这些设置应用于当前版本。下次从源码部署时，openship.json 中显式的 roles 数组优先。",
+      "name": "名称",
+      "command": "命令",
+      "kind": "类型",
+      "replicas": "副本数",
+      "singleton": "单实例",
+      "addWorker": "添加工作进程",
+      "addScheduler": "添加调度器",
+      "remove": "移除角色",
+      "advanced": "高级",
+      "healthCommand": "健康检查命令（可选）",
+      "stopGrace": "停止宽限期",
+      "apply": "应用更改",
+      "applying": "正在应用…",
+      "cancel": "取消",
+      "retry": "重试"
     }
   }
 }

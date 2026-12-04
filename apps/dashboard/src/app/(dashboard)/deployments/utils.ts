@@ -9,6 +9,15 @@ function historyGroup(status: string): DeploymentHistoryFilter | undefined {
     .find((group) => (DEPLOYMENT_HISTORY_STATUSES[group] as readonly string[]).includes(status));
 }
 
+/**
+ * Openable URL for a deployment's `domain`. The API's `url` column already
+ * carries the scheme (`https://app.example.com`); older rows or callers may
+ * still hold a bare hostname, so only prefix `https://` when none is present.
+ */
+export function deploymentUrl(domain: string): string {
+  return /^[a-z][a-z\d+.-]*:\/\//i.test(domain) ? domain : `https://${domain}`;
+}
+
 export const mapRowToDeployment = (row: any): Deployment => {
   const statusMap: Record<string, Deployment["status"]> = {
     ready: "success",
@@ -31,16 +40,18 @@ export const mapRowToDeployment = (row: any): Deployment => {
       author: row.meta?.gitOwner ?? "",
       timestamp: row.createdAt,
     },
-    buildTime: row.buildDurationMs ? Math.round(row.buildDurationMs / 1000) : null,
+    buildTime: typeof row.buildDurationMs === "number" && Number.isFinite(row.buildDurationMs) && row.buildDurationMs >= 0
+      ? Math.round(row.buildDurationMs / 1000) : null,
     createdAt: row.createdAt,
     type: "git",
     environment: row.environment ?? "production",
+    gitProvider: row.meta?.gitProvider,
     owner: row.meta?.gitOwner,
     repo: row.meta?.gitRepo,
     branch: row.branch ?? undefined,
     projectId: row.projectId,
     projectName: row.projectName,
-    favicon: row.favicon ?? null,
+    iconUrl: row.iconUrl ?? null,
     failureReason: row.errorMessage ?? undefined,
     /* Rollback state — flows from the listing endpoint, which enriches
      * each row with isActive and surfaces the orchestrator-owned
@@ -76,7 +87,7 @@ export const formatDistanceToNow = (
  * Formats build time in seconds to a readable string
  */
 export const formatBuildTime = (seconds: number | null): string | null => {
-  if (!seconds) return null;
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null;
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;

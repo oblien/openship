@@ -25,7 +25,6 @@ export type BuildSlotRelease = () => void;
 
 interface Waiter {
   grant: () => void;
-  reject: (err: Error) => void;
 }
 
 interface HostSlots {
@@ -107,10 +106,10 @@ export function acquireBuildSlot(
         signal?.removeEventListener("abort", onAbort);
         resolve(once());
       },
-      reject,
     };
     slots.queue.push(waiter);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 

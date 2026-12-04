@@ -28,7 +28,7 @@ describe("deployment image preparation", () => {
     });
     expect(io.pull).toHaveBeenCalledExactlyOnceWith(ref, { force: true });
   });
-  it("preserves cached local images even when manual deploys refresh tags", async () => {
+  it("preserves cached local images during ordinary redeploy", async () => {
     const io = fixture([]);
     await expect(
       prepareDockerImage("local-api:dev", { refreshMutableTag: true }, io),
@@ -38,7 +38,7 @@ describe("deployment image preparation", () => {
     });
     expect(io.pull).not.toHaveBeenCalled();
   });
-  it("does not mistake a local alias of a pulled base image for a registry image", async () => {
+  it("preserves a local alias of a pulled base image during ordinary redeploy", async () => {
     const io = fixture([`ubuntu@sha256:${"c".repeat(64)}`]);
     const result = await prepareDockerImage("my-app:local", { refreshMutableTag: true }, io);
     expect(result.deploymentRef).toBe(imageId);
@@ -56,6 +56,24 @@ describe("deployment image preparation", () => {
     expect(result.imageId).toBe(nextImageId);
     expect(io.pull).toHaveBeenCalledExactlyOnceWith(ref, { force: false });
   });
+  it("still forces a fresh pull when the image has never existed on the host", async () => {
+    const io = fixture();
+    io.inspect.mockRejectedValueOnce(missing());
+    expect((await prepareDockerImage(ref, { force: true }, io)).imageId).toBe(nextImageId);
+    expect(io.pull).toHaveBeenCalledExactlyOnceWith(ref, { force: true });
+  });
+  it("refreshes a registry tag without a matching digest while retaining a known local image", async () => {
+    const local = fixture([]);
+    const registry = fixture([]);
+    const [kept, refreshed] = await Promise.all([
+      prepareDockerImage("internal/database:migrated", { force: true, requirePresent: true }, local),
+      prepareDockerImage(ref, { force: true }, registry),
+    ]);
+    expect(kept.imageId).toBe(imageId);
+    expect(local.pull).not.toHaveBeenCalled();
+    expect(refreshed.imageId).toBe(nextImageId);
+    expect(registry.pull).toHaveBeenCalledExactlyOnceWith(ref, { force: true });
+  });
   it("does not replace a missing retained artifact with an upstream tag", async () => {
     const io = fixture();
     io.inspect.mockRejectedValueOnce(missing());
@@ -67,7 +85,9 @@ describe("deployment image preparation", () => {
   it("does not try to pull a missing Docker image ID from a registry", async () => {
     const io = fixture();
     io.inspect.mockRejectedValueOnce(missing());
-    await expect(prepareDockerImage(imageId, { force: true }, io)).rejects.toThrow("Retained image");
+    await expect(prepareDockerImage(imageId, { force: true }, io)).rejects.toThrow(
+      "Retained image",
+    );
     expect(io.pull).not.toHaveBeenCalled();
   });
   it("retains an existing pin despite an explicit pull hint", async () => {
@@ -96,9 +116,9 @@ describe("deployment image preparation", () => {
     expect(io.pull).not.toHaveBeenCalled();
   });
   it("propagates registry failure instead of falling back to the cached image", async () => {
-    const io = fixture();
+    const io = fixture([]);
     io.pull.mockRejectedValueOnce(new Error("registry denied the pull"));
-    await expect(prepareDockerImage(ref, { refreshMutableTag: true }, io)).rejects.toThrow(
+    await expect(prepareDockerImage(ref, { force: true }, io)).rejects.toThrow(
       "registry denied",
     );
   });
@@ -129,6 +149,22 @@ describe("deployment image preparation", () => {
 });
 
 describe("registry provenance", () => {
+  it("accepts a locally built image whose daemon returns null RepoDigests", async () => {
+    const imageId = `sha256:${"d".repeat(64)}`;
+    const pull = vi.fn();
+    expect(
+      await prepareDockerImage(
+        "local-app:latest",
+        { requirePresent: true },
+        {
+          inspect: async () => ({ Id: imageId, RepoDigests: null }),
+          pull,
+        },
+      ),
+    ).toEqual({ imageId, deploymentRef: imageId });
+    expect(pull).not.toHaveBeenCalled();
+    expect(matchingRegistryDigest("local-app:latest", null)).toBeUndefined();
+  });
   it.each([
     "postgres:16",
     "library/postgres:16",

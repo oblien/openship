@@ -1,3 +1,4 @@
+import { ProjectEdgePagesSchema } from "./edge-pages";
 /**
  * Project validation schemas - Shared TypeBox operation contracts.
  * Framework & PackageManager enums are derived from the STACKS registry
@@ -7,7 +8,9 @@
 import { Type, type Static, type TLiteral } from "@sinclair/typebox";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
+  DEFAULT_GIT_PROVIDER,
   STACK_IDS,
+  MAX_IMAGE_URL_LENGTH,
   RUNTIME_VERSION_PATTERN,
   RUNTIME_VERSION_MAX_LENGTH,
   ALL_PACKAGE_MANAGERS,
@@ -141,6 +144,11 @@ const PublicEndpointSchema = Type.Object({
  * empty one rather than fall back to repo root by accident.
  */
 const MonorepoAppSchema = Type.Object({
+  publicEndpoints: Type.Optional(
+    Type.Array(Type.Pick(PublicEndpointSchema, ["port", "domain", "customDomain", "domainType"]), {
+      maxItems: 50,
+    }),
+  ),
   name: Type.String({ minLength: 1, maxLength: 100 }),
   // Spread first, then override rootDirectory to required. The shared
   // block has it Optional to match the DB column; this create payload
@@ -232,6 +240,30 @@ const RoutingRuleSchema = Type.Object({
   destination: Type.String({ maxLength: 2000 }),
 });
 
+/** Shape only; the rules (DNS-label names, singleton vs replicas, ...) come from core's `parseOpenshipConfig`. */
+const RoleHealthSchema = Type.Object(
+  {
+    kind: Type.Union([Type.Literal("http"), Type.Literal("exec"), Type.Literal("process")]),
+    path: Type.Optional(Type.String({ maxLength: 500 })),
+    command: Type.Optional(Type.String({ maxLength: 1000 })),
+  },
+  { additionalProperties: false },
+);
+
+export const RoleSchema = Type.Object(
+  {
+    name: Type.String({ minLength: 1, maxLength: 63 }),
+    kind: Type.Union([Type.Literal("worker"), Type.Literal("scheduler")]),
+    command: Type.String({ minLength: 1, maxLength: 1000 }),
+    replicas: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+    singleton: Type.Optional(Type.Boolean()),
+    health: Type.Optional(RoleHealthSchema),
+    stopSignal: Type.Optional(Type.String({ maxLength: 32 })),
+    stopGracePeriod: Type.Optional(Type.String({ maxLength: 32 })),
+  },
+  { additionalProperties: false },
+);
+
 /**
  * Openship's deploy-time readiness gate — mirrors `OpenshipReadiness` in
  * @repo/core, which is what `openship.json` declares and what the pipeline
@@ -284,6 +316,7 @@ const ProxySettingsSchema = Type.Object(
 );
 
 const RoutingConfigSchema = Type.Object({
+  edgePages: Type.Optional(ProjectEdgePagesSchema),
   rewrites: Type.Optional(Type.Array(RoutingRuleSchema, { maxItems: 200 })),
   redirects: Type.Optional(
     Type.Array(
@@ -313,6 +346,7 @@ const RoutingConfigSchema = Type.Object({
     ),
   ),
   cleanUrls: Type.Optional(Type.Boolean()),
+  spaFallback: Type.Optional(Type.Boolean()),
   trailingSlash: Type.Optional(Type.Boolean()),
   // No explicit null: `routingConfig` is replaced wholesale on save, so omitting
   // `proxy` already clears it (and null-ing the whole blob clears everything).
@@ -350,6 +384,7 @@ export const SetReleaseSourceBody = Type.Object({
 });
 
 export const CreateProjectBody = Type.Object({
+  autoDeployCancelBuilds: Type.Optional(Type.Boolean()),
   githubChecks: Type.Optional(Type.Union([GitHubDeploymentChecksSchema, Type.Null()])),
   name: Type.String({ minLength: 1, maxLength: 100 }),
   /**
@@ -371,7 +406,7 @@ export const CreateProjectBody = Type.Object({
   // Local source
   localPath: Type.Optional(Type.String({ maxLength: 1000 })),
   // Git source
-  gitProvider: Type.Optional(Type.String({ default: "github" })),
+  gitProvider: Type.Optional(Type.String({ default: DEFAULT_GIT_PROVIDER })),
   gitOwner: Type.Optional(Type.String({ maxLength: 100 })),
   gitRepo: Type.Optional(Type.String({ maxLength: 100 })),
   gitBranch: Type.Optional(Type.String({ default: "main" })),
@@ -411,6 +446,12 @@ export const CreateProjectBody = Type.Object({
   releaseCommands: Type.Optional(
     Type.Union([Type.Null(), Type.Array(Type.String({ maxLength: 1000 }), { maxItems: 20 })]),
   ),
+  /**
+   * Extra processes (queue workers, a scheduler) run from the same built image
+   * as the web app. Omit to keep the current value; `null` or `[]` = no roles.
+   * Mirrors `openship.json`'s `roles`.
+   */
+  roles: Type.Optional(Type.Union([Type.Null(), Type.Array(RoleSchema, { maxItems: 20 })])),
   buildImage: Type.Optional(Type.String({ maxLength: 200 })),
   runtimeVersion: OptionalRuntimeVersionSchema,
   runtimeImage: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 200, description: "Custom production base image for generated Docker builds; null restores the stack default." }), Type.Null()])),
@@ -522,7 +563,10 @@ export const CreateProjectBody = Type.Object({
 
 // `serverId` is create/ensure-only. Keeping it out of the generic PATCH body is
 // also what keeps PROJECT_UPDATE_KEYS from becoming a target-retargeting path.
-export const UpdateProjectBody = Type.Partial(Type.Omit(CreateProjectBody, ["serverId"]));
+export const UpdateProjectBody = Type.Object({
+  ...Type.Partial(Type.Omit(CreateProjectBody, ["serverId"])).properties,
+  iconUrl: Type.Optional(Type.Union([Type.String({ maxLength: MAX_IMAGE_URL_LENGTH }), Type.Null()])),
+});
 
 /**
  * POST /projects/ensure — CreateProjectBody plus an optional `projectId` to
@@ -641,6 +685,7 @@ export const UpdateResourcesBody = Type.Object({
 
 /** POST /:id/git/link — link a git repository to the project. */
 export const LinkRepoBody = Type.Object({
+  provider: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   owner: Type.String({ minLength: 1, description: "GitHub repo owner." }),
   repo: Type.String({ minLength: 1, description: "GitHub repo name." }),
   branch: Type.Optional(
@@ -678,6 +723,7 @@ export const SetSleepModeBody = Type.Object({
  */
 export const SetOptionsBody = Type.Object(
   {
+    autoDeployCancelBuilds: CreateProjectBody.properties.autoDeployCancelBuilds,
     githubChecks: CreateProjectBody.properties.githubChecks,
     /** Save a scanned source ref and its build settings in the same update. */
     gitBranch: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
@@ -695,6 +741,8 @@ export const SetOptionsBody = Type.Object(
     startCommand: Type.Optional(Type.String()),
     /** Deploy-time release commands; `null`/`[]` turns the release phase off. */
     releaseCommands: EnsureProjectBody.properties.releaseCommands,
+    /** Runtime roles; `null`/`[]` clears them. */
+    roles: EnsureProjectBody.properties.roles,
     productionPort: Type.Optional(Type.Union([Type.Number(), Type.String()])),
     packageManager: Type.Optional(Type.String()),
     buildImage: Type.Optional(Type.String()),

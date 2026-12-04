@@ -1,11 +1,13 @@
+import type { RoleContainerRef, DeploymentVerification } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { ilike, type SQL, eq, and, asc, desc, gte, lte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
-import { generateId, AppError, summarizeDeploymentHistory, DEPLOYMENT_HISTORY_STATUSES, type DeploymentHistoryQuery, type ResourceValues } from "@repo/core";
+import { ilike, type SQL, eq, and, asc, desc, gt, gte, lte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { DEFAULT_GIT_PROVIDER, generateId, AppError, redactUrlCredentials, summarizeDeploymentHistory, DEPLOYMENT_HISTORY_STATUSES, type DeploymentHistoryQuery, type ResourceValues } from "@repo/core";
 import { isDeepStrictEqual } from "node:util";
-import type { Database } from "../connection";
+import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
-import { deployment, buildSession, project, service, cloudBuildActivity, cloudWorkspace } from "../schema";
+import { deployment, buildSession, project, service, cloudBuildActivity, cloudWorkspace, pullRequestPreview } from "../schema";
 import { actionDeployment, actionProject, actionRun, actionWorkflow } from "../schema/actions";
+import { settleAutomaticDeploymentDeliveries } from "./automatic-deployment-deliveries";
 import { detailOf } from "./storable-detail";
 import { reserveCloudBuildActivity, type CloudBuildResources } from "./cloud-build-activity.repo";
 import { queueDeploymentChecks } from "./deployment-check.repo";
@@ -17,6 +19,26 @@ export type Deployment = typeof deployment.$inferSelect;
 export type NewDeployment = typeof deployment.$inferInsert;
 export type BuildSession = typeof buildSession.$inferSelect;
 export type NewBuildSession = typeof buildSession.$inferInsert;
+
+export interface AutomaticBuildCancellation {
+  organizationId: string;
+  projectId: string;
+  requestId: string;
+  owner: string;
+}
+
+function pendingRoleHandoverCondition() {
+  return and(
+    isNotNull(deployment.roleHandover),
+    sql`coalesce(${deployment.roleHandover}->>'phase', '') <> 'complete'`,
+  );
+}
+
+export interface DeploymentRoleChanges {
+  expectedActiveDeploymentId: string;
+  expectedProjectUpdatedAt: Date;
+  roles: import("@repo/core").StackRole[];
+}
 
 export interface DeploymentResourceChanges {
   expectedActiveDeploymentId: string;
@@ -58,17 +80,177 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     workspaceId ? eq(project.workspaceId, workspaceId) : undefined,
   );
 
+  // deployment.error_message is copied from raw process output (git clone
+  // failures included), which can echo a clone URL with its credential in the
+  // userinfo. Redact at the write so no caller can forget it.
+  function withRedactedError<T extends Partial<NewDeployment> | undefined>(extra: T): T {
+    if (!extra || typeof extra.errorMessage !== "string") return extra;
+    return { ...extra, errorMessage: redactUrlCredentials(extra.errorMessage) };
+  }
+
+  /** Both cancellation and activation revalidate the same current approval. */
+  async function assertAutomaticApproval(
+    tx: DatabaseTransaction,
+    request: typeof actionDeployment.$inferSelect | undefined,
+    target: typeof project.$inferSelect | undefined,
+    expected: { owner?: string; revision?: string | null; branch: string },
+  ) {
+    if (
+      !request ||
+      !expected.owner ||
+      request.leaseOwner !== expected.owner ||
+      !request.leaseUntil ||
+      request.leaseUntil <= new Date() ||
+      request.status !== "deploying" ||
+      request.revision !== expected.revision ||
+      request.ref !== `refs/heads/${expected.branch}` ||
+      !target?.autoDeploy ||
+      target.disabledAt ||
+      (target.gitBranch && target.gitBranch !== expected.branch)
+    )
+      throw new AppError(
+        "The automatic deployment request changed. Review the project's Actions tab.",
+        409,
+        "ACTIONS_DEPLOYMENT_CHANGED",
+      );
+    const requirements = await tx
+      .select({
+        id: actionWorkflow.id,
+        version: actionWorkflow.updatedAt,
+        enabled: actionWorkflow.enabled,
+        gitProvider: actionWorkflow.gitProvider,
+        owner: actionWorkflow.owner,
+        repo: actionWorkflow.repo,
+      })
+      .from(actionProject)
+      .innerJoin(actionWorkflow, eq(actionWorkflow.id, actionProject.workflowId))
+      .where(
+        and(
+          eq(actionProject.projectId, request.projectId),
+          eq(actionProject.organizationId, request.organizationId),
+          eq(actionProject.required, true),
+        ),
+      )
+      .for("share");
+    const plainPush = request.intent.kind === "push";
+    if (
+      (plainPush &&
+        ((request.intent.gitProvider ?? DEFAULT_GIT_PROVIDER) !== (target.gitProvider ?? DEFAULT_GIT_PROVIDER) ||
+          request.intent.repository !== `${target.gitOwner}/${target.gitRepo}`.toLowerCase())) ||
+      (!plainPush && !requirements.length) ||
+      requirements.length !== Object.keys(request.requirements).length ||
+      requirements.some(
+        (row) =>
+          !row.enabled ||
+          (row.gitProvider ?? DEFAULT_GIT_PROVIDER) !== (target.gitProvider ?? DEFAULT_GIT_PROVIDER) ||
+          row.version.toISOString() !== request.requirements[row.id] ||
+          row.owner !== target.gitOwner?.toLowerCase() ||
+          row.repo !== target.gitRepo?.toLowerCase(),
+      )
+    )
+      throw new AppError(
+        "Required workflow configuration changed before deployment",
+        409,
+        "ACTIONS_DEPLOYMENT_CHANGED",
+      );
+    if (!requirements.length) return;
+    const runs = await tx
+      .selectDistinctOn([actionRun.workflowId])
+      .from(actionRun)
+      .where(
+        and(
+          eq(actionRun.organizationId, request.organizationId),
+          inArray(
+            actionRun.workflowId,
+            requirements.map((row) => row.id),
+          ),
+          eq(actionRun.revision, request.revision),
+          eq(actionRun.ref, request.ref),
+          eq(actionRun.untrusted, false),
+          eq(actionRun.eventName, "push"),
+        ),
+      )
+      .orderBy(
+        asc(actionRun.workflowId),
+        desc(actionRun.createdAt),
+        desc(actionRun.attempt),
+        desc(actionRun.id),
+      );
+    if (
+      runs.length !== requirements.length ||
+      runs.some(
+        (run) =>
+          run.status !== "success" ||
+          run.configuration.workflowVersion !== request.requirements[run.workflowId],
+      )
+    )
+      throw new AppError(
+        "Required checks have not passed for this commit",
+        409,
+        "ACTIONS_CHECKS_PENDING",
+      );
+  }
+
   // Pin the outcome and its clock in the same transaction. The cancel handler
   // and the worker can both finish the session later, but neither may replace
   // this duration with cleanup time or a missing build result (zero). The worker
   // lease, finishedAt, remains open until its outer finally acknowledges it.
-  async function recordCancellation(where: SQL, extra?: Partial<NewDeployment>): Promise<boolean> {
+  async function recordCancellation(
+    where: SQL,
+    extra?: Partial<NewDeployment>,
+    automatic?: AutomaticBuildCancellation,
+  ): Promise<boolean> {
     const now = new Date();
-    return db.transaction(async (tx) => {
+    const cancel = async (tx: DatabaseTransaction) => {
+      if (automatic) {
+        const [request] = await tx
+          .select()
+          .from(actionDeployment)
+          .where(
+            and(
+              eq(actionDeployment.id, automatic.requestId),
+              eq(actionDeployment.projectId, automatic.projectId),
+              eq(actionDeployment.organizationId, automatic.organizationId),
+              eq(actionDeployment.leaseOwner, automatic.owner),
+              gt(actionDeployment.leaseUntil, now),
+              eq(actionDeployment.status, "deploying"),
+              isNull(actionDeployment.deploymentId),
+            ),
+          )
+          .for("update");
+        const [target] = await tx.select().from(project).where(eq(project.id, automatic.projectId));
+        if (!request || !target?.autoDeploy || !target.autoDeployCancelBuilds || target.disabledAt)
+          return false;
+        try {
+          await assertAutomaticApproval(tx, request, target, {
+            owner: automatic.owner,
+            revision: request.revision,
+            branch: request.ref.replace(/^refs\/heads\//, ""),
+          });
+        } catch (error) {
+          if (
+            error instanceof AppError &&
+            ["ACTIONS_DEPLOYMENT_CHANGED", "ACTIONS_CHECKS_PENDING"].includes(error.code ?? "")
+          )
+            return false;
+          throw error;
+        }
+        where = and(
+          where,
+          eq(deployment.projectId, target.id),
+          eq(deployment.organizationId, automatic.organizationId),
+          eq(deployment.branch, request.ref.replace(/^refs\/heads\//, "")),
+          inArray(deployment.trigger, ["webhook", "actions"]),
+          inArray(deployment.status, ["queued", "building"]),
+          ne(deployment.commitSha, request.revision),
+        )!;
+      }
       const rows = await tx
         .update(deployment)
-        .set(codec.sealDeployment({ ...extra, status: "cancelled", updatedAt: now }))
-        .where(where)
+        .set(
+          codec.sealDeployment({ ...withRedactedError(extra), status: "cancelled", updatedAt: now }),
+        )
+        .where(and(where, sql`coalesce(${deployment.roleHandover}->>'phase', '') <> 'committing'`))
         .returning();
       if (rows.length === 0) return false;
       await tx
@@ -85,7 +267,15 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         })
         .where(eq(buildSession.deploymentId, rows[0].id));
       return true;
-    });
+    };
+    return automatic
+      ? ((await withProjectWorkAdmission(
+          db,
+          automatic.projectId,
+          automatic.organizationId,
+          cancel,
+        )) ?? false)
+      : db.transaction(cancel);
   }
 
   async function listHistory(scope: SQL, opts: DeploymentHistoryQuery = {}) {
@@ -195,6 +385,75 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         .orderBy(asc(buildSession.startedAt), asc(buildSession.id)).limit(Math.min(100, Math.max(0, limit)));
     },
 
+    /** Candidates only: age gives a newly claimed worker time to enter its
+     * ownership lock; it is never evidence that a running worker stopped.
+     * Keyset pages cannot skip rows when another replica finishes a session. */
+    async listUnfinishedFencedBuildExecutions(afterId?: string, limit = 200) {
+      return db.select({
+        deploymentId: deployment.id, buildSessionId: buildSession.id,
+        projectId: project.id, organizationId: project.organizationId,
+      }).from(buildSession)
+        .innerJoin(project, eq(project.id, buildSession.projectId))
+        .innerJoin(deployment, and(eq(deployment.id, buildSession.deploymentId),
+          eq(deployment.projectId, project.id), eq(deployment.organizationId, project.organizationId)))
+        .where(and(eq(buildSession.executionFenced, true), isNotNull(buildSession.startedAt),
+          isNull(buildSession.finishedAt), isNull(project.workspaceId),
+          sql`${buildSession.startedAt} < now() - interval '30 seconds'`,
+          afterId ? gt(buildSession.id, afterId) : undefined))
+        .orderBy(asc(buildSession.id)).limit(Math.min(200, Math.max(1, limit)));
+    },
+
+    /** Caller MUST hold this deployment's exact execution ownership lock.
+     * Only fenced workers can be recovered across replicas. Legacy rows and
+     * managed commands retain their existing, stricter recovery paths. */
+    async recoverFencedBuildExecution(input: {
+      deploymentId: string; buildSessionId: string; projectId: string;
+      organizationId: string; recoverInterrupted?: boolean;
+    }): Promise<boolean> {
+      return db.transaction(async tx => {
+        // Same lock order as worker admission, including during project deletion.
+        const [owner] = await tx.select({ id: project.id }).from(project)
+          .where(and(eq(project.id, input.projectId), eq(project.organizationId, input.organizationId),
+            isNull(project.workspaceId))).for("update");
+        if (!owner) return false;
+        const [session] = await tx.select({ id: buildSession.id, status: buildSession.status }).from(buildSession)
+          .where(and(eq(buildSession.id, input.buildSessionId), eq(buildSession.projectId, owner.id),
+            eq(buildSession.deploymentId, input.deploymentId), eq(buildSession.executionFenced, true),
+            isNotNull(buildSession.startedAt), isNull(buildSession.finishedAt))).for("update");
+        if (!session) return false;
+        const [work] = await tx.select({ id: deployment.id, status: deployment.status, roleHandover: deployment.roleHandover }).from(deployment)
+          .where(and(eq(deployment.id, input.deploymentId), eq(deployment.projectId, owner.id),
+            eq(deployment.organizationId, input.organizationId))).for("update");
+        if (!work) return false;
+        // Never bypass the managed-command ledger, even after a destination edit.
+        const [activity] = await tx.select({ id: cloudBuildActivity.deploymentId }).from(cloudBuildActivity)
+          .where(eq(cloudBuildActivity.deploymentId, work.id));
+        if (activity) return false;
+
+        const interrupted = ["queued", "building", "deploying"].includes(work.status);
+        if (interrupted && !input.recoverInterrupted) return false;
+        // A committing handover has its own durable recovery journal. Let that
+        // recovery finish publication after the dead worker is acknowledged;
+        // relabelling it failed or retaining a phantom live session strands it.
+        const failInterrupted = interrupted && work.roleHandover?.phase !== "committing";
+        const now = new Date();
+        if (failInterrupted) {
+          await tx.update(deployment).set({ status: "failed", updatedAt: now,
+            errorCode: "DEPLOYMENT_INTERRUPTED",
+            errorMessage: "The deployment worker was interrupted. Redeploy to retry.",
+          }).where(eq(deployment.id, work.id));
+        }
+        // Preserve recorded outcomes, logs and billed duration. Recovery time is
+        // not build time, and successful releases must stay active and intact.
+        await tx.update(buildSession).set({
+          finishedAt: now,
+          ...(["queued", "building", "deploying"].includes(session.status)
+            ? { status: failInterrupted ? "failed" : work.status } : {}),
+        }).where(eq(buildSession.id, session.id));
+        return true;
+      });
+    },
+
     /** FIFO within a workspace; global scans interleave workspace queues before
      * applying the strict limit so one full workspace cannot hide all others.
      * Offset pages are deterministic for an unchanged queue. Collect pages before
@@ -262,7 +521,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         if (!session) return false;
         const now = new Date();
         const [row] = await tx.update(deployment).set({
-          status: "failed", errorMessage: input.errorMessage,
+          status: "failed", errorMessage: redactUrlCredentials(input.errorMessage),
           errorCode: input.errorCode ?? "CLOUD_BUILD_QUEUE_REJECTED", updatedAt: now,
         }).where(and(eq(deployment.id, input.deploymentId), eq(deployment.projectId, input.projectId),
           eq(deployment.organizationId, input.organizationId), eq(deployment.status, "queued"),
@@ -316,6 +575,31 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       })).map(codec.openDeployment);
     },
 
+    /** Deployments whose containers may still run outside the active release.
+     *
+     * The in-flight set above, plus `reconciling`, plus a cancelled deployment
+     * that kept its provisioned containers (`meta.cancellation.keepProvisioned`)
+     * even after its execution finished. Nothing retires those containers except
+     * deleting that deployment or its project. Unpaged, so the project move guard
+     * cannot miss one beyond a history page. */
+    async listUnsettledByProject(projectId: string): Promise<Deployment[]> {
+      return (
+        await db.query.deployment.findMany({
+          where: and(
+            eq(deployment.projectId, projectId),
+            or(
+              inArray(deployment.status, ["queued", "building", "deploying", "reconciling"]),
+              liveBuildExecutionCondition(),
+              and(
+                eq(deployment.status, "cancelled"),
+                sql`${deployment.meta} -> 'cancellation' ->> 'keepProvisioned' = 'true'`,
+              ),
+            ),
+          ),
+        })
+      ).map(codec.openDeployment);
+    },
+
     async hasLiveBuildExecution(deploymentId: string, projectId: string): Promise<boolean> {
       const [row] = await db
         .select({ id: buildSession.id })
@@ -345,7 +629,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     async listHistoryProjects(organizationId: string) {
       return db.selectDistinct({
         id: project.id, name: project.name,
-        activeDeploymentId: project.activeDeploymentId, favicon: project.favicon,
+        activeDeploymentId: project.activeDeploymentId, iconUrl: project.iconUrl,
       }).from(project).innerJoin(deployment, eq(deployment.projectId, project.id))
         .where(and(eq(project.organizationId, organizationId), eq(deployment.organizationId, organizationId)))
         .orderBy(project.name, project.id);
@@ -392,6 +676,8 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       data: Omit<NewDeployment, "id"> & { id?: string },
       resourceChanges?: DeploymentResourceChanges,
       actionLeaseOwner?: string,
+      roleChanges?: DeploymentRoleChanges,
+      previewAdmission?: { id: string; token: string },
     ): Promise<Deployment | undefined> {
       // `id` is normally generated; re-import (live re-attach) passes the ORIGINAL
       // deployment id so the still-running containers (labelled `openship.deployment=<id>`)
@@ -399,6 +685,29 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       const { id: providedId, ...rest } = data;
       const id = providedId ?? generateId("dep");
       return withProjectWorkAdmission(db, rest.projectId, rest.organizationId, async (tx) => {
+        const [pending] = await tx
+          .select({ id: deployment.id })
+          .from(deployment)
+          .where(and(eq(deployment.projectId, rest.projectId), pendingRoleHandoverCondition()))
+          .limit(1);
+        if (pending)
+          throw new AppError(
+            "The previous role handover still needs recovery. Retry when the server is reachable, or review the cancelled deployment's kept containers.",
+            409,
+            "ROLE_HANDOVER_RECOVERY_PENDING",
+          );
+        if (previewAdmission) {
+          const [intent] = await tx.select().from(pullRequestPreview).where(and(
+            eq(pullRequestPreview.id, previewAdmission.id), eq(pullRequestPreview.leaseToken, previewAdmission.token),
+            eq(pullRequestPreview.projectId, rest.projectId), eq(pullRequestPreview.organizationId, rest.organizationId),
+            sql`${pullRequestPreview.leaseExpiresAt} > now()`,
+          )).for("update");
+          const [source] = intent ? await tx.select().from(project).where(and(eq(project.id, intent.sourceProjectId), eq(project.organizationId, rest.organizationId))).for("share") : [];
+          if (!source?.previewSettings?.enabled || source.deletedAt || source.deletionInProgress)
+            throw new AppError("Preview admission expired or previews were disabled", 409);
+          if (intent!.headSha === rest.commitSha && intent!.deploymentId)
+            throw new AppError("This preview commit already has a deployment", 409);
+        }
         if (rest.trigger === "webhook" && !rest.actionRequestId) {
           const [target] = await tx.select().from(project).where(eq(project.id, rest.projectId));
           const [required] = await tx.select({ id: actionProject.workflowId }).from(actionProject)
@@ -412,24 +721,9 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
             eq(actionDeployment.organizationId, rest.organizationId),
           )).for("update");
           const [target] = await tx.select().from(project).where(eq(project.id, rest.projectId));
-          if (!receipt || !actionLeaseOwner || receipt.leaseOwner !== actionLeaseOwner ||
-            !receipt.leaseUntil || receipt.leaseUntil <= new Date() || receipt.status !== "deploying" ||
-            receipt.revision !== rest.commitSha || receipt.ref !== `refs/heads/${rest.branch}` ||
-            !target?.autoDeploy || target.disabledAt || (target.gitBranch && target.gitBranch !== rest.branch))
-            throw new AppError("The required-check deployment request changed. Refresh the project's Actions tab.", 409, "ACTIONS_DEPLOYMENT_CHANGED");
-          const requirements = await tx.select({ id: actionWorkflow.id, version: actionWorkflow.updatedAt, enabled: actionWorkflow.enabled, owner: actionWorkflow.owner, repo: actionWorkflow.repo })
-            .from(actionProject).innerJoin(actionWorkflow, eq(actionWorkflow.id, actionProject.workflowId))
-            .where(and(eq(actionProject.projectId, rest.projectId), eq(actionProject.organizationId, rest.organizationId), eq(actionProject.required, true))).for("share");
-          if (!requirements.length || requirements.length !== Object.keys(receipt.requirements).length || requirements.some(row =>
-            !row.enabled || row.version.toISOString() !== receipt.requirements[row.id] ||
-            row.owner !== target.gitOwner?.toLowerCase() || row.repo !== target.gitRepo?.toLowerCase()))
-            throw new AppError("Required workflow configuration changed before deployment", 409, "ACTIONS_DEPLOYMENT_CHANGED");
-          const runs = await tx.selectDistinctOn([actionRun.workflowId]).from(actionRun).where(and(
-            eq(actionRun.organizationId, rest.organizationId), inArray(actionRun.workflowId, requirements.map(row => row.id)),
-            eq(actionRun.revision, receipt.revision), eq(actionRun.ref, receipt.ref), eq(actionRun.untrusted, false), eq(actionRun.eventName, "push"),
-          )).orderBy(asc(actionRun.workflowId), desc(actionRun.createdAt), desc(actionRun.attempt), desc(actionRun.id));
-          if (runs.length !== requirements.length || runs.some(run => run.status !== "success" || run.configuration.workflowVersion !== receipt.requirements[run.workflowId]))
-            throw new AppError("Required checks have not passed for this commit", 409, "ACTIONS_CHECKS_PENDING");
+          await assertAutomaticApproval(tx, receipt, target, {
+            owner: actionLeaseOwner, revision: rest.commitSha, branch: rest.branch,
+          });
         }
         // A terminal-looking deployment can still have a worker unwinding after
         // cancellation. The partial unique status index no longer covers that
@@ -454,6 +748,11 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           .values(codec.sealDeployment({ id, ...rest }))
           .onConflictDoNothing()
           .returning();
+        if (inserted && previewAdmission) {
+          await tx.insert(buildSession).values({ id: generateId("bs"), deploymentId: inserted.id, projectId: inserted.projectId, status: "queued" });
+          await tx.update(pullRequestPreview).set({ headSha: inserted.commitSha, deploymentId: inserted.id, status: "deploying", error: null, updatedAt: new Date() })
+            .where(eq(pullRequestPreview.id, previewAdmission.id));
+        }
         if (inserted) await queueDeploymentChecks(tx, codec.openDeployment(inserted));
         if (inserted?.actionRequestId) await tx.update(actionDeployment).set({
           // Keep the admission retryable until kickoff is acknowledged. A crash
@@ -462,10 +761,25 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         }).where(and(eq(actionDeployment.id, inserted.actionRequestId), eq(actionDeployment.organizationId, inserted.organizationId)));
         // A deliberate deployment also supersedes pending automatic approvals.
         // It must not be replaced later by a previously queued green commit.
-        if (inserted && !inserted.actionRequestId) await tx.update(actionDeployment).set({
+        if (inserted && !inserted.actionRequestId) {
+          const retired = await tx.update(actionDeployment).set({
           status: "superseded", error: "A newer deployment was started for this project.", updatedAt: new Date(),
         }).where(and(eq(actionDeployment.projectId, inserted.projectId), eq(actionDeployment.organizationId, inserted.organizationId),
-          isNull(actionDeployment.deploymentId), inArray(actionDeployment.status, ["waiting", "blocked", "deploying"])));
+          isNull(actionDeployment.deploymentId), inArray(actionDeployment.status, ["waiting", "blocked", "deploying"]))
+          ).returning();
+          await settleAutomaticDeploymentDeliveries(tx, inserted.organizationId, inserted.projectId,
+            retired.map(row => row.id), "skipped", inserted.id);
+        }
+        if (inserted && roleChanges) {
+          const [owner] = await tx.select().from(project).where(eq(project.id, rest.projectId));
+          if (owner?.activeDeploymentId !== roleChanges.expectedActiveDeploymentId ||
+              owner.updatedAt.getTime() !== roleChanges.expectedProjectUpdatedAt.getTime()) {
+            throw new AppError("The active release or project changed. Reload the role settings.", 409, "ROLE_CONFIGURATION_CHANGED");
+          }
+          await tx.update(project).set({ roles: roleChanges.roles, updatedAt: new Date() }).where(eq(project.id, rest.projectId));
+          await tx.insert(buildSession).values({ id: generateId("bld"), deploymentId: id,
+            projectId: rest.projectId, status: "queued" });
+        }
         if (inserted && resourceChanges) {
           const [owner] = await tx.select().from(project).where(eq(project.id, rest.projectId));
           if (owner?.activeDeploymentId !== resourceChanges.expectedActiveDeploymentId ||
@@ -521,6 +835,8 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       buildSessionId: string;
       projectId: string;
       organizationId: string;
+      /** Caller wraps the whole worker in the shared execution ownership lock. */
+      executionFenced?: boolean;
       cloudBuildReservation?: { workspaceId: string; resources: CloudBuildResources | null; exclusivePreparation?: boolean };
     }): Promise<"claimed" | "project_unavailable" | "state_changed"> {
       const claimed = await db.transaction(async (tx) => {
@@ -582,7 +898,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
 
         await tx
           .update(buildSession)
-          .set({ status: "building", startedAt: new Date() })
+          .set({ status: "building", startedAt: new Date(), executionFenced: input.executionFenced === true })
           .where(eq(buildSession.id, input.buildSessionId));
         return true;
       });
@@ -799,10 +1115,28 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       }
       const rows = await db
         .update(deployment)
-        .set(codec.sealDeployment({ status, ...extra, updatedAt: new Date() }))
+        .set(codec.sealDeployment({ status, ...withRedactedError(extra), updatedAt: new Date() }))
         .where(and(eq(deployment.id, id), ne(deployment.status, "cancelled")))
         .returning();
       return rows.length > 0;
+    },
+
+    /** Clear only routing metadata. A domain delete can condition this on the
+     * exact warning it observed so it cannot clear a concurrent failure. */
+    async clearRoutingWarning(id: string, expectedWarning?: string): Promise<void> {
+      await db.update(deployment)
+        .set({
+          meta: sql`${deployment.meta} - 'edgeUnsynced' - 'deployWarning'`,
+          updatedAt: new Date(),
+        })
+        .where(and(
+          eq(deployment.id, id),
+          ne(deployment.status, "cancelled"),
+          expectedWarning === undefined
+            ? sql`${deployment.meta} ?| array['edgeUnsynced', 'deployWarning']`
+            : sql`${deployment.meta}->'edgeUnsynced' = 'true'::jsonb
+                and ${deployment.meta}->>'deployWarning' = ${expectedWarning}`,
+        ));
     },
 
     /** Append a dismissal without replacing concurrent metadata or deployment status. */
@@ -832,6 +1166,14 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         and(eq(deployment.id, id), inArray(deployment.status, ["queued", "building", "deploying"]))!,
         extra,
       );
+    },
+
+    /** A leased newer request may cancel only an automatic build, before activation. */
+    async cancelObsoleteAutomaticBuild(
+      id: string,
+      request: AutomaticBuildCancellation,
+    ): Promise<boolean> {
+      return recordCancellation(eq(deployment.id, id), undefined, request);
     },
 
     /**
@@ -904,7 +1246,12 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       const swept = await db
         .update(deployment)
         .set({ status: "cancelled", errorMessage: reason, updatedAt: now })
-        .where(inArray(deployment.status, ["queued", "building", "deploying"]))
+        .where(
+          and(
+            inArray(deployment.status, ["queued", "building", "deploying"]),
+            sql`coalesce(${deployment.roleHandover}->>'phase', '') <> 'committing'`,
+          ),
+        )
         .returning();
 
       if (swept.length > 0) {
@@ -934,11 +1281,82 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return swept.length;
     },
 
+    /** Publication is progress, not a terminal outcome or a change of active release. */
+    async setVerification(id: string, organizationId: string, verification: DeploymentVerification) {
+      const rows = await db.update(deployment).set({
+        meta: sql`coalesce(${deployment.meta}, '{}'::jsonb) || jsonb_build_object('verification', ${JSON.stringify(verification)}::jsonb)`,
+        updatedAt: new Date(),
+      }).where(and(eq(deployment.id, id), eq(deployment.organizationId, organizationId),
+        eq(deployment.status, "deploying"))).returning();
+      return rows.length > 0;
+    },
+
     async setContainerId(id: string, containerId: string, url?: string) {
       await db
         .update(deployment)
         .set({ containerId, url, updatedAt: new Date() })
         .where(eq(deployment.id, id));
+    },
+
+    async setRoleContainers(
+      id: string,
+      roleContainers: RoleContainerRef[] | null,
+    ) {
+      await db
+        .update(deployment)
+        .set({ roleContainers, updatedAt: new Date() })
+        .where(eq(deployment.id, id));
+    },
+
+    /** Runtime journal updates never replace immutable config or concurrent metadata. */
+    async setRoleHandover(input: {
+      id: string;
+      projectId: string;
+      organizationId: string;
+      value: Record<string, unknown>;
+      roleContainers?: RoleContainerRef[];
+      committing?: boolean;
+      expectedRevision: number | null;
+    }) {
+      const [written] = await db
+        .update(deployment)
+        .set({
+          roleHandover: input.value,
+          ...(input.roleContainers ? { roleContainers: input.roleContainers } : {}),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(deployment.id, input.id),
+            eq(deployment.projectId, input.projectId),
+            eq(deployment.organizationId, input.organizationId),
+            input.committing ? ne(deployment.status, "cancelled") : undefined,
+            input.expectedRevision === null
+              ? isNull(deployment.roleHandover)
+              : sql`${deployment.roleHandover}->>'revision' = ${String(input.expectedRevision)}`,
+          ),
+        )
+        .returning();
+      if (!written)
+        throw new AppError(
+          "The deployment changed before its role handover was recorded",
+          409,
+          "ROLE_HANDOVER_STATE_CHANGED",
+        );
+    },
+
+    async listPendingRoleHandovers(projectId?: string) {
+      const rows = await db
+        .select()
+        .from(deployment)
+        .where(
+          and(
+            projectId ? eq(deployment.projectId, projectId) : undefined,
+            pendingRoleHandoverCondition(),
+          ),
+        )
+        .orderBy(asc(deployment.createdAt));
+      return rows.map((row) => codec.openDeployment(row)!);
     },
 
     /**
@@ -962,7 +1380,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     async findLatestByProject(projectId: string) {
       return codec.openDeployment(await db.query.deployment.findFirst({
         where: eq(deployment.projectId, projectId),
-        orderBy: [desc(deployment.createdAt)],
+        orderBy: [desc(deployment.createdAt), desc(deployment.id)],
       }));
     },
 
@@ -1069,6 +1487,18 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       })).map(codec.openDeployment);
     },
 
+    /** Worker-only receipt. Merge without replacing a concurrent cancellation,
+     * provider execution receipt, or encrypted deployment configuration. */
+    async recordCompletedBuildArtifacts(id: string, organizationId: string, receipt: unknown): Promise<boolean> {
+      const rows = await db.update(deployment).set({
+        meta: sql`coalesce(${deployment.meta}, '{}'::jsonb) || jsonb_build_object('completedBuildArtifacts', ${JSON.stringify(receipt)}::jsonb)`,
+        artifactRetainedAt: new Date(),
+        updatedAt: new Date(),
+      }).where(and(eq(deployment.id, id), eq(deployment.organizationId, organizationId),
+        inArray(deployment.status, ["building", "deploying"]))).returning();
+      return rows.length === 1;
+    },
+
     /** Set the timestamp marking "this deployment's artifact is archived
      *  and rollback-restorable". Pass null to mark it purged. */
     async setArtifactRetainedAt(id: string, at: Date | null) {
@@ -1172,7 +1602,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
      * write. `logs` undefined means "don't touch the column": that caller has
      * no payload to shed, so its error propagates untouched.
      */
-    async finishBuildSession(id: string, status: string, durationMs: number, logs?: unknown[]) {
+    async finishBuildSession(id: string, status: string, durationMs: number | null, logs?: unknown[]) {
       const OMIT = Symbol("omit");
       // `logs` is spread in only when there is a payload — the column is left
       // untouched by ABSENCE from the SET clause, not by an undefined value.

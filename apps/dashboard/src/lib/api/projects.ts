@@ -1,3 +1,5 @@
+import type { ProjectEdgePagesStatus } from "@repo/contracts";
+import type { ProjectEdgePages } from "@repo/core";
 import { api } from "./client";
 import type { PrepareComposeService, PrepareProjectResponse } from "./deploy";
 import type { BranchPageResponse } from "./github";
@@ -6,10 +8,18 @@ import type {
   RouteRuleSpec,
   ProxySettings,
   OpenshipReadiness,
+  StackRole,
   WorkloadType,
   DeploymentHistoryQuery,
 } from "@repo/core";
-import type { DeploymentPage, ProjectControlOperations, RollbackCapacity } from "@repo/contracts";
+import type {
+  EnsureProjectInput,
+  DeploymentPage,
+  ProjectControlOperations,
+  RollbackCapacity,
+  RouteProtectionInput,
+  RouteProtectionStatus,
+} from "@repo/contracts";
 import { endpoints } from "./endpoints";
 import type { ReleaseImageSource } from "../release-image-source";
 import {
@@ -45,6 +55,7 @@ export interface PendingAction {
     | "prompt"
     | "partial_decision"
     | "routing_unsynced"
+    | "runtime_health"
     | "domain_unverified"
     | "ssl_error"
     | "port_advisory";
@@ -58,12 +69,13 @@ export interface PendingAction {
   resolveWith: PendingActionResolution[];
 }
 
-/** Fixed rollback limit: project override, otherwise the instance default (5). */
+/** Fixed rollback limit: project override or the default for this installation. */
 export type RollbackCapacityUI = RollbackCapacity;
 
 /** Build + runtime options accepted by POST /:id/options (updateOptions). All
  *  optional — only the fields sent are written. Mirrors the backend allowlist. */
 export interface ProjectOptionsBody {
+  autoDeployCancelBuilds?: boolean;
   githubChecks?: import("@repo/core").GitHubDeploymentChecks | null;
   gitBranch?: string;
   framework?: string;
@@ -75,6 +87,7 @@ export interface ProjectOptionsBody {
   buildCommand?: string;
   startCommand?: string;
   releaseCommands?: string[] | null;
+  roles?: StackRole[] | null;
   outputDirectory?: string;
   productionPaths?: string;
   /** Persistent mounts. `null` clears the override and restores the framework's
@@ -155,6 +168,8 @@ export interface ScanProjectResponse {
   buildCommand: PrepareProjectResponse["buildCommand"];
   startCommand: PrepareProjectResponse["startCommand"];
   releaseCommands?: PrepareProjectResponse["releaseCommands"];
+  roles?: PrepareProjectResponse["roles"];
+  rolePresets?: PrepareProjectResponse["rolePresets"];
   buildImage: PrepareProjectResponse["buildImage"];
   runtimeVersion?: string | null;
   runtimeImage?: string | null;
@@ -176,6 +191,7 @@ export interface RouteRuleRow {
   pathPrefix: string | null;
   spec: RouteRuleSpec;
   enabled: boolean;
+  edgeApplied?: boolean;
 }
 
 /**
@@ -295,24 +311,7 @@ export const projectsApi = {
     workloadType?: WorkloadType;
     /** Project flavor - "monorepo" persists the sub-app + workspace fields below. */
     projectType?: "app" | "docker" | "services" | "monorepo";
-    monorepoApps?: Array<{
-      name: string;
-      rootDirectory: string;
-      framework?: string;
-      packageManager?: string;
-      buildImage?: string;
-      installCommand?: string;
-      buildCommand?: string;
-      startCommand?: string;
-      outputDirectory?: string;
-      port?: number;
-      enabled?: boolean;
-      exposed?: boolean;
-      domain?: string;
-      customDomain?: string;
-      domainType?: "free" | "custom";
-      environment?: Record<string, string>;
-    }>;
+    monorepoApps?: EnsureProjectInput["monorepoApps"];
     monorepoWorkspace?: {
       packageManager: string;
       /** Shell command run ONCE at the repo root before per-app builds. */
@@ -328,6 +327,7 @@ export const projectsApi = {
     readiness?: OpenshipReadiness | null;
     /** Ordered commands required before activating a single-app release. */
     releaseCommands?: string[] | null;
+    roles?: StackRole[] | null;
   }) => api.post<any>(endpoints.projects.ensure, body),
 
   /** List local projects only */
@@ -396,7 +396,7 @@ export const projectsApi = {
       wipeVolumes?: boolean;
       force?: boolean;
       forceOrphan?: boolean;
-      /** Record-only: drop the Openship row, keep the server workload (self-hosted). */
+      /** Record-only: drop the OpenShip row, keep the server workload (self-hosted). */
       recordOnly?: boolean;
     } = {},
   ) => {
@@ -559,6 +559,13 @@ export const projectsApi = {
     api.get<EdgeConfigReport>(endpoints.projects.edgeConfig(id)),
 
   /* ── Route rules (self-hosted edge: rate-limit / ban / allow-deny) ── */
+  getEdgePages: (id: string) => api.get<ProjectEdgePagesStatus>(`/projects/${id}/edge-pages`),
+  updateEdgePages: (id: string, config: ProjectEdgePages, expectedRevision: string) =>
+    api.put<ProjectEdgePagesStatus>(`/projects/${id}/edge-pages`, { config, expectedRevision }),
+  listRouteProtection: (id: string | number) =>
+    api.get<{ data: RouteProtectionStatus[] }>(`/projects/${id}/route-protection`),
+  changeRouteProtection: (id: string | number, body: RouteProtectionInput) =>
+    api.put<{ data: RouteProtectionStatus }>(`/projects/${id}/route-protection`, body),
   listRouteRules: (id: string | number) =>
     api.get<{ rules: RouteRuleRow[] }>(endpoints.projects.routeRules(id)),
   createRouteRule: (id: string | number, body: RouteRuleInput) =>
@@ -566,7 +573,7 @@ export const projectsApi = {
   updateRouteRule: (id: string | number, ruleId: string, body: RouteRuleInput) =>
     api.patch<{ rule: RouteRuleRow }>(endpoints.projects.routeRule(id, ruleId), body),
   deleteRouteRule: (id: string | number, ruleId: string) =>
-    api.delete<{ success: boolean }>(endpoints.projects.routeRule(id, ruleId)),
+    api.delete<{ success: boolean; edgeApplied?: boolean }>(endpoints.projects.routeRule(id, ruleId)),
 
   /** Create a new deployment session */
   createDeploymentSession: (id: string | number) =>
@@ -596,7 +603,18 @@ export const projectsApi = {
       upserts: Array<{ key: string; value: string; isSecret?: boolean }>;
       deletes: string[];
     },
-  ) => api.patch<{ upserted: number; deleted: number }>(endpoints.projects.env(id), body),
+  ) => api.patch<{ upserted: number; deleted: number; warnings?: string[] }>(endpoints.projects.env(id), body),
+
+  /** Real values for named keys in the shared (project-level) env store only. */
+  revealEnv: (
+    id: string | number,
+    keys: string[],
+    environment?: "production" | "preview" | "development",
+  ) =>
+    api.post<{ success: boolean; environment: Record<string, string> }>(
+      endpoints.projects.envReveal(id),
+      { keys, ...(environment ? { environment } : {}) },
+    ),
 
   /** Get environment variables (secret values returned masked) */
   getEnv: (id: string | number) =>
@@ -611,12 +629,15 @@ export const projectsApi = {
     }>(endpoints.projects.env(id)),
 
   /** Get git settings */
-  getGit: (id: string | number) => api.get<any>(endpoints.projects.git(id)),
+  getGit: (id: string | number) =>
+    api.get<Awaited<ReturnType<ProjectControlOperations["getGitInfo"]>>>(
+      endpoints.projects.git(id),
+    ),
 
   /** Link a GitHub repo to an existing project + register webhook */
   linkRepo: (
     id: string | number,
-    body: { owner: string; repo: string; branch?: string; installationId?: number },
+    body: { provider?: string; owner: string; repo: string; branch?: string; installationId?: number },
   ) => api.post<any>(endpoints.projects.gitLink(id), body),
 
   /** Atomically transition a single-app project to a tracked prebuilt image. */
@@ -633,7 +654,7 @@ export const projectsApi = {
 
   /** Set active branch */
   setBranch: (id: string | number, branch: string) =>
-    api.post<any>(endpoints.projects.branch(id), { branch }),
+    api.post<{ success: boolean; branch: string }>(endpoints.projects.branch(id), { branch }),
 
   /** Toggle auto-deploy setting */
   setAutoDeploy: (id: string | number, enabled: boolean) =>

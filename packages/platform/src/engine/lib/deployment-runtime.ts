@@ -1,3 +1,4 @@
+import { assertManagementAccess } from "../modules/billing/management.service";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
   createPlatform,
@@ -286,6 +287,7 @@ async function serverTargetTopology(server: OrgServer, organizationId?: string) 
     "Resolve this managed server through its deployment destination", 409, "MANAGED_SERVER_CONTEXT_REQUIRED");
   if (!server.sshHost) throw new AppError("Server connection is missing", 409, "SERVER_CONNECTION_MISSING");
   const isLocal = await isLocalHostRow(server);
+  if (env.CLOUD_MODE && !isLocal) await assertManagementAccess(organizationId!, server.id);
   if (isLocal) await assertLocalDeploymentAccess(organizationId);
   return { server, isLocal };
 }
@@ -374,7 +376,7 @@ export function resolveEffectiveTarget(
   // (base "cloud") reaches its workloads via the cloud API instead of SSH. This
   // is what makes a desktop→remote-server deploy's edge/SSL run on the SERVER
   // (over SSH), not silently fall back to the laptop's noop provider.
-  if (base !== "cloud" && snapshot.serverId) return "server";
+  if (snapshot.serverId) return "server";
   if (base === "desktop") return snapshot.deployTarget ?? "cloud";
   if (base === "selfhosted") {
     // UI chose "server" target but serverId may be missing → still route to SSH
@@ -382,6 +384,17 @@ export function resolveEffectiveTarget(
     return "local";
   }
   return "cloud";
+}
+
+/** Snapshots recorded before `runtimeMode` was persisted run on the target's default
+ *  runtime. Every reader of a release's runtime must resolve it here, or an upgraded
+ *  project is treated as a different runtime than the one actually serving it. */
+export function resolveSnapshotRuntimeMode(
+  snapshot: DeploymentMeta,
+  effectiveTarget: DeployTarget,
+  base: Platform = platform(),
+): RuntimeMode {
+  return snapshot.runtimeMode ?? (effectiveTarget === "cloud" || base.runtime.name === "docker" ? "docker" : "bare");
 }
 
 /** Normalize execution identity once at the runtime boundary. A managed server
@@ -428,12 +441,13 @@ export async function resolveExecutionDestination(
       server,
     };
   }
-  if (snapshot.managedWorkspaceId || snapshot.managedServer || snapshot.deployTarget === "cloud" || env.CLOUD_MODE)
+  if (snapshot.managedWorkspaceId || snapshot.managedServer || snapshot.deployTarget === "cloud")
     throw new AppError(
       "This server is not owned by the selected Cloud workspace",
       409,
       "CLOUD_WORKSPACE_TARGET_CONFLICT",
     );
+  if (env.CLOUD_MODE) await assertManagementAccess(organizationId, server.id);
   return { snapshot, server };
 }
 
@@ -447,7 +461,7 @@ export function usesManagedRouting(
   // pages/edge, not the local proxy.
   return (
     (effectiveTarget === "server" || effectiveTarget === "local" || effectiveTarget === "cluster") &&
-    (base === "selfhosted" || base === "desktop")
+    (effectiveTarget === "server" || base === "selfhosted" || base === "desktop")
   );
 }
 
@@ -482,6 +496,10 @@ async function resolveCloudPlatformForOrg(
     cloudServer: {
       ...bindingMeta, ownerWorkspaceId: managedWorkspaceId,
       provisionLock: createProvisionLock(`cloud:server:${binding.workspaceId}`),
+      buildCacheProtection: async () => {
+        const { buildCacheProtection } = await import("./build-cache-protection");
+        return buildCacheProtection(organizationId, managedWorkspaceId);
+      },
       bridgeLock: createProvisionLock(`cloud:docker-bridge:${binding.workspaceId}`),
       resolveRegistryAuth: registryAuthResolver(organizationId),
     },
@@ -558,8 +576,7 @@ async function createDeploymentPlatform(
     const { resolveClusterDeploymentPlatform } = await import("./cluster-deployment-target");
     return resolveClusterDeploymentPlatform(snapshot, opts?.organizationId);
   }
-  const runtimeMode =
-    snapshot.runtimeMode ?? (effectiveTarget === "cloud" || basePlatform.runtime.name === "docker" ? "docker" : "bare");
+  const runtimeMode = resolveSnapshotRuntimeMode(snapshot, effectiveTarget, basePlatform);
 
   if (effectiveTarget === "local" || effectiveTarget === "server") {
     const resolvedTarget = await resolveSelfHostedDeploymentTarget(
@@ -666,9 +683,18 @@ async function createPlatformForResolvedServer(
     runtime: runtimeMode,
     executor,
     ssh: ssh!,
+    bare: { allowHostBuild: !env.CLOUD_MODE, ...(env.CLOUD_MODE ? { prepareSource: async (build, directory, logger) => {
+      const { prepareRemoteSource } = await import("@repo/adapters");
+      return prepareRemoteSource({ executor }, build, directory, logger);
+    } } : {}) },
     docker:
       runtimeMode === "docker"
-        ? { ...toDockerSshTransport(ssh!, executor), resolveRegistryAuth }
+        ? {
+            ...toDockerSshTransport(ssh!, executor),
+            resolveRegistryAuth,
+            buildCacheBudgetBytes: serverBuildCacheBudget(id),
+            nativeBuilds: !env.CLOUD_MODE && process.env.OPENSHIP_DOCKER_BUILD_DRIVER === "docker",
+          }
         : undefined,
     nginx: edgeProviderOptions(id),
     // Serialize provisioning per target server, so concurrent deploys (across
@@ -771,11 +797,24 @@ export async function createServerDockerRuntime(
   return createDockerRuntimeForResolvedServer(resolved, organizationId);
 }
 
+/**
+ * The server's configured managed build-cache budget (null = automatic). Read on every collection,
+ * not captured here, so a changed setting applies to the next build on a retained connection.
+ * Only SSH runtimes use managed BuildKit caches; socket runtimes build with the host daemon's
+ * native cache, so they never receive this option.
+ */
+function serverBuildCacheBudget(
+  serverId: string | null | undefined,
+): (() => Promise<number | null>) | undefined {
+  if (!serverId) return undefined;
+  return async () => (await repos.server.get(serverId))?.buildCacheBudgetBytes ?? null;
+}
+
 async function createDockerRuntimeForResolvedServer(
-  resolved: Pick<Awaited<ReturnType<typeof resolveServerExecutor>>, "executor" | "isLocal" | "ssh">,
+  resolved: Pick<Awaited<ReturnType<typeof resolveServerExecutor>>, "id" | "executor" | "isLocal" | "ssh">,
   organizationId: string,
 ): Promise<DockerRuntime> {
-  const { executor, isLocal, ssh } = resolved;
+  const { id, executor, isLocal, ssh } = resolved;
   // Registry credentials for every pull this runtime makes, bound to THIS org. Injected
   // rather than read from the host's docker config: it is the only source that works on
   // every install shape, and binding the org here means no later call site can resolve
@@ -788,7 +827,12 @@ async function createDockerRuntimeForResolvedServer(
     return DockerRuntime.create({ transport: "socket", resolveRegistryAuth });
   }
   return createWithRetainedConnection(executor, () =>
-    DockerRuntime.create({ ...toDockerSshTransport(ssh!, executor), resolveRegistryAuth }),
+    DockerRuntime.create({
+      ...toDockerSshTransport(ssh!, executor),
+      resolveRegistryAuth,
+      buildCacheBudgetBytes: serverBuildCacheBudget(id),
+      nativeBuilds: !env.CLOUD_MODE && process.env.OPENSHIP_DOCKER_BUILD_DRIVER === "docker",
+    }),
   );
 }
 
@@ -867,7 +911,7 @@ export function hostChannelDeployNotice(executor?: CommandExecutor | null): stri
  *
  * Any other acquire failure still propagates.
  */
-async function acquireLocalHostExecutor(serverId?: string): Promise<CommandExecutor> {
+export async function acquireLocalHostExecutor(serverId?: string): Promise<CommandExecutor> {
   try {
     // One pooled channel either way — `acquire(localRow)` resolves to the very same
     // executor `acquireHostChannel()` returns, and the row id only adds the borrow
@@ -1104,7 +1148,9 @@ export async function resolveDeploymentRuntime(
  */
 /**
  * Every container an existing deployment owns: its services' containers when it
- * has any, else its own single container.
+ * has any, else its own single container, then its runtime role containers
+ * (workers, schedulers) in recorded order. The web container comes first, so a
+ * resume starts it first. Duplicate ids appear once.
  *
  * Shared because "the deployment's container" is plural for a compose project and
  * singular everywhere else, and each caller that re-derived it got a different
@@ -1112,7 +1158,7 @@ export async function resolveDeploymentRuntime(
  * compose project stopped the app and left every sidecar running.
  */
 export async function deploymentContainerIds(
-  dep: Pick<Deployment, "id" | "containerId">,
+  dep: Pick<Deployment, "id" | "containerId" | "roleContainers">,
 ): Promise<string[]> {
   // Deliberately NOT error-swallowing: if we can't read the service rows we don't
   // know how many containers this deployment has, and falling back to the single
@@ -1121,10 +1167,16 @@ export async function deploymentContainerIds(
   const serviceIds = [
     ...new Set(rows.map((r) => r.containerId).filter((id): id is string => !!id)),
   ];
-  if (serviceIds.length > 0) return serviceIds;
-  // The compose sentinel is a marker, not a container: returning it made a pause
-  // report success having stopped nothing (docker 404 → `isAbsent` → swallowed).
-  return isRealContainerRef(dep.containerId) ? [dep.containerId] : [];
+  const primaryIds =
+    serviceIds.length > 0
+      ? serviceIds
+      : // The compose sentinel is a marker, not a container: returning it made a pause
+        // report success having stopped nothing (docker 404 → `isAbsent` → swallowed).
+        isRealContainerRef(dep.containerId)
+        ? [dep.containerId]
+        : [];
+  const roleIds = (dep.roleContainers ?? []).map((ref) => ref.containerId).filter((id) => !!id);
+  return [...new Set([...primaryIds, ...roleIds])];
 }
 
 /**
@@ -1361,7 +1413,7 @@ export async function resolveDeploymentRuntimeForRead(
     return resolveClusterDeploymentRuntime(snapshot, dep.organizationId);
   }
 
-  const runtimeMode = snapshot.runtimeMode ?? (effectiveTarget === "cloud" || platform().runtime.name === "docker" ? "docker" : "bare");
+  const runtimeMode = resolveSnapshotRuntimeMode(snapshot, effectiveTarget);
 
   if (effectiveTarget === "server") {
     const target = destination.server

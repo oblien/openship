@@ -1,3 +1,7 @@
+import { serverSecurityResources } from "./server-security.operations";
+import { assertManagementAccess } from "../billing/management.service";
+import { dedicatedMailInstallerBinding } from "../managed-mail/installer-binding";
+import { verifyCustomerSshConnection } from "../../lib/customer-ssh";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
   networkCollection,
@@ -26,25 +30,28 @@ import * as managed from "../cloud-workspaces/cloud-workspace.service";
 import { withServerExecution } from "../../lib/server-execution";
 import { managedServerCollection, serverLifecycleResources } from "./server-lifecycle.operations";
 import { serverNetworkSettings } from "./server-network-settings.operations";
+import { serverSwarmResources } from "./server-swarm.operations";
 import { serverManagedControls } from "./server-managed.operations";
 import { hostControlDisabled } from "@repo/adapters";
-import { AppError, assertSshSettings, normalizeSshTransport, safeErrorMessage } from "@repo/core";
+import { AppError, normalizeSshTransport, safeErrorMessage, type HostCapacity } from "@repo/core";
 import { invalidateOpenRestyPaths } from "../../lib/openresty-paths";
-import { invalidateHostCapacity } from "../../lib/host-capacity";
+import { getHostCapacity, invalidateHostCapacity } from "../../lib/host-capacity";
 import { sshManager, type ReachabilityDiagnosis } from "../../lib/ssh-manager";
+import { validateSshConnectionOptions } from "../../lib/ssh-validation";
 import { resolvesToLocalHost } from "../../lib/self-host";
 import { boxOwningOrgId } from "../../lib/box-org";
+import { assertOperatorSshAccess } from "../../lib/operator-ssh-access";
 import { ensureLocalServer, localServerHostChannel } from "../../lib/startup/self-server";
 import { encryptSecretField } from "../../lib/credential-encryption";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
-import { assertSelfHosted, assertServerExecution, assertNativeSshSettings } from "./server-access";
+import { assertServerExecution, assertNativeSshSettings, assertDeploymentServer } from "./server-access";
 import {
   serverContainerCollection,
   serverContainerResources,
   serverContainerStreams,
 } from "./server-containers.operations";
 import { primeGeo } from "../../lib/geo-ip";
-import { serializeServer } from "./server-view";
+import { serializeServer, supportsBuildCacheBudget } from "./server-view";
 import { execOnHost } from "../../lib/agent-exec";
 import { serverMaintenanceResources } from "./server-maintenance.operations";
 import { serverCheckResources, testConnection } from "./server-check.operations";
@@ -62,16 +69,35 @@ import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { authorization } from "../../lib/authorization";
 import { mergeCloudServerInventory } from "../../lib/cloud/server-inventory";
 
-function validateConnectionOptions(settings: Parameters<typeof assertSshSettings>[0]): void {
+/** GET /servers - list servers in the caller's active organization. */
+/** A dead box must not stall the whole server list: the GPU annotation is the least important thing on it. */
+const CAPACITY_PROBE_TIMEOUT_MS = 4000;
+
+/**
+ * Daemon-reported capacity for one server, or `null` when it could not be read in time. Never throws:
+ * the probe is an annotation, so a failure degrades to "unknown", not to a 500. Cached 5 minutes by
+ * getHostCapacity; `localFallback: false` so an unreachable remote is never described by THIS
+ * machine's hardware (the reason `getTrustedHostCapacity` exists).
+ */
+async function probeServerCapacity(serverId: string, organizationId: string): Promise<HostCapacity | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), CAPACITY_PROBE_TIMEOUT_MS);
+  });
+  const probe = getHostCapacity(serverId, organizationId, { localFallback: false }).catch(
+    (diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server.operations");
+      return null;
+    },
+  );
   try {
-    assertSshSettings(settings);
-  } catch (error) {
-    observeCaughtError(error, "platform/engine/modules/system/server.operations");
-    failServer({ error: safeErrorMessage(error) }, 400);
+    const got = await Promise.race([probe, timeout]);
+    return got && got.source === "docker" ? got : null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-/** GET /servers - list servers in the caller's active organization. */
 async function listServers(ctx: ExecutionContext, live = true) {
 
   // Org-scoped: only the caller's org's servers.
@@ -85,7 +111,7 @@ async function listServers(ctx: ExecutionContext, live = true) {
   // target and every host operation refuses, so the local row is hidden rather
   // than listed-but-dead. Enforced by createHostExecutor throwing — this only
   // stops the UI from offering something the API will reject.
-  const eligible = rows.filter((s) => !env.CLOUD_MODE || !!s.workspaceId);
+  const eligible = rows.filter((s) => !env.CLOUD_MODE || !s.isLocal);
   const all = [];
   for (const server of eligible) {
     if (server.isLocal && hostControlDisabled()) continue;
@@ -107,7 +133,8 @@ async function listServers(ctx: ExecutionContext, live = true) {
   );
   const local = await Promise.all(all.map(async (s, i) => {
     const cloud = s.workspaceId ? await managed.summary(await requireCloudWorkspace(ctx.organizationId, s.workspaceId), live) : null;
-    return { ...serializeServer(s, cloud)!, projectCount: cloud?.projectCount ?? projectCounts[s.id] ?? 0, hostChannel: channels[i] ?? null };
+    const capacity = s.workspaceId ? null : await probeServerCapacity(s.id, ctx.organizationId);
+    return { ...serializeServer(s, cloud, capacity)!, projectCount: cloud?.projectCount ?? projectCounts[s.id] ?? 0, hostChannel: channels[i] ?? null };
   }));
   return mergeCloudServerInventory(ctx, local);
 }
@@ -119,7 +146,7 @@ async function getServer(ctx: ExecutionContext, id: string) {
   // Org-scoped: out-of-org server ids 404 indistinguishably from missing.
   const server = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!server) return failServer({ error: "Server not found" }, 404);
-  if (env.CLOUD_MODE && !server.workspaceId) return failServer({ error: "Server not found" }, 404);
+  if (env.CLOUD_MODE && server.isLocal) return failServer({ error: "Server not found" }, 404);
   const cloud = server.workspaceId ? await managed.get(ctx, server.workspaceId) : null;
 
   await primeGeo();
@@ -133,9 +160,15 @@ async function getServer(ctx: ExecutionContext, id: string) {
   const projectCounts = await repos.project
     .countActiveByServer(ctx.organizationId)
     .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server.operations"); return ({}) as Record<string, number>; });
+  const routedCounts = await repos.project.countActiveByServer(ctx.organizationId, { withRoutes: true })
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server.operations"); return null; });
   return {
-    ...serializeServer(server, cloud),
+    ...withBuildCacheBudgetCapability(
+      serializeServer(server, cloud, server.workspaceId ? null : await probeServerCapacity(server.id, ctx.organizationId)),
+      await canSetBuildCacheBudget(ctx, server),
+    ),
     projectCount: cloud?.projectCount ?? projectCounts[id] ?? 0,
+    ...(routedCounts ? { edgeRequired: (routedCounts[id] ?? 0) > 0 } : {}),
     hostChannel: server.isLocal ? await localServerHostChannel(server.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server.operations"); return null; }) : null,
   };
 }
@@ -155,7 +188,7 @@ async function probeReachability(ctx: ExecutionContext, id: string) {
 
   const server = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!server) return failServer({ error: "Server not found" }, 404);
-  if (env.CLOUD_MODE && !server.workspaceId) return failServer({ error: "Server not found" }, 404);
+  if (env.CLOUD_MODE && server.isLocal) return failServer({ error: "Server not found" }, 404);
   if (server.workspaceId) {
     try {
       await withServerExecution(ctx.organizationId, id, executor => executor.exec("true", { timeout: 10_000 }));
@@ -182,18 +215,30 @@ async function probeReachability(ctx: ExecutionContext, id: string) {
 
 /** POST /servers - create a new server */
 async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
-  assertSelfHosted();
+  if (!env.CLOUD_MODE) {
+    if (!body.sshHostFingerprint) return createConnectedServer(ctx, body);
+    const { hostKey } = await verifyCustomerSshConnection(body, "deployment", body.sshHostFingerprint);
+    return createConnectedServer(ctx, body, hostKey);
+  }
+  return withServerInventoryLock(ctx.organizationId, async () => {
+    await assertManagementAccess(ctx.organizationId);
+    const { settings, hostKey } = await verifyCustomerSshConnection(body, "deployment", body.sshHostFingerprint);
+    return createConnectedServer(ctx, { ...body, ...settings }, hostKey);
+  });
+}
+
+async function createConnectedServer(ctx: ExecutionContext, body: CreateServerInput, sshHostKey?: string) {
 
   const host = (body.sshHost as string)?.trim();
   if (!host) return failServer({ error: "SSH host is required" }, 400);
-  validateConnectionOptions({ ...body, sshHost: host });
+  validateSshConnectionOptions({ ...body, sshHost: host });
 
   // Adding THIS host as a server (loopback / the box's own SERVER_IP on a
   // server-host) must NOT create a plain SSH row — deploys/probes would dial the
   // API's own loopback (the container's, when compose-deployed) where there is no
   // sshd → the "Can't reach 127.0.0.1" failure.
   if (
-    resolvesToLocalHost({
+    !env.CLOUD_MODE && resolvesToLocalHost({
       sshHost: host,
       sshPort: body.sshPort,
       sshJumpHost: body.sshJumpHost,
@@ -237,8 +282,11 @@ async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
   }
 
   assertNativeSshSettings(body);
-  const server = await repos.server.create({
+  await assertOperatorSshAccess(body, ctx.organizationId);
+  const registration = {
+    ...(body.sshHostFingerprint && { id: crypto.randomUUID() }),
     organizationId: ctx.organizationId,
+    sshHostKey,
     name: body.name?.trim() || null,
     sshHost: host,
     sshPort: body.sshPort ?? 22,
@@ -253,7 +301,9 @@ async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
     sshJumpHost: body.sshJumpHost?.trim() || null,
     sshTransport: normalizeSshTransport(body.sshTransport),
     sshArgs: body.sshArgs?.trim() || null,
-  });
+  };
+  const mailInstallerBinding = body.sshHostFingerprint && dedicatedMailInstallerBinding(ctx, registration);
+  const server = await repos.server.create({ ...registration, mailInstallerBinding });
 
   sshManager.invalidate(server.id);
   await invalidateOpenRestyPaths(server.id);
@@ -277,6 +327,7 @@ async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
       sshAuthMethod: server.sshAuthMethod,
       sshJumpHost: server.sshJumpHost,
       sshTransport: server.sshTransport,
+      ...(mailInstallerBinding && { dedicatedMailEnrolled: true }),
     },
   });
 
@@ -309,6 +360,14 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   // Org-scoped: refuse to update a server outside the caller's org.
   const existing = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!existing) return failServer({ error: "Server not found" }, 404);
+  if (body.sshHostFingerprint && (!body.sshPassword || body.sshAuthMethod !== "password" ||
+      Object.keys(body).some(field => !["name", "sshHost", "sshUser", "sshPort", "sshAuthMethod", "sshPassword", "sshHostFingerprint"].includes(field)) ||
+      (body.name !== undefined && body.name !== existing.name) || existing.isLocal || existing.workspaceId ||
+      existing.sshHostKey !== body.sshHostFingerprint || existing.sshHost !== body.sshHost ||
+      existing.sshUser !== body.sshUser || existing.sshPort !== body.sshPort ||
+      existing.sshAuthMethod !== body.sshAuthMethod || existing.sshJumpHost ||
+      (existing.sshTransport && existing.sshTransport !== "direct")))
+    throw new AppError("The registered SSH destination or its fingerprint changed.", 409);
   if (existing.workspaceId) {
     if (Object.keys(body).some(key => key !== "name") || !body.name?.trim())
       return failServer({ error: "Managed server connections are configured by Openship Cloud. Only the name can be edited.", code: "MANAGED_SERVER_CONNECTION" }, 400);
@@ -316,7 +375,21 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
     audit.recordAsync(operationAuditContext(ctx), { eventType: "server:write", resourceType: "server", resourceId: id, after: { name: cloud.name } });
     return serializeServer({ ...existing, name: cloud.name }, cloud);
   }
-  assertSelfHosted();
+  if (env.CLOUD_MODE) await assertServerExecution(existing);
+  if (body.buildCacheBudgetBytes !== undefined) {
+    // The local row builds through the host daemon's native cache and migration sources never
+    // build, so a stored budget would change nothing there.
+    if (!supportsBuildCacheBudget(existing))
+      return failServer(
+        {
+          error: "Build-cache budgets apply to remote deployment servers, whose builds use managed BuildKit caches.",
+          code: "BUILD_CACHE_BUDGET_UNSUPPORTED",
+        },
+        400,
+      );
+    // A large budget lets build caches hold most of the disk, so it needs host-level access.
+    await authorization.authorize(ctx, { resourceType: "server", resourceId: id, action: "admin" });
+  }
 
   // #527: an isLocal row's ssh* fields are DISPLAY-ONLY. Every operation on this box goes
   // through the container→host channel, whose credentials come from OPENSHIP_HOST_SSH_*
@@ -344,16 +417,26 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
     }
   }
 
-  if (LOCAL_ROW_READONLY_FIELDS.some((field) => body[field] !== undefined))
+  if (LOCAL_ROW_READONLY_FIELDS.some((field) => body[field] !== undefined)) {
     assertNativeSshSettings({ ...existing, ...body });
+    await assertOperatorSshAccess({ ...existing, ...body }, ctx.organizationId);
+  }
   if (LOCAL_ROW_READONLY_FIELDS.some((field) => body[field] !== undefined))
-    validateConnectionOptions({
+    validateSshConnectionOptions({
       ...existing,
       ...body,
       sshHost: body.sshHost?.trim() || existing.sshHost,
     });
 
   const patch: Record<string, unknown> = {};
+  if ((env.CLOUD_MODE || existing.sshHostKey) && LOCAL_ROW_READONLY_FIELDS.some(field => body[field] !== undefined)) {
+    const connection = { ...existing, ...body, sshHost: body.sshHost?.trim() || existing.sshHost! };
+    const changedDestination = body.sshHost !== undefined && body.sshHost !== existing.sshHost || body.sshPort !== undefined && body.sshPort !== existing.sshPort;
+    if (changedDestination && existing.sshHostKey && !env.CLOUD_MODE)
+      throw new AppError("Register the new SSH destination with its host fingerprint.", 409);
+    const { hostKey } = await verifyCustomerSshConnection(connection, "deployment", changedDestination ? undefined : existing.sshHostKey ?? undefined);
+    patch.sshHostKey = hostKey;
+  }
 
   if (body.name !== undefined) patch.name = body.name?.trim() || null;
   if (body.sshHost !== undefined) patch.sshHost = body.sshHost?.trim() || existing.sshHost;
@@ -371,14 +454,26 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   if (body.sshTransport !== undefined)
     patch.sshTransport = normalizeSshTransport(body.sshTransport);
   if (body.sshArgs !== undefined) patch.sshArgs = body.sshArgs?.trim() || null;
+  // Manual GPU mark. Deliberately not a "connection" field (it is allowed on the local row too).
+  if (body.gpuOverride !== undefined) patch.gpuOverride = body.gpuOverride;
+  // Build-cache budget: metadata only; server support and admin access were checked above.
+  if (body.buildCacheBudgetBytes !== undefined) patch.buildCacheBudgetBytes = body.buildCacheBudgetBytes;
 
   if (Object.keys(patch).length === 0) {
     return failServer({ error: "No fields to update" }, 400);
   }
 
-  const updated = await repos.server.update(id, patch);
-  sshManager.invalidate(id);
-  await invalidateOpenRestyPaths(id);
+  const updated = body.sshHostFingerprint
+    ? await repos.server.renewPinnedSshPassword(existing, patch.sshPassword as string, dedicatedMailInstallerBinding(ctx, existing))
+    : await repos.server.update(id, patch);
+  if (!updated) return failServer({ error: "The registered SSH destination changed." }, 409);
+  // Metadata-only edits must not terminate retained terminals, builds or deployments.
+  if (body.sshHostFingerprint) {
+    await sshManager.refreshStoredAuthentication(id);
+  } else if (LOCAL_ROW_READONLY_FIELDS.some((field) => body[field] !== undefined)) {
+    sshManager.invalidate(id);
+    await invalidateOpenRestyPaths(id);
+  }
   // Edited connection details can repoint this row at another machine (and a
   // resize changes the specs of the same one) — re-probe capacity either way.
   await invalidateHostCapacity(ctx.organizationId, id).catch((err: unknown) =>
@@ -387,6 +482,9 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
 
   // Audit only the fields the caller intended to touch. Skip secrets entirely.
   const auditAfter: Record<string, unknown> = {};
+  if (body.gpuOverride !== undefined) auditAfter.gpuOverride = updated?.gpuOverride ?? null;
+  if (body.buildCacheBudgetBytes !== undefined)
+    auditAfter.buildCacheBudgetBytes = updated?.buildCacheBudgetBytes ?? null;
   if (body.name !== undefined) auditAfter.name = updated?.name ?? null;
   if (body.sshHost !== undefined) auditAfter.sshHost = updated?.sshHost ?? null;
   if (body.sshPort !== undefined) auditAfter.sshPort = updated?.sshPort ?? null;
@@ -398,6 +496,7 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   if (body.sshArgs !== undefined) auditAfter.sshArgs = updated?.sshArgs ?? null;
   // Sentinels for credential rotation (no values).
   if (body.sshPassword !== undefined) auditAfter.sshPasswordChanged = true;
+  if (updated.mailInstallerBinding && updated.mailInstallerBinding !== existing.mailInstallerBinding) auditAfter.dedicatedMailEnrolled = true;
   if (body.sshPrivateKey !== undefined) auditAfter.sshPrivateKeyChanged = true;
   if (body.sshKeyPassphrase !== undefined) auditAfter.sshKeyPassphraseChanged = true;
 
@@ -408,7 +507,35 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
     after: auditAfter,
   });
 
-  return serializeServer(updated);
+  // Re-read the probe (cache was just invalidated) so the response carries the GPU annotation the
+  // client renders; without it a manual mark would flash "could not check this server".
+  const capacity = updated?.workspaceId ? null : await probeServerCapacity(id, ctx.organizationId);
+  return withBuildCacheBudgetCapability(
+    serializeServer(updated, null, capacity),
+    updated ? await canSetBuildCacheBudget(ctx, updated) : false,
+  );
+}
+
+/** Whether the caller may change this server's build-cache budget: supported server, admin. */
+async function canSetBuildCacheBudget(
+  ctx: ExecutionContext,
+  server: NonNullable<Awaited<ReturnType<typeof repos.server.get>>>,
+): Promise<boolean> {
+  // The permission check also refuses read-only credentials for a non-read action.
+  if (!supportsBuildCacheBudget(server)) return false;
+  return authorization.checkPermissionOnResource(ctx, {
+    resourceType: "server",
+    resourceId: server.id,
+    action: "admin",
+  });
+}
+
+function withBuildCacheBudgetCapability<T extends { capabilities: object } | null>(
+  view: T,
+  allowed: boolean,
+): T {
+  if (!view) return view;
+  return { ...view, capabilities: { ...view.capabilities, buildCacheBudget: allowed } };
 }
 
 /**
@@ -425,7 +552,6 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
  * lossy in secrets.
  */
 async function serverDeletionPreview(ctx: ExecutionContext, id: string) {
-  assertSelfHosted();
 
   const server = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!server) return failServer({ error: "Server not found" }, 404);
@@ -515,7 +641,6 @@ async function deleteServer(
   id: string,
   input: Parameters<ServerOperations["remove"]>[1] = {},
 ) {
-  assertSelfHosted();
   return withServerInventoryLock(ctx.organizationId, () => deleteServerUnderLock(ctx, id, input));
 }
 
@@ -525,13 +650,16 @@ async function deleteServerUnderLock(
   input: NonNullable<Parameters<ServerOperations["remove"]>[1]>,
 ) {
   // A queued operation must recheck access after acquiring the shared lock.
-  assertSelfHosted();
   await authorization.authorize(ctx, { resourceType: "server", resourceId: id, action: "admin" });
 
   // Primary gate: deleting a server is admin-tier (destructive).
   // Org-scoped: refuse to delete a server outside the caller's org.
   const existing = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!existing) return failServer({ error: "Server not found" }, 404);
+  assertDeploymentServer(existing);
+  // Refuse the wrong lifecycle before touching projects, not at the final row
+  // deletion after their teardown has already happened.
+  if (existing.workspaceId) throw new AppError("Manage this server through its Cloud workspace", 409, "MANAGED_SERVER_LIFECYCLE_REQUIRED");
   // The auto-registered host ("This Server") is not user-removable — it IS the
   // machine OpenShip runs on, and the boot reconcile would just recreate it.
   // Checked before any teardown so a refused removal never destroys a workload.
@@ -539,6 +667,10 @@ async function deleteServerUnderLock(
     return failServer({ error: "This is the current host and can't be removed." }, 400);
   }
 
+  if (await repos.ingress.byServer(id)) return failServer({
+    error: "Disconnect this server’s Cloudflare Tunnel and finish its hostname cleanup before deleting the server.",
+    code: "SERVER_INGRESS_CONNECTED",
+  }, 409);
   const destroyOnSource = input.destroyOnSource === true;
 
   if (await repos.serverCluster.membership(id)) {
@@ -713,9 +845,8 @@ async function execOnServer(
   body: Parameters<ServerOperations["exec"]>[1],
 ) {
 
-  // Primary gate: permission resolver (404 on deny, IDOR-safe). Asserted BEFORE the
-  // row is read, so a caller without access cannot distinguish "no such server"
-  // from "not yours".
+  // The shared server operation asserts server:admin before calling this service
+  // for every transport. Retain the organization-scoped lookup here as well.
   const server = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!server) return failServer({ error: "Server not found" }, 404);
 
@@ -797,10 +928,12 @@ export const serverDependencies: ServerDependencies = {
     ...networkSetupMemberCollection,
   },
   resources: {
+    ...serverSecurityResources,
     ...serverLifecycleResources,
     ...serverNetworkSettings,
     ...serverManagedControls,
     ...infrastructureResources,
+    ...serverSwarmResources,
     get: getServer,
     reachability: probeReachability,
     update: updateServer,
@@ -813,6 +946,9 @@ export const serverDependencies: ServerDependencies = {
     ...serverTunnelResources,
     ...serverClusterResources,
     ...serverGitHubResources,
+  },
+  async securityRunEvents(ctx, id, runId, signal) {
+    return (await import("../updates/host-security")).hostPatchRunEvents(ctx, id, runId, signal);
   },
   installations: serverInstallationDependencies,
   containers: serverContainerStreams,

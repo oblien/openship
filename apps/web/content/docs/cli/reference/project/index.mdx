@@ -17,7 +17,7 @@ openship project|projects [options] [command]
 | Subcommand | Purpose |
 | --- | --- |
 | [`list\|ls`](/docs/cli/reference/project#openship-project-list) | List projects in the active organization |
-| [`get <id>`](/docs/cli/reference/project#openship-project-get) | Show a single project |
+| [`get <id>`](/docs/cli/reference/project#openship-project-get) | Show a project and its deployment status |
 | [`rename <id> <name>`](/docs/cli/reference/project#openship-project-rename) | Change a project's display name |
 | [`release-image [options] <id>`](/docs/cli/reference/project#openship-project-release-image) | Track and deploy a versioned prebuilt container image |
 | [`create [options]`](/docs/cli/reference/project#openship-project-create) | Create a project |
@@ -29,11 +29,12 @@ openship project|projects [options] [command]
 | [`disable <id>`](/docs/cli/reference/project#openship-project-disable) | Stop a running project |
 | [`sleep-mode <id> <mode>`](/docs/cli/reference/project#openship-project-sleep-mode) | Set the project sleep mode |
 | [`transfer <id> <direction>`](/docs/cli/reference/project#openship-project-transfer) | Promote a project to Openship Cloud, or bring it back (self-hosted only) |
-| [`logs [options] <id>`](/docs/cli/reference/project#openship-project-logs) | Show or stream runtime (container) logs |
+| [`logs [options] <id>`](/docs/cli/reference/project#openship-project-logs) | View project logs |
 | [`server-logs [options] <id>`](/docs/cli/reference/project#openship-project-server-logs) | Show or stream HTTP request logs (edge/OpenResty) |
 | [`cluster`](/docs/cli/reference/project#openship-project-cluster) | Configure cluster placement and scale a deployed workload |
 | [`database`](/docs/cli/reference/project/database#openship-project-database) | Manage project databases, replicas, backups and application connections |
 | [`volume`](/docs/cli/reference/project/volume#openship-project-volume) | Manage replicated project volumes and recoverable backups |
+| [`configure-roles [options] <id> [file]`](/docs/cli/reference/project#openship-project-configure-roles) | Apply runtime roles using the active image, preserving web and unchanged replicas |
 | [`options [options] <id> [file]`](/docs/cli/reference/project#openship-project-options) | Change supported project options using the shared input schema |
 | [`clear-build-cache [options] <id>`](/docs/cli/reference/project#openship-project-clear-build-cache) | Clear the host build cache used by this project; other projects on that host share it |
 | [`deployments [options] <id>`](/docs/cli/reference/project#openship-project-deployments) | Read full project deployment records with pagination |
@@ -47,6 +48,8 @@ openship project|projects [options] [command]
 | [`connections`](/docs/cli/reference/project/connections#openship-project-connections) | Wire app outputs into a project's environment through the engine |
 | [`pending <id>`](/docs/cli/reference/project#openship-project-pending) | Show pending deployment, routing and certificate actions |
 | [`incidents <id>`](/docs/cli/reference/project#openship-project-incidents) | Show this project's monitoring incidents |
+| [`role-config <id>`](/docs/cli/reference/project#openship-project-role-config) | Read editable runtime role settings from the active Docker release |
+| [`roles <id>`](/docs/cli/reference/project#openship-project-roles) | Show active runtime roles, replicas, status and restart counts |
 | [`drift <id>`](/docs/cli/reference/project#openship-project-drift) | Compare source and deployment configuration |
 | [`rollback-capacity <id>`](/docs/cli/reference/project#openship-project-rollback-capacity) | Inspect retained rollback capacity |
 | [`info <id>`](/docs/cli/reference/project#openship-project-info) | Read project details and deployment configuration |
@@ -55,6 +58,8 @@ openship project|projects [options] [command]
 | [`check-ports <id>`](/docs/cli/reference/project#openship-project-check-ports) | Probe configured service ports on the deployment destination |
 | [`check-output <id>`](/docs/cli/reference/project#openship-project-check-output) | Inspect deployed static output on its actual destination |
 | [`edge-config <id>`](/docs/cli/reference/project#openship-project-edge-config) | Read effective edge routing configuration |
+| [`restart [options] <id>`](/docs/cli/reference/project#openship-project-restart) | Restart the project's active deployment |
+| [`redeploy [options] <id>`](/docs/cli/reference/project#openship-project-redeploy) | Redeploy the project's active deployment from the latest source |
 
 ## openship project check-output
 
@@ -158,7 +163,7 @@ openship project cluster [options] [command]
 | Subcommand | Purpose |
 | --- | --- |
 | [`get <project>`](/docs/cli/reference/project#openship-project-cluster-get) | Read placement, replicas and the revision required for changes |
-| [`set [options] <id> [file]`](/docs/cli/reference/project#openship-project-cluster-set) | Set or clear cluster placement with explicit stateless-workload acknowledgement |
+| [`set [options] <id> [file]`](/docs/cli/reference/project#openship-project-cluster-set) | Set or clear cluster placement: acknowledgePlacement for Swarm, stateless for Kubernetes |
 | [`scale [options] <project> <replicas>`](/docs/cli/reference/project#openship-project-cluster-scale) | Scale the reviewed deployment; returns the new deployment ID to follow |
 
 ## openship project cluster get
@@ -193,7 +198,7 @@ openship project cluster scale [options] <project> <replicas>
 
 ## openship project cluster set
 
-Set or clear cluster placement with explicit stateless-workload acknowledgement
+Set or clear cluster placement: acknowledgePlacement for Swarm, stateless for Kubernetes
 
 ```text
 openship project cluster set [options] <id> [file]
@@ -208,6 +213,23 @@ openship project cluster set [options] <id> [file]
 | --- | --- |
 | `--schema` | Print the accepted JSON schema without making a request |
 | `-y, --yes` | Confirm this operation |
+
+## openship project configure-roles
+
+Apply runtime roles using the active image, preserving web and unchanged replicas
+
+```text
+openship project configure-roles [options] <id> [file]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `id` | Resource ID |
+| `file` | JSON input file, or - for stdin |
+
+| Option | Meaning |
+| --- | --- |
+| `--schema` | Print the accepted JSON schema without making a request |
 
 ## openship project connect
 
@@ -432,7 +454,7 @@ openship project environment list|ls [options] <id>
 
 ## openship project get
 
-Show a single project
+Show a project and its deployment status
 
 ```text
 openship project get [options] <id>
@@ -538,7 +560,7 @@ openship project local scan [options] <path>
 
 ## openship project logs
 
-Show or stream runtime (container) logs
+View project logs
 
 ```text
 openship project logs [options] <id>
@@ -551,6 +573,9 @@ openship project logs [options] <id>
 | Option | Meaning |
 | --- | --- |
 | `--tail <n>` | Number of recent lines |
+| `--role <name>` | Read one active runtime role instead of the web application |
+| `--replica <n>` | Role replica number (defaults to 1) |
+| `--deployment-id <id>` | Reject logs if this deployment is no longer active |
 | `-f, --follow` | Stream logs until interrupted |
 
 ## openship project options
@@ -581,6 +606,22 @@ openship project pending [options] <id>
 | Argument | Meaning |
 | --- | --- |
 | `id` | Project ID |
+
+## openship project redeploy
+
+Redeploy the project's active deployment from the latest source
+
+```text
+openship project redeploy [options] <id>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `id` | Project ID |
+
+| Option | Meaning |
+| --- | --- |
+| `-y, --yes` | Confirm the action |
 
 ## openship project release-image
 
@@ -651,6 +692,46 @@ openship project resources set [options] <id> <file>
 | --- | --- |
 | `id` | Project ID |
 | `file` | JSON patch with production/build resource selections, sleepMode or port |
+
+## openship project restart
+
+Restart the project's active deployment
+
+```text
+openship project restart [options] <id>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `id` | Project ID |
+
+| Option | Meaning |
+| --- | --- |
+| `-y, --yes` | Confirm the action |
+
+## openship project role-config
+
+Read editable runtime role settings from the active Docker release
+
+```text
+openship project role-config [options] <id>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `id` | Project ID |
+
+## openship project roles
+
+Show active runtime roles, replicas, status and restart counts
+
+```text
+openship project roles [options] <id>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `id` | Project ID |
 
 ## openship project rollback-capacity
 

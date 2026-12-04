@@ -1,8 +1,8 @@
 import { eq, and, or, isNull, isNotNull, inArray, desc, sql, type SQL } from "drizzle-orm";
-import { generateId, ForbiddenError, UnauthorizedError } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, type GitRepositoryRef, generateId, ForbiddenError, UnauthorizedError, ConflictError, ValidationError, inspectCommandEnvironment, manualBuildCaches } from "@repo/core";
 import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
-import { project, projectGroup, envVar, deployment, service } from "../schema";
+import { project, projectGroup, envVar, deployment, service, domain } from "../schema";
 import { member } from "../schema/organization";
 // Cloning a project writes its group and service rows in the same transaction, so this repo
 // needs both insert types. Imported from their own repos (where they are already declared)
@@ -13,6 +13,7 @@ import { personalAccessTokenGrant } from "../schema/personal-access-token-grant"
 import { personalAccessToken } from "../schema/personal-access-token";
 import { assertCloudWorkspacePlacement } from "./cloud-workspace.repo";
 import { projectWorkspaceScope } from "./workspace-scope";
+import { assertProjectSwapResources } from "./service-swap-resources";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -21,6 +22,12 @@ export type Project = typeof project.$inferSelect;
 export type NewProject = typeof project.$inferInsert;
 export type EnvVar = typeof envVar.$inferSelect;
 export type NewEnvVar = typeof envVar.$inferInsert;
+
+type EnvScopeEdit = {
+  serviceId?: string | null;
+  upserts: { key: string; value: string; isSecret?: boolean }[];
+  deletes: string[];
+};
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -51,6 +58,11 @@ function envVarScope(projectId: string, environment?: string, serviceId?: string
  */
 const boundServerId = sql<string>`coalesce(${project.serverId}, ${deployment.meta} ->> 'serverId')`;
 
+/** Older project and group rows predate the provider column. */
+function storedGitProviderIs(column: typeof project.gitProvider | typeof projectGroup.gitProvider, provider: string) {
+  return sql`coalesce(${column}, ${DEFAULT_GIT_PROVIDER}) = ${provider}`;
+}
+
 /**
  * Transaction-compatible primitive for moving every existing GitHub source row
  * in one workspace to the installation currently claimed for its owner.
@@ -66,11 +78,11 @@ export async function rebindGitHubInstallationRows(
   const ownerKey = owner.toLowerCase();
   const updatedAt = new Date();
   const projectPredicate = and(
-    eq(project.organizationId, organizationId), eq(project.gitProvider, "github"),
+    eq(project.organizationId, organizationId), storedGitProviderIs(project.gitProvider, "github"),
     sql`lower(${project.gitOwner}) = ${ownerKey}`, isNull(project.deletedAt),
   )!;
   const groupPredicate = and(
-    eq(projectGroup.organizationId, organizationId), eq(projectGroup.gitProvider, "github"),
+    eq(projectGroup.organizationId, organizationId), storedGitProviderIs(projectGroup.gitProvider, "github"),
     sql`lower(${projectGroup.gitOwner}) = ${ownerKey}`, isNull(projectGroup.deletedAt),
   )!;
   await assertProjectConfigurationWritable(db, or(projectPredicate,
@@ -95,7 +107,55 @@ export async function rebindGitHubInstallationRows(
 
 export function createProjectRepo(db: Database, encryption: ConfigurationEncryption) {
   const codec = createConfigurationSecrets(encryption);
+  async function environmentSnapshot(
+    connection: Database | DatabaseTransaction,
+    projectId: string,
+    environment: string,
+  ) {
+    const [vars, services] = await Promise.all([
+      connection.select().from(envVar).where(and(...envVarScope(projectId, environment))),
+      connection.select().from(service).where(eq(service.projectId, projectId)),
+    ]);
+    return { vars, services: services.map(codec.openService) };
+  }
+  async function mergeEnvVarScopes(
+    projectId: string,
+    environment: string,
+    edits: EnvScopeEdit[],
+    validate?: (snapshot: Awaited<ReturnType<typeof environmentSnapshot>>) => void,
+  ) {
+    await db.transaction(async (tx) => {
+      await assertProjectConfigurationWritable(tx, eq(project.id, projectId));
+      // Recheck the reviewed sources under the same configuration lock as the
+      // writes. A concurrent edit cannot partially update a shared value.
+      if (validate) validate(await environmentSnapshot(tx, projectId, environment));
+      for (const edit of edits) {
+        const affectedKeys = [...new Set([...edit.deletes, ...edit.upserts.map((row) => row.key)])];
+        if (!affectedKeys.length) continue;
+        await tx.delete(envVar).where(
+          and(
+            ...envVarScope(projectId, environment, edit.serviceId ?? null),
+            inArray(envVar.key, affectedKeys),
+          ),
+        );
+        if (edit.upserts.length) {
+          await tx.insert(envVar).values(edit.upserts.map((row) => ({
+            id: generateId("env"),
+            projectId,
+            environment,
+            serviceId: edit.serviceId ?? null,
+            key: row.key,
+            value: row.value,
+            isSecret: row.isSecret ?? false,
+          })));
+        }
+      }
+    });
+  }
   return {
+    environmentSnapshot: (projectId: string, environment: string) =>
+      environmentSnapshot(db, projectId, environment),
+    mergeEnvVarScopes,
     // ── Projects ───────────────────────────────────────────────────────
 
     async findById(id: string | null | undefined) {
@@ -189,13 +249,13 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
     },
 
     /** Find all projects linked to a given git owner/repo (for webhook dispatch) */
-    async findByGitRepo(owner: string, repo: string) {
-      const ownerKey = owner.toLowerCase();
-      const repoKey = repo.toLowerCase();
+    async findByGitRepo(ref: GitRepositoryRef, organizationIds?: readonly string[]) {
       return db.query.project.findMany({
         where: and(
-          sql`lower(${project.gitOwner}) = ${ownerKey}`,
-          sql`lower(${project.gitRepo}) = ${repoKey}`,
+          storedGitProviderIs(project.gitProvider, ref.provider),
+          sql`lower(${project.gitOwner}) = ${ref.namespace.toLowerCase()}`,
+          sql`lower(${project.gitRepo}) = ${ref.name.toLowerCase()}`,
+          organizationIds && inArray(project.organizationId, [...organizationIds]),
           isNull(project.deletedAt),
         ),
       });
@@ -206,9 +266,10 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
      * per-project signing secret yet — the self-hosted webhook-secret backfill
      * sweep re-registers these to mint + persist a per-project secret.
      */
-    async listNeedingWebhookBackfill() {
+    async listNeedingWebhookBackfill(provider: string) {
       return db.query.project.findMany({
         where: and(
+          storedGitProviderIs(project.gitProvider, provider),
           eq(project.autoDeploy, true),
           isNotNull(project.webhookId),
           isNull(project.webhookSecret),
@@ -512,6 +573,9 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
 
     async update(id: string, data: Partial<NewProject>) {
       await withProjectConfigurationWrite(db, eq(project.id, id), async (tx) => {
+        if (data.resources !== undefined) {
+          await assertProjectSwapResources(tx, eq(project.id, id), data.resources, codec);
+        }
         if (data.workspaceId !== undefined) {
           const current = await tx.query.project.findFirst({ where: eq(project.id, id) });
           if (current && data.workspaceId !== current.workspaceId) throw new Error("Changing a project's Cloud workspace requires an explicit migration");
@@ -540,10 +604,12 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
 
     async updateByApp(groupId: string, data: Partial<NewProject>) {
       const predicate = and(eq(project.groupId, groupId), isNull(project.deletedAt))!;
-      await withProjectConfigurationWrite(db, predicate, async (tx) => tx
-        .update(project)
-        .set({ ...data, updatedAt: new Date() })
-        .where(predicate));
+      await withProjectConfigurationWrite(db, predicate, async (tx) => {
+        if (data.resources !== undefined) {
+          await assertProjectSwapResources(tx, predicate, data.resources, codec);
+        }
+        await tx.update(project).set({ ...data, updatedAt: new Date() }).where(predicate);
+      });
     },
 
     /** Update a source identity shared by every environment and its project_app
@@ -557,7 +623,11 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
     ) {
       const updatedAt = new Date();
       await db.transaction(async (tx) => {
-        await assertProjectConfigurationWritable(tx, and(eq(project.groupId, groupId), isNull(project.deletedAt))!);
+        const predicate = and(eq(project.groupId, groupId), isNull(project.deletedAt))!;
+        await assertProjectConfigurationWritable(tx, predicate);
+        if (projectData.resources !== undefined) {
+          await assertProjectSwapResources(tx, predicate, projectData.resources, codec);
+        }
         await tx
           .update(project)
           .set({ ...projectData, updatedAt })
@@ -586,23 +656,15 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       );
     },
 
-    /** Update favicon cache metadata without touching the user-visible updatedAt field. */
-    async updateFaviconCache(
+    /** Retention observations must not invalidate a user's configuration revision. */
+    async updateRollbackCapacity(
       id: string,
-      data: { favicon?: string | null; faviconCheckedAt?: Date | null },
+      data: { snapshotSizeBytes: number; capacityMeasuredAt: Date },
     ) {
-      const patch: Partial<NewProject> = {};
-
-      if (Object.prototype.hasOwnProperty.call(data, "favicon")) {
-        patch.favicon = data.favicon ?? null;
-      }
-      if (Object.prototype.hasOwnProperty.call(data, "faviconCheckedAt")) {
-        patch.faviconCheckedAt = data.faviconCheckedAt ?? null;
-      }
-
-      if (Object.keys(patch).length === 0) return;
-
-      await db.update(project).set(patch).where(eq(project.id, id));
+      await db.update(project).set({
+        snapshotSizeBytes: data.snapshotSizeBytes,
+        capacityMeasuredAt: data.capacityMeasuredAt,
+      }).where(eq(project.id, id));
     },
 
     /** Soft-delete a project */
@@ -648,13 +710,42 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       return rows.length > 0;
     },
 
-    /** Release the deletion-in-progress flag — call on every failure path so
-     *  ordinary project writes are admitted again after a partial teardown. */
+    /** Release a transient fence after preflight rejection or receipt-managed
+     * promotion cleanup. Ordinary partial deletion stays fenced. */
     async clearDeletionInProgress(id: string) {
       await db
         .update(project)
-        .set({ deletionInProgress: false, cloudPromotion: sql`${project.cloudPromotion} - 'cleanupInProgress'`, updatedAt: new Date() })
+        .set({
+          deletionInProgress: false,
+          lifecycleOperation: null,
+          cloudPromotion: sql`${project.cloudPromotion} - 'cleanupInProgress'`,
+          updatedAt: new Date(),
+        })
         .where(eq(project.id, id));
+    },
+
+    /** Workers have quiesced. Fence configuration before reading cleanup manifests. */
+    async beginDeletionCleanup(id: string): Promise<boolean> {
+      const rows = await db
+        .update(project)
+        .set({ lifecycleOperation: { kind: "delete", status: "running" }, updatedAt: new Date() })
+        .where(
+          and(eq(project.id, id), eq(project.deletionInProgress, true), isNull(project.deletedAt)),
+        )
+        .returning();
+      return rows.length > 0;
+    },
+
+    /** Caller holds the project runtime lock. A retry preserves this operation's fence. */
+    async markDeletionFailed(id: string, error: string) {
+      await db
+        .update(project)
+        .set({
+          deletionInProgress: true,
+          lifecycleOperation: { kind: "delete", status: "failed", error },
+          updatedAt: new Date(),
+        })
+        .where(and(eq(project.id, id), isNull(project.deletedAt)));
     },
 
     /**
@@ -663,9 +754,9 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
      * to that server — preferring the DURABLE `project.server_id` binding and
      * falling back to the active deployment's `meta.serverId` for legacy rows not
      * yet backfilled. Powers the "N projects" chip + Projects stat on the Servers
-     * list (and the container-issues classifier's absent-edge alarm).
+     * list. `withRoutes` limits the missing-edge alarm to projects with durable routes.
      */
-    async countActiveByServer(organizationId: string): Promise<Record<string, number>> {
+    async countActiveByServer(organizationId: string, opts: { withRoutes?: boolean } = {}): Promise<Record<string, number>> {
       const rows = await db
         .select({
           serverId: boundServerId,
@@ -678,6 +769,17 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
             eq(project.organizationId, organizationId),
             isNull(project.deletedAt),
             sql`${boundServerId} is not null`,
+            // Domain rows are the durable route inventory. Private services and
+            // workers do not require an edge merely because they are deployed.
+            opts.withRoutes ? sql`exists (
+              select 1 from ${domain}
+              left join ${service} on ${domain.serviceId} = ${service.id}
+              where ${domain.projectId} = ${project.id} and ${domain.status} <> 'removing'
+                and (${domain.targetPort} is not null or ${domain.targetPath} is not null
+                  or exists (select 1 from jsonb_array_elements(coalesce(${project.compositeRoutes}, '[]'::jsonb)) route
+                    where route->>'hostname' = ${domain.hostname}))
+                and (${domain.serviceId} is null or (${service.enabled} and ${service.exposed}))
+            )` : undefined,
           ),
         )
         .groupBy(boundServerId);
@@ -849,33 +951,215 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       deletes: string[],
       serviceId?: string | null,
     ) {
-      const affectedKeys = Array.from(new Set([...deletes, ...upserts.map((u) => u.key)]));
-      if (affectedKeys.length === 0) return;
+      if (!upserts.length && !deletes.length) return;
+      return mergeEnvVarScopes(projectId, environment, [{ serviceId, upserts, deletes }]);
+    },
 
-      await db.transaction(async (tx) => {
-        await assertProjectConfigurationWritable(tx, eq(project.id, projectId));
-        await tx
-          .delete(envVar)
-          .where(
-            and(
-              ...envVarScope(projectId, environment, serviceId ?? null),
-              inArray(envVar.key, affectedKeys),
-            ),
-          );
+    /** Apply catalog defaults without shadowing credentials or settings already saved for this project or service. */
+    async fillMissingEnvVars(
+      projectId: string,
+      environment: string,
+      defaults: { serviceId: string; key: string; value: string; isSecret: boolean }[],
+    ) {
+      if (!defaults.length) return [];
+      return withProjectConfigurationWrite(db, eq(project.id, projectId), async tx => {
+        const rows = await tx.select({ serviceId: envVar.serviceId, key: envVar.key }).from(envVar)
+          .where(and(...envVarScope(projectId, environment), inArray(envVar.key, defaults.map(row => row.key))));
+        const existing = new Set(rows.map(row => (row.serviceId ?? "") + ":" + row.key));
+        const missing = defaults.filter(({ serviceId, key }) => {
+          const scopedKey = serviceId + ":" + key;
+          if (existing.has(":" + key) || existing.has(scopedKey)) return false;
+          existing.add(scopedKey);
+          return true;
+        });
+        if (!missing.length) return [];
+        await tx.insert(envVar).values(missing.map(row => ({
+          ...row, id: generateId("env"), projectId, environment,
+        })));
+        return missing.map(({ serviceId, key }) => ({ serviceId, key }));
+      });
+    },
 
-        if (upserts.length > 0) {
-          await tx.insert(envVar).values(
-            upserts.map((v) => ({
+    /** Commands and encrypted variables move together, under the configuration lock. */
+    async migrateCommandEnvironment(
+      projectId: string,
+      organizationId: string,
+      input: {
+        environment: string;
+        serviceId?: string;
+        commands: Partial<Record<"installCommand" | "buildCommand" | "startCommand", string>>;
+      },
+    ) {
+      return db.transaction(async (tx) => {
+        await assertProjectConfigurationWritable(
+          tx,
+          and(eq(project.id, projectId), eq(project.organizationId, organizationId))!,
+        );
+        const [owner] = await tx
+          .select({ id: project.id })
+          .from(project)
+          .where(and(eq(project.id, projectId), eq(project.organizationId, organizationId)));
+        if (!owner) throw new ForbiddenError("Project is unavailable");
+        const row = input.serviceId
+          ? (
+              await tx
+                .select()
+                .from(service)
+                .where(and(eq(service.id, input.serviceId), eq(service.projectId, projectId)))
+                .for("update")
+            )[0]
+          : (
+              await tx
+                .select()
+                .from(project)
+                .where(and(eq(project.id, projectId), eq(project.organizationId, organizationId)))
+                .for("update")
+            )[0];
+        if (!row) throw new ForbiddenError("Configuration is unavailable");
+        const update: Partial<Record<"installCommand" | "buildCommand" | "startCommand", string>> =
+          {};
+        const variables: Record<string, string> = {};
+        for (const field of ["installCommand", "buildCommand", "startCommand"] as const) {
+          if (input.commands[field] === undefined) continue;
+          if (row[field] !== input.commands[field])
+            throw new ConflictError("Commands changed. Reload before migrating variables.");
+          const parsed = inspectCommandEnvironment(row[field] ?? "");
+          if (!parsed.migratable)
+            throw new ValidationError(
+              `${field} contains shell expressions or has no literal variables to migrate`,
+            );
+          for (const [key, value] of Object.entries(parsed.variables)) {
+            if (Object.hasOwn(variables, key) && variables[key] !== value)
+              throw new ConflictError(
+                `Commands use different values for ${key}. Resolve the difference before migrating.`,
+              );
+            variables[key] = value;
+          }
+          update[field] = parsed.command;
+        }
+        if (!Object.keys(update).length) throw new ValidationError("Select a command to migrate");
+        const existing = await tx
+          .select()
+          .from(envVar)
+          .where(and(...envVarScope(projectId, input.environment, input.serviceId ?? null)));
+        const inherited = input.serviceId
+          ? await tx
+              .select()
+              .from(envVar)
+              .where(and(...envVarScope(projectId, input.environment, null)))
+          : [];
+        for (const [key, value] of Object.entries(variables)) {
+          const stored = existing.find((v) => v.key === key) ?? inherited.find((v) => v.key === key);
+          if (stored) {
+            if (encryption.decrypt(stored.value) !== value)
+              throw new ConflictError(
+                `Environment already has a different value for ${key}. Resolve the difference before migrating.`,
+              );
+            continue;
+          }
+          await tx
+            .insert(envVar)
+            .values({
               id: generateId("env"),
               projectId,
-              environment,
-              serviceId: serviceId ?? null,
-              key: v.key,
-              value: v.value,
-              isSecret: v.isSecret ?? false,
-            })),
-          );
+              serviceId: input.serviceId ?? null,
+              environment: input.environment,
+              key,
+              value: encryption.encrypt(value),
+              isSecret: true,
+            });
         }
+        if (input.serviceId)
+          await tx
+            .update(service)
+            .set({ ...update, updatedAt: new Date() })
+            .where(and(eq(service.id, input.serviceId), eq(service.projectId, projectId)));
+        else
+          await tx
+            .update(project)
+            .set({ ...update, updatedAt: new Date() })
+            .where(eq(project.id, projectId));
+        return { keys: Object.keys(variables), commands: update };
+      });
+    },
+
+    async buildCacheMigration(
+      projectId: string,
+      organizationId: string,
+      serviceId?: string,
+      remove?: string[],
+    ) {
+      return db.transaction(async (tx) => {
+        await assertProjectConfigurationWritable(tx, eq(project.id, projectId));
+        const [owner] = await tx
+          .select()
+          .from(project)
+          .where(and(eq(project.id, projectId), eq(project.organizationId, organizationId)));
+        if (!owner) throw new ForbiddenError("Project is unavailable");
+        const row = serviceId
+          ? (
+              await tx
+                .select()
+                .from(service)
+                .where(and(eq(service.id, serviceId), eq(service.projectId, projectId)))
+            )[0]
+          : owner;
+        if (!row) throw new ForbiddenError("Service is unavailable");
+        const candidates = manualBuildCaches(row);
+        const receipt = owner.buildCacheReceipts?.[serviceId ?? projectId];
+        const built = receipt
+          ? (
+              await tx
+                .select()
+                .from(deployment)
+                .where(
+                  and(eq(deployment.id, receipt.deploymentId), eq(deployment.projectId, projectId)),
+                )
+            )[0]
+          : null;
+        const canMigrate =
+          owner.runtimeMode !== "bare" &&
+          built?.status === "ready" &&
+          candidates.length > 0 &&
+          candidates.every((item) => receipt?.targets.includes(item.target));
+        if (remove?.length) {
+          if (!canMigrate || remove.some((spec) => !candidates.some((item) => item.spec === spec)))
+            throw new ConflictError(
+              "Deploy successfully with managed caches before removing these manual mounts. Reload if the configuration changed.",
+            );
+          const volumes = (row.volumes ?? []).filter((spec) => !remove.includes(spec));
+          if (serviceId)
+            await tx
+              .update(service)
+              .set({ volumes, updatedAt: new Date() })
+              .where(eq(service.id, serviceId));
+          else
+            await tx
+              .update(project)
+              .set({ volumes, updatedAt: new Date() })
+              .where(eq(project.id, projectId));
+        }
+        return {
+          candidates,
+          canMigrate: Boolean(canMigrate),
+          deploymentId: receipt?.deploymentId ?? null,
+          removed: remove ?? [],
+        };
+      });
+    },
+
+    async recordBuildCacheReceipt(
+      projectId: string,
+      scope: string,
+      receipt: { targets: string[]; deploymentId: string; completedAt: string; durationMs?: number },
+    ) {
+      await withProjectConfigurationWrite(db, eq(project.id, projectId), async (tx) => {
+        const [row] = await tx.select().from(project).where(eq(project.id, projectId));
+        if (row)
+          await tx
+            .update(project)
+            .set({ buildCacheReceipts: { ...row.buildCacheReceipts, [scope]: receipt } })
+            .where(eq(project.id, projectId));
       });
     },
 

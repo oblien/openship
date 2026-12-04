@@ -20,7 +20,7 @@ import {
 } from "../../lib/deployment-runtime";
 import { assertNotControlPlane, assertNotControlPlaneById, assertResourceInOrg } from "../../lib/resource-access";
 import { collectDeploymentManifest, executeCleanup } from "../projects/project-cleanup.service";
-import { assertGitHubRepoAccess } from "../github/github-access";
+import { assertProjectRepositoryAccess } from "../git/provider";
 import { maskDeploymentEnv } from "../../lib/secret-env";
 import {
   rollback,
@@ -65,10 +65,7 @@ export async function assertGitHubAccessForDeployment(
   const dep = await getDeployment(deploymentId, organizationId);
   const project = await repos.project.findById(dep.projectId);
   if (!project) return;
-  await assertGitHubRepoAccess(ctx, {
-    owner: project.gitOwner,
-    repo: project.gitRepo,
-  });
+  await assertProjectRepositoryAccess(ctx, project);
 }
 
 export async function listDeployments(
@@ -89,9 +86,7 @@ export async function listDeployments(
         ...d,
         isActive: d.id === activeId,
         projectName: project.name,
-        // Project favicon → the dashboard uses it as the row's logo instead
-        // of the framework/Docker glyph.
-        favicon: project.favicon ?? null,
+        iconUrl: project.iconUrl ?? null,
       })),
     };
   }
@@ -110,8 +105,7 @@ export async function listDeployments(
       ...d,
       projectName: proj?.name ?? "Unknown",
       isActive: proj?.activeDeploymentId === d.id,
-      // Project favicon → dashboard row logo (see listByProject above).
-      favicon: proj?.favicon ?? null,
+      iconUrl: proj?.iconUrl ?? null,
     };
   });
 
@@ -142,9 +136,9 @@ export async function deleteDeployment(deploymentId: string, organizationId: str
 }
 
 async function deleteDeploymentLocked(deploymentId: string, organizationId: string) {
-  const dep = await getDeployment(deploymentId, organizationId);
+  let dep = await getDeployment(deploymentId, organizationId);
 
-  const project = await repos.project.findById(dep.projectId);
+  let project = await repos.project.findById(dep.projectId);
   assertNotControlPlane(project);
 
   if (
@@ -152,6 +146,14 @@ async function deleteDeploymentLocked(deploymentId: string, organizationId: stri
     (await repos.deployment.hasLiveBuildExecution(dep.id, dep.projectId))
   ) {
     throw new ForbiddenError("Cannot delete a deployment that is in progress. Cancel it first.");
+  }
+  if (dep.roleHandover && dep.roleHandover.phase !== "complete") {
+    const { recoverProjectRoleHandovers } = await import("./role-handover");
+    // Explicit deletion also discards a kept candidate. Restore its predecessor
+    // safely before dropping the only record of the interrupted handover.
+    await recoverProjectRoleHandovers(dep.projectId, { discardDeploymentId: dep.id });
+    dep = await getDeployment(deploymentId, organizationId);
+    project = await repos.project.findById(dep.projectId);
   }
 
   // protectRetained: a compose service that didn't change carries its container
