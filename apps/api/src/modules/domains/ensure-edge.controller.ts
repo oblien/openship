@@ -62,7 +62,7 @@ export async function edgeStatus(c: Context) {
   if ("error" in resolved) {
     return c.json({ ready: false, reachable: null, reason: resolved.error });
   }
-  const { project, serverId, isLocal } = resolved;
+  const { serverId, isLocal } = resolved;
 
   // Fast-fail if the box is offline — but ONLY dial SSH for a real remote server.
   // The local host-server has no sshHost (probeReachable would falsely report it
@@ -88,7 +88,7 @@ export async function edgeStatus(c: Context) {
         const status = await probeEdge(executor);
         const container = await resolveOurEdgeContainer(executor);
         const staleUpstreams = container
-          ? await staleProjectEdgeUpstreams(project, executor, container).catch((error) => {
+          ? await staleProjectEdgeUpstreams(resolved, executor, container).catch((error) => {
               observeCaughtError(error, "api/modules/domains/ensure-edge.controller");
               return [];
             })

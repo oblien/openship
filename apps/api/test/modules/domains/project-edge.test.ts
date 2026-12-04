@@ -11,8 +11,12 @@ const io = vi.hoisted(() => ({
   verify: vi.fn(),
   provision: vi.fn(),
   scanEdge: vi.fn(),
-  getContainerInfo: vi.fn(),
-  dispose: vi.fn(),
+  runtime: {
+    name: "docker",
+    supports: (capability: string) => capability === "containerInfo",
+    getContainerInfo: vi.fn(),
+  },
+  withRuntime: vi.fn(),
 }));
 vi.mock("@repo/adapters", async (original) => ({
   ...(await original<typeof import("@repo/adapters")>()),
@@ -20,14 +24,7 @@ vi.mock("@repo/adapters", async (original) => ({
 }));
 vi.mock("@repo/platform/engine/lib/deployment-runtime", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  resolveDeploymentRuntimeForRead: async () => ({
-    runtime: {
-      name: "docker",
-      supports: (capability: string) => capability === "containerInfo",
-      getContainerInfo: io.getContainerInfo,
-      dispose: io.dispose,
-    },
-  }),
+  withDeploymentRuntime: io.withRuntime,
   withDeploymentPlatform: async (_deployment: unknown, run: (platform: unknown) => unknown) =>
     run({ routing: {} }),
 }));
@@ -69,7 +66,7 @@ vi.mock("@repo/platform/engine/lib/domain-ssl", async (original) => ({
   manageDomainSsl: io.provision,
 }));
 
-import { applyProjectEdgeRoutes, staleProjectEdgeUpstreams } from "@repo/platform/engine/modules/domains/project-edge.service";
+import { applyProjectEdgeRoutes, resolveProjectServer, staleProjectEdgeUpstreams } from "@repo/platform/engine/modules/domains/project-edge.service";
 
 describe("pending domains recover after edge setup without a restart", () => {
   let ctx: ExecutionContext;
@@ -83,6 +80,7 @@ describe("pending domains recover after edge setup without a restart", () => {
       organizationId: ctx.organizationId,
       sshHost: "192.0.2.20",
     });
+    io.withRuntime.mockImplementation((_deployment, run) => run(io.runtime, server.id));
     const project = await seedProject(ctx.organizationId, { serverId: server.id });
     projectId = project.id;
     const deployment = await seedDeployment(project, {
@@ -175,8 +173,10 @@ describe("pending domains recover after edge setup without a restart", () => {
   });
 
   it("checks direct service routes and resolves a project domain by its published port", async () => {
-    const project = (await repos.project.findById(projectId))!;
-    const scoped = { ...project, routeStrategy: "container-ip" as const };
+    await repos.project.update(projectId, { routeStrategy: "container-ip" });
+    const scoped = await resolveProjectServer(projectId, ctx.organizationId);
+    if ("error" in scoped) throw new Error(scoped.error);
+    const { project } = scoped;
     const hostname = "owned-edge.example.com";
     const freeHostname = `edge-drift.${getRoutingBaseDomain()}`;
     const web = await seedService(project.id, {
@@ -189,6 +189,15 @@ describe("pending domains recover after edge setup without a restart", () => {
         { domainType: "free", domain: "edge-drift", port: 80 },
       ],
     });
+    const staticHost = "static-edge.example.com";
+    const staticSite = await seedService(project.id, {
+      name: "static-site", exposed: true, enabled: true,
+      publicEndpoints: [{ domainType: "custom", customDomain: staticHost, port: 80 }],
+    });
+    await seedServiceDeployment(project.activeDeploymentId!, staticSite, {
+      imageRef: "/var/lib/openship/artifacts/static-site", containerId: "old-static-container",
+    });
+    await domain({ serviceId: staticSite.id, hostname: staticHost, targetPort: 80 });
     const internal = await seedService(project.id, { name: "internal", ports: ["9000"] });
     await seedServiceDeployment(project.activeDeploymentId!, web, {
       containerId: "current-web",
@@ -204,6 +213,8 @@ describe("pending domains recover after edge setup without a restart", () => {
     });
     const projectRoute = await domain({ targetPort: 8080 });
     const loopback = await domain({ targetPort: 8080 });
+    const redirect = await domain({ targetPort: 8080, redirectTo: projectRoute.hostname });
+    const removedPeer = await domain({ targetPort: 8080, redirectTo: "removed.example.com" });
     const unconfigured = await domain({ serviceId: web.id, targetPort: 80 });
     const site = (host: string, url: string) => ({
       serverNames: [host],
@@ -212,22 +223,34 @@ describe("pending domains recover after edge setup without a restart", () => {
     io.scanEdge.mockReturnValue({
       sites: [
         site(routed.hostname, "http://172.19.0.2:80"),
+        site(staticHost, "http://172.19.0.2:80"),
         site(free.hostname, "http://172.19.0.2:80"),
         site(projectRoute.hostname, "http://172.19.0.2:80"),
         site(loopback.hostname, "http://127.0.0.1:80"),
         site(unconfigured.hostname, "http://172.19.0.2:80"),
+        site(redirect.hostname, "http://172.19.0.2:80"),
+        site(removedPeer.hostname, "http://172.19.0.2:80"),
       ],
     });
-    io.getContainerInfo.mockResolvedValue({ status: "running", ip: "172.19.0.5" });
+    io.runtime.getContainerInfo.mockResolvedValue({ status: "running", ip: "172.19.0.5" });
     const executor = {} as CommandExecutor;
 
     expect(await staleProjectEdgeUpstreams(scoped, executor, "serving-edge"))
-      .toEqual([routed.hostname, free.hostname, projectRoute.hostname].sort());
+      .toEqual([routed.hostname, free.hostname, projectRoute.hostname, removedPeer.hostname].sort());
     expect(io.scanEdge).toHaveBeenCalledExactlyOnceWith(executor, "serving-edge");
-    expect(io.getContainerInfo).toHaveBeenCalledExactlyOnceWith("current-web");
-    expect(io.dispose).toHaveBeenCalledOnce();
-    expect(await staleProjectEdgeUpstreams({ ...project, routeStrategy: "loopback-port" }, executor, "serving-edge"))
+    expect(io.runtime.getContainerInfo).toHaveBeenCalledExactlyOnceWith("current-web");
+    expect(io.withRuntime.mock.calls[0][0].id).toBe(project.activeDeploymentId);
+    expect(await staleProjectEdgeUpstreams({ ...scoped, project: { ...project, routeStrategy: "loopback-port" } }, executor, "serving-edge"))
       .toEqual([]);
+
+    io.scanEdge.mockClear();
+    io.runtime.getContainerInfo.mockClear();
+    for (const runtimeServer of [null, "other-server"]) {
+      io.withRuntime.mockImplementationOnce((_deployment, run) => run(io.runtime, runtimeServer));
+      expect(await staleProjectEdgeUpstreams(scoped, executor, "serving-edge")).toEqual([]);
+    }
+    expect(io.scanEdge).not.toHaveBeenCalled();
+    expect(io.runtime.getContainerInfo).not.toHaveBeenCalled();
 
     io.scanEdge.mockReturnValue({
       sites: [

@@ -40,8 +40,7 @@ import { resolveServicePort } from "../../lib/deployable-service";
 import { isArtifactRef } from "../../lib/container-ref";
 import {
   buildProjectRouteDomains,
-  buildServiceRouteDomain,
-  buildServiceRouteDomains,
+  planEnabledServiceRoutes,
   ensureRouteDomainRecord,
 } from "../../lib/routing-domains";
 import {
@@ -143,17 +142,12 @@ export async function applyProjectRouting(
     // and service edits. A strategy-only project save must rewrite these vhosts
     // too; otherwise an unchanged Compose service can be carried forever behind
     // the old topology.
-    const plannedServiceRoutes = defs
-      .filter((def) => def.enabled)
-      .flatMap((def) =>
-        buildServiceRouteDomains({
-          project,
-          service: def,
-          runtimeName: runtime.name,
-          usesManagedRouting: managed,
-          domainByHostname,
-        }).map((route) => ({ def, route })),
-      );
+    const plannedServiceRoutes = planEnabledServiceRoutes(defs, {
+      project,
+      runtimeName: runtime.name,
+      usesManagedRouting: managed,
+      domainByHostname,
+    });
     const serviceRoutePlans: typeof plannedServiceRoutes = [];
     const blockedHostnames = new Set<string>();
     await recoverProjectRouteCleanup({
@@ -193,7 +187,7 @@ export async function applyProjectRouting(
       ports.add(port);
       portsByService.set(serviceId, ports);
     };
-    for (const { def, route } of serviceRoutePlans) requirePort(def.id, route.targetPort);
+    for (const { service, route } of serviceRoutePlans) requirePort(service.id, route.targetPort);
     for (const def of defs) requirePort(def.id, resolveServicePort(def, project.port));
     const fanoutRoutes = resolveDomainFanoutRoutes({
       routes: project.compositeRoutes,
@@ -258,25 +252,25 @@ export async function applyProjectRouting(
     };
 
     const routingFields = compileProjectRoutingFields(project.routingConfig);
-    const serviceRegisters = serviceRoutePlans.flatMap(({ def, route }) => {
+    const serviceRegisters = serviceRoutePlans.flatMap(({ service, route }) => {
       if (!route.targetPort) return [];
       const redirectHost = resolveRouteRedirect(route, liveServiceHostnames);
-      const staticRoot = resolveStaticRoot(def.id);
-      const targetUrl = staticRoot ? null : resolveTargetUrlForPort(def.id, route.targetPort);
+      const staticRoot = resolveStaticRoot(service.id);
+      const targetUrl = staticRoot ? null : resolveTargetUrlForPort(service.id, route.targetPort);
       // A failed live inspection is not authority to replace a working vhost
       // with a cached address. Leave this one untouched; a later retry/deploy can
       // re-observe it. Static services are authoritative through their release dir.
       if (!redirectHost && !staticRoot && !targetUrl) {
         warn(
-          `${route.hostname}: ${def.name} has no live upstream on port ${route.targetPort}; its route was not replaced.`,
+          `${route.hostname}: ${service.name} has no live upstream on port ${route.targetPort}; its route was not replaced.`,
         );
         return [];
       }
       const observed = targetUrl
         ? observedLoopbackPublishFromUrl({
             targetUrl,
-            serviceId: def.id,
-            containerId: rowByService.get(def.id)?.containerId,
+            serviceId: service.id,
+            containerId: rowByService.get(service.id)?.containerId,
             containerPort: route.targetPort,
           })
         : null;
@@ -302,7 +296,7 @@ export async function applyProjectRouting(
       resolveTargetUrl,
       resolveStaticRoot,
       resolveDomain: (serviceId) => {
-        const domain = serviceRoutePlans.find(({ def }) => def.id === serviceId)?.route ?? null;
+        const domain = serviceRoutePlans.find(({ service }) => service.id === serviceId)?.route ?? null;
         return domain
           ? { hostname: domain.hostname, isCustomDomain: domain.domainType === "custom" }
           : null;
@@ -322,7 +316,7 @@ export async function applyProjectRouting(
       const plan = planCompositeRoute(defs, { rewrites: project.routingConfig?.rewrites });
       if (plan) {
         const frontendRoute = serviceRoutePlans.find(
-          ({ def }) => def.id === plan.frontendServiceId,
+          ({ service }) => service.id === plan.frontendServiceId,
         )?.route;
         if (frontendRoute) blockedHostnames.add(frontendRoute.hostname.toLowerCase());
         const missing = [
@@ -486,18 +480,13 @@ export async function applyCloudRouting(opts: {
   }
   const rowByService = new Map(liveRows.map((row) => [row.serviceId, row]));
   const plan = planCompositeRoute(defs, { rewrites: project.routingConfig?.rewrites });
-  const servicePlans = defs
-    .filter((service) => service.enabled)
-    .flatMap((service) =>
-      buildServiceRouteDomains({
-        project,
-        service,
-        runtimeName: "docker",
-        certificateManagement: routing.certificateManagement,
-        usesManagedRouting: true,
-        domainByHostname,
-      }).filter(route => !singleHostnames.has(route.hostname.toLowerCase())).map((route) => ({ service, route })),
-    );
+  const servicePlans = planEnabledServiceRoutes(defs, {
+    project,
+    runtimeName: "docker",
+    certificateManagement: routing.certificateManagement,
+    usesManagedRouting: true,
+    domainByHostname,
+  }).filter(({ route }) => !singleHostnames.has(route.hostname.toLowerCase()));
   const projectPlans = singleApp ? [] : buildProjectRouteDomains({
     project,
     projectDomains: domainRows,
