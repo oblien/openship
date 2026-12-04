@@ -83,6 +83,7 @@ describe("generateDockerfile — PHP branch", () => {
     );
     expect(custom).toContain("FROM example/php-builder:8.4 AS builder\nUSER root\n");
     expect(custom).toContain("FROM example/php-frankenphp:8.4 AS runtime\nUSER root\n");
+    expect(custom).not.toContain("zz-openship.ini");
     // Docker uses the last USER directive for the running container.
     expect(custom.match(/^USER .+$/gm)?.at(-1)).toBe("USER www-data");
   });
