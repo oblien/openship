@@ -10,19 +10,38 @@
  * applies localOnly + auth).
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { isWebmailOnMailServer } from "@repo/contracts";
 import type { Context } from "hono";
 import { AppError, isRelayProviderId, RELAY_PROVIDER_IDS } from "@repo/core";
-import { env } from "../../../config";
+import { env } from "@repo/platform/engine/config/index";
 import { getRequestContext } from "../../../lib/request-context";
+import { repos } from "@repo/db";
+import { assertResourceInOrg } from "@repo/platform/engine/lib/resource-access";
 import { requestTag } from "../../../middleware/error-handler";
 import { listWebmailTargets } from "./webmail.service";
 import {
   startWebmailDeploy,
   startExternalWebmailDeploy,
-} from "./webmail-install.service";
+  resolveWebmailSummary,
+} from "@repo/platform/engine/modules/mail/webmail/webmail-install.service";
 
 const HOSTNAME_RE = /^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/;
 const portOk = (n: number) => Number.isInteger(n) && n >= 1 && n <= 65535;
+
+/** Read the linked project's routes without probing the VM on every sign-in. */
+export async function dedicatedLoginRoute(c: Context) {
+  const serverId = c.req.param("serverId")!;
+  const { organizationId } = getRequestContext(c);
+  assertResourceInOrg(await repos.server.get(serverId), "mail_server", organizationId, serverId);
+  const record = await repos.mailServer.get(serverId);
+  const app = record?.webmailProjectId && await resolveWebmailSummary(organizationId, record);
+  c.header("Cache-Control", "no-store");
+  if (!app || !app.installed || app.routingUnknown || app.legacy ||
+      app.projectId !== record?.webmailProjectId || !isWebmailOnMailServer(app, serverId))
+    return c.json({ url: null, verifiedUrl: null });
+  return c.json({ url: app.url, verifiedUrl: app.verifiedUrl ?? null });
+}
 
 /**
  * The install service refuses in ways the operator can act on — a hostname
@@ -40,7 +59,7 @@ function deployError(c: Context, err: unknown) {
   const message = err instanceof Error ? err.message : "Failed to start deploy";
   // Answered here, so `app.onError` never logs it — same blind spot as the other two
   // self-answered mail 500s.
-  console.error(`[WEBMAIL ERROR] ${requestTag(c)}`, err);
+  errorDiagnostics.error("api/modules/mail/webmail/webmail.controller", `[WEBMAIL ERROR] ${requestTag(c)}`, err);
   return c.json({ error: message }, 500);
 }
 
@@ -56,7 +75,7 @@ export async function getTargetsHandler(c: Context) {
   }
   // org-scoped: only return targets within the caller's org (the route
   // tag proves membership but not that mailServerId is theirs).
-  const options = await listWebmailTargets(mailServerId, ctx.organizationId);
+  const options = await listWebmailTargets(mailServerId, ctx);
   return c.json({ options });
 }
 
@@ -69,7 +88,7 @@ export async function getTargetsHandler(c: Context) {
  *     hostname: string,
  *     target:
  *       | { kind: "self", serverId: string }   // self-hosted on an openship server
- *       | { kind: "cloud" }                    // managed by Opshcloud
+ *       | { kind: "cloud", serverId: string }  // selected managed Cloud server
  *     replaceLegacy?: boolean                  // consent to replace a pre-catalog webmail
  *   }
  *
@@ -88,7 +107,7 @@ export async function startDeployAsProjectHandler(c: Context) {
   if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
 
   const ctx = getRequestContext(c);
-  const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
+  const body = await c.req.json();
   const mailServerId = body.mailServerId as string | undefined;
   const hostname = (body.hostname as string | undefined)?.trim().toLowerCase();
   const targetBody = body.target as { kind?: string; serverId?: string } | undefined;
@@ -97,15 +116,15 @@ export async function startDeployAsProjectHandler(c: Context) {
   if (!hostname || !HOSTNAME_RE.test(hostname))
     return c.json({ error: "Invalid domain" }, 400);
 
-  let target: { kind: "self"; serverId: string } | { kind: "cloud" };
+  let target: { kind: "self"; serverId: string } | { kind: "cloud"; serverId?: string };
   if (targetBody?.kind === "cloud") {
-    target = { kind: "cloud" };
+    target = { kind: "cloud", serverId: targetBody.serverId };
   } else if (targetBody?.kind === "self" && targetBody.serverId) {
     target = { kind: "self", serverId: targetBody.serverId };
   } else {
     return c.json(
       {
-        error: 'target is required: { kind: "self", serverId } or { kind: "cloud" }',
+        error: 'target is required: { kind: "self", serverId } or { kind: "cloud", serverId }',
       },
       400,
     );
@@ -117,9 +136,12 @@ export async function startDeployAsProjectHandler(c: Context) {
       hostname,
       target,
       replaceLegacy: body.replaceLegacy === true,
+      ...(typeof body.dedicatedAssistant === "boolean" && { dedicatedAssistant: body.dedicatedAssistant }),
+      reconnectProjectId: body.reconnectProjectId as string | undefined,
     });
     return c.json({ deploymentId, projectId });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/webmail/webmail.controller");
     return deployError(c, err);
   }
 }
@@ -145,7 +167,7 @@ export async function startExternalDeployAsProjectHandler(c: Context) {
   if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
 
   const ctx = getRequestContext(c);
-  const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
+  const body = await c.req.json();
 
   const hostname = (body.hostname as string | undefined)?.trim().toLowerCase();
   if (!hostname || !HOSTNAME_RE.test(hostname))
@@ -190,6 +212,7 @@ export async function startExternalDeployAsProjectHandler(c: Context) {
     });
     return c.json({ deploymentId, projectId });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/webmail/webmail.controller");
     return deployError(c, err);
   }
 }

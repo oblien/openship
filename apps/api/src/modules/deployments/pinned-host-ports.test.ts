@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { pickHostPort } from "@repo/adapters";
+import { allocateHostPort, pickHostPort } from "@repo/adapters";
+import { HostPortClaimConflictError } from "@repo/db";
 import {
   allocateAndReservePinnedHostPort,
   convergeTargetHostPortClaims,
@@ -9,13 +10,16 @@ import {
   pinnedHostPortsToAvoid,
   prepareTargetPinnedHostPorts,
   releaseNewPinnedHostPortClaims,
+  suggestAlternativePinnedHostPort,
+  type AllocatedPinnedHostPort,
   type PinnedHostPort,
-} from "./pinned-host-ports";
-import type { HostPortTargetIdentity } from "../../lib/host-port-target";
+} from "@repo/platform/engine/modules/deployments/pinned-host-ports";
+import type { HostPortTargetIdentity } from "@repo/platform/engine/lib/host-port-target";
 
 const claimRepo = vi.hoisted(() => ({
   reserve: vi.fn(),
   quarantine: vi.fn(),
+  replaceQuarantine: vi.fn(),
   release: vi.fn(),
   releaseQuarantine: vi.fn(),
   list: vi.fn(),
@@ -35,6 +39,7 @@ vi.mock("@repo/db", () => ({
       listHostPortClaims: claimRepo.list,
       reserveHostPortClaim: claimRepo.reserve,
       reserveQuarantinedHostPortClaim: claimRepo.quarantine,
+      replaceQuarantinedHostPortClaim: claimRepo.replaceQuarantine,
       releaseHostPortClaim: claimRepo.release,
       releaseQuarantinedHostPortClaim: claimRepo.releaseQuarantine,
     },
@@ -71,6 +76,7 @@ describe("pinnedHostPortsToAvoid", () => {
   beforeEach(() => {
     claimRepo.reserve.mockReset();
     claimRepo.quarantine.mockReset();
+    claimRepo.replaceQuarantine.mockReset();
     claimRepo.list.mockReset();
     claimRepo.release.mockReset().mockResolvedValue(true);
     claimRepo.releaseQuarantine.mockReset().mockResolvedValue(true);
@@ -89,6 +95,136 @@ describe("pinnedHostPortsToAvoid", () => {
       createdAt: new Date(0),
       updatedAt: new Date(0),
     }));
+    claimRepo.replaceQuarantine.mockImplementation(async (input) => ({
+      id: "hpc_replaced_quarantine",
+      ...input,
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    }));
+  });
+
+  describe("a replacement chosen in the port-conflict dialog", () => {
+    function replacement() {
+      const allocation: AllocatedPinnedHostPort = {
+        port: 20001,
+        scanned: true,
+        preferred: 20001,
+        claim: storedClaim("original", "local", claims[0]!),
+        previousClaim: claims[0],
+        claimWasCreated: false,
+      };
+      return {
+        target: localTarget,
+        allocation,
+        excluded: new Set([20000]),
+        readClaims: vi.fn(async (): Promise<readonly PinnedHostPort[]> => claims),
+        allocate: vi.fn(async (options: Parameters<typeof pickHostPort>[1]) => ({
+          port: pickHostPort(new Set(), options),
+          scanned: true,
+        })),
+        isAvailable: vi.fn(async (_port: number): Promise<boolean | null> => true),
+        onSelected: vi.fn(),
+      };
+    }
+
+    it("avoids stopped and excluded ports, reserving only after the user chooses", async () => {
+      const input = replacement();
+      const suggestion = await suggestAlternativePinnedHostPort(input);
+      expect(suggestion?.port).toBe(20004);
+      expect(claimRepo.reserve).not.toHaveBeenCalled();
+      expect(input.onSelected).not.toHaveBeenCalled();
+
+      await expect(suggestion!.apply()).resolves.toBe(true);
+      expect(input.readClaims).toHaveBeenCalledTimes(2);
+      expect(input.isAvailable.mock.calls).toEqual([[20004], [20004]]);
+      expect(claimRepo.reserve).toHaveBeenCalledExactlyOnceWith({
+        targetKey: "local",
+        projectId: "single",
+        serviceId: null,
+        containerPort: null,
+        port: 20004,
+      });
+      expect(input.onSelected).toHaveBeenCalledWith(
+        expect.objectContaining({
+          port: 20004,
+          claimWasCreated: true,
+          previousClaim: claims[0],
+        }),
+      );
+      expect(claimRepo.release).not.toHaveBeenCalled();
+    });
+
+    it("skips Docker publishes the socket allocator cannot see", async () => {
+      const input = replacement();
+      input.isAvailable.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      expect((await suggestAlternativePinnedHostPort(input))?.port).toBe(20005);
+      expect(claimRepo.reserve).not.toHaveBeenCalled();
+    });
+
+    it("does not offer an unverified port", async () => {
+      const input = replacement();
+      input.isAvailable.mockResolvedValue(null);
+      expect(await suggestAlternativePinnedHostPort(input)).toBeNull();
+      expect(claimRepo.reserve).not.toHaveBeenCalled();
+      expect(input.onSelected).not.toHaveBeenCalled();
+    });
+
+    it.each([false, null])(
+      "keeps the original choice if availability becomes %s",
+      async (availability) => {
+        const input = replacement();
+        input.isAvailable.mockResolvedValueOnce(true).mockResolvedValueOnce(availability);
+        const suggestion = await suggestAlternativePinnedHostPort(input);
+        await expect(suggestion!.apply()).resolves.toBe(false);
+        expect(input.allocate).toHaveBeenCalledOnce(); // no unapproved fallback
+        expect(claimRepo.reserve).not.toHaveBeenCalled();
+        expect(input.onSelected).not.toHaveBeenCalled();
+      },
+    );
+
+    it("rechecks reservations when another project claims the suggestion", async () => {
+      const input = replacement();
+      const suggestion = await suggestAlternativePinnedHostPort(input);
+      input.readClaims.mockResolvedValue([
+        ...claims,
+        {
+          projectId: "other-project",
+          serviceId: null,
+          containerPort: 3000,
+          port: suggestion!.port,
+        },
+      ]);
+      await expect(suggestion!.apply()).resolves.toBe(false);
+      expect(claimRepo.reserve).not.toHaveBeenCalled();
+      expect(input.onSelected).not.toHaveBeenCalled();
+    });
+
+    it("honors a reservation race without changing the deploy configuration", async () => {
+      const input = replacement();
+      const suggestion = await suggestAlternativePinnedHostPort(input);
+      claimRepo.reserve.mockRejectedValueOnce(
+        new HostPortClaimConflictError("port", "local", 20004),
+      );
+      await expect(suggestion!.apply()).resolves.toBe(false);
+      expect(input.onSelected).not.toHaveBeenCalled();
+      expect(claimRepo.release).not.toHaveBeenCalled();
+    });
+
+    it("preserves the original recovery claim and can release only the new reservation", async () => {
+      const input = replacement();
+      const suggestion = await suggestAlternativePinnedHostPort(input);
+      await suggestion!.apply();
+      const selected = input.onSelected.mock.calls[0]![0] as AllocatedPinnedHostPort;
+      expect(selected.previousClaim).toBe(input.allocation.previousClaim);
+      await releaseNewPinnedHostPortClaims(localTarget, [input.allocation, selected]);
+      expect(claimRepo.release).toHaveBeenCalledExactlyOnceWith({
+        targetKey: "local",
+        projectId: "single",
+        serviceId: null,
+        containerPort: null,
+        port: 20004,
+      });
+    });
   });
 
   it("reads legacy server aliases until a canonical port supersedes them", async () => {
@@ -157,6 +293,113 @@ describe("pinnedHostPortsToAvoid", () => {
     });
   });
 
+  it("repairs a missing canonical claim only when the live binding proves the carried port", async () => {
+    const canonicalClaims: Array<ReturnType<typeof storedClaim>> = [];
+    claimRepo.list.mockImplementation(async (targetKey: string) =>
+      targetKey === remoteTarget.targetKey ? canonicalClaims : [],
+    );
+    claimRepo.reserve.mockImplementation(async (input) => {
+      const claim = storedClaim("reconciled", input.targetKey, input);
+      canonicalClaims.push(claim);
+      return claim;
+    });
+
+    const result = await prepareTargetPinnedHostPorts({
+      target: remoteTarget,
+      edgeProxy: { listLoopbackUpstreamPortsStrict: async () => new Set([20008]) },
+      verifiedCarriedHostPorts: [
+        {
+          owner: { projectId: "compose", serviceId: "api", containerPort: 4000 },
+          hostPort: 20008,
+          liveHostPortByContainerPort: { 4000: 20008 },
+        },
+      ],
+    });
+
+    expect(claimRepo.reserve).toHaveBeenCalledWith({
+      targetKey: remoteTarget.targetKey,
+      projectId: "compose",
+      serviceId: "api",
+      containerPort: 4000,
+      port: 20008,
+    });
+    expect(claimRepo.quarantine).not.toHaveBeenCalled();
+    expect(result).toEqual(expect.arrayContaining([expect.objectContaining({ port: 20008 })]));
+  });
+
+  it("lets a live-verified owner atomically supersede an earlier quarantine", async () => {
+    const quarantine = storedClaim("quarantine", remoteTarget.targetKey, {
+      projectId: "__host_port_quarantine__",
+      serviceId: "__host_port_quarantine__",
+      containerPort: 20008,
+      port: 20008,
+    });
+    const replacement = storedClaim("reclaimed", remoteTarget.targetKey, {
+      projectId: "compose",
+      serviceId: "api",
+      containerPort: 4000,
+      port: 20008,
+    });
+    const canonicalClaims = [quarantine];
+    claimRepo.list.mockImplementation(async (targetKey: string) =>
+      targetKey === remoteTarget.targetKey ? canonicalClaims : [],
+    );
+    claimRepo.reserve.mockRejectedValueOnce(
+      new HostPortClaimConflictError("port", remoteTarget.targetKey, 20008),
+    );
+    claimRepo.replaceQuarantine.mockImplementationOnce(async () => {
+      canonicalClaims.splice(0, 1, replacement);
+      return replacement;
+    });
+
+    const result = await prepareTargetPinnedHostPorts({
+      target: remoteTarget,
+      edgeProxy: { listLoopbackUpstreamPortsStrict: async () => new Set([20008]) },
+      verifiedCarriedHostPorts: [
+        {
+          owner: { projectId: "compose", serviceId: "api", containerPort: 4000 },
+          hostPort: 20008,
+          liveHostPortByContainerPort: { 4000: 20008 },
+        },
+      ],
+    });
+
+    expect(claimRepo.replaceQuarantine).toHaveBeenCalledWith({
+      targetKey: remoteTarget.targetKey,
+      projectId: "compose",
+      serviceId: "api",
+      containerPort: 4000,
+      port: 20008,
+    });
+    expect(claimRepo.quarantine).not.toHaveBeenCalled();
+    expect(result).toEqual([replacement]);
+  });
+
+  it("does not repair a cached port when the live binding disagrees", async () => {
+    const canonicalClaims: Array<ReturnType<typeof storedClaim>> = [];
+    claimRepo.list.mockImplementation(async (targetKey: string) =>
+      targetKey === remoteTarget.targetKey ? canonicalClaims : [],
+    );
+
+    await prepareTargetPinnedHostPorts({
+      target: remoteTarget,
+      edgeProxy: { listLoopbackUpstreamPortsStrict: async () => new Set([20008]) },
+      verifiedCarriedHostPorts: [
+        {
+          owner: { projectId: "compose", serviceId: "api", containerPort: 4000 },
+          hostPort: 20008,
+          liveHostPortByContainerPort: { 4000: 20000 },
+        },
+      ],
+    });
+
+    expect(claimRepo.reserve).not.toHaveBeenCalled();
+    expect(claimRepo.quarantine).toHaveBeenCalledWith({
+      targetKey: remoteTarget.targetKey,
+      port: 20008,
+    });
+  });
+
   it("blocks allocation preparation when edge inventory is inconclusive", async () => {
     const failure = new Error("edge config unreadable");
     await expect(
@@ -197,6 +440,21 @@ describe("pinnedHostPortsToAvoid", () => {
     expect(findOwnedPinnedHostPort(legacy, owner, { allowLegacyContainerPort: true })?.port).toBe(
       20004,
     );
+  });
+
+  it("uses the active release hint while old and replacement claims overlap", () => {
+    const overlapping: PinnedHostPort[] = [
+      { projectId: "compose", serviceId: "api", containerPort: 3000, port: 20002 },
+      { projectId: "compose", serviceId: "api", containerPort: 3000, port: 20009 },
+    ];
+
+    expect(
+      findOwnedPinnedHostPort(
+        overlapping,
+        { projectId: "compose", serviceId: "api", containerPort: 3000 },
+        { preferredPort: 20009 },
+      )?.port,
+    ).toBe(20009);
   });
 
   it("never treats a quarantine sentinel as reusable, even for an imported matching id", () => {
@@ -376,18 +634,196 @@ describe("pinnedHostPortsToAvoid", () => {
     );
   });
 
-  it("rejects a same-target legacy-cache renumber before reserving a new claim", async () => {
+  it("reuses a stopped container's configured port only when the live scan says it is free", async () => {
+    const owner = { projectId: "compose", serviceId: "api", containerPort: 3000 };
+    const allocation = await allocateAndReservePinnedHostPort({
+      target: remoteTarget,
+      claims,
+      owner,
+      reuseOccupiedPreferred: false,
+      allocate: async (options) => ({
+        port: pickHostPort(new Set(), options),
+        scanned: true,
+      }),
+    });
+
+    expect(allocation.port).toBe(20002);
+  });
+
+  it("reserves a replacement while retaining an occupied carried claim through cutover", async () => {
+    const owner = { projectId: "compose", serviceId: "api", containerPort: 3000 };
+    const allocation = await allocateAndReservePinnedHostPort({
+      target: remoteTarget,
+      claims,
+      owner,
+      reuseOccupiedPreferred: false,
+      allocate: async (options) => ({
+        port: pickHostPort(new Set([20002]), options),
+        scanned: true,
+      }),
+    });
+
+    expect(allocation).toMatchObject({
+      port: 20000,
+      preferred: 20002,
+      previousClaim: expect.objectContaining({ port: 20002 }),
+      claimWasCreated: true,
+    });
+    expect(claimRepo.reserve).toHaveBeenCalledTimes(1);
+    expect(claimRepo.reserve).toHaveBeenCalledWith(
+      expect.objectContaining({ ...owner, port: 20000 }),
+    );
+  });
+
+  it("reserves a safe replacement for an ephemeral pin without releasing the old claim", async () => {
+    const owner = { projectId: "compose", serviceId: "api", containerPort: 3000 };
+    const previousClaim = storedClaim("unsafe-carried", remoteTarget.targetKey, {
+      ...owner,
+      port: 20500,
+    });
+    const foreignClaim = storedClaim("stopped-foreign", remoteTarget.targetKey, {
+      projectId: "other-project",
+      serviceId: "web",
+      containerPort: 8080,
+      port: 25001,
+    });
+    const persisted = [previousClaim, foreignClaim];
+    claimRepo.reserve.mockImplementationOnce(async (input) => {
+      const claim = storedClaim("safe-replacement", input.targetKey, input);
+      persisted.push(claim);
+      return claim;
+    });
+    const executor = {
+      exec: vi.fn(async (command: string) =>
+        command.includes("ip_local_port_range")
+          ? "20000\t25000\n"
+          : [
+              "tcp LISTEN 0 511 127.0.0.1:20500 0.0.0.0:*",
+              "tcp LISTEN 0 511 127.0.0.1:25002 0.0.0.0:*",
+            ].join("\n"),
+      ),
+    } as unknown as Parameters<typeof allocateHostPort>[0];
+
+    const allocation = await allocateAndReservePinnedHostPort({
+      target: remoteTarget,
+      claims: persisted,
+      owner,
+      // An owned running listener must still move out of the ephemeral range.
+      reuseOccupiedPreferred: true,
+      allocate: (options) => allocateHostPort(executor, options),
+    });
+
+    expect(allocation).toMatchObject({
+      port: 25003,
+      scanned: true,
+      preferred: 20500,
+      previousClaim,
+      claimWasCreated: true,
+    });
+    expect(claimRepo.reserve).toHaveBeenCalledExactlyOnceWith({
+      targetKey: remoteTarget.targetKey,
+      ...owner,
+      port: 25003,
+    });
+    expect(persisted).toEqual([
+      previousClaim,
+      foreignClaim,
+      expect.objectContaining({ ...owner, port: 25003 }),
+    ]);
+    // The previous route can still use 20500 until the normal cutover finishes.
+    expect(claimRepo.release).not.toHaveBeenCalled();
+    expect(claimRepo.releaseQuarantine).not.toHaveBeenCalled();
+  });
+
+  it("keeps existing claims when the target's ephemeral range leaves no safe replacement", async () => {
+    const owner = { projectId: "compose", serviceId: "api", containerPort: 3000 };
+    const previousClaim = storedClaim("unsafe-carried", remoteTarget.targetKey, {
+      ...owner,
+      port: 20500,
+    });
+    const persisted = [previousClaim];
+    const executor = {
+      exec: vi.fn(async (command: string) =>
+        command.includes("ip_local_port_range") ? "20000\t60999\n" : "##tcp\n",
+      ),
+    } as unknown as Parameters<typeof allocateHostPort>[0];
+
     await expect(
       allocateAndReservePinnedHostPort({
-        target: localTarget,
-        claims: [],
-        owner: { projectId: "legacy", serviceId: "api", containerPort: 3000 },
-        cachedPreferred: 20011,
-        lockPreferred: { ownerLabel: "api" },
-        allocate: async () => ({ port: 20012, scanned: true }),
+        target: remoteTarget,
+        claims: persisted,
+        owner,
+        reuseOccupiedPreferred: true,
+        allocate: (options) => allocateHostPort(executor, options),
       }),
-    ).rejects.toThrow(/locked host port.*20011.*20012/);
+    ).rejects.toThrow(/No free host port/);
+
+    expect(persisted).toEqual([previousClaim]);
     expect(claimRepo.reserve).not.toHaveBeenCalled();
+    expect(claimRepo.release).not.toHaveBeenCalled();
+    expect(claimRepo.quarantine).not.toHaveBeenCalled();
+    expect(claimRepo.replaceQuarantine).not.toHaveBeenCalled();
+    expect(claimRepo.releaseQuarantine).not.toHaveBeenCalled();
+  });
+
+  it("never steals a preferred port claimed by another durable owner", async () => {
+    const owner = { projectId: "compose", serviceId: "api", containerPort: 3000 };
+    const allocation = await allocateAndReservePinnedHostPort({
+      target: remoteTarget,
+      claims: [
+        ...claims.filter((claim) => claim.port !== 20002),
+        { projectId: "foreign", serviceId: "web", containerPort: 8080, port: 20002 },
+      ],
+      owner,
+      cachedPreferred: 20002,
+      reuseOccupiedPreferred: false,
+      allocate: async (options) => ({
+        port: pickHostPort(new Set([20002]), options),
+        scanned: true,
+      }),
+    });
+
+    expect(allocation.port).toBe(20000);
+    expect(claimRepo.reserve).toHaveBeenCalledWith(
+      expect.objectContaining({ ...owner, port: 20000 }),
+    );
+    expect(claimRepo.reserve).not.toHaveBeenCalledWith(
+      expect.objectContaining({ ...owner, port: 20002 }),
+    );
+  });
+
+  it("keeps the durable preference when a live scan is unavailable", async () => {
+    const allocation = await allocateAndReservePinnedHostPort({
+      target: remoteTarget,
+      claims,
+      owner: { projectId: "compose", serviceId: "api", containerPort: 3000 },
+      reuseOccupiedPreferred: false,
+      allocate: async (options) => ({
+        port: pickHostPort(new Set(), options),
+        scanned: false,
+      }),
+    });
+
+    expect(allocation).toMatchObject({ port: 20002, scanned: false, claimWasCreated: false });
+  });
+
+  it("relocates an unavailable legacy cache on the same target", async () => {
+    const allocation = await allocateAndReservePinnedHostPort({
+      target: localTarget,
+      claims: [],
+      owner: { projectId: "legacy", serviceId: "api", containerPort: 3000 },
+      cachedPreferred: 20011,
+      allocate: async () => ({ port: 20012, scanned: true }),
+    });
+
+    expect(allocation).toMatchObject({
+      port: 20012,
+      preferred: 20011,
+      claimWasCreated: true,
+    });
+    expect(claimRepo.reserve).toHaveBeenCalledWith(
+      expect.objectContaining({ targetKey: "local", port: 20012 }),
+    );
   });
 
   it("permits renumbering when the caller is migrating to another target", async () => {
@@ -441,9 +877,18 @@ describe("pinnedHostPortsToAvoid", () => {
       owner: { projectId: "old", serviceId: "api", containerPort: 3000 },
       allocate: async () => ({ port: 20011, scanned: true }),
     });
+    const replacement = await allocateAndReservePinnedHostPort({
+      target: localTarget,
+      claims: [{ projectId: "moving", serviceId: "api", containerPort: 3000, port: 20012 }],
+      owner: { projectId: "moving", serviceId: "api", containerPort: 3000 },
+      reuseOccupiedPreferred: false,
+      allocate: async () => ({ port: 20013, scanned: true }),
+    });
 
-    await expect(releaseNewPinnedHostPortClaims(localTarget, [fresh, carried])).resolves.toBe(1);
-    expect(claimRepo.release).toHaveBeenCalledTimes(1);
+    await expect(
+      releaseNewPinnedHostPortClaims(localTarget, [fresh, carried, replacement]),
+    ).resolves.toBe(2);
+    expect(claimRepo.release).toHaveBeenCalledTimes(2);
     expect(claimRepo.release).toHaveBeenCalledWith(
       expect.objectContaining({
         targetKey: "local",
@@ -451,6 +896,15 @@ describe("pinnedHostPortsToAvoid", () => {
         serviceId: "api",
         containerPort: 3000,
         port: 20010,
+      }),
+    );
+    expect(claimRepo.release).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetKey: "local",
+        projectId: "moving",
+        serviceId: "api",
+        containerPort: 3000,
+        port: 20013,
       }),
     );
   });
@@ -593,6 +1047,39 @@ describe("pinnedHostPortsToAvoid", () => {
     );
   });
 
+  it("retains an owner's old claim until the edge stops routing it", async () => {
+    const projectId = "project-a";
+    const owner = { projectId, serviceId: "api", containerPort: 3000 };
+    const oldClaim = storedClaim("old", "local", { ...owner, port: 20010 });
+    const replacement = storedClaim("replacement", "local", { ...owner, port: 20011 });
+    claimRepo.list.mockResolvedValue([oldClaim, replacement]);
+
+    const first = await convergeTargetHostPortClaimsUnlocked({
+      target: localTarget,
+      projectId,
+      desiredPublishes: [{ serviceId: "api", containerPort: 3000, hostPort: 20011 }],
+      edgeProxy: {
+        listLoopbackUpstreamPortsStrict: async () => new Set([20010, 20011]),
+      },
+    });
+
+    expect(first.retained.map((claim) => claim.id)).toEqual(["old", "replacement"]);
+    expect(claimRepo.release).not.toHaveBeenCalled();
+
+    claimRepo.release.mockClear();
+    const second = await convergeTargetHostPortClaimsUnlocked({
+      target: localTarget,
+      projectId,
+      desiredPublishes: [{ serviceId: "api", containerPort: 3000, hostPort: 20011 }],
+      edgeProxy: { listLoopbackUpstreamPortsStrict: async () => new Set([20011]) },
+    });
+
+    expect(second.retained.map((claim) => claim.id)).toEqual(["replacement"]);
+    expect(claimRepo.release).toHaveBeenCalledWith(
+      expect.objectContaining({ ...owner, port: 20010 }),
+    );
+  });
+
   it("releases nothing when the required post-write edge refresh is inconclusive", async () => {
     const failure = new Error("edge config unreadable");
     const scan = vi.fn(async () => Promise.reject(failure));
@@ -609,6 +1096,80 @@ describe("pinnedHostPortsToAvoid", () => {
     expect(claimRepo.reserve).toHaveBeenCalledTimes(1);
     expect(scan).toHaveBeenCalledWith({ refresh: true });
     expect(claimRepo.list).not.toHaveBeenCalled();
+    expect(claimRepo.release).not.toHaveBeenCalled();
+    expect(claimRepo.releaseQuarantine).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("needs no edge for an unrouted project with no claims (foreign claims: %s)", async (foreign) => {
+    claimRepo.list.mockImplementation(async (targetKey: string) => foreign
+      ? [storedClaim(`foreign-${targetKey}`, targetKey, {
+          projectId: "project-b", serviceId: null, containerPort: 3000, port: 20010,
+        })]
+      : []);
+    const scan = vi.fn(async () => { throw new Error("no Openship edge installed"); });
+
+    await expect(convergeTargetHostPortClaims({
+      target: remoteTarget,
+      projectId: "unrouted-worker",
+      desiredPublishes: [],
+      edgeProxy: { listLoopbackUpstreamPortsStrict: scan },
+    })).resolves.toEqual({ released: 0, retained: [] });
+
+    expect(claimRepo.list).toHaveBeenCalledTimes(2);
+    expect(claimRepo.list).toHaveBeenCalledWith(remoteTarget.targetKey);
+    expect(claimRepo.list).toHaveBeenCalledWith(remoteTarget.legacyTargetKeys[0]);
+    expect(scan).not.toHaveBeenCalled();
+    expect(claimRepo.reserve).not.toHaveBeenCalled();
+    expect(claimRepo.release).not.toHaveBeenCalled();
+    expect(claimRepo.releaseQuarantine).not.toHaveBeenCalled();
+  });
+
+  it.each(["canonical", "legacy", "quarantine"])(
+    "still requires edge inventory before cleaning up %s claims with no desired publishes",
+    async (kind) => {
+      const targetKey = kind === "legacy" ? remoteTarget.legacyTargetKeys[0]! : remoteTarget.targetKey;
+      claimRepo.list.mockImplementation(async (key: string) => key === targetKey
+        ? [storedClaim("retained", targetKey, kind === "quarantine"
+            ? { projectId: "__host_port_quarantine__", serviceId: "__host_port_quarantine__", containerPort: 20010, port: 20010 }
+            : { projectId: "project-a", serviceId: null, containerPort: 3000, port: 20010 })]
+        : []);
+      const scan = vi.fn(async () => { throw new Error("edge inventory unavailable"); });
+
+      await expect(convergeTargetHostPortClaims({
+        target: remoteTarget, projectId: "project-a", desiredPublishes: [],
+        edgeProxy: { listLoopbackUpstreamPortsStrict: scan },
+      })).rejects.toThrow("edge inventory unavailable");
+      expect(scan).toHaveBeenCalledExactlyOnceWith({ refresh: true });
+      expect(claimRepo.release).not.toHaveBeenCalled();
+      expect(claimRepo.releaseQuarantine).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reclaims unused claims after a project stops publishing ports", async () => {
+    claimRepo.list.mockResolvedValue([
+      storedClaim("old", "local", { projectId: "project-a", serviceId: null, containerPort: 3000, port: 20010 }),
+      storedClaim("still-routed", "local", { projectId: "project-a", serviceId: "api", containerPort: 4000, port: 20011 }),
+    ]);
+    const scan = vi.fn(async () => new Set([20011]));
+    const result = await convergeTargetHostPortClaims({
+      target: localTarget, projectId: "project-a", desiredPublishes: [],
+      edgeProxy: { listLoopbackUpstreamPortsStrict: scan },
+    });
+    expect(result.released).toBe(1);
+    expect(result.retained.map(claim => claim.id)).toEqual(["still-routed"]);
+    expect(claimRepo.list).toHaveBeenCalledTimes(1);
+    expect(scan).toHaveBeenCalledExactlyOnceWith({ refresh: true });
+    expect(claimRepo.release).toHaveBeenCalledExactlyOnceWith({
+      targetKey: "local", projectId: "project-a", serviceId: null, containerPort: 3000, port: 20010,
+    });
+  });
+
+  it("does not treat a failed claim read as an unrouted project", async () => {
+    claimRepo.list.mockRejectedValue(new Error("claim database unavailable"));
+    await expect(convergeTargetHostPortClaims({
+      target: localTarget, projectId: "project-a", desiredPublishes: [],
+      edgeProxy: { listLoopbackUpstreamPortsStrict: async () => new Set<number>() },
+    })).rejects.toThrow("claim database unavailable");
     expect(claimRepo.release).not.toHaveBeenCalled();
     expect(claimRepo.releaseQuarantine).not.toHaveBeenCalled();
   });

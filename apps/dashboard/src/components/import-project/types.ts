@@ -1,4 +1,5 @@
 import type { StackId } from "@repo/core";
+import type { EditableProjectEnvRow } from "@/lib/project-env-diff";
 
 export interface Framework {
   id: string;
@@ -7,17 +8,22 @@ export interface Framework {
 }
 
 export interface RepoData {
+  gitProvider?: string;
   repo: string;
   owner: string;
   branch: string;
   private: boolean | false;
 }
 
-export interface EnvironmentVariable {
-  key: string;
-  value: string;
-  visible: boolean;
-}
+export type EnvironmentVariable = EditableProjectEnvRow;
+
+export type EnvironmentVariableRow = EnvironmentVariable & {
+  sourceId?: string;
+  originLabel?: string;
+  keyReadOnly?: boolean;
+  removalDisabled?: boolean;
+  removalLabel?: string;
+};
 
 export type StartCommand = string;
 

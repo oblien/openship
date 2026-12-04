@@ -37,10 +37,20 @@ const HOSTS = {
   alpine320: host({ osRelease: OS_RELEASE.alpine320, pm: "apk", sm: "openrc", libc: "musl" }),
   mint213: host({ osRelease: OS_RELEASE.mint213, fw: "ufw" }),
   popos2204: host({ osRelease: OS_RELEASE.popos2204 }),
+  /** Driven with pacman. Commands here may name pacman and nothing else's manager. */
+  arch: host({ osRelease: OS_RELEASE.arch, pm: "pacman" }),
+  /** The reported regression: CachyOS, ID_LIKE=arch, ufw, sudo user. */
+  cachyos: host({
+    osRelease: OS_RELEASE.cachyos,
+    pm: "pacman",
+    fw: "ufw",
+    uid: "1000",
+    user: "mike",
+    home: "/home/mike",
+    sudo: "y",
+  }),
   /** Refused by name. Nothing here may emit zypper. */
   opensuse156: host({ osRelease: OS_RELEASE.opensuse156, pm: "none" }),
-  /** Refused by name. Nothing here may emit pacman. */
-  arch: host({ osRelease: OS_RELEASE.arch, pm: "none" }),
   /**
    * An ID nobody knows, with a package manager that works — and therefore DRIVEN.
    *
@@ -84,9 +94,7 @@ const HOSTS = {
     interceptedProbe('Please login as the user "ec2-user" rather than the user "root".'),
   ),
   /** A box we never measured at all — refused for a different reason than the above. */
-  unmeasured: parseEnvironmentProbe(
-    unansweredProbe("command timed out after 20000ms: sh -lc '…'"),
-  ),
+  unmeasured: parseEnvironmentProbe(unansweredProbe("command timed out after 20000ms: sh -lc '…'")),
 } satisfies Record<string, EnvironmentProfile>;
 
 type HostName = keyof typeof HOSTS;
@@ -94,7 +102,6 @@ const HOST_NAMES = Object.keys(HOSTS) as HostName[];
 
 const UNSUPPORTED: readonly HostName[] = [
   "opensuse156",
-  "arch",
   "mysteryNoPm",
   "unknownArch",
   "forcedCommand",
@@ -118,14 +125,15 @@ const CALLS: Readonly<Record<keyof HostCommands, (ops: EnvOps) => Answer<unknown
       dnf: answered(["python3", "python3-pip"]),
       yum: answered(["python3", "python3-pip"]),
       apk: refused("Openship has no apk package set for Python."),
+      pacman: answered(["python", "python-pip"]),
       brew: answered(["python@3.12"]),
     }),
   pkgRemove: (ops) => ops.pkgRemove(["rsync"]),
   pkgAvailableVersion: (ops) => ops.pkgAvailableVersion("git"),
   serviceEnableStart: (ops) => ops.serviceEnableStart("openship-api"),
   serviceIsActive: (ops) => ops.serviceIsActive("docker"),
-  firewallAllow: (ops) =>
-    ops.firewallAllow({ cidrs: ["172.16.0.0/12"], port: 2222, proto: "tcp" }),
+  managedNetworkServices: (ops) => ops.managedNetworkServices("abcdef0123456789abcdef0123456789"),
+  firewallAllow: (ops) => ops.firewallAllow({ cidrs: ["172.16.0.0/12"], port: 2222, proto: "tcp" }),
   dockerInstall: (ops) => ops.dockerInstall(),
   dockerStart: (ops) => ops.dockerStart(),
   releaseArch: (ops) => ops.releaseArch(),
@@ -144,9 +152,7 @@ function steps(answer: Answer<unknown>): readonly string[] {
   return answer.value as readonly string[];
 }
 
-const CASES = HOST_NAMES.flatMap((hostName) =>
-  COMMANDS.map((command) => ({ hostName, command })),
-);
+const CASES = HOST_NAMES.flatMap((hostName) => COMMANDS.map((command) => ({ hostName, command })));
 
 /** The refusal itself, with the `(host: …)` label envOps appends stripped off. */
 function withoutHostSuffix(reason: string): string {
@@ -162,34 +168,49 @@ describe("envOps totality", () => {
    * finished provisioning with no dockerd and no error anywhere. There is no third shape
    * to read that way now, and this asserts it for every host × every command.
    */
-  it.each(CASES)("$hostName · $command answers with commands or a reason", ({ hostName, command }) => {
-    const answer = CALLS[command](envOps(HOSTS[hostName]));
+  it.each(CASES)(
+    "$hostName · $command answers with commands or a reason",
+    ({ hostName, command }) => {
+      const answer = CALLS[command](envOps(HOSTS[hostName]));
 
-    if (answer.supported) {
-      expect(answer).not.toHaveProperty("reason");
-      const value = answer.value;
-      if (Array.isArray(value)) {
-        expect(value.length).toBeGreaterThan(0);
-        for (const step of value) {
-          expect(typeof step).toBe("string");
-          expect(step.trim()).not.toBe("");
+      if (answer.supported) {
+        expect(answer).not.toHaveProperty("reason");
+        const value = answer.value;
+        if (Array.isArray(value)) {
+          expect(value.length).toBeGreaterThan(0);
+          for (const step of value) {
+            expect(typeof step).toBe("string");
+            expect(step.trim()).not.toBe("");
+          }
+        } else if (command === "managedNetworkServices") {
+          expect(Object.keys(value as object).sort()).toEqual([
+            "armTimer",
+            "cancelTimer",
+            "disable",
+            "enable",
+            "reload",
+          ]);
+          for (const step of Object.values(value as Record<string, string>)) {
+            expect(typeof step).toBe("string");
+            expect(step.trim()).not.toBe("");
+          }
+        } else {
+          expect(typeof value).toBe("string");
+          expect(value).not.toBe("");
         }
-      } else {
-        expect(typeof value).toBe("string");
-        expect(value).not.toBe("");
+        return;
       }
-      return;
-    }
 
-    expect(answer).not.toHaveProperty("value");
-    // A refusal an operator can't act on is the same dead end as a silent skip, just
-    // louder — so a bare "unsupported" fails here.
-    //
-    // Measured WITHOUT the `(host: …)` suffix envOps appends. With it, every refusal
-    // clears any sane floor on the strength of the host label alone, and the assertion
-    // could not fail — a literal `reason: "no"` would have passed.
-    expect(withoutHostSuffix(answer.reason).length).toBeGreaterThan(30);
-  });
+      expect(answer).not.toHaveProperty("value");
+      // A refusal an operator can't act on is the same dead end as a silent skip, just
+      // louder — so a bare "unsupported" fails here.
+      //
+      // Measured WITHOUT the `(host: …)` suffix envOps appends. With it, every refusal
+      // clears any sane floor on the strength of the host label alone, and the assertion
+      // could not fail — a literal `reason: "no"` would have passed.
+      expect(withoutHostSuffix(answer.reason).length).toBeGreaterThan(30);
+    },
+  );
 
   it.each(CASES)("$hostName · $command names the host when it refuses", ({ hostName, command }) => {
     const ops = envOps(HOSTS[hostName]);
@@ -243,7 +264,7 @@ describe("envOps gating", () => {
     const reason = HOSTS.mysteryNoPm.unsupportedReason ?? "";
     expect(HOSTS.mysteryNoPm.supported).toBe(false);
     expect(reason).toContain("frobnicate");
-    expect(reason).toMatch(/apt-get, dnf, yum or apk/);
+    expect(reason).toMatch(/apt-get, dnf, yum, apk or pacman/);
   });
 
   it("still answers facts about a host it refuses to drive", () => {
@@ -256,15 +277,22 @@ describe("envOps gating", () => {
     expect(ops.sshdEnableHint()).toContain("sshd");
   });
 
-  it("emits no zypper or pacman anywhere, on any host", () => {
-    // The distros we refuse are refused *specifically* — naming zypper in the reason is
-    // the point. What must never happen is a command that runs it, on any host: that is
-    // exactly the "half-wired new distro" shape the two-arm type exists to prevent.
+  it("emits pacman only on Arch-family hosts, and never zypper", () => {
+    // openSUSE is refused by name — naming zypper in the reason is the point. What must
+    // never happen is a command that runs it. pacman is the opposite: it is wired, and
+    // it may appear only on the family it belongs to.
     for (const hostName of HOST_NAMES) {
       for (const answer of allAnswers(HOSTS[hostName])) {
         if (!answer.supported) continue;
-        const text = Array.isArray(answer.value) ? answer.value.join(" ") : String(answer.value);
-        expect(text).not.toMatch(/\bzypper\b|\bpacman\b/);
+        const text = Array.isArray(answer.value)
+          ? answer.value.join(" ")
+          : typeof answer.value === "object" && answer.value
+            ? Object.values(answer.value).join(" ")
+            : String(answer.value);
+        expect(text, hostName).not.toMatch(/\bzypper\b/);
+        if (HOSTS[hostName].distroFamily !== "arch") {
+          expect(text, hostName).not.toMatch(/\bpacman\b/);
+        }
       }
     }
   });
@@ -322,7 +350,9 @@ describe("envOps docker install", () => {
       if (name === "amzn2") continue;
       const other = envOps(HOSTS[name]).dockerInstall();
       if (!other.supported) continue;
-      expect(opScript(other.value as readonly string[]), name).not.toContain("|| command -v docker");
+      expect(opScript(other.value as readonly string[]), name).not.toContain(
+        "|| command -v docker",
+      );
     }
   });
 
@@ -409,11 +439,44 @@ describe("envOps docker install", () => {
         script.includes("cli-plugins/docker-compose") ||
         // …or the vendor script, which appends `docker-compose-plugin` to its own package
         // list on both its apt and its rpm path (verified in the script's source).
-        script.includes("get.docker.com");
+        script.includes("get.docker.com") ||
+        // Arch extra's `docker-compose` package is Compose v2. It installs
+        // /usr/lib/docker/cli-plugins/docker-compose (file list checked against extra).
+        /\bpacman\b.*\bdocker-compose\b/.test(script);
       expect(compose, `${hostName} installs Docker with no \`docker compose\`: ${script}`).toBe(
         true,
       );
     }
+  });
+
+  it("installs Docker and Compose from the distro repos on Arch", () => {
+    // extra's package names, including on CachyOS. Not get.docker.com: that script has
+    // no Arch arm. Not a downloaded plugin: `docker-compose` already is the plugin.
+    const expected = ["pacman -Sy --needed --noconfirm docker docker-compose docker-buildx"];
+    expect(steps(envOps(HOSTS.arch).dockerInstall())).toEqual(expected);
+    expect(steps(envOps(HOSTS.cachyos).dockerInstall())).toEqual(expected);
+    expect(opScript(expected)).not.toContain("get.docker.com");
+  });
+
+  it("drives the CachyOS host 0.9.8 refused", () => {
+    // ID=cachyos, ID_LIKE=arch, systemd, ufw, non-root sudo. The refusal quoted
+    // pm=none because the probe never looked for pacman.
+    const profile = HOSTS.cachyos;
+    expect(profile.distro).toBe("arch");
+    expect(profile.distroId).toBe("cachyos");
+    expect(profile.distroFamily).toBe("arch");
+    expect(profile.packageManager).toBe("pacman");
+    expect(profile.supported).toBe(true);
+    expect(profile.unsupportedReason).toBeNull();
+
+    const ops = envOps(profile);
+    expect(ops.describe()).toContain("CachyOS");
+    expect(ops.describe()).toContain("pm=pacman");
+    expect(ops.describe()).toContain("firewall=ufw");
+    expect(ops.describe()).toContain("mike+sudo");
+    expect(steps(ops.pkgInstall(["git"]))).toEqual(["pacman -Sy --needed --noconfirm git"]);
+    expect(steps(ops.pkgRemove(["git"]))).toEqual(["pacman -Rns --noconfirm git"]);
+    expect(ops.sshdEnableHint()).toBe("sudo systemctl enable --now sshd");
   });
 
   it("installs docker-cli-compose, not docker-compose, on Alpine", () => {
@@ -456,11 +519,25 @@ describe("envOps packages", () => {
     ]);
     expect(steps(envOps(HOSTS.amzn2023).pkgInstall(["git"]))).toEqual(["dnf install -y git"]);
     expect(steps(envOps(HOSTS.centos7).pkgInstall(["git"]))).toEqual(["yum install -y git"]);
-    expect(steps(envOps(HOSTS.alpine320).pkgInstall(["git"]))).toEqual([
-      "apk add --no-cache git",
+    expect(steps(envOps(HOSTS.alpine320).pkgInstall(["git"]))).toEqual(["apk add --no-cache git"]);
+    expect(steps(envOps(HOSTS.arch).pkgInstall(["git"]))).toEqual([
+      "pacman -Sy --needed --noconfirm git",
     ]);
     expect(steps(envOps(HOSTS.macos).pkgInstall(["git"]))).toEqual(["brew install git"]);
     expect(steps(envOps(HOSTS.alpine320).pkgRemove(["git"]))).toEqual(["apk del git"]);
+    expect(steps(envOps(HOSTS.arch).pkgRemove(["git"]))).toEqual(["pacman -Rns --noconfirm git"]);
+  });
+
+  it("can install network prerequisites without optional firewall or kernel recommendations", () => {
+    expect(
+      steps(envOps(HOSTS.ubuntu2404).pkgInstall(["wireguard-tools"], { installRecommends: false })),
+    ).toEqual([
+      "apt-get update -qq",
+      "apt-get install -y -qq --no-install-recommends wireguard-tools",
+    ]);
+    expect(
+      steps(envOps(HOSTS.amzn2023).pkgInstall(["wireguard-tools"], { installRecommends: false })),
+    ).toEqual(["dnf install -y --setopt=install_weak_deps=False wireguard-tools"]);
   });
 
   it("picks the per-manager package set, and repeats the reason when there isn't one", () => {
@@ -469,9 +546,7 @@ describe("envOps packages", () => {
       "apt-get update -qq",
       "apt-get install -y -qq python3 python3-pip python3-venv",
     ]);
-    expect(steps(python(envOps(HOSTS.amzn2023)))).toEqual([
-      "dnf install -y python3 python3-pip",
-    ]);
+    expect(steps(python(envOps(HOSTS.amzn2023)))).toEqual(["dnf install -y python3 python3-pip"]);
     // A gap in a toolchain table is a sentence someone wrote, and it survives to here
     // instead of becoming an install that quietly does nothing.
     const onAlpine = python(envOps(HOSTS.alpine320));
@@ -485,7 +560,9 @@ describe("envOps packages", () => {
     expect(HOSTS.macosNoBrew.supported).toBe(true);
     const install = envOps(HOSTS.macosNoBrew).pkgInstall(["git"]);
     expect(install.supported).toBe(false);
-    if (!install.supported) expect(install.reason).toContain("apt-get, dnf, yum, apk and brew");
+    if (!install.supported) {
+      expect(install.reason).toContain("apt-get, dnf, yum, apk, pacman and brew");
+    }
   });
 
   it("keeps the version-probe command each parser was written against", () => {
@@ -497,6 +574,9 @@ describe("envOps packages", () => {
     ]);
     expect(steps(envOps(HOSTS.alpine320).pkgAvailableVersion("git"))).toEqual([
       "apk policy git 2>/dev/null",
+    ]);
+    expect(steps(envOps(HOSTS.arch).pkgAvailableVersion("git"))).toEqual([
+      "pacman -Si git 2>/dev/null",
     ]);
   });
 
@@ -515,7 +595,9 @@ describe("envOps services", () => {
     expect(steps(systemd.serviceEnableStart("openship-api"))).toEqual([
       "systemctl enable --now 'openship-api'",
     ]);
-    expect(steps(systemd.serviceIsActive("docker"))).toEqual(["systemctl is-active --quiet 'docker'"]);
+    expect(steps(systemd.serviceIsActive("docker"))).toEqual([
+      "systemctl is-active --quiet 'docker'",
+    ]);
 
     // Two steps on OpenRC, not one: there is no `--now`, which is how Alpine used to get a
     // start command of `undefined` out of a table that assumed systemd.
@@ -547,6 +629,7 @@ describe("envOps services", () => {
     // nothing on exactly the RHEL hosts most likely to need it.
     expect(envOps(HOSTS.ubuntu2404).sshdEnableHint()).toBe("sudo systemctl enable --now ssh");
     expect(envOps(HOSTS.amzn2023).sshdEnableHint()).toBe("sudo systemctl enable --now sshd");
+    expect(envOps(HOSTS.arch).sshdEnableHint()).toBe("sudo systemctl enable --now sshd");
     expect(envOps(HOSTS.alpine320).sshdEnableHint()).toContain("rc-update add sshd default");
     expect(envOps(HOSTS.macos).sshdEnableHint()).toContain("systemsetup");
   });
@@ -555,11 +638,19 @@ describe("envOps services", () => {
 describe("envOps firewall", () => {
   it("renders each manager's syntax", () => {
     expect(
-      steps(envOps(HOSTS.ubuntu2404).firewallAllow({ cidrs: ["172.16.0.0/12"], port: 2222, proto: "tcp" })),
+      steps(
+        envOps(HOSTS.ubuntu2404).firewallAllow({
+          cidrs: ["172.16.0.0/12"],
+          port: 2222,
+          proto: "tcp",
+        }),
+      ),
     ).toEqual(["ufw allow from 172.16.0.0/12 to any port 2222 proto tcp"]);
 
     expect(
-      steps(envOps(HOSTS.rocky9).firewallAllow({ cidrs: ["172.16.0.0/12"], port: 2222, proto: "tcp" })),
+      steps(
+        envOps(HOSTS.rocky9).firewallAllow({ cidrs: ["172.16.0.0/12"], port: 2222, proto: "tcp" }),
+      ),
     ).toEqual([
       'firewall-cmd --permanent --add-rich-rule=\'rule family="ipv4" source address="172.16.0.0/12" port port="2222" protocol="tcp" accept\'',
       "firewall-cmd --reload",
@@ -570,7 +661,9 @@ describe("envOps firewall", () => {
     ).toEqual(["nft add rule inet filter input tcp dport 2222 accept"]);
 
     expect(
-      steps(envOps(HOSTS.rawIptables).firewallAllow({ cidrs: ["10.0.0.0/8"], port: 443, proto: "tcp" })),
+      steps(
+        envOps(HOSTS.rawIptables).firewallAllow({ cidrs: ["10.0.0.0/8"], port: 443, proto: "tcp" }),
+      ),
     ).toEqual(["iptables -I INPUT -p tcp -s 10.0.0.0/8 --dport 443 -j ACCEPT"]);
   });
 

@@ -1,18 +1,21 @@
 "use client";
 
-import React, { useCallback } from "react";
-import { isValidCustomHostname } from "@repo/core";
-import { getApiErrorMessage, projectsApi } from "@/lib/api";
+import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { IngressDestinationNotice } from "@/components/ingress/DomainIngressSettings";
+import React, { useCallback, useEffect, useState } from "react";
+import { isValidCustomHostname, withKeyedMutex } from "@repo/core";
+import { domainsApi, getApiErrorMessage, projectsApi } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
-import { usePlatform } from "@/context/PlatformContext";
 import { useI18n } from "@/components/i18n-provider";
 import { RoutingModePicker, type RoutingMode } from "@/components/routing/RoutingModePicker";
 import { createPublicEndpoint, type PublicEndpoint } from "@/context/deployment/types";
 import { validatedPublicEndpointPayload } from "@/lib/public-endpoint-payload";
 import { normalizeSubdomain } from "@/utils/subdomain";
+import { getApiRequestScopeVersion } from "@/lib/api/client";
 
 interface DomainSettingsProps {
   projectId?: string;
+  serverId?: string;
   projectName: string;
   endpoints: PublicEndpoint[];
   hasServer: boolean;
@@ -26,8 +29,17 @@ interface DomainSettingsProps {
 /** Shared with the project Domains tab — see lib/public-endpoint-payload. */
 const buildPublicEndpointPayload = validatedPublicEndpointPayload;
 
+function saveDomains(projectId: string, fields: Record<string, unknown>) {
+  const scope = getApiRequestScopeVersion();
+  return withKeyedMutex(`deploy-domain-save:${scope}:${projectId}`, async () => {
+    if (scope !== getApiRequestScopeVersion()) return;
+    return projectsApi.update(projectId, fields);
+  });
+}
+
 const DomainSettings: React.FC<DomainSettingsProps> = ({
   projectId,
+  serverId,
   projectName,
   endpoints,
   hasServer,
@@ -38,7 +50,46 @@ const DomainSettings: React.FC<DomainSettingsProps> = ({
 }) => {
   const { showToast } = useToast();
   const { t } = useI18n();
-  const { selfHosted } = usePlatform();
+
+  /** Hostnames of this project's domains whose TLS terminates upstream
+   *  (e.g. a Cloudflare Tunnel). Password protection can never apply to
+   *  them — route apply rejects it — so the wizard's protection dialog must
+   *  show "not supported" instead of offering a password that can never be
+   *  applied. Empty until the list loads (or when there is no project yet),
+   *  so a fresh hostname is never wrongly blocked. */
+  const [externalIngressHostnames, setExternalIngressHostnames] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  useEffect(() => {
+    if (!projectId) {
+      setExternalIngressHostnames(new Set());
+      return;
+    }
+    let active = true;
+    domainsApi
+      .list(projectId)
+      .then(({ data }) => {
+        if (!active) return;
+        setExternalIngressHostnames(
+          new Set(
+            data
+              .filter((domain) => domain.externalIngress)
+              .map((domain) => domain.hostname.toLowerCase()),
+          ),
+        );
+      })
+      .catch((error) => {
+        if (!active) return;
+        errorDiagnostics.error(
+          "dashboard/app/(dashboard)/(deployment)/deploy/[slug]/components/DomainSettings",
+          "Failed to load project domains for route protection:",
+          error,
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
 
   const handleChange = useCallback(async (
     nextEndpoints: PublicEndpoint[],
@@ -74,15 +125,15 @@ const DomainSettings: React.FC<DomainSettingsProps> = ({
       return;
     }
 
-    const primaryPort = hasServer && "port" in payload[0] ? payload[0].port : undefined;
+    const primaryPort = hasServer ? payload.find((endpoint) => !endpoint.redirectTo)?.port : undefined;
 
     try {
-      await projectsApi.update(projectId, {
+      await saveDomains(projectId, {
         publicEndpoints: payload,
         ...(typeof primaryPort === "number" ? { port: primaryPort } : {}),
       });
     } catch (error) {
-      console.error("Failed to persist deploy domains:", error);
+      errorDiagnostics.error("dashboard/app/(dashboard)/(deployment)/deploy/[slug]/components/DomainSettings", "Failed to persist deploy domains:", error);
       showToast(getApiErrorMessage(error, t.deploy.domainSettings.saveFailed), "error", t.deploy.domainSettings.toastTitle);
     }
   }, [hasServer, projectId, setEndpoints, showToast]);
@@ -109,15 +160,13 @@ const DomainSettings: React.FC<DomainSettingsProps> = ({
         //     (undefined would make it auto-derive the free subdomain again).
         setEndpoints([]);
         if (projectId) {
-          void projectsApi
-            .update(projectId, { publicEndpoints: [] })
-            .catch((error) => {
-              showToast(
-                getApiErrorMessage(error, t.deploy.domainSettings.saveFailed),
-                "error",
-                t.deploy.domainSettings.toastTitle,
-              );
-            });
+          void saveDomains(projectId, { publicEndpoints: [] }).catch((error) => {
+            showToast(
+              getApiErrorMessage(error, t.deploy.domainSettings.saveFailed),
+              "error",
+              t.deploy.domainSettings.toastTitle,
+            );
+          });
         }
         return;
       }
@@ -141,7 +190,7 @@ const DomainSettings: React.FC<DomainSettingsProps> = ({
   );
 
   return (
-    <RoutingModePicker
+    <div className="space-y-3">{mode === "custom" && <IngressDestinationNotice serverId={serverId} />}<RoutingModePicker
       mode={mode}
       onModeChange={handleModeChange}
       labels={{
@@ -153,11 +202,9 @@ const DomainSettings: React.FC<DomainSettingsProps> = ({
       hasServer={hasServer}
       runtimePort={runtimePort}
       onEndpointsChange={handleChange}
-      // "Include www" creates the sibling as a 301 to the apex, so the control has
-      // to be visible here or that's an invisible redirect. Rendered in the box's
-      // own vhost → self-hosted only (the API refuses it for cloud projects).
-      allowRedirects={selfHosted}
-    />
+      externalIngressHostnames={externalIngressHostnames}
+      allowRedirects
+    /></div>
   );
 };
 

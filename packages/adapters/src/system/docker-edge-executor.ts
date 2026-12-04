@@ -1,3 +1,4 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import Dockerode from "dockerode";
 import { PassThrough } from "node:stream";
 
@@ -6,6 +7,7 @@ import { LocalExecutor } from "./local-executor";
 import { logEntry, sq } from "./local-shell";
 import { explainEdgeDown, isEdgeDownFailure } from "./edge-exec-error";
 import { edgeFailureReason } from "./proxy/detect";
+import { framedCatCommand, unframeFileRead } from "./exact-file-read";
 
 const DEFAULT_SOCKET = "/var/run/docker.sock";
 
@@ -51,6 +53,8 @@ export class DockerEdgeExecutor implements CommandExecutor {
   /** node:fs backend — used only in "mounted" mode, where the routing volumes
    *  really are in this process's filesystem. */
   private readonly files = new LocalExecutor();
+  /** Metadata is available only when the file namespace is mounted locally. */
+  readonly lstat?: CommandExecutor["lstat"];
 
   constructor(opts: {
     containerName: string;
@@ -64,6 +68,7 @@ export class DockerEdgeExecutor implements CommandExecutor {
     this.containerName = opts.containerName;
     this.docker = opts.docker ?? new Dockerode({ socketPath: opts.socketPath ?? DEFAULT_SOCKET });
     this.fileMode = opts.fileMode ?? "mounted";
+    if (this.fileMode === "mounted") this.lstat = this.files.lstat.bind(this.files);
   }
 
   /**
@@ -87,11 +92,11 @@ export class DockerEdgeExecutor implements CommandExecutor {
     const status = await container
       .inspect()
       .then((info) => info.State?.Status ?? null)
-      .catch(() => null);
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/docker-edge-executor"); return null; });
     const logs = await container
       .logs({ stdout: true, stderr: true, tail: 40, follow: false })
       .then((out) => (Buffer.isBuffer(out) ? out.toString("utf8") : String(out)))
-      .catch(() => null);
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/docker-edge-executor"); return null; });
     const explanation = explainEdgeDown({
       container: this.containerName,
       status,
@@ -214,8 +219,12 @@ export class DockerEdgeExecutor implements CommandExecutor {
     if (code !== 0) throw new Error(stderr.trim() || `Failed to rename ${from}`);
   }
 
-  async writeFile(path: string, content: string): Promise<void> {
-    if (this.fileMode === "mounted") return this.files.writeFile(path, content);
+  async writeFile(path: string, content: string, opts?: { mode?: number }): Promise<void> {
+    if (this.fileMode === "mounted") {
+      return opts === undefined
+        ? this.files.writeFile(path, content)
+        : this.files.writeFile(path, content, opts);
+    }
 
     // base64 in the COMMAND, never on stdin: `run()` deliberately doesn't hijack
     // the connection (see the note above — hijack breaks every exec under Bun),
@@ -224,20 +233,25 @@ export class DockerEdgeExecutor implements CommandExecutor {
     const encoded = Buffer.from(content, "utf8").toString("base64");
     const dir = path.replace(/\/[^/]*$/, "");
     if (dir && dir !== path) await this.exec(`mkdir -p ${sq(dir)}`);
+    if (opts?.mode !== undefined) {
+      // Tighten the destination before the first decoded payload byte lands.
+      await this.exec(`: > ${sq(path)} && chmod ${opts.mode.toString(8)} ${sq(path)}`);
+    }
     if (encoded.length === 0) {
-      await this.exec(`: > ${sq(path)}`);
+      if (opts?.mode === undefined) await this.exec(`: > ${sq(path)}`);
       return;
     }
     for (let offset = 0; offset < encoded.length; offset += WRITE_CHUNK) {
       const chunk = encoded.slice(offset, offset + WRITE_CHUNK);
-      const redirect = offset === 0 ? ">" : ">>";
+      const redirect = offset === 0 && opts?.mode === undefined ? ">" : ">>";
       await this.exec(`printf '%s' ${sq(chunk)} | base64 -d ${redirect} ${sq(path)}`);
     }
   }
 
   async readFile(path: string): Promise<string> {
     if (this.fileMode === "mounted") return this.files.readFile(path);
-    return this.exec(`cat ${sq(path)}`);
+    // Framed: `exec` trims its output, and a file read must come back byte-exact.
+    return unframeFileRead(await this.exec(framedCatCommand(path)), path);
   }
 
   async exists(path: string): Promise<boolean> {

@@ -19,6 +19,7 @@
 
 import { payloadSpec } from "@repo/core";
 import { registerProducer } from "../registry";
+import { yieldArtifact } from "../common/artifact-stream";
 import { isRedactedCommand } from "../common/artifact-metadata";
 import type {
   Artifact,
@@ -54,7 +55,7 @@ class CustomCommandProducerImpl implements BackupProducer {
       produceCommand,
     ]);
 
-    yield {
+    yield* yieldArtifact({
       name: opts.artifactName ?? "custom-backup.bin",
       stream: stdout,
       payloadKind: "custom_command",
@@ -65,21 +66,14 @@ class CustomCommandProducerImpl implements BackupProducer {
         // run unrestorable.
         restoreCommand: opts.restoreCommand ?? null,
       },
-    };
-
-    const exit = await awaitExit;
-    if (exit.code !== 0) {
-      throw new Error(
-        `custom produceCommand exited ${exit.code}: ${exit.stderr.slice(0, 500)}`,
-      );
-    }
+    }, awaitExit, exit => `custom produceCommand exited ${exit.code}: ${exit.stderr.slice(0, 500)}`);
   }
 
   async restore(
     service: ServiceHandle,
     executor: BackupExecutor,
     artifact: ArtifactRef,
-    _opts: RestoreOpts,
+    opts: RestoreOpts,
   ): Promise<void> {
     const restoreCommand =
       (artifact.metadata.restoreCommand as string | null) ?? null;
@@ -110,7 +104,7 @@ class CustomCommandProducerImpl implements BackupProducer {
       ["sh", "-c", restoreCommand],
       body,
       // Ceiling from the catalog, so the number is not a per-producer literal.
-      { timeoutMs: payloadSpec("custom_command").restoreTimeoutMs },
+      { timeoutMs: payloadSpec("custom_command").restoreTimeoutMs, signal: opts.signal },
     );
     if (exit.code !== 0) {
       throw new Error(

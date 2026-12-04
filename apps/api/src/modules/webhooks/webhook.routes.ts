@@ -19,7 +19,7 @@ import { secureRouter } from "../../lib/secure-router";
 import { handleWebhook } from "./webhook.controller";
 import { webhookRawBody } from "./webhook.middleware";
 import { triggerHook as triggerIncomingHook } from "../incoming-webhooks/incoming.controller";
-import { triggerBackupViaWebhook } from "../backups/triggers/webhook";
+import { triggerBackupViaWebhook } from "@repo/platform/engine/modules/backups/triggers/webhook";
 
 const r = secureRouter(new Hono(), {
   module: "webhooks",
@@ -65,11 +65,11 @@ r.public(
   },
 );
 
-/** Signed provider webhooks (GitHub) — HMAC/signature verified in the handler. */
+/** Signed Git provider webhooks — HMAC/signature verified in the handler. */
 r.public(
   "post",
   "/:provider",
-  { ...PUBLIC, reason: "Provider webhook (GitHub) - HMAC/signature verified in handler" },
+  { ...PUBLIC, reason: "Git provider webhook signature verified in handler" },
   bodyCap,
   webhookRawBody,
   handleWebhook,

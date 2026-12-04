@@ -1,12 +1,15 @@
-import { api } from "./client";
+import { api, type RequestOptions } from "./client";
+import type { ComposeChanges, DeploymentPage, ListDeploymentsInput } from "@repo/contracts";
 import { endpoints } from "./endpoints";
 import type {
   StackId,
   ComposeAdvanced,
+  ComposeEnvironmentMeta,
   RoutingConfig,
   OpenshipResourceTier,
   OpenshipReadiness,
   WorkloadType,
+  StackRole,
 } from "@repo/core";
 import type {
   CloudResourceTier,
@@ -55,9 +58,11 @@ export interface RestorePlanUI {
   reason?: string;
 }
 
-export type PrepareProjectSource =
+export type PrepareProjectSource = { projectId?: string; includeEnv?: boolean; rootDirectory?: string } & (
   | {
-      source?: "github";
+      source?: "git" | "github";
+      provider?: string;
+      serverId?: string;
       owner: string;
       repo: string;
       branch?: string;
@@ -73,7 +78,7 @@ export type PrepareProjectSource =
       composePath?: string;
       /** Env already configured for this deploy, for compose interpolation. */
       env?: Record<string, string>;
-    };
+    });
 
 export interface PrepareComposeService {
   /** Set only when this service was hydrated from a PERSISTED row (an edit / redeploy
@@ -86,23 +91,13 @@ export interface PrepareComposeService {
   dockerfile?: string;
   buildArgs?: Record<string, string | null>;
   ports: string[];
+  /** Container ports from the compose file's `expose:` — not published to the host. */
+  expose?: string[];
   dependsOn: string[];
   environment: Record<string, string>;
-  environmentMeta?: Record<
-    string,
-    {
-      source: "env-file" | "default" | "missing" | "interpolated";
-      variable?: string;
-      defaultValue?: string;
-      resolvedValue: string;
-      expression?: string;
-      /** The compose file marks this row mandatory (`${VAR:?…}`) and at least
-       *  one referenced variable is unresolved. */
-      required?: boolean;
-      /** Names referenced by an embedded expression that still need a value. */
-      unresolvedVariables?: string[];
-    }
-  >;
+  /** Parser-owned expressions; preview values are not a replacement for their source. */
+  environmentTemplates?: Record<string, string>;
+  environmentMeta?: Record<string, ComposeEnvironmentMeta>;
   volumes: string[];
   command?: string;
   restart?: string;
@@ -112,10 +107,9 @@ export interface PrepareComposeService {
   domain?: string;
   customDomain?: string;
   domainType?: "free" | "custom";
-  /** Multi-route: additional public routes (one per port). Reuses the shared
-   *  PublicEndpoint shape so the routing card edits them directly; entry[0]
-   *  mirrors the scalar exposedPort/domain above. */
-  publicEndpoints?: PublicEndpoint[];
+  /** Source scans and saved rows may carry numeric ports. Normalize these to
+   * UI endpoints before editing or serializing a deployment request. */
+  publicEndpoints?: Array<Omit<Partial<PublicEndpoint>, "port"> & { port?: number | string | null }>;
 }
 
 export interface PrepareAppConfig {
@@ -127,6 +121,8 @@ export interface PrepareAppConfig {
   installCommand: string;
   startCommand: string;
   buildImage: string;
+  runtimeVersion?: string | null;
+  runtimeImage?: string | null;
   outputDirectory: string;
   rootDirectory: string;
   productionPaths: string[];
@@ -139,6 +135,16 @@ export type PrepareSingleAppCandidate = PrepareAppConfig;
 
 /** One deployable sub-app discovered inside a monorepo. */
 export interface PrepareMonorepoApp {
+  suggested?: boolean;
+  enabled?: boolean;
+  exposed?: boolean;
+  environment?: Record<string, string>;
+  publicEndpoints?: Array<{
+    port?: number;
+    domain?: string;
+    customDomain?: string;
+    domainType?: string;
+  }>;
   id: string;
   name: string;
   rootDirectory: string;
@@ -176,15 +182,20 @@ export interface PrepareProjectResponse extends PrepareAppConfig {
     clone_url?: string;
     html_url?: string;
     branches?: Array<{ name: string }>;
+    branches_has_more?: boolean;
   };
   singleAppCandidate?: PrepareSingleAppCandidate;
   /** The compose path this scan used (request value, or the one openship.json
    *  declared). Absent when the root was detected normally. */
   composePath?: string;
+  composeRevision?: string;
+  composeChanges?: ComposeChanges;
   services?: PrepareComposeService[];
   monorepoApps?: PrepareMonorepoApp[];
   monorepoWorkspace?: PrepareMonorepoWorkspace;
   rootEnv?: Record<string, string>;
+  /** Names explicitly declared under openship.json `env` (values stay masked). */
+  openshipEnvKeys?: string[];
   /** Routing config parsed from the repo's vercel.json (persisted on the project). */
   routing?: RoutingConfig;
   // ── Declared overlay (repo-root openship.json) — present only when the repo
@@ -218,6 +229,12 @@ export interface PrepareProjectResponse extends PrepareAppConfig {
    * common case) leaves it off, which is also what the pipeline does.
    */
   readiness?: OpenshipReadiness;
+  /** Ordered commands required before activating a single-app release. */
+  releaseCommands?: string[] | null;
+  /** Declared runtime roles; absent means web only, a declared [] means none. */
+  roles?: StackRole[] | null;
+  /** Source-scan suggestions; enabling roles requires an explicit selection. */
+  rolePresets?: StackRole[] | null;
   /**
    * What the repo's openship.json parse refused (#641). Advisory — the deploy
    * runs either way, on the fields that did parse. Reaches the wizard without a
@@ -235,11 +252,18 @@ export interface PrepareProjectResponse extends PrepareAppConfig {
 
 export const deployApi = {
   /** List all deployments for the authenticated user */
-  getAll: (opts?: { page?: number; perPage?: number }) =>
-    api.get<any>(endpoints.deploy.list, { params: opts }),
+  getAll: (opts?: ListDeploymentsInput, signal?: AbortSignal) =>
+    api.get<DeploymentPage>(endpoints.deploy.list, { params: opts, signal }),
 
   /** Cancel a deployment */
-  cancel: (id: string) => api.post<any>(endpoints.deploy.cancel(id)),
+  cancel: (id: string) =>
+    api.post<{
+      success: boolean;
+      pending: boolean;
+      status: "cancelling" | "cancelled";
+      message: string;
+      error?: string;
+    }>(endpoints.deploy.cancel(id)),
 
   /** Delete a deployment */
   deleteDeployment: (id: string) => api.delete<any>(endpoints.deploy.delete(id)),
@@ -255,7 +279,7 @@ export const deployApi = {
    *  single-app, or the service id for a compose service) so it won't re-nag
    *  after a refresh. */
   skipPortCheck: (id: string, target: number | string) =>
-    api.post<any>(endpoints.deploy.skipPortCheck(id), { target }),
+    api.post<{ success: boolean }>(endpoints.deploy.skipPortCheck(id), { target }),
 
   /** Live, on-demand port-reachability audit of a PROJECT's active deployment
    *  (advisory) — powers the Domains tab's "port not reachable" hint. */
@@ -286,7 +310,7 @@ export const deployApi = {
    *  rollback artifact has been pruned). Omitting it (or passing false)
    *  rebuilds against the latest commit on the branch — the default
    *  "redeploy" semantic. */
-  redeploy: (id: string, opts?: { useExistingCommit?: boolean }) =>
+  redeploy: (id: string, opts?: { useExistingCommit?: boolean; composeRevision?: string }) =>
     api.post<any>(`deployments/${id}/redeploy`, opts ?? {}),
 
   /**
@@ -310,6 +334,7 @@ export const deployApi = {
      *  pull, no rebuild. Recreates env-changed services from their existing
      *  images. */
     refresh?: boolean;
+    composeRevision?: string;
   }) =>
     // Longer timeout than the 15s default: the trigger does synchronous git/DNS
     // pre-work (and proxies to the SaaS for cloud projects) before returning the
@@ -323,9 +348,12 @@ export const deployApi = {
   /** Create deployment + build session for an existing project */
   buildAccess: (payload: {
     projectId: string;
+    composeRevision?: string;
     branch?: string;
     environment?: string;
     envVars?: Record<string, string>;
+    /** Masked root .env rows explicitly selected for trusted server-side import. */
+    sourceEnvKeys?: string[];
     publicEndpoints?: Array<{
       port?: string;
       targetPath?: string;
@@ -334,7 +362,7 @@ export const deployApi = {
       domainType: "free" | "custom";
     }>;
     buildStrategy?: "server" | "local";
-    deployTarget?: "local" | "server" | "cloud";
+    deployTarget?: "local" | "server" | "cloud" | "cluster";
     serverId?: string;
     /** Folder-upload deploy: adopt the uploaded source (workspace / staging dir). */
     uploadSessionId?: string;
@@ -368,15 +396,15 @@ export const deployApi = {
   }) => api.post<any>(endpoints.deploy.buildAccess, payload),
 
   /** Poll build status */
-  getBuildStatus: (deploymentId: string) =>
-    api.get<any>(endpoints.deploy.buildStatus(deploymentId)),
+  getBuildStatus: (deploymentId: string, options?: RequestOptions) =>
+    api.get<any>(endpoints.deploy.buildStatus(deploymentId), options),
 
   /** Start a build by deployment ID */
   buildStart: (deployment_id: string) => api.post<any>(endpoints.deploy.buildStart(deployment_id)),
 
   /** Re-deploy an existing deployment */
-  buildRedeploy: (deployment_id: string) =>
-    api.post<any>(endpoints.deploy.buildRedeploy(deployment_id)),
+  buildRedeploy: (deployment_id: string, options?: { reuseBuild?: boolean; composeRevision?: string }) =>
+    api.post<any>(endpoints.deploy.buildRedeploy(deployment_id), options),
 
   /** Check SSL certificate status for a domain */
   sslStatus: (domain: string) => api.post<any>(endpoints.deploy.sslStatus, { domain }),

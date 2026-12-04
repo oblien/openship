@@ -1,3 +1,5 @@
+import { observedAllSettled, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { refreshMailCertificate } from "@repo/platform/engine/modules/mail/mail-certificate.service";
 /**
  * Mail setup controller - HTTP endpoints for the iRedMail setup wizard.
  *
@@ -28,29 +30,31 @@ import type { Context } from "hono";
 import type { SSEStreamingApi } from "hono/streaming";
 import crypto from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
-import { buildMailBackupPayload } from "./admin/backup-plan";
+import { mailBackupFlags } from "@repo/platform/engine/modules/mail/backup-plan";
 // The mail server is one more backup SOURCE in the general system, so its policy
 // goes through the same cron validation + schedule registration as a project's.
-import { syncPolicySchedule, validateCronExpression } from "../backups/triggers/cron";
+import { syncPolicySchedule, validateCronExpression } from "@repo/platform/engine/modules/backups/triggers/cron";
 import { streamSSE } from "../../lib/sse";
 import { requestTag } from "../../middleware/error-handler";
-import { invalidatePlatformTransport } from "../../lib/mail";
-import { env } from "../../config";
-import { safeErrorMessage, DEFAULT_RETAIN_COUNT, mailHostname } from "@repo/core";
-import { sshManager } from "../../lib/ssh-manager";
+import { invalidatePlatformTransport } from "@repo/platform/engine/lib/mail";
+import { env } from "@repo/platform/engine/config/index";
+import { safeErrorMessage, DEFAULT_RETAIN_COUNT, mailHostname, publishedMailHostname } from "@repo/core";
+import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
 import { repos } from "@repo/db";
 import { getRequestContext, type RequestContext } from "../../lib/request-context";
-import { permission } from "../../lib/permission";
+import { authorization, permission } from "../../lib/permission";
+import { applyOperationContext } from "../../lib/operation-context";
 // Shared org-scope guard (single implementation in controller-helpers) —
 // the mail stack gives SSH-level reach into the box, so a cross-org
 // serverId here is the same severity as the terminal hole.
-import { isServerInOrg } from "../../lib/controller-helpers";
-import type { CommandExecutor } from "@repo/adapters";
-import { pinnedEdgeImage } from "../../lib/edge-image";
-import { pinnedMailImage } from "../../lib/mail-image";
-import { deliverManagedImage } from "../../lib/deliver-managed-image";
+import { isServerInOrg } from "@repo/platform/engine/lib/resource-access";
+import { detectMailEngine, type CommandExecutor } from "@repo/adapters";
+import { pinnedEdgeImage } from "@repo/platform/engine/lib/edge-image";
+import { pinnedMailImage } from "@repo/platform/engine/lib/mail-image";
+import { deliverManagedImage } from "@repo/platform/engine/lib/deliver-managed-image";
 import {
   MAIL_SETUP_STEPS,
+  publicMailStepResult,
   TOTAL_STEPS,
   STEP_RUNNERS,
   STEP_TIMEOUT_MS,
@@ -58,24 +62,27 @@ import {
   type StepResult,
   type StepLogger,
   type BasicStepFn,
+  type stepDkimKeys,
   type InstallerStepFn,
   type SslStepFn,
   type IRedMailConfig,
-} from "./mail.service";
+} from "@repo/platform/engine/modules/mail/mail.service";
 import { checkMailDelivery } from "./mail-delivery.service";
-import { checkMailHealth, mailIsServing, MAIL_COMPONENTS } from "./mail-health.service";
-import { resolveMailEngine, resolveMailFlavor } from "./mail-engine";
+import { checkMailHealth, mailIsServing, MAIL_COMPONENTS } from "@repo/platform/engine/modules/mail/mail-health.service";
+import { checkMailPortReachability } from "@repo/platform/engine/modules/mail/mail-port-reachability.service";
 import { updatePostmasterPassword } from "./mail-credentials.service";
 import { reserveMailSetup } from "./mail-setup-lease";
 import { preflightMailSetup } from "./mail-setup-preflight";
-import { applyRelayToState } from "./admin/outbound-relay.service";
+import { applyRelayToState } from "@repo/platform/engine/modules/mail/admin/outbound-relay.service";
+import { ensureOpenshipPlatformMailbox } from "@repo/platform/engine/modules/mail/admin/platform-mailbox.service";
 // The webmail is an ordinary project: its status is resolved from the DB, not
 // from this server's state file.
 import {
   resolveLinkedWebmailProject,
+  listWebmailRecoveryCandidates,
   resolveWebmailSummary,
   type WebmailSummary,
-} from "./webmail/webmail-install.service";
+} from "@repo/platform/engine/modules/mail/webmail/webmail-install.service";
 import {
   readState,
   writeState,
@@ -87,7 +94,7 @@ import {
   appendLog,
   type MailServerState,
   type MailSessionLogLine,
-} from "./mail-state";
+} from "@repo/platform/engine/modules/mail/mail-state";
 
 // ─── In-memory pointer to the currently-running install ──────────────────────
 
@@ -103,6 +110,22 @@ interface ActiveSession {
 }
 
 let active: ActiveSession | null = null;
+
+/**
+ * `finishedAt` is the durable terminal-success marker written by the setup
+ * version that performed the install. New validation steps must not demote an
+ * already-finished legacy server to "Incomplete" merely because that old state
+ * file cannot contain their step ids. Starting setup again clears `finishedAt`,
+ * so the current run still has to execute every current step before completion.
+ */
+function setupStateIsComplete(state: MailServerState): boolean {
+  return Boolean(state.finishedAt) || (
+    MAIL_SETUP_STEPS.length > 0 &&
+    MAIL_SETUP_STEPS.every(
+      (step) => state.completedSteps[String(step.id)]?.success === true,
+    )
+  );
+}
 
 // ─── Status rendering ────────────────────────────────────────────────────────
 
@@ -132,8 +155,9 @@ function statusFromState(
 
   const stepStatuses = MAIL_SETUP_STEPS.map((step) => {
     const result = state.completedSteps[String(step.id)];
+    const completedByEarlierVersion = !result && Boolean(state.finishedAt);
     let status: "pending" | "running" | "completed" | "failed" | "skipped" = "pending";
-    if (result?.success) status = "completed";
+    if (result?.success || completedByEarlierVersion) status = "completed";
     else if (result && !result.success) status = "failed";
     else if (runningStep === step.id) status = "running";
 
@@ -141,8 +165,12 @@ function statusFromState(
       ...step,
       status,
       message: result?.message,
-      warning: result?.warning,
-      data: result?.data,
+      warning:
+        result?.warning ??
+        (completedByEarlierVersion && step.key === "verify_reachability"
+          ? "This server was installed before public-port verification was recorded. The Health tab checks it live."
+          : undefined),
+      data: result && publicMailStepResult(result).data,
     };
   });
 
@@ -151,12 +179,13 @@ function statusFromState(
   // convenience; that's gone. Operators reset via the Change flow whenever
   // they need a known password; the SSHA512 hash in vmail.mailbox is the
   // only source of truth.
-  const credentials = state.domain
+  const mailHost = state.domain ? publishedMailHostname(state.domain, state.dnsRecords) : undefined;
+  const credentials = mailHost
     ? {
         username: `postmaster@${state.domain}`,
-        smtpHost: mailHostname(state.domain),
+        smtpHost: mailHost,
         smtpPort: 587,
-        imapHost: mailHostname(state.domain),
+        imapHost: mailHost,
         imapPort: 993,
       }
     : undefined;
@@ -218,6 +247,7 @@ function buildPtrPayload(
 
 /** Step ID we'd resume from on retry - first step missing or failed. */
 function deriveCurrentStep(state: MailServerState): number {
+  if (state.finishedAt) return TOTAL_STEPS;
   for (const step of MAIL_SETUP_STEPS) {
     const r = state.completedSteps[String(step.id)];
     if (!r || !r.success) return step.id;
@@ -241,8 +271,8 @@ export async function getSteps(c: Context) {
  * GET /mail/status?serverId=… - render the on-server state file as a status.
  *
  * If `serverId` is missing, returns the "no install" shell so the welcome
- * form still works. If the server is unreachable or the state file is
- * missing, returns "no install" - same shell.
+ * form still works. A confirmed missing state file returns the same shell;
+ * an unavailable read returns 503 because the installation is unknown.
  */
 export async function getStatus(c: Context) {
   if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
@@ -268,26 +298,38 @@ export async function getStatus(c: Context) {
   // resolved BEFORE the SSH probe and independent of it. An unreachable mail
   // server must not make a deployed webmail vanish from the page, and a
   // mid-build one still has to link to its logs.
-  const mailRecord = await repos.mailServer.get(serverId).catch(() => undefined);
+  const mailRecord = await repos.mailServer.get(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller"); return undefined; });
   const webmail = mailRecord?.domain
     ? await resolveWebmailSummary(ctx.organizationId, {
         serverId,
         domain: mailRecord.domain,
         webmailProjectId: mailRecord.webmailProjectId ?? null,
-      }).catch(() => undefined)
+      }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller"); return undefined; })
     : undefined;
 
   try {
     // One connection answers both questions: what HAS been installed (the state
-    // file) and what is actually there RIGHT NOW (the engine topology). The probe
-    // is memoized per executor and only runs on a box that has a state file, so
-    // this is two execs on a connection we were opening anyway — and it's what
+    // file) and what is actually there RIGHT NOW (the engine topology). Live
+    // status uses the shared detector directly: a cached topology's running bit
+    // cannot establish current health. It only runs for an existing state file.
+    // Both reads share the connection we were opening anyway — and it's what
     // lets the admin panel say "the engine is stopped, here's the fix" instead of
     // letting every tab discover it as a 409 of its own.
+    if (mailRecord?.webmailProjectId && !webmail) {
+      throw new Error("Could not resolve the mail server's linked webmail project.");
+    }
+    const webmailRecoveryCandidates = !webmail && mailRecord?.domain
+      ? await listWebmailRecoveryCandidates(ctx, mailRecord)
+      : undefined;
     const probed = await sshManager.withExecutor(serverId, async (executor) => {
-      const found = await readState(executor);
-      const engine = found ? await resolveMailEngine(executor).catch(() => null) : null;
-      return { state: found, engine };
+      const found = await readState(executor, { strict: true });
+      let observationError: string | undefined;
+      const engine = found ? await detectMailEngine(executor).catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller");
+        observationError = "Openship could not check the mail engine. Its current health is unknown.";
+        return null;
+      }) : null;
+      return { state: found, engine, observationError };
     });
     let state = probed.state;
     // Older state files (pre-IP-detection) don't carry A/AAAA records.
@@ -298,17 +340,21 @@ export async function getStatus(c: Context) {
     }
     return c.json({
       ...statusFromState(state, serverId, webmail),
+      ...(webmailRecoveryCandidates ? { webmailRecoveryCandidates } : {}),
       // OMITTED, never nulled, when the probe couldn't conclude: absence means
       // "we didn't look", and the dashboard banner must never claim an engine is
       // missing off a failed read.
       ...(probed.engine
         ? { engine: { flavor: probed.engine.flavor, running: probed.engine.running } }
         : {}),
+      ...(probed.observationError ? { observationError: probed.observationError } : {}),
     });
-  } catch {
-    // SSH unreachable - treat as no-state. The dashboard handles this
-    // gracefully and shows the empty form.
-    return c.json(statusFromState(null, serverId, webmail));
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller");
+    return c.json({
+      code: "MAIL_STATUS_UNAVAILABLE",
+      message: "Openship could not read this mail server's status. Its health is unknown. Check the connection and retry.",
+    }, 503);
   }
 }
 
@@ -352,13 +398,10 @@ export async function listMailServers(c: Context) {
         try {
           const state = await sshManager.withExecutor(s.id, (exec) => readState(exec));
           if (!state?.domain) return null;
-          const completed =
-            MAIL_SETUP_STEPS.length > 0 &&
-            MAIL_SETUP_STEPS.every(
-              (step) => state.completedSteps[String(step.id)]?.success === true,
-            );
+          const completed = setupStateIsComplete(state);
           return { serverId: s.id, domain: state.domain, completed };
-        } catch {
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller");
           return null;
         }
       }),
@@ -372,9 +415,9 @@ export async function listMailServers(c: Context) {
           installedAt: found.completed ? new Date() : null,
         });
       } catch (err) {
-        console.warn(
+        errorDiagnostics.warn("api/modules/mail/mail.controller",
           "[mail] backfill upsert failed:",
-          safeErrorMessage(err),
+          safeErrorMessage(err), err,
         );
       }
     }
@@ -446,22 +489,17 @@ export async function scanMailInstall(c: Context) {
         state: await readState(exec),
       }),
     );
-    const installComplete =
-      !!state &&
-      MAIL_SETUP_STEPS.length > 0 &&
-      MAIL_SETUP_STEPS.every(
-        (step) => state.completedSteps[String(step.id)]?.success === true,
-      );
+    const installComplete = !!state && setupStateIsComplete(state);
     // Informational: does openship already manage a webmail for this server?
     // Read from the DB, since the webmail is a project — a re-adopted box whose
     // openship DB was rebuilt correctly reads "not deployed": the container may
     // still be running, but nothing here manages or can redeploy it.
-    const mailRecord = await repos.mailServer.get(serverId).catch(() => undefined);
+    const mailRecord = await repos.mailServer.get(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller"); return undefined; });
     const webmailProject = await resolveLinkedWebmailProject(
       ctx.organizationId,
       serverId,
       mailRecord?.webmailProjectId ?? null,
-    ).catch(() => null);
+    ).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller"); return null; });
     return c.json({
       serverId,
       iredmailInstalled,
@@ -473,6 +511,7 @@ export async function scanMailInstall(c: Context) {
       adoptable: iredmailInstalled || !!state?.domain,
     });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/mail.controller");
     return c.json({ error: `Scan failed: ${safeErrorMessage(err)}` }, 502);
   }
 }
@@ -519,11 +558,7 @@ export async function adoptMailServer(c: Context) {
         404,
       );
     }
-    const installComplete =
-      MAIL_SETUP_STEPS.length > 0 &&
-      MAIL_SETUP_STEPS.every(
-        (step) => state.completedSteps[String(step.id)]?.success === true,
-      );
+    const installComplete = setupStateIsComplete(state);
     // Mark it installed when the stack is actually LIVE, not only when every
     // current step id is recorded success. An adopted server set up by an
     // older openship (or with step-id drift) has a running iRedMail stack but
@@ -537,6 +572,7 @@ export async function adoptMailServer(c: Context) {
     });
     return c.json({ success: true, serverId, domain, completed });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/mail.controller");
     return c.json({ error: `Adopt failed: ${safeErrorMessage(err)}` }, 502);
   }
 }
@@ -562,7 +598,8 @@ async function augmentStateWithHostRecords(
   let server;
   try {
     server = await repos.server.get(serverId);
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller");
     return state;
   }
   if (!server?.sshHost) return state;
@@ -611,10 +648,10 @@ async function resolveHostIPs(
 
   // Hostname - resolve both families independently. allSettled so a
   // missing AAAA doesn't kill the whole lookup.
-  const [v4, v6] = await Promise.allSettled([
+  const [v4, v6] = await observedAllSettled([
     dnsLookup(host, { family: 4 }),
     dnsLookup(host, { family: 6 }),
-  ]);
+  ], "api/modules/mail/mail.controller");
   return {
     ipv4: v4.status === "fulfilled" ? v4.value.address : null,
     ipv6: v6.status === "fulfilled" ? v6.value.address : null,
@@ -663,7 +700,7 @@ function validateSetupConfig(config: IRedMailConfig | undefined): string | null 
 /**
  * POST /mail/setup - start (or resume) the mail setup wizard.
  *
- * Body: { serverId: string, domain: string, startStep?: number, config?: IRedMailConfig }
+ * Body: { serverId, domain, startStep?, config?, outboundDelivery?: "direct" | "relay" }
  *
  * Returns an SSE stream with events:
  *   - step_start    { stepId, key, label }
@@ -678,11 +715,15 @@ function validateSetupConfig(config: IRedMailConfig | undefined): string | null 
 export async function startSetup(c: Context) {
   if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
 
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   const domain = body.domain as string | undefined;
   const startStep = Math.max(1, Math.min(TOTAL_STEPS, Number(body.startStep) || 1));
   const config = body.config as IRedMailConfig | undefined;
+  const outboundDelivery = body.outboundDelivery ?? "direct";
+  if (outboundDelivery !== "direct" && outboundDelivery !== "relay")
+    return c.json({ error: "Invalid outbound delivery mode" }, 400);
+
 
   if (!serverId) {
     return c.json({ error: "serverId is required" }, 400);
@@ -736,9 +777,9 @@ export async function startSetup(c: Context) {
     reservation = await reserveMailSetup(serverId, domain);
   } catch (err) {
     if (active === session) active = null;
-    console.error(
+    errorDiagnostics.error("api/modules/mail/mail.controller",
       "[mail] failed to reserve mail-server setup:",
-      safeErrorMessage(err),
+      safeErrorMessage(err), err,
     );
     return c.json(
       { error: "Could not reserve mail setup. Please try again." },
@@ -787,6 +828,7 @@ export async function startSetup(c: Context) {
         state = makeFreshState(serverId, domain);
       }
     } catch (err) {
+      observeCaughtError(err, "api/modules/mail/mail.controller");
       await fail(
         `Could not read state from server: ${err instanceof Error ? err.message : "ssh error"}`,
       );
@@ -811,7 +853,9 @@ export async function startSetup(c: Context) {
       }
       stream
         .writeSSE({ event: "log", data: JSON.stringify({ stepId, level, message }) })
-        .catch(() => {});
+        .catch((diagnosticFailure) => {
+          observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller");
+        });
     };
 
     /**
@@ -836,7 +880,7 @@ export async function startSetup(c: Context) {
       await repos.mailServer
         .setResumeStep(serverId, state.resumeStep ?? null)
         .catch((err) =>
-          console.warn("[mail] setResumeStep failed:", safeErrorMessage(err)),
+          errorDiagnostics.warn("api/modules/mail/mail.controller", "[mail] setResumeStep failed:", safeErrorMessage(err), err),
         );
     };
 
@@ -845,21 +889,10 @@ export async function startSetup(c: Context) {
       // as in-progress immediately, not "pending".
       await persist();
 
-      // ── PTR gate ──────────────────────────────────────────────────
-      //
-      // Runs BEFORE the loop, so it fires when the user resumes from step 7+
-      // (request_ssl) with DNS acknowledged but PTR not yet. The flow is:
-      //   1. Step 6 (dkim_keys) emits dns_pending → user clicks "I've set DNS" →
-      //      ack endpoint flips dnsAcknowledged → resume with startStep=7
-      //   2. Pre-loop check below: dnsAck=true, ptrAck=false → emit
-      //      ptr_pending → halt
-      //   3. User clicks "I've set PTRs" → ack flips ptrAck → resume with
-      //      startStep=7 → pre-loop check passes → loop runs request_ssl
-      //
-      // The `startStep > 6` guard prevents the gate from firing when the user
-      // resumes from an earlier step — the loop re-runs dkim_keys and re-issues
-      // dns_pending, which is the right order.
+      // Direct SMTP delivery uses this host's public IP. Managed workers use the
+      // relay's egress IP and can proceed to TLS without acknowledging a local PTR.
       if (
+        outboundDelivery === "direct" &&
         startStep > 6 &&
         state.dnsRecords &&
         state.dnsAcknowledged &&
@@ -937,6 +970,10 @@ export async function startSetup(c: Context) {
                 return (runner as InstallerStepFn)(executor, domain, log, installerConfig);
               });
             }
+            if (stepDef.key === "dkim_keys") {
+              return sshManager.withExecutor(serverId, executor =>
+                (runner as typeof stepDkimKeys)(executor, domain, log, state.dnsRecords));
+            }
             if (stepDef.key === "request_ssl") {
               // Issues through `platform.ssl`, which is resolved per SERVER — so
               // unlike every other step this one needs the server's identity, not
@@ -968,23 +1005,17 @@ export async function startSetup(c: Context) {
             ),
           ]);
         } catch (err) {
+          observeCaughtError(err, "api/modules/mail/mail.controller");
           const message = err instanceof Error ? err.message : "Step execution failed";
           result = { stepId, success: false, message };
           log(stepId, "error", message);
         }
 
-        state = recordStep(state, {
-          stepId: result.stepId,
-          success: result.success,
-          message: result.message,
-          warning: result.warning,
-          data: result.data,
-        });
+        const publicResult = publicMailStepResult(result);
+        state = recordStep(state, publicResult);
 
-        // The deploy step returns generated DB passwords - persist so a re-run
-        // reuses the same values the engine's first boot wrote into its configs.
-        if (stepDef.key === "deploy_engine" && result.data?.secrets) {
-          state = mergeSecrets(state, result.data.secrets as Record<string, string>);
+        if (stepDef.key === "deploy_engine" && result.setupSecrets) {
+          state = mergeSecrets(state, result.setupSecrets);
         }
 
         // ...and which engine image + container it brought up, so the dashboard can
@@ -1001,7 +1032,7 @@ export async function startSetup(c: Context) {
 
         await stream.writeSSE({
           event: "step_done",
-          data: JSON.stringify(result),
+          data: JSON.stringify(publicResult),
         });
 
         // DKIM step: broadcast records + hold-and-continue gate
@@ -1056,9 +1087,9 @@ export async function startSetup(c: Context) {
       try {
         await repos.mailServer.markInstalled(serverId, domain);
       } catch (err) {
-        console.warn(
+        errorDiagnostics.warn("api/modules/mail/mail.controller",
           "[mail] failed to stamp installedAt on mail-server record:",
-          safeErrorMessage(err),
+          safeErrorMessage(err), err,
         );
       }
 
@@ -1068,13 +1099,7 @@ export async function startSetup(c: Context) {
       // the wizard's terminal success state; the operator (or the first
       // sendTestEmail call) will trigger ensureOpenshipPlatformMailbox again
       // later via its on-demand backfill path.
-      //
-      // Dynamic import mirrors the pattern domains.service.ts uses to dodge a
-      // load-time cycle (mail-state ↔ mail.controller ↔ admin services).
       try {
-        const { ensureOpenshipPlatformMailbox } = await import(
-          "./admin/platform-mailbox.service"
-        );
         // Clear any cached "platform mailbox unavailable" marker from BEFORE the
         // install finished — otherwise the send path keeps skipping this server
         // for the rest of the failure window right after a successful install.
@@ -1088,7 +1113,7 @@ export async function startSetup(c: Context) {
           }),
         });
       } catch (err) {
-        console.warn(
+        errorDiagnostics.warn("api/modules/mail/mail.controller",
           `[mail.install] ensureOpenshipPlatformMailbox failed for ${serverId}:`,
           err,
         );
@@ -1113,11 +1138,13 @@ export async function startSetup(c: Context) {
         }),
       });
     } catch (err) {
+      observeCaughtError(err, "api/modules/mail/mail.controller");
       const message = err instanceof Error ? err.message : "Setup failed";
       await fail(message);
       try {
         await halt({ errorMessage: message });
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller");
         active = null;
       }
     }
@@ -1180,7 +1207,7 @@ export async function cancelSetup(c: Context) {
 export async function acknowledgeDns(c: Context) {
   if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
 
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
 
@@ -1203,6 +1230,7 @@ export async function acknowledgeDns(c: Context) {
       }
     });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/mail.controller");
     return c.json(
       { error: err instanceof Error ? err.message : "DNS acknowledge failed" },
       400,
@@ -1228,7 +1256,7 @@ export async function acknowledgeDns(c: Context) {
 export async function acknowledgePtr(c: Context) {
   if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
 
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
 
@@ -1251,6 +1279,7 @@ export async function acknowledgePtr(c: Context) {
       }
     });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/mail.controller");
     return c.json(
       { error: err instanceof Error ? err.message : "PTR acknowledge failed" },
       400,
@@ -1271,7 +1300,7 @@ export async function acknowledgePtr(c: Context) {
 export async function resetSetup(c: Context) {
   if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
 
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
 
@@ -1293,6 +1322,7 @@ export async function resetSetup(c: Context) {
   try {
     await sshManager.withExecutor(serverId, (executor) => clearState(executor));
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/mail.controller");
     return c.json(
       { error: err instanceof Error ? err.message : "Reset failed" },
       500,
@@ -1305,9 +1335,9 @@ export async function resetSetup(c: Context) {
   try {
     await repos.mailServer.remove(serverId);
   } catch (err) {
-    console.warn(
+    errorDiagnostics.warn("api/modules/mail/mail.controller",
       "[mail] failed to drop mail-server record after reset:",
-      safeErrorMessage(err),
+      safeErrorMessage(err), err,
     );
   }
   return c.json({ ok: true });
@@ -1396,7 +1426,7 @@ export async function saveMailBackupPolicy(c: Context) {
     return c.json({ error: "Mail server is not registered / has no domain" }, 404);
   }
 
-  const body = (await c.req.json().catch(() => ({}))) as {
+  const body = (await c.req.json()) as {
     destinationId?: string;
     messageData?: boolean;
     keys?: boolean;
@@ -1407,20 +1437,25 @@ export async function saveMailBackupPolicy(c: Context) {
   if (!body.destinationId) {
     return c.json({ error: "destinationId is required" }, 400);
   }
+  if ((body.messageData !== undefined && typeof body.messageData !== "boolean") ||
+      (body.keys !== undefined && typeof body.keys !== "boolean")) {
+    return c.json({ error: "messageData and keys must be booleans" }, 400);
+  }
   const destination = await repos.backupDestination.findById(body.destinationId);
   if (!destination || destination.organizationId !== ctx.organizationId) {
     return c.json({ error: "Destination not found" }, 404);
   }
 
-  const messageData = body.messageData === true;
-  const keys = body.keys !== false; // default: include keys/secrets
-  // The produce/restore shell is baked HERE and executed later by the generic
-  // custom_command producer, which has no mail knowledge — so the topology has to be
-  // resolved at build time. A containerized engine keeps Postgres in a sidecar and the
-  // `vmail` user only inside the engine, and the old plan issued `sudo -u postgres` and
-  // `chown vmail` on the host, where neither exists (GH-563).
-  const flavor = await resolveMailFlavor(serverId);
-  const payload = buildMailBackupPayload(mailRow.domain, { messageData, keys }, flavor);
+  const existing = await repos.backupPolicy.findActiveByMailServer(serverId);
+  const savedFlags = mailBackupFlags(existing?.payloadConfig);
+  const messageData = body.messageData ?? savedFlags.messageData;
+  const keys = body.keys ?? savedFlags.keys;
+  // A mail policy stores intent; the worker resolves the current topology and
+  // builds the archive commands once per run through the shared mail lifecycle.
+  const payload = {
+    payloadKind: "custom_command" as const,
+    payloadConfig: { mail: { messageData, keys } },
+  };
 
   const cronExpression =
     typeof body.cronExpression === "string" && body.cronExpression.trim()
@@ -1435,8 +1470,6 @@ export async function saveMailBackupPolicy(c: Context) {
       return c.json({ error: `Invalid schedule: ${check.reason ?? "unknown"}` }, 400);
     }
   }
-
-  const existing = await repos.backupPolicy.findActiveByMailServer(serverId);
 
   // Omitted vs explicit-null, the same distinction `createPolicy` draws for
   // project policies (backup.service.ts) — and it has to be drawn here because
@@ -1521,15 +1554,13 @@ export async function listMailBackupRuns(c: Context) {
  *
  * Body: { serverId: string, password: string }
  *
- * Hashes via doveadm, UPDATEs `vmail.mailbox`, mirrors the cleartext into
- * the on-server state file so the dashboard's Credentials card refreshes
- * cleanly. Refuses if a setup is currently running against the same server
- * (would race with the installer's own writes to that row).
+ * Updates the Dovecot hash and the private setup state. A running installation
+ * must finish before rotation can update the same account.
  */
 export async function setPostmasterPassword(c: Context) {
   if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
 
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   const password = body.password as string | undefined;
 
@@ -1546,13 +1577,12 @@ export async function setPostmasterPassword(c: Context) {
     return c.json({ error: pwError }, 400);
   }
 
-  // Primary gate: rotating the postmaster password is destructive (admin).
-  await permission.assert(getRequestContext(c), {
+  const ctx = await authorization.authorize(getRequestContext(c), {
     resourceType: "mail_server",
     resourceId: serverId,
     action: "admin",
-  });
-  const ctx = getRequestContext(c);
+  }, permission.resolveRequestScopeOrg(c));
+  applyOperationContext(c, ctx);
   if (!(await isServerInOrg(ctx, serverId))) {
     return c.json({ error: "Server not found" }, 404);
   }
@@ -1571,11 +1601,13 @@ export async function setPostmasterPassword(c: Context) {
       await updatePostmasterPassword(executor, state.domain, password);
     });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/mail.controller");
     return c.json(
-      { error: err instanceof Error ? err.message : "Password change failed" },
+      { error: "The mail server could not complete the postmaster password change." },
       500,
     );
   }
+  c.set("createdResourceId", serverId);
   return c.json({ ok: true });
 }
 
@@ -1596,6 +1628,9 @@ export async function getHealth(c: Context) {
 
   const serverId = c.req.param("serverId");
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
+  const refreshReachability = ["1", "true"].includes(
+    c.req.query("refreshReachability") ?? "",
+  );
 
   // Primary gate: live daemon status is a read.
   await permission.assert(getRequestContext(c), {
@@ -1609,23 +1644,34 @@ export async function getHealth(c: Context) {
   }
 
   try {
-    const { components, delivery } = await sshManager.withExecutor(serverId, async (executor) => {
+    const { components, delivery, reachability, certificate } = await sshManager.withExecutor(serverId, async (executor) => {
       // Both sweeps share the engine probe (memoized per executor), so running them
       // together costs one extra exec, not a second topology detection.
-      const [components, delivery] = await Promise.all([
+      const [components, delivery, state, certificate] = await Promise.all([
         checkMailHealth(executor),
         // `delivery` reports its own failures as `status: "unknown"` rather than
         // throwing, so a box whose queue we can't read still renders its daemons.
         checkMailDelivery(executor),
+        readState(executor),
+        refreshMailCertificate(serverId, { executor }),
       ]);
-      return { components, delivery };
+      const reachability = state?.domain
+        ? await checkMailPortReachability(executor, mailHostname(state.domain), {
+            // The dashboard polls every 10s, but public reachability changes far
+            // less often. One cached/coalesced sweep per minute avoids turning the
+            // Health tab into a port watcher while keeping remediation responsive.
+            cacheKey: `mail-health:${serverId}`,
+            force: refreshReachability,
+          })
+        : null;
+      return { components, delivery, reachability, certificate };
     });
-    return c.json({ serverId, components, definitions: MAIL_COMPONENTS, delivery });
+    return c.json({ serverId, components, definitions: MAIL_COMPONENTS, delivery, reachability, certificate });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Health check failed";
     // Same reason as the mail-admin funnel: this 500 is answered here, so `app.onError`
     // never logs it and every Health-tab failure was invisible in the API log.
-    console.error(`[MAIL HEALTH ERROR] ${requestTag(c)}`, err);
+    errorDiagnostics.error("api/modules/mail/mail.controller", `[MAIL HEALTH ERROR] ${requestTag(c)}`, err);
     return c.json({ error: message }, 500);
   }
 }

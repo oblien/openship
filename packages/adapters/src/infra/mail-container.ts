@@ -50,6 +50,8 @@ export interface MailMount {
    * whose signature database was hidden by its own mount (issue #565).
    */
   seed?: boolean;
+  /** Copy legacy writable-layer state before the first upgrade that mounts it. */
+  preserveFromContainer?: boolean;
 }
 
 /**
@@ -77,6 +79,22 @@ export const MAIL_CONTAINER_MOUNTS: ReadonlyArray<MailMount> = [
   // HIDES the database baked into the image: with nothing copying it across, clamd
   // finds an empty database directory and exits (issue #565).
   { host: `${MAIL_HOST_STATE_DIR}/clamav`, container: "/var/lib/clamav", seed: true },
+  // Mail logs (rsyslog: mail.log, dovecot/*.log, fail2ban.log) + supervisord's
+  // per-program logs. They live in files under /var/log, which `docker logs`
+  // never holds — without this mount every update wipes the record of
+  // deliveries, auth failures and bans (issue #1701). Pure data, no seed: the
+  // entrypoint pre-creates the files it needs. Rotation is logrotate's daily
+  // job, run by the cron program in supervisord.conf.
+  { host: `${MAIL_HOST_STATE_DIR}/logs`, container: "/var/log", preserveFromContainer: true },
+  // fail2ban's own SQLite database (default /var/lib/fail2ban/fail2ban.sqlite3),
+  // which restores bans after a restart and keeps ban history. Without this
+  // mount every update starts from an empty database ("New database created").
+  // Pure data, no seed: fail2ban creates it on first start.
+  {
+    host: `${MAIL_HOST_STATE_DIR}/fail2ban`,
+    container: "/var/lib/fail2ban",
+    preserveFromContainer: true,
+  },
   { host: "/etc/letsencrypt", container: "/etc/letsencrypt", readonly: true },
 ];
 
@@ -91,9 +109,32 @@ export const MAIL_DB_CONTAINER_DATA_DIR = "/var/lib/postgresql/data";
 export const MAIL_DB_PGDATA = `${MAIL_DB_CONTAINER_DATA_DIR}/pgdata`;
 export const MAIL_DB_NAME = "vmail";
 export const MAIL_DB_USER = "vmail";
-/** Loopback only — the host-networked engine reaches it at 127.0.0.1:5432. */
+/** Loopback only — the host-networked engine reaches it at 127.0.0.1. */
 export const MAIL_DB_HOST_BIND = "127.0.0.1";
-export const MAIL_DB_PORT = 5432;
+export const MAIL_DB_DEFAULT_PORT = 5432;
+export const MAIL_DB_FALLBACK_PORT = 5433;
+export const MAIL_DB_PORT_RANGE_MAX = 5460;
+export const MAIL_DB_INTERNAL_PORT = 5432;
+
+/**
+ * Resolve the host port the mail database listens on.
+ * Reads `OPENSHIP_MAIL_DB_PORT` at setup time. An invalid explicit setting must
+ * fail instead of silently connecting the mail engine to a different database.
+ */
+export function resolveMailDbPort(
+  raw: string | number | undefined = process.env.OPENSHIP_MAIL_DB_PORT,
+): number {
+  if (raw === undefined || raw === "") return MAIL_DB_DEFAULT_PORT;
+  const value = String(raw).trim();
+  const n = Number(value);
+  if (!/^[0-9]+$/.test(value) || !Number.isInteger(n) || n < 1 || n > 65535) {
+    throw new Error("OPENSHIP_MAIL_DB_PORT must be a decimal port between 1 and 65535.");
+  }
+  return n;
+}
+
+/** Legacy default constant; runtime host bindings use resolveMailDbPort(). */
+export const MAIL_DB_PORT = MAIL_DB_DEFAULT_PORT;
 
 /**
  * Host-side paths for the files the admin layer writes with `exec.writeFile`

@@ -1,7 +1,25 @@
 ---
 title: Emails
-description: Run your own mail server from the dashboard — provision or adopt a server, walk the setup wizard, and manage domains and mailboxes from the ten-tab admin panel.
+description: Use a verified domain for send-only addresses in OpenShip Cloud, or set up and manage a self-hosted mail server.
 ---
+
+## Managed sending allowance
+
+On a managed plan, **Overview → Monthly sending** shows the combined recipient usage of every address on that plan. Each mailbox card shows its contribution. Set an optional lower cap from the mailbox card or the sender domain in **Sending**. The daily and monthly limits apply to outbound delivery. [Sending limits by plan](/docs/api/mail#sending-limits)
+
+## Sending from OpenShip Cloud
+
+Open your plan under **Emails → Sending**, select a verified domain, and create an API key. Your app can use `noreply@example.com` as its From address without creating an inbox or using a mailbox slot. The key can send from any address at the verified domain.
+
+For a two-way address such as `support@example.com`, create a mailbox or an alias that forwards to an inbox, and point the domain’s MX at the receiving mail server. You can also direct replies from a send-only address to that support inbox. [See the SDK and HTTP examples](/docs/api/mail#send-from-an-address-without-an-inbox).
+
+## Sender names in webmail
+
+In **Settings → General → Sender name**, enter the name recipients should see and choose **Save changes**. For example, the composer shows `Alex from Support <alex@example.com>`. Leave the field blank to use just the address. Each mailbox has its own setting on shared, dedicated, and self-hosted webmail. To change the name for one message, click the pen beside **From** in Compose. **Recipients will see** previews the result. Choose **Use mailbox default** to restore your usual name. A one-message edit leaves your default in place for the next message. Scheduled messages keep the name chosen when they were queued.
+
+To check a delivered message in Gmail, open **More → Show original** and look at the `From` header. Apps can set the same name using the [sending API or SDK](/docs/api/mail).
+
+## Self-hosted mail servers
 
 The **Email Server** screen (route `/emails`) is where you stand up a complete, self-hosted mail
 server on one of your own servers and then run it day to day — domains, mailboxes, DNS, health, backups.
@@ -12,10 +30,8 @@ You can run more than one. Each mail server lives on its own host (one mail setu
 lists them all so you pick which to manage — a single server opens straight into its admin panel, while
 several land you on a **Mail servers** list with an **Add mail server** action to provision or adopt another.
 
-<Callout title="Self-hosted only">
-This screen manages a mail server on **your own connected server** over SSH. It isn't part of Openship
-Cloud — you provision it against a server you've added under **Servers**. For a friendly walkthrough of the
-whole flow (including webmail), see [Email &amp; webmail](/docs/guides/email-webmail).
+<Callout title="Self-hosted setup">
+Choose a server you’ve added under **Servers** to provision mail over SSH. For the setup walkthrough, including webmail, see [Email &amp; webmail](/docs/guides/email-webmail).
 </Callout>
 
 ## Why run your own — and how deliverability works
@@ -70,8 +86,6 @@ Click a card to open it. **Add mail server** starts a new provision/adopt. The t
 list**) detaches a stale or mis-marked entry — this is dashboard-only and re-adoptable; it never uninstalls
 anything on the server.
 
-<Callout title="Screenshot">Mail servers list — cards with domain, host, and Installing/Running/Incomplete pill; **Add mail server** and the per-row trash button. *(screenshot pending)*</Callout>
-
 ## Set up a new mail server
 
 The setup form is titled **Mail Server Setup**. You fill in two things:
@@ -88,10 +102,9 @@ anti-spam), a Let's Encrypt **SSL Certificate**, **DNS Configuration** (DKIM, SP
 **Admin Panel**. The **Prerequisites** box lists what you need first:
 
 - A domain with DNS access.
-- Port 25 not blocked by your provider.
+- Outbound port 25 allowed by your provider, plus inbound TCP 25, 465, 587, and 993 allowed in the
+  provider firewall/security group/security list/NSG.
 - A clean Ubuntu/Debian server (recommended).
-
-<Callout title="Screenshot">Mail Server Setup form — Domain and Admin Password fields, **Start Setup**, and the "What gets installed" / "Prerequisites" sidebar. *(screenshot pending)*</Callout>
 
 ### Watching the install
 
@@ -102,6 +115,20 @@ tracks **All steps** and, if ports 80/443 are already taken, surfaces a **Port C
 continuing.
 
 Twice during the install, the wizard pauses and needs you to act — first for DNS, then for reverse DNS.
+
+The final **Verify Public Mail Ports** step first confirms the daemons are listening on the server, then
+connects from the Openship API to the public DNS address on TCP 25, 465, 587, and 993. The API may run on the
+mail server itself. Missing or loopback-only listeners, failed client ports (465/587/993), and non-timeout
+errors on TCP 25 stop setup. Check both the host firewall and the cloud provider's firewall when a listening
+port cannot be reached.
+
+A timeout on **TCP 25 only** lets setup finish with a warning when that port has a non-loopback listener and
+465/587/993 all complete a TCP handshake. Public reachability remains **unverified** in Health. AWS
+[blocks outbound port 25 to public addresses by default](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-resource-limits.html),
+which can prevent the API's check even when inbound mail works. The same timeout can also mean inbound TCP 25
+is blocked, so verify it from an independent host or send a test message from another mail provider before
+relying on receiving mail. An SMTP relay configured in **Sending**, such as Amazon SES, handles outgoing mail
+only; it does not make a blocked inbound port reachable.
 
 ### DNS hold — publish your records
 
@@ -114,8 +141,6 @@ SSL-certificate step.
 **Auto-configure DNS** opens a provider picker (Cloudflare, Hostinger, AWS Route 53, DigitalOcean,
 Namecheap, Google Cloud DNS). Direct API push is not shipped yet — each provider currently shows a
 "coming soon" note, so publish the records manually for now.
-
-<Callout title="Screenshot">DNS hold banner — the record cards with copy buttons, **Auto-configure DNS**, and **I've set the records - continue**. *(screenshot pending)*</Callout>
 
 ### PTR hold — set reverse DNS
 
@@ -131,8 +156,6 @@ The banner shows an **IPv4 PTR** (required) and, if present, an **IPv6 PTR** (re
 IP and the hostname to point it at (`mail.<domain>`). It also gives you a verify command —
 `dig +short -x <ip>` should return `mail.<domain>.`. When it's set, click **I've set the PTRs - continue**
 and the install finishes with SSL.
-
-<Callout title="Screenshot">PTR hold banner — IPv4/IPv6 PTR cards, the `dig` verify hint, and **I've set the PTRs - continue**. *(screenshot pending)*</Callout>
 
 ## Adopt an existing mail server
 
@@ -175,8 +198,6 @@ Below that, **Setup guides** deep-links to client walkthroughs (iOS &amp; macOS 
 Desktop clients, Send via code). The right column shows **Mail stats** (Domains, Mailboxes, Aliases,
 Storage, Messages) and **Quick actions** (Add a mailbox, Add a domain, Review DNS records).
 
-<Callout title="Screenshot">Overview tab — mail server hostname card with **Open webmail** / **Deploy webmail**, Setup guides, and the Mail stats / Quick actions sidebar. *(screenshot pending)*</Callout>
-
 ### Domains
 
 A table of every domain this server hosts, with columns **Domain**, **Mailboxes**, **Aliases**, **Default
@@ -186,8 +207,6 @@ its MX/SPF/DKIM/DMARC records before mail flows. Row actions let you **Edit** (d
 active) or **Delete** (with a cascade checkbox when a domain still has mailboxes or aliases). Newly-added
 domains show a reputation warm-up banner.
 
-<Callout title="Screenshot">Domains tab — the domains table with Add domain, edit/delete row actions, and a pending-DNS banner for a new domain. *(screenshot pending)*</Callout>
-
 ### Mailboxes
 
 Always scoped to one domain via the picker at the top (defaults to the primary domain; the choice mirrors to
@@ -196,13 +215,26 @@ the bootstrap account. **Add mailbox** collects the local part, full name, a pas
 and a quota. Deleting offers **soft delete** (deactivates and queues cleanup) or **hard delete** (removes DB
 rows and the Maildir immediately); the postmaster account is protected from hard delete.
 
-<Callout title="Screenshot">Mailboxes tab — domain picker, the mailboxes table, and the Add mailbox modal. *(screenshot pending)*</Callout>
-
 ### Aliases
 
 Also scoped to one domain. An alias forwards mail from one address to another — internal or external — and a
 **catch-all** takes every address at the domain that no mailbox or alias matched. Changes are live the moment
 you save; nothing restarts.
+
+On the updated managed mail engine, an active local mailbox that is a **direct destination** of an
+active alias can send using that alias. Authenticate with the destination mailbox's username and
+password and select the alias as the sender. An alias has no password of its own. For an alias that
+forwards to several local mailboxes, each direct destination can use it as a sender.
+
+External forwarding addresses, catch-alls and chains of aliases do not grant sender access. Disabling
+or deleting the alias revokes access immediately; the destination mailbox must remain active with
+SMTP enabled, and both domains must be active. Creating a forwarding rule to a local mailbox therefore
+also grants that mailbox permission to send as the alias.
+
+This requires the updated mail engine image, in addition to the control plane update. The existing
+engine update/setup flow starts that image and reconciles recognized older sender-map defaults while
+preserving credentials and custom SQL. Legacy host installations keep their native mail policy until
+their configuration is updated.
 
 ### Notifications
 
@@ -243,23 +275,35 @@ add at your DNS provider. **Published records check** runs a live public-DNS loo
 **Verify** (or **Rescan**) and each record comes back **Pass**, **Warning**, or **Fail**, with expected vs.
 actual values when something's off.
 
-<Callout title="Screenshot">DNS tab — domain picker, the "Records for publishing" card, and the "Published records check" results with pass/warn/fail pills. *(screenshot pending)*</Callout>
-
 ### Health
 
-The single "is everything working?" screen. A banner at the top aggregates a verdict, then two sections:
+If Openship cannot read the server, **Mail status unavailable** offers **Retry status**. Saved details
+remain visible when available, and current health is unknown until a check succeeds. A failed
+connection does not offer setup or engine repair, or start and stop mail services.
+
+The single "is everything working?" screen. A banner at the top aggregates a verdict across four sections:
 
 - **Daemons** — live systemd status of each mail process (Postfix, Dovecot, anti-spam, etc.), refreshed on a
   10-second poll. Each row has a **Logs** button and a menu to **Start**, **Stop**, or **Restart** that unit.
+- **Public mail ports** — combines the server's local listener table with connections from the Openship
+  control plane to the public DNS address on TCP 25, 465, 587, and 993. The UI poll reuses one result for 60
+  seconds, so this is a bounded health check rather than a continuous port watcher.
+- **Outbound delivery** — shows the direct/relay send path, queue depth, and actionable deferral reasons.
 - **DNS scan** — a live public-DNS check of every expected record, with a **Rescan** button.
 
-<Callout title="Screenshot">Health tab — the summary banner, the Daemons list with per-row Logs/actions, and the DNS scan section. *(screenshot pending)*</Callout>
+<Callout title="Provider firewall is a separate layer" type="warn">
+Opening UFW or firewalld on the server does not change OCI security lists, AWS security groups, GCP firewall
+rules, Azure NSGs, or another provider firewall. A row that says **Blocked** while the daemon is listening
+usually means this outer layer is dropping the connection.
+</Callout>
 
 ### Backup
 
 Backups run through Openship's general backup system, so the mail server is just another backup source.
 Choose **what to back up**: accounts, domains &amp; aliases (always included), **Mailbox message data** (the
-maildirs — can be large), and **DKIM keys &amp; secrets**.
+maildirs, folders, queue and quarantine — can be large), and **DKIM keys &amp; secrets**.
+New policies include messages and keys by default; existing exclusions are retained.
+Full backups pause delivery and IMAP while copying, then resume the daemons that were running.
 
 <Callout title="Backups can contain secrets" type="warn">
 Including keys means the archive holds password hashes, DKIM private keys, and plaintext secrets. Keep the
@@ -269,10 +313,28 @@ destination private.
 Pick a **Destination** (managed on the [Backups](/docs/dashboard/backups) page) and an **Automatic backups**
 schedule (Manual only / Daily / Weekly), then **Save settings** or **Back up now**. **Recent backups** lists
 each run; successful runs offer **Restore** (in place) and **Migrate** (onto another server).
-
-<Callout title="Screenshot">Backup tab — the include checkboxes, destination/schedule selectors, and the Recent backups list with Restore/Migrate. *(screenshot pending)*</Callout>
+Prepare the target mail server with the same primary domain and a compatible mail/PostgreSQL version
+first. Restore includes all mail tables, additional domains, managed mailbox/relay credentials and
+DKIM keys; the destination retains its database-role credentials and TLS configuration. Review the
+new DNS/PTR records before cutover. Failed partial restores stay stopped for review and retry.
+Settings → Instance export does not include mailbox messages by default.
 
 ### Advanced
+
+**Mail certificate** shows expiry and the certificate served by SMTP (465/587) and IMAP (993).
+**Check certificate** refreshes those observations. **Renew certificate** uses the existing Openship
+edge to obtain a certificate when due, reloads Postfix and Dovecot, and checks the served certificates.
+A certificate that is still valid is reused, so repeated clicks do not create extra ACME orders.
+
+**Automatic renewal** is enabled by default for each mail server. It uses the shared **SSL certificate
+renewal** job; disabling the mail toggle leaves certificate monitoring active. Expiry, failed renewal,
+and services still serving an old certificate appear in **Health** and global **Monitoring**.
+The checks share a five-minute cache; Monitoring's re-scan refreshes them immediately.
+
+The Openship control plane must remain running for scheduled renewal. In Desktop, keep Openship open;
+for unattended operation, run a self-hosted control plane. When adopting a legacy mail host, Openship
+retires a host Certbot timer only if it manages this mail certificate alone. A timer that also manages
+other certificates is left unchanged and reported for migration.
 
 The power-user surface, top to bottom:
 
@@ -284,8 +346,6 @@ The power-user surface, top to bottom:
   clears Openship's tracking but leaves the running stack intact), and **Remove mail server** (**Remove** —
   drops it from the list only, re-adoptable later).
 - **Install metadata** — Server ID, Primary domain, and the Started / Finished timestamps.
-
-<Callout title="Screenshot">Advanced tab — Protocol settings, Mail-stack tools, the Danger zone cards, and Install metadata. *(screenshot pending)*</Callout>
 
 ## Related
 

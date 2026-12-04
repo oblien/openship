@@ -1,5 +1,7 @@
+import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { MailConsole } from "./emails/_components/mail-console";
 import { serverApi } from "@/lib/server/api";
+import { getDeploymentInfoOrNull } from "@/lib/server/session";
 import { resolveRequestProductView } from "@/lib/server/product-view";
 import DashboardHomeClient from "./DashboardHomeClient";
 
@@ -25,7 +27,8 @@ import DashboardHomeClient from "./DashboardHomeClient";
  * box whose rail has no projects page.
  */
 export default async function DashboardHome() {
-  if ((await resolveRequestProductView()) === "mail") {
+  const deploymentInfo = await getDeploymentInfoOrNull();
+  if ((await resolveRequestProductView(deploymentInfo)) === "mail") {
     return <MailConsole />;
   }
 
@@ -35,7 +38,7 @@ export default async function DashboardHome() {
       cache: "no-store",
     });
   } catch (error) {
-    console.error("Failed to fetch initial dashboard data", error);
+    errorDiagnostics.error("dashboard/app/(dashboard)/page", "Failed to fetch initial dashboard data", error);
   }
 
   return <DashboardHomeClient initialData={initialData} />;

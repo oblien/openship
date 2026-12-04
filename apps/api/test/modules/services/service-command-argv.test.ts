@@ -16,7 +16,10 @@ vi.mock("@repo/db", async (importOriginal) => {
   };
 });
 
-import { syncComposeServices, updateService } from "../../../src/modules/services/service.service";
+import { syncComposeServices, updateService } from "@repo/platform/engine/modules/services/service.service";
+import { toComposeSpec } from "@repo/db";
+import { mergeServiceDeployEnv } from "@repo/platform/engine/modules/deployments/compose/service-env-layers";
+import { createServiceRuntimeConfig } from "@repo/platform/engine/modules/deployments/compose/deploy.service";
 
 /**
  * #332 left the EDITORS behind: the compose parser produced `commandArgv`, but
@@ -64,6 +67,38 @@ beforeEach(() => {
 });
 
 describe("updateService — command edits keep argv in step", () => {
+  it.each([
+    { commandArgv: ["echo", "literal $HOME"] }, { command: null }, { commandArgv: [] },
+  ])("clears command provenance after a literal edit: %j", async (patch) => {
+    serviceRepo.findById.mockResolvedValue(row({ advanced: { commandTemplate: {
+      expression: ["server", "${VALUE}"], unresolvedVariables: [],
+    }, readiness: { timeoutSeconds: 60 } } }));
+    await updateService(ctx, project.id, "svc_1", patch as never);
+    expect(written().advanced).not.toHaveProperty("commandTemplate");
+    expect(written().advanced).toHaveProperty("readiness");
+  });
+  it.each([{ restart: "always" }, { command: "server start" }, { commandArgv: ["server", "start"] }])(
+    "preserves provenance for unchanged commands and unrelated saves: %j", async (patch) => {
+      const template = { expression: "server ${MODE:-start}", unresolvedVariables: [] };
+      serviceRepo.findById.mockResolvedValue(row({ advanced: { commandTemplate: template } }));
+      await updateService(ctx, project.id, "svc_1", patch as never);
+      expect(written().advanced ?? { commandTemplate: template }).toHaveProperty("commandTemplate", template);
+    },
+  );
+  it("actually deploys a manual command edit on a templated service", async () => {
+    const stored = row({ advanced: { commandTemplate: {
+      expression: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"],
+      unresolvedVariables: ["REDIS_PASSWORD"],
+    } } });
+    serviceRepo.findById.mockResolvedValue(stored);
+    await updateService(ctx, project.id, "svc_1", { command: "redis-server --port 6380" } as never);
+    const next = { ...stored, ...written() };
+    const runtime = createServiceRuntimeConfig({
+      project: project as never, dep: { id: "dep-review" } as never,
+      service: next as never, image: "redis:7", environment: { REDIS_PASSWORD: "review-only" },
+    });
+    expect(runtime.commandArgv).toEqual(["redis-server", "--port", "6380"]);
+  });
   it("re-derives argv on a command edit, so the new command actually runs", async () => {
     await updateService(ctx, project.id, "svc_1", { command: "server start --verbose" } as never);
 
@@ -153,5 +188,104 @@ describe("syncComposeServices — hands the command to the repo untouched", () =
 
     expect(synced()[0]?.environment).toEqual({ SECRET: "real-value" });
     expect(synced()[0]).not.toHaveProperty("commandArgv");
+  });
+
+  it("#854: restores build args during compose sync and masks its response", async () => {
+    serviceRepo.listByProject.mockResolvedValue([row({ buildArgs: { TOKEN: "stored-token" } })]);
+    serviceRepo.syncFromCompose.mockImplementation(async (_project, services) =>
+      services.map((service: object) => row(service)),
+    );
+    const response = await syncComposeServices(ctx, project.id, [
+      {
+        name: "web",
+        buildArgs: { TOKEN: "••••••••", INHERITED: null, GHOST: "••••••••" },
+      },
+    ]);
+    expect(synced()[0].buildArgs).toEqual({ TOKEN: "stored-token", INHERITED: null });
+    expect(response[0]?.buildArgs).toEqual({ TOKEN: "••••••••", INHERITED: null });
+    expect(JSON.stringify(response)).not.toContain("stored-token");
+  });
+
+  it("preserves Compose env expressions and resolves them from project env at deploy (#751)", async () => {
+    await syncComposeServices(ctx, project.id, [
+      {
+        name: "web",
+        image: "ghcr.io/acme/app:1",
+        environment: {
+          APP_KEY: "${APP_KEY}",
+          APP_URL: "https://${APP_HOST}/api",
+          ESCAPED_LITERAL: "$${APP_HOST}",
+          NODE_ENV: "production",
+        },
+      },
+    ]);
+
+    const imported = synced()[0]!;
+    expect(imported.environmentTemplates).toEqual({
+      APP_KEY: "${APP_KEY}",
+      APP_URL: "https://${APP_HOST}/api",
+      ESCAPED_LITERAL: "$${APP_HOST}",
+    });
+
+    // Exercise the same DB normalization + deploy env merge used by a real
+    // service row, rather than only asserting the API's intermediate object.
+    const spec = toComposeSpec(imported);
+    expect(spec.advanced?.environmentTemplateKeys).toEqual([
+      "APP_KEY",
+      "APP_URL",
+      "ESCAPED_LITERAL",
+    ]);
+    const deployed = mergeServiceDeployEnv(
+      {
+        project: { APP_KEY: "secret-value", APP_HOST: "app.example.com" },
+        frozen: {},
+        inline: spec.environment,
+        templateKeys: spec.advanced?.environmentTemplateKeys,
+        service: {},
+      },
+      false,
+    );
+    expect(deployed.env).toMatchObject({
+      APP_KEY: "secret-value",
+      APP_URL: "https://app.example.com/api",
+      ESCAPED_LITERAL: "${APP_HOST}",
+      NODE_ENV: "production",
+    });
+    expect(deployed.missingRequired).toEqual([]);
+  });
+
+  it("honors an explicit normalized marker instead of expanding a dollar twice", async () => {
+    await syncComposeServices(ctx, project.id, [
+      {
+        name: "web",
+        environment: { ESCAPED_LITERAL: "${APP_HOST}" },
+        advanced: { environmentTemplateKeys: [] },
+      },
+    ]);
+
+    expect(synced()[0]?.environment).toEqual({ ESCAPED_LITERAL: "${APP_HOST}" });
+    expect(synced()[0]).not.toHaveProperty("environmentTemplates");
+    expect(synced()[0]?.advanced).toMatchObject({ environmentTemplateKeys: [] });
+  });
+
+  it("records empty provenance so an authored blank can clear a project value", async () => {
+    await syncComposeServices(ctx, project.id, [
+      { name: "web", environment: { HTTP_PROXY: "" } },
+    ]);
+
+    const spec = toComposeSpec(synced()[0]!);
+    expect(spec.advanced?.environmentTemplateKeys).toEqual([]);
+    const deployed = mergeServiceDeployEnv(
+      {
+        project: { HTTP_PROXY: "http://corp:3128" },
+        frozen: {},
+        inline: spec.environment,
+        templateKeys: spec.advanced?.environmentTemplateKeys,
+        service: {},
+      },
+      false,
+    );
+    expect(deployed.env.HTTP_PROXY).toBe("");
+    expect(deployed.deferredEmpty).toEqual([]);
   });
 });

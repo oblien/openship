@@ -1,7 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, MoreHorizontal, RefreshCw, Wrench } from "lucide-react";
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { Icon as UiIcon } from "@repo/ui/icons";
+
+import { useEffect, useState } from "react";
+import { DesktopTitleBar } from "@repo/ui/desktop-titlebar";
 import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
 import { useHelpMenuActions } from "@/components/HelpMenu";
 import { useI18n } from "@/components/i18n-provider";
@@ -83,8 +86,12 @@ export function DesktopChrome() {
     root.classList.add("is-desktop");
     if (mac) root.classList.add("is-desktop-mac");
 
-    void d.window?.isMaximized().then(setMaximized).catch(() => {});
-    void d.window?.navState().then(setNav).catch(() => {});
+    void d.window?.isMaximized().then(setMaximized).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "dashboard/components/desktop-chrome");
+    });
+    void d.window?.navState().then(setNav).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "dashboard/components/desktop-chrome");
+    });
     const offMax = d.window?.onMaximizedChange(setMaximized);
     const offNav = d.window?.onNavStateChange(setNav);
 
@@ -93,14 +100,6 @@ export function DesktopChrome() {
       offNav?.();
       root.classList.remove("is-desktop", "is-desktop-mac");
     };
-  }, []);
-
-  /* macOS zooms the window on a double-click anywhere in a drag region, so an
-   * accidental double-click near the top used to throw the app fullscreen. Own
-   * the gesture instead of letting the OS have it: one deliberate toggle. */
-  const onDoubleClick = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    void bridge()?.window?.toggleMaximize();
   }, []);
 
   if (!ready) return null;
@@ -114,113 +113,40 @@ export function DesktopChrome() {
     {
       id: "reload",
       label: w.reload,
-      icon: <RefreshCw className="size-4" />,
+      icon: <UiIcon name="refresh" className="size-4" />,
       onClick: () => void bridge()?.window?.reload(),
     },
     {
       id: "devtools",
       label: w.devTools,
-      icon: <Wrench className="size-4" />,
+      icon: <UiIcon name="wrench" className="size-4" />,
       onClick: () => void bridge()?.window?.toggleDevTools(),
     },
     { id: "devtools-divider", divider: true },
     ...helpActions,
   ];
 
+  const controls = bridge()?.window;
   return (
-    <header className="app-titlebar" onDoubleClick={onDoubleClick}>
-      {/* Start — navigation, after the macOS traffic-light inset. No brand: the
-          sidebar header renders the mark + "Openship" directly below, and having
-          both read as the same logo twice within ~40px. */}
-      <nav className="app-titlebar-nav" aria-label={w.navigation}>
-        <button
-          type="button"
-          className="app-titlebar-btn"
-          onClick={() => void bridge()?.window?.back()}
-          disabled={!nav.canGoBack}
-          aria-label={w.back}
-          title={w.back}
-        >
-          <ChevronLeft className="size-[21px]" strokeWidth={1.5} />
-        </button>
-        <button
-          type="button"
-          className="app-titlebar-btn"
-          onClick={() => void bridge()?.window?.forward()}
-          disabled={!nav.canGoForward}
-          aria-label={w.forward}
-          title={w.forward}
-        >
-          <ChevronRight className="size-[21px]" strokeWidth={1.5} />
-        </button>
-      </nav>
-
-      {/* Middle — pure drag surface. */}
-      <div className="app-titlebar-drag" />
-
-      {/* End — Windows/Linux only. macOS leaves this empty: its native menu holds
-          Reload / DevTools / Help (including the GitHub and X links), and the
-          traffic lights are the window controls. */}
-      <div className="app-titlebar-end">
-
-        {/* Windows/Linux only. Those run `frame: false`, so no menu bar renders
-            and this is the only way to reach Reload / DevTools / Help. macOS has
-            the real application menu (see main/menu.ts) and needs no duplicate. */}
-        {!isMac && (
-          <DropdownMenu
-            actions={menuActions}
-            align="right"
-            className="app-titlebar-menu"
-            trigger={<MoreHorizontal className="size-[17px]" strokeWidth={1.7} />}
-          />
-        )}
-
-        {!isMac && (
-          <div className="app-titlebar-controls">
-            <button
-              type="button"
-              className="app-titlebar-btn"
-              onClick={() => void bridge()?.window?.minimize()}
-              aria-label={w.minimize}
-              title={w.minimize}
-            >
-              <svg viewBox="0 0 12 12" aria-hidden="true" className="app-titlebar-wc">
-                <path d="M2 6h8" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className="app-titlebar-btn"
-              onClick={() => void bridge()?.window?.toggleMaximize()}
-              aria-label={maximized ? w.restore : w.maximize}
-              title={maximized ? w.restore : w.maximize}
-            >
-              {maximized ? (
-                /* Overlapping squares = restore down, the standard Windows glyph. */
-                <svg viewBox="0 0 12 12" aria-hidden="true" className="app-titlebar-wc">
-                  <path d="M3.5 3.5V2.5h6v6h-1" />
-                  <rect x="2.5" y="4.5" width="5" height="5" />
-                </svg>
-              ) : (
-                <svg viewBox="0 0 12 12" aria-hidden="true" className="app-titlebar-wc">
-                  <rect x="2.5" y="2.5" width="7" height="7" />
-                </svg>
-              )}
-            </button>
-            <button
-              type="button"
-              className="app-titlebar-btn app-titlebar-btn--close"
-              onClick={() => void bridge()?.window?.close()}
-              aria-label={w.close}
-              title={w.close}
-            >
-              <svg viewBox="0 0 12 12" aria-hidden="true" className="app-titlebar-wc">
-                <path d="M3 3l6 6M9 3l-6 6" />
-              </svg>
-            </button>
-          </div>
-        )}
-      </div>
-    </header>
+    <DesktopTitleBar
+      labels={w}
+      mac={isMac}
+      maximized={maximized}
+      canGoBack={nav.canGoBack}
+      canGoForward={nav.canGoForward}
+      onBack={() => void controls?.back()}
+      onForward={() => void controls?.forward()}
+      onMinimize={() => void controls?.minimize()}
+      onToggleMaximize={() => void controls?.toggleMaximize()}
+      onClose={() => void controls?.close()}
+      menu={
+        <DropdownMenu
+          actions={menuActions}
+          align="right"
+          className="app-titlebar-menu"
+          trigger={<UiIcon name="more" size={17} />}
+        />
+      }
+    />
   );
 }

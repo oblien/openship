@@ -1,5 +1,9 @@
 "use client";
 
+import { useAccessCopy } from "./access-copy";
+
+import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
+
 /**
  * The primary control on the consent screen: pick a named permission template.
  *
@@ -8,17 +12,15 @@
  * so the card set never claims a name the grants no longer match.
  */
 
-import { Boxes, Eye, FolderGit2, ShieldAlert, SlidersHorizontal, RotateCcw } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 import { TEMPLATE_ORDER, type AccessTemplateId } from "./mcp-access-templates";
-import { useI18n, interpolate } from "@/components/i18n-provider";
+import { interpolate } from "@/components/i18n-provider";
 
-const ICONS: Record<AccessTemplateId, LucideIcon> = {
-  agent: Boxes,
-  existing: FolderGit2,
-  readOnly: Eye,
-  full: ShieldAlert,
-  custom: SlidersHorizontal,
+const ICONS: Record<AccessTemplateId, IconName> = {
+  agent: "bot",
+  existing: "folder-code",
+  readOnly: "eye",
+  full: "shield-alert",
+  custom: "sliders",
 };
 
 export function AccessTemplateCards({
@@ -27,6 +29,8 @@ export function AccessTemplateCards({
   disabled,
   onPick,
   onReset,
+  templates = TEMPLATE_ORDER,
+  recommended = "agent",
 }: {
   active: AccessTemplateId;
   orgName: string;
@@ -34,12 +38,16 @@ export function AccessTemplateCards({
   onPick: (id: AccessTemplateId) => void;
   /** Present only while `active === "custom"` — re-applies the safe default. */
   onReset: () => void;
+  templates?: readonly AccessTemplateId[];
+  recommended?: AccessTemplateId;
 }) {
-  const { t } = useI18n();
-  const m = t.misc.mcpAuthorize;
+  const m = useAccessCopy();
 
-  const copy: Record<AccessTemplateId, { title: string; desc: string; badge?: string; tone?: "warning" }> = {
-    agent: { title: m.tplAgentTitle, desc: m.tplAgentDesc, badge: m.recommendedBadge },
+  const copy: Record<
+    AccessTemplateId,
+    { title: string; desc: string; badge?: string; tone?: "warning" }
+  > = {
+    agent: { title: m.tplAgentTitle, desc: m.tplAgentDesc },
     existing: { title: m.tplExistingTitle, desc: m.tplExistingDesc },
     readOnly: { title: m.tplReadOnlyTitle, desc: interpolate(m.tplReadOnlyDesc, { org: orgName }) },
     full: {
@@ -65,14 +73,14 @@ export function AccessTemplateCards({
             disabled={disabled}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground disabled:opacity-50"
           >
-            <RotateCcw className="size-3.5" />
+            <UiIcon name="rotate-left" className="size-3.5" />
             {m.resetTemplate}
           </button>
         )}
       </div>
 
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        {TEMPLATE_ORDER.map((id) => (
+        {templates.map((id) => (
           <TemplateCard
             key={id}
             icon={ICONS[id]}
@@ -80,6 +88,7 @@ export function AccessTemplateCards({
             disabled={disabled}
             onClick={() => onPick(id)}
             {...copy[id]}
+            badge={id === recommended ? m.recommendedBadge : copy[id].badge}
           />
         ))}
       </div>
@@ -105,7 +114,7 @@ function TemplateCard({
   disabled,
   onClick,
 }: {
-  icon: LucideIcon;
+  icon: IconName;
   title: string;
   desc: string;
   badge?: string;
@@ -138,11 +147,13 @@ function TemplateCard({
             : "bg-muted/40 text-muted-foreground"
         }`}
       >
-        <Icon className="size-4" strokeWidth={1.8} />
+        <UiIcon name={Icon} className="size-4" />
       </span>
       <span className="min-w-0">
         <span className="flex flex-wrap items-center gap-1.5">
-          <span className={`text-sm font-medium ${selected ? "text-foreground" : "text-foreground/80"}`}>
+          <span
+            className={`text-sm font-medium ${selected ? "text-foreground" : "text-foreground/80"}`}
+          >
             {title}
           </span>
           {badge && (

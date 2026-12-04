@@ -1,94 +1,151 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { exitCommand, rethrowCommandExit } from "../lib/command-exit";
 /**
  * `openship deploy` — deploy the current project.
  *
- * Two paths, auto-selected by whether the cwd is a git repository:
+ * Two paths:
  *   - Git repo  → POST /api/deployments (git-source build of the linked project).
- *   - No git    → folder-upload: package the cwd and drive the same pipeline the
- *                 MCP / dashboard folder deploy uses (see lib/folder-deploy.ts).
+ *   - [path], --folder (or --name outside Git) → stage local source through
+ *                 the shared SDK source workflow, without a Git connection.
  *
  * The git path's controller accepts an allowlist body ({ projectId, branch,
- * commitSha, environment, forceAll, serviceIds, smartRoute, refresh }) and
+ * commitSha, environment, serverId, forceAll, serviceIds, smartRoute, refresh }) and
  * responds 202 with { data: { deployment_id, project_id } }; --watch attaches
  * to the GET /:id/stream SSE path.
  */
 import { Command } from "commander";
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import ora from "ora";
-import { apiRequest, ApiError } from "../lib/api-client";
+import { getShipClient, assertLinkedProjectConnection, ApiError } from "../lib/ship-client";
+import type { CreateDeploymentInput, CreateDeploymentResult } from "@repo/sdk/client";
 import { readProjectLink } from "../lib/project-link";
-import { deployFolder } from "../lib/folder-deploy";
 import { streamDeploymentLogs } from "../lib/deploy-stream";
 import { isJsonMode, printJson, err, info } from "../lib/output";
+import { parseDeploymentEnvironment, timeoutMilliseconds } from "../lib/command-input";
 
 /** Read a value from git, or undefined when not in a repo / git missing. */
 function git(args: string[]): string | undefined {
   try {
-    return execFileSync("git", args, { stdio: ["ignore", "pipe", "ignore"] })
-      .toString()
-      .trim() || undefined;
-  } catch {
+    return (
+      execFileSync("git", args, { stdio: ["ignore", "pipe", "ignore"] })
+        .toString()
+        .trim() || undefined
+    );
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "cli/commands/deploy");
     return undefined;
   }
 }
 
-interface CreateResponse {
-  data?: { success?: boolean; deployment_id?: string; project_id?: string };
+/** When the Compose review gate refuses a deploy, show what changed and how to accept it. */
+function composeReviewDetails(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.code !== "COMPOSE_REVIEW_REQUIRED")
+    return null;
+  const changes = (error.details as Record<string, unknown> | undefined)
+    ?.composeChanges as
+    | { added?: string[]; changed?: string[]; removed?: string[] }
+    | undefined;
+  const lists: Array<[string, string[] | undefined]> = [
+    ["added", changes?.added],
+    ["changed", changes?.changed],
+    ["removed", changes?.removed],
+  ];
+  const lines = lists
+    .filter(([, names]) => names && names.length > 0)
+    .map(([label, names]) => `  ${label}: ${(names as string[]).join(", ")}`);
+  if (lines.length === 0) return null;
+  return [
+    "Compose changes pending review:",
+    ...lines,
+    "Re-run with --accept-compose-changes to deploy the current Compose source.",
+  ].join("\n");
 }
 
 export const deployCommand = new Command("deploy")
-  .description("Trigger a deployment for the current project")
+  .description("Deploy a project or upload local source without a Git connection")
+  .argument("[path]", "Upload this source directory (defaults to the current directory with --folder)")
   .option("--project <id>", "Project ID (defaults to the linked project in .openship/project.json)")
   .option("--branch <name>", "Git branch to deploy (defaults to the current branch)")
   .option("--commit <sha>", "Specific commit SHA (defaults to the latest commit on the branch)")
-  .option("--env <environment>", "Target environment: production | preview", "production")
+  .option("--env <environment>", "Variable set: production | preview (defaults to the link, then production; project ID selects the runtime)")
   .option("--force-all", "Rebuild every enabled service (skip smart per-service routing)")
   .option("--service-ids <ids>", "Comma-separated service IDs to deploy (smart routing)")
   .option("--smart-route", "Rebuild only services changed since the active deploy")
   .option("--refresh", "Re-apply current env to the active deploy (no git pull, no rebuild)")
-  .option("--name <name>", "Project name for a folder (non-git) deploy (defaults to the directory name)")
+  .option("--accept-compose-changes", "Accept the current Compose source as reviewed for this deploy")
+  .option("--folder", "Upload the current folder as source (also works inside a Git repository)")
+  .option(
+    "--name <name>",
+    "Project name for a folder (non-git) deploy (defaults to the directory name)",
+  )
+  .option("--server <id>", "Registered server ID (see `openship server list`)")
   .option("--watch", "Stream the deployment logs until it finishes")
-  .action(async (opts) => {
-    const link = readProjectLink();
+  .option("--timeout <ms>", "Maximum watch duration; timing out leaves the deployment running", timeoutMilliseconds, 600_000)
+  .action(async (path: string | undefined, opts) => {
+    const sourceDirectory = resolve(path ?? process.cwd());
+    // An explicit project selects its own target, without inheriting a different
+    // project's branch, environment or connection from the working directory.
+    const link = opts.project ? null : readProjectLink(sourceDirectory);
+    assertLinkedProjectConnection(link);
+    const env = parseDeploymentEnvironment(opts.env ?? link?.defaults?.environment ?? "production");
 
-    const env: string = opts.env;
-    if (env !== "production" && env !== "preview") {
-      err(`Invalid --env "${env}". Must be "production" or "preview".`);
-      process.exit(1);
-    }
-
-    // Auto-detect: outside a git repo, deploy the folder via the upload flow
-    // (same pipeline as the MCP / dashboard folder deploy). The git-only flags
-    // don't apply to a fresh upload, so they force the git path if set.
+    // Never turn a redeploy from the wrong directory into an implicit upload.
+    // --name remains an opt-in for existing folder-deploy scripts outside Git.
     const inGitRepo = git(["rev-parse", "--is-inside-work-tree"]) === "true";
     // --service-ids scopes BOTH a git redeploy and a folder redeploy (so a
     // backend-only change doesn't recreate stateful services), so it is NOT
     // git-only; commit/smart-route/refresh genuinely need git history.
-    const gitOnlyFlags = opts.commit || opts.smartRoute || opts.refresh;
+    const gitOnlyFlags =
+      opts.branch ||
+      opts.commit ||
+      opts.smartRoute ||
+      opts.refresh ||
+      opts.acceptComposeChanges;
+    if ((opts.folder || path !== undefined) && gitOnlyFlags) {
+      err(
+        "A source path or --folder cannot be combined with --branch, --commit, --smart-route, --refresh, or --accept-compose-changes.",
+      );
+      exitCommand(1);
+    }
+    const folderUpload = path !== undefined || opts.folder || (!inGitRepo && !gitOnlyFlags && opts.name);
+    const targetProjectId: string | undefined = opts.project || link?.projectId;
+    if (!inGitRepo && !gitOnlyFlags && !folderUpload && !targetProjectId) {
+      err(
+        "No linked project in this directory. Pass --project <id> to redeploy a project. " +
+          "To upload this directory, pass --folder or --name <name>.",
+      );
+      exitCommand(1);
+    }
     const serviceIds: string[] | undefined = opts.serviceIds
-      ? opts.serviceIds.split(",").map((s: string) => s.trim()).filter(Boolean)
+      ? opts.serviceIds
+          .split(",")
+          .map((s: string) => s.trim())
+          .filter(Boolean)
       : undefined;
 
     let deploymentId: string | undefined;
     let payload: Record<string, unknown> | undefined;
 
-    if (!inGitRepo && !gitOnlyFlags) {
+    if (folderUpload) {
       const spinner = isJsonMode() ? null : ora("Deploying folder").start();
       try {
-        const result = await deployFolder({
-          cwd: process.cwd(),
+        const result = await getShipClient().deploy({
+          source: { type: "directory", path: sourceDirectory },
           name: opts.name,
           projectId: opts.project || link?.projectId,
           environment: env,
+          serverId: opts.server,
           serviceIds,
           onStep: (m) => {
             if (spinner) spinner.text = m;
           },
         });
-        deploymentId = result.deploymentId;
+        deploymentId = result.deployment_id;
         payload = {
           success: true,
-          deployment_id: result.deploymentId,
-          project_id: result.projectId,
+          deployment_id: result.deployment_id,
+          project_id: result.project_id,
           ...(result.configDiagnostics && { configDiagnostics: result.configDiagnostics }),
         };
         spinner?.succeed(deploymentId ? `Deployment queued: ${deploymentId}` : "Deployment queued");
@@ -102,46 +159,49 @@ export const deployCommand = new Command("deploy")
         for (const e of result.configDiagnostics?.errors ?? []) err(`    • ${e}`);
         for (const w of result.configDiagnostics?.warnings ?? []) info(`    ⚠ ${w}`);
       } catch (e) {
+      rethrowCommandExit(e);
         spinner?.fail("Folder deploy failed");
         err(e instanceof ApiError ? e.message : String(e));
-        process.exit(1);
+        exitCommand(1);
       }
     } else {
       const projectId: string | undefined = opts.project || link?.projectId;
       if (!projectId) {
         err("No project specified. Pass --project <id> or run `openship init` to link one.");
-        process.exit(1);
+        exitCommand(1);
       }
 
       const branch: string | undefined =
         opts.branch || link?.branch || git(["rev-parse", "--abbrev-ref", "HEAD"]);
 
-      const body = {
+      const body: CreateDeploymentInput = {
         projectId,
         branch,
         commitSha: opts.commit || undefined,
         environment: env,
+        serverId: opts.server || undefined,
         forceAll: opts.forceAll || undefined,
         serviceIds,
         smartRoute: opts.smartRoute || undefined,
         refresh: opts.refresh || undefined,
+        acceptComposeChanges: opts.acceptComposeChanges || undefined,
       };
 
       const spinner = isJsonMode() ? null : ora("Triggering deployment").start();
-      let res: CreateResponse;
+      let result: CreateDeploymentResult;
       try {
-        res = await apiRequest<CreateResponse>("/deployments", {
-          method: "POST",
-          body: JSON.stringify(body),
-        });
+        result = await getShipClient().deployments.create(body);
       } catch (e) {
+      rethrowCommandExit(e);
         spinner?.fail("Deployment failed to start");
         err(e instanceof ApiError ? e.message : String(e));
-        process.exit(1);
+        const details = composeReviewDetails(e);
+        if (details) err(details);
+        exitCommand(1);
       }
 
-      deploymentId = res.data?.deployment_id;
-      payload = res.data ?? (res as Record<string, unknown>);
+      deploymentId = result.deployment_id;
+      payload = { ...result };
       spinner?.succeed(deploymentId ? `Deployment queued: ${deploymentId}` : "Deployment queued");
     }
 
@@ -160,6 +220,6 @@ export const deployCommand = new Command("deploy")
       return;
     }
 
-    const result = await streamDeploymentLogs(deploymentId);
-    if (result.success === false || result.status === "cancelled") process.exit(1);
+    const result = await streamDeploymentLogs(deploymentId, opts.timeout);
+    if (result.success === false || result.status === "cancelled") exitCommand(1);
   });

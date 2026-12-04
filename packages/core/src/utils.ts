@@ -7,6 +7,21 @@
  * rather than `node:crypto`, so bundling it into the browser doesn't break.
  */
 
+/** Sort JSON object keys recursively while preserving array order. Code-unit
+ * sorting keeps configuration comparisons and checksums stable across locales. */
+export function sortJsonKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortJsonKeys);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort()
+        .map((key) => [key, sortJsonKeys(record[key])]),
+    );
+  }
+  return value;
+}
+
 /** URL-safe base64 of raw bytes, no `node:crypto`/Buffer dependency. */
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -14,6 +29,20 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   const b64 =
     typeof btoa === "function" ? btoa(binary) : Buffer.from(binary, "binary").toString("base64");
   return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** Normalize repository-relative roots for discovery and config override matching. */
+export function normalizeProjectRootDirectory(value?: string): string {
+  const normalized = value
+    ?.trim()
+    .replace(/^\.\//, "")
+    .replace(/^\/+|\/+$/g, "");
+
+  if (!normalized || normalized === ".") {
+    return "";
+  }
+
+  return normalized.split(/[\\/]/).filter(Boolean).join("/");
 }
 
 /** Generate a URL-safe slug from a string */
@@ -246,25 +275,34 @@ export function sleep(ms: number): Promise<void> {
 
 /**
  * Race a promise against a timeout, rejecting with `Error(message)` after `ms`.
- * `ms` of 0/undefined disables the timeout (returns the promise as-is). Clears
+ * `ms` of 0/undefined disables the timeout. Without a signal it returns the promise as-is. Clears
  * the timer on settle so it never leaks. One shared impl — callers pass their
- * own message so prior error contracts are preserved.
+ * own message so prior error contracts are preserved. An optional signal also
+ * ends the wait; callers still own cancellation of the underlying operation.
  */
 export function withTimeout<T>(
   promise: Promise<T>,
   ms: number | undefined,
   message: string,
+  signal?: AbortSignal,
 ): Promise<T> {
-  if (!ms) return promise;
+  if (!ms && !signal) return promise;
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), ms);
+    const cleanup = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener("abort", aborted);
+    };
+    const aborted = () => { cleanup(); reject(signal!.reason); };
+    const timer = ms ? setTimeout(() => { cleanup(); reject(new Error(message)); }, ms) : undefined;
+    signal?.addEventListener("abort", aborted, { once: true });
+    if (signal?.aborted) aborted();
     promise.then(
       (v) => {
-        clearTimeout(timer);
+        cleanup();
         resolve(v);
       },
       (e) => {
-        clearTimeout(timer);
+        cleanup();
         reject(e);
       },
     );

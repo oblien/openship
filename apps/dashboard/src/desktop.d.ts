@@ -17,6 +17,12 @@ declare global {
 
   interface DesktopBridge {
     isDesktop?: boolean;
+    onConnectionCallback?: (cb: (result: import("@repo/core").DesktopConnectionCallback) => void) => () => void;
+    instanceLinks?: {
+      pending: () => Promise<import("@repo/core").DesktopInstanceLinkRequest | null>;
+      acknowledge: (id: number) => Promise<boolean>;
+      onLink: (cb: () => void) => () => void;
+    };
     reset?: () => Promise<unknown>;
     app?: {
       version: () => Promise<string>;
@@ -30,7 +36,7 @@ declare global {
       set: (key: DesktopConfigKey, value: unknown) => Promise<unknown>;
     };
     updates?: {
-      check: () => Promise<{ available: boolean; version?: string }>;
+      check: (force?: boolean) => Promise<import("@repo/core").DesktopUpdateSnapshot>;
       start: () => Promise<boolean>;
       open: () => Promise<boolean>;
       dismiss: () => Promise<boolean>;

@@ -1,10 +1,11 @@
 "use client";
 
+import { Icon as UiIcon } from "@repo/ui/icons";
+
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, Zap } from "lucide-react";
 
-import { useGitHub } from "@/context/GitHubContext";
+import { useGit } from "@/context/GitContext";
 import { usePlatform } from "@/context/PlatformContext";
 import { useI18n } from "@/components/i18n-provider";
 import { PRODUCT_TIPS } from "./home-tips";
@@ -21,18 +22,18 @@ interface HomeTip {
 }
 
 export default function HomeTipCard({ projectCount, loading }: HomeTipCardProps) {
-  const gitHub = useGitHub();
+  const { connections } = useGit();
   const { selfHosted } = usePlatform();
   const { t } = useI18n();
   const c = t.overview.homeTip;
 
   // A contextual onboarding nudge always wins over the random product tip:
   // connect GitHub if disconnected, else create the first project.
-  const busy = loading || gitHub.loading;
-  const contextual: HomeTip | null = !gitHub.connected
+  const busy = loading || connections.some(connection => connection.loading);
+  const contextual: HomeTip | null = !connections.some(connection => connection.connected)
     ? { text: c.connectText, href: "/settings", label: c.connectLabel }
     : !busy && projectCount === 0
-      ? { text: c.createText, href: "/new", label: c.createLabel }
+      ? { text: c.createText, href: "/library", label: c.createLabel }
       : null;
 
   // Otherwise rotate through the product tips — a fresh one per mount (per
@@ -61,7 +62,7 @@ export default function HomeTipCard({ projectCount, loading }: HomeTipCardProps)
   return (
     <div className="bg-gradient-to-br from-primary/5 via-primary/3 to-transparent rounded-2xl border border-primary/10 p-5">
       <div className="flex items-center gap-2 mb-3">
-        <Zap className="size-4 text-primary" />
+        <UiIcon name="bolt" className="size-4 text-primary" />
         <h3 className="font-semibold text-foreground text-sm">{c.quickTip}</h3>
       </div>
       <p className="text-sm text-muted-foreground leading-relaxed">{tip.text}</p>
@@ -70,7 +71,7 @@ export default function HomeTipCard({ projectCount, loading }: HomeTipCardProps)
         className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:text-primary/80 mt-3 transition-colors"
       >
         {tip.label}
-        <ArrowRight className="size-3.5 rtl:rotate-180" />
+        <UiIcon name="arrow-right" className="size-3.5 rtl:rotate-180" />
       </Link>
     </div>
   );

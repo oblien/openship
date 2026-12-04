@@ -9,11 +9,13 @@
  * `../mail.routes.ts` behind `localOnly` + `authMiddleware`.
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { Context } from "hono";
-import { env } from "../../../config";
+import { env } from "@repo/platform/engine/config/index";
 import { repos } from "@repo/db";
 import { getRequestContext, type RequestContext } from "../../../lib/request-context";
-import { permission } from "../../../lib/permission";
+import { permission, checkPermissionOnResource } from "../../../lib/permission";
+import { MailRequestSchemas, parseInput } from "@repo/contracts";
 import { param, isServerInOrg, assertNotCloud } from "../../../lib/controller-helpers";
 import {
   countDomainDependents,
@@ -26,7 +28,7 @@ import {
   listDomains,
   updateDomain,
   validateDomain,
-} from "./domains.service";
+} from "@repo/platform/engine/modules/mail/admin/domains.service";
 import {
   createMailbox,
   hardDeleteMailbox,
@@ -34,9 +36,14 @@ import {
   listMailboxes,
   MailboxExistsError,
   MailboxNotFoundError,
+  PlatformMailboxProtectedError,
   softDeleteMailbox,
   updateMailbox,
-} from "./mailboxes.service";
+} from "@repo/platform/engine/modules/mail/admin/mailboxes.service";
+import {
+  ensureOpenshipPlatformMailbox,
+  PlatformMailboxError,
+} from "@repo/platform/engine/modules/mail/admin/platform-mailbox.service";
 import {
   createAlias,
   deleteAlias,
@@ -47,14 +54,18 @@ import {
   AliasNotFoundError,
 } from "./aliases.service";
 import { getMailServerStats } from "./stats.service";
+import { workerTenant } from "../account-path";
 import { scanDns } from "./dns-scan.service";
 import { sendTestEmail, TestEmailError } from "./test-email.service";
 import { AppError, isRelayProviderId, safeErrorMessage } from "@repo/core";
 import { handleApiError, requestTag } from "../../../middleware/error-handler";
 import {
+  banFail2banIp,
   getComponentLogs,
+  getFail2banStatus,
   restartAllComponents,
   runComponentAction,
+  unbanFail2banIp,
   UnknownComponentError,
   type ComponentAction,
 } from "./components.service";
@@ -62,7 +73,7 @@ import {
   acknowledgeDomainDns,
   getDomainDnsState,
   listPendingDomainDns,
-} from "./domain-dns.service";
+} from "@repo/platform/engine/modules/mail/admin/domain-dns.service";
 import {
   applyMailDomainDns,
   planMailDomainDns,
@@ -72,10 +83,14 @@ import {
   disableOutboundRelay,
   getOutboundRelay,
   type ConfigureRelayInput,
-} from "./outbound-relay.service";
-import { sshManager } from "../../../lib/ssh-manager";
-import { decrypt } from "../../../lib/encryption";
-import { readState } from "../mail-state";
+} from "@repo/platform/engine/modules/mail/admin/outbound-relay.service";
+import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
+import { decrypt } from "@repo/platform/engine/lib/encryption";
+import { readState } from "@repo/platform/engine/modules/mail/mail-state";
+import { invalidatePlatformTransport } from "@repo/platform/engine/lib/mail";
+import { createProvisionLock } from "@repo/platform/engine/lib/provision-lock";
+import { linkedMailRequest } from "../account-target";
+import { smtpInstallationId } from "../../managed-mail/linked-smtp";
 
 /**
  * Org-scoped guard: confirms the path's :serverId belongs to the caller's
@@ -99,9 +114,10 @@ export async function listDomainsHandler(c: Context) {
     return c.json({ error: "Server not found" }, 404);
   }
   try {
-    const rows = await listDomains(serverId);
+    const rows = await listDomains(serverId, workerTenant(c));
     return c.json({ domains: rows });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -118,10 +134,11 @@ export async function getDomainHandler(c: Context) {
   const domain = c.req.param("domain");
   if (!domain) return c.json({ error: "domain required" }, 400);
   try {
-    const row = await getDomain(serverId, domain);
+    const row = await getDomain(serverId, domain, workerTenant(c));
     if (!row) return c.json({ error: "Domain not found" }, 404);
     return c.json({ domain: row });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -135,17 +152,23 @@ export async function createDomainHandler(c: Context) {
   if (!(await isServerInOrg(ctx, serverId))) {
     return c.json({ error: "Server not found" }, 404);
   }
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
+  const namespace = workerTenant(c);
   try {
     const { row, dnsWarning } = await createDomain(serverId, {
+      createPostmaster: body.createPostmaster !== false,
       domain: String(body.domain ?? ""),
       description: body.description ? String(body.description) : undefined,
       maxMailboxes: body.maxMailboxes != null ? Number(body.maxMailboxes) : undefined,
       maxAliases: body.maxAliases != null ? Number(body.maxAliases) : undefined,
       defaultQuotaMB: body.defaultQuotaMB != null ? Number(body.defaultQuotaMB) : undefined,
-    });
-    return c.json({ domain: row, dnsWarning }, 201);
+    }, namespace);
+    const warning = namespace && dnsWarning
+      ? "The domain was added, but the mail server could not finish DNS setup."
+      : dnsWarning;
+    return c.json({ domain: row, dnsWarning: warning }, 201);
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof DomainExistsError) {
       return c.json({ error: err.message }, 409);
     }
@@ -164,7 +187,7 @@ export async function updateDomainHandler(c: Context) {
   }
   const domain = c.req.param("domain");
   if (!domain) return c.json({ error: "domain required" }, 400);
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   try {
     const row = await updateDomain(serverId, domain, {
       description: body.description != null ? String(body.description) : undefined,
@@ -172,9 +195,10 @@ export async function updateDomainHandler(c: Context) {
       maxAliases: body.maxAliases != null ? Number(body.maxAliases) : undefined,
       defaultQuotaMB: body.defaultQuotaMB != null ? Number(body.defaultQuotaMB) : undefined,
       active: body.active != null ? Boolean(body.active) : undefined,
-    });
+    }, workerTenant(c));
     return c.json({ domain: row });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof DomainNotFoundError) {
       return c.json({ error: err.message }, 404);
     }
@@ -195,9 +219,10 @@ export async function deleteDomainHandler(c: Context) {
   if (!domain) return c.json({ error: "domain required" }, 400);
   const cascade = c.req.query("cascade") === "true";
   try {
-    await deleteDomain(serverId, domain, { cascade });
+    await deleteDomain(serverId, domain, { cascade, namespace: workerTenant(c) });
     return c.json({ ok: true });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof DomainHasDependentsError) {
       return c.json(
         { error: err.message, dependents: err.dependents },
@@ -232,8 +257,9 @@ export async function getDomainDnsHandler(c: Context) {
     if (!state) {
       return c.json({ error: "No DNS state for this domain" }, 404);
     }
-    return c.json({ domain: domain.toLowerCase(), ...state });
+    return c.json({ domain: domain.toLowerCase(), records: state.records, createdAt: state.createdAt, acknowledgedAt: state.acknowledgedAt });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -258,6 +284,7 @@ export async function acknowledgeDomainDnsHandler(c: Context) {
     await acknowledgeDomainDns(serverId, domain.toLowerCase());
     return c.json({ ok: true });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -277,13 +304,16 @@ export async function pendingDomainDnsHandler(c: Context) {
     return c.json({ error: "Server not found" }, 404);
   }
   try {
-    const pending = await listPendingDomainDns(serverId);
+    const tenant = workerTenant(c);
+    const owned = tenant ? new Set((await listDomains(serverId, tenant)).map(row => row.domain)) : null;
+    const pending = (await listPendingDomainDns(serverId)).filter(row => !owned || owned.has(row.domain));
     // Flatten { domain, state } → { domain, ...state } so the shape matches
     // the dashboard's `AdditionalDomainDnsState` type.
     return c.json({
-      pending: pending.map(({ domain, state }) => ({ domain, ...state })),
+      pending: pending.map(({ domain, state }) => ({ domain, records: state.records, createdAt: state.createdAt, acknowledgedAt: state.acknowledgedAt })),
     });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -307,6 +337,7 @@ export async function planDomainDnsHandler(c: Context) {
     const plan = await planMailDomainDns(ctx.organizationId, serverId, domain.toLowerCase());
     return c.json({ data: plan });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -330,6 +361,7 @@ export async function applyDomainDnsHandler(c: Context) {
     const result = await applyMailDomainDns(ctx.organizationId, serverId, domain.toLowerCase());
     return c.json({ data: result });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -350,6 +382,7 @@ export async function getOutboundRelayHandler(c: Context) {
     const relay = await sshManager.withExecutor(serverId, (exec) => getOutboundRelay(exec));
     return c.json({ relay });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -368,7 +401,11 @@ export async function putOutboundRelayHandler(c: Context) {
   if (!(await isServerInOrg(ctx, serverId))) {
     return c.json({ error: "Server not found" }, 404);
   }
-  const body = await c.req.json().catch(() => ({} as Record<string, unknown>));
+  return createProvisionLock("managed-mail:delivery:" + serverId).run(() => saveOutboundRelay(c, serverId));
+}
+
+async function saveOutboundRelay(c: Context, serverId: string) {
+  const body = await c.req.json();
   // Unknown ids become `custom`, which requires an explicit host — so a bad id
   // fails validation loudly instead of quietly relaying somewhere unintended.
   const provider = isRelayProviderId(body.provider) ? body.provider : "custom";
@@ -377,12 +414,15 @@ export async function putOutboundRelayHandler(c: Context) {
   // back to the stored (encrypted) one so "change region only" doesn't require
   // re-typing the SMTP password.
   let password = typeof body.password === "string" ? body.password : "";
+  const existing = await sshManager.withExecutor(serverId, exec => readState(exec));
+  if (existing?.outboundRelay?.linkedInstallation)
+    throw new AppError("Disable the OpenShip SMTP relay before replacing its routing settings.", 409);
   if (!password) {
     try {
-      const state = await sshManager.withExecutor(serverId, (exec) => readState(exec));
-      const enc = state?.outboundRelay?.passwordEncrypted;
+      const enc = existing?.outboundRelay?.passwordEncrypted;
       if (enc) password = decrypt(enc);
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "api/modules/mail/admin/admin.controller");
       /* fall through to the required-password error below */
     }
     if (!password) {
@@ -421,6 +461,7 @@ export async function putOutboundRelayHandler(c: Context) {
 
   const input: ConfigureRelayInput = {
     provider,
+    credentialId: typeof body.credentialId === "string" ? body.credentialId : undefined,
     scope: body.scope === "selected" ? "selected" : "all",
     domains: parseList(body.domains),
     addresses: parseList(body.addresses),
@@ -440,6 +481,7 @@ export async function putOutboundRelayHandler(c: Context) {
     const relay = await sshManager.withExecutor(serverId, (exec) => getOutboundRelay(exec));
     return c.json({ relay });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -455,9 +497,29 @@ export async function deleteOutboundRelayHandler(c: Context) {
     return c.json({ error: "Server not found" }, 404);
   }
   try {
-    await sshManager.withExecutor(serverId, (exec) => disableOutboundRelay(exec));
-    return c.json({ ok: true });
+    return await createProvisionLock("managed-mail:delivery:" + serverId).run(async () => {
+      const previous = await sshManager.withExecutor(serverId, async exec => {
+        const relay = await getOutboundRelay(exec);
+        await disableOutboundRelay(exec);
+        return relay;
+      });
+      if (previous?.linkedInstallation && previous.credentialId) {
+        try {
+          const cloud = await linkedMailRequest(ctx);
+          if (previous.linkedInstallation !== smtpInstallationId(ctx.organizationId, serverId, cloud.identity))
+            return c.json({ ok: true, cloudKeyRetained: true });
+          await cloud("/sending/keys/" + encodeURIComponent(previous.credentialId), { method: "DELETE" });
+        } catch (error) {
+          if (!(error instanceof AppError && error.statusCode === 404)) {
+            errorDiagnostics.warn("mail", "Detached SMTP relay retained its Cloud credential.");
+            return c.json({ ok: true, cloudKeyRetained: true });
+          }
+        }
+      }
+      return c.json({ ok: true });
+    });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -475,9 +537,10 @@ export async function domainDependentsHandler(c: Context) {
   if (!domain) return c.json({ error: "domain required" }, 400);
   try {
     validateDomain(domain);
-    const deps = await countDomainDependents(serverId, domain);
+    const deps = await countDomainDependents(serverId, domain, workerTenant(c));
     return c.json(deps);
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -496,9 +559,10 @@ export async function listMailboxesHandler(c: Context) {
   const domain = c.req.query("domain");
   if (!domain) return c.json({ error: "domain query param required" }, 400);
   try {
-    const rows = await listMailboxes(serverId, domain);
+    const rows = await listMailboxes(serverId, domain, workerTenant(c));
     return c.json({ mailboxes: rows });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -515,10 +579,11 @@ export async function getMailboxHandler(c: Context) {
   const email = c.req.param("email");
   if (!email) return c.json({ error: "email required" }, 400);
   try {
-    const row = await getMailbox(serverId, email);
+    const row = await getMailbox(serverId, email, workerTenant(c));
     if (!row) return c.json({ error: "Mailbox not found" }, 404);
     return c.json({ mailbox: row });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -532,7 +597,7 @@ export async function createMailboxHandler(c: Context) {
   if (!(await isServerInOrg(ctx, serverId))) {
     return c.json({ error: "Server not found" }, 404);
   }
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   try {
     const row = await createMailbox(serverId, {
       localPart: String(body.localPart ?? ""),
@@ -540,10 +605,11 @@ export async function createMailboxHandler(c: Context) {
       password: String(body.password ?? ""),
       name: body.name ? String(body.name) : undefined,
       quotaMB: body.quotaMB != null ? Number(body.quotaMB) : undefined,
-    });
+    }, workerTenant(c));
     return c.json({ mailbox: row }, 201);
   } catch (err) {
-    if (err instanceof MailboxExistsError) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
+    if (err instanceof MailboxExistsError || err instanceof PlatformMailboxProtectedError) {
       return c.json({ error: err.message }, 409);
     }
     return errorJson(c, err);
@@ -561,18 +627,58 @@ export async function updateMailboxHandler(c: Context) {
   }
   const email = c.req.param("email");
   if (!email) return c.json({ error: "email required" }, 400);
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   try {
     const row = await updateMailbox(serverId, email, {
       name: body.name != null ? String(body.name) : undefined,
       password: body.password ? String(body.password) : undefined,
       quotaMB: body.quotaMB != null ? Number(body.quotaMB) : undefined,
       active: body.active != null ? Boolean(body.active) : undefined,
-    });
+    }, workerTenant(c), () => permission.assert(ctx, {
+      resourceType: "mail_server", resourceId: serverId, action: "admin",
+    }));
     return c.json({ mailbox: row });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof MailboxNotFoundError) {
       return c.json({ error: err.message }, 404);
+    }
+    if (err instanceof PlatformMailboxProtectedError) {
+      return c.json({ error: err.message }, 409);
+    }
+    return errorJson(c, err);
+  }
+}
+
+/**
+ * Explicit repair surface for the protected Openship sender. This is the only
+ * admin endpoint allowed to rotate it; ordinary mailbox CRUD rejects the same
+ * address so state-file credentials and the Dovecot hash cannot drift again.
+ */
+export async function rotatePlatformMailboxHandler(c: Context) {
+  const guard = assertNotCloud(c);
+  if (guard) return guard;
+  const serverId = param(c, "serverId");
+  await permission.assert(getRequestContext(c), {
+    resourceType: "mail_server",
+    resourceId: serverId,
+    action: "admin",
+  });
+  const ctx = getRequestContext(c);
+  if (!(await isServerInOrg(ctx, serverId))) {
+    return c.json({ error: "Server not found" }, 404);
+  }
+
+  try {
+    const creds = await ensureOpenshipPlatformMailbox(serverId, { rotate: true });
+    // A prior nodemailer transport may still hold the old password for up to a
+    // minute. Drop it immediately; the next send rebuilds from the new state.
+    invalidatePlatformTransport(serverId);
+    return c.json({ ok: true, email: creds.email, rotated: creds.rotated });
+  } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
+    if (err instanceof PlatformMailboxError) {
+      return c.json({ error: err.message }, 409);
     }
     return errorJson(c, err);
   }
@@ -593,14 +699,18 @@ export async function deleteMailboxHandler(c: Context) {
 
   try {
     if (hard) {
-      await hardDeleteMailbox(serverId, email);
+      await hardDeleteMailbox(serverId, email, workerTenant(c));
     } else {
-      await softDeleteMailbox(serverId, email, (ctx.user.email || ctx.user.name || ctx.userId || "unknown"));
+      await softDeleteMailbox(serverId, email, (ctx.user.email || ctx.user.name || ctx.userId || "unknown"), workerTenant(c));
     }
     return c.json({ ok: true, mode: hard ? "hard" : "soft" });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof MailboxNotFoundError) {
       return c.json({ error: err.message }, 404);
+    }
+    if (err instanceof PlatformMailboxProtectedError) {
+      return c.json({ error: err.message }, 409);
     }
     return errorJson(c, err);
   }
@@ -620,9 +730,10 @@ export async function listAliasesHandler(c: Context) {
   const domain = c.req.query("domain");
   if (!domain) return c.json({ error: "domain query param required" }, 400);
   try {
-    const rows = await listAliases(serverId, domain);
+    const rows = await listAliases(serverId, domain, workerTenant(c));
     return c.json({ aliases: rows });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -636,16 +747,17 @@ export async function createAliasHandler(c: Context) {
   if (!(await isServerInOrg(ctx, serverId))) {
     return c.json({ error: "Server not found" }, 404);
   }
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   try {
     const row = await createAlias(serverId, {
       domain: String(body.domain ?? ""),
       localPart: body.localPart ? String(body.localPart) : undefined,
       isCatchAll: Boolean(body.isCatchAll),
       destination: String(body.destination ?? ""),
-    });
+    }, workerTenant(c));
     return c.json({ alias: row }, 201);
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof AliasExistsError) {
       return c.json({ error: err.message }, 409);
     }
@@ -670,14 +782,15 @@ export async function updateAliasHandler(c: Context) {
   if (!idParam || !Number.isInteger(id)) {
     return c.json({ error: "id must be an integer" }, 400);
   }
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   if (body.active == null) {
     return c.json({ error: "active is required" }, 400);
   }
   try {
-    const row = await updateAliasActive(serverId, id, Boolean(body.active));
+    const row = await updateAliasActive(serverId, id, Boolean(body.active), workerTenant(c));
     return c.json({ alias: row });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof AliasNotFoundError) {
       return c.json({ error: err.message }, 404);
     }
@@ -700,9 +813,10 @@ export async function deleteAliasHandler(c: Context) {
     return c.json({ error: "id must be an integer" }, 400);
   }
   try {
-    await deleteAlias(serverId, id);
+    await deleteAlias(serverId, id, workerTenant(c));
     return c.json({ ok: true });
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof AliasNotFoundError) {
       return c.json({ error: err.message }, 404);
     }
@@ -722,9 +836,15 @@ export async function getStatsHandler(c: Context) {
     return c.json({ error: "Server not found" }, 404);
   }
   try {
-    const stats = await getMailServerStats(serverId);
+    const stats = await getMailServerStats(serverId, {
+      excludeDomain: c.req.query("excludeDomain"),
+      excludeMailboxes: c.req.queries("excludeMailbox"),
+      namespace: workerTenant(c),
+      includeInbox: c.req.query("inbox") === "1",
+    });
     return c.json(stats);
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -740,7 +860,7 @@ export async function sendTestEmailHandler(c: Context) {
   if (!(await isServerInOrg(ctx, serverId))) {
     return c.json({ error: "Server not found" }, 404);
   }
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   try {
     const result = await sendTestEmail(serverId, {
       to: String(body.to ?? ""),
@@ -751,6 +871,7 @@ export async function sendTestEmailHandler(c: Context) {
     });
     return c.json(result);
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof TestEmailError) {
       return c.json({ error: err.message }, 400);
     }
@@ -776,6 +897,7 @@ export async function getDnsScanHandler(c: Context) {
     const result = await scanDns(serverId, domain);
     return c.json(result);
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -799,6 +921,7 @@ export async function runComponentActionHandler(c: Context) {
     const result = await runComponentAction(serverId, key, action);
     return c.json(result);
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof UnknownComponentError) {
       return c.json({ error: err.message }, 400);
     }
@@ -819,6 +942,7 @@ export async function restartAllComponentsHandler(c: Context) {
     const result = await restartAllComponents(serverId);
     return c.json(result);
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -840,9 +964,72 @@ export async function getComponentLogsHandler(c: Context) {
     const result = await getComponentLogs(serverId, key, requested);
     return c.json(result);
   } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     if (err instanceof UnknownComponentError) {
       return c.json({ error: err.message }, 400);
     }
+    return errorJson(c, err);
+  }
+}
+
+async function guardFail2ban(c: Context, action: "read" | "admin") {
+  const guard = assertNotCloud(c);
+  if (guard) return guard;
+  const serverId = param(c, "serverId");
+  await permission.assert(getRequestContext(c), {
+    resourceType: "mail_server",
+    resourceId: serverId,
+    action,
+  });
+  const ctx = getRequestContext(c);
+  if (!(await isServerInOrg(ctx, serverId))) {
+    return c.json({ error: "Server not found" }, 404);
+  }
+}
+
+export async function getFail2banStatusHandler(c: Context) {
+  const rejected = await guardFail2ban(c, "read");
+  if (rejected) return rejected;
+  const serverId = param(c, "serverId");
+  try {
+    const { jail } = parseInput(MailRequestSchemas.fail2banStatus, c.req.query());
+    const result = await getFail2banStatus(serverId, jail);
+    const canManage = await checkPermissionOnResource(getRequestContext(c), {
+      resourceType: "mail_server",
+      resourceId: serverId,
+      action: "admin",
+    });
+    return c.json({ ...result, canManage });
+  } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
+    return errorJson(c, err);
+  }
+}
+
+export async function banFail2banIpHandler(c: Context) {
+  const rejected = await guardFail2ban(c, "admin");
+  if (rejected) return rejected;
+  const serverId = param(c, "serverId");
+  try {
+    const body = parseInput(MailRequestSchemas.fail2banBan, await c.req.json());
+    const result = await banFail2banIp(serverId, body.ip, body.jail);
+    return c.json(result);
+  } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
+    return errorJson(c, err);
+  }
+}
+
+export async function unbanFail2banIpHandler(c: Context) {
+  const rejected = await guardFail2ban(c, "admin");
+  if (rejected) return rejected;
+  const serverId = param(c, "serverId");
+  try {
+    const body = parseInput(MailRequestSchemas.fail2banUnban, await c.req.json());
+    const result = await unbanFail2banIp(serverId, body.ip, body.jail);
+    return c.json(result);
+  } catch (err) {
+    observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
   }
 }
@@ -856,6 +1043,10 @@ function errorJson(c: Context, err: unknown) {
   // MAIL_ENGINE_NOT_{INSTALLED,RUNNING} so the UI can offer the fix. Flattening it
   // to 500 is exactly what turned "your mail engine is stopped" into "API 500".
   // The central mapper owns that translation; don't restate it per error type.
+  if (workerTenant(c) && (!(err instanceof AppError) || err.statusCode >= 500)) {
+    errorDiagnostics.error("api/modules/mail/admin/admin.controller", `[MAIL ADMIN ERROR] ${requestTag(c)}`, err);
+    return c.json({ error: "The mail server could not complete this operation." }, 500);
+  }
   if (err instanceof AppError) return handleApiError(err, c);
 
   const message = safeErrorMessage(err);
@@ -867,6 +1058,6 @@ function errorJson(c: Context, err: unknown) {
   // errors that were never caught, so every mail-admin 500 left the API log with
   // nothing but hono's `--> … 500` (the second half of GH-562). The AppError branch
   // above logs through `handleApiError`, so no path logs twice.
-  console.error(`[MAIL ADMIN ERROR] ${requestTag(c)}`, err);
+  errorDiagnostics.error("api/modules/mail/admin/admin.controller", `[MAIL ADMIN ERROR] ${requestTag(c)}`, err);
   return c.json({ error: message }, 500);
 }

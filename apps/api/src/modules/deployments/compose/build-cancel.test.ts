@@ -4,16 +4,18 @@ import { describe, expect, it, vi } from "vitest";
 // Same stubs as build.service.test.ts: the DB row read and the SSE broadcast are
 // side effects this contract doesn't depend on (and importing the real @repo/db
 // would risk the PGlite single-instance lock).
-const { listByProjectMock } = vi.hoisted(() => ({ listByProjectMock: vi.fn() }));
-vi.mock("@repo/db", () => ({
-  repos: { service: { listByProject: listByProjectMock } },
+const { listByProjectMock, getEnvMapMock } = vi.hoisted(() => ({
+  listByProjectMock: vi.fn(), getEnvMapMock: vi.fn(async () => ({})),
 }));
-vi.mock("../session-manager", () => ({
+vi.mock("@repo/db", () => ({
+  repos: { project: { getEnvMap: getEnvMapMock }, service: { listByProject: listByProjectMock } },
+}));
+vi.mock("@repo/platform/engine/modules/deployments/session-manager", () => ({
   broadcastServiceStatus: vi.fn(),
   broadcastInstallPhase: vi.fn(),
 }));
 
-import { buildComposeImages } from "./build.service";
+import { buildComposeImages } from "@repo/platform/engine/modules/deployments/compose/build.service";
 
 /**
  * A cancelled service build must NOT be laundered into a build failure. The
@@ -92,6 +94,7 @@ async function run(statuses: Array<"deploying" | "failed" | "cancelled">) {
     logger: new BuildLogger(() => {}),
     snapshot: SNAPSHOT as never,
     buildSessionId: "sess",
+    composeInterpolationEnv: {},
     buildEnvVars: {},
     buildResources: DEFAULT_RESOURCE_CONFIG,
   });

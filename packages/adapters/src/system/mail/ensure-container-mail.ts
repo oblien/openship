@@ -16,7 +16,10 @@
  * update must never leave the box without a mail engine.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { buildMailImageRef, safeErrorMessage, mailHostname } from "@repo/core";
+import { randomUUID } from "node:crypto";
+import { DEFAULT_CONTAINER_LOG_ARGS, DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
 import type { CommandExecutor, LogEntry } from "../../types";
 import type { SystemLog, SystemLogCallback } from "../types";
 import { sq } from "../local-shell";
@@ -31,8 +34,9 @@ import {
 } from "../managed-image";
 import { dirOf, elevatedExecutor } from "../elevated-executor";
 import { resolveEnvironment } from "../environment";
-import { waitForPortListening } from "../port-listen";
+import { waitForPortListening, probePortListeningOnce } from "../port-listen";
 import { rootOrDegrade } from "../privilege";
+import { preserveMailState } from "./preserve-mail-state";
 import {
   MAIL_CONTAINER,
   MAIL_DB_CONTAINER,
@@ -44,7 +48,10 @@ import {
   MAIL_DB_NAME,
   MAIL_DB_USER,
   MAIL_DB_HOST_BIND,
-  MAIL_DB_PORT,
+  MAIL_DB_FALLBACK_PORT,
+  MAIL_DB_PORT_RANGE_MAX,
+  MAIL_DB_INTERNAL_PORT,
+  resolveMailDbPort,
   type MailMount,
 } from "../../infra/mail-container";
 
@@ -85,6 +92,7 @@ export interface ContainerMailResult {
 }
 
 export interface ContainerMailOptions {
+  compose?: boolean;
   onLog: SystemLogCallback;
   /** The primary mail domain (FIRST_DOMAIN), injected into the engine on first boot. */
   domain: string;
@@ -99,15 +107,17 @@ export interface ContainerMailOptions {
   image?: string;
   container?: string;
   dbContainer?: string;
+  /**
+   * Host port for the PostgreSQL sidecar. Defaults to `OPENSHIP_MAIL_DB_PORT`
+   * if set in the environment, otherwise 5432.
+   */
+  dbPort?: number;
   /** How long to wait for the mail ports before calling the start a failure. */
   verifyTimeoutMs?: number;
 }
 
 /** Is a container present (running or stopped)? */
-async function containerExists(
-  executor: CommandExecutor,
-  container: string,
-): Promise<boolean> {
+async function containerExists(executor: CommandExecutor, container: string): Promise<boolean> {
   return (await containerState(executor, container)) !== null;
 }
 
@@ -130,7 +140,11 @@ function pullFailureMessage(image: string, output: string): string {
       .filter(Boolean)
       .pop() ?? "";
 
-  if (/manifest unknown|manifest for .* not found|not found: manifest|repository .* not found/.test(text)) {
+  if (
+    /manifest unknown|manifest for .* not found|not found: manifest|repository .* not found/.test(
+      text,
+    )
+  ) {
     return (
       `The mail engine image ${image} isn't in the registry. ` +
       "The engine image isn't published yet, so a server can only run it from a local " +
@@ -143,7 +157,11 @@ function pullFailureMessage(image: string, output: string): string {
       "Log this server's Docker into that registry, or set OPENSHIP_MAIL_IMAGE to one it can read."
     );
   }
-  if (/timeout|timed out|no such host|temporary failure|network is unreachable|connection refused|i\/o timeout|tls|certificate/.test(text)) {
+  if (
+    /timeout|timed out|no such host|temporary failure|network is unreachable|connection refused|i\/o timeout|tls|certificate/.test(
+      text,
+    )
+  ) {
     return (
       `This server couldn't reach the registry to pull ${image} (${lastLine || "network error"}). ` +
       "Check its outbound network/DNS and proxy settings, then retry."
@@ -153,9 +171,11 @@ function pullFailureMessage(image: string, output: string): string {
 }
 
 /** Render one bind mount as a `-v` arg. `:z` relabels for SELinux; ro when asked. */
+function mailVolume(m: MailMount): string {
+  return `${m.host}:${m.container}:${m.readonly ? "ro,z" : "z"}`;
+}
 function mountArg(m: MailMount): string {
-  const opts = m.readonly ? "ro,z" : "z";
-  return `-v ${sq(`${m.host}:${m.container}:${opts}`)}`;
+  return `-v ${sq(mailVolume(m))}`;
 }
 
 /**
@@ -209,8 +229,9 @@ async function writeEnvFile(
       // whole rest of the line verbatim as the value.
       .map(([k, v]) => `${k}=${v}`)
       .join("\n") + "\n";
-  await executor.writeFile(path, body);
-  await executor.exec(`chmod 600 ${sq(path)}`).catch(() => {});
+  // Born private, not tightened after publication. The privileged executor's
+  // private staging path carries this mode through its root-owned rename.
+  await executor.writeFile(path, body, { mode: 0o600 });
 }
 
 const ENGINE_ENV_FILE = `${MAIL_HOST_STATE_DIR}/engine.env`;
@@ -223,7 +244,7 @@ const DB_ENV_FILE = `${MAIL_HOST_STATE_DIR}/db.env`;
  * process, before it ever reaches the daemon socket — so it has to be readable by whoever
  * invokes docker, and being in the `docker` group grants the socket, not the file. The
  * elevated write publishes these root:root (`writeFile` chowns 0:0 so the `mv` cannot leave
- * the file writable by the login user) and `writeEnvFile` chmods 600, which on a non-root
+ * the file writable by the login user) and `writeEnvFile` creates it as 0600, which on a non-root
  * login is exactly unreadable. Setting up mail died with `docker: --env-file: open
  * /var/lib/openship/mail/db.env: permission denied`, surfaced as the unrelated-sounding
  * "the mail database container failed to become ready".
@@ -280,7 +301,7 @@ async function handOverEnvFile(
   path: string,
   onLog: SystemLogCallback,
 ): Promise<void> {
-  const profile = await resolveEnvironment(executor).catch(() => null);
+  const profile = await resolveEnvironment(executor).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail"); return null; });
   if (!profile || profile.isRoot || !profile.canSudo) return;
 
   // `$SUDO_USER` only as a last resort, so an owner we could not name fails loudly rather
@@ -299,6 +320,7 @@ async function handOverEnvFile(
         `chmod a+x ${sq(stateDir)} ${sq(dirOf(stateDir))}`,
     )
     .catch((err: unknown) => {
+      observeCaughtError(err, "adapters/system/mail/ensure-container-mail");
       onLog(
         log(
           `Could not give ${profile.loginUser || "the login user"} access to ${path}: ` +
@@ -316,12 +338,42 @@ async function readEnvFileValue(
   path: string,
   key: string,
 ): Promise<string | null> {
-  const body = await executor.readFile(path).catch(() => "");
+  const body = await executor.readFile(path).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail"); return ""; });
   for (const line of body.split("\n")) {
     const eq = line.indexOf("=");
     if (eq > 0 && line.slice(0, eq).trim() === key) return line.slice(eq + 1);
   }
   return null;
+}
+
+/** Apply an explicit API override without removing a server's own exclusions. */
+async function carryIgnoreIp(executor: CommandExecutor, onLog: SystemLogCallback): Promise<void> {
+  const key = "OPENSHIP_MAIL_F2B_IGNOREIP";
+  const configured = process.env[key];
+  // Existing installations may configure different lists directly on each server.
+  if (configured === undefined) return;
+  const wanted = configured.trim();
+  try {
+    const host = await rootOrDegrade(executor, {
+      purpose: "Updating the mail engine's fail2ban exclusions",
+      consequence: "The exclusions may not be updated.",
+      report: message => onLog(log(message, "warn")),
+    });
+    const body = await host.readFile(ENGINE_ENV_FILE);
+    if (!body.trim()) throw new Error(`The retained ${ENGINE_ENV_FILE} is empty; restore its credentials before updating exclusions.`);
+    const records: Record<string, string> = Object.create(null);
+    for (const line of body.split("\n")) {
+      const eq = line.indexOf("=");
+      if (eq > 0) records[line.slice(0, eq).trim()] = line.slice(eq + 1);
+    }
+    if (wanted ? records[key] === wanted : records[key] === undefined) return;
+    if (wanted) records[key] = wanted;
+    else delete records[key];
+    await writeEnvFile(host, ENGINE_ENV_FILE, records);
+  } catch (failure) {
+    observeCaughtError(failure, "adapters/system/mail/ensure-container-mail");
+    onLog(log(`Could not update ${key}: ${safeErrorMessage(failure)}`, "warn"));
+  }
 }
 
 /**
@@ -346,7 +398,7 @@ async function retainedDbPassword(
   const initialised = await executor
     .exec(`test -s ${sq(`${MAIL_DB_HOST_DATA_DIR}/pgdata/PG_VERSION`)} && echo yes || true`)
     .then((out) => out.trim() === "yes")
-    .catch(() => false);
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail"); return false; });
   if (!initialised) return null;
 
   const retained = await readEnvFileValue(executor, DB_ENV_FILE, "POSTGRES_PASSWORD");
@@ -373,15 +425,122 @@ async function retainedDbPassword(
   );
 }
 
+/**
+ * For an existing initialised cluster, read the retained database port from ENGINE_ENV_FILE.
+ * Preserving the previously assigned port prevents repairs/restarts from drifting ports.
+ */
+export async function retainedDbPort(
+  executor: CommandExecutor,
+  onLog?: SystemLogCallback,
+): Promise<number | null> {
+  const initialised = await executor
+    .exec(`test -s ${sq(`${MAIL_DB_HOST_DATA_DIR}/pgdata/PG_VERSION`)} && echo yes || true`)
+    .then((out) => out.trim() === "yes")
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail"); return false; });
+  if (!initialised) return null;
+
+  const retained = await readEnvFileValue(executor, ENGINE_ENV_FILE, "OPENSHIP_MAIL_DB_PORT");
+  if (!retained) return null;
+  const n = resolveMailDbPort(retained);
+
+  onLog?.(
+    log(
+      `Reusing existing mail database port ${n} — ${MAIL_DB_HOST_DATA_DIR} already holds ` +
+        `an initialised cluster.`,
+    ),
+  );
+  return n;
+}
+
+/**
+ * Resolve an available host loopback port for the mail database sidecar.
+ * If the preferred port is free, returns it. If the default 5432 is occupied and
+ * the port was not explicitly specified, scans up to MAIL_DB_PORT_RANGE_MAX (5460)
+ * for the first available port.
+ */
+export async function findAvailableMailDbPort(
+  executor: CommandExecutor,
+  preferredPort: number,
+  isExplicit: boolean,
+  onLog: SystemLogCallback,
+): Promise<number> {
+  resolveMailDbPort(preferredPort);
+  const probe = await probePortListeningOnce(executor, preferredPort);
+  if (probe !== true) {
+    if (probe === null)
+      onLog(
+        log(
+          `Could not probe mail database port ${preferredPort}; Docker will validate the binding.`,
+          "warn",
+        ),
+      );
+    return preferredPort;
+  }
+
+  // If the user explicitly configured this port, do not auto-switch ports
+  if (isExplicit) {
+    throw new Error(
+      `Configured mail database port ${preferredPort} is already in use. Choose a free OPENSHIP_MAIL_DB_PORT.`,
+    );
+  }
+
+  // Auto-discovery: default port is occupied; scan candidate range 5433..5460
+  for (let port = MAIL_DB_FALLBACK_PORT; port <= MAIL_DB_PORT_RANGE_MAX; port++) {
+    const candidate = await probePortListeningOnce(executor, port);
+    if (candidate === false) {
+      onLog(
+        log(
+          `Default PostgreSQL port ${preferredPort} is in use on this host. ` +
+            `Automatically selected available port ${port} for the mail database ` +
+            `(can be overridden via OPENSHIP_MAIL_DB_PORT).`,
+          "warn",
+        ),
+      );
+      return port;
+    }
+  }
+
+  throw new Error(
+    `No free mail database port was found in ${preferredPort}, ${MAIL_DB_FALLBACK_PORT}-${MAIL_DB_PORT_RANGE_MAX}. Set OPENSHIP_MAIL_DB_PORT to a free port.`,
+  );
+}
+
+/** Inspect the existing sidecar without changing it or reading root-only files. */
+async function containerDbPort(
+  executor: CommandExecutor,
+  container: string,
+): Promise<number | null> {
+  const raw = await executor
+    .exec(`docker inspect -f '{{json .HostConfig.PortBindings}}' ${sq(container)} 2>/dev/null`)
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail"); return ""; });
+  if (!raw.trim()) return null;
+  let bindings: Record<string, Array<{ HostIp?: string; HostPort?: string }>>;
+  try {
+    bindings = JSON.parse(raw);
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail");
+    throw new Error("Could not read the mail database container's port bindings.");
+  }
+  const binding = bindings?.[`${MAIL_DB_INTERNAL_PORT}/tcp`];
+  if (binding?.length !== 1 || binding[0].HostIp !== MAIL_DB_HOST_BIND || !binding[0].HostPort) {
+    throw new Error(
+      "The mail database container must publish one PostgreSQL port on host loopback.",
+    );
+  }
+  return resolveMailDbPort(binding[0].HostPort);
+}
+
 /** `docker run` argv for the Postgres sidecar (loopback-published, bind-mounted data). */
-function buildDbRunCommand(container: string): string {
+export function buildDbRunCommand(container: string, dbPort: number = resolveMailDbPort()): string {
+  resolveMailDbPort(dbPort);
   return [
     "docker run -d",
     `--name ${sq(container)}`,
     "--restart unless-stopped",
+    ...DEFAULT_CONTAINER_LOG_ARGS,
     `--env-file ${sq(DB_ENV_FILE)}`,
     `-e ${sq(`PGDATA=${MAIL_DB_PGDATA}`)}`,
-    `-p ${sq(`${MAIL_DB_HOST_BIND}:${MAIL_DB_PORT}:${MAIL_DB_PORT}`)}`,
+    `-p ${sq(`${MAIL_DB_HOST_BIND}:${dbPort}:${MAIL_DB_INTERNAL_PORT}`)}`,
     `-v ${sq(`${MAIL_DB_HOST_DATA_DIR}:${MAIL_DB_CONTAINER_DATA_DIR}:z`)}`,
     sq(MAIL_DB_IMAGE),
   ].join(" ");
@@ -401,6 +560,7 @@ export function buildMailRunCommand(container: string, image: string, hostname?:
     "--network host",
     hostname ? `--hostname ${sq(hostname)}` : "",
     "--restart unless-stopped",
+    ...DEFAULT_CONTAINER_LOG_ARGS,
     "--cap-add NET_ADMIN",
     `--env-file ${sq(ENGINE_ENV_FILE)}`,
     mounts,
@@ -410,16 +570,97 @@ export function buildMailRunCommand(container: string, image: string, hostname?:
     .join(" ");
 }
 
+const composeFile = MAIL_HOST_STATE_DIR + "/compose.yaml";
+const composeProject = "openship-mail";
+
+function mailComposeProject(value: string) {
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(value))
+    throw new Error("The mail Compose project name must be a valid Docker Compose project name.");
+  return value;
+}
+
+export function mailComposeManifest(
+  container: string,
+  dbContainer: string,
+  image: string,
+  hostname: string,
+  dbPort: number,
+  project = composeProject,
+) {
+  const logging = {
+    driver: DEFAULT_CONTAINER_LOG_CONFIG.Type,
+    options: DEFAULT_CONTAINER_LOG_CONFIG.Config,
+  };
+  return {
+    name: mailComposeProject(project),
+    services: {
+      db: {
+        image: MAIL_DB_IMAGE,
+        container_name: dbContainer,
+        restart: "unless-stopped",
+        logging,
+        env_file: [{ path: DB_ENV_FILE, format: "raw" }],
+        environment: { PGDATA: MAIL_DB_PGDATA },
+        ports: [`${MAIL_DB_HOST_BIND}:${resolveMailDbPort(dbPort)}:${MAIL_DB_INTERNAL_PORT}`],
+        volumes: [`${MAIL_DB_HOST_DATA_DIR}:${MAIL_DB_CONTAINER_DATA_DIR}:z`],
+      },
+      mail: {
+        image,
+        hostname,
+        container_name: container,
+        depends_on: ["db"],
+        restart: "unless-stopped",
+        logging,
+        env_file: [{ path: ENGINE_ENV_FILE, format: "raw" }],
+        network_mode: "host",
+        cap_add: ["NET_ADMIN"],
+        volumes: MAIL_CONTAINER_MOUNTS.map(mailVolume),
+      },
+    },
+  };
+}
+
+async function startComposeMail(
+  executor: CommandExecutor,
+  writer: CommandExecutor,
+  manifest: ReturnType<typeof mailComposeManifest>,
+  onLog: SystemLogCallback,
+  engineOnly = false,
+) {
+  const candidate = composeFile + "." + randomUUID();
+  // This manifest also serves as an overlay for the full OpenShip stack.
+  // Bringing up mail alone must never remove its sibling services.
+  const compose = `COMPOSE_REMOVE_ORPHANS=false COMPOSE_IGNORE_ORPHANS=true docker compose -p ${sq(manifest.name)} -f`;
+  try {
+    await writer.writeFile(candidate, JSON.stringify(manifest, null, 2), { mode: 0o644 });
+    await executor.exec(`${compose} ${sq(candidate)} config --quiet`);
+    await writer.exec(`mv -f ${sq(candidate)} ${sq(composeFile)}`);
+    const result = await executor.streamExec(
+      `${compose} ${sq(composeFile)} up -d ${engineOnly ? "--no-deps mail" : "db mail"}`,
+      onLog as (l: LogEntry) => void,
+    );
+    return result.code === 0;
+  } finally {
+    await writer.rm(candidate).catch(error => observeCaughtError(error, "adapters/mail/compose-manifest-cleanup"));
+  }
+}
+
 /** Start (or restart) the Postgres sidecar. `docker rm -f` first frees a stale name. */
 async function startDb(
   executor: CommandExecutor,
   container: string,
   onLog: SystemLogCallback,
+  dbPort: number = resolveMailDbPort(),
 ): Promise<boolean> {
-  await executor.exec(`docker rm -f ${sq(container)} 2>/dev/null || true`).catch(() => {});
-  const run = await executor.streamExec(buildDbRunCommand(container), onLog as (l: LogEntry) => void);
+  await executor.exec(`docker rm -f ${sq(container)} 2>/dev/null || true`).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail");
+  });
+  const run = await executor.streamExec(
+    buildDbRunCommand(container, dbPort),
+    onLog as (l: LogEntry) => void,
+  );
   if (run.code !== 0) return false;
-  const listening = await waitForPortListening(executor, MAIL_DB_PORT, { timeoutMs: 60_000 });
+  const listening = await waitForPortListening(executor, dbPort, { timeoutMs: 60_000 });
   // checked:false = inconclusive probe; don't fail the DB on a missing /proc read.
   return !(listening.checked && !listening.listening);
 }
@@ -432,7 +673,9 @@ async function startEngine(
   hostname: string,
   onLog: SystemLogCallback,
 ): Promise<boolean> {
-  await executor.exec(`docker rm -f ${sq(container)} 2>/dev/null || true`).catch(() => {});
+  await executor.exec(`docker rm -f ${sq(container)} 2>/dev/null || true`).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail");
+  });
   const run = await executor.streamExec(
     buildMailRunCommand(container, image, hostname),
     onLog as (l: LogEntry) => void,
@@ -522,9 +765,46 @@ export async function ensureContainerMail(
     // dies on the client-side `--env-file` open, `swapManagedImage` rolls back through the
     // same callback and dies identically, and a perfectly healthy engine gets reported as
     // `mailDown` with nothing in the log pointing at permissions.
+    // Rewrite that record before the hand-over below, as root where the file is still root-owned.
+    await carryIgnoreIp(executor, onLog);
     await handOverEnvFile(executor, ENGINE_ENV_FILE, onLog);
 
-    const start = makeMailStart(executor, container, opts);
+    const project = (
+      await executor.exec(
+        `docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' ${sq(container)}`,
+      )
+    ).trim();
+    let start = makeMailStart(executor, container, opts);
+    if (project && project !== "<no value>") {
+      if (project !== composeProject) {
+        const saved = JSON.parse(await executor.readFile(composeFile));
+        if (saved.name !== project || saved.services?.mail?.container_name !== container ||
+            saved.services?.db?.container_name !== dbContainer)
+          throw new Error("Update this mail engine through the Compose project that owns it.");
+      }
+      const dbPort = await containerDbPort(executor, dbContainer);
+      if (!dbPort)
+        throw new Error("Cannot identify the mail database port for this Compose project.");
+      const writer = await rootOrDegrade(executor, {
+        purpose: "Updating the mail Compose project",
+        consequence: "The deployment manifest must be writable.",
+        report: (message) => onLog(log(message, "warn")),
+      });
+      start = async (ref) => {
+        const manifest = mailComposeManifest(
+          container,
+          dbContainer,
+          ref,
+          mailHostname(opts.domain),
+          dbPort,
+          project,
+        );
+        return (
+          (await startComposeMail(executor, writer, manifest, onLog, true)) &&
+          (await verifyMailEngine(executor, opts)).ok
+        );
+      };
+    }
     const swap = await swapManagedImage(executor, {
       kind: "mail",
       from: current,
@@ -532,6 +812,7 @@ export async function ensureContainerMail(
       label: "mail engine",
       onLog,
       start,
+      prepare: () => preserveMailState(executor, container),
     });
     return { container, dbContainer, image, updated: swap.swapped, mailDown: swap.down };
   }
@@ -541,6 +822,23 @@ export async function ensureContainerMail(
       "Docker isn't available on this server, and the mail engine now runs as a container. " +
         "Install the Docker component first, then set up mail.",
     );
+  }
+
+  const requestedProject = process.env.OPENSHIP_MAIL_COMPOSE_PROJECT?.trim();
+  let stackProject: string | undefined;
+  if (requestedProject) {
+    const project = mailComposeProject(requestedProject);
+    // A worker can manage several VPSes. Join its stack only on the machine that runs it.
+    const containers = await executor.exec(
+      `docker ps -a --filter ${sq("label=com.docker.compose.project=" + project)} --format '{{.Label "com.docker.compose.service"}} {{.Names}}'`,
+    );
+    const services = containers.trim().split("\n").map((line) => line.split(" "));
+    if (services.some(([service]) => service === "api")) {
+      if (services.some(([service, name]) =>
+        (service === "db" && name !== dbContainer) || (service === "mail" && name !== container)))
+        throw new Error("This Compose project already has a different mail or db service.");
+      stackProject = project;
+    }
   }
 
   // 1. Obtain the image before anything is created. Pull unless it's already on the
@@ -582,6 +880,7 @@ export async function ensureContainerMail(
   });
   for (const mount of MAIL_CONTAINER_MOUNTS) {
     await hostState.exec(`mkdir -p ${sq(mount.host)}`).catch((err: unknown) => {
+      observeCaughtError(err, "adapters/system/mail/ensure-container-mail");
       onLog(
         log(
           `Could not create the mail state directory ${mount.host}: ${safeErrorMessage(err)}. ` +
@@ -592,6 +891,7 @@ export async function ensureContainerMail(
     });
   }
   await hostState.exec(`mkdir -p ${sq(MAIL_DB_HOST_DATA_DIR)}`).catch((err: unknown) => {
+    observeCaughtError(err, "adapters/system/mail/ensure-container-mail");
     onLog(
       log(
         `Could not create the mail database directory ${MAIL_DB_HOST_DATA_DIR}: ` +
@@ -613,7 +913,13 @@ export async function ensureContainerMail(
   const retainedRoot = await retainedDbPassword(hostState, onLog);
   const dbRootPassword =
     retainedRoot ?? opts.secrets.PGSQL_ROOT_PASSWD ?? opts.secrets.VMAIL_DB_ADMIN_PASSWD ?? "";
-
+  const isExplicitPort =
+    opts.dbPort !== undefined || Boolean(process.env.OPENSHIP_MAIL_DB_PORT?.trim());
+  const preferredPort = resolveMailDbPort(opts.dbPort);
+  const retainedPort =
+    (await retainedDbPort(hostState, onLog)) ?? (await containerDbPort(executor, dbContainer));
+  const dbPort =
+    retainedPort ?? (await findAvailableMailDbPort(executor, preferredPort, isExplicitPort, onLog));
   await writeEnvFile(hostState, DB_ENV_FILE, {
     POSTGRES_USER: "postgres",
     POSTGRES_DB: MAIL_DB_NAME,
@@ -621,12 +927,20 @@ export async function ensureContainerMail(
   });
   await handOverEnvFile(executor, DB_ENV_FILE, onLog);
   await writeEnvFile(hostState, ENGINE_ENV_FILE, {
+    ...opts.secrets,
     FIRST_DOMAIN: opts.domain,
     OPENSHIP_MAIL_DB_HOST: MAIL_DB_HOST_BIND,
-    OPENSHIP_MAIL_DB_PORT: String(MAIL_DB_PORT),
+    OPENSHIP_MAIL_DB_PORT: String(dbPort),
     OPENSHIP_MAIL_DB_NAME: MAIL_DB_NAME,
     OPENSHIP_MAIL_DB_USER: MAIL_DB_USER,
-    ...opts.secrets,
+    // Operator fail2ban ignoreip additions (issue #1701): space-separated IPs,
+    // CIDRs or hostnames, rendered by the entrypoint into a jail.d override on
+    // every boot so they survive a recreate. Only written when set — an empty
+    // record would be noise. writeEnvFile's CR/LF guard still applies, so a
+    // multi-line value fails closed here instead of injecting env records.
+    ...(process.env.OPENSHIP_MAIL_F2B_IGNOREIP?.trim()
+      ? { OPENSHIP_MAIL_F2B_IGNOREIP: process.env.OPENSHIP_MAIL_F2B_IGNOREIP.trim() }
+      : {}),
     // Spread LAST so the retained value wins: the engine's first-boot bootstrap connects
     // as the superuser, and it has to use the password the cluster actually has, not the
     // one this deploy generated.
@@ -635,16 +949,29 @@ export async function ensureContainerMail(
   await handOverEnvFile(executor, ENGINE_ENV_FILE, onLog);
 
   try {
-    // 4. DB sidecar first — the engine's entrypoint blocks on it.
-    onLog(log("Starting the mail database (postgres sidecar)..."));
-    if (!(await startDb(executor, dbContainer, onLog))) {
-      throw new Error("the mail database container failed to become ready");
-    }
+    if (opts.compose || stackProject) {
+      const manifest = mailComposeManifest(
+        container,
+        dbContainer,
+        image,
+        mailHostname(opts.domain),
+        dbPort,
+        stackProject || composeProject,
+      );
+      if (!(await startComposeMail(executor, hostState, manifest, onLog)))
+        throw new Error("The mail Compose project failed to start.");
+    } else {
+      // 4. DB sidecar first — the engine's entrypoint blocks on it.
+      onLog(log("Starting the mail database (postgres sidecar)..."));
+      if (!(await startDb(executor, dbContainer, onLog, dbPort))) {
+        throw new Error("the mail database container failed to become ready");
+      }
 
-    // 5. Engine.
-    onLog(log("Starting the mail engine container..."));
-    if (!(await startEngine(executor, container, image, mailHostname(opts.domain), onLog))) {
-      throw new Error("the mail engine container failed to start");
+      // 5. Engine.
+      onLog(log("Starting the mail engine container..."));
+      if (!(await startEngine(executor, container, image, mailHostname(opts.domain), onLog))) {
+        throw new Error("the mail engine container failed to start");
+      }
     }
 
     // 6. Prove it's actually serving mail.
@@ -654,11 +981,12 @@ export async function ensureContainerMail(
     onLog(log("Mail engine container running"));
     return { container, dbContainer, image };
   } catch (err) {
+    observeCaughtError(err, "adapters/system/mail/ensure-container-mail");
     const msg = safeErrorMessage(err);
     onLog(log(`Mail engine setup failed: ${msg}`, "error"));
     const logs = await executor
       .exec(`docker logs --tail 60 ${sq(container)} 2>&1 || true`)
-      .catch(() => "");
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail"); return ""; });
     if (logs.trim()) onLog(log(`Mail engine logs:\n${logs}`, "error"));
     throw new Error(`Mail engine setup failed: ${msg}`);
   }
@@ -710,6 +1038,10 @@ export async function startContainerMail(
     };
   }
 
+  const dbPort = await containerDbPort(executor, dbContainer);
+  if (dbPort === null)
+    return { started: false, reason: "Could not determine the existing mail database port." };
+
   // DB sidecar first: the engine's entrypoint blocks on it.
   onLog(log("Starting the mail database (postgres sidecar)..."));
   const db = await executor.streamExec(
@@ -719,10 +1051,10 @@ export async function startContainerMail(
   if (db.code !== 0) {
     return { started: false, reason: "the mail database container did not start" };
   }
-  const dbListening = await waitForPortListening(executor, MAIL_DB_PORT, { timeoutMs: 60_000 });
+  const dbListening = await waitForPortListening(executor, dbPort, { timeoutMs: 60_000 });
   // checked:false = inconclusive probe; don't fail on a missing /proc read.
   if (dbListening.checked && !dbListening.listening) {
-    return { started: false, reason: `the mail database is not listening on :${MAIL_DB_PORT}` };
+    return { started: false, reason: `the mail database is not listening on :${dbPort}` };
   }
 
   onLog(log("Starting the mail engine container..."));
@@ -738,7 +1070,7 @@ export async function startContainerMail(
     onLog(log(`Could not start the mail engine: ${reason}`, "error"));
     const logs = await executor
       .exec(`docker logs --tail 60 ${sq(container)} 2>&1 || true`)
-      .catch(() => "");
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/mail/ensure-container-mail"); return ""; });
     if (logs.trim()) onLog(log(`Mail engine logs:\n${logs}`, "error"));
     return { started: false, reason };
   }
@@ -759,7 +1091,7 @@ export async function detectMailContainer(
   executor: CommandExecutor,
   container = MAIL_CONTAINER,
 ): Promise<{ running: boolean; image: string | null; exists: boolean }> {
-  const state = await containerState(executor, container);
+  const state = await containerState(executor, container, { strict: true });
   if (!state) return { running: false, image: null, exists: false };
   return { running: state.running, image: state.image, exists: true };
 }

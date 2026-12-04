@@ -5,6 +5,7 @@
 
 # Dependencies + build output (rebuilt in-image)
 **/node_modules
+apps/email/server/mindwire/mindwire.tgz
 **/.next
 **/dist
 **/release-dist
@@ -41,6 +42,8 @@ apps/email/client/build
 apps/desktop/resources
 apps/cli/.cli-payload
 .dev-secrets.json
+# The sample mail environment contains generated credentials, keys and mail.
+apps/email/.dev-mail
 data
 
 # VCS + CI
@@ -80,6 +83,7 @@ data
 # Caches + logs
 **/.turbo
 **/.cache
+packages/actions-runner/.generated
 **/coverage
 **/*.log
 **/.DS_Store

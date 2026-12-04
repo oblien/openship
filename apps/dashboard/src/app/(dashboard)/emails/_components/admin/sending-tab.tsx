@@ -1,5 +1,8 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { Icon as UiIcon } from "@repo/ui/icons";
+
 /**
  * Sending tab — the outbound path for a self-hosted mail server.
  *
@@ -34,7 +37,6 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, Plus, Send, ShieldCheck, Trash2, X } from "lucide-react";
 import {
   hasRelaySelection,
   implicitTlsUnsupported,
@@ -47,6 +49,7 @@ import {
 } from "@repo/core";
 import { mailAdminApi, getApiErrorMessage } from "@/lib/api";
 import type { AdminDomain, ConfigureRelayPayload, OutboundRelayStatus } from "@/lib/api/mail-admin";
+import { Button } from "@/components/ui/button";
 import { MAIL_PROVIDERS, mailProvider, type MailProviderId } from "@/lib/mail-providers";
 import { AppLogo } from "@/components/AppLogo";
 import { useToast } from "@/context/ToastContext";
@@ -83,7 +86,9 @@ const presetForRelay = (relay: OutboundRelayStatus): MailProviderId =>
     ? "custom"
     : MAIL_PROVIDERS.find((p) => p.backendProvider === relay.provider)?.id ?? "custom";
 
-export function SendingTab({ serverId, primaryDomain }: { serverId: string; primaryDomain: string }) {
+export function SendingTab({ serverId, primaryDomain, relay: current, onChanged }: {
+  serverId: string; primaryDomain: string; relay: OutboundRelayStatus | null; onChanged(): void;
+}) {
   const { t } = useI18n();
   const s = t.emailsAdmin.sending;
   // The former Test tab's own strings, reused verbatim: same action, same words,
@@ -94,9 +99,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
   const hoisted = useMailRailOwnsTabs(serverId);
 
   const [testOpen, setTestOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [current, setCurrent] = useState<OutboundRelayStatus | null>(null);
   const [domainList, setDomainList] = useState<AdminDomain[]>([]);
 
   const [mode, setMode] = useState<Mode>("direct");
@@ -122,7 +125,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
 
   const seedFromStatus = useCallback(
     (relay: OutboundRelayStatus | null) => {
-      if (!relay) return;
+      if (!relay) { setMode("direct"); return; }
       setMode(relay.enabled ? "relay" : "direct");
       setProviderId(presetForRelay(relay));
       setScope(relay.scope === "selected" ? "selected" : "all");
@@ -150,20 +153,14 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
     mailAdminApi.domains
       .list(serverId)
       .then((r) => !cancelled && setDomainList(r.domains ?? []))
-      .catch(() => {});
-    mailAdminApi.relay
-      .get(serverId)
-      .then((r) => {
-        if (cancelled) return;
-        setCurrent(r.relay);
-        seedFromStatus(r.relay);
-      })
-      .catch(() => {})
-      .finally(() => !cancelled && setLoading(false));
+      .catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/sending-tab");
+      });
     return () => {
       cancelled = true;
     };
-  }, [serverId, seedFromStatus]);
+  }, [serverId]);
+  useEffect(() => { seedFromStatus(current); }, [current, seedFromStatus]);
 
   // Prefill from the REGISTRY, not the mailbox catalog: the send side's default
   // port is the STARTTLS one (a 465 default would be unusable for a scoped relay),
@@ -255,8 +252,8 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
         sesDkim: spec.providerDkim && primaryId ? dkimToArr(primaryId.dkim) : [],
         identities: Object.keys(identitiesPayload).length ? identitiesPayload : undefined,
       };
-      const res = await mailAdminApi.relay.save(serverId, payload);
-      setCurrent(res.relay);
+      await mailAdminApi.relay.save(serverId, payload);
+      onChanged();
       setPassword("");
       setMode("relay");
       showToast(effectiveInclude || spec.providerDkim ? `${s.saved} ${s.dnsHint}` : s.saved, "success", s.title);
@@ -270,11 +267,12 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
   const disable = async () => {
     setSaving(true);
     try {
-      await mailAdminApi.relay.disable(serverId);
-      setCurrent(null);
+      const result = await mailAdminApi.relay.disable(serverId);
+      onChanged();
       setPassword("");
       setMode("direct");
-      showToast(s.disabled, "success", s.title);
+      showToast(result.cloudKeyRetained ? t.emails.cloudClient.revokeSmtpKey : s.disabled,
+        result.cloudKeyRetained ? "info" : "success", s.title);
     } catch (err) {
       showToast(getApiErrorMessage(err, s.disableFailed), "error", s.title);
     } finally {
@@ -282,13 +280,12 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
     }
   };
 
-  if (loading) {
-    return (
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
-        <div className="h-64 animate-pulse rounded-2xl border border-border/50 bg-card" />
-        <div className="h-64 animate-pulse rounded-2xl border border-border/50 bg-card" />
-      </div>
-    );
+  if (current?.linkedInstallation) {
+    return <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><p className="text-sm font-medium">{t.emails.cloudClient.smtpRelay}</p>
+        <p className="text-sm text-muted-foreground">{current.domains?.join(", ")}</p></div>
+      <Button size="sm" variant="secondary" disabled={saving} onClick={disable}>{s.disable}</Button>
+    </div>;
   }
 
   return (
@@ -306,7 +303,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
           {mode === "direct" ? (
             <div className="rounded-2xl border border-border/50 bg-card p-5">
               <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                <Send className="size-4 text-muted-foreground" strokeWidth={1.8} />
+                <UiIcon name="send" className="size-4 text-muted-foreground" />
                 {s.modeDirectTitle}
               </div>
               <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{s.modeDirectDesc}</p>
@@ -318,7 +315,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
                   onClick={() => setMode("relay")}
                   className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
                 >
-                  <ShieldCheck className="size-4" strokeWidth={1.8} />
+                  <UiIcon name="shield-check" className="size-4" />
                   {s.setUpRelay}
                 </button>
               </div>
@@ -405,7 +402,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
                                 aria-label={`${s.removeSender} ${a}`}
                                 className="text-muted-foreground transition-colors hover:text-danger"
                               >
-                                <X className="size-3.5" strokeWidth={2} />
+                                <UiIcon name="close" className="size-3.5" />
                               </button>
                             </span>
                           ))}
@@ -433,7 +430,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
                           disabled={!isSenderAddress(addressDraft)}
                           className="inline-flex items-center gap-1.5 rounded-xl border border-border/50 px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted/40 disabled:opacity-40"
                         >
-                          <Plus className="size-4" strokeWidth={1.8} />
+                          <UiIcon name="plus" className="size-4" />
                           {s.addSender}
                         </button>
                       </div>
@@ -450,7 +447,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
                 <h4 className="text-sm font-semibold text-foreground">{s.credentialsTitle}</h4>
 
                 <div className="flex flex-wrap gap-2">
-                  {RELAY_PRESETS.map((p) => (
+                  {RELAY_PRESETS.filter(p => p.id !== "oblien" || current?.provider === p.id).map((p) => (
                     <button
                       key={p.id}
                       type="button"
@@ -570,14 +567,14 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
 
             <div className="space-y-2">
               <PathOption
-                icon={<Send className="size-4" strokeWidth={1.8} />}
+                icon={<UiIcon name="send" className="size-4" />}
                 title={s.modeDirectTitle}
                 desc={s.modeDirectDesc}
                 active={mode === "direct"}
                 onClick={() => setMode("direct")}
               />
               <PathOption
-                icon={<ShieldCheck className="size-4" strokeWidth={1.8} />}
+                icon={<UiIcon name="shield-check" className="size-4" />}
                 title={current?.enabled || mode === "relay" ? spec.label : s.modeRelayTitle}
                 desc={s.modeRelayDesc}
                 active={mode === "relay"}
@@ -618,7 +615,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
                   disabled={saving || !canSave}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
                 >
-                  {saving && <Loader2 className="size-4 animate-spin" />}
+                  {saving && <UiIcon name="spinner" className="size-4 animate-spin" />}
                   {current?.enabled ? s.update : s.save}
                 </button>
                 {current?.enabled && (
@@ -628,7 +625,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
                     disabled={saving}
                     className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium text-danger transition-colors hover:bg-danger-bg/60 disabled:opacity-50"
                   >
-                    <Trash2 className="size-4" strokeWidth={1.8} />
+                    <UiIcon name="trash" className="size-4" />
                     {s.disable}
                   </button>
                 )}
@@ -642,7 +639,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
                   disabled={saving}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-danger px-4 py-2.5 text-sm font-medium text-danger-foreground transition-colors hover:bg-danger/90 disabled:opacity-50"
                 >
-                  {saving && <Loader2 className="size-4 animate-spin" />}
+                  {saving && <UiIcon name="spinner" className="size-4 animate-spin" />}
                   {s.switchToDirect}
                 </button>
                 <p className="text-xs leading-relaxed text-warning">{s.switchToDirectHint}</p>
@@ -670,7 +667,7 @@ export function SendingTab({ serverId, primaryDomain }: { serverId: string; prim
               onClick={() => setTestOpen(true)}
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-border/50 px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted/50"
             >
-              <Send className="size-4" strokeWidth={1.8} />
+              <UiIcon name="send" className="size-4" />
               {sendTest.sendButton}
             </button>
           </div>
@@ -770,9 +767,9 @@ function IdentityEditor({
       >
         <span className="flex items-center gap-2 text-sm font-medium text-foreground">
           {open ? (
-            <ChevronDown className="size-4 text-muted-foreground" />
+            <UiIcon name="chevron-down" className="size-4 text-muted-foreground" />
           ) : (
-            <ChevronRight className="size-4 text-muted-foreground" />
+            <UiIcon name="chevron-right" className="size-4 text-muted-foreground" />
           )}
           {domain}
           {isPrimary && (

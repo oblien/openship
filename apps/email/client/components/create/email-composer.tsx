@@ -6,32 +6,31 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { Check, Command, Loader, Paperclip, Plus, Type, X as XIcon } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TextEffect } from '@/components/motion-primitives/text-effect';
+import { senderDisplayNameSchema } from '@zero/server/schemas';
+import { ComposerSender } from './composer-sender';
 import { ScheduleSendPicker } from './schedule-send-picker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEmailAliases } from '@/hooks/use-email-aliases';
 import useComposeEditor from '@/hooks/use-compose-editor';
+import { useComposerSignature } from '@/hooks/use-composer-signature';
+import { useComposerHeaders } from '@/hooks/use-composer-headers';
 import { CurvedArrow, Sparkles, X } from '../icons/icons';
 import { gitHubEmojis } from '@tiptap/extension-emoji';
 import { AnimatePresence, motion } from 'motion/react';
 import { zodResolver } from '@hookform/resolvers/zod';
 
 import { useTRPC } from '@/providers/query-provider';
+import { useMailAssistantAvailability } from '@/hooks/use-mail-assistant';
 import { useMutation } from '@tanstack/react-query';
 import { useSettings } from '@/hooks/use-settings';
 
 import { cn, formatFileSize } from '@/lib/utils';
+import { m } from '@/paraglide/messages';
 import { useThread } from '@/hooks/use-threads';
 import { serializeFiles } from '@/lib/schemas';
 import { Input } from '@/components/ui/input';
@@ -44,7 +43,7 @@ import pluralize from 'pluralize';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
-import { RecipientAutosuggest } from '@/components/ui/recipient-autosuggest';
+import { RecipientAutosuggest, type RecipientField } from '@/components/ui/recipient-autosuggest';
 import { ImageCompressionSettings } from './image-compression-settings';
 import { compressImages } from '@/lib/image-compression';
 import type { ImageQuality } from '@/lib/image-compression';
@@ -61,6 +60,7 @@ type ThreadContent = {
 }[];
 
 interface EmailComposerProps {
+  initialFromName?: string;
   initialTo?: string[];
   initialCc?: string[];
   initialBcc?: string[];
@@ -69,13 +69,13 @@ interface EmailComposerProps {
   initialAttachments?: File[];
   replyingTo?: string;
   onSendEmail: (data: {
+    fromName?: string;
     to: string[];
     cc?: string[];
     bcc?: string[];
     subject: string;
     message: string;
     attachments: File[];
-    fromEmail?: string;
     scheduleAt?: string;
   }) => Promise<void>;
   onClose?: () => void;
@@ -100,6 +100,7 @@ const schema = z.object({
 });
 
 export function EmailComposer({
+  initialFromName,
   initialTo = [],
   initialCc = [],
   initialBcc = [],
@@ -117,7 +118,11 @@ export function EmailComposer({
   const { data: settings } = useSettings();
   const [showCc, setShowCc] = useState(initialCc.length > 0);
   const [showBcc, setShowBcc] = useState(initialBcc.length > 0);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const sendInProgress = useRef(false);
+  const toField = useRef<RecipientField>(null);
+  const ccField = useRef<RecipientField>(null);
+  const bccField = useRef<RecipientField>(null);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [messageLength, setMessageLength] = useState(0);
@@ -128,6 +133,7 @@ export function EmailComposer({
   const [draftId, setDraftId] = useQueryState('draftId');
   const [aiGeneratedMessage, setAiGeneratedMessage] = useState<string | null>(null);
   const [aiIsLoading, setAiIsLoading] = useState(false);
+  const isLoading = isSending || aiIsLoading;
   const [isGeneratingSubject, setIsGeneratingSubject] = useState(false);
   const [showLeaveConfirmation, setShowLeaveConfirmation] = useState(false);
   const [scheduleAt, setScheduleAt] = useState<string>();
@@ -137,7 +143,6 @@ export function EmailComposer({
   const [imageQuality, setImageQuality] = useState<ImageQuality>(
     (settings?.settings?.imageCompression as unknown as ImageQuality) || 'medium',
   );
-  const [activeReplyId] = useQueryState('activeReplyId');
   const [toggleToolbar, setToggleToolbar] = useState(false);
   const processAndSetAttachments = async (
     filesToProcess: File[],
@@ -216,6 +221,7 @@ export function EmailComposer({
   ];
 
   const trpc = useTRPC();
+  const canGenerate = !!useMailAssistantAvailability()?.enabled;
   const { mutateAsync: aiCompose } = useMutation(trpc.ai.compose.mutationOptions());
   const { mutateAsync: createDraft } = useMutation(trpc.drafts.create.mutationOptions());
   const { mutateAsync: generateEmailSubject } = useMutation(
@@ -240,12 +246,23 @@ export function EmailComposer({
   });
 
   const { watch, setValue, getValues } = form;
+  useComposerHeaders(
+    { to: initialTo, cc: initialCc, bcc: initialBcc, subject: initialSubject },
+    getValues,
+    setValue,
+    (field) => field === 'cc' ? setShowCc(true) : setShowBcc(true),
+  );
   const toEmails = watch('to');
   const ccEmails = watch('cc');
   const bccEmails = watch('bcc');
   const subjectInput = watch('subject');
   const attachments = watch('attachments');
   const fromEmail = watch('fromEmail');
+  const sender = aliases?.find((alias) => alias.email === fromEmail) ?? aliases?.find((alias) => alias.primary);
+  // Undefined follows a loaded draft. Null explicitly restores the mailbox default.
+  const [editedFromName, setEditedFromName] = useState<string | null>();
+  const fromName = editedFromName === undefined ? initialFromName : editedFromName ?? undefined;
+  const effectiveName = fromName ?? sender?.name;
 
   const handleAttachment = async (newFiles: File[]) => {
     if (newFiles && newFiles.length > 0) {
@@ -279,6 +296,8 @@ export function EmailComposer({
     placeholder: 'Start your email here',
     autofocus,
   });
+
+  useComposerSignature(editor, settings?.settings, initialMessage, draftId);
 
   // Add effect to focus editor when component mounts
   useEffect(() => {
@@ -318,7 +337,7 @@ export function EmailComposer({
     if (!editor) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('[data-sender-editor]')) && !(e.target instanceof HTMLInputElement && e.target.hasAttribute('data-recipient-editing'))) {
         const hasContent = editor?.getText()?.trim().length > 0;
         if (hasContent && !draftId) {
           e.preventDefault();
@@ -333,10 +352,14 @@ export function EmailComposer({
   }, [editor, draftId]);
 
   const proceedWithSend = async () => {
+    if (sendInProgress.current || isLoading || isSavingDraft) return;
     try {
-      if (isLoading || isSavingDraft) return;
-
       const values = getValues();
+      const checkedName = senderDisplayNameSchema.optional().safeParse(effectiveName);
+      if (!checkedName.success) {
+        toast.error(checkedName.error.issues[0].message);
+        return;
+      }
 
       // Validate recipient field
       if (!values.to || values.to.length === 0) {
@@ -349,19 +372,20 @@ export function EmailComposer({
         return;
       }
 
-      setIsLoading(true);
+      sendInProgress.current = true;
+      setIsSending(true);
       setAiGeneratedMessage(null);
       // Save draft before sending, we want to send drafts instead of sending new emails
       if (hasUnsavedChanges) await saveDraft();
 
       await onSendEmail({
+        fromName: checkedName.data,
         to: values.to,
         cc: showCc ? values.cc : undefined,
         bcc: showBcc ? values.bcc : undefined,
         subject: values.subject,
         message: editor.getHTML(),
         attachments: values.attachments || [],
-        fromEmail: values.fromEmail,
         scheduleAt,
       });
       setHasUnsavedChanges(false);
@@ -370,13 +394,17 @@ export function EmailComposer({
       setIsComposeOpen(null);
     } catch (error) {
       console.error('Error sending email:', error);
-      toast.error('Failed to send email');
+      toast.error(error instanceof Error && error.message ? error.message : m['pages.createEmail.failedToSendEmail']());
     } finally {
-      setIsLoading(false);
+      sendInProgress.current = false;
+      setIsSending(false);
     }
   };
 
   const handleSend = async () => {
+    for (const field of [toField, ccField, bccField]) {
+      if (field.current && !field.current.commit()) return;
+    }
     const values = getValues();
     const messageText = editor.getText().toLowerCase();
     const hasAttachmentKeywords = attachmentKeywords.some((keyword) => {
@@ -417,7 +445,6 @@ export function EmailComposer({
 
   const handleAiGenerate = async () => {
     try {
-      setIsLoading(true);
       setAiIsLoading(true);
       const values = getValues();
 
@@ -435,7 +462,6 @@ export function EmailComposer({
       console.error('Error generating AI email:', error);
       toast.error('Failed to generate email');
     } finally {
-      setIsLoading(false);
       setAiIsLoading(false);
     }
   };
@@ -446,8 +472,10 @@ export function EmailComposer({
     if (!hasUnsavedChanges) return;
     const messageText = editor.getText();
 
-    if (messageText.trim() === initialMessage.trim()) return;
-    if (editor.getHTML() === initialMessage.trim()) return;
+    const checkedName = senderDisplayNameSchema.optional().safeParse(effectiveName);
+    if (!checkedName.success) return;
+    if (editedFromName === undefined &&
+        (messageText.trim() === initialMessage.trim() || editor.getHTML() === initialMessage.trim())) return;
     if (!values.to.length || !values.subject.length || !messageText.length) return;
     if (aiGeneratedMessage || aiIsLoading || isGeneratingSubject) return;
 
@@ -463,6 +491,7 @@ export function EmailComposer({
         id: draftId,
         threadId: threadId ? threadId : null,
         fromEmail: values.fromEmail ? values.fromEmail : null,
+        fromName: checkedName.data,
       };
 
       const response = await createDraft(draftData);
@@ -534,7 +563,7 @@ export function EmailComposer({
   }, [editor, showLeaveConfirmation]);
 
   useEffect(() => {
-    if (!hasUnsavedChanges) return;
+    if (!hasUnsavedChanges || isLoading || isSavingDraft) return;
 
     const autoSaveTimer = setTimeout(() => {
       console.log('timeout set');
@@ -542,7 +571,7 @@ export function EmailComposer({
     }, 3000);
 
     return () => clearTimeout(autoSaveTimer);
-  }, [hasUnsavedChanges, saveDraft]);
+  }, [hasUnsavedChanges, isLoading, isSavingDraft, saveDraft]);
 
   useEffect(() => {
     const handlePasteFiles = (event: ClipboardEvent) => {
@@ -623,8 +652,9 @@ export function EmailComposer({
         <div className="shrink-0 overflow-visible border-b border-[#E7E7E7] pb-2 dark:border-[#252525]">
           <div className="flex justify-between px-3 pt-3">
             <div className="flex w-full items-center gap-2">
-              <p className="text-sm font-medium text-[#8C8C8C]">To:</p>
+              <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">To:</p>
               <RecipientAutosuggest
+                ref={toField}
                 control={form.control}
                 name="to"
                 placeholder="Enter email address"
@@ -635,14 +665,14 @@ export function EmailComposer({
             <div className="flex gap-2">
               <button
                 tabIndex={-1}
-                className="flex h-full items-center gap-2 text-sm font-medium text-[#8C8C8C] hover:text-[#A8A8A8] hover:bg-gray-50 dark:hover:bg-[#404040] transition-colors cursor-pointer rounded-sm px-1 py-0.5"
+                className="flex h-full items-center gap-2 text-sm font-medium text-muted-foreground dark:text-[#8C8C8C] hover:text-[#A8A8A8] hover:bg-gray-50 dark:hover:bg-[#404040] transition-colors cursor-pointer rounded-sm px-1 py-0.5"
                 onClick={() => setShowCc(!showCc)}
               >
                 <span>Cc</span>
               </button>
               <button
                 tabIndex={-1}
-                className="flex h-full items-center gap-2 text-sm font-medium text-[#8C8C8C] hover:text-[#A8A8A8] hover:bg-gray-50 dark:hover:bg-[#404040] transition-colors cursor-pointer rounded-sm px-1 py-0.5"
+                className="flex h-full items-center gap-2 text-sm font-medium text-muted-foreground dark:text-[#8C8C8C] hover:text-[#A8A8A8] hover:bg-gray-50 dark:hover:bg-[#404040] transition-colors cursor-pointer rounded-sm px-1 py-0.5"
                 onClick={() => setShowBcc(!showBcc)}
               >
                 <span>Bcc</span>
@@ -650,7 +680,8 @@ export function EmailComposer({
               {onClose && (
                 <button
                   tabIndex={-1}
-                  className="flex h-full items-center gap-2 text-sm font-medium text-[#8C8C8C] hover:text-[#A8A8A8] hover:bg-gray-50 dark:hover:bg-[#404040] transition-colors cursor-pointer rounded-sm px-1 py-0.5"
+                  aria-label={m['common.actions.close']()}
+                  className="flex h-full items-center gap-2 text-sm font-medium text-muted-foreground dark:text-[#8C8C8C] hover:text-[#A8A8A8] hover:bg-gray-50 dark:hover:bg-[#404040] transition-colors cursor-pointer rounded-sm px-1 py-0.5"
                   onClick={handleClose}
                 >
                   <X className="h-3.5 w-3.5 fill-[#9A9A9A]" />
@@ -663,8 +694,9 @@ export function EmailComposer({
             {/* CC Section */}
             {showCc && (
               <div className="flex items-center gap-2 px-3">
-                <p className="text-sm font-medium text-[#8C8C8C]">Cc:</p>
+                <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">Cc:</p>
                 <RecipientAutosuggest
+                  ref={ccField}
                   control={form.control}
                   name="cc"
                   placeholder="Enter email for Cc"
@@ -676,8 +708,9 @@ export function EmailComposer({
             {/* BCC Section */}
             {showBcc && (
               <div className="flex items-center gap-2 px-3">
-                <p className="text-sm font-medium text-[#8C8C8C]">Bcc:</p>
+                <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">Bcc:</p>
                 <RecipientAutosuggest
+                  ref={bccField}
                   control={form.control}
                   name="bcc"
                   placeholder="Enter email for Bcc"
@@ -688,70 +721,56 @@ export function EmailComposer({
           </div>
         </div>
 
-        {/* Subject */}
-        {!activeReplyId ? (
-          <div className="flex items-center gap-2 border-b p-3">
-            <p className="text-sm font-medium text-[#8C8C8C]">Subject:</p>
-            <input
-              className="h-4 w-full bg-transparent text-sm font-normal leading-normal text-black placeholder:text-[#797979] focus:outline-none dark:text-white/90"
-              placeholder="Re: Design review feedback"
-              value={subjectInput}
-              onChange={(e) => {
-                const value = replaceEmojiShortcodes(e.target.value);
-                setValue('subject', value);
-                setHasUnsavedChanges(true);
-              }}
-            />
-            <button
-              onClick={handleGenerateSubject}
-              disabled={isLoading || isGeneratingSubject || messageLength < 1}
-              className="hover:bg-gray-50 dark:hover:bg-[#404040] transition-colors cursor-pointer rounded p-1"
-            >
-              <div className="flex items-center justify-center gap-2.5 pl-0.5">
-                <div className="flex h-5 items-center justify-center gap-1 rounded-sm">
-                  {isGeneratingSubject ? (
-                    <Loader className="h-3.5 w-3.5 animate-spin fill-black dark:fill-white" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5 fill-black dark:fill-white" />
-                  )}
-                </div>
-              </div>
-            </button>
-          </div>
-        ) : null}
+        {sender && (
+          <ComposerSender
+            email={sender.email}
+            defaultName={sender.name}
+            aliases={aliases ?? []}
+            override={fromName}
+            onSelectAddress={(value) => {
+              setValue('fromEmail', value);
+              setHasUnsavedChanges(true);
+            }}
+            onChange={(value) => {
+              setEditedFromName(value);
+              setHasUnsavedChanges(true);
+            }}
+          />
+        )}
 
-        {/* From */}
-        {aliases && aliases.length > 1 ? (
-          <div className="flex items-center gap-2 border-b p-3">
-            <p className="text-sm font-medium text-[#8C8C8C]">From:</p>
-            <Select
-              value={fromEmail || ''}
-              onValueChange={(value) => {
-                setValue('fromEmail', value);
-                setHasUnsavedChanges(true);
-              }}
-            >
-              <SelectTrigger className="h-6 flex-1 border-0 bg-transparent p-0 text-sm font-normal text-black placeholder:text-[#797979] focus:outline-none focus:ring-0 dark:text-white/90">
-                <SelectValue placeholder="Select an email address" />
-              </SelectTrigger>
-              <SelectContent className="z-99999">
-                {aliases.map((alias) => (
-                  <SelectItem key={alias.email} value={alias.email}>
-                    <div className="flex flex-row items-center gap-1">
-                      <span className="text-sm">
-                        {alias.name ? `${alias.name} <${alias.email}>` : alias.email}
-                      </span>
-                      {alias.primary && <span className="text-xs text-[#8C8C8C]">Primary</span>}
-                    </div>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ) : null}
+        {/* Subject */}
+        <div className="flex items-center gap-2 border-b p-3">
+          <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">Subject:</p>
+          <input
+            className="h-4 w-full bg-transparent text-sm font-normal leading-normal text-black placeholder:text-[#797979] focus:outline-none dark:text-white/90"
+            placeholder={m['common.searchBar.subject']()}
+            value={subjectInput}
+            onChange={(e) => {
+              const value = replaceEmojiShortcodes(e.target.value);
+              setValue('subject', value);
+              setHasUnsavedChanges(true);
+            }}
+          />
+          {canGenerate && <button
+            onClick={handleGenerateSubject}
+            disabled={isLoading || isGeneratingSubject || messageLength < 1}
+            aria-label="Generate subject with AI"
+            className="hover:bg-gray-50 dark:hover:bg-[#404040] transition-colors cursor-pointer rounded p-1"
+          >
+            <div className="flex items-center justify-center gap-2.5 pl-0.5">
+              <div className="flex h-5 items-center justify-center gap-1 rounded-sm">
+                {isGeneratingSubject ? (
+                  <Loader className="h-3.5 w-3.5 animate-spin fill-black dark:fill-white" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5 fill-black dark:fill-white" />
+                )}
+              </div>
+            </div>
+          </button>}
+        </div>
 
         {/* Message Content */}
-        <div className="flex-1 overflow-y-auto border-t bg-[#FFFFFF] px-3 py-3 outline-white/5 dark:bg-[#202020]">
+        <div className="flex-1 overflow-y-auto bg-[#FFFFFF] px-3 py-3 outline-white/5 dark:bg-[#202020]">
           <div
             onClick={() => {
               editor.commands.focus();
@@ -772,16 +791,16 @@ export function EmailComposer({
         <div className="flex flex-col items-start justify-start gap-2">
           {toggleToolbar && <Toolbar editor={editor} />}
           <div className="flex items-center justify-start gap-2">
-            <Button size={'xs'} onClick={handleSend} disabled={isLoading || settingsLoading || !isScheduleValid}>
-              <div className="flex items-center justify-center">
-                <div className="text-center text-sm leading-none text-white dark:text-black">
-                  <span>Send </span>
-                </div>
-              </div>
-              <div className="flex h-5 items-center justify-center gap-1 rounded-sm bg-white/10 px-1 dark:bg-black/10">
-                <Command className="h-3.5 w-3.5 text-white dark:text-black" />
-                <CurvedArrow className="mt-1.5 h-4 w-4 fill-white dark:fill-black" />
-              </div>
+            <Button size="xs" onClick={handleSend} aria-busy={isSending}
+              disabled={isLoading || isSavingDraft || settingsLoading || !isScheduleValid}>
+              {isSending ? (
+                <><Loader aria-hidden className="size-3.5 animate-spin" />{scheduleAt ? 'Scheduling…' : 'Sending…'}</>
+              ) : (
+                <>Send <span className="flex h-5 items-center justify-center gap-1 rounded-sm bg-white/10 px-1 dark:bg-black/10">
+                  <Command className="h-3.5 w-3.5" />
+                  <CurvedArrow className="mt-1.5 h-4 w-4 fill-current" />
+                </span></>
+              )}
             </Button>
             <ScheduleSendPicker
               value={scheduleAt}
@@ -895,7 +914,7 @@ export function EmailComposer({
                                 >
                                   <span className="truncate">{truncatedName}</span>
                                   {extension && (
-                                    <span className="ml-0.5 shrink-0 text-[10px] text-[#8C8C8C] dark:text-[#9A9A9A]">
+                                    <span className="ml-0.5 shrink-0 text-[10px] text-muted-foreground dark:text-[#9A9A9A]">
                                       .{extension}
                                     </span>
                                   )}
@@ -950,7 +969,7 @@ export function EmailComposer({
             </TooltipProvider>
           </div>
         </div>
-        <div className="flex items-start justify-start gap-2">
+        {canGenerate && <div className="flex items-start justify-start gap-2">
           <div className="relative">
             <AnimatePresence>
               {aiGeneratedMessage !== null ? (
@@ -1001,7 +1020,7 @@ export function EmailComposer({
               </div>
             </Button>
           </div>
-        </div>
+        </div>}
       </div>
 
       <Dialog open={showLeaveConfirmation} onOpenChange={setShowLeaveConfirmation}>

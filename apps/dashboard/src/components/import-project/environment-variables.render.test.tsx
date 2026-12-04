@@ -37,7 +37,7 @@ const ROWS = [{ key: "PORT", value: "3000", visible: true }];
 describe("EnvironmentVariables empty state", () => {
   it("puts Add Variable inside the empty state, not in a row below it", () => {
     const html = render();
-    // The one dashed box, and the CTA lives in it — the bottom add row (the
+    // The inline CTA stays in the empty box alongside the top toolbar action — the bottom add row (the
     // full-width dashed variant) only exists once there are rows to add after.
     expect(html).toContain("border border-dashed");
     expect(html).toContain("bg-primary");
@@ -87,12 +87,22 @@ describe("EnvironmentVariables reveal affordance", () => {
     expect(eyeCount(render({ envVars: MASKED }))).toBe(0);
   });
 
+  it("renders a preserved project secret as set without putting plaintext in state", () => {
+    const html = render({
+      envVars: [{ key: "AUTH_SECRET", value: "", visible: true, preserveValue: true }],
+    });
+    expect(html).toContain('placeholder="••••••••"');
+    expect(eyeCount(html)).toBe(0);
+  });
+
   it("gives a plaintext row an eye with or without a source", () => {
     // This asymmetry is what the operator saw as "some rows have no show button": an
     // empty or typed value isn't masked, so it kept its eye while masked neighbours in
     // the SAME list had none.
     expect(eyeCount(render({ envVars: ROWS }))).toBe(1);
-    expect(eyeCount(render({ envVars: [{ key: "POSTGRES_PASSWORD", value: "", visible: false }] }))).toBe(1);
+    expect(
+      eyeCount(render({ envVars: [{ key: "POSTGRES_PASSWORD", value: "", visible: false }] })),
+    ).toBe(1);
   });
 
   it("gives every row in a mixed list an eye once a source is wired", () => {
@@ -138,5 +148,57 @@ describe("EnvironmentVariables embedded Compose requirements (#673)", () => {
     });
 
     expect(text(html)).toContain("Needs value");
+  });
+});
+
+describe("EnvironmentVariables showSecretToggle", () => {
+  it("omits the secret toggle by default", () => {
+    const html = render({ envVars: ROWS });
+    expect(html).not.toContain("Mark as secret");
+    expect(html).not.toContain("Marked secret");
+  });
+
+  it("renders the secret toggle when showSecretToggle is true", () => {
+    const html = render({ envVars: ROWS, showSecretToggle: true });
+    expect(html).toContain("Mark as secret");
+  });
+
+  it("marks a row as secret when isSecret is true", () => {
+    const html = render({
+      envVars: [{ key: "CUSTOM_VAR", value: "val", visible: false, isSecret: true }],
+      showSecretToggle: true,
+    });
+    expect(html).toContain("Marked secret");
+    expect(html).toContain("border-warning-border bg-warning-bg text-warning");
+  });
+
+  it("leaves a row un-marked when isSecret is explicitly false", () => {
+    const html = render({
+      envVars: [{ key: "API_KEY", value: "val", visible: true, isSecret: false }],
+      showSecretToggle: true,
+    });
+    expect(html).toContain("Mark as secret");
+    expect(html).toContain("border-border/60 bg-muted/30 text-muted-foreground");
+  });
+
+  it("falls back to looksLikeSecretKey when isSecret is undefined", () => {
+    const html = render({
+      envVars: [
+        { key: "STRIPE_SECRET_KEY", value: "sk_live_123", visible: false },
+        { key: "PORT", value: "3000", visible: true },
+      ],
+      showSecretToggle: true,
+    });
+    expect(html).toContain("Marked secret");
+    expect(html).toContain("Mark as secret");
+  });
+
+  it("disables the secret toggle button when not in editing mode", () => {
+    const html = render({
+      envVars: ROWS,
+      showSecretToggle: true,
+      isEditingMode: false,
+    });
+    expect(html).toContain("disabled");
   });
 });

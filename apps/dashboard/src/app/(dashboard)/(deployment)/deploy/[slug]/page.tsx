@@ -1,6 +1,14 @@
 "use client";
+import { parseDeployDestination } from "@repo/core";
 
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
+import { ComposeChangeSummary } from "@/hooks/useComposeReview";
+import WarningCallout from "@/components/shared/WarningCallout";
+import { hasComposeGpuRequest } from "@repo/core";
+import { Icon as UiIcon } from "@repo/ui/icons";
+import { DeployActions } from "@/components/actions/DeployActions";
+import { DeployGitHubChecks } from "@/components/import-project/DeployGitHubChecks";
+
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import ProjectSettings from "@/components/import-project/ProjectSettings";
 import BuildSettings from "@/components/import-project/BuildSettings";
@@ -8,12 +16,14 @@ import DockerSettings from "@/components/import-project/DockerSettings";
 import ComposeServices from "@/components/import-project/ComposeServices";
 import { ComposePathField } from "@/components/import-project/ComposePathField";
 import { ConfigDiagnostics } from "@/components/import-project/ConfigDiagnostics";
+import { RepositoryBranchSelect } from "@/components/github/RepositoryBranchSelect";
 import EnvironmentVariables from "@/components/import-project/EnvironmentVariables";
 import MonorepoApps from "@/components/import-project/MonorepoApps";
 import RoutingSection from "@/components/import-project/RoutingSection";
 import ReadinessSection from "@/components/project-settings/ReadinessSection";
 import Sidebar from "./components/Sidebar";
-import DeployTargetStep, { DeployTargetSummary, lastPickStore, useDesktopTargets, useSeedDeployTarget } from "./components/DeployTargetStep";
+import DeployTargetStep, { DeployTargetSummary } from "./components/DeployTargetStep";
+import { useServerRuntimeSelection } from "./components/ServerRuntimePicker";
 // Clone-strategy gate moved from inline render to a preflight modal
 // triggered from <Sidebar>'s handleDeploy. The inline placement was
 // wrong (showed before the user clicked Deploy). See
@@ -21,10 +31,13 @@ import DeployTargetStep, { DeployTargetSummary, lastPickStore, useDesktopTargets
 import { decodeSlug } from "@/utils/repoSlug";
 import { useDeployment } from "@/context/DeploymentContext";
 import { usesServiceDeployment, workloadOf } from "@/context/deployment/types";
-import { usePlatform, canUseCloudConnection } from "@/context/PlatformContext";
+import { usePlatform } from "@/context/PlatformContext";
 import SkeletonLoader from "./components/SkeletonLoader";
 import ErrorState from "@/components/shared/ErrorState";
+import { ServerSelectorView, useServerSelection } from "@/components/shared/ServerSelector";
 import { PageContainer } from "@/components/ui/PageContainer";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/components/i18n-provider";
 
@@ -38,19 +51,20 @@ const ProjectName: React.FC = () => {
     const { config, updateConfig } = useDeployment();
     const { t } = useI18n();
     return (
-        <div className="bg-card rounded-2xl border border-border/50">
+        <div className="bg-card rounded-2xl">
             <div className="px-5 py-5">
-                <label className="text-[15px] font-semibold text-foreground mb-2 block">
+                <label htmlFor="deploy-project-name" className="text-sm font-semibold text-foreground mb-2 block">
                     {t.deploy.page.projectNameLabel}
                 </label>
-                <input
+                <Input
+                    id="deploy-project-name"
+                    variant="filled"
                     type="text"
                     value={config.projectName}
                     onChange={(e) => updateConfig({ projectName: e.target.value })}
                     placeholder="my-awesome-project"
-                    className="w-full px-4 py-2.5 bg-muted/30 border border-border/50 rounded-xl text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
                 />
-                <p className="text-sm text-muted-foreground mt-1.5">
+                <p className="text-xs text-muted-foreground mt-1.5">
                     {t.deploy.page.projectNameHint}
                 </p>
             </div>
@@ -61,11 +75,22 @@ const ProjectName: React.FC = () => {
 const DeployRepository: React.FC = () => {
     const params = useParams();
     const slug = params.slug as string;
-    const { config, initializeFromRepo, initializeFromLocal, initializeFromUpload, initializeFromProject, updateConfig } = useDeployment();
-    const { deployMode, selfHosted } = usePlatform();
+    const {
+        config,
+        state,
+        isRescanning,
+        initializeFromRepo,
+        initializeFromLocal,
+        initializeFromUpload,
+        initializeFromProject,
+        updateConfig,
+        rescanWithBranch,
+    } = useDeployment();
+    const { selfHosted } = usePlatform();
     const { t } = useI18n();
     const searchParams = useSearchParams();
     const force = searchParams.get("force") || undefined;
+    const reviewCompose = searchParams.get("reviewCompose") === "1";
     const projectId = searchParams.get("projectId") || undefined;
     const branch = searchParams.get("branch") || undefined;
     // Folder-upload: the user picked the stack up front (no auto-detection);
@@ -74,14 +99,6 @@ const DeployRepository: React.FC = () => {
     const uploadName = searchParams.get("name") || undefined;
     // Edit-from-Runtime-tab: hydrate from SAVED settings, skip repo re-detection.
     const isConfigEdit = searchParams.get("mode") === "config" && !!projectId;
-    // Desktop AND self-hosted pick a deploy target (this box / a registered server
-    // / cloud) — only the multi-tenant SaaS always deploys to cloud. Self-hosted
-    // was wrongly excluded, so its target picker never mounted and the "cloud"
-    // DEFAULT_CONFIG value silently shipped ("Build Location: Openship Cloud").
-    // Reuse the shared "self-managed, not SaaS" predicate instead of re-deriving
-    // it inline; the picker's own auto-select already prefers "This Server". #263
-    const canPickTarget = canUseCloudConnection({ selfHosted, deployMode });
-
     // Decode the slug at render time so the skeleton can name the source
     // ("Fetching owner/repo from GitHub") on the very first paint, before the
     // async initialize call resolves.
@@ -111,11 +128,34 @@ const DeployRepository: React.FC = () => {
 
     const [loading, setLoading] = useState<boolean>(true);
     const [error, setError] = useState<DeployError | null>(null);
+    const [selectReadServer, setSelectReadServer] = useState(false);
+    const [scanAttempt, setScanAttempt] = useState(0);
+    const [branchError, setBranchError] = useState<string | null>(null);
     const hasInitialized = useRef<boolean>(false);
     const { toast } = useToast();
 
-    // Desktop-only: resolve available deploy targets (server / cloud)
-    const targets = useDesktopTargets();
+    // Retry the initial scan with the same inputs (used by both error views).
+    const retryScan = useCallback(() => {
+        hasInitialized.current = false;
+        setError(null);
+        setLoading(true);
+        setScanAttempt((attempt) => attempt + 1);
+    }, []);
+
+    // A branch picked from the recovery shell rescans that branch; a failure
+    // keeps the shell up (with the new error) so the user can steer again.
+    // A success populates the config, and the effect below clears the error.
+    const handleBranchChange = useCallback(
+        async (branch: string) => {
+            setBranchError(null);
+            const result = await rescanWithBranch(branch);
+            if (!result.success && result.error) {
+                setBranchError(result.error);
+                setError((prev) => (prev ? { ...prev, details: result.error } : prev));
+            }
+        },
+        [rescanWithBranch],
+    );
 
     // A saved project pins the deploy target only if it actually HAS one, so the gate is
     // the hydration RESULT, not the fact that a project is being loaded:
@@ -135,83 +175,37 @@ const DeployRepository: React.FC = () => {
     const [savedTargetState, setSavedTargetState] = useState<"pending" | "saved" | "none">(
         loadsSavedTarget ? "pending" : "none",
     );
-    // applyLastPick is re-run synchronously the instant hydration resolves — before that
-    // setState has re-rendered — so its gate reads the ref, not the state.
-    const savedTargetRef = useRef<"pending" | "saved" | "none">(loadsSavedTarget ? "pending" : "none");
+    // Own the selector state above both views. Switching between the summary and
+    // target settings must not refetch, reseed or replace the chosen Cloud server.
+    const serverSelection = useServerSelection({
+        value: config.serverId ?? (selectReadServer ? null : undefined),
+        selectedName: config.serverName,
+        readOnly: !!config.serverId && (!!config.uploadSessionId || (!!config.projectId && !!config.workspaceId)),
+        disabled: loading || isRescanning || state.isDeploying,
+        disabledReason: config.uploadSessionId
+            ? t.billing.workspaces.uploadDestinationHint
+            : config.projectId && config.workspaceId ? t.billing.workspaces.savedDestinationHint : undefined,
+        forDeployment: true,
+        needsGpu: (config.services ?? []).some(service => hasComposeGpuRequest(service.advanced)),
+        autoSelectFirst: savedTargetState === "none" && !selectReadServer,
+        useSavedDefault: savedTargetState === "none" && !selectReadServer,
+        selfHostedOnly: selectReadServer,
+        destinationKind: !loadsSavedTarget && !projectId ? parseDeployDestination(searchParams.get("destination")) : undefined,
+        onSelect: (server) => updateConfig({
+            deployTarget: server ? (server.raw.managed ? "cloud" : "server") : (selfHosted ? "server" : "cloud"),
+            serverId: server?.id,
+            workspaceId: server?.raw.managed?.id,
+            serverName: server?.name,
+            buildStrategy: "server",
+        }),
+    }, !loading && savedTargetState !== "pending" && config.deployTarget !== "cluster");
 
-    // Seed the deploy target SILENTLY so the config view's summary bar is correct
-    // without ever mounting the full target step.
-    useSeedDeployTarget(targets, canPickTarget && savedTargetState === "none");
+    const runtimeSelection = useServerRuntimeSelection({
+        memoryMb: serverSelection.selected?.managed?.resources?.memoryMb,
+        enabled: !loading && !isRescanning && !state.isDeploying && savedTargetState !== "pending" && config.deployTarget !== "cluster",
+    });
 
-    // The wizard ALWAYS lands on the config step. The deploy target is seeded
-    // silently — applyLastPick (below, useLayoutEffect) for the fast localStorage
-    // path, useSeedDeployTarget (above) for the settings/server default — and is
-    // shown in the DeployTargetSummary bar at the top of the config view.
-    // Clicking that bar (onEdit) is the only way into the full target picker.
-    //
-    // Previously first-time users (no soft last-pick) started on "target", which
-    // can't know the servers/default synchronously: the step mounted, showed a
-    // centered spinner while listServers() / settingsApi.get() / cloud resolved,
-    // then auto-advanced by calling onContinue() — the visible "spin then bounce"
-    // flash. Landing on config and seeding silently removes it entirely.
     const [step, setStep] = useState<"target" | "config">("config");
-
-    // Apply the soft last-pick to config so step="config" renders with the
-    // correct target/serverId. Runs TWICE:
-    //   Pass 1: pre-paint (useLayoutEffect) so the summary bar doesn't
-    //           flash with DEFAULT_CONFIG.deployTarget="cloud".
-    //   Pass 2: AFTER initializeFromRepo's setConfig settles — that path
-    //           goes through buildPreparedConfig which overwrites
-    //           buildStrategy / runtimeMode based on stack defaults,
-    //           clobbering the user's last pick. The applied flag is
-    //           reset right before pass 2 so it fires once more.
-    const appliedLastPickRef = useRef(false);
-
-    const applyLastPick = useCallback(() => {
-        // Don't override a SAVED project's hydrated target, and don't guess ahead of
-        // hydration either (same gate as useSeedDeployTarget) — the last-pick memory
-        // applies to deploys with no target of their own.
-        if (!canPickTarget || savedTargetRef.current !== "none" || appliedLastPickRef.current) return;
-        const last = typeof window !== "undefined" ? lastPickStore.read() : null;
-        if (!last) return;
-        if (last.target === "server") {
-            // lastPickStore is a browser-GLOBAL key, so this serverId may be from
-            // another project/org or a since-removed server. Replay it ONLY when
-            // it's a live target in THIS org's list (mirrors useSeedDeployTarget's
-            // gate) — otherwise leave appliedLastPickRef UNconsumed so pass-2 (after
-            // targets load) can retry, and fall through to the validated seed rather
-            // than submitting a serverId the deploy's org doesn't own.
-            if (!last.serverId || !targets.servers.some((s) => s.id === last.serverId)) return;
-            appliedLastPickRef.current = true;
-            updateConfig({ deployTarget: "server", serverId: last.serverId });
-        } else if (last.target === "cloud") {
-            appliedLastPickRef.current = true;
-            updateConfig({ deployTarget: "cloud", serverId: undefined, buildStrategy: "server" });
-        }
-        // No "local" branch: the memory only stores a pickable target, and a legacy
-        // stored one fails lastPickStore's validation — so it falls through to the
-        // seeded auto-pick, which lands on this box's own server row rather than on a
-        // target with no card and no address.
-    }, [canPickTarget, targets.servers, updateConfig]);
-
-    useLayoutEffect(() => {
-        applyLastPick();
-    }, [applyLastPick]);
-
-    // Single-server safety net. The picker's own auto-select (DeployTargetStep)
-    // only runs while that step is MOUNTED — so on the auto-skip path (one
-    // server → picker skipped), config.serverId stays unset and both the summary
-    // ("My Server" fallback) and the deploy lose the target. Mirror the
-    // auto-select here so the lone server's id is always wired, picker or not.
-    useEffect(() => {
-        if (
-            config.deployTarget === "server" &&
-            !config.serverId &&
-            targets.servers.length === 1
-        ) {
-            updateConfig({ serverId: targets.servers[0].id });
-        }
-    }, [config.deployTarget, config.serverId, targets.servers, updateConfig]);
 
     // Cloud always builds in the cloud runtime. The full target step enforces
     // buildStrategy="server" for a cloud target while it's open; replicate just
@@ -223,11 +217,6 @@ const DeployRepository: React.FC = () => {
             updateConfig({ buildStrategy: "server" });
         }
     }, [config.deployTarget, config.buildStrategy, updateConfig]);
-
-    // Track whether the user explicitly came back to step 1 via the edit
-    // affordance. If they did, we must NOT auto-skip past it again - they
-    // came here to make a change. Reset to true only on initial mount.
-    const autoSkipTargetRef = useRef(true);
 
     useEffect(() => {
         const initialize = async () => {
@@ -258,7 +247,7 @@ const DeployRepository: React.FC = () => {
                 // Repo-less project (one-click app / saved services project): hydrate
                 // straight from its DB rows — services, env, exposed ports — in DEPLOY
                 // mode (no ?mode=config), so the sidebar stays "Deploy", not "Save".
-                result = await initializeFromProject(decoded.projectId, { branch });
+                result = await initializeFromProject(decoded.projectId, { branch, reviewCompose });
             } else if (decoded.kind === "local") {
                 result = await initializeFromLocal(decoded.path, { projectId });
             } else if (decoded.kind === "upload") {
@@ -269,27 +258,16 @@ const DeployRepository: React.FC = () => {
                 });
             } else {
                 result = await initializeFromRepo(decoded.owner, decoded.repo, force, {
+                    provider: decoded.provider,
                     branch: branch ?? decoded.branch,
                     projectId: projectId ?? decoded.projectId,
+                    serverId: config.serverId,
                 });
             }
 
-            // Re-apply last-pick: initializeFromRepo's buildPreparedConfig
-            // overwrites buildStrategy + runtimeMode from the detected stack's
-            // defaults, which clobbers what useLayoutEffect set above. Reset
-            // the guard and re-apply so the summary bar (and the rest of the
-            // page) reflects the user's actual saved preference.
-            if (result.success) {
-                // Hydration is authoritative for a saved project's target — settle the
-                // gate BEFORE re-applying last-pick, or the browser-global memory
-                // overwrites the destination this project already had.
-                if (loadsSavedTarget) {
-                    const pinned = "savedTarget" in result && result.savedTarget ? "saved" : "none";
-                    savedTargetRef.current = pinned;
-                    setSavedTargetState(pinned);
-                }
-                appliedLastPickRef.current = false;
-                applyLastPick();
+            if (result.success) setSelectReadServer(false);
+            if (result.success && loadsSavedTarget) {
+                setSavedTargetState("savedTarget" in result && result.savedTarget ? "saved" : "none");
             }
 
             if (!result.success) {
@@ -306,10 +284,16 @@ const DeployRepository: React.FC = () => {
                 // NetworkErrorHandler — only fire here for api_error so we
                 // don't double-toast network failures.
                 if (result.error) {
+                    const code = "errorCode" in result ? result.errorCode : undefined;
+                    // The server picker only applies while the failure IS the
+                    // server-selection refusal; any other failure (e.g. a bad
+                    // compose path after picking a server) falls through to
+                    // the recovery shell below instead of re-showing it.
+                    setSelectReadServer(code === "GITHUB_SERVER_SELECTION_REQUIRED");
                     setError({
                         type: result.errorType === 'api_error' ? 'repo_not_found' : 'initialization_failed',
                         message: decoded.kind === 'local' ? t.deploy.page.errorLoadProjectTitle : t.deploy.page.errorLoadRepoTitle,
-                        details: result.error
+                        details: result.error,
                     });
                     if (result.errorType === 'api_error') {
                         toast('error', result.error);
@@ -331,13 +315,102 @@ const DeployRepository: React.FC = () => {
         };
 
         initialize();
-    }, [slug, initializeFromRepo, initializeFromLocal, initializeFromUpload, initializeFromProject, isConfigEdit, loadsSavedTarget, force, projectId, branch, uploadStack, uploadName, toast, t]);
+    }, [slug, initializeFromRepo, initializeFromLocal, initializeFromUpload, initializeFromProject, isConfigEdit, loadsSavedTarget, force, projectId, branch, config.serverId, scanAttempt, reviewCompose, uploadStack, uploadName, toast, t]);
+
+    // A branch or compose-path rescan that succeeds populates the config
+    // (branches included); the stale first-scan error must go away so the
+    // wizard takes over. Branches stay empty while every scan has failed, so
+    // a non-empty list is the signal a scan landed.
+    useEffect(() => {
+        if (error && config.branches.length > 0) setError(null);
+    }, [error, config.branches]);
 
     if (loading) {
         return <SkeletonLoader source={decodedSource} />;
     }
 
     if (error) {
+        if (selfHosted && selectReadServer && decodedSource?.kind === "repo") {
+            return (
+                <PageContainer>
+                    <div className="mx-auto max-w-xl pt-12">
+                        <WarningCallout tone="info" title={error.message} description={error.details}>
+                            <div className="mt-4 space-y-4">
+                                <ServerSelectorView selection={serverSelection} compact />
+                                <Button
+                                    disabled={!serverSelection.ready || !config.serverId}
+                                    onClick={retryScan}
+                                >
+                                    {t.billing.plansRoute.tryAgain}
+                                </Button>
+                            </div>
+                        </WarningCallout>
+                    </div>
+                </PageContainer>
+            );
+        }
+        // A failed first scan of a repository must not hide the controls that
+        // could fix it (#1666): show the error inline with the branch selector
+        // and compose-path field, so the user can steer the scan instead of
+        // leaving and retrying the same inputs. Other sources (local folder,
+        // upload, invalid URL) have nothing to steer, so they keep the
+        // full-page error.
+        if (decodedSource?.kind === "repo") {
+            return (
+                <PageContainer>
+                    <div className="mx-auto max-w-xl pt-12">
+                        <WarningCallout
+                            tone="danger"
+                            title={error.message}
+                            description={error.details}
+                        >
+                            <div className="mt-4">
+                                <Button onClick={retryScan}>
+                                    {t.billing.plansRoute.tryAgain}
+                                </Button>
+                            </div>
+                        </WarningCallout>
+                        <div className="mt-5 space-y-5">
+                            <div>
+                                <RepositoryBranchSelect
+                                    provider={config.gitProvider}
+                                    owner={config.owner}
+                                    repo={config.repo}
+                                    serverId={config.serverId}
+                                    projectId={config.projectId}
+                                    value={config.branch}
+                                    onChange={(val) => void handleBranchChange(val)}
+                                    disabled={isRescanning}
+                                    initialBranches={config.branches}
+                                    initialPage={config.branchPage}
+                                    initialHasMore
+                                />
+                                {branchError && (
+                                    <p role="alert" className="text-xs text-destructive mt-1.5">
+                                        {branchError}
+                                    </p>
+                                )}
+                                {isRescanning && (
+                                    <p
+                                        role="status"
+                                        className="flex items-center gap-2 mt-2 text-sm text-muted-foreground"
+                                    >
+                                        <UiIcon
+                                            name="spinner"
+                                            className="size-3.5 animate-spin"
+                                            aria-hidden="true"
+                                        />
+                                        {t.importProject.buildSettings.composePath.scanning}
+                                    </p>
+                                )}
+                            </div>
+                            <ComposePathField />
+                            <ConfigDiagnostics />
+                        </div>
+                    </div>
+                </PageContainer>
+            );
+        }
         return (
             <ErrorState 
                 type="repo-not-found" 
@@ -392,62 +465,63 @@ const DeployRepository: React.FC = () => {
                 onChange={(next) => updateConfig({ readiness: next ?? null })}
             />
             <ProjectName />
+            <DeployActions />
+            <DeployGitHubChecks />
             {(config.projectType === "app" || isMonorepoFlow) && <RoutingSection />}
         </>
     );
 
+    const firstDeployment = !config.projectId || (decodedForTarget?.kind === "project" && savedTargetState === "none");
+    const reviewDestination = firstDeployment && !isConfigEdit && config.deployTarget !== "cluster" &&
+        !serverSelection.readOnly
+        ? serverSelection
+        : undefined;
+
     return (
         <PageContainer>
-                {/* Step 1: Deploy target picker - centered onboarding style (desktop only).
-                    DeployTargetStep owns its own max-width: it widens to two columns
-                    when a right-hand panel (cloud power / server runtime) is shown, and
-                    stays narrow single-column otherwise. The page just centers it. */}
-                {step === "target" && canPickTarget && (
-                    <div className="flex items-center justify-center min-h-[calc(100vh-8rem)] py-8">
-                        <DeployTargetStep
-                            targets={targets}
-                            autoSkipAllowed={autoSkipTargetRef.current}
-                            onContinue={() => setStep("config")}
-                            projectId={projectId}
-                        />
-                    </div>
+                {/* Destination settings share the page's normal content/sidebar layout. */}
+                {step === "target" && (
+                    <DeployTargetStep
+                        serverSelection={serverSelection}
+                        runtimeSelection={runtimeSelection}
+                        onContinue={() => setStep("config")}
+                        onBack={() => setStep("config")}
+                        projectId={projectId}
+                    />
                 )}
 
                 {/* Step 2: Project configuration */}
                 {step === "config" && (
                     <div className="grid lg:grid-cols-[1fr_340px] gap-6">
                         <div className="space-y-5">
-                            {/* Target summary bar — click to go back to step 1 (desktop + self-hosted) */}
-                            {canPickTarget && (
-                                <DeployTargetSummary
-                                    deployTarget={config.deployTarget}
-                                    buildStrategy={config.buildStrategy}
-                                    showBuildStrategy={isSingleAppFlow}
-                                    cloudResourceTier={config.cloudResourceTier}
-                                    hasServer={workloadOf(config.options) !== "static"}
-                                    runtimeMode={config.runtimeMode}
-                                    isServices={usesServiceDeployment(config)}
-                                    rollbackWindow={config.rollbackWindow}
-                                    rollbackStrategy={config.rollbackStrategy}
-                                    serverName={(() => {
-                                        // Resolve the selected server by id; if id isn't set yet but
-                                        // there's exactly one server, use it (covers the paint before
-                                        // the single-server auto-select effect wires serverId).
-                                        const s = config.serverId
-                                            ? targets.servers.find((x) => x.id === config.serverId)
-                                            : targets.servers.length === 1
-                                                ? targets.servers[0]
-                                                : undefined;
-                                        return s?.name ?? s?.sshHost ?? null;
-                                    })()}
-                                    onEdit={() => {
-                                        // User explicitly came back to change something - don't
-                                        // auto-skip them past the picker again.
-                                        autoSkipTargetRef.current = false;
-                                        setStep("target");
-                                    }}
-                                />
+                            {config.composeChanges && Object.values(config.composeChanges).some(names => names.length > 0) && (
+                                <WarningCallout title={t.projects.redeploy.composeReview.title}
+                                    description={t.projects.redeploy.composeReview.reviewHint}>
+                                    <div className="mt-3"><ComposeChangeSummary changes={config.composeChanges} /></div>
+                                </WarningCallout>
                             )}
+                            {/* One destination summary and editor in Cloud and self-hosted. */}
+                            <DeployTargetSummary
+                                deployTarget={config.deployTarget}
+                                buildStrategy={config.buildStrategy}
+                                showBuildStrategy={isSingleAppFlow}
+                                cloudResourceTier={config.cloudResourceTier}
+                                cloudStaticHosting={config.cloudStaticHosting ?? "pages"}
+                                hasServer={workloadOf(config.options) !== "static"}
+                                runtimeMode={config.runtimeMode}
+                                isServices={usesServiceDeployment(config)}
+                                rollbackWindow={config.rollbackWindow}
+                                rollbackStrategy={config.rollbackStrategy}
+                                serverName={serverSelection.selected?.name || config.serverName || (
+                                    serverSelection.loading ? t.widgets.shared.serverSelector.loadingServers
+                                        : serverSelection.readOnly && config.serverId ? t.billing.workspaces.singular
+                                        : serverSelection.automaticCloud ? t.deploy.summary.targetCloud
+                                        : t.widgets.shared.serverSelector.selectServer
+                                )}
+                                onEdit={() => setStep("target")}
+                                editLabel={reviewDestination ? t.billing.workspaces.choose : undefined}
+                            />
+                            {serverSelection.error && <p role="alert" className="text-sm text-danger">{serverSelection.error}</p>}
 
                             {/* Above every type-specific section: a refused
                                 openship.json field can belong to any of them, and
@@ -456,7 +530,10 @@ const DeployRepository: React.FC = () => {
                             <ConfigDiagnostics />
                             {deploymentSections}
                         </div>
-                        <Sidebar />
+                        <Sidebar
+                            destinationReady={(config.deployTarget === "cluster" && !!config.projectId) || serverSelection.ready}
+                            reviewDestination={reviewDestination}
+                        />
                     </div>
                 )}
         </PageContainer>

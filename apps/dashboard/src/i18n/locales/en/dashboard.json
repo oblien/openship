@@ -55,6 +55,10 @@
     }
   },
   "nav": {
+    "referrals": "Referral",
+    "resources": "Cloud spaces",
+    "support": "Support",
+    "scale": "Scale",
     "home": "Home",
     "new-project": "New Project",
     "projects": "Projects",
@@ -68,13 +72,14 @@
     "emails": "Emails",
     "jobs": "Jobs",
     "settings": "Settings",
-    "billing": "Billing & Usage",
+    "billing": "Plans & billing",
     "audit": "Audit log",
     "mailSetup": "Set up mail",
     "mailSetupProgress": "Setup progress",
     "addMailbox": "Add mailbox",
     "webmail": "Webmail",
     "sections": {
+      "help": "Help",
       "main": "Main",
       "settings": "Settings",
       "infrastructure": "Infrastructure",
@@ -82,7 +87,10 @@
       "delivery": "Delivery",
       "system": "System",
       "account": "Account"
-    }
+    },
+    "workspaces": "Workspaces",
+    "actions": "Actions",
+    "assistant": "Agents"
   },
   "sidebar": {
     "expand": "Expand sidebar",
@@ -100,13 +108,13 @@
       "description": "One-click managed services — install and run Convex, WordPress, mail, and more.",
       "createButton": "Install App",
       "loading": "Loading apps…",
-      "countOne": "{count} app installed",
-      "countOther": "{count} apps installed",
+      "countOne": "{count} app",
+      "countOther": "{count} apps",
       "emptyTitle": "Install your first app",
-      "emptyDescription": "Spin up Convex, n8n, Ghost, and more — one click, fully self-hosted. Pick one to get started.",
+      "emptyDescription": "Deploy databases, tools and services from the app catalog.",
       "popular": "Popular apps",
       "alsoDeploy": "You can also deploy",
-      "browseAll": "Browse all apps",
+      "browseAll": "Explore all apps",
       "moreApps": "+{count} more",
       "catalogTitle": "Install an app",
       "catalogDescription": "One-click managed services. Pick one to install it as an app.",
@@ -120,14 +128,34 @@
         "analytics": "Analytics",
         "automation": "Automation",
         "mail": "Mail",
-        "other": "Tools"
+        "other": "Tools",
+        "ai": "AI & models"
       },
       "installing": "Installing…",
       "install": "Install",
       "cancel": "Cancel",
       "nameLabel": "Name",
       "configTitle": "Configure {app}",
-      "comingSoon": "Coming soon"
+      "comingSoon": "Coming soon",
+      "addCustom": "Add custom",
+      "howToAddApp": "How to add an app",
+      "removeCustomApp": "Remove custom app",
+      "needsUpdateDesc": "Update your OpenShip instance to install this app.",
+      "needsUpdateBadge": "Needs update",
+      "needsVersionBadge": "Needs v{version}",
+      "removedToast": "Removed \"{name}\".",
+      "removeFailedToast": "Couldn't remove the app.",
+      "gpu": {
+        "recommended": "GPU recommended",
+        "required": "NVIDIA GPU required",
+        "mode": "Compute",
+        "cpu": "CPU",
+        "nvidia": "NVIDIA GPU",
+        "hint": "NVIDIA mode needs a compatible driver and NVIDIA Container Toolkit on your server.",
+        "cloudUnsupported": "This app is self-hosted only. Choose a connected self-hosted server.",
+        "selfHostedOnly": "Self-hosted only",
+        "noGpu": "No GPU detected. Check the NVIDIA driver and Container Toolkit, or choose CPU mode."
+      }
     },
     "projects": {
       "title": "Projects",
@@ -217,5 +245,26 @@
       "title": "Billing & Usage",
       "description": "Usage & plans"
     }
+  },
+  "investigation": {
+    "action": "Investigate with AI",
+    "deploymentTitle": "Investigate this deployment",
+    "issueTitle": "Investigate this app issue",
+    "description": "Review the request, add anything useful, then send it to your assistant.",
+    "setup": "Your investigation is ready. Enable the assistant and connect an agent to continue.",
+    "invalid": "This investigation link is invalid or belongs to another workspace or account. Open the original issue in its workspace and try again.",
+    "back": "Open assistant",
+    "deploymentPrompt": "Investigate failed deployment {deploymentId}.",
+    "issuePrompt": "Investigate app issue {issueId}.",
+    "appContext": "App ID: {projectId}.",
+    "instructions": "Use OpenShip tools to inspect the current status and relevant logs. Explain the likely cause with evidence and suggest the next step. Investigate first; do not change anything. If access is missing, request the specific permissions needed.",
+    "fixAction": "Fix with AI",
+    "fixTitle": "Fix this app issue",
+    "securityPrompt": "Investigate and fix security advisory {advisoryId} for this app. Read its current OpenShip security findings and official guidance, inspect the affected services and their effective configuration, then apply a persistent fix within approved access. Redeploy affected workers when required and verify the result. A matching runtime version alone does not confirm exploitable application behavior. Do not hide the warning or claim a fix without evidence. First establish whether the advisory applies. If it does not, report the evidence and make no changes to the services.",
+    "fixPrompt": "Investigate and fix app issue {issueId}.",
+    "fixInstructions": "Use OpenShip tools to inspect the current issue, status and relevant logs. Find the cause, apply an appropriate fix within your approved access, and verify the result. If access or a required decision is missing, offer the relevant inline review. Report what changed and any remaining issues; claim recovery only with observed evidence.",
+    "reportAction": "AI health report",
+    "reportTitle": "Workspace health report",
+    "reportPrompt": "Review the current health of this workspace’s apps, deployments, services and accessible servers using OpenShip monitoring and health tools. Summarize what is healthy, what needs attention, the evidence and the most useful next steps. Call out stale or unavailable monitoring data and access limitations. An empty issue list is not proof of health. This is a read-only report: do not change resources or request instance-wide administrator diagnostics."
   }
 }

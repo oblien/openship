@@ -1,3 +1,4 @@
+import { createEncryption } from "../encryption";
 import { describe, it, expect, beforeEach } from "vitest";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
@@ -22,7 +23,7 @@ async function freshRepo() {
   const db = drizzle(client, { schema });
   await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
   await client.exec("SET session_replication_role = replica;"); // skip FK seeding
-  return { db, repo: createProjectRepo(db) };
+  return { db, repo: createProjectRepo(db, createEncryption("repository-test-secret")) };
 }
 
 async function seed(db: Awaited<ReturnType<typeof freshRepo>>["db"]) {
@@ -122,5 +123,13 @@ describe("project.repo env writes (PGlite)", () => {
     await ctx.repo.bulkSetEnvVars("p1", "production", []);
     const rows = await prodProjectLevel(ctx.db);
     expect(rows).toHaveLength(0);
+  });
+
+  it("listEnvVars with serviceId=null reads only the shared (project-level) scope", async () => {
+    const rows = await ctx.repo.listEnvVars("p1", "production", null);
+    expect(rows.map((r) => r.key).sort()).toEqual(["DELETEME", "KEEP", "SECRET"]);
+    expect(rows.every((r) => r.serviceId === null)).toBe(true);
+    // The same-named service row is a different scope — never read back.
+    expect(rows.find((r) => r.value === "svc-val")).toBeUndefined();
   });
 });

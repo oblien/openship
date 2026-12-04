@@ -24,10 +24,18 @@
  * load before drizzle migrations have run.
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { Context } from "hono";
-import { auth } from "../../lib/auth";
+import { auth, isSaasDeployment } from "@repo/platform/engine/lib/auth";
+import { repos } from "@repo/db";
+import {
+  invitationAccountCreationMode,
+  resolveInvitationClaim,
+} from "@repo/platform/engine/lib/invitation-claim";
 import { setSessionCookie } from "../../lib/session-cookie";
-import { localDashboardUrl } from "../../config/env";
+import { resolveActiveOrganizationId } from "../../middleware/active-organization";
+import { env, localDashboardUrl } from "@repo/platform/engine/config/env";
+import { isLoopbackRequest } from "../../middleware/loopback-peer";
 import { alignLoopbackOrigin } from "@repo/core";
 
 // ─── HTML result page ────────────────────────────────────────────────────────
@@ -48,6 +56,57 @@ function desktopResultPage(title: string, message: string, success = false): str
 // ─── Handlers ────────────────────────────────────────────────────────────────
 
 /**
+ * GET /api/auth/invitation-preview/:id
+ *
+ * Invitation claim pages must load before an invitee has a session. Better
+ * Auth's own get-invitation endpoint is session-bound, so expose only the
+ * token-bound, non-secret projection the page needs. Every invalid lifecycle
+ * state is the same 404 to avoid turning this into an invitation oracle.
+ */
+export async function invitationPreview(c: Context) {
+  c.header("Cache-Control", "no-store");
+  c.header("Referrer-Policy", "no-referrer");
+
+  const invitationId = (c.req.param("id") ?? "").trim();
+  const claim = await resolveInvitationClaim(invitationId);
+  if (!claim) {
+    return c.json({ error: "This invitation is invalid or has expired." }, 404);
+  }
+
+  const existingUser = await repos.user.findByEmail(claim.email);
+  const accountCreation = invitationAccountCreationMode({
+    accountExists: !!existingUser,
+    isSaas: isSaasDeployment,
+    inviterIsInstanceAdmin: claim.inviterIsInstanceAdmin,
+  });
+
+  return c.json({
+    data: {
+      invitation: {
+        id: claim.id,
+        email: claim.email,
+        role: claim.role,
+        expiresAt: claim.expiresAt.toISOString(),
+      },
+      organization: claim.organization,
+      inviter: { name: claim.inviterName },
+      accountCreation,
+    },
+  });
+}
+
+/** Shared Better Auth lookup for Desktop session bootstrap and startup. */
+async function readSession(c: Context) {
+  try {
+    return await auth.api.getSession({ headers: c.req.raw.headers });
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "api/modules/auth/auth.controller");
+    // The caller still requires the zero-auth gate before bootstrapping.
+    return null;
+  }
+}
+
+/**
  * GET /api/auth/get-session
  *
  * Try a real Better Auth session first. On miss in zero-auth desktop
@@ -57,42 +116,38 @@ function desktopResultPage(title: string, message: string, success = false): str
  * authenticate the next request.
  */
 export async function getSession(c: Context) {
-  try {
-    const realSession = await auth.api.getSession({
-      headers: c.req.raw.headers,
-    });
-    if (realSession) {
-      // activeOrganizationId is NOT NULL at the schema level — set by
-      // the session.create.before hook in lib/auth.ts and by the
-      // local-cookie mintSession path's explicit insert. No reactive
-      // backfill needed; the migration handled any legacy rows.
-      return c.json(realSession);
-    }
-  } catch {
-    // session lookup failed — fall through to zero-auth bootstrap below
+  const { zeroAuthAllowed } = await import("../../middleware/zero-auth-guard");
+  const gate = await zeroAuthAllowed(c);
+  const realSession = await readSession(c);
+  if (realSession && (!gate.ok || !realSession.user.autoProvisioned)) {
+    // A verified sign-in outranks the synthetic fallback, including on legacy
+    // installations whose saved device owner is still Local User. Preserve the
+    // existing session and organization; ownership changes require a claim.
+    return c.json(realSession);
   }
 
   // This endpoint MINTS an owner-privileged session, so it must pass the SAME
   // zero-auth gate as authMiddleware — not just authMode===none. Without the
   // kernel-peer loopback check + public/CLI refusals, a network peer reaching a
   // desktop API bound to 0.0.0.0 could mint an admin session unauthenticated.
-  const { zeroAuthAllowed } = await import("../../middleware/zero-auth-guard");
-  const gate = await zeroAuthAllowed(c);
-  if (!gate.ok) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
+  if (!gate.ok) return c.json({ error: "Unauthorized" }, 401);
 
   const { ensureLocalUser } = await import("../../lib/local-user");
   const { mintSession } = await import("../../lib/cloud-auth-proxy");
+  // The same installation identity as authMiddleware and desktopLogin. An
+  // update may leave a valid cookie for the synthetic user; recover it too.
   const user = await ensureLocalUser();
+  if (realSession?.user.id === user.id) return c.json(realSession);
+  const activeOrganizationId = await resolveActiveOrganizationId(user.id, null);
   const session = await mintSession({
     purpose: "local-cookie",
     userId: user.id,
+    activeOrganizationId: activeOrganizationId ?? undefined,
     ipAddress: "127.0.0.1",
     userAgent: "desktop",
   });
 
-  await setSessionCookie(c, session.token, session.expiresAt);
+  await setSessionCookie(c, session.token);
 
   const now = new Date().toISOString();
   return c.json({
@@ -100,6 +155,7 @@ export async function getSession(c: Context) {
       id: session.id,
       userId: user.id,
       token: session.token,
+      activeOrganizationId,
       expiresAt: session.expiresAt.toISOString(),
       createdAt: now,
       updatedAt: now,
@@ -141,17 +197,23 @@ export async function desktopLogin(c: Context) {
     return c.redirect(`${dashboardUrl}/login`);
   }
 
+  const realSession = await readSession(c);
+  if (realSession && !realSession.user.autoProvisioned) return c.redirect(dashboardUrl);
+
   const { ensureLocalUser } = await import("../../lib/local-user");
   const { mintSession } = await import("../../lib/cloud-auth-proxy");
 
   const user = await ensureLocalUser();
+  if (realSession?.user.id === user.id) return c.redirect(dashboardUrl);
+  const activeOrganizationId = await resolveActiveOrganizationId(user.id, null);
   const session = await mintSession({
     purpose: "local-cookie",
     userId: user.id,
+    activeOrganizationId: activeOrganizationId ?? undefined,
     ipAddress: "127.0.0.1",
     userAgent: "desktop",
   });
-  await setSessionCookie(c, session.token, session.expiresAt);
+  await setSessionCookie(c, session.token);
 
   return c.redirect(dashboardUrl);
 }
@@ -202,7 +264,7 @@ export async function cloudCallback(c: Context) {
         ipAddress: "127.0.0.1",
         userAgent: "desktop",
       });
-      await setSessionCookie(c, session.token, session.expiresAt);
+      await setSessionCookie(c, session.token);
 
       return c.redirect(localDashboardUrl);
     }
@@ -228,7 +290,7 @@ export async function cloudCallback(c: Context) {
 
     const session = await mintSession({
       purpose: "local-cookie",
-      userId: mirroredUserId,
+      userId: targetUserId,
       ipAddress: "127.0.0.1",
       userAgent: "desktop",
     });
@@ -244,10 +306,11 @@ export async function cloudCallback(c: Context) {
       const { failDesktopAuth, getActiveNonce } = await import("../../lib/cloud-auth-proxy");
       const nonce = getActiveNonce();
       if (nonce) failDesktopAuth(nonce);
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "api/modules/auth/auth.controller");
       // best-effort
     }
-    console.error("[cloud-callback] error:", err);
+    errorDiagnostics.error("api/modules/auth/auth.controller", "[cloud-callback] error:", err);
     return c.html(desktopResultPage("Authentication failed", "Something went wrong. Please return to Openship and try again."));
   }
 }
@@ -278,11 +341,26 @@ export async function desktopAuthStart(c: Context) {
     return c.json({ error: "missing nonce, state, or code_verifier" }, 400);
   }
 
+  const intent = body?.intent;
+  if (intent !== undefined && intent !== "sign-in" && intent !== "connect")
+    return c.json({ error: "Invalid desktop authentication intent" }, 400);
   let connectUserId: string | undefined;
   try {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    connectUserId = session?.user?.id;
-  } catch {
+    // Onboarding is an explicit sign-in, including recovery from a stale Local
+    // User cookie. Settings connects Cloud to the currently selected identity.
+    connectUserId = intent === "sign-in" ? undefined : session?.user?.id;
+    if (intent === "connect" && !connectUserId) {
+      const { zeroAuthAllowed } = await import("../../middleware/zero-auth-guard");
+      if ((await zeroAuthAllowed(c)).ok) {
+        const { ensureLocalUser } = await import("../../lib/local-user");
+        connectUserId = (await ensureLocalUser()).id;
+      }
+      if (!connectUserId) return c.json({ error: "Unauthorized" }, 401);
+    }
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "api/modules/auth/auth.controller");
+    if (intent === "connect") return c.json({ error: "Unauthorized" }, 401);
     // No session — onboarding flow; mirror cloud user instead.
   }
 
@@ -326,6 +404,15 @@ export async function desktopClaim(c: Context) {
     return c.text("Claim expired", 400);
   }
 
-  await setSessionCookie(c, result.token, result.expiresAt);
+  // Only the one-time claim from the internal Desktop PKCE relay can bind an
+  // installation identity. A public browser login cannot change device ownership.
+  if (env.DEPLOY_MODE === "desktop" && !env.CLOUD_MODE &&
+      !env.OPENSHIP_REQUIRE_AUTH && !env.OPENSHIP_PUBLIC_URL && isLoopbackRequest(c)) {
+    const claimed = await (await auth.$context).internalAdapter.findSession(result.token);
+    if (!claimed || claimed.session.expiresAt <= new Date()) return c.text("Session expired", 401);
+    const { rememberDesktopUser } = await import("../../lib/local-user");
+    await rememberDesktopUser(claimed.user.id);
+  }
+  await setSessionCookie(c, result.token);
   return c.redirect(localDashboardUrl);
 }

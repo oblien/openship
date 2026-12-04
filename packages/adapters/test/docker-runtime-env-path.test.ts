@@ -48,10 +48,14 @@ const SURVIVORS = [
 /** A daemon that records the create payload and reports a bare running container. */
 function recordingDaemon() {
   const creates: Array<Record<string, any>> = [];
+  let removed = false;
   const docker = {
     getContainer: () => ({
-      remove: async () => undefined,
-      inspect: async () => ({ Config: {}, State: {}, NetworkSettings: { Networks: {} } }),
+      remove: async () => { removed = true; },
+      inspect: async () => {
+        if (removed) throw Object.assign(new Error("No such container"), { statusCode: 404 });
+        return { Id: "a".repeat(64), Config: {}, State: {}, NetworkSettings: { Networks: {} } };
+      },
       stop: async () => undefined,
     }),
     createContainer: async (args: Record<string, any>) => {
@@ -137,6 +141,17 @@ const serviceEnv = async (environment: Record<string, string>): Promise<string[]
   (await serviceRun(environment)).env;
 
 describe("DockerRuntime.deploy — project PATH never reaches container Env (#623)", () => {
+  it("#801: passes secret-looking runtime values to Docker unchanged", async () => {
+    const env = await deployEnv({
+      AUTH_SECRET: "runtime-secret",
+      PG_HURRICANE_PASSWORD: "p@ss=word with spaces",
+      PUBLIC_SETTING: "enabled",
+    });
+    expect(env).toContain("AUTH_SECRET=runtime-secret");
+    expect(env).toContain("PG_HURRICANE_PASSWORD=p@ss=word with spaces");
+    expect(env).toContain("PUBLIC_SETTING=enabled");
+  });
+
   it("drops PATH and keeps every other key in declaration order", async () => {
     const env = await deployEnv(PROJECT_ENV);
     // The runtime's own two come first, then the project's, unchanged in order.

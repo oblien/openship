@@ -31,19 +31,21 @@ vi.mock("@repo/db", () => ({
   },
 }));
 
-vi.mock("../../../src/lib/project-analytics", () => ({
+vi.mock("@repo/platform/engine/lib/project-analytics", () => ({
+  resolveProjectTrafficSources: vi.fn(async (id: string) => h.sourcesByProject[id] ?? []),
+}));
+vi.mock("@repo/platform/engine/lib/edge-management", () => ({
   postEdgeMgmt: vi.fn(async (serverId: string | null, path: string, body: unknown) => {
     h.pushes.push({ serverId, path, body });
   }),
-  resolveProjectTrafficSources: vi.fn(async (id: string) => h.sourcesByProject[id] ?? []),
 }));
 
 const { pushProjectAnalyticsConfig, reconcileAnalyticsConfig } = await import(
-  "../../../src/modules/analytics/analytics-config.service"
+  "@repo/platform/engine/modules/analytics/analytics-config.service"
 );
 
 beforeEach(() => {
-  h.project = { id: "p1", collectPaths: true, cloudWorkspaceId: null };
+  h.project = { id: "p1", collectPaths: true, workspaceId: null };
   h.domains = [
     { id: "d1", hostname: "a.com" },
     { id: "d2", hostname: "B.com" },
@@ -104,7 +106,7 @@ describe("what the flag says", () => {
   });
 
   it("STILL pushes when collection is off — turning it off must reach the box", async () => {
-    h.project = { id: "p1", collectPaths: false, cloudWorkspaceId: null };
+    h.project = { id: "p1", collectPaths: false, workspaceId: null };
     await pushProjectAnalyticsConfig("p1", "srv1");
     // Skipping the push here would leave the edge collecting after the UI says it stopped.
     expect(hosts()).toEqual(["a.com", "b.com"]);
@@ -112,7 +114,7 @@ describe("what the flag says", () => {
   });
 
   it("treats a missing column as off, never as on", async () => {
-    h.project = { id: "p1", cloudWorkspaceId: null };
+    h.project = { id: "p1", workspaceId: null };
     await pushProjectAnalyticsConfig("p1", "srv1");
     expect(entries().every((e) => e.paths === false)).toBe(true);
   });
@@ -120,7 +122,7 @@ describe("what the flag says", () => {
 
 describe("when it does nothing at all", () => {
   it("skips a cloud project — Oblien's edge is not OpenResty", async () => {
-    h.project = { id: "p1", collectPaths: true, cloudWorkspaceId: "ws1" };
+    h.project = { id: "p1", collectPaths: true, workspaceId: "ws1" };
     await pushProjectAnalyticsConfig("p1", null);
     expect(h.pushes).toHaveLength(0);
   });
@@ -153,7 +155,7 @@ describe("reconcile after an edge restart", () => {
   const proj = (id: string, collectPaths: boolean) => ({
     id,
     collectPaths,
-    cloudWorkspaceId: null,
+    workspaceId: null,
     activeDeploymentId: "dep1",
   });
 
@@ -190,7 +192,7 @@ describe("reconcile after an edge restart", () => {
 
   it("skips cloud projects and cloud sources", async () => {
     h.allProjects = [
-      { id: "p1", collectPaths: true, cloudWorkspaceId: "ws1", activeDeploymentId: "d" },
+      { id: "p1", collectPaths: true, workspaceId: "ws1", activeDeploymentId: "d" },
       proj("p2", true),
     ];
     h.sourcesByProject = { p2: [{ kind: "cloud", domain: "x.com" }] };
@@ -201,7 +203,7 @@ describe("reconcile after an edge restart", () => {
   });
 
   it("skips an undeployed project — its first route apply will configure it", async () => {
-    h.allProjects = [{ id: "p1", collectPaths: true, cloudWorkspaceId: null, activeDeploymentId: null }];
+    h.allProjects = [{ id: "p1", collectPaths: true, workspaceId: null, activeDeploymentId: null }];
     h.sourcesByProject = { p1: [{ kind: "self-hosted", domain: "a.com", serverId: "srv1" }] };
     expect(await reconcileAnalyticsConfig()).toEqual({ servers: 0, hosts: 0 });
   });
@@ -209,7 +211,7 @@ describe("reconcile after an edge restart", () => {
   it("keeps going when one project cannot be resolved", async () => {
     h.allProjects = [proj("p1", true), proj("p2", true)];
     h.sourcesByProject = { p2: [{ kind: "self-hosted", domain: "b.com", serverId: "srv1" }] };
-    const { resolveProjectTrafficSources } = await import("../../../src/lib/project-analytics");
+    const { resolveProjectTrafficSources } = await import("@repo/platform/engine/lib/project-analytics");
     vi.mocked(resolveProjectTrafficSources).mockImplementationOnce(async () => {
       throw new Error("no deployment");
     });

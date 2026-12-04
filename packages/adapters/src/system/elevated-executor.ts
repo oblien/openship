@@ -1,8 +1,10 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { randomBytes } from "node:crypto";
 
 import type { CommandExecutor, LogEntry } from "../types";
 import { resolveEnvironment } from "./environment";
 import { sq } from "./local-shell";
+import { framedCatCommand, unframeFileRead } from "./exact-file-read";
 
 // apt/dpkg non-interactive env, re-set INSIDE the sudo'd root shell. sudo
 // resets the environment and many sudoers configs reject -E / --preserve-env,
@@ -71,21 +73,30 @@ export function elevatedExecutor(inner: CommandExecutor): CommandExecutor {
       return await inner.readFile(path);
     } catch (err) {
       try {
-        return await inner.exec(elevateCommand(`cat ${sq(path)}`));
-      } catch {
+        // Framed: `exec` trims its output, and a file read must come back byte-exact.
+        return unframeFileRead(await inner.exec(elevateCommand(framedCatCommand(path))), path);
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "adapters/system/elevated-executor");
         throw err;
       }
     }
   };
 
   const existsElevated = async (path: string): Promise<boolean> => {
-    if (await inner.exists(path).catch(() => false)) return true;
+    if (await inner.exists(path).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/elevated-executor"); return false; })) return true;
+    // `exists` folds "no such file" and "permission denied" into one false, so a miss
+    // used to cost a `sudo test` even for a path that is simply not there. lstat keeps
+    // them apart: a path behind a directory this login cannot search reports a
+    // refusal, which still falls through to root's answer below.
+    if (inner.lstat && (await inner.lstat(path).then((stat) => stat === null, (diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/elevated-executor"); return false; }))) {
+      return false;
+    }
     // `test -e` answers absence with exit 1, which `exec` surfaces as a throw — so a
     // false here means "root can't see it either", not "the probe broke".
     return await inner
       .exec(elevateCommand(`test -e ${sq(path)}`))
       .then(() => true)
-      .catch(() => false);
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/elevated-executor"); return false; });
   };
   /**
    * Stage where only the login user can look, then publish as root.
@@ -106,16 +117,21 @@ export function elevatedExecutor(inner: CommandExecutor): CommandExecutor {
    * `chown 0:0` before the move because `mv` PRESERVES ownership, both by rename and by
    * cross-device copy: the published file was landing under /etc owned by the login user,
    * so on exactly the hosts this decorator exists for, a non-root account could rewrite
-   * root's nginx.conf after we wrote it. The mode is deliberately left alone — callers
-   * needing tighter than the default chmod the staged path themselves (`nginx.ts`
-   * `_writeFile`), and forcing one here would silently loosen theirs.
+   * root's nginx.conf after we wrote it. The default mode is deliberately left alone;
+   * secret callers pass `writeFile(..., { mode: 0o600 })`, while forcing one mode here
+   * would silently loosen or over-tighten other configs.
    */
-  const writeFileElevated = async (path: string, content: string): Promise<void> => {
+  const writeFileElevated = async (
+    path: string,
+    content: string,
+    opts?: { mode?: number },
+  ): Promise<void> => {
     const stage = `/tmp/.openship-elev-${randomBytes(12).toString("hex")}`;
     await inner.exec(`mkdir -m 700 ${sq(stage)}`);
     try {
       const staged = `${stage}/payload`;
-      await inner.writeFile(staged, content);
+      if (opts === undefined) await inner.writeFile(staged, content);
+      else await inner.writeFile(staged, content, opts);
       await inner.exec(
         elevateCommand(
           `mkdir -p ${sq(dirOf(path))} && chown 0:0 ${sq(staged)} && mv -f ${sq(staged)} ${sq(path)}`,
@@ -125,7 +141,7 @@ export function elevatedExecutor(inner: CommandExecutor): CommandExecutor {
       // Unelevated on purpose: the directory belongs to the login user, so this still
       // works when the failure being cleaned up after is sudo itself refusing — which is
       // the one case that used to leave plaintext in /tmp indefinitely.
-      await inner.exec(`rm -rf ${sq(stage)}`).catch(() => undefined);
+      await inner.exec(`rm -rf ${sq(stage)}`).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/elevated-executor"); return undefined; });
     }
   };
 
@@ -134,6 +150,9 @@ export function elevatedExecutor(inner: CommandExecutor): CommandExecutor {
       inner.exec(elevateCommand(command), opts),
     streamExec: (command: string, onLog: (log: LogEntry) => void, opts?: { signal?: AbortSignal }) =>
       inner.streamExec(elevateCommand(command), onLog, opts),
+    ...(inner.execWithInput ? {
+      execWithInput: (command, body) => inner.execWithInput!(elevateCommand(command), body),
+    } satisfies Partial<CommandExecutor> : {}),
     writeFile: writeFileElevated,
     readFile: readFileElevated,
     exists: existsElevated,
@@ -184,7 +203,8 @@ export async function ensureOwnedDir(executor: CommandExecutor, path: string): P
   try {
     await executor.exec(`mkdir -p ${quoted} && [ -w ${quoted} ]`);
     return;
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "adapters/system/elevated-executor");
     // Absent and uncreatable, or present and not ours — both need root.
   }
 
@@ -211,7 +231,7 @@ export async function ensureOwnedDir(executor: CommandExecutor, path: string): P
   const loginUser = await executor
     .exec("id -un")
     .then((out) => out.trim())
-    .catch(() => "");
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/elevated-executor"); return ""; });
   const owner = loginUser ? sq(loginUser) : '"$SUDO_USER"';
 
   await executor.exec(

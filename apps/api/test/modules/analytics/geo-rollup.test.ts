@@ -32,8 +32,10 @@ vi.mock("@repo/db", () => ({
   },
 }));
 
-vi.mock("../../../src/lib/project-analytics", () => ({
+vi.mock("@repo/platform/engine/lib/project-analytics", () => ({
   resolveProjectTrafficSources: vi.fn(async () => h.sources),
+}));
+vi.mock("@repo/platform/engine/lib/edge-management", () => ({
   fetchMgmt: vi.fn(async (_serverId: string, path: string) => {
     for (const [prefix, value] of h.mgmt) {
       if (path.startsWith(prefix)) return value;
@@ -42,18 +44,22 @@ vi.mock("../../../src/lib/project-analytics", () => ({
   }),
 }));
 
-vi.mock("../../../src/modules/system/analytics-scraper", () => ({
+vi.mock("@repo/platform/engine/modules/system/analytics-scraper", () => ({
   scrapeServerIfStale: h.scrape,
 }));
 
-vi.mock("../../../src/modules/cloud/cloud-analytics.service", () => ({
+vi.mock("@repo/platform/engine/lib/authorization", () => ({
+  authorization: { authorize: vi.fn(async () => {}) },
+}));
+
+vi.mock("@repo/platform/engine/modules/cloud/cloud-analytics.service", () => ({
   proxyCloudAnalytics: vi.fn(async (_org: string, input: Record<string, unknown>) => {
     h.cloudCalls.push(input);
     return h.cloudResult;
   }),
 }));
 
-const { getProjectGeo } = await import("../../../src/modules/analytics/geo.service");
+const { getProjectGeo } = await import("@repo/platform/engine/modules/analytics/geo.service");
 
 const ctx = { organizationId: "org1" } as never;
 
@@ -62,7 +68,7 @@ const dayKey = (offsetDays = 0) =>
   new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10).replace(/-/g, "");
 
 beforeEach(() => {
-  h.project = { id: "p1", organizationId: "org1", slug: "app" };
+  h.project = { id: "p1", organizationId: "org1", slug: "app", activeDeploymentId: "d1" };
   h.geoRows = [];
   h.mgmt = new Map();
   h.sources = [{ kind: "self-hosted", domain: "a.com", serverId: "s1", deployTarget: "server" }];
@@ -74,6 +80,28 @@ beforeEach(() => {
 });
 
 describe("self-hosted daily rollup", () => {
+  it("does not query a reserved Cloud domain before the first deployment is published", async () => {
+    h.project!.activeDeploymentId = null;
+    h.sources = [{ kind: "cloud", domain: "a.com", deployTarget: "cloud" }];
+    const result = await getProjectGeo(ctx, "p1");
+    expect(result.total).toBe(0);
+    expect(result.countries).toEqual([]);
+    expect(h.cloudCalls).toEqual([]);
+
+    h.project!.activeDeploymentId = "first-published";
+    h.cloudResult = { success: true, data: { total: 0, countries: [] } };
+    expect(await getProjectGeo(ctx, "p1")).toMatchObject({ source: "cloud", geoAvailable: false });
+    expect(h.cloudCalls).toEqual([]);
+  });
+
+  it("defaults to exactly seven UTC dates including today, not eight", async () => {
+    const { repos } = await import("@repo/db");
+    const { analyticsDependencies } = await import("@repo/platform/engine/modules/analytics/analytics.operations");
+    await analyticsDependencies.projects.geo(ctx, "p1");
+    expect(repos.analytics.queryGeoRange).toHaveBeenLastCalledWith({
+      serverId: "s1", domain: "a.com", fromDay: dayKey(-6), toDay: dayKey(),
+    });
+  });
   it("does NOT add the live read to today's persisted row — they are the same counter", async () => {
     h.geoRows = [{ day: dayKey(), countries: { US: 100 }, visitors: 40, paths: {}, statuses: {} }];
     h.mgmt.set("/analytics/geo", { countries: { US: 120 }, visitors: 45, paths: {}, statuses: {} });
@@ -174,33 +202,12 @@ describe("self-hosted daily rollup", () => {
 });
 
 describe("cloud", () => {
-  beforeEach(() => {
+  it("reports geography unavailable without requesting individual traffic data", async () => {
     h.sources = [{ kind: "cloud", domain: "a.com", deployTarget: "cloud" }];
-  });
-
-  it("asks Oblien for geo with only the allowlisted window params", async () => {
-    h.cloudResult = { success: true, data: { total: 3, countries: [{ code: "FR", count: 3, pct: 100 }] } };
-    const r = await getProjectGeo(ctx, "p1", "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
-
-    expect(h.cloudCalls).toHaveLength(1);
-    expect(h.cloudCalls[0].operation).toBe("geo");
-    expect(Object.keys(h.cloudCalls[0].params as object).sort()).toEqual(["from", "to"]);
-    expect(r.source).toBe("cloud");
-    expect(r.countries).toEqual([{ code: "FR", count: 3, pct: 100 }]);
-  });
-
-  it("walks nested data wrappers — the cloud proxy re-wraps the SDK response", async () => {
-    // SDK gives { success, data: {...} }; the proxy wraps that again as { data: ... }.
-    h.cloudResult = {
-      data: { success: true, data: { total: 2, countries: [{ code: "JP", count: 2, pct: 100 }] } },
-    };
-    const r = await getProjectGeo(ctx, "p1");
-    expect(r.countries).toEqual([{ code: "JP", count: 2, pct: 100 }]);
-  });
-
-  it("never reaches out to a server for a cloud project", async () => {
-    h.cloudResult = { data: { total: 0, countries: [] } };
-    await getProjectGeo(ctx, "p1");
+    expect(await getProjectGeo(ctx, "p1")).toMatchObject({
+      source: "cloud", geoAvailable: false, countries: [], pathsEnabled: false,
+    });
+    expect(h.cloudCalls).toEqual([]);
     expect(h.scrape).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,13 @@
-import { pgTable, text, timestamp, boolean, integer, index } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  text,
+  timestamp,
+  boolean,
+  integer,
+  index,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { project } from "./project";
 import { service } from "./service";
 import { webhookSource } from "./webhook-source";
@@ -94,7 +103,7 @@ export const domain = pgTable(
     manualSsl: boolean("manual_ssl").notNull().default(false),
 
     /* ── Verification ───────────────────────────────────────────────────── */
-    /** Domain status: pending | active | failed | removing */
+    /** pending (not checked yet) | active | failed (last check failed) | removing */
     status: text("status").notNull().default("pending"),
     /** DNS TXT verification value (e.g. "openship-verify=abc123") */
     verificationToken: text("verification_token"),
@@ -102,12 +111,11 @@ export const domain = pgTable(
     verified: boolean("verified").notNull().default(false),
     verifiedAt: timestamp("verified_at"),
     /**
-     * Verify state machine (so the UI can tell never-tried vs propagating vs
-     * persistently-failing, instead of an eternal "pending"). `verifyAttempts`
+     * Verification/TLS retry state. `verifyAttempts`
      * counts consecutive failed checks (reset to 0 on success); `lastVerifyError`
      * is the most recent human-readable failure reason; `lastCheckedAt` is when
-     * verify last ran (manual or the auto cron). Status flips to `failed` only
-     * after enough attempts that it's clearly misconfigured, not mid-propagation.
+     * a check last completed (manual or automatic). Failed checks remain eligible
+     * for automatic retry with persisted backoff; success resets the counter.
      */
     verifyAttempts: integer("verify_attempts").notNull().default(0),
     lastVerifyError: text("last_verify_error"),
@@ -118,6 +126,8 @@ export const domain = pgTable(
     sslStatus: text("ssl_status").notNull().default("none"),
     /** SSL challenge mechanism: http-01 | dns-01 */
     sslChallenge: text("ssl_challenge").notNull().default("http-01"),
+    /** Manual DNS needs a new TXT confirmation at renewal; never start it in a sweep. */
+    sslDnsMode: text("ssl_dns_mode").$type<"automatic" | "manual">().notNull().default("automatic"),
     /** Issuer (e.g. "letsencrypt", "oblien") */
     sslIssuer: text("ssl_issuer"),
     /** When the current certificate expires */
@@ -127,6 +137,12 @@ export const domain = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    // A primary is a project-wide routing choice, including service-scoped
+    // domain rows. NULL project ids belong to webhook/mail owners and are not
+    // part of this invariant.
+    uniqueIndex("uq_domain_project_primary")
+      .on(t.projectId)
+      .where(sql`${t.isPrimary} = true AND ${t.projectId} IS NOT NULL`),
     // Routing hot path — every request that resolves a hostname hits this.
     index("idx_domain_project").on(t.projectId),
     index("idx_domain_project_hostname").on(t.projectId, t.hostname),

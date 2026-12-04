@@ -7,7 +7,7 @@ import {
   sanitizeServiceEnv,
   sanitizeCustomPaths,
   sanitizeRoutes,
-} from "./migration-input";
+} from "@repo/platform/engine/modules/migration/migration-input";
 
 describe("sanitizeCustomPaths", () => {
   it("keeps well-formed absolute source→dest pairs, trimmed", () => {
@@ -62,8 +62,10 @@ describe("sanitizeGitSource", () => {
     });
   });
 
-  it("rejects non-GitHub providers (v1 GitHub only)", () => {
-    expect(sanitizeGitSource({ provider: "gitlab", owner: "acme", repo: "web" })).toBeUndefined();
+  it("preserves GitLab subgroups and rejects unregistered providers", () => {
+    const source = { provider: "gitlab", owner: "acme/platform", repo: "web" };
+    expect(sanitizeGitSource(source)).toEqual(source);
+    expect(sanitizeGitSource({ ...source, provider: "unsupported" })).toBeUndefined();
   });
 
   it("rejects missing owner or repo", () => {
@@ -158,12 +160,59 @@ describe("sanitizeRoutes", () => {
     });
   });
 
-  it("omits a root ('/') targetPath and rejects `..` traversal → root (no targetPath)", () => {
+  it("omits a root targetPath but refuses traversal instead of broadening it to root", () => {
     expect(sanitizeRoutes({ a: { domainType: "custom", customDomain: "x.com", targetPath: "/" } })).toEqual({
       a: { domainType: "custom", customDomain: "x.com" },
     });
-    expect(sanitizeRoutes({ a: { domainType: "custom", customDomain: "x.com", targetPath: "/../etc" } })).toEqual({
-      a: { domainType: "custom", customDomain: "x.com" },
+    expect(() => sanitizeRoutes({ a: { domainType: "custom", customDomain: "x.com", targetPath: "/../etc" } })).toThrow(/path segments/);
+  });
+
+  it("preserves the trailing slash of a path matcher instead of widening /api/ to /api", () => {
+    expect(sanitizeRoutes({ a: { domainType: "custom", customDomain: "x.com", targetPath: "/api/" } }))
+      .toEqual({ a: { domainType: "custom", customDomain: "x.com", targetPath: "/api/" } });
+  });
+
+  it("retains every route submitted by a service, including aliases and exact paths", () => {
+    expect(sanitizeRoutes({ "container-id": [
+      { domainType: "custom", customDomain: "APP.example.com", exposedPort: 8080 },
+      { domainType: "custom", customDomain: "www.example.com", exposedPort: 8080 },
+      { domainType: "custom", customDomain: "app.example.com", targetPath: "/rpc", exposedPort: 9000, exact: true },
+    ] })).toEqual({ "container-id": [
+      { domainType: "custom", customDomain: "app.example.com", exposedPort: "8080" },
+      { domainType: "custom", customDomain: "www.example.com", exposedPort: "8080" },
+      { domainType: "custom", customDomain: "app.example.com", exposedPort: "9000", targetPath: "/rpc", exact: true },
+    ] });
+  });
+
+  it("preserves exact matching, including an exact root path", () => {
+    expect(
+      sanitizeRoutes({
+        mcp: {
+          domainType: "custom",
+          customDomain: "mcp.example.com",
+          targetPath: "/mcp",
+          exact: true,
+        },
+        root: {
+          domainType: "custom",
+          customDomain: "root.example.com",
+          targetPath: "/",
+          exact: true,
+        },
+      }),
+    ).toEqual({
+      mcp: {
+        domainType: "custom",
+        customDomain: "mcp.example.com",
+        targetPath: "/mcp",
+        exact: true,
+      },
+      root: {
+        domainType: "custom",
+        customDomain: "root.example.com",
+        targetPath: "/",
+        exact: true,
+      },
     });
   });
 

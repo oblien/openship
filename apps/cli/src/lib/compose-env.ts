@@ -7,6 +7,7 @@
  * including commands (reset-admin-password, doctor) that have nothing to do with
  * bringing a stack up.
  */
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -38,18 +39,26 @@ export interface ComposeEnvRead {
   unreadable: string | null;
 }
 
-/** Parse the stack's `.env` into KEY=value pairs. Pure — callers own the reporting. */
+/**
+ * Parse the stack's `.env` into KEY=value pairs. Pure — callers own the reporting.
+ *
+ * Reads what Docker Compose reads, since Compose is what the stack runs with: CRLF line
+ * endings (a file saved by a Windows editor) and lowercase keys (`http_proxy`,
+ * `no_proxy`). Skipping either made `up` treat a working install as half-configured,
+ * deleting the lowercase keys and, for a CRLF file, reading no secrets at all.
+ */
 export function readComposeEnvFile(): ComposeEnvRead {
   let text: string;
   try {
     text = readFileSync(COMPOSE_ENV_FILE, "utf8");
   } catch (err) {
+    observeCaughtError(err, "cli/lib/compose-env");
     const code = (err as { code?: string }).code;
     return { env: {}, unreadable: code === "ENOENT" ? null : (err as Error).message };
   }
   const env: Record<string, string> = {};
-  for (const line of text.split("\n")) {
-    const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^([A-Za-z0-9_]+)=(.*)$/);
     if (m) env[m[1]] = m[2];
   }
   return { env, unreadable: null };

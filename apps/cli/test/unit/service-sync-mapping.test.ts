@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { mapComposeService } from "../../src/commands/service";
+import { mapComposeService } from "../../../../packages/sdk/src/compose";
 
 /**
  * `openship service sync` maps `docker compose config --format json` to the sync
@@ -66,6 +66,35 @@ describe("service sync — compose config JSON mapping", () => {
     expect(errors).toEqual([]);
   });
 
+  it("marks normalized environment as final so escaped dollars are not expanded twice (#751)", () => {
+    const errors: string[] = [];
+    const svc = mapComposeService(
+      "web",
+      {
+        image: "nginx",
+        // docker compose config has already turned `$${APP_HOST}` into this.
+        environment: { ESCAPED_LITERAL: "${APP_HOST}", NODE_ENV: "production" },
+      },
+      "/repo",
+      errors,
+    );
+
+    expect(svc).toMatchObject({
+      environment: { ESCAPED_LITERAL: "${APP_HOST}", NODE_ENV: "production" },
+      advanced: { environmentTemplateKeys: [] },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  it("keeps Docker-normalized images literal instead of inventing interpolation provenance", () => {
+    const errors: string[] = [];
+    const svc = mapComposeService("api", { image: "ghcr.io/acme/api:1.2.3" }, "/repo", errors);
+
+    expect(svc.image).toBe("ghcr.io/acme/api:1.2.3");
+    expect(svc).not.toHaveProperty("advanced.imageTemplate");
+    expect(errors).toEqual([]);
+  });
+
   it("refuses unsupported build behavior instead of silently dropping it", () => {
     const errors: string[] = [];
     mapComposeService(
@@ -112,16 +141,31 @@ describe("service sync — compose config JSON mapping", () => {
     expect(errors.join("\n")).not.toContain("never-print-this-object");
   });
 
-  it("carries shared namespaces instead of dropping the advanced blob", () => {
+  it("carries sibling service namespaces instead of dropping the advanced blob", () => {
     const errors: string[] = [];
     const svc = mapComposeService(
       "qbit",
-      { image: "linuxserver/qbittorrent", network_mode: "service:gluetun", pid: "container:abc" },
+      { image: "linuxserver/qbittorrent", network_mode: "service:gluetun", pid: "service:gluetun" },
       "/repo",
       errors,
     );
-    expect(svc.advanced).toEqual({ networkMode: "service:gluetun", pidMode: "container:abc" });
+    expect(svc.advanced).toEqual({ networkMode: "service:gluetun", pidMode: "service:gluetun" });
     expect(errors).toEqual([]);
+  });
+
+  it.each(["network_mode", "pid"])("refuses direct container references in %s", (field) => {
+    const errors: string[] = [];
+    const svc = mapComposeService(
+      "agent",
+      { image: "nginx", [field]: "container:another-project" },
+      "/repo",
+      errors,
+    );
+
+    expect(svc.advanced).toBeUndefined();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(field);
+    expect(errors[0]).toContain("direct container references are not supported");
   });
 
   it("reports `host` as an error rather than syncing a service without it", () => {

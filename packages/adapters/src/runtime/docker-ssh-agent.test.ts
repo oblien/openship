@@ -1,8 +1,9 @@
 import net from "node:net";
-import { Duplex, PassThrough } from "node:stream";
+import { Duplex, PassThrough, Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createDockerSshBridge } from "./docker-ssh-agent";
+import { startAttachStream } from "./docker-exec-stream";
 import type { DockerConnectionOptions } from "./docker-transport";
 
 /**
@@ -110,6 +111,53 @@ describe("createDockerSshBridge — a failed request is answered, not reset", ()
     });
   }
 
+  it.each([168, 2 * 1024 * 1024])(
+    "delivers a %i byte attach upload and preserves the daemon's reply after stdin EOF",
+    async (size) => {
+      let calls = 0;
+      let header = true;
+      let received = 0;
+      const upstream = new Duplex({
+        read() {},
+        write(chunk, _encoding, done) {
+          // A queued SSH write must drain before EOF tears down the channel.
+          setTimeout(() => {
+            if (header) {
+              header = false;
+              upstream.push("HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n");
+            } else received += chunk.length;
+            done();
+          }, 2);
+        },
+        final(done) {
+          setTimeout(() => {
+            upstream.push(`received=${received}`);
+            upstream.push(null);
+            done();
+          }, 20);
+        },
+      });
+      const bridge = createDockerSshBridge({
+        host: "test-host", dockerSocketPath: "/var/run/docker.sock",
+        executor: { forwardUnixSocket: async () => ++calls === 1 ? httpChannel("OK") : upstream },
+      } as unknown as DockerConnectionOptions);
+      bridges.push(bridge);
+      const stream = await startAttachStream(await bridge.start(), "restore", {
+        stdin: true, stdout: true, stderr: true,
+      });
+      const response = new Promise<string>((resolve, reject) => {
+        let text = "";
+        stream.on("data", (chunk) => { text += chunk.toString(); });
+        stream.on("error", reject);
+        stream.on("close", () => resolve(text));
+      });
+      Readable.from([Buffer.alloc(size, 7)]).pipe(stream);
+      expect(await response).toBe(`received=${size}`);
+      expect(received).toBe(size);
+    },
+    15_000,
+  );
+
   /** A user listener is what stands between the old behavior and a killed worker: with one
    *  present Node routes an unhandled 'error' here instead of aborting, so we can ASSERT
    *  none fired rather than just crashing. */
@@ -139,6 +187,7 @@ describe("createDockerSshBridge — a failed request is answered, not reset", ()
     expect(uncaught).toEqual([]);
     expect(reply).toContain("HTTP/1.1 502 Bad Gateway");
     expect(reply).toContain("SSH key authentication failed for root@test-host");
+    expect(reply).not.toContain("Check that Docker is installed");
     // Named host: a multi-server dashboard has to say WHICH box failed.
     expect(reply).toContain("test-host");
   });
@@ -154,6 +203,15 @@ describe("createDockerSshBridge — a failed request is answered, not reset", ()
     expect(uncaught).toEqual([]);
     expect(replies).toHaveLength(2);
     for (const reply of replies) expect(reply).toContain("HTTP/1.1 502 Bad Gateway");
+  });
+
+  it("reports a network timeout without diagnosing a broken Docker installation", async () => {
+    const bridge = bridgeWith(() => Promise.reject(new Error("Timed out while waiting for handshake")));
+    const reply = await request(bridge);
+    expect(reply).toContain("HTTP/1.1 502 Bad Gateway");
+    expect(reply).toContain("Timed out while waiting for handshake");
+    expect(reply).not.toContain("docker info");
+    expect(reply).not.toContain("Check that Docker is installed");
   });
 
   it("reports the daemon's own words when dial-stdio dies — the socket-hang-up bug", async () => {
@@ -176,9 +234,9 @@ describe("createDockerSshBridge — a failed request is answered, not reset", ()
 
     expect(reply).toContain("HTTP/1.1 502 Bad Gateway");
     expect(reply).toContain("Cannot connect to the Docker daemon");
+    expect(reply).toContain("Check that Docker is installed");
     expect(reply).toContain("exit code 1");
   });
-
 
   it("names a forced command that answers instead of the daemon", async () => {
     // The AWS AMI root key: an authorized_keys `command=` that echoes a banner intercepts
@@ -271,6 +329,29 @@ describe("createDockerSshBridge — a failed request is answered, not reset", ()
 
     expect(reply).toBe("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK");
     expect(reply).not.toContain("502");
+  });
+
+  it("does not drop a multi-chunk response between verification and piping", async () => {
+    // ssh2 commonly delivers channel data in ~32 KiB frames. awaitFirstByte used
+    // to remove its only `data` listener while leaving the channel in flowing
+    // mode; a second frame emitted before the promise continuation installed the
+    // pipe was discarded. dockerode then waited forever for Content-Length.
+    const body = "x".repeat(96 * 1024);
+    const header = `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n`;
+    const reply = await request(
+      bridgeWith(async () => {
+        const channel = fakeChannel();
+        setImmediate(() => {
+          channel.push(header + body.slice(0, 32 * 1024));
+          channel.push(body.slice(32 * 1024, 64 * 1024));
+          channel.push(body.slice(64 * 1024));
+          setImmediate(() => channel.push(null));
+        });
+        return channel;
+      }),
+    );
+
+    expect(reply).toBe(header + body);
   });
 
   it("does not select streamlocal when its probe exceeds the real-channel verify window", async () => {

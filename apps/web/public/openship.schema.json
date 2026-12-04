@@ -7,14 +7,125 @@
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
+    "display": {
+      "type": "object",
+      "description": "Optional public deploy-button branding. Does not change deployment settings.",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^(?!\\s*$)[^\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069]+(?![\\s\\S])"
+        },
+        "logo": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\:%?#\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069]+\\.(?:[Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]|[Ww][Ee][Bb][Pp]|[Ss][Vv][Gg])(?![\\s\\S])",
+          "description": "Path from the repository root, for example public/logo.svg. URLs, traversal and inline data are not accepted."
+        }
+      }
+    },
+    "autoDeployPaths": {
+      "type": "object",
+      "description": "Push-only repo-relative path overrides. include replaces automatic workspace selection; exclude removes matching changes. Root build configuration and forced deploys always run.",
+      "additionalProperties": false,
+      "properties": {
+        "include": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": "Repo-relative paths supporting * and **."
+        },
+        "exclude": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": "Repo-relative paths supporting * and **."
+        }
+      }
+    },
 
     "framework": {
       "description": "Stack/framework slug. Overrides auto-detection.",
-      "enum": ["nextjs", "nuxt", "sveltekit", "remix", "astro", "vite", "angular", "gatsby", "cra", "vue", "react", "express", "fastify", "hono", "nestjs", "koa", "adonis", "elysia", "go", "gin", "fiber", "echo", "rust", "actix", "axum", "rocket", "python", "django", "flask", "fastapi", "rails", "sinatra", "laravel", "symfony", "springboot", "quarkus", "kotlin", "dotnet", "blazor", "phoenix", "node", "static", "docker", "docker-compose", "unknown", "webmail"]
+      "enum": [
+        "nextjs",
+        "farmjs",
+        "nuxt",
+        "sveltekit",
+        "remix",
+        "astro",
+        "vite",
+        "angular",
+        "gatsby",
+        "cra",
+        "vue",
+        "react",
+        "express",
+        "fastify",
+        "hono",
+        "nestjs",
+        "koa",
+        "adonis",
+        "elysia",
+        "go",
+        "gin",
+        "fiber",
+        "echo",
+        "rust",
+        "actix",
+        "axum",
+        "rocket",
+        "python",
+        "django",
+        "flask",
+        "fastapi",
+        "rails",
+        "sinatra",
+        "laravel",
+        "symfony",
+        "springboot",
+        "quarkus",
+        "kotlin",
+        "dotnet",
+        "blazor",
+        "phoenix",
+        "node",
+        "static",
+        "docker",
+        "docker-compose",
+        "unknown",
+        "webmail"
+      ]
     },
     "packageManager": {
       "description": "Package manager used for install/build.",
-      "enum": ["npm", "yarn", "pnpm", "bun", "go", "cargo", "pip", "poetry", "pipenv", "uv", "bundler", "composer", "maven", "gradle", "dotnet", "mix"]
+      "enum": [
+        "npm",
+        "yarn",
+        "pnpm",
+        "bun",
+        "go",
+        "cargo",
+        "pip",
+        "poetry",
+        "pipenv",
+        "uv",
+        "bundler",
+        "composer",
+        "maven",
+        "gradle",
+        "dotnet",
+        "mix"
+      ]
     },
     "rootDirectory": {
       "description": "Directory the app lives in, relative to the repo root (e.g. \"./\", \"apps/web\").",
@@ -26,12 +137,35 @@
     },
     "installCommand": { "description": "Command that installs dependencies.", "type": "string" },
     "buildCommand": { "description": "Command that builds the app.", "type": "string" },
-    "startCommand": { "description": "Command that starts the server in production.", "type": "string" },
+    "startCommand": {
+      "description": "Command that starts the server in production.",
+      "type": "string"
+    },
+    "releaseCommands": {
+      "description": "Commands run ONCE per deploy, after the build and before the new version goes live, typically database migrations. A non-zero exit fails the deploy and the previous version keeps serving. On Docker they run in a throwaway container, so only effects outside it persist: the database, or a mounted volume. Warm caches in the start command instead. Laravel: [\"php artisan migrate --force\"]. Rails: [\"bundle exec rails db:prepare\"]. Single-app projects only for now. Omit for no release phase (the default).",
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "outputDirectory": {
       "description": "Directory the build writes to (e.g. \".next\", \"dist\").",
       "type": "string"
     },
-    "buildImage": { "description": "Docker image used for the build (e.g. \"node:22\").", "type": "string" },
+    "buildImage": {
+      "description": "Docker image used for the build (e.g. \"node:22\").",
+      "type": "string"
+    },
+    "runtimeVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+){0,2}(?![\\s\\S])",
+      "maxLength": 32,
+      "description": "Runtime version. Supported versions and matching images depend on the selected stack; omission preserves detected defaults."
+    },
+    "runtimeImage": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Optional production base image for generated Docker builds. It must satisfy the selected runtime and recipe; omit for the managed default."
+    },
     "productionPaths": {
       "description": "Paths shipped to the runtime as the production artifact.",
       "type": "array",
@@ -56,6 +190,10 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 65535
+    },
+    "optimize": {
+      "description": "Laravel only. Opt-in cache warming for the web role (default false). true prefixes the web command with \"php artisan optimize && \" to warm Laravel's config/route/event/view caches. Web role only; an absent or false flag keeps the web command byte-identical. Warms per-request throughput, not cold start. Runs at startup only — config:cache freezes the env present when it runs, so never place it in buildCommand or releaseCommands.",
+      "type": "boolean"
     },
 
     "env": {
@@ -153,6 +291,7 @@
           }
         },
         "cleanUrls": { "type": "boolean" },
+        "spaFallback": { "type": "boolean", "description": "Serve index.html for missing static paths. Defaults to true; false returns 404." },
         "trailingSlash": { "type": "boolean" }
       }
     },
@@ -181,6 +320,12 @@
           "image": { "type": "string" },
           "build": { "type": "string" },
           "dockerfile": { "type": "string" },
+          "buildArgs": {
+            "description": "Per-service Docker build arguments. null inherits the same-named value from top-level env; string values override it. Do not put secrets directly in buildArgs.",
+            "type": "object",
+            "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+            "additionalProperties": { "type": ["string", "null"] }
+          },
           "ports": { "type": "array", "items": { "type": "string" } },
           "volumes": { "type": "array", "items": { "type": "string" } },
           "dependsOn": { "type": "array", "items": { "type": "string" } },
@@ -221,14 +366,15 @@
             }
           },
           "resources": {
-            "description": "Per-service cpu/memory caps, overriding the top-level resources field by field. Parity with compose mem_limit / deploy.resources.limits, which Openship also reads off the compose file. 0 = no limit.",
+            "description": "Per-service cpu/memory caps, overriding the top-level resources field by field. Parity with compose mem_limit / deploy.resources.limits, which Openship also reads off the compose file. 0 = no limit. swapDisabled runs the container without swap and requires a positive memory limit (own or inherited).",
             "type": "object",
             "additionalProperties": false,
             "properties": {
               "tier": { "enum": ["unlimited", "micro", "low", "medium", "high"] },
               "cpuCores": { "type": "number", "minimum": 0, "maximum": 1024 },
               "memoryMb": { "type": "integer", "minimum": 0, "maximum": 4194304 },
-              "diskMb": { "type": "integer", "minimum": 0, "maximum": 204800 }
+              "diskMb": { "type": "integer", "minimum": 0, "maximum": 204800 },
+              "swapDisabled": { "type": "boolean" }
             }
           }
         }
@@ -259,10 +405,75 @@
               "name": { "type": "string" },
               "rootDirectory": { "type": "string" },
               "framework": {
-                "enum": ["nextjs", "nuxt", "sveltekit", "remix", "astro", "vite", "angular", "gatsby", "cra", "vue", "react", "express", "fastify", "hono", "nestjs", "koa", "adonis", "elysia", "go", "gin", "fiber", "echo", "rust", "actix", "axum", "rocket", "python", "django", "flask", "fastapi", "rails", "sinatra", "laravel", "symfony", "springboot", "quarkus", "kotlin", "dotnet", "blazor", "phoenix", "node", "static", "docker", "docker-compose", "unknown", "webmail"]
+                "enum": [
+                  "nextjs",
+                  "farmjs",
+                  "nuxt",
+                  "sveltekit",
+                  "remix",
+                  "astro",
+                  "vite",
+                  "angular",
+                  "gatsby",
+                  "cra",
+                  "vue",
+                  "react",
+                  "express",
+                  "fastify",
+                  "hono",
+                  "nestjs",
+                  "koa",
+                  "adonis",
+                  "elysia",
+                  "go",
+                  "gin",
+                  "fiber",
+                  "echo",
+                  "rust",
+                  "actix",
+                  "axum",
+                  "rocket",
+                  "python",
+                  "django",
+                  "flask",
+                  "fastapi",
+                  "rails",
+                  "sinatra",
+                  "laravel",
+                  "symfony",
+                  "springboot",
+                  "quarkus",
+                  "kotlin",
+                  "dotnet",
+                  "blazor",
+                  "phoenix",
+                  "node",
+                  "static",
+                  "docker",
+                  "docker-compose",
+                  "unknown",
+                  "webmail"
+                ]
               },
               "packageManager": {
-                "enum": ["npm", "yarn", "pnpm", "bun", "go", "cargo", "pip", "poetry", "pipenv", "uv", "bundler", "composer", "maven", "gradle", "dotnet", "mix"]
+                "enum": [
+                  "npm",
+                  "yarn",
+                  "pnpm",
+                  "bun",
+                  "go",
+                  "cargo",
+                  "pip",
+                  "poetry",
+                  "pipenv",
+                  "uv",
+                  "bundler",
+                  "composer",
+                  "maven",
+                  "gradle",
+                  "dotnet",
+                  "mix"
+                ]
               },
               "installCommand": { "type": "string" },
               "buildCommand": { "type": "string" },

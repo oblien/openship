@@ -1,5 +1,7 @@
 "use client";
 
+import { Icon as UiIcon } from "@repo/ui/icons";
+
 /**
  * Aliases tab - list + create/delete/toggle for vmail.forwardings rows with
  * is_alias = 1 (per-address forwards and domain catch-alls). Mailbox
@@ -13,7 +15,6 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Forward, Plus, Power, Trash2 } from "lucide-react";
 import {
   getApiErrorMessage,
   mailAdminApi,
@@ -56,12 +57,12 @@ export function AliasesTab({
   // Heading lives in the page header in mail view — see ../../_lib/mail-section.
   const hoisted = useMailRailOwnsTabs(serverId);
   const [domains, setDomains] = useState<AdminDomain[]>([]);
+  const activeDomain = selectedDomain || primaryDomain || domains[0]?.domain || "";
   const [aliases, setAliases] = useState<AdminAlias[]>([]);
   const [loadingDomains, setLoadingDomains] = useState(true);
   const [loadingAliases, setLoadingAliases] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const activeDomain = selectedDomain || primaryDomain;
 
   useEffect(() => {
     let cancelled = false;
@@ -92,7 +93,11 @@ export function AliasesTab({
   }, [serverId, selectedDomain, primaryDomain, onSelectDomain]);
 
   const reloadAliases = useCallback(async () => {
-    if (!activeDomain) return;
+    if (!activeDomain) {
+      setAliases([]);
+      setLoadingAliases(false);
+      return;
+    }
     setLoadingAliases(true);
     setError(null);
     try {
@@ -164,7 +169,7 @@ export function AliasesTab({
       cell: (r) => (
         <div className="flex items-center gap-3 min-w-0">
           <div className="size-9 rounded-xl bg-muted/50 flex items-center justify-center shrink-0">
-            <Forward className="size-4 text-muted-foreground" strokeWidth={2} />
+            <UiIcon name="forward" className="size-4 text-muted-foreground" />
           </div>
           <p className="text-sm font-medium text-foreground truncate font-mono">
             {r.isCatchAll ? `*@${r.address}` : r.address}
@@ -226,7 +231,7 @@ export function AliasesTab({
           disabled={domains.length === 0}
           className="inline-flex items-center gap-2 px-4 py-2.5 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25 disabled:opacity-50 disabled:hover:shadow-none shrink-0"
         >
-          <Plus className="size-4" />
+          <UiIcon name="plus" className="size-4" />
           {t.emailsAdmin.aliases.addAlias}
         </button>
       </div>
@@ -259,7 +264,7 @@ export function AliasesTab({
         columns={columns}
         rows={aliases}
         rowKey={(r) => String(r.id)}
-        loading={loadingAliases}
+        loading={loadingDomains || loadingAliases}
         rowActions={(row) => (
           <RowActionsMenu
             label={interpolate(t.emailsAdmin.shared.rowActions, { name: row.address })}
@@ -269,14 +274,14 @@ export function AliasesTab({
                 label: row.active
                   ? t.emailsAdmin.aliases.deactivateAction
                   : t.emailsAdmin.aliases.activateAction,
-                icon: <Power className="size-4" />,
+                icon: <UiIcon name="power" className="size-4" />,
                 onClick: () => void toggleActive(row),
               },
               { id: "sep", divider: true },
               {
                 id: "delete",
                 label: t.emailsAdmin.aliases.deleteAction,
-                icon: <Trash2 className="size-4" />,
+                icon: <UiIcon name="trash" className="size-4" />,
                 variant: "danger",
                 onClick: () => openDelete(row),
               },
@@ -284,16 +289,16 @@ export function AliasesTab({
           />
         )}
         empty={{
-          icon: Forward,
+          icon: "forward",
           title: t.emailsAdmin.aliases.emptyTitle,
-          description: interpolate(t.emailsAdmin.aliases.emptyDesc, { domain: activeDomain }),
+          description: activeDomain ? interpolate(t.emailsAdmin.aliases.emptyDesc, { domain: activeDomain }) : t.emailsAdmin.domains.emptyDesc,
           action: (
             <button
               onClick={openCreate}
               disabled={domains.length === 0}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-colors disabled:opacity-50"
             >
-              <Plus className="size-4" />
+              <UiIcon name="plus" className="size-4" />
               {t.emailsAdmin.aliases.addAlias}
             </button>
           ),
@@ -411,6 +416,10 @@ function CreateAliasForm({
           className={inputClassName}
         />
       </Field>
+
+      <div className="rounded-xl border border-border/60 bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground leading-relaxed">
+        {t.emailsAdmin.aliases.create.senderNote}
+      </div>
     </FormModalContent>
   );
 }

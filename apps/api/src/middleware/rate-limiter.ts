@@ -6,18 +6,9 @@
  * subject id (IP / userId / orgId / global), and delegates to
  * `rateLimit()`. The store + algorithm live in `lib/rate-limit`.
  *
- * Two entry points:
- *
- *   1. `rateLimiterFor(policyId)` — returns a Hono middleware bound to
- *      one policy. Use this when you want to slap a limit on a single
- *      route without going through `secureRouter`.
- *
- *   2. `globalAnonLimiter` — the default middleware mounted on the
- *      whole `/api` tree. Enforces the `default-anon` policy by IP for
- *      every request that doesn't have a more specific per-route
- *      policy set on the spec. Routes with `rateLimit` in their spec
- *      override this default via `c.set("rateLimitPolicy", ...)` in
- *      secureRouter.
+ * `rateLimiterFor` binds a per-route policy; `authRouteLimiter` selects the
+ * policy for Better Auth's raw routes. `floodGuard` runs before authentication
+ * using an independent coarse per-IP bucket on standalone installations.
  *
  * The old in-memory Map + bypass-by-path string match are gone — every
  * route has an explicit policy (default or named) and SaaS multi-
@@ -26,16 +17,20 @@
 
 import type { Context, Next, MiddlewareHandler } from "hono";
 import { isLoopbackPeer, peerAddress } from "./loopback-peer";
-import { rateLimit, type PolicyId } from "../lib/rate-limit";
+import { rateLimit, type PolicyId, type RateLimitSubject, type RateLimitResult } from "../lib/rate-limit";
 import { POLICIES } from "../lib/rate-limit/policies";
+import { webhookSubject } from "../lib/rate-limit/webhook-subject";
 import { getRequestContext } from "../lib/request-context";
-import { env } from "../config";
+import { env } from "@repo/platform/engine/config/index";
+import { isSaasDeployment } from "@repo/platform/engine/config/saas-deployment";
+import { isAuthOtpEmailPath } from "@repo/platform/engine/lib/auth-mail-limit";
 
-function resolveSubjectId(
-  c: Context,
-  subject: "ip" | "user" | "org" | "global",
-): string | null {
+function resolveSubjectId(c: Context, subject: RateLimitSubject): string | null {
   if (subject === "global") return "global";
+  if (subject === "webhook") {
+    const ip = resolveSubjectId(c, "ip");
+    return ip ? webhookSubject(c, ip) : null;
+  }
   if (subject === "ip") {
     const ip = c.var.clientIp;
     if (ip) return ip;
@@ -48,6 +43,7 @@ function resolveSubjectId(
     const ctx = getRequestContext(c);
     return subject === "user" ? ctx.userId : ctx.organizationId;
   } catch {
+    // diagnostics-ignore: missing context is the supported pre-auth IP fallback, not an authorization failure.
     // Pre-auth or auth-missing route — fall back to IP. The policy
     // SHOULD use ip for unauthed routes; this fallback is a safety net.
     const ip = c.var.clientIp;
@@ -55,6 +51,14 @@ function resolveSubjectId(
     const peer = peerAddress(c);
     return peer && isLoopbackPeer(peer) ? peer : null;
   }
+}
+
+function rejectLimit(c: Context, limit: number, result: RateLimitResult): Response {
+  c.header("Retry-After", String(Math.ceil(result.resetMs / 1000)));
+  c.header("X-RateLimit-Limit", String(limit));
+  c.header("X-RateLimit-Remaining", "0");
+  c.header("X-RateLimit-Reset", String(Math.ceil((Date.now() + result.resetMs) / 1000)));
+  return c.json({ error: "Too many requests" }, 429);
 }
 
 async function enforce(c: Context, policyId: PolicyId): Promise<Response | null> {
@@ -68,29 +72,32 @@ async function enforce(c: Context, policyId: PolicyId): Promise<Response | null>
   // CRITICAL: NEVER exempt the auth/login gate. Behind a same-host reverse proxy
   // that forwards over loopback without TRUST_PROXY/OPENSHIP_PUBLIC_URL set (an
   // easy operator misconfig), EVERY internet request arrives as a loopback peer
-  // — exempting `auth-tight`/`auth-loose` would silently disable sign-in
-  // brute-force throttling. The auth gate always enforces (proxied traffic
+  // — exempting auth limits would silently disable sign-in brute-force
+  // throttling. The auth gate always enforces (proxied traffic
   // buckets under one loopback key when no client IP is trustable).
-  const isAuthGate = policyId === "auth-tight" || policyId === "auth-loose";
-  if (!isAuthGate && !env.TRUST_PROXY && !env.OPENSHIP_PUBLIC_URL && isLoopbackPeer(peerAddress(c))) {
+  const isAuthGate =
+    policyId === "auth-tight" || policyId === "auth-loose" || policyId === "auth-otp-mail";
+  if (
+    !isAuthGate && policyId !== "diagnostics" &&
+    !env.TRUST_PROXY &&
+    !env.OPENSHIP_PUBLIC_URL &&
+    isLoopbackPeer(peerAddress(c))
+  ) {
     return null;
   }
 
   const policy = POLICIES[policyId];
   const subjectId = resolveSubjectId(c, policy.subject);
   if (!subjectId) {
-    return c.json(
-      { error: "Missing client IP — request must come through the proxy" },
-      400,
-    );
+    return c.json({ error: "Missing client IP — request must come through the proxy" }, 400);
+  }
+  if (policyId === "webhook-ingress") {
+    const ceiling = await rateLimit({ policy: "webhook-flood", subjectId: resolveSubjectId(c, "ip")! });
+    if (!ceiling.allowed) return rejectLimit(c, POLICIES["webhook-flood"].limit, ceiling);
   }
   const result = await rateLimit({ policy: policyId, subjectId });
   if (!result.allowed) {
-    c.header("Retry-After", String(Math.ceil(result.resetMs / 1000)));
-    c.header("X-RateLimit-Limit", String(policy.limit));
-    c.header("X-RateLimit-Remaining", "0");
-    c.header("X-RateLimit-Reset", String(Math.ceil((Date.now() + result.resetMs) / 1000)));
-    return c.json({ error: "Too many requests" }, 429);
+    return rejectLimit(c, policy.limit, result);
   }
   c.header("X-RateLimit-Limit", String(policy.limit));
   c.header("X-RateLimit-Remaining", String(result.remaining));
@@ -114,12 +121,54 @@ export function rateLimiterFor(policyId: PolicyId): MiddlewareHandler {
 }
 
 /**
- * Global default rate-limiter mounted on `/api`. Routes that set
- * `rateLimit: <policyId>` on their secureRouter spec inject their
- * own per-route limiter via the `requestPolicy` context key — when
- * present, the global limiter defers to it (the per-route limiter has
- * already run upstream). Otherwise this default enforces `default-anon`
- * for unauthed traffic and `default-authed` for authed traffic.
+ * Bound pre-auth work before a session lookup. This independent bucket must
+ * not mark a route policy as applied or suppress its authoritative limit.
+ * Cloud mode and explicit edge trust delegate the coarse ceiling upstream;
+ * per-route auth/user limits remain active in both modes.
+ */
+export async function floodGuard(c: Context, next: Next): Promise<void | Response> {
+  if (env.CLOUD_MODE || env.OPENSHIP_TRUST_EDGE || c.req.path.startsWith("/api/health")) {
+    await next();
+    return;
+  }
+  const rejected = await enforce(c, "flood-ip");
+  if (rejected) return rejected;
+  await next();
+}
+
+/**
+ * The Better Auth tree is a raw Hono catch-all rather than a secureRouter, so
+ * its one limiter must choose a policy centrally. POSTs are credential writes;
+ * the public invitation preview is also tight because its path contains a
+ * bearer claim. Ordinary session/OAuth GETs retain the anonymous read limit.
+ */
+export function authRouteRateLimitPolicy(method: string, path: string): PolicyId {
+  if (method.toUpperCase() === "POST") return "auth-tight";
+  if (path.startsWith("/api/auth/invitation-preview/")) return "auth-tight";
+  return "default-anon";
+}
+
+export const authRouteLimiter: MiddlewareHandler = async (c, next) => {
+  const policy = authRouteRateLimitPolicy(c.req.method, c.req.path);
+  const rejected = await enforce(c, policy);
+  if (rejected) return rejected;
+  if (
+    isSaasDeployment &&
+    c.req.method === "POST" &&
+    isAuthOtpEmailPath(c.req.path.slice("/api/auth".length))
+  ) {
+    const mailLimit = await enforce(c, "auth-otp-mail");
+    if (mailLimit) return mailLimit;
+  }
+  c.set("rateLimitApplied" as never, true);
+  await next();
+};
+
+/**
+ * Default limiter for raw cloud routes outside secureRouter. If a preceding
+ * middleware already applied a route policy, leave that policy authoritative.
+ * Otherwise choose the anonymous or authenticated default from the context.
+ * This adapter must not be mounted before secureRouter authentication.
  */
 export async function rateLimiter(c: Context, next: Next): Promise<void | Response> {
   // Health/bootstrap endpoints are NEVER rate-limited. The dashboard MUST
@@ -147,7 +196,7 @@ export async function rateLimiter(c: Context, next: Next): Promise<void | Respon
     getRequestContext(c);
     policy = "default-authed";
   } catch {
-    /* no ctx — anon route */
+    // diagnostics-ignore: public routes intentionally have no authenticated context.
   }
   const rejected = await enforce(c, policy);
   if (rejected) return rejected;

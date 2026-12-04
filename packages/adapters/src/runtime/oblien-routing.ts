@@ -15,15 +15,15 @@
 
 import type { RoutesInput, RouteRule, RouteProxyAction } from "oblien";
 import type { RoutingConfig } from "@repo/core";
-import { compileVercelRouting } from "../infra/vercel-routing";
+import { compileVercelRouting, type CompiledRouting } from "../infra/vercel-routing";
 
 /** Sentinel so reused `compileVercelRouting` marks which proxy targets are the
- *  owned backend (→ Oblien `workspace`+`port`) vs. a literal external URL. */
+ *  owned backend (→ Oblien `vm`+`port`) vs. a literal external URL. */
 const BACKEND_SENTINEL = "oblien-backend://self";
 
-/** An owned Oblien workspace to reverse-proxy to. */
-export interface OblienWorkspaceTarget {
-  workspace: string;
+/** An owned Oblien VM to reverse-proxy to. */
+export interface OblienVmTarget {
+  vm: string;
   port: number;
 }
 
@@ -34,9 +34,11 @@ export interface OblienRoutingContext {
   /** Workspace backing `/` when the frontend runs as a container instead of a
    *  Page (a catch-all `/` proxy is appended last). Mutually exclusive with
    *  `staticPage`. Also the server-only shape: set `root`, omit `backend`. */
-  root?: OblienWorkspaceTarget;
+  root?: OblienVmTarget;
   /** Backend workspace that path rewrites (e.g. `/api/*`) proxy to. */
-  backend?: OblienWorkspaceTarget;
+  backend?: OblienVmTarget;
+  /** Resolved internal URLs, shared by the generic route-registration path. */
+  proxyTargets?: ReadonlyMap<string, OblienVmTarget>;
 }
 
 /** Oblien only accepts 301/302/307/308; coerce anything else to a safe default
@@ -49,11 +51,19 @@ function toOblienRedirectStatus(code: number): 301 | 302 | 307 | 308 {
 export function compileRoutingToOblien(
   routing: RoutingConfig,
   ctx: OblienRoutingContext = {},
-): RoutesInput {
+): RoutesInput & { routes: RouteRule[] } {
   const compiled = compileVercelRouting(routing, {
     backendTargetUrl: ctx.backend ? BACKEND_SENTINEL : undefined,
   });
 
+  return compileResolvedRoutingToOblien(compiled, ctx);
+}
+
+/** Emit the same table from routes already compiled by the shared pipeline. */
+export function compileResolvedRoutingToOblien(
+  compiled: Pick<CompiledRouting, "redirects" | "proxyLocations" | "headerRules" | "cleanUrls" | "trailingSlash" | "spaFallback">,
+  ctx: OblienRoutingContext = {},
+): RoutesInput & { routes: RouteRule[] } {
   const routes: RouteRule[] = [];
 
   // Terminal rules are first-match-wins, evaluated before static files; order
@@ -76,10 +86,10 @@ export function compileRoutingToOblien(
   // rewrites → proxy. A sentinel target means "the owned backend" → workspace+port
   // (Oblien resolves its internal IP); any other target is a literal external URL.
   for (const loc of compiled.proxyLocations) {
-    const action: RouteProxyAction =
-      loc.targetUrl === BACKEND_SENTINEL && ctx.backend
-        ? { kind: "proxy", workspace: ctx.backend.workspace, port: ctx.backend.port }
-        : { kind: "proxy", origin: loc.targetUrl };
+    const owned = loc.targetUrl === BACKEND_SENTINEL ? ctx.backend : ctx.proxyTargets?.get(loc.targetUrl);
+    const action: RouteProxyAction = owned
+      ? { kind: "proxy", vm: owned.vm, port: owned.port }
+      : { kind: "proxy", origin: loc.targetUrl };
     // A capture-bearing rewrite carries its upstream path as a `$1..$9` template —
     // exactly what `RouteProxyAction.path` takes, against a `wildcard` match.
     if (loc.pattern && loc.upstreamPath) {
@@ -89,7 +99,7 @@ export function compileRoutingToOblien(
       });
       continue;
     }
-    routes.push({ match: { path: loc.pathPrefix, type: "prefix" }, action });
+    routes.push({ match: { path: loc.pathPrefix, type: loc.exact ? "exact" : "prefix" }, action });
   }
 
   // A root workspace backs `/` as the last terminal rule (a Page backs it via
@@ -97,19 +107,22 @@ export function compileRoutingToOblien(
   if (ctx.root) {
     routes.push({
       match: { path: "/", type: "prefix" },
-      action: { kind: "proxy", workspace: ctx.root.workspace, port: ctx.root.port },
+      action: { kind: "proxy", vm: ctx.root.vm, port: ctx.root.port },
     });
   }
 
   for (const h of compiled.headerRules) {
     routes.push({
-      match: { path: h.path, type: "prefix" },
+      match: { path: h.path, type: h.exact ? "exact" : "prefix" },
       action: { kind: "headers", set: h.headers },
     });
   }
 
-  const input: RoutesInput = { routes };
-  if (ctx.staticPage) input.static = { page: ctx.staticPage };
+  const input: RoutesInput & { routes: RouteRule[] } = { routes };
+  if (ctx.staticPage) {
+    input.static = { page: ctx.staticPage };
+    if (compiled.spaFallback !== undefined) input.spa = compiled.spaFallback;
+  }
   if (compiled.cleanUrls) input.cleanUrls = true;
   // vercel `trailingSlash` is a tri-state; Oblien wants a policy. true → enforce,
   // explicit false → strip, omitted → leave default. Read from `compiled`, not the raw

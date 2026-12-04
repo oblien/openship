@@ -1,7 +1,10 @@
 "use client";
 
+import { Icon, type IconName } from "@repo/ui/icons";
 import { createContext, useCallback, useContext, useState } from "react";
 import { randomUUID } from "@/lib/random-uuid";
+import { reportClientError } from "@/lib/error-reporting";
+import { copyText } from "@/lib/clipboard";
 
 /* ── Types ────────────────────────────────────────────────────── */
 
@@ -30,10 +33,18 @@ export function useToast() {
 
 const DURATION = 4500;
 
-export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const [toasts, setToasts] = useState<Toast[]>([]);
+export function ToastProvider({
+  children,
+  initialToasts = [],
+}: {
+  children: React.ReactNode;
+  initialToasts?: Toast[];
+}) {
+  const [toasts, setToasts] = useState<Toast[]>(initialToasts);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const toast = useCallback((type: ToastType, message: string, title?: string) => {
+    if (type === "error") reportClientError(message, { component: "toast", severity: "warn" });
     const id = randomUUID();
     let added = false;
     setToasts((prev) => {
@@ -54,6 +65,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const dismiss = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const copyToastContent = useCallback((e: React.MouseEvent, t: Toast) => {
+    e.stopPropagation();
+    const textToCopy = t.title ? `${t.title}\n${t.message}` : t.message;
+    void copyText(textToCopy).then(() => {
+      setCopiedId(t.id);
+      setTimeout(() => {
+        setCopiedId((curr) => (curr === t.id ? null : curr));
+      }, 1500);
+    });
   }, []);
 
   return (
@@ -78,13 +100,24 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 ${typeStyles[t.type]}
               `}
             >
-              <span className="mt-px shrink-0">{typeIcons[t.type]}</span>
+              <Icon name={typeIcons[t.type]} size={16} className="mt-px shrink-0" />
               <div className="min-w-0 flex-1">
                 {t.title && (
                   <p className="font-semibold leading-snug">{t.title}</p>
                 )}
                 <p className="break-words leading-relaxed">{t.message}</p>
               </div>
+              {t.type === "error" && (
+                <button
+                  type="button"
+                  aria-label={copiedId === t.id ? "Copied" : "Copy error message"}
+                  title={copiedId === t.id ? "Copied" : "Copy error message"}
+                  onClick={(e) => copyToastContent(e, t)}
+                  className="mt-0.5 shrink-0 rounded p-1 opacity-70 transition-opacity hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <Icon name={copiedId === t.id ? "check" : "copy"} size={14} />
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -104,24 +137,8 @@ const typeStyles: Record<ToastType, string> = {
     "th-card text-[var(--th-text-body)]",
 };
 
-const typeIcons: Record<ToastType, React.ReactNode> = {
-  error: (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10" />
-      <line x1="15" y1="9" x2="9" y2="15" />
-      <line x1="9" y1="9" x2="15" y2="15" />
-    </svg>
-  ),
-  success: (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10" />
-      <path d="m9 12 2 2 4-4" />
-    </svg>
-  ),
-  info: (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 16v-4M12 8h.01" />
-    </svg>
-  ),
+const typeIcons: Record<ToastType, IconName> = {
+  error: "x-circle",
+  success: "check-circle",
+  info: "info",
 };

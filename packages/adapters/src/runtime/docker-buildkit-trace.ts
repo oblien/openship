@@ -24,13 +24,13 @@
  * Defensive by construction: a malformed or unexpected payload yields NO lines
  * rather than throwing, because this runs inside a live build's event handler.
  *
- * Why hand-rolled: the pinned dockerode (4.0.9) ships no BuildKit decoder at all, and
- * the build stream is consumed through `docker.modem.followProgress`, which has none
- * either. 4.0.12 added a protobufjs-based `decodeBuildKitStatus` behind
- * `Docker.prototype.followProgress` — if this repo ever moves onto that call, this
- * module becomes redundant and should be deleted rather than left as a second decoder.
+ * The build stream is consumed through `docker.modem.followProgress`, which does
+ * not decode BuildKit status. Dockerode 4.0.12 added a protobufjs-based decoder
+ * behind `Docker.prototype.followProgress` (also present in 5.x). If this repo
+ * moves onto that call, delete this module rather than retain a second decoder.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 export interface BuildKitTraceLine {
   message: string;
   level: "info" | "error";
@@ -124,7 +124,9 @@ interface TraceVertex {
 
 interface TraceLog {
   vertex: string;
+  stream: number;
   msg: string;
+  bytes: Uint8Array;
 }
 
 function decodeVertex(bytes: Uint8Array): TraceVertex | null {
@@ -174,6 +176,7 @@ function decodeVertex(bytes: Uint8Array): TraceVertex | null {
 function decodeLog(bytes: Uint8Array): TraceLog | null {
   const reader = new WireReader(bytes);
   let vertex = "";
+  let stream = 0;
   let msg: Uint8Array | null = null;
 
   while (!reader.done) {
@@ -183,6 +186,10 @@ function decodeLog(bytes: Uint8Array): TraceLog | null {
       const value = reader.bytes();
       if (!value) return null;
       vertex = text(value);
+    } else if (key.field === 3 && key.wire === WIRE_VARINT) {
+      const value = reader.varint();
+      if (value === null) return null;
+      stream = value;
     } else if (key.field === 4 && key.wire === WIRE_LENGTH) {
       const value = reader.bytes();
       if (!value) return null;
@@ -198,7 +205,7 @@ function decodeLog(bytes: Uint8Array): TraceLog | null {
   // log. Dropping it degrades to "no per-command output", never to garbage.
   if (!vertex.startsWith("sha256:") || !msg?.length) return null;
 
-  return { vertex, msg: text(msg) };
+  return { vertex, stream, msg: text(msg), bytes: msg };
 }
 
 /**
@@ -212,11 +219,16 @@ export class BuildKitTraceDecoder {
   private readonly settled = new Set<string>();
 
   /** Decode one `aux` payload into the lines it should add to the build log. */
-  push(auxBase64: string): BuildKitTraceLine[] {
+  push(
+    auxBase64: string,
+    onOutput?: (data: string, streamId: string) => void,
+    filterOutput?: (data: Uint8Array, streamId: string) => string,
+  ): BuildKitTraceLine[] {
     let payload: Uint8Array;
     try {
       payload = Uint8Array.from(Buffer.from(auxBase64, "base64"));
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "adapters/runtime/docker-buildkit-trace");
       return [];
     }
     if (payload.length === 0) return [];
@@ -240,7 +252,14 @@ export class BuildKitTraceDecoder {
         const bytes = reader.bytes();
         if (!bytes) break;
         const entry = decodeLog(bytes);
-        if (entry) lines.push(...this.renderLog(entry));
+        if (entry) {
+          // Preserve fragment boundaries and stdout/stderr identity before the
+          // renderer splits lines or adds step prefixes.
+          const streamId = `${entry.vertex}:${entry.stream}`;
+          const output = filterOutput?.(entry.bytes, streamId) ?? entry.msg;
+          onOutput?.(output, streamId);
+          lines.push(...this.renderLog({ ...entry, msg: output }));
+        }
         continue;
       }
 

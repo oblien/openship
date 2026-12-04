@@ -31,13 +31,23 @@ vi.mock("../../../src/lib/controller-helpers", async (importOriginal) => {
     ...actual,
     platform: () => ({
       target: platformTarget,
-      runtime: { verifyDomain: cloudVerifyDomain },
+      runtime: { name: "docker" },
+      routing: { verifyDomain: cloudVerifyDomain },
     }),
   };
 });
 
-vi.mock("../../../src/lib/server-target", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../src/lib/server-target")>();
+const managed = vi.hoisted(() => ({ workspace: vi.fn(), verify: vi.fn(), selected: vi.fn() }));
+vi.mock("@repo/platform/engine/lib/cloud-workspace-scope", () => ({
+  cloudBillingOwner: managed.workspace,
+  workspaceForServer: managed.selected,
+}));
+vi.mock("@repo/platform/engine/lib/openship-cloud", () => ({
+  getNamespaceClient: vi.fn(async () => ({ client: { domain: { verify: managed.verify } } })),
+}));
+
+vi.mock("@repo/platform/engine/lib/server-target", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@repo/platform/engine/lib/server-target")>();
   return {
     ...actual,
     resolveProjectServerHost: vi.fn().mockResolvedValue("203.0.113.10"),
@@ -47,11 +57,13 @@ vi.mock("../../../src/lib/server-target", async (importOriginal) => {
   };
 });
 
-const { previewRecords } = await import("../../../src/modules/domains/domain.service");
+const { previewRecords } = await import("@repo/platform/engine/modules/domains/domain.service");
 
 beforeEach(() => {
   vi.clearAllMocks();
   platformTarget = "local";
+  managed.workspace.mockResolvedValue({ workspaceId: null });
+  managed.selected.mockResolvedValue({ workspace: null });
   cloudVerifyDomain.mockResolvedValue({
     requiredRecords: { cname: { target: "edge.opsh.io" } },
   });
@@ -106,14 +118,14 @@ describe("previewRecords — self-hosted", () => {
 describe("previewRecords — cloud", () => {
   it("returns the apex CNAME + ownership TXT when www is off", async () => {
     platformTarget = "cloud";
-    const { mode, records } = await previewRecords("freshs.hekai.org", "org_1", false);
+    const { mode, records } = await previewRecords("freshs.hekai.org", "org_1", false, "ssh-server");
     expect(mode).toBe("cloud");
     expect(records.map((r) => r.type)).toEqual(["CNAME", "TXT"]);
   });
 
   it("adds a CNAME AND its own TXT for www (the shared edge verifies each name)", async () => {
     platformTarget = "cloud";
-    const { records } = await previewRecords("freshs.hekai.org", "org_1", true);
+    const { records } = await previewRecords("freshs.hekai.org", "org_1", true, "ssh-server");
     expect(records.map((r) => r.type)).toEqual(["CNAME", "TXT", "CNAME", "TXT"]);
     expect(records[2]).toMatchObject({ name: "www.freshs.hekai.org", value: "edge.opsh.io" });
     expect(records[3]).toMatchObject({
@@ -123,4 +135,48 @@ describe("previewRecords — cloud", () => {
     // Each hostname proves ownership with its OWN token.
     expect(records[3]!.value).not.toBe(records[1]!.value);
   });
+
+  it("checks each hostname under the selected managed server and lists one shared proof", async () => {
+    platformTarget = "cloud";
+    managed.selected.mockResolvedValue({ workspace: { id: "ws-selected" } });
+    managed.verify.mockImplementation(async ({ domain }: { domain: string }) => ({
+      verified: false, cname: false, ownership: false,
+      required_records: {
+        cname: { host: domain, target: "edge.opsh.io" },
+        txt: { host: "_opsh.hekai.org", value: "verify=namespace" },
+      },
+    }));
+    const result = await previewRecords("hekai.org", "org_1", true, "server-selected");
+    expect(managed.selected).toHaveBeenCalledWith("org_1", "server-selected");
+    expect(managed.workspace).not.toHaveBeenCalled();
+    expect(managed.verify.mock.calls).toEqual([[{ domain: "hekai.org" }], [{ domain: "www.hekai.org" }]]);
+    expect(result.records.map(({ type, name }) => [type, name])).toEqual([
+      ["CNAME", "hekai.org"], ["TXT", "_opsh.hekai.org"], ["CNAME", "www.hekai.org"],
+    ]);
+  });
+});
+
+// The application seams moved with the shared engine.
+vi.mock("@repo/platform/engine/lib/platform-config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/lib/controller-helpers")>();
+  return {
+    ...actual,
+    platform: () => ({
+      target: platformTarget,
+      runtime: { name: "docker" },
+      routing: { verifyDomain: cloudVerifyDomain },
+    }),
+  };
+});
+
+vi.mock("@repo/platform/engine/lib/resource-access", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/lib/controller-helpers")>();
+  return {
+    ...actual,
+    platform: () => ({
+      target: platformTarget,
+      runtime: { name: "docker" },
+      routing: { verifyDomain: cloudVerifyDomain },
+    }),
+  };
 });

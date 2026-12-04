@@ -7,6 +7,11 @@
  */
 
 import { z } from 'zod';
+import { sanitizeSignatureHtml } from './signature';
+
+export const senderDisplayNameSchema = z.string().max(128)
+    .regex(/^[^\p{Cc}\u2028\u2029<>]*$/u, 'Use a name without line breaks or angle brackets.')
+    .trim();
 
 export const userSettingsSchema = z.object({
   language: z.string().default('en'),
@@ -17,19 +22,29 @@ export const userSettingsSchema = z.object({
   isOnboarded: z.boolean().default(false),
   colorTheme: z.enum(['light', 'dark', 'system']).default('system'),
   inboxType: z.enum(['default', 'important-first', 'unread-first']).default('default'),
-  signature: z.string().default(''),
+  signature: z.string().max(100_000).transform(sanitizeSignatureHtml).default(''),
+  signatureEnabled: z.boolean().default(false),
   zeroSignature: z.boolean().default(true),
   undoSendTime: z.number().int().min(0).max(30).default(5),
   customPrompt: z.string().default(''),
   autoRead: z.boolean().default(false),
   noteFolderId: z.string().nullable().default(null),
   defaultEmailAlias: z.string().default(''),
+  senderDisplayName: senderDisplayNameSchema.default(''),
   undoSendEnabled: z.boolean().default(true),
   animations: z.boolean().default(true),
   imageCompression: z.boolean().default(true),
 });
 
 export type UserSettings = z.infer<typeof userSettingsSchema>;
+
+// Zod applies field defaults even inside partial(). A patch must contain
+// exactly the supplied preferences so one tab cannot reset another tab.
+const preferenceFields = userSettingsSchema.shape;
+const patchFields = Object.fromEntries(Object.entries(preferenceFields).map(
+  ([key, field]) => [key, field.removeDefault()],
+)) as { [K in keyof typeof preferenceFields]: ReturnType<typeof preferenceFields[K]['removeDefault']> };
+export const userSettingsPatch = z.object(patchFields).partial();
 
 export const defaultUserSettings: UserSettings = userSettingsSchema.parse({});
 

@@ -18,7 +18,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { db, schema } from "@repo/db";
 import { repos } from "@repo/db";
-import { mintPatToken } from "../../../src/lib/pat";
+import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { makeApp, req, seedEvent, seedOwner } from "./_harness";
 import type { SeededOwner } from "./_harness";
 
@@ -41,12 +41,12 @@ const GHOST = "oauth:cli_gone";
 
 /** Register an OAuth application so its clientId resolves to a display name. */
 async function seedOauthApp(clientId: string, name: string, userId: string) {
-  await db.insert(schema.oauthApplication).values({
+  await db.insert(schema.oauthClient).values({
     id: `app_${clientId}`,
     name,
     clientId,
-    redirectUrls: "http://localhost/callback",
-    type: "public",
+    redirectUris: ["http://localhost/callback"],
+    tokenEndpointAuthMethod: "none",
     userId,
   });
 }

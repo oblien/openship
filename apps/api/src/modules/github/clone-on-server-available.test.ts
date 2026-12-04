@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloneOnServerAvailable } from "./clone-auth";
+import { cloneOnServerAvailable } from "@repo/platform/engine/modules/github/clone-auth";
 
 /**
  * ONE definition of "can the build host clone this itself".
@@ -47,7 +47,7 @@ describe("credentials that do NOT", () => {
     const r = cloneOnServerAvailable(cred({}));
     expect(r.available).toBe(false);
     if (!r.available) {
-      expect(r.reason).toContain("no GitHub identity of its own");
+      expect(r.reason).toContain("no Git identity of its own");
       expect(r.reason).toContain("no git identity could be forwarded");
     }
   });

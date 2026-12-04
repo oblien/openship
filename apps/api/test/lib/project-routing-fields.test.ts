@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compileProjectRoutingFields } from "../../src/lib/project-routing-fields";
+import { compileProjectRoutingFields } from "@repo/platform/engine/lib/project-routing-fields";
 
 /**
  * `registerRoute` REPLACES the whole vhost, so a register site that omits these fields
@@ -107,4 +107,9 @@ describe("compileProjectRoutingFields", () => {
     };
     expect(compileProjectRoutingFields(config)).toEqual(compileProjectRoutingFields(config, () => {}));
   });
+});
+
+
+it.each([undefined, true, false])("preserves static fallback in every route registration: %s", (spaFallback) => {
+  expect(compileProjectRoutingFields({ spaFallback }).spaFallback).toBe(spaFallback);
 });

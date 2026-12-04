@@ -1,62 +1,65 @@
+"use client";
+
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { PageContainer } from "@/components/ui/PageContainer";
-import { serverApi, ServerApiError } from "@/lib/server/api";
-import { BillingSidebar, type BillingState } from "./billing-shared";
-import { BillingTabBar } from "./BillingTabBar";
-import { BillingContent } from "./BillingContent";
+import { BillingWorkspaceProvider } from "@/components/billing/BillingWorkspaceContext";
+import {
+  CloudPurchaseProvider,
+  CloudPurchaseTabs,
+} from "@/components/billing/CloudPurchaseContext";
+import { useResourceScope } from "@/hooks/use-scoped-resource";
+import { emailPlansHref } from "@repo/core/managed-mail";
+import { isNewCloudPurchase, scopedBillingHref } from "@/lib/billing-links";
 import { BillingHeader } from "./BillingHeader";
+import { BillingPurchaseContent } from "./BillingPurchaseContent";
 
-/** Wire shape of `GET /api/billing/state` — the controller wraps in `{ data }`. */
-interface BillingStateEnvelope {
-  data: BillingState;
-}
-
-/**
- * Fetch the active org's billing snapshot server-side. Returns null when
- * the org isn't configured for billing (404) or any other API error — the
- * caller renders the layout without a sidebar in that case rather than
- * failing the whole billing area.
- */
-async function fetchBillingState(): Promise<BillingState | null> {
-  try {
-    const res = await serverApi.get<BillingStateEnvelope>("billing/state", {
-      cache: "no-store",
-    });
-    return res?.data ?? null;
-  } catch (err) {
-    // 404/501 → SaaS mode, billing not enabled.
-    // 403 cloud_not_connected → local mode, no cloud session.
-    // 5xx / network → cloud reachable but errored.
-    // In all of these the sidebar has nothing to render — fall through to null.
-    if (err instanceof ServerApiError) {
-      return null;
-    }
-    // Any other failure (auth, network) — render without sidebar rather
-    // than crash the whole billing area. Tabs handle their own error UI.
-    return null;
-  }
-}
-
-export async function BillingLayout({ children }: { children: React.ReactNode }) {
-  const state = await fetchBillingState();
-
-  // No billing state — cloud not connected, billing not enabled, or the fetch
-  // errored. Don't render the header + tab-bar chrome (and its formatters) above
-  // an "unavailable" screen: the tab page renders <BillingUnavailable> with the
-  // precise reason. This also keeps billing effectively cloud-gated when reached
-  // by direct URL / RSC prefetch (the sidebar link is already hidden).
-  if (!state) {
-    return <PageContainer className="space-y-6">{children}</PageContainer>;
-  }
-
+/** Purchase chrome only. Saved plans own their overview, usage and payments navigation. */
+export function BillingLayout({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const query = useSearchParams();
+  const scope = useResourceScope();
+  const router = useRouter();
+  const organizationId = query.get("organizationId");
+  const product =
+    query.get("product") === "email"
+      ? "email"
+      : query.get("product") === "manage"
+        ? "manage"
+        : "monthly";
+  const newServer = isNewCloudPurchase({
+    tab: pathname.split("/").at(-1),
+    workspaceId: query.get("workspaceId") || undefined,
+    newServer: query.get("newServer") === "1",
+    checkoutReturn: ["checkout", "topup", "session_id"].some((key) => query.has(key)),
+  });
+  if (!newServer) return children;
+  if (product === "email" && query.get("changeMail")) return <PageContainer>{children}</PageContainer>;
   return (
     <PageContainer className="space-y-6">
-      <BillingHeader state={state} />
-
-      <BillingTabBar />
-
-      <BillingContent sidebar={<BillingSidebar state={state} />}>
-        {children}
-      </BillingContent>
+      <BillingWorkspaceProvider organizationId={query.get("organizationId") || undefined}>
+        <CloudPurchaseProvider
+          key={`${scope}:${product}`}
+          scopeKey={scope}
+          tabs="header"
+          management
+          product={product}
+          navigateProduct={(next) =>
+            router.push(
+              next === "email"
+                ? emailPlansHref(null, organizationId)
+                : scopedBillingHref(
+                    next === "manage" ? "/billing/plans?product=manage" : "/billing/plans",
+                    { organizationId },
+                  ),
+              { scroll: false },
+            )
+          }
+        >
+          <BillingHeader />
+          <CloudPurchaseTabs />
+          <BillingPurchaseContent>{children}</BillingPurchaseContent>
+        </CloudPurchaseProvider>
+      </BillingWorkspaceProvider>
     </PageContainer>
   );
 }

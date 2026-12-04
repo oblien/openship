@@ -1,7 +1,9 @@
-import { openSync, writeSync, closeSync, readFileSync, unlinkSync } from "fs";
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { openSync, writeSync, closeSync, readFileSync, readlinkSync, unlinkSync, statSync } from "fs";
 import { dirname, basename, join } from "path";
 import { hostname } from "os";
 import { spawnSync } from "child_process";
+import { randomUUID } from "node:crypto";
 
 /**
  * Single-instance lock for a PGlite data directory.
@@ -14,11 +16,10 @@ import { spawnSync } from "child_process";
  *
  *   - acquisition is atomic (`open(..., "wx")` / O_EXCL) so exactly one process
  *     can ever hold the dir — no concurrent-open corruption is possible;
- *   - it self-heals a crashed previous run (dead pid → reclaim) so a SIGKILL
- *     never wedges the dir shut;
- *   - it only ever creates/removes its own `<dir>.lock` file (a sibling of the
- *     data dir) and never reads, writes, moves, or deletes cluster data — so it
- *     can never lose data.
+ *   - on Linux a kernel file lock preserves exclusion across PID namespaces
+ *     and releases automatically after a crash;
+ *   - lock files are siblings of the data dir; acquisition never modifies
+ *     cluster data.
  */
 
 /**
@@ -65,12 +66,14 @@ function machineId(): { id: string; stable: boolean } {
         try {
           id = readFileSync(p, "utf8").trim();
           if (id) break;
-        } catch {
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "db/pglite-lock");
           /* try the next source */
         }
       }
     }
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "db/pglite-lock");
     /* platform lookup failed — fall back to hostname below */
   }
   // `stable` is true ONLY when a real platform UUID / machine-id was read. A
@@ -94,13 +97,18 @@ interface LockRecord {
   host: string;
   /** Stable machine UUID — the real identity check. Absent in pre-fix locks. */
   machineId?: string;
+  ownerId?: string;
+  /** Linux boot ID + kernel start ticks. Absent in legacy/non-Linux locks. */
+  processStart?: string;
+  /** Written only while this owner holds the Linux kernel guard. */
+  kernelLock?: true;
+  /** PIDs are comparable only within the same Linux PID namespace. */
+  pidNamespace?: string;
 }
 
 // Path of the lock this process currently holds (null when unheld). Module-
 // scoped so the exit hook and releasePgliteLock can find it without threading
 // state through every caller.
-let heldLockPath: string | null = null;
-let exitHookRegistered = false;
 
 /**
  * How long a dev `--watch` successor waits for the previous holder to exit on
@@ -144,12 +152,17 @@ export interface AcquireLockOptions {
   takeover?: boolean;
 }
 
-function readLock(lockPath: string): LockRecord | "unreadable" {
+function readLock(lockPath: string): LockRecord | "unreadable" | "initializing" | "invalid" {
+  let text: string;
+  try { text = readFileSync(lockPath, "utf8"); }
+  catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "db/pglite-lock"); return "unreadable"; }
   try {
-    const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as Partial<LockRecord>;
+    const parsed = JSON.parse(text) as Partial<LockRecord> | null;
     if (
+      parsed !== null &&
       typeof parsed.pid === "number" &&
-      Number.isFinite(parsed.pid) &&
+      Number.isSafeInteger(parsed.pid) && parsed.pid > 0 &&
       typeof parsed.host === "string"
     ) {
       return {
@@ -157,11 +170,17 @@ function readLock(lockPath: string): LockRecord | "unreadable" {
         startedAt: typeof parsed.startedAt === "number" ? parsed.startedAt : 0,
         host: parsed.host,
         machineId: typeof parsed.machineId === "string" ? parsed.machineId : undefined,
+        ownerId: typeof parsed.ownerId === "string" ? parsed.ownerId : undefined,
+        processStart: typeof parsed.processStart === "string" ? parsed.processStart : undefined,
+        kernelLock: parsed.kernelLock === true ? true : undefined,
+        pidNamespace: typeof parsed.pidNamespace === "string" ? parsed.pidNamespace : undefined,
       };
     }
-    return "unreadable";
+    return "invalid";
   } catch {
-    return "unreadable";
+    // The O_EXCL owner writes a JSON object. Empty bytes or an object prefix
+    // may be an in-progress write; arbitrary garbage cannot be its record.
+    return !text.trim() || text.trimStart().startsWith("{") ? "initializing" : "invalid";
   }
 }
 
@@ -171,194 +190,367 @@ function isProcessAlive(pid: number): boolean {
     process.kill(pid, 0); // signal 0 = liveness probe; sends nothing
     return true;
   } catch (err) {
+    observeCaughtError(err, "db/pglite-lock");
     // ESRCH = no such process (dead). EPERM = exists but not ours (alive).
     return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function readProcessStart(pid: number): string | undefined {
+  if (process.platform !== "linux") return undefined;
+  try {
+    const bootId = readFileSync(
+      "/proc/sys/kernel/random/boot_id",
+      "utf8",
+    ).trim();
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    // comm (field 2) may contain spaces and parentheses. The remaining fields
+    // start after its final ')'; starttime (field 22) is then at index 19.
+    const commEnd = stat.lastIndexOf(")");
+    if (commEnd < 0) return undefined;
+    const ticks = stat
+      .slice(commEnd + 1)
+      .trim()
+      .split(/\s+/)[19];
+    return bootId && ticks && /^\d+$/.test(ticks)
+      ? `${bootId}:${ticks}`
+      : undefined;
+  } catch (error) {
+    observeCaughtError(error, "db/pglite-lock");
+    // Missing/inaccessible procfs is not proof of a dead owner.
+    return undefined;
+  }
+}
+
+function isLockHolderAlive(holder: LockRecord): boolean {
+  if (!isProcessAlive(holder.pid)) return false;
+  if (!holder.processStart) return true;
+  const currentStart = readProcessStart(holder.pid);
+  // Legacy locks and unavailable process identity retain PID-only protection.
+  return currentStart === undefined || currentStart === holder.processStart;
+}
+
+function pidNamespace(): string | undefined {
+  if (process.platform !== "linux") return undefined;
+  try {
+    return readlinkSync("/proc/self/ns/pid");
+  } catch (error) {
+    observeCaughtError(error, "db/pglite-lock");
+    return undefined;
+  }
+}
+
+/**
+ * flock locks an inherited duplicate of OUR descriptor, so the kernel retains
+ * the lock after the short-lived utility exits and until our descriptor closes.
+ * Keep this sidecar inode forever: unlinking it could give peers different locks.
+ */
+function tryKernelLock(lockPath: string): number | "busy" | undefined {
+  if (process.platform !== "linux") return undefined;
+  const fd = openSync(`${lockPath}.guard`, "a", 0o600);
+  let acquired = false;
+  try {
+    const result = spawnSync("flock", ["-n", "-E", "73", "3"], {
+      stdio: ["ignore", "pipe", "pipe", fd],
+      timeout: 2000,
+    });
+    if (!result.error && result.status === 0) {
+      acquired = true;
+      return fd;
+    }
+    if (!result.error && result.status === 73) return "busy";
+    throw new Error(
+      "Cannot acquire the Linux database kernel lock. Ensure util-linux (flock) is installed and the filesystem supports file locking.",
+      { cause: result.error ?? new Error(`flock exited with status ${result.status}`) },
+    );
+  } finally {
+    if (!acquired) closeSync(fd);
   }
 }
 
 function tryRemove(lockPath: string): void {
   try {
     unlinkSync(lockPath);
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "db/pglite-lock");
     /* already gone, or a racing peer removed it — either way, fine */
   }
 }
 
-function claim(lockPath: string): void {
-  // O_EXCL: create-or-fail atomically. The kernel guarantees exactly one caller
-  // wins even under a concurrent race — this is the exclusion primitive.
-  const fd = openSync(lockPath, "wx");
-  try {
-    const m = machineId();
-    const record: LockRecord = {
-      pid: process.pid,
-      startedAt: Date.now(),
-      host: hostname(),
-      // Only persist a STABLE machine UUID. If we couldn't read one, omit it —
-      // the lock then reads as "pre-fix" and gets same-machine pid-liveness
-      // treatment instead of a volatile hostname masquerading as identity.
-      ...(m.stable ? { machineId: m.id } : {}),
-    };
-    writeSync(fd, JSON.stringify(record));
-  } finally {
+/** One lock owner per connection; no process hook is installed for native instances. */
+export function createPgliteLock(options: { registerExitHook?: boolean; ownerId?: string } = {}) {
+  const ownerId = options.ownerId ?? randomUUID();
+  let heldLockPath: string | null = null;
+  let exitHookRegistered = false;
+  let kernelFd: number | undefined;
+  let kernelBusy = false;
+  let acquiring = false;
+
+  function releaseKernelLock(): void {
+    if (kernelFd === undefined) return;
+    const fd = kernelFd;
+    kernelFd = undefined;
     closeSync(fd);
   }
-  heldLockPath = lockPath;
-  registerExitHook();
-}
 
-function registerExitHook(): void {
-  if (exitHookRegistered) return;
-  exitHookRegistered = true;
-  // Best-effort synchronous release on normal exit / process.exit(). Crash and
-  // SIGKILL can't run this — those are covered by stale-pid reclamation on the
-  // next boot.
-  process.once("exit", () => releasePgliteLock());
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-/**
- * Acquire exclusive access to `dataDir`, waiting up to `waitMs` for a live
- * holder to release. Throws with an actionable message if a live instance
- * still holds it after the wait, or if the lock belongs to another host.
- */
-export async function acquirePgliteLock(
-  dataDir: string,
-  { waitMs = 5000, pollMs = 100, takeover }: AcquireLockOptions = {},
-): Promise<void> {
-  const lockPath = lockPathFor(dataDir);
-  const deadline = Date.now() + Math.max(0, waitMs);
-  // Dev hot-reload takes over a lingering predecessor; production/desktop never
-  // does (no `--watch`, flag unset) → they keep the safe wait-then-error path.
-  const canTakeover = takeover ?? isDevWatchReload();
-  let warnedWaiting = false;
-  let takeoverAttempted = false;
-
-  for (;;) {
+  function claim(lockPath: string): void {
+    if (kernelFd === undefined) {
+      const guard = tryKernelLock(lockPath);
+      kernelBusy = guard === "busy";
+      if (guard === "busy") throw Object.assign(new Error("Database kernel lock is held"), { code: "EEXIST" });
+      kernelFd = guard;
+    }
+    const m = machineId();
+    // O_EXCL: create-or-fail atomically. The kernel guarantees exactly one caller
+    // wins even under a concurrent race — this is the exclusion primitive.
+    const fd = openSync(lockPath, "wx");
     try {
-      claim(lockPath);
-      return;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      const record: LockRecord = {
+        pid: process.pid,
+        startedAt: Date.now(),
+        host: hostname(),
+        ownerId,
+        processStart: readProcessStart(process.pid),
+        ...(kernelFd !== undefined ? { kernelLock: true as const, pidNamespace: pidNamespace() } : {}),
+        // Only persist a STABLE machine UUID. If we couldn't read one, omit it —
+        // the lock then reads as "pre-fix" and gets same-machine pid-liveness
+        // treatment instead of a volatile hostname masquerading as identity.
+        ...(m.stable ? { machineId: m.id } : {}),
+      };
+      writeSync(fd, JSON.stringify(record));
+    } finally {
+      closeSync(fd);
     }
+    heldLockPath = lockPath;
+    registerExitHook();
+  }
 
-    // A lock file exists — classify it: stale (reclaim) or live (wait/fail).
-    const holder = readLock(lockPath);
+  function registerExitHook(): void {
+    if (!options.registerExitHook || exitHookRegistered) return;
+    exitHookRegistered = true;
+    // Linux keeps its descriptor until the kernel closes it at actual process
+    // exit: later exit listeners may still touch the database. Explicit close
+    // releases it normally; an unclosed owner leaves a reclaimable marked record.
+    process.once("exit", () => {
+      if (kernelFd === undefined) release();
+    });
+  }
 
-    if (holder === "unreadable") {
-      tryRemove(lockPath);
-      continue;
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+  /**
+   * Acquire exclusive access to `dataDir`, waiting up to `waitMs` for a live
+   * holder to release. Throws with an actionable message if a live instance
+   * still holds it after the wait, or if the lock belongs to another host.
+   */
+  async function acquire(dataDir: string, options: AcquireLockOptions = {}): Promise<void> {
+    if (heldLockPath || acquiring) throw new Error("This lock owner already holds or is acquiring a database lock");
+    acquiring = true;
+    try {
+      await acquireFileLock(dataDir, options);
+    } catch (error) {
+      releaseKernelLock();
+      throw error;
+    } finally {
+      acquiring = false;
     }
+  }
 
-    // Only a lock from a genuinely DIFFERENT machine is unrecoverable (we can't
-    // probe a remote pid). A pre-fix lock has no machineId — assume this machine
-    // and let the pid-liveness check below decide, rather than trusting the
-    // volatile hostname that caused the false "different host" bug.
-    const current = machineId();
-    // A LEGACY lock (written before we stopped persisting unstable ids) stored a
-    // HOSTNAME as its machineId. A hostname is volatile (mDNS/DHCP flips
-    // "bluemac" ↔ "bluemac.local"), so comparing it to the current stable UUID
-    // falsely trips "different machine" on the box's OWN data dir. If the stored
-    // id matches a current-hostname variant, treat it as pre-fix and let the
-    // pid-liveness check below reclaim it.
-    const host = hostname().trim();
-    const short = host.split(".")[0];
-    const holderIsLegacyHostname =
-      holder.machineId != null && new Set([host, short, `${short}.local`]).has(holder.machineId);
-    if (
-      holder.machineId != null &&
-      !holderIsLegacyHostname &&
-      current.stable &&
-      holder.machineId !== current.id
-    ) {
-      throw new Error(
-        `The Openship database at ${dataDir} is locked by a process on a different machine ` +
-          `(${holder.host}, pid ${holder.pid}). PGlite data directories cannot be shared ` +
-          `across machines. If that machine no longer uses it, remove the lock file: ${lockPath}`,
-      );
-    }
+  async function acquireFileLock(
+    dataDir: string,
+    { waitMs = 5000, pollMs = 100, takeover }: AcquireLockOptions,
+  ): Promise<void> {
+    const lockPath = lockPathFor(dataDir);
+    const deadline = Date.now() + Math.max(0, waitMs);
+    // Dev hot-reload takes over a lingering predecessor; production/desktop never
+    // does (no `--watch`, flag unset) → they keep the safe wait-then-error path.
+    const canTakeover = takeover ?? isDevWatchReload();
+    let warnedWaiting = false;
+    let takeoverAttempted = false;
 
-    if (!isProcessAlive(holder.pid)) {
-      // Previous holder crashed without releasing — safe to reclaim.
-      tryRemove(lockPath);
-      continue;
-    }
-
-    // A LIVE same-machine holder. Under dev `--watch`, `node` starts the new
-    // process while the previous one still holds the lock and often never exits
-    // on its own — so waiting only stalls then fails on every save. Take over:
-    // terminate the stale holder (SIGTERM → brief grace → SIGKILL) and reclaim.
-    // Done ONCE; if it can't be killed (e.g. pid not ours) we fall through to
-    // the wait/error path. NOTE: pid-based — a reused pid is a theoretical risk,
-    // acceptably bounded to the dev `--watch` flow this is gated to.
-    if (canTakeover && !takeoverAttempted) {
-      takeoverAttempted = true;
-      console.warn(
-        `[db] lock held by pid ${holder.pid}; taking over (dev --watch reload) — ` +
-          `terminating the stale holder.`,
-      );
+    for (;;) {
       try {
-        process.kill(holder.pid, "SIGTERM");
-      } catch {
-        /* already gone / not ours — the loop below re-evaluates */
+        claim(lockPath);
+        return;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       }
-      const graceUntil = Date.now() + DEV_LOCK_TAKEOVER_GRACE_MS;
-      while (isProcessAlive(holder.pid) && Date.now() < graceUntil) await sleep(150);
-      if (isProcessAlive(holder.pid)) {
+
+      // A lock file exists — classify it: stale (reclaim) or live (wait/fail).
+      const holder = readLock(lockPath);
+
+      // The kernel owner may still be publishing its JSON record. Never remove
+      // that record (even if invalid/old) while its descriptor remains locked.
+      if (kernelBusy && typeof holder !== "object") {
+        if (Date.now() >= deadline) throw new Error("Another process is already using this database (kernel lock held)");
+        await sleep(Math.max(1, pollMs));
+        continue;
+      }
+
+      if (holder === "invalid") {
+        tryRemove(lockPath);
+        continue;
+      }
+      if (holder === "unreadable") {
+        // An absent file is a handoff race. A file we cannot read is not
+        // evidence of a dead owner and must never be unlinked automatically.
+        try { statSync(lockPath); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error; }
+        throw new Error(`Cannot read the database lock at ${lockPath}`);
+      }
+      if (holder === "initializing") {
+        // Another opener may have created the file but not written its record yet.
+        // Never unlink that live O_EXCL claim in this small publication window.
         try {
-          process.kill(holder.pid, "SIGKILL");
-        } catch {
-          /* already gone */
+          if (Date.now() - statSync(lockPath).mtimeMs > 10_000) tryRemove(lockPath);
+          else if (Date.now() >= deadline) throw new Error("Another process is already using this database (lock initialization in progress)");
+          else await sleep(Math.max(1, pollMs));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
-        const hardUntil = Date.now() + DEV_LOCK_HARD_KILL_MS;
-        while (isProcessAlive(holder.pid) && Date.now() < hardUntil) await sleep(100);
+        continue;
       }
-      // Re-loop: a clean SIGTERM exit already removed the lock (its exit hook),
-      // and a SIGKILL leaves a dead-pid lock the next iteration reclaims.
-      continue;
-    }
 
-    if (Date.now() >= deadline) {
-      throw new Error(
-        `Another Openship instance is already using the database at ${dataDir} ` +
-          `(pid ${holder.pid}). PGlite allows only one process per data directory; opening a ` +
-          `second would corrupt it. Stop the other instance (e.g. quit the desktop app) and ` +
-          `retry. If you are certain no Openship process is running, remove: ${lockPath}`,
-      );
-    }
+      // Only a lock from a genuinely DIFFERENT machine is unrecoverable (we can't
+      // probe a remote pid). A pre-fix lock has no machineId — assume this machine
+      // and let the pid-liveness check below decide, rather than trusting the
+      // volatile hostname that caused the false "different host" bug.
+      const current = machineId();
+      // A LEGACY lock (written before we stopped persisting unstable ids) stored a
+      // HOSTNAME as its machineId. A hostname is volatile (mDNS/DHCP flips
+      // "bluemac" ↔ "bluemac.local"), so comparing it to the current stable UUID
+      // falsely trips "different machine" on the box's OWN data dir. If the stored
+      // id matches a current-hostname variant, treat it as pre-fix and let the
+      // pid-liveness check below reclaim it.
+      const host = hostname().trim();
+      const short = host.split(".")[0];
+      const holderIsLegacyHostname =
+        holder.machineId != null && new Set([host, short, `${short}.local`]).has(holder.machineId);
+      if (
+        holder.machineId != null &&
+        !holderIsLegacyHostname &&
+        current.stable &&
+        holder.machineId !== current.id
+      ) {
+        throw new Error(
+          `The Openship database at ${dataDir} is locked by a process on a different machine ` +
+            `(${holder.host}, pid ${holder.pid}). PGlite data directories cannot be shared ` +
+            `across machines. If that machine no longer uses it, remove the lock file: ${lockPath}`,
+        );
+      }
 
-    // A live holder that's likely a restarting predecessor — surface ONE line so
-    // the wait during a hot-reload handoff doesn't look like a hang.
-    if (!warnedWaiting) {
-      warnedWaiting = true;
-      console.log(
-        `[db] database at ${dataDir} is held by pid ${holder.pid} — waiting for it to ` +
-          `release (restart/hot-reload handoff)...`,
-      );
-    }
+      if (!kernelBusy && (holder.kernelLock ? kernelFd !== undefined : !isProcessAlive(holder.pid))) {
+        // A marked owner held this same guard for its entire lifetime. Acquiring
+        // it proves the old owner released it, regardless of PID reuse/namespaces.
+        // Unmarked/legacy owners retain conservative PID-only protection.
+        tryRemove(lockPath);
+        continue;
+      }
 
-    await sleep(pollMs);
+      // A LIVE same-machine holder. Under dev `--watch`, `node` starts the new
+      // process while the previous one still holds the lock and often never exits
+      // on its own — so waiting only stalls then fails on every save. Take over:
+      // terminate the stale holder (SIGTERM → brief grace → SIGKILL) and reclaim.
+      // Done ONCE; if it can't be killed (e.g. pid not ours) we fall through to
+      // the wait/error path. Linux process identity also stops escalation if the
+      // PID is reused while waiting; legacy/non-Linux locks use PID liveness.
+      const samePidNamespace = process.platform !== "linux" ||
+        (holder.pidNamespace !== undefined && holder.pidNamespace === pidNamespace());
+      if (canTakeover && samePidNamespace && holder.pid !== process.pid && !takeoverAttempted && isLockHolderAlive(holder)) {
+        takeoverAttempted = true;
+        errorDiagnostics.warn("db/pglite-lock",
+          `[db] lock held by pid ${holder.pid}; taking over (dev --watch reload) — ` +
+            `terminating the stale holder.`,
+        );
+        try {
+          process.kill(holder.pid, "SIGTERM");
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "db/pglite-lock");
+          /* already gone / not ours — the loop below re-evaluates */
+        }
+        const graceUntil = Date.now() + DEV_LOCK_TAKEOVER_GRACE_MS;
+        while (isLockHolderAlive(holder) && Date.now() < graceUntil) await sleep(150);
+        if (isLockHolderAlive(holder)) {
+          try {
+            process.kill(holder.pid, "SIGKILL");
+          } catch (diagnosticFailure) {
+            observeCaughtError(diagnosticFailure, "db/pglite-lock");
+            /* already gone */
+          }
+          const hardUntil = Date.now() + DEV_LOCK_HARD_KILL_MS;
+          while (isLockHolderAlive(holder) && Date.now() < hardUntil) await sleep(100);
+        }
+        // Re-loop: a clean SIGTERM exit already removed the lock (its exit hook),
+        // and a SIGKILL leaves a dead-pid lock the next iteration reclaims.
+        continue;
+      }
+
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Another Openship instance is already using the database at ${dataDir} ` +
+            `(pid ${holder.pid}). PGlite allows only one process per data directory; opening a ` +
+            `second would corrupt it. Stop the other instance (e.g. quit the desktop app) and ` +
+            `retry. If you are certain no Openship process is running, remove: ${lockPath}`,
+        );
+      }
+
+      // A live holder that's likely a restarting predecessor — surface ONE line so
+      // the wait during a hot-reload handoff doesn't look like a hang.
+      if (!warnedWaiting) {
+        warnedWaiting = true;
+        console.log(
+          `[db] database at ${dataDir} is held by pid ${holder.pid} — waiting for it to ` +
+            `release (restart/hot-reload handoff)...`,
+        );
+      }
+
+      await sleep(pollMs);
+    }
+  }
+
+  /**
+   * Release the lock held by this process. No-op if we hold nothing, and refuses
+   * to delete a lock that another process has taken over (owner check).
+   */
+  function release(): void {
+    if (!heldLockPath) return;
+    try {
+      const lockPath = heldLockPath;
+      heldLockPath = null;
+      const holder = readLock(lockPath);
+      // We own it iff our pid wrote it on this machine. pid is the real check; the
+      // machineId guard just avoids clobbering a taken-over lock (legacy locks
+      // without machineId still pass on a pid match, matching prior behavior).
+      if (
+        typeof holder === "object" &&
+        holder.pid === process.pid &&
+        holder.ownerId === ownerId &&
+        (holder.machineId == null || holder.machineId === machineId().id)
+      ) {
+        tryRemove(lockPath);
+      }
+    } finally {
+      releaseKernelLock();
+    }
+  }
+  return Object.freeze({ acquire, release });
+}
+
+/** Called only after an owned worker has exited; a sibling thread's lock is never removed. */
+export function releaseExitedWorkerLock(dataDir: string, ownerId: string): void {
+  const lockPath = lockPathFor(dataDir);
+  if (typeof readLock(lockPath) !== "object") return;
+  const guard = tryKernelLock(lockPath);
+  if (guard === "busy") return;
+  try {
+    const holder = readLock(lockPath);
+    if (typeof holder === "object" && holder.pid === process.pid && holder.ownerId === ownerId &&
+        (holder.machineId == null || holder.machineId === machineId().id)) tryRemove(lockPath);
+  } finally {
+    if (guard !== undefined) closeSync(guard);
   }
 }
 
-/**
- * Release the lock held by this process. No-op if we hold nothing, and refuses
- * to delete a lock that another process has taken over (owner check).
- */
-export function releasePgliteLock(): void {
-  if (!heldLockPath) return;
-  const lockPath = heldLockPath;
-  heldLockPath = null;
-  const holder = readLock(lockPath);
-  // We own it iff our pid wrote it on this machine. pid is the real check; the
-  // machineId guard just avoids clobbering a taken-over lock (legacy locks
-  // without machineId still pass on a pid match, matching prior behavior).
-  if (
-    holder !== "unreadable" &&
-    holder.pid === process.pid &&
-    (holder.machineId == null || holder.machineId === machineId().id)
-  ) {
-    tryRemove(lockPath);
-  }
-}
+const processLock = createPgliteLock({ registerExitHook: true });
+export const acquirePgliteLock = processLock.acquire;
+export const releasePgliteLock = processLock.release;

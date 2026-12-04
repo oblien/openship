@@ -16,6 +16,7 @@
  * doesn't come up.
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { buildEdgeImageRef, safeErrorMessage } from "@repo/core";
 import type { CommandExecutor, LogEntry } from "../../types";
 import type { NginxProvider, NginxProviderOptions } from "../../infra/nginx";
@@ -29,6 +30,7 @@ import {
 import { sq } from "../local-shell";
 import {
   containerImageRef,
+  containerIdentity,
   dockerAvailable,
   fromSourceImageMissingMessage,
   imageExistsLocally,
@@ -49,6 +51,10 @@ import {
 } from "./detect";
 import { completeEdgeTakeover, rollbackEdgeTakeover } from "./takeover-journal";
 import { ensureEdgeClear } from "./consent";
+import { EDGE_TRANSITION_PREFIX } from "../port-owner";
+import { buildEdgeRunCommand, type EdgeContainerMount } from "./edge-container-command";
+import { replaceEdgeContainer } from "./replace-edge-container";
+export { buildEdgeRunCommand, type EdgeContainerMount } from "./edge-container-command";
 
 function log(message: string, level: SystemLog["level"] = "info"): SystemLog {
   return { timestamp: new Date().toISOString(), message, level };
@@ -110,7 +116,7 @@ export interface ContainerEdgeResult {
  */
 export type EdgeProviderOptions = Omit<
   NginxProviderOptions,
-  "executor" | "paths" | "pinPaths" | "containerEdge" | "challengeDir"
+  "executor" | "hostExecutor" | "paths" | "pinPaths" | "containerEdge" | "challengeDir" | "writeAcmeFile"
 >;
 
 /**
@@ -139,7 +145,7 @@ function edgeHostExecutor(executor: CommandExecutor): Promise<RootChecked> {
     consequence:
       "Vhosts and certificates may not be writable, and routing will be incomplete — " +
       "the deploy continues and the app still runs on its port.",
-    report: (message) => console.error(`[edge] ${message}`),
+    report: (message) => errorDiagnostics.error("adapters/system/proxy/ensure-container-edge", `[edge] ${message}`),
   });
 }
 
@@ -155,13 +161,30 @@ export async function containerEdgeProvider(
   opts?: EdgeProviderOptions,
 ): Promise<NginxProvider> {
   const { NginxProvider: Provider } = await import("../../infra/nginx");
+  const host = await edgeHostExecutor(executor);
   return new Provider({
     ...opts,
     // Vhosts go to the BIND-MOUNTED HOST dir (so every host-side reader — the
     // migrate proxy scan, cert reuse, the mail cert symlinks — keeps working),
     // while reload/certbot run inside the container.
     paths: EDGE_HOST_PATHS,
-    executor: edgeContainerExecutor(await edgeHostExecutor(executor), container),
+    executor: edgeContainerExecutor(host, container),
+    // Container root cannot chmod or read private root-owned Mac files on an
+    // OrbStack bind mount. Send credentials over stdin, not in command argv.
+    writeAcmeFile: async (path, content, mode) => {
+      const dir = await host.exec("mktemp -d /tmp/.openship-acme-transfer.XXXXXXXXXX");
+      const source = `${dir}/payload`;
+      try {
+        await host.writeFile(source, content, { mode: 0o600 });
+        const write = `umask 077 && cat > ${sq(path)} && chmod ${sq(mode.toString(8))} ${sq(path)}`;
+        await host.exec(`${containerCommand(container, write, { stdin: true })} < ${sq(source)}`);
+      } finally {
+        await host.rm(dir).catch(() => {
+          errorDiagnostics.error("adapters/system/proxy/ensure-container-edge", "Failed to remove private ACME transfer directory");
+        });
+      }
+    },
+    hostExecutor: executor,
     // Challenge tokens go to the HOST side of the ACME mount, for the same reason
     // vhosts do. This is the ONE mount whose two sides differ
     // (/var/lib/openship/edge/acme → /var/www/acme), so the write path and the
@@ -227,7 +250,8 @@ export interface ContainerEdgeOptions {
 }
 
 /**
- * The ONLY way this module starts the edge container.
+ * Start a fresh edge or repair a non-serving one. Healthy replacements use the
+ * server-owned transaction in replaceEdgeContainer.
  *
  * Every start sanitizes the vhost dir it is about to mount first — not because the
  * caller might have carried something bad, but because the dir is HOST state that
@@ -236,8 +260,8 @@ export interface ContainerEdgeOptions {
  * on every start by anyone. Guarding the callers instead of the start is how the
  * image-swap path and the compose path each shipped without it.
  *
- * `docker rm -f` first: a stopped/renamed leftover holds the name and `docker run`
- * would fail on it.
+ * Read ownership first and remove the exact predecessor: its name can be reused
+ * after Docker returns. Keep identity labels on upgrades and rollback.
  */
 async function startEdgeContainer(
   executor: CommandExecutor,
@@ -245,11 +269,15 @@ async function startEdgeContainer(
   image: string,
   onLog: SystemLogCallback,
   mounts: readonly EdgeContainerMount[],
+  predecessor: Awaited<ReturnType<typeof containerIdentity>>,
 ): Promise<boolean> {
-  await sanitizeEdgeVhosts(executor, EDGE_HOST_PATHS.sitesDir, onLog).catch(() => {});
-  await executor.exec(`docker rm -f ${sq(container)} 2>/dev/null || true`).catch(() => {});
+  const labels = predecessor?.labels ?? {};
+  await sanitizeEdgeVhosts(executor, EDGE_HOST_PATHS.sitesDir, onLog).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "adapters/system/proxy/ensure-container-edge");
+  });
+  if (predecessor) await executor.exec(`docker rm -f ${sq(predecessor.id)}`);
   const run = await executor.streamExec(
-    buildEdgeRunCommand(container, image, mounts),
+    buildEdgeRunCommand(container, image, mounts, labels),
     onLog as (l: LogEntry) => void,
   );
   // Identity just changed; nobody may keep answering from a pre-start memo.
@@ -257,7 +285,8 @@ async function startEdgeContainer(
   return run.code === 0;
 }
 
-export type EdgeContainerMount = Readonly<{ host: string; container: string }>;
+/** Marks the start of each mount's output in the batched resolve exec below. */
+const MOUNT_RESOLVE_MARKER = "__OPENSHIP_MOUNT__";
 
 /**
  * Resolve bind sources on the machine that owns the Docker daemon.
@@ -267,49 +296,52 @@ export type EdgeContainerMount = Readonly<{ host: string; container: string }>;
  * `pwd -P` is POSIX and resolves existing directory symlinks on both macOS and
  * Linux. In particular, it turns macOS `/var` and `/etc` into `/private/var` and
  * `/private/etc`, which Docker Desktop/OrbStack must receive as bind sources.
+ *
+ * All four mounts resolve in ONE exec, never one each (#774): each exec opens
+ * its own channel on the shared multiplexed SSH connection, and four concurrent
+ * channels is one more than sshd grants on hosts hardened to the common
+ * `MaxSessions 3` baseline — the fourth open failed, which failed edge recovery
+ * and route retries outright. Each `cd` runs in a subshell with stderr folded
+ * into its segment, so one missing directory can't leak a working directory
+ * into the next mount and still names its cause; the trailing `true` keeps a
+ * failed segment from turning the whole batch into a nonzero exit.
  */
 export async function resolveEdgeContainerMounts(
   executor: Pick<CommandExecutor, "exec">,
 ): Promise<EdgeContainerMount[]> {
-  return Promise.all(
-    EDGE_CONTAINER_MOUNTS.map(async (mount) => {
-      let host: string;
-      try {
-        host = (await executor.exec(`cd ${sq(mount.host)} && pwd -P`)).trim();
-      } catch (err) {
-        throw new Error(
-          `Could not resolve edge bind-mount source ${mount.host} on the target host: ${safeErrorMessage(err)}`,
-        );
-      }
-      if (!host.startsWith("/") || host.includes("\n")) {
-        throw new Error(
-          `Could not resolve edge bind-mount source ${mount.host} on the target host: ` +
-            `expected one absolute path, received ${JSON.stringify(host)}.`,
-        );
-      }
-      return { host, container: mount.container };
-    }),
-  );
-}
+  const script =
+    EDGE_CONTAINER_MOUNTS.map(
+      (mount) => `echo ${MOUNT_RESOLVE_MARKER}; (cd ${sq(mount.host)} && pwd -P) 2>&1`,
+    ).join("; ") + "; true";
 
-/** `docker run` argv for the edge: host networking (it owns 80/443) + the mounts. */
-export function buildEdgeRunCommand(
-  container: string,
-  image: string,
-  edgeMounts: readonly EdgeContainerMount[] = EDGE_CONTAINER_MOUNTS,
-): string {
-  const mounts = edgeMounts.map(
-    // `:z` relabels for SELinux-enforcing hosts; a no-op elsewhere.
-    (m) => `-v ${sq(`${m.host}:${m.container}:z`)}`,
-  ).join(" ");
-  return [
-    "docker run -d",
-    `--name ${sq(container)}`,
-    "--network host",
-    "--restart unless-stopped",
-    mounts,
-    sq(image),
-  ].join(" ");
+  let raw: string;
+  try {
+    raw = await executor.exec(script);
+  } catch (err) {
+    observeCaughtError(err, "adapters/system/proxy/ensure-container-edge");
+    throw new Error(
+      `Could not resolve edge bind-mount sources on the target host: ${safeErrorMessage(err)}`,
+    );
+  }
+
+  const segments = raw.split(MOUNT_RESOLVE_MARKER).slice(1);
+  if (segments.length !== EDGE_CONTAINER_MOUNTS.length) {
+    throw new Error(
+      `Could not resolve edge bind-mount sources on the target host: ` +
+        `expected ${EDGE_CONTAINER_MOUNTS.length} paths, received ${JSON.stringify(raw)}.`,
+    );
+  }
+
+  return EDGE_CONTAINER_MOUNTS.map((mount, i) => {
+    const host = segments[i].trim();
+    if (!host.startsWith("/") || host.includes("\n")) {
+      throw new Error(
+        `Could not resolve edge bind-mount source ${mount.host} on the target host: ` +
+          `expected one absolute path, received ${JSON.stringify(host)}.`,
+      );
+    }
+    return { host, container: mount.container };
+  });
 }
 
 /**
@@ -327,7 +359,8 @@ async function edgeContainerMountsMatch(
     raw = await executor.exec(
       `docker inspect -f '{{range .HostConfig.Binds}}{{println .}}{{end}}' ${sq(container)}`,
     );
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "adapters/system/proxy/ensure-container-edge");
     return null;
   }
 
@@ -342,30 +375,6 @@ async function edgeContainerMountsMatch(
     actual.set(destination, source);
   }
   return expected.every((mount) => actual.get(mount.container) === mount.host);
-}
-
-/**
- * The edge's "start this image AND prove it's actually serving" callback — the unit
- * `swapManagedImage` drives. It is the SAME verdict the create path uses: an image swap that leaves a
- * crash-looping container behind must read as a failed swap, not a successful one —
- * `waitForPortListening` alone said "listening" whenever ANY proxy held :80,
- * including the one we were replacing.
- */
-function makeEdgeStart(
-  executor: CommandExecutor,
-  container: string,
-  opts: ContainerEdgeOptions,
-  mounts: readonly EdgeContainerMount[],
-): (image: string) => Promise<boolean> {
-  const { onLog } = opts;
-  return async (image: string) => {
-    if (!(await startEdgeContainer(executor, container, image, onLog, mounts))) return false;
-    const verdict = await verifyEdgeServing(executor, container, {
-      timeoutMs: opts.verifyTimeoutMs ?? 30_000,
-    });
-    if (!verdict.serving && verdict.reason) onLog(log(`Edge ${image}: ${verdict.reason}`, "warn"));
-    return verdict.serving;
-  };
 }
 
 /** Verdict of {@link verifyEdgeServing}. `reason` is set iff `serving` is false. */
@@ -409,6 +418,7 @@ export async function verifyEdgeServing(
     try {
       await executor.exec(containerCommand(container, "openresty -t 2>&1"));
     } catch (err) {
+      observeCaughtError(err, "adapters/system/proxy/ensure-container-edge");
       const out = safeErrorMessage(err);
       return { serving: false, reason: edgeFailureReason(out) ?? out };
     }
@@ -485,42 +495,35 @@ export async function ensureContainerEdge(
       // actual sources with the target host's physical paths and recreate on drift.
       const mounts = await targetMounts();
       const mountsMatch = await edgeContainerMountsMatch(executor, existing, mounts);
-      if (mountsMatch === false) {
-        onLog(
-          log("The edge container uses stale or non-canonical bind mounts; recreating it...", "warn"),
-        );
-      } else {
-        // Already ours and serving. The only thing left to reconcile is the IMAGE: the
-        // edge's Lua and nginx.conf are baked in, so an edge left on an old tag keeps
-        // serving rules a newer API assumes it rewrote. Upgrading the API upgrades the
-        // edge. Staleness is a plain tag-compare: the dev tag is content-derived
-        // (`…-dev.<hash>`), so a source edit moves it exactly like a prod version bump —
-        // no image-ID probe needed. `swapManagedImage` pulls only if the target tag
-        // isn't already on the box (deliver placed the dev image there first).
-        const current = await containerImageRef(executor, existing);
-        // A null ref (the image reads back empty in a TOCTOU) is left alone, not judged
-        // stale — recreating a serving container onto the same image buys nothing.
-        const stale = current != null && current !== image;
-        if (stale) {
-          const start = makeEdgeStart(executor, existing, opts, mounts);
-          const swap = await swapManagedImage(executor, {
-            kind: "edge",
-            from: current ?? image,
-            to: image,
-            label: "edge",
-            onLog,
-            start,
-          });
-          return {
-            container: existing,
-            image,
-            converted: false,
-            updated: swap.swapped,
-            edgeDown: swap.down,
-          };
+      const current = await containerImageRef(executor, existing);
+      // An unreadable image identity must not authorize replacement.
+      const stale = current != null && current !== image;
+      if (current && (stale || mountsMatch === false)) {
+        if (mountsMatch === false) {
+          onLog(log("The edge uses stale bind mounts; replacing it with verified mounts...", "warn"));
         }
-        return { container: existing, image, converted: false };
+        const predecessor = await containerIdentity(executor, existing);
+        if (!predecessor) throw new Error("The edge changed during inspection; retry the deployment.");
+        const swap = await swapManagedImage(executor, {
+          kind: "edge",
+          from: current,
+          to: image,
+          label: "edge",
+          onLog,
+          replace: () => replaceEdgeContainer(executor, {
+            container: existing, image, mounts, predecessor, onLog,
+            verifyTimeoutMs: opts.verifyTimeoutMs,
+          }),
+        });
+        return {
+          container: existing,
+          image,
+          converted: false,
+          updated: swap.swapped,
+          edgeDown: swap.down,
+        };
       }
+      return { container: existing, image, converted: false };
     }
   }
 
@@ -530,6 +533,20 @@ export async function ensureContainerEdge(
         "Install the Docker component first, then set up the edge.",
     );
   }
+  // A detached update may still own the cutover after its original caller lost
+  // contact. Do not mistake its stopped/candidate containers for a fresh host
+  // and remove them from the repair path. Healthy swaps reserve their candidate
+  // atomically; this guards the separate create/recovery path.
+  const transition = await executor.exec(
+    `docker ps -a --filter name=${sq(EDGE_TRANSITION_PREFIX)} --format '{{.Names}}'`,
+  );
+  if (transition.split("\n").some(name => name.trim().startsWith(EDGE_TRANSITION_PREFIX))) {
+    throw new Error("An edge replacement is in progress or requires recovery. Recheck routing before starting another replacement.");
+  }
+
+  // Capture identity outside the create/rollback block, before the consent gate
+  // stops anything. An unavailable identity is not an empty label map.
+  const predecessor = await containerIdentity(executor, existing ?? container);
 
   // 1. Pull, and make the host state dirs, BEFORE anything stops serving. A
   //    registry failure has to land here: past the consent gate the old proxy is
@@ -575,6 +592,7 @@ export async function ensureContainerEdge(
   });
   for (const mount of EDGE_CONTAINER_MOUNTS) {
     await hostState.exec(`mkdir -p ${sq(mount.host)}`).catch((err: unknown) => {
+      observeCaughtError(err, "adapters/system/proxy/ensure-container-edge");
       onLog(
         log(
           `Could not create the edge state directory ${mount.host}: ${safeErrorMessage(err)}. ` +
@@ -603,7 +621,7 @@ export async function ensureContainerEdge(
     // 3. Start. The ports are PROVABLY free by now, so failing to bind here is a real
     //    failure and not a race we should have waited out.
     onLog(log("Starting the edge container..."));
-    if (!(await startEdgeContainer(executor, container, image, onLog, mounts))) {
+    if (!(await startEdgeContainer(executor, container, image, onLog, mounts, predecessor))) {
       throw new Error("the edge container failed to start");
     }
 
@@ -625,17 +643,20 @@ export async function ensureContainerEdge(
 
     const version = await executor
       .exec(containerCommand(container, "openresty -v 2>&1"))
-      .catch(() => "");
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/proxy/ensure-container-edge"); return ""; });
     onLog(log(`Edge container running${version.trim() ? ` (${version.trim()})` : ""}`));
     return { container, image, converted: clear.tookOver };
   } catch (err) {
+    observeCaughtError(err, "adapters/system/proxy/ensure-container-edge");
     const msg = safeErrorMessage(err);
     onLog(log(`Edge container setup failed: ${msg}`, "error"));
     const logs = await executor
       .exec(`docker logs --tail 40 ${sq(container)} 2>&1 || true`)
-      .catch(() => "");
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/proxy/ensure-container-edge"); return ""; });
     if (logs.trim()) onLog(log(`Edge container logs:\n${logs}`, "error"));
-    await executor.exec(`docker rm -f ${sq(container)} 2>/dev/null || true`).catch(() => {});
+    await executor.exec(`docker rm -f ${sq(container)} 2>/dev/null || true`).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "adapters/system/proxy/ensure-container-edge");
+    });
     invalidateEdgeContainer(executor);
     // Put back exactly what the consent gate stopped, from its journal — the one
     // rollback implementation, shared with the CLI's two-process takeover and with

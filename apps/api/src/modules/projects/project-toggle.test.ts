@@ -34,7 +34,7 @@ const h = vi.hoisted(() => ({
     // A server project by default; the static cases flip `hasServer` off, which is
     // the same signal resolveDeployRouting reads to pick "static-file-serve".
     hasServer: true,
-    cloudWorkspaceId: null as string | null,
+    workspaceId: null as string | null,
     outputDirectory: "dist",
   },
   containerId: "app-container" as string | null,
@@ -56,6 +56,7 @@ const h = vi.hoisted(() => ({
   start: vi.fn(async (_id: string) => {}),
   removeRoute: vi.fn(async (_hostname: string) => {}),
   reapplyLiveRoutes: vi.fn(async () => {}),
+  findProject: vi.fn(),
   disposed: 0,
 }));
 
@@ -63,15 +64,17 @@ vi.mock("@repo/db", () => ({
   withAdvisoryLock: async (_key: string, fn: () => Promise<unknown>) => fn(),
   repos: {
     project: {
-      findById: async () => ({ ...h.project }),
+      findById: h.findProject,
       update: async (_id: string, patch: Record<string, unknown>) => {
         h.updates.push(patch);
         if ("disabledAt" in patch) h.project.disabledAt = patch.disabledAt as Date | null;
       },
     },
     deployment: {
+      listPendingRoleHandovers: async () => [],
       findById: async () => ({
         id: "dep_1",
+        projectId: "proj_1",
         organizationId: "org_1",
         containerId: h.containerId,
         status: "ready",
@@ -107,7 +110,8 @@ const dockerPathIdError = () =>
  * file is about what pause/resume ORCHESTRATE: what gets stopped, in what order
  * relative to the `disabled_at` write, and what happens when the host says no.
  */
-vi.mock("../../lib/deployment-runtime", () => ({
+vi.mock("@repo/platform/engine/lib/deployment-runtime", async original => ({
+  ...await original<typeof import("@repo/platform/engine/lib/deployment-runtime")>(),
   deploymentContainerIds: async (dep: { containerId: string | null }) => {
     const fromServices = h.serviceRows.map((r) => r.containerId).filter((id): id is string => !!id);
     if (fromServices.length > 0) return fromServices;
@@ -169,7 +173,8 @@ vi.mock("../../lib/deployment-runtime", () => ({
   },
 }));
 
-vi.mock("@repo/adapters", () => ({
+vi.mock("@repo/adapters", async original => ({
+  ...await original<typeof import("@repo/adapters")>(),
   checkEdge: async () => ({ healthy: true, message: "" }),
   edgeProxy: async () => null,
   // Reached via lib/remote-state's `isAbsent`. Faithful to the real predicate's
@@ -180,32 +185,32 @@ vi.mock("@repo/adapters", () => ({
   isRemoteConnectionError: () => false,
 }));
 
-vi.mock("../../lib/managed-edge-proxy", () => ({
+vi.mock("@repo/platform/engine/lib/managed-edge-proxy", () => ({
   syncManagedEdgeRoutes: async () => ({ failures: [] }),
   edgeUnsyncedWarning: () => "",
 }));
-vi.mock("../../lib/edge-reconcile", () => ({
+vi.mock("@repo/platform/engine/lib/edge-reconcile", () => ({
   reconcileServerEdge: async () => ({
     converted: false,
     updated: false,
     edgeDown: false,
   }),
 }));
-vi.mock("../../lib/routing-domains", () => ({
+vi.mock("@repo/platform/engine/lib/routing-domains", () => ({
   resolveManagedHostname: () => ({ isManaged: false }),
 }));
-vi.mock("../../lib/ssh-manager", () => ({
+vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
   sshManager: {
     withExecutor: async (_serverId: string, fn: (executor: unknown) => Promise<unknown>) =>
       fn({ exec: async () => ({ stdout: "", stderr: "", code: 0 }) }),
   },
 }));
-vi.mock("../domains/routing-apply.service", () => ({ applyProjectRouting: async () => {} }));
-vi.mock("../domains/project-route.service", () => ({
+vi.mock("@repo/platform/engine/modules/domains/routing-apply.service", () => ({ applyProjectRouting: async () => {} }));
+vi.mock("@repo/platform/engine/modules/domains/project-route.service", () => ({
   reapplyProjectLiveRoutes: async (...args: unknown[]) => h.reapplyLiveRoutes(...(args as [])),
 }));
 
-const load = () => import("./project-runtime.service");
+const load = () => import("@repo/platform/engine/modules/projects/project-runtime.service");
 
 /** dockerode's shape for "you asked me to stop a stopped container". */
 const notModified = () =>
@@ -213,10 +218,11 @@ const notModified = () =>
 
 describe("project pause / resume", () => {
   beforeEach(() => {
+    h.findProject.mockReset().mockImplementation(async () => ({ ...h.project }));
     h.project.disabledAt = null;
     h.project.appTemplateId = null;
     h.project.hasServer = true;
-    h.project.cloudWorkspaceId = null;
+    h.project.workspaceId = null;
     h.containerId = "app-container";
     h.serviceRows = [];
     h.domainRows = [];
@@ -279,6 +285,40 @@ describe("project pause / resume", () => {
 
     expect(h.stopped).toEqual(["svc-web", "svc-db"]);
     expect(h.project.disabledAt).toBeInstanceOf(Date);
+  });
+
+  it("rejects recovery if the active deployment changes before the runtime lock is acquired", async () => {
+    h.findProject
+      .mockResolvedValueOnce({ ...h.project })
+      .mockResolvedValueOnce({ ...h.project })
+      .mockResolvedValue({ ...h.project, activeDeploymentId: "operator-deployment" });
+    const { disableProject } = await load();
+
+    await expect(disableProject("proj_1", "org_1", "dep_1")).rejects.toMatchObject({
+      code: "DEPLOYMENT_NOT_ACTIVE",
+      statusCode: 409,
+    });
+    expect(h.stopped).toEqual([]);
+    expect(h.updates).toEqual([]);
+  });
+
+  it("stops the expected deployment during recovery", async () => {
+    const { disableProject } = await load();
+    await expect(disableProject("proj_1", "org_1", "dep_1")).resolves.toMatchObject({
+      success: true,
+    });
+    expect(h.stopped).toEqual(["app-container"]);
+    expect(h.project.disabledAt).toBeInstanceOf(Date);
+  });
+
+  it("allows recovery when a failed deployment never became active", async () => {
+    h.findProject.mockResolvedValue({ ...h.project, activeDeploymentId: null });
+    const { disableProject } = await load();
+    await expect(disableProject("proj_1", "org_1", "failed-deployment")).resolves.toMatchObject({
+      success: true,
+    });
+    expect(h.stopped).toEqual([]);
+    expect(h.updates).toEqual([]);
   });
 
   it("rolls the disabled mark back when the host refuses the stop", async () => {
@@ -364,7 +404,9 @@ describe("project pause / resume", () => {
     h.reapplyLiveRoutes.mockRejectedValue(new Error("EHOSTUNREACH"));
     const { enableProject } = await load();
 
-    await expect(enableProject("proj_1", "org_1")).rejects.toThrow(/re-apply/i);
+    // Route repair preserves the cause for the operator (#879), including when
+    // reached through resume. A failed re-apply must still leave it paused.
+    await expect(enableProject("proj_1", "org_1")).rejects.toThrow(/EHOSTUNREACH/);
     expect(h.project.disabledAt).toBeInstanceOf(Date);
   });
 

@@ -1,5 +1,8 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { Icon as UiIcon } from "@repo/ui/icons";
+
 /**
  * SourceAccessModal — per-repo source access, as a dedicated surface.
  *
@@ -17,8 +20,7 @@
  */
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Plus, X, AlertTriangle, Check, ChevronDown, Search } from "lucide-react";
-import type { SourceAccessScope } from "@repo/core";
+import { gitGrantTarget, type RegisteredGitProvider, type SourceAccessScope } from "@repo/core";
 import { permissionsApi, type Permission } from "@/lib/api";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { LevelSwitch, type LevelOption } from "./LevelSwitch";
@@ -56,6 +58,7 @@ const SUMMARY_COPY_KEY: Record<SummaryKey, string> = {
 };
 
 export interface SourceAccessModalProps {
+  provider: RegisteredGitProvider;
   /** Rendered inline; the caller owns the open/close state. */
   open: boolean;
   onClose: () => void;
@@ -170,14 +173,14 @@ function RepoCombobox({
         className="flex items-center gap-1.5 rounded-lg bg-background px-2.5 py-1.5 font-mono text-[13px] text-foreground ring-1 ring-inset ring-border/60 transition-colors hover:ring-border"
       >
         {value ?? "—"}
-        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+        <UiIcon name="chevron-down" className="size-3.5 shrink-0 text-muted-foreground" />
       </button>
 
       {open && (
         <>
           <div className="absolute end-0 z-20 mt-1 w-64 overflow-hidden rounded-lg bg-card shadow-lg ring-1 ring-border/60">
             <div className="relative border-b border-border/50">
-              <Search className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/60" />
+              <UiIcon name="search" className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/60" />
               <input
                 autoFocus
                 value={query}
@@ -205,7 +208,7 @@ function RepoCombobox({
                       }`}
                     >
                       <span className="truncate">{r}</span>
-                      {r === value && <Check className="size-3.5 shrink-0" />}
+                      {r === value && <UiIcon name="check" className="size-3.5 shrink-0" />}
                     </button>
                   </li>
                 ))
@@ -263,7 +266,7 @@ function PathChips({
                 onClick={() => onChange(removePath(paths, p))}
                 className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
               >
-                <X className="h-3 w-3" />
+                <UiIcon name="close" className="h-3 w-3" />
               </button>
             </li>
           ))}
@@ -328,7 +331,7 @@ function PatternInput({
           onClick={commit}
           className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-muted/60 px-2.5 py-1.5 text-[13px] font-medium text-foreground transition-colors hover:bg-muted"
         >
-          <Plus className="h-3 w-3" />
+          <UiIcon name="plus" className="h-3 w-3" />
           {copy.addPath}
         </button>
       </div>
@@ -363,9 +366,9 @@ function Summary({
             }`}
           >
             {line.tone === "warn" ? (
-              <AlertTriangle className="mt-[1px] h-3 w-3 shrink-0" />
+              <UiIcon name="warning" className="mt-[1px] h-3 w-3 shrink-0" />
             ) : (
-              <Check className="mt-[1px] h-3 w-3 shrink-0" />
+              <UiIcon name="check" className="mt-[1px] h-3 w-3 shrink-0" />
             )}
             <span>{interpolate(copy[SUMMARY_COPY_KEY[line.key]] ?? "", {
               paths: (line.paths ?? []).join(", "),
@@ -378,6 +381,7 @@ function Summary({
 }
 
 export function SourceAccessModal({
+  provider,
   open,
   onClose,
   targetLabel,
@@ -418,8 +422,8 @@ export function SourceAccessModal({
   // Which repo the tree shows. A repo grant browses itself; an ACCOUNT grant has no
   // single tree, so the operator picks one to browse while authoring patterns that
   // will apply to every repo under the account.
-  const owner = wholeAccount ? targetLabel : (targetLabel.split("/")[0] ?? "");
-  const ownRepo = wholeAccount ? null : (targetLabel.split("/")[1] ?? null);
+  const { owner, repo: ownRepo } = gitGrantTarget(provider,
+    wholeAccount ? provider.grantTypes.namespace : provider.grantTypes.repository, targetLabel);
   const [browseRepo, setBrowseRepo] = useState<string | null>(null);
   const [repoChoices, setRepoChoices] = useState<string[] | null>(null);
 
@@ -428,23 +432,24 @@ export function SourceAccessModal({
     if (!open || !needsRepoChoice) return;
     let cancelled = false;
     permissionsApi
-      .listResources("github_repository", owner)
+      .listResources(provider.grantTypes.repository, owner)
       .then((res) => {
         if (cancelled) return;
         const names = (res?.data ?? [])
-          .map((e) => String(e.id).split("/")[1] ?? "")
+          .map((e) => gitGrantTarget(provider, provider.grantTypes.repository, e.id).repo ?? "")
           .filter(Boolean);
         setRepoChoices(names);
         setBrowseRepo((cur) => cur ?? names[0] ?? null);
       })
-      .catch(() => {
+      .catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "dashboard/components/permissions/SourceAccessModal");
         if (!cancelled) setRepoChoices([]);
       });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, needsRepoChoice, owner]);
+  }, [open, needsRepoChoice, owner, provider]);
 
   const browse =
     selection.tier === "deploy"
@@ -560,6 +565,7 @@ export function SourceAccessModal({
 
             {browse ? (
               <RepoPathTree
+                provider={provider.id}
                 fill
                 owner={browse.owner}
                 repo={browse.repo}
@@ -593,7 +599,7 @@ export function SourceAccessModal({
             <Summary lines={lines} copy={copy} />
             {blocking.includes("writeNeedsWritePermission") && (
               <p className="flex items-start gap-2 text-[13px] leading-relaxed text-destructive">
-                <AlertTriangle className="mt-[1px] h-3 w-3 shrink-0" />
+                <UiIcon name="warning" className="mt-[1px] h-3 w-3 shrink-0" />
                 {copy.problemWriteNeedsPermission}
               </p>
             )}

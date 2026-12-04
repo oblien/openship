@@ -47,7 +47,8 @@ import { TextShimmer } from '../ui/text-shimmer';
 import { useThread } from '@/hooks/use-threads';
 import { BimiAvatar } from '../ui/bimi-avatar';
 import { RenderLabels } from './render-labels';
-import { cleanHtml } from '@/lib/email-utils';
+import { printMailMessages } from '@/lib/mail-print';
+import { downloadAttachment, openAttachment, openAttachmentViewer } from '@/lib/attachment-actions';
 import { MailContent } from './mail-content';
 import { m } from '@/paraglide/messages';
 import { useParams } from 'react-router';
@@ -252,33 +253,14 @@ const cleanNameDisplay = (name?: string) => {
   return name.trim();
 };
 
-const ThreadAttachments = ({ attachments }: { attachments: Attachment[] }) => {
+const ThreadAttachments = ({
+  attachments,
+  onDownload,
+}: {
+  attachments: Attachment[];
+  onDownload: (attachment: Attachment) => void;
+}) => {
   if (!attachments || attachments.length === 0) return null;
-
-  const handleDownload = async (attachment: Attachment) => {
-    try {
-      // Convert base64 to blob
-      const byteCharacters = atob(attachment.body);
-      const byteNumbers: number[] = Array(byteCharacters.length);
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i);
-      }
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: attachment.mimeType });
-
-      // Create download link
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = attachment.filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('Error downloading attachment:', error);
-    }
-  };
 
   return (
     <div className="mt-2 w-full">
@@ -291,7 +273,7 @@ const ThreadAttachments = ({ attachments }: { attachments: Attachment[] }) => {
         {attachments.map((attachment) => (
           <button
             key={`${attachment.attachmentId}-${attachment.filename}`}
-            onClick={() => handleDownload(attachment)}
+            onClick={() => onDownload(attachment)}
             className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-[#F0F0F0] dark:bg-[#262626] dark:hover:bg-[#303030]"
           >
             <span className="text-muted-foreground">{getFileIcon(attachment.filename)}</span>
@@ -372,41 +354,6 @@ const ActionButton = ({ onClick, icon, text, shortcut }: ActionButtonProps) => {
   );
 };
 
-const downloadAttachment = async (attachment: {
-  body: string;
-  mimeType: string;
-  filename: string;
-  attachmentId: string;
-}) => {
-  try {
-    const attachmentData = attachment.body;
-
-    if (!attachmentData) {
-      throw new Error('Attachment data not found');
-    }
-
-    const byteCharacters = atob(attachmentData);
-    const byteNumbers: number[] = Array(byteCharacters.length);
-    for (let i = 0; i < byteCharacters.length; i++) {
-      byteNumbers[i] = byteCharacters.charCodeAt(i);
-    }
-    const byteArray = new Uint8Array(byteNumbers);
-    const blob = new Blob([byteArray], { type: attachment.mimeType });
-
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = attachment.filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.URL.revokeObjectURL(url);
-  } catch (error) {
-    console.error('Error downloading attachment:', error);
-    toast.error('Failed to download attachment');
-  }
-};
-
 const handleDownloadAllAttachments =
   (subject: string, attachments: { body: string; mimeType: string; filename: string }[]) =>
   async () => {
@@ -415,7 +362,6 @@ const handleDownloadAllAttachments =
     const JSZip = (await import('jszip')).default;
     const zip = new JSZip();
 
-    console.log('attachments', attachments);
     attachments.forEach((attachment) => {
       try {
         const byteCharacters = atob(attachment.body);
@@ -457,57 +403,7 @@ const handleDownloadAllAttachments =
       .catch((error) => {
         console.error('Error generating zip file:', error);
       });
-
-    console.log('downloaded', subject, attachments);
   };
-
-const openAttachment = async (attachment: {
-  body: string;
-  mimeType: string;
-  filename: string;
-  attachmentId: string;
-}) => {
-  try {
-    const attachmentData = attachment.body;
-
-    if (!attachmentData) {
-      throw new Error('Attachment data not found');
-    }
-
-    const byteCharacters = atob(attachmentData);
-    const byteNumbers: number[] = Array(byteCharacters.length);
-    for (let i = 0; i < byteCharacters.length; i++) {
-      byteNumbers[i] = byteCharacters.charCodeAt(i);
-    }
-    const byteArray = new Uint8Array(byteNumbers);
-    const blob = new Blob([byteArray], { type: attachment.mimeType });
-    const url = window.URL.createObjectURL(blob);
-
-    const width = 800;
-    const height = 600;
-    const left = (window.screen.width - width) / 2;
-    const top = (window.screen.height - height) / 2;
-
-    const popup = window.open(
-      url,
-      'attachment-viewer',
-      `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes,status=no,location=no,menubar=no`,
-    );
-
-    if (popup) {
-      popup.focus();
-      // Clean up the URL after a short delay to ensure the browser has time to load it
-      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
-    } else {
-      // Popup was blocked: nothing will ever load the URL, so revoke it now
-      // instead of leaking the blob until the tab closes.
-      window.URL.revokeObjectURL(url);
-    }
-  } catch (error) {
-    console.error('Error opening attachment:', error);
-    toast.error('Failed to open attachment');
-  }
-};
 
 const MoreAboutPerson = ({
   person,
@@ -659,12 +555,17 @@ const MoreAboutQuery = ({
 
 const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }: Props) => {
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
+  const blockTrpc = useTRPC();
+  const blockSender = useMutation(blockTrpc.blockedSenders.set.mutationOptions());
   const { data: threadData } = useThread(emailData.threadId ?? null);
-  const { data: messageAttachments } = useAttachments(emailData.id);
+  const { folder } = useParams<{ folder: string }>();
+  const { data: loadedAttachments, refetch: fetchMessageAttachments } = useAttachments(
+    emailData.id,
+    folder,
+  );
   //   const [unsubscribed, setUnsubscribed] = useState(false);
   //   const [isUnsubscribing, setIsUnsubscribing] = useState(false);
   const [preventCollapse, setPreventCollapse] = useState(false);
-  const { folder } = useParams<{ folder: string }>();
   //   const [selectedAttachment, setSelectedAttachment] = useState<null | {
   //     id: string;
   //     name: string;
@@ -683,6 +584,68 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
   const [researchSender, setResearchSender] = useState<Sender | null>(null);
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   //   const trpc = useTRPC();
+
+  const attachmentMetadata = emailData.attachments ?? [];
+  const loadAttachmentBytes = useCallback(async () => {
+    if (loadedAttachments) return loadedAttachments;
+    const result = await fetchMessageAttachments();
+    if (result.error) throw result.error;
+    return result.data ?? [];
+  }, [fetchMessageAttachments, loadedAttachments]);
+
+  const resolveAttachmentBytes = useCallback(
+    async (attachment: Attachment) => {
+      try {
+        const loaded = await loadAttachmentBytes();
+        const resolved = loaded.find(
+          (candidate) => candidate.attachmentId === attachment.attachmentId,
+        );
+        if (!resolved) throw new Error('Attachment data not found');
+        return resolved;
+      } catch (error) {
+        console.error('Error loading attachment:', error);
+        toast.error('Failed to load attachment');
+        return null;
+      }
+    },
+    [loadAttachmentBytes],
+  );
+
+  const handleAttachmentDownload = useCallback(
+    async (attachment: Attachment) => {
+      const resolved = await resolveAttachmentBytes(attachment);
+      if (resolved) await downloadAttachment(resolved);
+    },
+    [resolveAttachmentBytes],
+  );
+
+  const handleAttachmentOpen = useCallback(
+    async (attachment: Attachment) => {
+      // Open synchronously from the click event so popup blockers do not reject
+      // the preview while the attachment bytes are fetched.
+      const popup = openAttachmentViewer();
+      const resolved = await resolveAttachmentBytes(attachment);
+      if (!resolved) {
+        popup?.close();
+        return;
+      }
+      await openAttachment(resolved, popup);
+    },
+    [resolveAttachmentBytes],
+  );
+
+  const handleDownloadAll = useCallback(async () => {
+    try {
+      const loaded = await loadAttachmentBytes();
+      if (loaded.length !== attachmentMetadata.length) {
+        throw new Error('One or more attachments could not be loaded');
+      }
+      await handleDownloadAllAttachments(emailData.subject || 'email', loaded)();
+    } catch (error) {
+      console.error('Error loading attachments:', error);
+      toast.error('Failed to download attachments');
+    }
+  }, [attachmentMetadata.length, emailData.subject, loadAttachmentBytes]);
 
   const isLastEmail = useMemo(
     () => emailData.id === threadData?.latest?.id,
@@ -784,380 +747,9 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
     toast.success('Email copied to clipboard');
   }, []);
 
-  // email printing
   const printMail = () => {
     try {
-      // Create a hidden iframe for printing
-      const printFrame = document.createElement('iframe');
-      printFrame.style.position = 'absolute';
-      printFrame.style.top = '-9999px';
-      printFrame.style.left = '-9999px';
-      printFrame.style.width = '0px';
-      printFrame.style.height = '0px';
-      printFrame.style.border = 'none';
-
-      document.body.appendChild(printFrame);
-
-      // Generate clean, simple HTML content for printing
-      const printContent = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8">
-          <title>Print Email - ${emailData.subject || 'No Subject'}</title>
-          <style>
-            * {
-              margin: 0;
-              padding: 0;
-              box-sizing: border-box;
-            }
-
-            body {
-              font-family: 'Gellix', 'SF Arabic', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-              line-height: 1.5;
-              color: #333;
-              background: white;
-              padding: 20px;
-              font-size: 12px;
-            }
-
-            .email-container {
-              max-width: 100%;
-              margin: 0 auto;
-              background: white;
-            }
-
-            .email-header {
-              margin-bottom: 25px;
-            }
-
-            .email-title {
-              font-size: 18px;
-              font-weight: bold;
-              color: #000;
-              margin-bottom: 15px;
-              word-wrap: break-word;
-            }
-
-            .email-meta {
-              margin-bottom: 20px;
-            }
-
-            .meta-row {
-              margin-bottom: 5px;
-              display: flex;
-              align-items: flex-start;
-            }
-
-            .meta-label {
-              font-weight: bold;
-              min-width: 60px;
-              color: #333;
-              margin-right: 10px;
-            }
-
-            .meta-value {
-              flex: 1;
-              word-wrap: break-word;
-              color: #333;
-            }
-
-            .separator {
-              width: 100%;
-              height: 1px;
-              background: #ddd;
-              margin: 20px 0;
-            }
-
-            .email-body {
-              margin: 20px 0;
-              background: white;
-            }
-
-            .email-content {
-              word-wrap: break-word;
-              overflow-wrap: break-word;
-              font-size: 12px;
-              line-height: 1.6;
-            }
-
-            .email-content img {
-              max-width: 100% !important;
-              height: auto !important;
-              display: block;
-              margin: 10px 0;
-            }
-
-            .email-content table {
-              width: 100%;
-              border-collapse: collapse;
-              margin: 10px 0;
-            }
-
-            .email-content td, .email-content th {
-              padding: 6px;
-              text-align: left;
-              font-size: 11px;
-            }
-
-            .email-content a {
-              color: #0066cc;
-              text-decoration: underline;
-            }
-
-            .attachments-section {
-              margin-top: 25px;
-              background: white;
-            }
-
-            .attachments-title {
-              font-size: 14px;
-              font-weight: bold;
-              color: #000;
-              margin-bottom: 10px;
-            }
-
-            .attachment-item {
-              margin-bottom: 5px;
-              font-size: 11px;
-              padding: 3px 0;
-            }
-
-            .attachment-name {
-              font-weight: 500;
-              color: #333;
-            }
-
-            .attachment-size {
-              color: #666;
-              font-size: 10px;
-            }
-
-            .labels-section {
-              margin: 10px 0;
-            }
-
-            .label-badge {
-              display: inline-block;
-              padding: 2px 6px;
-              background: #f5f5f5;
-              color: #333;
-              font-size: 10px;
-              margin-right: 5px;
-              margin-bottom: 3px;
-            }
-
-            @media print {
-              body {
-                margin: 0;
-                padding: 15px;
-                font-size: 11px;
-                -webkit-print-color-adjust: exact;
-                print-color-adjust: exact;
-              }
-
-              .email-container {
-                max-width: none;
-                width: 100%;
-              }
-
-
-              .separator {
-                background: #000 !important;
-              }
-
-              .email-content a {
-                color: #000 !important;
-              }
-
-              .label-badge {
-                background: #f0f0f0 !important;
-                border: 1px solid #ccc;
-              }
-
-              .no-print {
-                display: none !important;
-              }
-
-              /* Remove any default borders */
-              * {
-                border: none !important;
-                box-shadow: none !important;
-              }
-
-              /* Ensure clean page breaks */
-              .email-header {
-                page-break-after: avoid;
-              }
-
-              .attachments-section {
-                page-break-inside: avoid;
-              }
-            }
-
-            @page {
-              margin: 0.5in;
-              size: A4;
-            }
-          </style>
-        </head>
-        <body>
-          <div class="email-container">
-            <!-- Email Header -->
-            <div class="email-header">
-              <h1 class="email-title">${emailData.subject || 'No Subject'}</h1>
-
-              ${
-                emailData?.tags && emailData.tags.length > 0
-                  ? `
-                <div class="labels-section">
-                  ${emailData.tags
-                    .map((tag) => `<span class="label-badge">${tag.name}</span>`)
-                    .join('')}
-                </div>
-              `
-                  : ''
-              }
-
-              <div class="email-meta">
-                <div class="meta-row">
-                  <span class="meta-label">From:</span>
-                  <span class="meta-value">
-                    ${cleanNameDisplay(emailData.sender?.name)}
-                    ${emailData.sender?.email ? `&lt;${emailData.sender.email}&gt;` : ''}
-                  </span>
-                </div>
-
-                ${
-                  emailData.to && emailData.to.length > 0
-                    ? `
-                  <div class="meta-row">
-                    <span class="meta-label">To:</span>
-                    <span class="meta-value">
-                      ${emailData.to
-                        .map(
-                          (recipient) =>
-                            `${cleanNameDisplay(recipient.name)} &lt;${recipient.email}&gt;`,
-                        )
-                        .join(', ')}
-                    </span>
-                  </div>
-                `
-                    : ''
-                }
-
-                ${
-                  emailData.cc && emailData.cc.length > 0
-                    ? `
-                  <div class="meta-row">
-                    <span class="meta-label">CC:</span>
-                    <span class="meta-value">
-                      ${emailData.cc
-                        .map(
-                          (recipient) =>
-                            `${cleanNameDisplay(recipient.name)} &lt;${recipient.email}&gt;`,
-                        )
-                        .join(', ')}
-                    </span>
-                  </div>
-                `
-                    : ''
-                }
-
-                ${
-                  emailData.bcc && emailData.bcc.length > 0
-                    ? `
-                  <div class="meta-row">
-                    <span class="meta-label">BCC:</span>
-                    <span class="meta-value">
-                      ${emailData.bcc
-                        .map(
-                          (recipient) =>
-                            `${cleanNameDisplay(recipient.name)} &lt;${recipient.email}&gt;`,
-                        )
-                        .join(', ')}
-                    </span>
-                  </div>
-                `
-                    : ''
-                }
-
-                <div class="meta-row">
-                  <span class="meta-label">Date:</span>
-                  <span class="meta-value">${formatDate(emailData.receivedOn)}</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="separator"></div>
-
-            <!-- Email Body -->
-            <div class="email-body">
-              <div class="email-content">
-                ${cleanHtml(emailData?.decodedBody || '')}
-              </div>
-            </div>
-
-            <!-- Attachments -->
-            ${
-              messageAttachments && messageAttachments.length > 0
-                ? `
-              <div class="attachments-section">
-                <h2 class="attachments-title">Attachments (${messageAttachments.length})</h2>
-                ${messageAttachments
-                  .map(
-                    (attachment) => `
-                  <div class="attachment-item">
-                    <span class="attachment-name">${attachment.filename}</span>
-                    ${formatFileSize(attachment.size) ? ` - <span class="attachment-size">${formatFileSize(attachment.size)}</span>` : ''}
-                  </div>
-                `,
-                  )
-                  .join('')}
-              </div>
-            `
-                : ''
-            }
-          </div>
-        </body>
-      </html>
-    `;
-
-      if (printFrame.contentWindow) {
-        // Write content to the iframe
-        const iframeDoc = printFrame.contentDocument || printFrame.contentWindow.document;
-        iframeDoc.open();
-        iframeDoc.write(printContent);
-        iframeDoc.close();
-
-        // Wait for content to load, then print
-        printFrame.onload = function () {
-          setTimeout(() => {
-            try {
-              if (!printFrame.contentWindow) {
-                console.error('Failed to get iframe window');
-                return;
-              }
-              // Focus the iframe and print
-              printFrame.contentWindow.focus();
-              printFrame.contentWindow.print();
-
-              // Clean up - remove the iframe after a delay
-              setTimeout(() => {
-                if (printFrame && printFrame.parentNode) {
-                  document.body.removeChild(printFrame);
-                }
-              }, 1000);
-            } catch (error) {
-              console.error('Error during print:', error);
-              // Clean up on error
-              if (printFrame && printFrame.parentNode) {
-                document.body.removeChild(printFrame);
-              }
-            }
-          }, 500);
-        };
-      }
+      printMailMessages([{ ...emailData, attachments: attachmentMetadata }]);
     } catch (error) {
       console.error('Error printing email:', error);
       toast.error('Failed to print email. Please try again.');
@@ -1168,8 +760,10 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
     (person: Sender) => (
       <Popover key={person.email}>
         <PopoverTrigger asChild>
-          <div
+          <button
             key={person.email}
+            type="button"
+            aria-label={person.name || person.email}
             className="dark:bg-panelDark inline-flex items-center justify-start gap-1.5 overflow-hidden rounded-full border bg-white p-1 pr-2"
           >
             <BimiAvatar
@@ -1177,10 +771,10 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
               name={person.name || person.email}
               className="h-5 w-5"
             />
-            <div className="text-panelDark justify-start text-sm font-medium leading-none dark:text-white">
+            <span className="text-panelDark justify-start text-sm font-medium leading-none dark:text-white">
               {person.name || person.email}
-            </div>
-          </div>
+            </span>
+          </button>
         </PopoverTrigger>
         <PopoverContent className="min-w-fit text-sm">
           <div className="flex items-center gap-2">
@@ -1259,7 +853,7 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                   <span>
                     {emailData.subject}{' '}
                     <span className="text-muted-foreground dark:text-[#8C8C8C]">
-                      {totalEmails && totalEmails > 1 && `[${totalEmails}]`}
+                      {totalEmails != null && totalEmails > 1 ? `[${totalEmails}]` : null}
                     </span>
                   </span>
                 </span>
@@ -1313,7 +907,10 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                 </div>
                 <AiSummary />
                 {threadAttachments && threadAttachments.length > 0 && (
-                  <ThreadAttachments attachments={threadAttachments} />
+                  <ThreadAttachments
+                    attachments={threadAttachments}
+                    onDownload={(attachment) => void handleAttachmentDownload(attachment)}
+                  />
                 )}
               </>
             )}
@@ -1497,12 +1094,19 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                   e.stopPropagation();
                                   e.preventDefault();
                                 }}
+                                aria-label={m['common.threadDisplay.moreOptions']()}
                                 className="inline-flex h-7 w-7 items-center justify-center gap-1 overflow-hidden rounded-md bg-white hover:bg-gray-100 focus:outline-none focus:ring-0 dark:bg-[#313131] dark:hover:bg-[#3d3d3d] cursor-pointer transition-colors"
                               >
                                 <ThreeDots className="fill-iconLight dark:fill-iconDark" />
                               </button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="bg-white dark:bg-[#313131]">
+                              {!demo && emailData.sender?.email && <DropdownMenuItem disabled={blockSender.isPending}
+                                onClick={() => { void blockSender.mutateAsync({ email: emailData.sender.email, blocked: true })
+                                  .then(() => toast.success(m['pages.settings.privacy.blockedSenders.blocked']()))
+                                  .catch(() => toast.error(m['pages.settings.privacy.blockedSenders.failed']())); }}>
+                                {m['pages.settings.privacy.blockedSenders.block']()}
+                              </DropdownMenuItem>}
                               <DropdownMenuItem
                                 onClick={(e) => {
                                   e.preventDefault();
@@ -1513,21 +1117,12 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                 <Printer className="fill-iconLight dark:fill-iconDark mr-2 h-4 w-4" />
                                 {m['common.mailDisplay.print']()}
                               </DropdownMenuItem>
-                              {(messageAttachments?.length ?? 0) > 0 && (
+                              {attachmentMetadata.length > 0 && (
                                 <DropdownMenuItem
-                                  disabled={!messageAttachments?.length}
-                                  className={
-                                    !messageAttachments?.length
-                                      ? 'data-disabled:pointer-events-auto'
-                                      : ''
-                                  }
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     e.preventDefault();
-                                    handleDownloadAllAttachments(
-                                      emailData.subject || 'email',
-                                      messageAttachments || [],
-                                    )();
+                                    void handleDownloadAll();
                                   }}
                                 >
                                   <HardDriveDownload className="fill-iconLight dark:text-iconDark dark:fill-iconLight mr-2 h-4 w-4" />
@@ -1659,16 +1254,16 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                   />
                 ) : null}
                 {/* mail attachments */}
-                {messageAttachments && messageAttachments.length > 0 ? (
+                {attachmentMetadata.length > 0 ? (
                   <div className="mb-4 flex flex-wrap items-center gap-2 px-4 pt-4">
-                    {messageAttachments.map((attachment) => (
+                    {attachmentMetadata.map((attachment, attachmentIndex) => (
                       <div
                         key={`${attachment.filename}-${attachment.attachmentId}`}
                         className="flex"
                       >
                         <button
                           className="flex cursor-pointer items-center gap-1 rounded-[5px] bg-[#FAFAFA] px-1.5 py-1 text-sm font-medium hover:bg-[#F0F0F0] dark:bg-[#262626] dark:hover:bg-[#303030]"
-                          onClick={() => openAttachment(attachment)}
+                          onClick={() => void handleAttachmentOpen(attachment)}
                         >
                           {getFileIcon(attachment.filename)}
                           <span className="max-w-[15ch] truncate text-sm text-black dark:text-white">
@@ -1679,12 +1274,13 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                           </span>
                         </button>
                         <button
-                          onClick={() => downloadAttachment(attachment)}
+                          onClick={() => void handleAttachmentDownload(attachment)}
+                          aria-label="Download attachment"
                           className="flex cursor-pointer items-center gap-1 rounded-[5px] px-1.5 py-1 text-sm"
                         >
                           <HardDriveDownload className="text-muted-foreground dark:text-muted-foreground h-4 w-4 fill-[#FAFAFA] dark:fill-[#262626]" />
                         </button>
-                        {index < (messageAttachments?.length || 0) - 1 && (
+                        {attachmentIndex < attachmentMetadata.length - 1 && (
                           <div className="m-auto h-2 w-px bg-[#E0E0E0] dark:bg-[#424242]" />
                         )}
                       </div>

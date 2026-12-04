@@ -7,6 +7,8 @@ export type IncomingWebhookAuthMode = "token" | "hmac" | "none";
 export interface IncomingWebhookActionConfig {
   /** deploy: restrict the redeploy to this service (omit = whole project). */
   serviceId?: string;
+  /** deploy: redeploy these services together once (preferred over serviceId). */
+  serviceIds?: string[];
   /** job: the job key to run. */
   jobKey?: string;
 }
@@ -40,14 +42,25 @@ export interface WebhookDelivery {
   id: string;
   source: "github" | "incoming" | "backup" | string;
   event: string;
-  outcome: "received" | "dispatched" | "skipped" | "forwarded" | "ignored" | "failed" | string;
+  outcome: "received" | "dispatched" | "skipped" | "queued" | "forwarded" | "ignored" | "failed" | string;
   hookId: string | null;
   projectId: string | null;
   actionRef: string | null;
   authResult: string | null;
   statusCode: number | null;
   error: string | null;
-  summary: { repo?: string; branch?: string; commit?: string; name?: string } | null;
+  summary: {
+    repo?: string;
+    branch?: string;
+    commit?: string;
+    name?: string;
+    reason?: string;
+    composeChanges?: {
+      added?: string[];
+      changed?: string[];
+      removed?: string[];
+    };
+  } | null;
   receivedAt: string;
   processedAt: string | null;
 }
@@ -73,10 +86,16 @@ export const incomingWebhooksApi = {
     api.post<{ data: IncomingWebhook }>(endpoints.projects.incomingWebhooks(projectId), body),
 
   update: (projectId: string, hookId: string, body: UpdateIncomingWebhookBody) =>
-    api.patch<{ data: IncomingWebhook }>(endpoints.projects.incomingWebhook(projectId, hookId), body),
+    api.patch<{ data: IncomingWebhook }>(
+      endpoints.projects.incomingWebhook(projectId, hookId),
+      body,
+    ),
 
   rotate: (projectId: string, hookId: string) =>
-    api.post<{ data: IncomingWebhook }>(endpoints.projects.incomingWebhookRotate(projectId, hookId), {}),
+    api.post<{ data: IncomingWebhook }>(
+      endpoints.projects.incomingWebhookRotate(projectId, hookId),
+      {},
+    ),
 
   remove: (projectId: string, hookId: string) =>
     api.delete<{ data: { ok: true } }>(endpoints.projects.incomingWebhook(projectId, hookId)),

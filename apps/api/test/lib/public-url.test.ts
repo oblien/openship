@@ -7,7 +7,7 @@ const { mockEnv, mockRuntimeTarget } = vi.hoisted(() => ({
   mockEnv: { OPENSHIP_PUBLIC_URL: undefined as string | undefined },
   mockRuntimeTarget: { api: "http://localhost:4000", dashboard: "http://localhost:3001" },
 }));
-vi.mock("../../src/config/env", () => ({
+vi.mock("@repo/platform/engine/config/env", () => ({
   env: mockEnv,
   runtimeTarget: mockRuntimeTarget,
   // public-url.ts reads localDashboardUrl for resolveDashboardPublicUrl's fallback.
@@ -22,7 +22,7 @@ import {
   resolveAuthBaseUrl,
   requestApiPublicUrl,
   requestPublicOrigin,
-} from "../../src/lib/public-url";
+} from "@repo/platform/engine/lib/public-url";
 
 afterEach(() => {
   mockEnv.OPENSHIP_PUBLIC_URL = undefined;
@@ -107,6 +107,13 @@ describe("requestApiPublicUrl (URLs handed back to the caller)", () => {
 });
 
 describe("domainWebhookUrl (per-project domain strategy)", () => {
+  it("keeps the provider identity for shared and custom-domain deliveries", () => {
+    expect(sharedWebhookUrl("gitlab")).toMatch(/\/api\/webhooks\/gitlab$/);
+    expect(domainWebhookUrl("hooks.example.com", "https", "gitlab")).toBe(
+      "https://hooks.example.com/_openship/hooks/gitlab",
+    );
+  });
+
   it("builds the /_openship/hooks callback, https by default", () => {
     expect(domainWebhookUrl("hooks.example.com")).toBe(
       "https://hooks.example.com/_openship/hooks/github",

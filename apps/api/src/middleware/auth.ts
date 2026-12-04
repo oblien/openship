@@ -1,13 +1,17 @@
+import { withMailDatabaseTenant } from "@repo/platform/engine/modules/mail/tenant-session";
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { Context, Next } from "hono";
 import { randomUUID } from "node:crypto";
-import { repos } from "@repo/db";
-import { auth } from "../lib/auth";
-import { env, trustedOrigins } from "../config/env";
+import { repos, type PublicPersonalAccessToken } from "@repo/db";
+import { MAIL_SEND_PATH, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
+import { SDK_SCOPE_HEADER, ValidationError } from "@repo/contracts";
+import { auth } from "@repo/platform/engine/lib/auth";
+import { env, trustedOrigins } from "@repo/platform/engine/config/env";
 import { ensureLocalUser } from "../lib/local-user";
 import { resolveActiveOrganizationId } from "./active-organization";
 import { zeroAuthAllowed } from "./zero-auth-guard";
-import { hashPatToken } from "../lib/pat";
-import { isPatToken, parseBearerToken } from "../lib/bearer";
+import { hashPatToken, LEGACY_MAIL_PAT_PREFIX, patPrefix } from "@repo/platform/engine/lib/pat";
+import { parseBearerToken } from "../lib/bearer";
 import {
   buildRequestContext,
   type PrincipalKind,
@@ -125,15 +129,20 @@ async function finishBearer(
   boundOrg: string | null,
   patScope: { tokenId: string; scoped: boolean } | undefined,
   principalKind: PrincipalKind,
-): Promise<typeof PAT_HANDLED> {
-  await applyAuthedRequest(
+  readOnly: boolean,
+): Promise<Response | typeof PAT_HANDLED> {
+  const applied = await applyAuthedRequest(
     c,
     user,
     { id: principalId, activeOrganizationId: boundOrg },
     "bearer",
     patScope,
     principalKind,
+    { organizationId: boundOrg, readOnly },
   );
+  if (!applied) {
+    return c.json({ error: "Invalid or expired access token", code: "INVALID_TOKEN" }, 401);
+  }
   await next();
   return PAT_HANDLED;
 }
@@ -169,35 +178,57 @@ export interface ResolvedBearer {
   principalId: string;
 }
 
+function patIdentity(pat: PublicPersonalAccessToken, organizationId = pat.organizationId): ResolvedBearer {
+  return {
+    kind: "pat",
+    userId: pat.userId,
+    organizationId,
+    scoped: pat.scoped,
+    readOnly: pat.readOnly,
+    tokenId: pat.id,
+    hasBinding: true,
+    principalId: `pat:${pat.id}`,
+  };
+}
+
+async function resolveMailBearer(c: Context, token: string): Promise<ResolvedBearer | null> {
+  const grant = await repos.managedMail.tenantAccess(hashPatToken(token));
+  if (!grant?.parentId || grant.namespace !== c.req.param("mailTenant") ||
+      grant.serverId !== c.req.param("serverId") || grant.serviceId !== c.req.header(MAIL_SERVICE_HEADER)) return null;
+  const parent = await repos.personalAccessToken.findById(grant.parentId);
+  if (!parent || parent.revokedAt || (parent.expiresAt && parent.expiresAt.getTime() <= Date.now()) ||
+      (parent.organizationId && parent.organizationId !== grant.organizationId) ||
+      (parent.scoped && !parent.organizationId)) return null;
+  return patIdentity(parent, grant.organizationId);
+}
+
 /**
  * Resolve a bearer token to its identity — or null if it isn't a recognized /
  * valid credential (the caller decides 401-vs-fall-through by kind). A PAT
- * resolves via its hashed row; an OAuth MCP token via `getMcpSession` + its
+ * resolves via its hashed row; an OAuth MCP token via the issued-token receipt + its
  * consent binding (no binding → deny-all posture). Pure lookup, no side effects.
  */
 export async function resolveBearerIdentity(
   token: string,
   headers: Headers,
+  forMailSubmission = false,
 ): Promise<ResolvedBearer | null> {
-  if (isPatToken(token)) {
-    const pat = await repos.personalAccessToken.findActiveByHash(hashPatToken(token));
-    if (!pat) return null;
-    return {
-      kind: "pat",
-      userId: pat.userId,
-      organizationId: pat.organizationId,
-      scoped: pat.scoped,
-      readOnly: pat.readOnly,
-      tokenId: pat.id,
-      hasBinding: true,
-      principalId: `pat:${pat.id}`,
-    };
+  const prefix = patPrefix(token);
+  if (prefix) {
+    if (prefix === LEGACY_MAIL_PAT_PREFIX && !forMailSubmission) return null;
+    const pat = await repos.personalAccessToken.findActiveByHash(
+      hashPatToken(token), forMailSubmission ? "mail-submission" : "platform",
+    );
+    if (!pat || (forMailSubmission && (!pat.scoped || !pat.organizationId))) return null;
+    return patIdentity(pat);
   }
+  if (forMailSubmission) return null;
 
-  let session: Awaited<ReturnType<typeof auth.api.getMcpSession>>;
+  let session: Awaited<ReturnType<typeof repos.oauth.findAccessToken>>;
   try {
-    session = await auth.api.getMcpSession({ headers });
-  } catch {
+    session = await repos.oauth.findAccessToken(token);
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "api/middleware/auth");
     return null; // not an OAuth token (or introspection failed)
   }
   if (!session) return null;
@@ -206,7 +237,10 @@ export async function resolveBearerIdentity(
   // row keyed by (user, client), written at consent. No binding → the token
   // never passed consent → DENY EVERYTHING (a scoped principal with a grant key
   // that has no rows), rather than fall through to the user's full role.
-  const binding = await repos.personalAccessToken.findOAuthBinding(session.userId, session.clientId);
+  const binding = await repos.personalAccessToken.findOAuthBinding(
+    session.userId,
+    session.clientId,
+  );
   return {
     kind: "oauth",
     userId: session.userId,
@@ -231,10 +265,20 @@ export async function resolveBearerIdentity(
  * Returns null (not a bearer / fall through), an error Response, or PAT_HANDLED
  * after a successful auth + next().
  */
-async function tryBearerAuth(c: Context, next: Next): Promise<Response | typeof PAT_HANDLED | null> {
+async function tryBearerAuth(
+  c: Context,
+  next: Next,
+): Promise<Response | typeof PAT_HANDLED | null> {
   const token = parseBearerToken(c);
-  if (!token) return null; // no Authorization: Bearer → session path
-  const isPat = isPatToken(token);
+  const mailCredential = token?.startsWith(MAIL_TENANT_TOKEN_PREFIX) ?? false;
+  const tenantRoute = c.req.routePath.startsWith("/api/mail/tenants/:mailTenant/admin/:serverId/");
+  if (tenantRoute !== mailCredential || (mailCredential && env.CLOUD_MODE))
+    return c.json({ error: "Invalid credential for this mail route" }, 401);
+  const submission = c.req.method === "POST" && c.req.routePath === "/api" + MAIL_SEND_PATH;
+  const isPat = mailCredential || !!(token && patPrefix(token));
+  if (submission && (!env.CLOUD_MODE || !isPat))
+    return c.json({ error: "Cloud mail submission requires an email-scoped access token.", code: "MAIL_KEY_SCOPE" }, 401);
+  if (!token) return null;
 
   // Bearer is a CLI/API credential: from a browser-trusted origin a PAT is
   // rejected outright; an OAuth token falls through so the session path's F14
@@ -242,13 +286,16 @@ async function tryBearerAuth(c: Context, next: Next): Promise<Response | typeof 
   if (originIsBrowserTrusted(c)) {
     return isPat
       ? c.json(
-          { error: "Access tokens are not allowed from browser origins", code: "BEARER_NOT_ALLOWED_FROM_BROWSER" },
+          {
+            error: "Access tokens are not allowed from browser origins",
+            code: "BEARER_NOT_ALLOWED_FROM_BROWSER",
+          },
           401,
         )
       : null;
   }
 
-  const resolved = await resolveBearerIdentity(token, c.req.raw.headers);
+  const resolved = mailCredential ? await resolveMailBearer(c, token) : await resolveBearerIdentity(token, c.req.raw.headers, submission);
   if (!resolved) {
     // A PAT that didn't resolve is invalid; a non-PAT that didn't resolve isn't
     // an OAuth MCP token → let the session path try it.
@@ -258,7 +305,8 @@ async function tryBearerAuth(c: Context, next: Next): Promise<Response | typeof 
   }
 
   const user = await repos.user.findById(resolved.userId);
-  if (!user) return c.json({ error: "Invalid or expired access token", code: "INVALID_TOKEN" }, 401);
+  if (!user)
+    return c.json({ error: "Invalid or expired access token", code: "INVALID_TOKEN" }, 401);
 
   const denied = enforceBoundOrgAndReadOnly(c, {
     boundOrg: resolved.organizationId,
@@ -269,24 +317,29 @@ async function tryBearerAuth(c: Context, next: Next): Promise<Response | typeof 
         ? "This access token is scoped to a different organization"
         : "This authorization is scoped to a different organization",
     readOnlyMessage:
-      resolved.kind === "pat" ? "This access token is read-only" : "This MCP authorization is read-only",
+      resolved.kind === "pat"
+        ? "This access token is read-only"
+        : "This MCP authorization is read-only",
   });
   if (denied) return denied;
 
   // Usage tracking only for a real token row (skip the synthetic unbound key).
   if (resolved.hasBinding) {
-    void repos.personalAccessToken.touchLastUsed(resolved.tokenId).catch(() => {});
+    void repos.personalAccessToken.touchLastUsed(resolved.tokenId).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "api/middleware/auth");
+    });
   }
 
   const patScope = resolved.scoped ? { tokenId: resolved.tokenId, scoped: true } : undefined;
   return finishBearer(
     c,
-    next,
+    mailCredential ? () => withMailDatabaseTenant(c.req.param("mailTenant")!, next) : next,
     user,
     resolved.principalId,
     resolved.organizationId,
     patScope,
     resolved.kind,
+    resolved.readOnly,
   );
 }
 
@@ -309,11 +362,8 @@ export async function authMiddleware(c: Context, next: Next) {
     // failure, etc.) MUST NOT silently fall through to the zero-auth
     // path. Return a 503 with a typed code so callers can distinguish
     // "no session" (cookie missing) from "session machinery broken".
-    console.error("[auth] getSession threw:", err);
-    return c.json(
-      { error: "Authentication service unavailable", code: "AUTH_UNAVAILABLE" },
-      503,
-    );
+    errorDiagnostics.error("api/middleware/auth", "[auth] getSession threw:", err);
+    return c.json({ error: "Authentication service unavailable", code: "AUTH_UNAVAILABLE" }, 503);
   }
 
   if (session) {
@@ -336,7 +386,7 @@ export async function authMiddleware(c: Context, next: Next) {
     // a browser cookie session — both flow through Better Auth's
     // getSession, but only Bearer carries the Authorization header.
     const sessionKind: SessionKind = hasBearerHeader(c) ? "bearer" : "cookie";
-    await applyAuthedRequest(
+    const applied = await applyAuthedRequest(
       c,
       session.user,
       session.session as {
@@ -345,6 +395,12 @@ export async function authMiddleware(c: Context, next: Next) {
       },
       sessionKind,
     );
+    // Better Auth can serve a signed/cached session whose user or membership was
+    // removed by a wipe import. Treat it as stale authentication; never continue
+    // into permission/route handlers without a RequestContext.
+    if (!applied) {
+      return c.json({ error: "Unauthorized", code: "SESSION_STALE" }, 401);
+    }
     return next();
   }
 
@@ -355,14 +411,21 @@ export async function authMiddleware(c: Context, next: Next) {
   const gate = await zeroAuthAllowed(c);
   if (!gate.ok) {
     if (!gate.reason.startsWith("authMode=")) {
-      console.warn(`[auth] zero-auth refused: ${gate.reason}`);
+      errorDiagnostics.warn("api/middleware/auth", `[auth] zero-auth refused: ${gate.reason}`);
     }
     return c.json({ error: "Unauthorized" }, 401);
   }
 
   const user = await ensureLocalUser();
-  c.set("session", { id: "zero-auth", userId: user.id });
-  await applyAuthedRequest(c, user, { id: "zero-auth" }, "zero-auth");
+  const applied = await applyAuthedRequest(
+    c,
+    user,
+    { id: "zero-auth", userId: user.id },
+    "zero-auth",
+  );
+  if (!applied) {
+    return c.json({ error: "Unauthorized", code: "AUTH_CONTEXT_UNAVAILABLE" }, 401);
+  }
   return next();
 }
 
@@ -381,34 +444,41 @@ export async function authMiddleware(c: Context, next: Next) {
 async function applyAuthedRequest(
   c: Context,
   user: { id: string; email?: string | null; name?: string | null },
-  session:
-    | { id?: string; activeOrganizationId?: string | null }
-    | null,
+  session: { id?: string; userId?: string; activeOrganizationId?: string | null } | null,
   sessionKind: SessionKind,
   patScope?: { tokenId: string; scoped: boolean },
   principalKind?: PrincipalKind,
-): Promise<void> {
-  c.set("user", user);
-  if (session && sessionKind !== "zero-auth") c.set("session", session);
-  const orgId = await resolveActiveOrganizationId(
-    user.id,
-    session?.activeOrganizationId ?? null,
-  );
-  if (orgId) c.set("activeOrganizationId", orgId);
-
-  // Build the RequestContext. If the user has no org membership yet
-  // (brand-new signup, mid-provisioning) we skip ctx — downstream
-  // handlers that call getRequestContext will get a clear error
-  // pointing at the missing org, which is correct behavior: org-bound
-  // routes shouldn't have run anyway.
-  if (!orgId) return;
+  credential?: { organizationId: string | null; readOnly: boolean },
+): Promise<boolean> {
+  const scopeHeader = c.req.header(SDK_SCOPE_HEADER)?.trim().toLowerCase();
+  if (scopeHeader !== undefined && scopeHeader !== "fixed") {
+    throw new ValidationError(`${SDK_SCOPE_HEADER} must be 'fixed' when provided`);
+  }
+  const fixedScope = scopeHeader === "fixed";
+  const requestedOrg = c.req.header("X-Organization-Id")?.trim();
+  if (fixedScope && !requestedOrg) {
+    throw new ValidationError("X-Organization-Id is required for fixed organization scope");
+  }
+  // A credential binding is not a UX default. If that membership disappeared,
+  // fail authentication instead of falling back to another organization.
+  const orgId =
+    credential?.organizationId ??
+    (fixedScope && requestedOrg
+      ? requestedOrg
+      : await resolveActiveOrganizationId(user.id, session?.activeOrganizationId ?? null));
+  if (!orgId) return false;
 
   const membership = await repos.member.find(orgId, user.id);
   // Zero-auth's synthetic user is owner of its personal org via
-  // provisionUser, so this lookup succeeds there too. If it doesn't,
-  // we still skip ctx rather than crash — better-auth-shield and
-  // other middlewares will reject the request appropriately.
-  if (!membership) return;
+  // provisionUser, so this lookup succeeds there too. Any authenticated
+  // principal without a current membership is stale and must fail here.
+  if (!membership) return false;
+
+  // Publish the legacy fields only once all context invariants hold. A stale
+  // session must not leave a half-authenticated request behind.
+  c.set("user", user);
+  if (session) c.set("session", session);
+  c.set("activeOrganizationId", orgId);
 
   // A scoped PAT acts as a restricted principal whose grants come from the
   // token (permission.assert / github-access read them via tokenScope), so
@@ -434,10 +504,13 @@ async function applyAuthedRequest(
       sessionKind,
       principalKind: principalKind ?? null,
       tokenScope: patScope?.scoped ? { tokenId: patScope.tokenId } : null,
+      credential: credential ?? null,
+      scopeMode: fixedScope ? "fixed" : "resource",
       clientIp,
       userAgent,
-      traceId: randomUUID(),
+      traceId: c.get("diagnosticTraceId") ?? c.get("diagnosticRequestId") ?? randomUUID(),
       hono: c,
     }),
   );
+  return true;
 }
