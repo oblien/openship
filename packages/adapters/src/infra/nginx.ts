@@ -168,7 +168,7 @@ const PROXY_HEADERS = `proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $openship_fwd_proto;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection $openship_connection;
         proxy_pass_header X-Accel-Buffering;`;
 
 /**
@@ -200,7 +200,11 @@ const PROXY_HEADERS = `proxy_set_header Host $host;
  * was https) — it can't affect anyone else's traffic, and it could simply have
  * used https to begin with.
  */
-const FORWARD_VARS = `    set $openship_fwd_proto $scheme;
+const FORWARD_VARS = `    set $openship_connection close;
+    if ($http_upgrade != "") {
+        set $openship_connection upgrade;
+    }
+    set $openship_fwd_proto $scheme;
     set $openship_redirect_https 1;
     if ($http_x_forwarded_proto = "https") {
         set $openship_fwd_proto https;
@@ -227,8 +231,9 @@ const FORWARD_VARS = `    set $openship_fwd_proto $scheme;
  *     edge, is a page branded for a third party on the operator's own domain (#556).
  * 4 — explicit static SPA fallback with isolated custom 404 handling.
  * 5 — neutral default error pages and optional per-route maintenance/pages.
+ * 6 — only request an upstream protocol upgrade when the client asks for one.
  */
-export const VHOST_GENERATION = 5;
+export const VHOST_GENERATION = 6;
 
 /** Marker line carrying {@link VHOST_GENERATION}, matched by {@link readVhostGeneration}. */
 const GENERATION_MARKER = `# openship-vhost-gen: ${VHOST_GENERATION}`;

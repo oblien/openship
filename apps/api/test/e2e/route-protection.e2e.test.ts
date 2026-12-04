@@ -212,6 +212,9 @@ describeDockerE2E("password-protected routes through the real edge", () => {
       listen 127.0.0.1:39482;
       header_filter_by_lua_block { }
       body_filter_by_lua_block { }
+      location = /api/connection {
+        return 200 "$http_connection|$http_upgrade";
+      }
       location = /api/authorization {
         content_by_lua_block { ngx.print((ngx.var.http_authorization or "none") .. "|" .. (ngx.var.http_cookie or "none")) }
       }
@@ -300,6 +303,14 @@ describeDockerE2E("password-protected routes through the real edge", () => {
         await container.remove({ force: true, v: true });
       }
     }
+  });
+
+  it("sends the upstream upgrade header only for protocol upgrades", async () => {
+    const options = { host: "public.test" };
+    expect((await ask("/api/connection", options)).body).toBe("close|");
+    expect((await ask("/api/connection", {
+      ...options, headers: { Connection: "Upgrade", Upgrade: "websocket" },
+    })).body).toBe("upgrade|websocket");
   });
 
   it.each([0, 10001])("reloads private configs owned by UID %i with unprivileged workers", async (uid) => {
