@@ -982,6 +982,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
         packageManager?: string | null;
         buildImage?: string | null;
         installCommand?: string | null;
+        runtimeInstallCommand?: string | null;
         buildCommand?: string | null;
         startCommand?: string | null;
         outputDirectory?: string | null;
@@ -1026,6 +1027,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
           packageManager: app.packageManager ?? null,
           buildImage: app.buildImage ?? null,
           installCommand: app.installCommand ?? null,
+          runtimeInstallCommand: app.runtimeInstallCommand?.trim() || null,
           buildCommand: app.buildCommand ?? null,
           startCommand: app.startCommand ?? null,
           outputDirectory: app.outputDirectory ?? null,

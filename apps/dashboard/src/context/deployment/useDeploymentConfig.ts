@@ -295,6 +295,7 @@ function buildPreparedOptions(response: PrepareProjectResponse): DeploymentConfi
   return {
     buildCommand: response.buildCommand ?? "",
     installCommand: response.installCommand ?? "",
+    runtimeInstallCommand: response.runtimeInstallCommand ?? "",
     outputDirectory: response.outputDirectory ?? "",
     productionPaths: response.productionPaths.join(", "),
     startCommand: response.startCommand ?? "",
@@ -401,6 +402,7 @@ function buildSavedProjectResponse(
     packageManager: s.packageManager ?? project.packageManager ?? "npm",
     buildCommand: s.buildCommand ?? "",
     installCommand: s.installCommand ?? "",
+    runtimeInstallCommand: s.runtimeInstallCommand ?? "",
     startCommand: s.startCommand ?? "",
     buildImage: s.buildImage ?? "",
     outputDirectory: s.outputDirectory ?? "",
@@ -417,6 +419,7 @@ function buildSavedProjectResponse(
     packageManager: project.packageManager || "npm",
     buildCommand: opts.buildCommand ?? "",
     installCommand: opts.installCommand ?? "",
+    runtimeInstallCommand: opts.runtimeInstallCommand ?? "",
     startCommand: opts.startCommand ?? "",
     buildImage: project.buildImage || "node:22",
     runtimeVersion: project.runtimeVersion ?? null,
@@ -572,6 +575,7 @@ function resolvePreparedRuntimeConfig(
     options: {
       buildCommand: project?.buildCommand ?? response.buildCommand ?? "",
       installCommand: project?.installCommand ?? response.installCommand ?? "",
+      runtimeInstallCommand: project?.runtimeInstallCommand ?? response.runtimeInstallCommand ?? "",
       outputDirectory: project?.outputDirectory ?? response.outputDirectory ?? "",
       productionPaths: project?.productionPaths ?? response.productionPaths.join(", "),
       startCommand: project?.startCommand ?? response.startCommand ?? "",

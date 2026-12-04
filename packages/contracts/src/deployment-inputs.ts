@@ -8,7 +8,7 @@ import { ComposeRevisionSchema } from "./compose-review";
 import { Type, type Static } from "@sinclair/typebox";
 import { OwnerRepoParams } from "./github-inputs";
 import { CreateDeploymentSchema } from "./deployments";
-import { CloudResourceTierEnum, NO_TRAVERSAL_PATTERN } from "./project-inputs";
+import { CloudResourceTierEnum, MonorepoSubAppFieldsSchema, NO_TRAVERSAL_PATTERN } from "./project-inputs";
 import { SourceScanOptionsSchema } from "./env-reveal";
 import { ListDeploymentsSchema } from "./deployment-resources";
 
@@ -101,6 +101,7 @@ export const BuildServiceInput = Type.Object({
   enabled: Type.Optional(Type.Boolean()),
   rootDirectory: Type.Optional(Type.String({ pattern: NO_TRAVERSAL_PATTERN })),
   installCommand: Type.Optional(Type.String()),
+  runtimeInstallCommand: MonorepoSubAppFieldsSchema.runtimeInstallCommand,
   buildCommand: Type.Optional(Type.String()),
   startCommand: Type.Optional(Type.String()),
   outputDirectory: Type.Optional(Type.String()),

@@ -253,6 +253,7 @@ export interface DeploymentConfigSnapshot {
   runtimeImage: string;
   packageManager: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   buildCommand: string;
   outputDirectory: string;
   productionPaths: string[];
@@ -521,6 +522,7 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
     ...(runtime && { runtimeVersion: runtime.runtimeVersion, buildImage: runtime.buildImage, runtimeImage: runtime.runtimeImage }),
     packageManager: project.packageManager!,
     installCommand: project.installCommand!,
+    ...(project.runtimeInstallCommand && { runtimeInstallCommand: project.runtimeInstallCommand }),
     buildCommand: project.buildCommand!,
     outputDirectory: project.outputDirectory!,
     productionPaths: parseProductionPaths(project.productionPaths, project.framework),

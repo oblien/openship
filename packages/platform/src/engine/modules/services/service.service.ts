@@ -708,6 +708,7 @@ export async function createService(
       // Monorepo sub-app fields - null for compose rows (the schema invariant).
       rootDirectory: kind === "monorepo" ? trimOrNull(data.rootDirectory) : null,
       installCommand: kind === "monorepo" ? trimOrNull(data.installCommand) : null,
+      runtimeInstallCommand: kind === "monorepo" ? trimOrNull(data.runtimeInstallCommand) : null,
       buildCommand: kind === "monorepo" ? trimOrNull(data.buildCommand) : null,
       startCommand: kind === "monorepo" ? trimOrNull(data.startCommand) : null,
       outputDirectory: kind === "monorepo" ? trimOrNull(data.outputDirectory) : null,
@@ -901,6 +902,7 @@ export async function updateService(
   for (const key of [
     "rootDirectory",
     "installCommand",
+    "runtimeInstallCommand",
     "buildCommand",
     "startCommand",
     "outputDirectory",

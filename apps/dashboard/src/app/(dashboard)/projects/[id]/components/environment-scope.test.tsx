@@ -437,6 +437,18 @@ describe("permanent configuration ownership", () => {
     expect(host.querySelector('a[href$="/application/settings"]')).toBeNull();
   });
 
+  it("edits the generated image install step from the app’s advanced settings", async () => {
+    api.setOptions.mockResolvedValue({ success: true, data: { ...saved, runtimeMode: "docker", runtimeInstallCommand: "apk add curl" } });
+    await mountProject("nextjs", <ApplicationSettingsForm />, { options, runtimeMode: "docker" });
+    await act(async () => button("Advanced").click());
+    const input = host.querySelector<HTMLInputElement>('input[id$="-runtimeInstallCommand"]');
+    expect(input).not.toBeNull();
+    await editInput(input!, "apk add curl");
+    await act(async () => button("Save").click());
+    expect(api.setOptions).toHaveBeenCalledExactlyOnceWith("project", { runtimeInstallCommand: "apk add curl" });
+    expect(button("Save").disabled).toBe(true);
+  });
+
   it("saves only edited app configuration inline without touching environment or deploying", async () => {
     api.setOptions.mockResolvedValue({ success: true, data: { ...saved, buildCommand: "bun run build:production" } });
     await mountProject("nextjs", <ApplicationSettingsForm />, { options, runtimeMode: "bare" });

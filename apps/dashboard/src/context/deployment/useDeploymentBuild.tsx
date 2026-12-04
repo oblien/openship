@@ -798,6 +798,7 @@ export function useDeploymentBuild(
             runtimeVersion: config.runtimeVersion,
             runtimeImage: config.runtimeImage,
             installCommand: config.options.installCommand,
+            runtimeInstallCommand: config.options.runtimeInstallCommand,
             buildCommand: config.options.buildCommand,
             startCommand: config.options.startCommand,
             releaseCommands: config.releaseCommands,
@@ -874,6 +875,7 @@ export function useDeploymentBuild(
         outputDirectory: config.options.outputDirectory || undefined,
         productionPaths: config.options.productionPaths || undefined,
         installCommand: config.options.installCommand,
+        runtimeInstallCommand: config.options.runtimeInstallCommand,
         startCommand: config.options.startCommand,
         rootDirectory: config.options.rootDirectory,
         // Always sent, never omitted: the API normalizes blank to NULL, so this
@@ -1393,6 +1395,7 @@ export function useDeploymentBuild(
               outputDirectory: apiConfig.outputDirectory || prev.options.outputDirectory,
               productionPaths: apiConfig.productionPaths || prev.options.productionPaths,
               installCommand: apiConfig.installCommand || prev.options.installCommand,
+              runtimeInstallCommand: apiConfig.runtimeInstallCommand ?? "",
               startCommand: apiConfig.startCommand || prev.options.startCommand,
               productionPort: apiHasServer
                 ? (normalizedEndpoints[0]?.port || prev.options.productionPort)

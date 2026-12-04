@@ -99,6 +99,7 @@ export function projectServicesToDeployableServices(
       publicEndpoints: (s.publicEndpoints as DeployableService["publicEndpoints"]) ?? undefined,
       rootDirectory: s.rootDirectory ?? undefined,
       installCommand: s.installCommand ?? undefined,
+      runtimeInstallCommand: s.runtimeInstallCommand ?? undefined,
       buildCommand: s.buildCommand ?? undefined,
       startCommand: s.startCommand ?? undefined,
       outputDirectory: s.outputDirectory ?? undefined,

@@ -137,6 +137,8 @@ export interface BuildConfig {
   refreshBaseImages?: boolean;
   /** Shell command to install dependencies */
   installCommand: string;
+  /** Shell command baked into the generated runtime image before application files are copied. */
+  runtimeInstallCommand?: string;
   /**
    * Monorepo-only: shell command run ONCE at the workspace root after
    * the repo is cloned, before any per-service build runs. Use for any

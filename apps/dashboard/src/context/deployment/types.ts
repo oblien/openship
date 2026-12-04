@@ -48,6 +48,7 @@ export interface MonorepoAppConfig {
   buildImage: string;
   rootDirectory: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   buildCommand: string;
   startCommand: string;
   outputDirectory: string;
@@ -313,6 +314,7 @@ export interface DeploymentOptions {
   outputDirectory: string;
   productionPaths: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   productionPort: string;
   rootDirectory: string;

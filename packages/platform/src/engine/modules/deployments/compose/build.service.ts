@@ -31,6 +31,7 @@ import {
 import * as sessionManager from "../session-manager";
 import { pinnedImageForService } from "../pinned-artifacts";
 import { newerThanRestoredRelease } from "./project-services";
+import { isMaterializedAppRow } from "../../services/materialized-app-row";
 import {
   serviceKind,
   isStaticService,
@@ -476,6 +477,9 @@ export async function buildComposeImages(opts: {
 }): Promise<ComposeBuildImagesResult> {
   const services = await repos.service.listByProject(opts.project.id);
   const enabled = services.filter((service) => service.enabled);
+  // Only the materialized primary app inherits the project hook. Separate apps
+  // can use different distributions; run only the hook frozen for that app.
+  const runtimeInstalls = new Map(opts.snapshot.composeServices?.map(service => [service.name, service.runtimeInstallCommand]));
   const serviceNames = new Set(enabled.map((service) => service.name));
   const buildDnsDiagnostics = new Map<string, ServiceBuildDnsDiagnostics>();
   const imageRefs = new Map<string, string>();
@@ -859,6 +863,8 @@ export async function buildComposeImages(opts: {
               }),
               rootDirectory: context,
               port: resolveServicePort(service, opts.snapshot.port) ?? opts.snapshot.port,
+              runtimeInstallCommand: runtimeInstalls.get(service.name) ??
+                (isMaterializedAppRow(opts.project, service) ? opts.snapshot.runtimeInstallCommand : undefined),
               // A static sub-app (no start command) serves FILES; a server sub-app
               // runs its start command. Derived from framework + start command.
               //

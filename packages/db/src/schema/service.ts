@@ -170,6 +170,7 @@ export const service = pgTable(
     rootDirectory: text("root_directory"),
     /** Per-app install command (run after the shared workspace install). Null for compose. */
     installCommand: text("install_command"),
+    runtimeInstallCommand: text("runtime_install_command"),
     /** Per-app build command. Null for compose. */
     buildCommand: text("build_command"),
     /** Per-app start command - what the long-running workload runs. Null for compose. */

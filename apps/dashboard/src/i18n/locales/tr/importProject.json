@@ -39,6 +39,8 @@
     "portHint": "Konteynerinizin dışa açtığı port (EXPOSE veya CMD komutundan)"
   },
   "buildSettings": {
+    "runtimeInstallCommandLabel": "Çalışma zamanı imajı kurulum komutu",
+    "runtimeInstallCommandDesc": "Derleme sırasında, uygulama dosyaları kopyalanmadan önce sistem araçlarını son imaja kurar.",
     "installCommandLabel": "Yükleme Komutu",
     "installCommandDesc": "Bağımlılıkları yükleme komutu",
     "buildCommandLabel": "Derleme Komutu",
