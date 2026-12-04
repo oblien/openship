@@ -658,7 +658,7 @@ it("scopes an OpenShip application key to submission, its workspace and one veri
     expect.objectContaining({ resourceType: "mail_sender", resourceId: domain.id, permissions: ["write"] }),
   ]);
   const auth = { Authorization: "Bearer " + issued.key };
-  const input = { from: "hello@team.test", to: ["client@example.test"], subject: "Welcome", text: "Hello", idempotencyKey: "welcome-01" };
+  const input = { from: "hello@team.test", fromName: "Zoë from Support", to: ["client@example.test"], subject: "Welcome", text: "Hello", idempotencyKey: "welcome-01" };
   function submit(body: object, headers = auth) {
     return app.request("/api/mail/send", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
   }
@@ -669,6 +669,9 @@ it("scopes an OpenShip application key to submission, its workspace and one veri
   expect((await call(other, "/sending/keys/" + issued.id, undefined, "DELETE")).status).toBe(404);
   expect((await submit({ ...input, from: "hello@sub.team.test" })).status).toBe(403);
   expect((await submit({ ...input, namespace: "external" })).status).toBe(400);
+  for (const fromName of ["", "   ", "Support\nTeam", "Support Team\r", "x".repeat(129)]) {
+    expect((await submit({ ...input, fromName })).status).toBe(400);
+  }
   expect((await submit({ ...input, text: undefined })).status).toBe(400);
   expect((await submit({ ...input, bcc: Array(50).fill(input.to[0]) })).status).toBe(400);
   expect((await submit({ ...input, to: [] })).status).toBe(400);

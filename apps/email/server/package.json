@@ -39,7 +39,7 @@
     "mindwire": "0.1.61",
     "nanoid": "^5.1.16",
     "nodemailer": "^10.5.0",
-    "oblien": "4.2.0",
+    "oblien": "4.3.0",
     "sanitize-html": "^2.18.1",
     "string-strip-html": "^13.4.12",
     "superjson": "^2.2.2",
