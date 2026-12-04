@@ -9,12 +9,17 @@ export const STANDARD = resolveStandard("en");
 export const CURRENCY_LD = "USD";
 export type CloudPlan = BillingPlans["plans"][number];
 export type PricedPlan = CloudPlan & { price: { monthly: number; annual: number | null } };
+
+export type MailPricing = NonNullable<BillingPlans["mail"]>;
+
 export interface CloudPricing {
   available: boolean;
   annual: BillingPlans["annual"];
   tiers: PricedPlan[];
+  freeTier?: CloudPlan;
   customTiers: CloudPlan[];
   management?: BillingPlans["management"];
+  mail?: MailPricing;
 }
 
 /** A single public catalog feeds checkout, the dashboard, and marketing.
@@ -43,6 +48,8 @@ export const getCloudPricing = cache(async (locale: AppLocale = "en"): Promise<C
       available: tiers.length > 0,
       annual: data.annual,
       management: data.management,
+      mail: data.mail,
+      freeTier: data.plans.find((plan) => plan.id === "free"),
       tiers,
       customTiers: data.plans.filter((plan) => plan.price.monthly === null),
     };

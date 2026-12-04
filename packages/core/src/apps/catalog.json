@@ -36,7 +36,7 @@
             "description": "Use a browser client alongside your email apps."
           }
         ],
-        "article": "## Mail on a domain you control\n\nOpenship Mail combines SMTP, IMAP, mailbox administration, and webmail. Run your own mailboxes, or keep an existing provider and deploy the webmail client separately.\n\nThis entry opens the dedicated mail setup flow. Mail-server provisioning is available through desktop or self-hosted Openship; the Cloud mail console is not available yet.\n\n## More than a web application\n\nMail needs a suitable host, mail DNS records, and reverse DNS alongside a working web address. Setup guides the server and domain configuration. The console manages accounts, certificates, and health afterwards.\n\nStart with the [mail overview](/mail) and [mail API documentation](/docs/api/mail)."
+        "article": "## Mail on a domain you control\n\nOpenShip Mail is available on OpenShip Cloud. Open **Emails** in your Cloud dashboard to set up shared mailboxes, provision a dedicated mail server on its own VM, or use the Sending API to send from your app without hosting an inbox.\n\nThe catalog setup opens **Emails** when you choose to run a mail server. If another provider already hosts your mailboxes, choose the webmail option to connect that provider instead.\n\n## Running mail on your own server\n\nWith OpenShip Desktop or a self-hosted instance, you can provision mail on a server you control. Setup guides you through the host and DNS configuration, including reverse DNS. Use the mail console to manage accounts, certificates, and server health.\n\nSee the [email plans](/email) or [Sending API documentation](/docs/api/mail)."
       }
     },
     {
@@ -2446,7 +2446,8 @@
           ],
           "exposed": true,
           "environment": {
-            "MINIO_BROWSER_REDIRECT_URL": "{{publicUrl:minio}}"
+            "MINIO_BROWSER_REDIRECT": "false",
+            "MINIO_BROWSER_REDIRECT_URL": "{{publicUrl:minio:9001}}"
           },
           "secretEnv": [
             "MINIO_ROOT_PASSWORD"
@@ -4335,14 +4336,18 @@
       "services": [
         {
           "name": "webmail",
-          "image": "ghcr.io/oblien/openship-webmail:latest",
+          "image": "ghcr.io/oblien/openship-webmail:webmail-929501c2",
+          "secretEnv": [
+            "OPENSHIP_SENDING_KEY"
+          ],
           "exposedPort": 4080,
           "exposed": true,
           "volumes": [
             "webmail_data:/data"
           ],
           "environment": {
-            "TRUSTED_ORIGINS": "{{publicUrl:webmail}}"
+            "TRUSTED_ORIGINS": "{{publicUrl:webmail}}",
+            "TRUST_PROXY": "true"
           },
           "restart": "unless-stopped"
         }
@@ -4361,6 +4366,14 @@
           "service": "webmail",
           "label": "Branding admin token",
           "help": "Auto-generated. Lets Openship write this webmail's white-label login page (logo, name, colors) over its admin API. Nothing else accepts it.",
+          "generate": "secret",
+          "secret": true
+        },
+        {
+          "key": "OPENSHIP_SENDING_ADMIN_TOKEN",
+          "service": "webmail",
+          "label": "Sending configuration token",
+          "help": "Authenticates managed sending configuration from the mail control plane.",
           "generate": "secret",
           "secret": true
         }
@@ -4417,6 +4430,25 @@
               "placeholder": "587",
               "advanced": true,
               "installStep": true,
+              "requiresRedeploy": true
+            },
+            {
+              "key": "OPENSHIP_SENDING_KEY",
+              "service": "webmail",
+              "label": "OpenShip sending API key",
+              "help": "Create a send-only key for your domain in Emails → Sending and set the IMAP host above. This app can then send text and HTML email through OpenShip.",
+              "type": "password",
+              "secret": true,
+              "installStep": true,
+              "requiresRedeploy": true
+            },
+            {
+              "key": "OPENSHIP_SENDING_NAMESPACE",
+              "service": "webmail",
+              "label": "Legacy sending namespace",
+              "help": "Only required for installations using a legacy provider key.",
+              "type": "text",
+              "advanced": true,
               "requiresRedeploy": true
             }
           ]

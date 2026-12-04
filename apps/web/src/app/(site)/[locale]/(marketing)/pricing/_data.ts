@@ -87,7 +87,7 @@ export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
     {
       q: copy("Is managed email included?"),
       a: copy(
-        "Cloud resource pools host your applications; they do not provision a mail server. Managed email is coming soon. Self-hosted mail is available on your own server.",
+        "Paid compute plans include free shared mailboxes and a monthly sending allowance. See each plan card for the amounts. You can also buy email separately or host it on your own server.",
       ),
     },
     {

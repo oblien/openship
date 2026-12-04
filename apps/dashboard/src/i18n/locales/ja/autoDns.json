@@ -30,6 +30,7 @@
   "currentValue": "現在の値",
   "desiredValue": "新しい値",
   "checkAgain": "再確認",
+  "providerSetup": "DNS プロバイダーで設定",
   "manualSetup": "DNS を手動で設定",
   "recordsFailed": "DNS レコードを読み込めませんでした。再試行してください。",
   "connection": {

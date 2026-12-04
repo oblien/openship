@@ -1,9 +1,11 @@
 import { assertNoCloudBuildActivities } from "./cloud-build-activity.repo";
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { AppError, generateId } from "@repo/core";
+import { dedicatedVmNamespace } from "@repo/core/managed-mail";
 import type { Database, DatabaseTransaction } from "../client";
 import {
   cloudDockerWorkspace,
+  managedMailService,
   cloudWorkspace,
   cloudServerDeletion,
   project,
@@ -117,6 +119,15 @@ async function deleteWorkspaceRecords(tx: DatabaseTransaction, row: CloudWorkspa
   await tx.delete(cloudWorkspace).where(eq(cloudWorkspace.id, row.id));
 }
 
+async function insertWorkspace(tx: DatabaseTransaction, input: Pick<CloudWorkspace, "organizationId" | "name"> & { id?: string; namespace?: string }) {
+  const [workspace] = await tx.insert(cloudWorkspace).values({ ...input, id: input.id ?? generateId("cws") }).returning();
+  await tx.insert(servers).values({
+    organizationId: workspace!.organizationId, workspaceId: workspace!.id, name: workspace!.name,
+    sshHost: null, sshPort: null, sshUser: null,
+  });
+  return workspace!;
+}
+
 export function createCloudWorkspaceRepo(db: Database) {
   return {
     /** Only this control plane may recover its own interrupted host terminals. */
@@ -202,14 +213,35 @@ export function createCloudWorkspaceRepo(db: Database) {
         .orderBy(asc(cloudWorkspace.createdAt), asc(cloudWorkspace.id));
     },
     async create(input: Pick<CloudWorkspace, "organizationId" | "name"> & { id?: string }) {
-      return db.transaction(async (tx) => {
-        const [row] = await tx.insert(cloudWorkspace)
-          .values({ ...input, id: input.id ?? generateId("cws") }).returning();
-        await tx.insert(servers).values({
-          organizationId: input.organizationId, workspaceId: row!.id,
-          name: input.name, sshHost: null, sshPort: null, sshUser: null,
+      return db.transaction(tx => insertWorkspace(tx, input));
+    },
+    /** Publish the purchased host as a deployment destination in one transaction.
+     * A concurrent Apps install must never see an empty workspace and allocate another VM. */
+    async attachDedicatedMailVm(organizationId: string, serviceId: string, vmId: string, image: string) {
+      return db.transaction(async tx => {
+        const [mail] = await tx.select().from(managedMailService).where(and(
+          eq(managedMailService.id, serviceId), eq(managedMailService.organizationId, organizationId),
+          eq(managedMailService.placement, "dedicated"), eq(managedMailService.orderState, "funded"),
+          eq(managedMailService.cloudServerId, vmId),
+        )).for("update");
+        if (!mail?.order || !mail.billingNamespace || mail.shared)
+          throw new AppError("The dedicated VM does not belong to this mail order.", 409);
+        const namespace = dedicatedVmNamespace(mail.order, mail.billingNamespace);
+        const existing = await tx.query.cloudWorkspace.findFirst({ where: eq(cloudWorkspace.namespace, namespace) });
+        if (existing) {
+          const binding = await tx.query.cloudDockerWorkspace.findFirst({ where: eq(cloudDockerWorkspace.ownerWorkspaceId, existing.id) });
+          if (existing.organizationId !== organizationId || existing.remote || existing.deletionInProgress ||
+              binding?.workspaceId !== vmId || binding.namespace !== namespace)
+            throw new AppError("The Cloud destination belongs to a different host.", 409);
+          return existing;
+        }
+        const workspace = await insertWorkspace(tx, { organizationId, name: "OpenShip Mail", namespace });
+        await tx.insert(cloudDockerWorkspace).values({
+          ownerWorkspaceId: workspace.id, namespace, workspaceId: vmId,
+          provisionKey: mail.id, image,
+          resources: { cpuCores: mail.order.cpuCores, memoryMb: mail.order.memoryMB, diskMb: mail.order.diskGB * 1024 },
         });
-        return row!;
+        return workspace;
       });
     },
     /** Linking is idempotent and never copies a subscription or creates a VM. */

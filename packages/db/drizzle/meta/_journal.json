@@ -1632,6 +1632,90 @@
       "when": 1794373203000,
       "tag": "0232_project_icon_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 233,
+      "version": "7",
+      "when": 1795223436981,
+      "tag": "0233_git_provider_previews",
+      "breakpoints": true
+    },
+    {
+      "idx": 234,
+      "version": "7",
+      "when": 1795223437981,
+      "tag": "0234_git_webhook_delivery_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 235,
+      "version": "7",
+      "when": 1795223438981,
+      "tag": "0235_default_rollback_window",
+      "breakpoints": true
+    },
+    {
+      "idx": 236,
+      "version": "7",
+      "when": 1795223438982,
+      "tag": "0236_managed_mail_service",
+      "breakpoints": true
+    },
+    {
+      "idx": 237,
+      "version": "7",
+      "when": 1795223439981,
+      "tag": "0237_shared_mail_hosts",
+      "breakpoints": true
+    },
+    {
+      "idx": 238,
+      "version": "7",
+      "when": 1795223440981,
+      "tag": "0238_dedicated_mail_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1795223441981,
+      "tag": "0239_mail_plan_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 240,
+      "version": "7",
+      "when": 1795223442982,
+      "tag": "0240_mail_tenant_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 241,
+      "version": "7",
+      "when": 1795223443982,
+      "tag": "0241_mail_placement_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 242,
+      "version": "7",
+      "when": 1795223444982,
+      "tag": "0242_mail_sending_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 243,
+      "version": "7",
+      "when": 1795223445982,
+      "tag": "0243_dedicated_mail_installer_binding",
+      "breakpoints": true
+    },
+    {
+      "idx": 244,
+      "version": "7",
+      "when": 1795223446982,
+      "tag": "0244_mail_recipient_packs",
+      "breakpoints": true
     }
   ]
 }

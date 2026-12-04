@@ -9,6 +9,15 @@ function historyGroup(status: string): DeploymentHistoryFilter | undefined {
     .find((group) => (DEPLOYMENT_HISTORY_STATUSES[group] as readonly string[]).includes(status));
 }
 
+/**
+ * Openable URL for a deployment's `domain`. The API's `url` column already
+ * carries the scheme (`https://app.example.com`); older rows or callers may
+ * still hold a bare hostname, so only prefix `https://` when none is present.
+ */
+export function deploymentUrl(domain: string): string {
+  return /^[a-z][a-z\d+.-]*:\/\//i.test(domain) ? domain : `https://${domain}`;
+}
+
 export const mapRowToDeployment = (row: any): Deployment => {
   const statusMap: Record<string, Deployment["status"]> = {
     ready: "success",
@@ -36,6 +45,7 @@ export const mapRowToDeployment = (row: any): Deployment => {
     createdAt: row.createdAt,
     type: "git",
     environment: row.environment ?? "production",
+    gitProvider: row.meta?.gitProvider,
     owner: row.meta?.gitOwner,
     repo: row.meta?.gitRepo,
     branch: row.branch ?? undefined,

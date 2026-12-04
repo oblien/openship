@@ -74,7 +74,7 @@ const PROMPTS: PromptDef[] = [
     description: "Create a scoped specialist, delegate a task, inspect and continue its conversation, or prepare an incident-triggered automation.",
     build: (_args, ref) => [
       "The general OpenShip assistant manages the workspace. A saved agent is a specialist with instructions, an AI connection/model, and explicitly assigned resources. A task is one inspectable conversation. An automation is an event trigger that starts a fresh task, not another execution engine.",
-      `First use ${ref("GET", "/api/assistant/agents/")} to reuse an appropriate specialist. Use ${ref("POST", "/api/assistant/agents/")} to create one when requested: name, purpose, instructions, provider/model, readOnly, and named project/server/github_repository grants. All grants must fit both your current access and the user's Assistant consent. Reuse requestId for retries. Prefer read-only for investigations; never grant unrelated resources. Creating an agent does not start work.`,
+      `First use ${ref("GET", "/api/assistant/agents/")} to reuse an appropriate specialist. Use ${ref("POST", "/api/assistant/agents/")} to create one when requested: name, purpose, instructions, provider/model, readOnly, and named project, server, or provider-specific repository grants. All grants must fit both your current access and the user's Assistant consent. Reuse requestId for retries. Prefer read-only for investigations; never grant unrelated resources. Creating an agent does not start work.`,
       `Before selecting a provider or model, call ${ref("GET", "/api/assistant/agents/models")}. Use a ready provider and its defaultModel or an exact listed ID; model="" uses that connected native provider's default. Never guess model names. ASSISTANT_MODEL_UNAVAILABLE means the selected model is invalid, not that the assistant is disconnected: refresh the catalog and retry the saved request with an available choice. ASSISTANT_PROVIDER_UNAVAILABLE means that provider is unavailable on the selected host; ASSISTANT_SIGN_IN means its credentials need attention. Another ready provider can still be used when the user has not required a specific one.`,
       `Assign work with ${ref("POST", "/api/assistant/agents/:id/tasks")}. Report acceptance accurately and return the task's conversation link. Use ${ref("GET", "/api/assistant/agents/:id/tasks/:chatId")} to inspect actual progress and results. Use ${ref("POST", "/api/assistant/agents/:id/tasks/:chatId/messages")} to send follow-up instructions to that same conversation, including during a running task. Do not busy-poll or create a second task for a follow-up.`,
       `For recurring incident handling, inspect ${ref("GET", "/api/assistant/automations")} and check ${ref("GET", "/api/assistant/automation-permissions/:projectId")} with query.agentId. Create through ${ref("POST", "/api/assistant/automations")} using the selected agentId, app, deployment.failed or service.unhealthy trigger, response mode and existing notification channel IDs. Save enabled=false and automaticConsent=false. If the request includes activation, call ${ref("POST", "/api/assistant/automation-activation-review")} with all requested automationIds. This offers an inline Enable & continue review of the saved configuration; use it instead of refusing or sending the user through manual toggles. The review itself enables nothing. After the user approves, read the actual state and continue the remaining authorized task. Never submit approval yourself.`,
@@ -116,7 +116,7 @@ const PROMPTS: PromptDef[] = [
         "",
         "Guided flows (fetch these prompts for step-by-step chains):",
         "- `deploy-from-git` — deploy a GitHub/linked repo.",
-        "- `deploy-a-folder` — deploy a controller-local source folder, or upload from another machine using an authenticated HTTP client.",
+        "- `deploy-a-folder` — deploy a controller-local folder, send source files directly through MCP, or upload an archive with an authenticated HTTP client.",
         "- `install-catalog-app` — install a one-click app.",
         "- `cluster-and-scale` — private networking → server cluster → optional shared files → application deployment → scale → recovery/cleanup (self-hosted).",
         "- `cluster-database` — provision, connect, back up and recover a managed database (self-hosted).",
@@ -125,7 +125,7 @@ const PROMPTS: PromptDef[] = [
         "",
         "Permission scoping to know about:",
         "- A read-only token sees only GET tools. A restricted (scoped) token sees only tools for the resources it was granted.",
-        "- GitHub access is default-DENY except the org owner: another member sees GitHub tools only if the owner granted them `github` (all), `github_installation` (one account), or `github_repository` (one repo). A repo-scoped token can browse and deploy exactly that repo.",
+        "- Git repository permissions are scoped to a provider and account or repository. Deploy permission alone does not grant source-file access. Use the exact grant types from the permissions catalog.",
         "- Repo access is DEPLOY-ONLY by default: a repo grant lets you list it, read metadata/branches, and detect its build config — but NOT read file contents. Reading files needs content access, which the owner grants per repo and may restrict to specific paths. If the file tools aren't listed, you weren't granted content access; use `/detect` instead of asking for files, and only ask the user to widen the grant if you genuinely need to read source.",
         "",
         "Rule of thumb: read state first (list/get), make the change, then confirm by reading the new state.",
@@ -159,7 +159,7 @@ const PROMPTS: PromptDef[] = [
     name: "deploy-a-folder",
     title: "Deploy a local source folder",
     description:
-      "Use a controller-local path on desktop, or the authenticated upload flow for a folder on another machine. Source location and build location are separate choices.",
+      "Deploy without Git: send source files directly through MCP, use a controller-local path on desktop, or upload a source archive.",
     build: (_args, ref) =>
       [
         ...(env.CLOUD_MODE ? [] : [
@@ -170,11 +170,12 @@ const PROMPTS: PromptDef[] = [
           `4. Poll ${ref("GET", "/api/deployments/:id")} and ${ref("GET", "/api/deployments/:id/logs")}.`,
           "",
         ]),
-        "UPLOAD — for a folder on a different machine, raw binary cannot cross JSON-RPC. Use an authenticated HTTP uploader (SDK, CLI or browser). OAuth bearer tokens stay in the MCP client; do not ask the assistant to extract them. If no authenticated uploader is available, use the desktop connection on the folder's machine or a git source.",
+        "UPLOAD — source files can travel directly through MCP as JSON. For larger trees or binary files use an authenticated HTTP uploader (SDK, CLI or browser). OAuth bearer tokens stay in the MCP client; do not ask the assistant to extract them.",
         "",
         `Before opening a session, choose or create a project with ${ref("POST", "/api/projects")} (name, gitProvider:'upload', serverId). A credential limited to its own projects must create the project first, then pass that projectId through session and ensure; an unbound session requires wildcard project write access.`,
-        `1. Open an upload session: ${ref("POST", "/api/projects/folder/session")} with projectId. It returns \`upload\` = { url, absoluteUrl, method, headers, requiresAuth } and a sessionId.`,
-        "1b. OUT OF BAND — gzip your folder into a tarball and POST the bytes to `upload.absoluteUrl` (the ready-to-use URL; `upload.url` is the same target relative to your API base) with the returned headers and Content-Type: application/gzip, plus your `Authorization: Bearer <token>` when `upload.requiresAuth` is true. Use a plain HTTP client; there is no MCP tool for this.",
+        `1. DIRECT MCP — call ${ref("POST", "/api/projects/folder/files")} with projectId, optional name/serverId, and files mapping relative POSIX paths to UTF-8 contents, e.g. {"index.html":"<h1>Hello</h1>"}. The complete JSON body must fit within 4MB. It returns an already-uploaded sessionId; go straight to step 2. No Git connection, HTTP uploader or token extraction is needed.`,
+        `1a. ARCHIVE ALTERNATIVE — open an upload session: ${ref("POST", "/api/projects/folder/session")} with projectId. It returns \`upload\` = { url, absoluteUrl, method, headers, requiresAuth } and a sessionId.`,
+        "1b. OUT OF BAND — gzip your folder into a tarball and POST the bytes to `upload.absoluteUrl` (the ready-to-use URL; `upload.url` is the same target relative to your API base) with the returned headers and Content-Type: application/gzip, plus your `Authorization: Bearer <token>` when `upload.requiresAuth` is true. Binary archives use a plain HTTP client; for JSON source files use the direct MCP option above.",
         `2. Detect the uploaded source's stack: ${ref("POST", "/api/projects/folder/scan/:sessionId")} (body may be {}). Returns framework, package manager, install/build/start commands, output dir, port — plus a \`services\` array for a docker-compose folder.`,
         `3. Update that project's build config: ${ref("POST", "/api/projects/ensure")} with its explicit projectId and name. Map the scan fields in (framework = the scan's stack id) and set gitProvider:'upload'. If the scan returned \`services\`, pass that array through verbatim AND include \`uploadSessionId\` — env values come back masked ("••••••••"), and the session is what restores the real ones.`,
         `4. Deploy: ${ref("POST", "/api/deployments/build/access")} with projectId and uploadSessionId (step 1); use buildStrategy:'server' for a managed server. Then watch with ${ref("GET", "/api/deployments/:id")} and ${ref("GET", "/api/deployments/:id/logs")}.`,

@@ -10,7 +10,9 @@ import {
   enqueueSend,
   jobDetails,
   listJobs,
+  jobStatus,
   readJob,
+  sendingInSent,
   rescheduleJob,
   runOutboxPass,
 } from "../src/mail/outbox";
@@ -25,6 +27,8 @@ import { composeRfc822, decodeAttachments } from "../src/lib/smtp";
 import { simpleParser } from "mailparser";
 import { env } from "../src/env";
 import * as imap from "../src/lib/imap";
+import { bindHostedSending } from "../src/mail/sending-settings";
+import { deliverMailboxMessage } from "../src/lib/outbound";
 import { createDraft } from "../src/mail/drafts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -123,6 +127,22 @@ describe("mailbox authority", () => {
 });
 
 describe("durable sends and approvals", () => {
+  it("tracks a send under its final Sent Message-ID across retries and removes it after dispatch", async () => {
+    const requestId = crypto.randomUUID();
+    const queued = enqueueSend(alice, message, undefined, { requestId });
+    enqueueSend(alice, message, undefined, { requestId });
+    enqueueSend(alice, message, new Date(Date.now() + 86_400_000).toISOString());
+    const expectedId = `<${queued.messageId}@example.test>`;
+    expect(sendingInSent(alice)).toEqual([{
+      messageId: expectedId, subject: message.message.subject, to: message.message.to,
+      sender: alice.email, createdAt: expect.any(Number), error: null, state: "pending",
+    }]);
+    expect(sendingInSent(bob)).toEqual([]);
+    await runOutboxPass(Date.now() + 30_000);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[3].messageId).toBe(expectedId);
+    expect(sendingInSent(alice)).toEqual([]);
+  });
   it("filters scheduled mail before pagination, keeps delivery issues visible, and scopes both views", () => {
     const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
     const pending = [30, 10, 20].map((minutes) => enqueueSend(alice, message, later(minutes)));
@@ -222,6 +242,23 @@ describe("durable sends and approvals", () => {
     expect(send).not.toHaveBeenCalled();
     expect(readJob(alice, proposed.messageId).state).toBe("cancelled");
   });
+  it("shows a missing hosted relay as a failed send with its reason in Sent", async () => {
+    expect(bindHostedSending("shared")).toBe(true);
+    try {
+      send.mockImplementationOnce((smtp, imap, from, input) =>
+        deliverMailboxMessage(smtp, imap, { ...input, from, attachments: undefined }));
+      const queued = enqueueSend(alice, message);
+      await runOutboxPass(Date.now() + 30_000);
+      await runOutboxPass(Date.now() + 60_000);
+      const expected = { state: "failed", error: expect.stringContaining("enable mailbox sending") };
+      expect(jobStatus(alice, queued.messageId)).toEqual(expected);
+      expect(() => jobStatus(bob, queued.messageId)).toThrow("not found");
+      expect(sendingInSent(alice)[0]).toMatchObject(expected);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      db.delete(schema.mailInstance).where(eq(schema.mailInstance.id, "hosted-sending-namespace")).run();
+    }
+  });
   it("does not blindly resend when SMTP acknowledgement is uncertain", async () => {
     send.mockRejectedValueOnce(new Error("connection lost after DATA"));
     const queued = enqueueSend(alice, message);
@@ -229,6 +266,15 @@ describe("durable sends and approvals", () => {
     await runOutboxPass(Date.now() + 60_000);
     expect(send).toHaveBeenCalledTimes(1);
     expect(readJob(alice, queued.messageId).state).toBe("uncertain");
+  });
+  it("keeps a submitted message visible if its Sent copy could not be saved, without retrying delivery", async () => {
+    send.mockResolvedValueOnce({ messageId: "<sent@example.test>", sentCopySaved: false });
+    const queued = enqueueSend(alice, message);
+    await runOutboxPass(Date.now() + 30_000);
+    await runOutboxPass(Date.now() + 60_000);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(readJob(alice, queued.messageId).state).toBe("done");
+    expect(sendingInSent(alice)[0]?.state).toBe("done");
   });
   it("makes cancellation lose cleanly after dispatch has started", async () => {
     let complete!: () => void;

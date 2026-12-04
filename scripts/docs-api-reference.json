@@ -438,6 +438,12 @@
       "description": "Upsert and delete named environment variables.",
       "route": "PATCH /api/projects/:id/env"
     },
+    "projects.revealEnv": {
+      "page": "projects",
+      "section": "Environments and settings",
+      "description": "Reveal explicitly requested shared environment values after authorization.",
+      "route": "POST /api/projects/:id/env-reveal"
+    },
     "projects.getResources": {
       "page": "projects",
       "section": "Environments and settings",
@@ -1035,8 +1041,14 @@
     "credentials.authorize": {
       "page": "credentials",
       "section": "Operations",
-      "description": "Begin a Railway or Vercel organization connection through OAuth. Open the returned authorization URL in the initiating authenticated session.",
+      "description": "Begin a GitLab, Railway or Vercel organization connection through OAuth. Open the returned authorization URL. Desktop clients can set `desktop` to receive the callback in the app.",
       "route": "POST /api/credentials/authorization"
+    },
+    "credentials.connectCli": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Link the local GitLab CLI account to this workspace from an interactive instance administrator session on a self-hosted controller.",
+      "route": "POST /api/credentials/cli"
     },
     "credentials.completeAuthorization": {
       "page": "credentials",
@@ -4056,6 +4068,60 @@
       "section": "Security maintenance",
       "description": "Subscribe to this server run’s saved steps, live logs and final verification. Reconnect only reads the existing run; requires server admin.",
       "route": "GET /api/system/servers/:id/security/runs/:runId/stream"
+    },
+    "git.listRepos": {
+      "page": "git",
+      "section": "Operations",
+      "description": "List repositories visible to the caller.",
+      "route": "GET /api/git/:provider/repos"
+    },
+    "git.getRepo": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Read repository metadata.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo"
+    },
+    "git.listBranches": {
+      "page": "git",
+      "section": "Operations",
+      "description": "List branches.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/branches"
+    },
+    "git.listFiles": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Browse files within granted source paths.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/files"
+    },
+    "git.listTree": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Read the permitted repository tree.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/tree"
+    },
+    "git.getFile": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Read a file within granted source paths.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/file"
+    },
+    "git.detectStack": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Detect deployment settings without returning source contents.",
+      "route": "GET /api/git/:provider/repos/:owner/:repo/detect"
+    },
+    "git.publishChange": {
+      "page": "git",
+      "section": "Operations",
+      "description": "Publish reviewed changes with source write authorization.",
+      "route": "POST /api/git/:provider/repos/:owner/:repo/changes"
+    },
+    "mail.send": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Submit text or HTML with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
+      "route": "POST /api/mail/send"
     }
   },
   "http": {
@@ -4403,6 +4469,10 @@
     "POST /api/projects/:id/routing/ensure-edge/stream": {
       "page": "projects",
       "description": "Stream edge setup for the project."
+    },
+    "POST /api/projects/folder/files": {
+      "page": "sources",
+      "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
     },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",
@@ -5251,6 +5321,416 @@
     "DELETE /api/cloud/support/blocks": {
       "page": "support",
       "description": "Remove an operator-managed sender or IP intake block."
+    },
+    "POST /api/mail/admin/:serverId/tenant-access": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Issue scoped worker access for a shared mailbox service."
+    },
+    "POST /api/mail/admin/:serverId/tenant-access/:mailTenant/:serviceId/domains": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Create a provider-verified inbox domain for an enrolled tenant with the enrolling operator credential."
+    },
+    "GET /api/mail/admin/:serverId/webmail/login-route": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read the verified sign-in route of the Webmail app linked to this dedicated mail server."
+    },
+    "PUT /api/mail/admin/:serverId/webmail/hosting": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Set the hosting placement for the linked webmail installation."
+    },
+    "GET /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read the dedicated mail engine’s SMTP relay configuration for its installation domain."
+    },
+    "PUT /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Configure the dedicated engine to submit mail using a domain-scoped send key."
+    },
+    "GET /api/mail/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read webmail’s managed sending configuration for this domain."
+    },
+    "PUT /api/mail/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "GET /api/mail/discovery": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Resolve the webmail sign-in URL for a hosted mailbox domain."
+    },
+    "GET /api/mail/managed": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the workspace’s mail entitlement and available services."
+    },
+    "POST /api/mail/managed": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Activate mailbox hosting in the selected placement."
+    },
+    "DELETE /api/mail/managed/:serverId/reservation": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel an unused VM mail reservation."
+    },
+    "GET /api/mail/managed/plans": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "List the workspace’s mail plans and the mailbox services the caller can open."
+    },
+    "GET /api/mail/managed/services/:serverId": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the selected mail service and its provisioning state."
+    },
+    "POST /api/mail/managed/reservation/inbox-setup": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open mailbox domain setup for the dedicated grant. Repeated requests use the same mail service."
+    },
+    "POST /api/mail/managed/services/:serverId/webmail-app": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Once the dedicated mail engine is ready, open its Webmail App installer or manage its installed webmail address."
+    },
+    "PUT /api/mail/managed/reservation/webmail-address": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save the Webmail App address for the organization's dedicated mail grant."
+    },
+    "PUT /api/mail/managed/services/:serverId/webmail-address": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save or resume a webmail address on a legacy dedicated order. New installations choose their address in the Apps installer."
+    },
+    "PUT /api/mail/managed/services/:serverId/inbox-domain": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save a dedicated mailbox domain with `draft: true`. To enable sending, include its workspace `senderId` on both save and verification requests (requires `billing:admin`). Verification checks domain ownership, the host AAAA, and any requested sending records before installation."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Preview ownership, dedicated setup, or receiving records using the workspace’s connected DNS provider."
+    },
+    "GET /api/mail/admin/:serverId/domains/:domain/dns/records": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read a hosted domain’s DNS records for provider setup on a linked instance. Requires an active mailbox entitlement."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/records": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the records for the specified inbox domain and setup stage."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/apply": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Publish the ownership proof, dedicated VM setup records, or receiving records for the selected stage."
+    },
+    "POST /api/mail/managed/checkout": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Start checkout for a shared mailbox plan, sending allowance, or dedicated mail server."
+    },
+    "POST /api/mail/managed/checkout/cancel": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel a pending email checkout."
+    },
+    "GET /api/mail/managed/plans/:id/change": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the current plan change."
+    },
+    "POST /api/mail/managed/plans/:id/change": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Confirm a quoted plan change."
+    },
+    "GET /api/mail/managed/plans/:id/change/:changeId": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Look up a specific plan change."
+    },
+    "POST /api/mail/managed/plans/:id/change/cancel": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel a pending plan change."
+    },
+    "POST /api/mail/managed/plans/:id/change/preview": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Preview the terms of changing a mail plan."
+    },
+    "POST /api/mail/managed/portal": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open the workspace email billing portal."
+    },
+    "POST /api/mail/managed/services/:serverId/cancel": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel a pending dedicated server checkout."
+    },
+    "POST /api/mail/managed/services/:serverId/portal": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open the selected dedicated server’s billing portal."
+    },
+    "POST /api/mail/managed/services/:serverId/resume": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Resume a pending dedicated server checkout."
+    },
+    "GET /api/mail/managed/:serverId/sending/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Check managed sending for a hosted mailbox domain."
+    },
+    "POST /api/mail/managed/:serverId/sending/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Connect the verified sender domain to the mail service."
+    },
+    "DELETE /api/mail/managed/:serverId/sending/:id/api-relay": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Disable API delivery for native submissions on a linked server."
+    },
+    "GET /api/mail/managed/:serverId/sending/:id/api-relay": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the API relay state for a linked server."
+    },
+    "POST /api/mail/managed/:serverId/sending/:id/api-relay": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Enable the API relay for native submissions on a linked server."
+    },
+    "POST /api/mail/managed/:serverId/sending/:id/smtp": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Configure SMTP delivery for this sender domain on a linked server."
+    },
+    "PUT /api/mail/sending/caps/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Set or clear a domain’s monthly recipient cap."
+    },
+    "PUT /api/mail/sending/caps/senders": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Set or clear an address’s monthly recipient cap."
+    },
+    "GET /api/mail/sending/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "List the workspace’s sending domains."
+    },
+    "POST /api/mail/sending/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Register a sender domain and retrieve its verification requirements."
+    },
+    "DELETE /api/mail/sending/domains/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Release a sender domain from the workspace."
+    },
+    "GET /api/mail/sending/domains/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read a sending domain and its DNS verification state."
+    },
+    "POST /api/mail/sending/domains/:id/key": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Issue a send-only OpenShip API key for a verified domain."
+    },
+    "POST /api/mail/sending/domains/:id/dns/plan": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Preview the sender domain’s DNS records against the workspace’s connected provider."
+    },
+    "POST /api/mail/sending/domains/:id/dns/apply": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Apply the sender domain’s DNS records using the workspace’s connected provider."
+    },
+    "POST /api/mail/sending/domains/:id/smtp-key": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Issue an SMTP relay credential for the linked installation."
+    },
+    "POST /api/mail/sending/domains/:id/test-email": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Submit a test message from a verified sender domain."
+    },
+    "POST /api/mail/sending/domains/:id/verify": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Recheck the domain’s DNS verification records."
+    },
+    "GET /api/mail/sending/keys": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "List mail API keys for the selected plan."
+    },
+    "DELETE /api/mail/sending/keys/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Revoke a mail API key."
+    },
+    "GET /api/mail/sending/messages/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read a submitted message’s delivery receipt."
+    },
+    "POST /api/mail/sending/recipient-packs": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
+    },
+    "GET /api/mail/sending/recipient-packs/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+    },
+    "GET /api/mail/sending/usage": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the selected plan’s sending usage."
+    },
+    "GET /api/mail/sending/usage/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read accepted and pending recipients and caps by domain."
+    },
+    "GET /api/mail/sending/usage/senders": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read accepted and pending recipients and caps by sender."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/aliases": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List mail aliases on a server."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/aliases": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Create a mail alias."
+    },
+    "DELETE /api/mail/tenants/:mailTenant/admin/:serverId/aliases/:id": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Remove a mail alias."
+    },
+    "PATCH /api/mail/tenants/:mailTenant/admin/:serverId/aliases/:id": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Update a mail alias."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/dns-scan": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Live DNS health scan (MX/SPF/DKIM/DMARC/PTR)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List mail domains on the server."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/domains": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Add a mail domain."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains-dns/pending": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List additional domains whose DNS is still pending."
+    },
+    "DELETE /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Delete a domain (add `?cascade=true` to remove its mailboxes too)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Get one domain's config."
+    },
+    "PATCH /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Update a domain (quotas, limits, active flag)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain/dependents": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Count mailboxes/aliases that depend on a domain."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain/dns": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "DNS records + publish state for an additional domain."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain/dns/acknowledge": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Confirm a domain's DNS records are published."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List mailboxes in a domain."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Create a mailbox."
+    },
+    "DELETE /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes/:email": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Delete a mailbox (add `?hard=true` to purge its maildir; default is a soft delete)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes/:email": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Get one mailbox."
+    },
+    "PATCH /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes/:email": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Update a mailbox (name, password, quota, active)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/stats": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Aggregate counts (domains, mailboxes, storage)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Read webmail’s managed sending configuration for this domain."
+    },
+    "PUT /api/mail/tenants/:mailTenant/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Install the domain’s managed sending configuration in webmail."
     }
   }
 }

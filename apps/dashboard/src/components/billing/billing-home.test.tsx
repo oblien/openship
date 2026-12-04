@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   cloud: "cloud-a",
   list: vi.fn(),
   management: vi.fn(),
+  mail: vi.fn(),
   checkouts: vi.fn(),
   replace: vi.fn(),
   remove: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 vi.mock("@/context/CloudResourceContext", () => ({ useCloudResourceKey: () => h.cloud }));
 vi.mock("@/lib/api/system", () => ({ systemApi: { listServerDestinations: h.list, removeManagedServer: h.remove } }));
+vi.mock("@/lib/api/managed-mail", () => ({ managedMailApi: { summary: h.mail } }));
 vi.mock("@/lib/api/billing", () => ({ billingApi: { listCheckouts: h.checkouts } }));
 vi.mock("@/lib/api/management", () => ({ managementApi: { get: h.management } }));
 
@@ -90,6 +92,7 @@ beforeEach(() => {
   h.cloud = "cloud-a";
   h.list.mockResolvedValue({ servers: [] });
   h.management.mockResolvedValue(freeManagement());
+  h.mail.mockResolvedValue({ plan: null, service: null });
   h.checkouts.mockResolvedValue({ items: [] });
   host = document.createElement("div");
   document.body.append(host);
@@ -332,4 +335,48 @@ it("matches an existing linked plan through its canonical Cloud reference withou
   expect(
     host.querySelector('a[href="/resources?pool=local-production&tab=payment"]')?.textContent,
   ).toContain(baseDictionary.billing.hub.paymentRequired);
+});
+
+it.each([
+  ["pending", { pendingPlan: "team" }, baseDictionary.emails.cloudClient.resumeCheckout],
+  ["active", { plan: "team" }, baseDictionary.billing.hub.active],
+] as const)("lists a %s email-only plan in the billing inventory", async (state, plan, action) => {
+  h.mail.mockResolvedValue({ service: null, ...plan });
+  await render();
+  const card = host.querySelector<HTMLAnchorElement>(state === "active" ? 'a[href^="/resources?product=email"]' : 'a[href^="/billing/plans?product=email"]');
+  expect(new URL(card!.href).searchParams.get("organizationId")).toBe("org-a");
+  expect(card?.textContent).toContain("OpenShip Mail");
+  expect(card?.textContent).toContain("Team");
+  expect(card?.textContent).toContain(action);
+  expect(h.replace).not.toHaveBeenCalled();
+});
+
+it.each([undefined, "private-mail"])("opens the dedicated grant separately from shared mail (service %s)", async serviceId => {
+  h.mail.mockResolvedValue({ plan: "included", service: { id: "shared-mail", placement: "standard" },
+    reservedGrant: { plan: "business", serviceId } });
+  await render();
+  const shared = host.querySelector('a[href="/resources?product=email&organizationId=org-a"]');
+  const privatePlan = host.querySelector<HTMLAnchorElement>('a[href^="/emails?"]')!;
+  expect(shared?.textContent).toContain("Included with compute");
+  expect(privatePlan.textContent).toContain("Business");
+  expect(privatePlan.textContent).toContain(baseDictionary.billing.hub.active);
+  const target = new URL(privatePlan.href).searchParams;
+  expect(target.get("organizationId")).toBe("org-a");
+  expect(target.get("serviceId")).toBe(serviceId ?? null);
+  expect(target.get("mailView")).toBe(serviceId ? null : "dedicated");
+});
+
+it("keeps the owned account and each dedicated purchase distinct when checkout is pending", async () => {
+  h.mail.mockResolvedValue({ plan: "business", product: "mailboxes", pendingPlan: "scale", services: [
+    { id: "engine-a", plan: "team", storageGB: 100 },
+    { id: "engine-b", plan: "team", storageGB: 250, pendingCheckout: true },
+  ] });
+  await render();
+  const links = Array.from(host.querySelectorAll("a"));
+  const card = (query: string) => links.find(link => link.getAttribute("href") === query);
+  expect(card("/resources?product=email&organizationId=org-a")?.textContent).toContain("Active");
+  expect(card("/resources?product=email&serviceId=engine-a&organizationId=org-a")?.textContent).toContain("View plan");
+  const pending = links.find(link => new URL(link.href).searchParams.get("storageGB") === "250");
+  expect(pending?.pathname).toBe("/billing/plans");
+  expect(pending?.textContent).toContain(baseDictionary.emails.cloudClient.resumeCheckout);
 });

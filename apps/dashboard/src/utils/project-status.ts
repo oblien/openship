@@ -101,6 +101,7 @@ export type ProjectStatusSource = {
   lifecycleOperation?: ProjectLifecycleOperation | null;
   /** Marks the Openship control-plane self-app. It IS the running host service and
    *  has no deployment behind it, so it must never fall through to "draft". */
+  managedMailApp?: boolean;
   appTemplateId?: string | null;
   isApp?: boolean | null;
   hasServer?: boolean | null;
@@ -353,6 +354,7 @@ export function projectStatusHint(project: ProjectStatusSource, t: Dictionary): 
 
 /** Open the project, or resume setup when a catalog app is still a draft. */
 export function projectCardHref(project: ProjectStatusSource & { id: string }): string {
+  if (project.managedMailApp) return `/projects/${encodeURIComponent(project.id)}/overview`;
   if (project.isApp && project.appTemplateId && getProjectStatus(project) === "draft") {
     return `/apps/new/${encodeURIComponent(project.appTemplateId)}?projectId=${encodeURIComponent(project.id)}`;
   }
