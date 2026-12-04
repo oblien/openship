@@ -354,7 +354,6 @@ function createWindow() {
   recoverRenderer(window, () => !quitting && mainWindow === window, () => {
     if (servicesReady) routeInitialView();
     else showLoading();
-    window.show();
   }, details => {
     reportError(`Desktop renderer stopped (${details.reason}, exit ${details.exitCode})`, {
       source: "desktop", kind: "process", component: "renderer", code: "RENDERER_PROCESS_GONE", handled: true,
