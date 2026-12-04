@@ -14,6 +14,11 @@ export type { SourceService };
 // this request. Editing project env must not look like editing the Compose file.
 function sourceSpec(value: Parameters<typeof toComposeSpec>[0]) {
   const spec = toComposeSpec(value);
+  if (spec.advanced?.buildTargetTemplate) {
+    // Only the authored expression belongs in the revision. The resolved stage is deployment-specific.
+    spec.advanced = { ...spec.advanced };
+    delete spec.advanced.buildTarget;
+  }
   if (spec.advanced?.imageTemplate) {
     spec.image = spec.advanced.imageTemplate.expression;
     spec.advanced = {

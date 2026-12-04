@@ -19,6 +19,8 @@ const count = Type.Integer({ minimum: 1 });
 const cents = Type.Integer({ minimum: 0 });
 const productCopy = Type.Object({ name: Type.String(), description: Type.String() });
 export const MailPricingSchema = Type.Object({
+  sendingCentsPerThousand: Type.Optional(count),
+  recipientPacks: Type.Optional(Type.Object({ centsPerThousand: count, thousands: Type.Array(count) })),
   features: Type.Object({
     shared: Type.Array(Type.String()),
     dedicated: Type.Array(Type.String()),
@@ -41,14 +43,22 @@ export const MailPricingSchema = Type.Object({
       mailboxes: count,
       storageMB: count,
       recipients: count,
+      mailboxRecipients: Type.Optional(count),
     }),
     { minItems: 1 },
   ),
 });
+export const MailRecipientPackInput = Type.Object({ thousands: count, purchaseId: Type.String({ pattern: "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$" }) }, { additionalProperties: false });
 export type MailPricing = Static<typeof MailPricingSchema>;
+/** Keep the Cloud plan separate from the server where a relay is installed. */
+export function mailSendingPath(path: string, serviceId?: string) {
+  return serviceId === undefined ? path : path + "?serviceId=" + encodeURIComponent(serviceId);
+}
+
 export const isManagedMailId = (id: string) => id.startsWith("managed-mail-");
 export const MAIL_TENANT_TOKEN_PREFIX = "opsh_mail_";
 export const CUSTOMER_WEBMAIL_PROJECT_HEADER = "x-openship-webmail-project";
+export const MAIL_DEDICATED_VM_HEADER = "x-openship-mail-vm";
 export const MAIL_SERVICE_HEADER = "x-openship-mail-service";
 export const managedMailNamespacePattern = /^openship-mail-[a-f0-9]{32}$/;
 export function managedMailDomainProof(serviceId: string, domain: string) {
@@ -95,6 +105,11 @@ export const WebmailAddressInput = Type.Union([
   Type.Object({ mode: Type.Literal("custom"), customDomain: Type.String({ minLength: 3, maxLength: 253 }) }, { additionalProperties: false }),
 ]);
 
+export interface DedicatedMailRuntime {
+  webmail: "pending" | "starting" | "running" | "failed";
+  engine: "connecting" | "access_denied" | "awaiting_domain" | "installing" | "ready";
+}
+
 export interface ManagedMailSummary {
   services?: Array<{
     id: string;
@@ -127,9 +142,9 @@ export interface ManagedMailSummary {
   dedicated?: boolean;
   hostingAvailable?: boolean;
   reservedHostingAvailable?: boolean;
-  reservedGrant?: { plan: PaidMailPlan; serviceId?: string };
+  reservedGrant?: { plan: PaidMailPlan; serviceId?: string; limits?: ManagedMailSummary["limits"] };
   service:
-    | (MailboxHost & { id: string; webmailProjectId?: string; webmailSetup?: { address?: WebmailAddress; hostname?: string; inboxDomainDraft?: string; needsHostAssignment?: true }; customerDns?: { ipv6: string; domain?: string } } & (
+    | (MailboxHost & { id: string; webmailProjectId?: string; webmailSetup?: { needsInstall?: true; readyHostname?: string; runtime?: DedicatedMailRuntime; address?: WebmailAddress; hostname?: string; inboxDomainDraft?: string; inboxSenderId?: string; needsHostAssignment?: true }; customerDns?: { ipv6: string; domain?: string } } & (
           | { provisioning: "payment" | "vm" | "network" | "install" }
           | { provisioning?: undefined; hostname: string; webmailUrl: string | null }
         ))
@@ -166,6 +181,7 @@ export const mailSenderId = Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" });
 export const DedicatedInboxDomainInput = Type.Object({
   ...SendingDomainInput.properties,
   draft: Type.Optional(Type.Literal(true)),
+  senderId: Type.Optional(mailSenderId),
 }, { additionalProperties: false });
 export const InboxDnsInput = Type.Object({
   ...SendingDomainInput.properties,
@@ -183,6 +199,10 @@ export const MAIL_SEND_PATH = "/mail/send";
 const address = Type.String({ maxLength: 254, pattern: "^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" });
 export const MailSendInput = Type.Object({
   from: address,
+  fromName: Type.Optional(Type.String({
+    minLength: 1, maxLength: 128, pattern: "^(?=\\s*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$",
+    description: "Display name beside the From address. Sender authorization and quotas use the address.",
+  })),
   to: Type.Array(address, { maxItems: 50 }),
   cc: Type.Optional(Type.Array(address, { maxItems: 50 })),
   bcc: Type.Optional(Type.Array(address, { maxItems: 50 })),

@@ -1021,6 +1021,7 @@ describe("NginxProvider config generation", () => {
     );
     expect(certbot).toBeDefined();
     expect(certbot).toContain("--standalone");
+    expect(certbot).toContain("'--http-01-address' '127.0.0.1'");
     expect(certbot).toContain("--http-01-port");
     expect(certbot).toContain(String(ACME_HTTP01_PORT));
     expect(certbot).toContain("--cert-name");

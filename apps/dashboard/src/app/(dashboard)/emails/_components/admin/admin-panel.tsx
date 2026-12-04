@@ -32,6 +32,7 @@ const WELCOME_SEEN_PREFIX = "openship:mail:welcome-seen:";
 
 type MailAdminPanelProps = {
   mailHost?: string;
+  mailboxDomain?: string;
   limits?: ManagedMailSummary["limits"];
   sendingConfigured?: boolean;
   onRefresh: () => void;
@@ -65,7 +66,7 @@ const TAB_ICONS: Record<MailTabKey, IconName> = {
 const cloudTabs: MailTabKey[] = ["overview", "mailboxes", "domains", "sending"];
 const sendingTabs: MailTabKey[] = ["sending", "mailboxes"];
 
-export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgotten, managed = false, limits, sendingConfigured, setup }: MailAdminPanelProps) {
+export function MailAdminPanel({ status, serverId, mailHost, mailboxDomain, onRefresh, onForgotten, managed = false, limits, sendingConfigured, setup }: MailAdminPanelProps) {
   const { t } = useI18n();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -112,10 +113,8 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
     const next = new URLSearchParams(search);
     next.set("tab", section);
     if (next.get("mailView") === "sending" || next.get("mailView") === "add-domain") next.delete("mailView");
-    if (section !== "sending") {
-      next.delete("senderId");
-      next.delete("senderView");
-    }
+    next.delete("senderId");
+    next.delete("senderView");
     if (domain) next.set("domain", domain);
     else if (domain === null) next.delete("domain");
     return "?" + next.toString();
@@ -167,11 +166,12 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
             ? <InstanceSending serverId={serverId} primaryDomain={primaryDomain}
                 webmailReady={!!(status?.webmail?.projectId && status.webmail.installed && status.webmail.url)} />
             : <ManagedSending initialDomain={primaryDomain} serviceId={serverId}
-                inboxDnsHref={domain => sectionHref("dns", domain)}
+                selectedDomain={selectedDomain || mailboxDomain}
+                dnsHref={sendingOnly ? undefined : domain => sectionHref("dns", domain)}
                 configured={sendingConfigured} allowance={limits?.recipients} onConfigured={onRefresh} />}
         </div>}
         {setup && tab === "mailboxes" && setup.mailboxes}
-        {setup && !sendingOnly && (tab === "domains" || tab === "dns") && (
+        {setup && !sendingOnly && (tab === "domains" || tab === "dns") && (setup.inboxDomainSetup ??
           <SenderDomainsWorkspace {...setup.senderDomains} dnsDomain={tab === "dns" ? selectedDomain : undefined}
             allowance={limits?.recipients} listHref={sectionHref("domains", null)} dnsHref={domain => sectionHref("dns", domain)} />
         )}
@@ -199,6 +199,7 @@ export function MailAdminPanel({ status, serverId, mailHost, onRefresh, onForgot
           )}
           {tab === "mailboxes" && (
             <MailboxesTab
+              onReviewDns={managed && inboxDomain ? domain => go("dns", domain) : undefined}
               onOpenDomains={openDomains}
               serverId={serverId}
               primaryDomain={primaryDomain}

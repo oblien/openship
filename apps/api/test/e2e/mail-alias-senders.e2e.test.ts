@@ -536,7 +536,7 @@ from email.message import EmailMessage
 import smtplib
 for user, password in [('${first}', '${password}'), ('${second}', 'isolated-second')]:
     msg = EmailMessage()
-    msg['From'], msg['To'], msg['Subject'] = user, 'visible@external.test', 'API relay'
+    msg['From'], msg['To'], msg['Subject'] = f'Zoë from Support <{user}>', 'visible@external.test', 'API relay'
     msg.set_content('Hello')
     with smtplib.SMTP('127.0.0.1', 587, timeout=10) as smtp:
         smtp.login(user, password)
@@ -550,7 +550,7 @@ for user, password in [('${first}', '${password}'), ('${second}', 'isolated-seco
       const receipts = (await docker(["exec", runner, "cat", "/tmp/api-receipts"], true)).trim();
       expect(receipts && receipts.split("\n").map(row => JSON.parse(row)).sort()).toEqual(
         [["first", first], ["second", second]].map(([tenant, from]) => [tenant, expect.objectContaining({
-          from, to: ["visible@external.test"], bcc: ["blind@external.test"], subject: "API relay",
+          from, fromName: "Zoë from Support", to: ["visible@external.test"], bcc: ["blind@external.test"], subject: "API relay",
           idempotencyKey: expect.stringMatching(/^[0-9a-f]{64}$/),
         })]),
       );

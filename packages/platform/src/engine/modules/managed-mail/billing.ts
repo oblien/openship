@@ -2,9 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { AppError, mailMonthlyCents, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
 import { z } from "zod";
-import { paidComputeCoverage } from "../billing/compute-coverage";
+import { computeMailCoverage } from "../billing/compute-coverage";
 import type { MailPlan } from "@repo/contracts/managed-mail";
-import { PAID_MAIL_PLANS, type MailProduct, type PaidMailPlan } from "@repo/core/managed-mail";
+import { mailTierRecipients, PAID_MAIL_PLANS, type MailProduct, type PaidMailPlan } from "@repo/core/managed-mail";
 import { env, runtimeTarget } from "../../config/env";
 import { getOblienBillingApi } from "../../lib/oblien-client";
 import { ensureCloudNamespace } from "../../lib/oblien-namespace";
@@ -14,6 +14,22 @@ import { createProvisionLock } from "../../lib/provision-lock";
 const paidPlan = z.enum(PAID_MAIL_PLANS);
 export const sendingNamespace = (org: string) =>
   "openship-mail-" + createHash("sha256").update(org).digest("hex").slice(0, 32);
+export function ensureMailNamespace(namespace: string) {
+  return ensureCloudNamespace({
+    name: "Openship Mail",
+    slug: namespace,
+    resource_limits: {
+      max_vms: 0,
+      max_vcpus: 0,
+      max_ram_mb: 0,
+      max_disk_gb: 0,
+      max_total_vcpus: 0,
+      max_total_ram_mb: 0,
+      max_total_disk_gb: 0,
+    },
+  });
+}
+
 export async function ensureMailAccount(org: string) {
   const namespace = sendingNamespace(org);
   await repos.managedMail.ensureAccount(org, namespace);
@@ -21,19 +37,7 @@ export async function ensureMailAccount(org: string) {
   if (!row || row.namespace !== namespace)
     throw new AppError("Unexpected mail account owner.", 409);
   if (!row.namespaceReady) {
-    await ensureCloudNamespace({
-      name: "Openship Mail",
-      slug: namespace,
-      resource_limits: {
-        max_vms: 0,
-        max_vcpus: 0,
-        max_ram_mb: 0,
-        max_disk_gb: 0,
-        max_total_vcpus: 0,
-        max_total_ram_mb: 0,
-        max_total_disk_gb: 0,
-      },
-    });
+    await ensureMailNamespace(namespace);
     await repos.managedMail.updateAccount(org, { namespaceReady: true });
   }
   return row;
@@ -144,19 +148,25 @@ export interface MailEntitlement {
   until: Date;
   dedicated: boolean;
   sendingOnly?: boolean;
-  allowance?: { recipients: number; dailyRecipients: number; domains: number };
+  allowance?: { recipients: number; dailyRecipients: number; domains: number; mailboxes?: number; storageMB?: number };
 }
+export function mailEntitlementLimits(grant: MailEntitlement) {
+  const plan = PRICING.mail.plans[grant.plan];
+  const product = grant.dedicated ? "dedicated" : grant.sendingOnly ? "sending" : "mailboxes";
+  return { ...plan, recipients: mailTierRecipients(plan, product), ...grant.allowance };
+}
+
 /** Read provider billing once when resolving both capabilities for a workspace. */
 export function mailEntitlements(org: string, readSubscription = () => paidEmailPlan(org)) {
   let subscription: ReturnType<typeof paidEmailPlan> | undefined;
-  let compute: ReturnType<typeof paidComputeCoverage> | undefined;
+  let compute: ReturnType<typeof computeMailCoverage> | undefined;
   return async (capability: "sending" | "mailboxes"): Promise<MailEntitlement | null> => {
     const grant = configuredGrant(org, false);
     if (grant && (capability === "sending" || !grant.sendingOnly)) return grant;
     const paid = await (subscription ??= readSubscription());
     if (paid && (capability === "sending" || !paid.sendingOnly)) return paid;
-    const until = await (compute ??= paidComputeCoverage(org));
-    return until ? { plan: "included", until, dedicated: false } : null;
+    const benefit = await (compute ??= computeMailCoverage(org));
+    return benefit ? { plan: "included", ...benefit, dedicated: false } : null;
   };
 }
 

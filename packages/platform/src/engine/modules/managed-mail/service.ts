@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { bindReadyMailEngine, engineResponse, sharedMailTarget } from "./engine-client";
-import { pooledSendingAllowance } from "./sending";
+import { dedicatedSendingEntitlement, independentSendingService } from "./sending-owner";
 import { customerWebmailStatus } from "./customer-webmail";
 import { enrolledMailEngine } from "./dedicated-fleet";
 import { confirmDedicatedPurchase, dedicatedCoverage, orderLock } from "./dedicated";
@@ -24,6 +24,7 @@ import {
   paidEmailPlan,
   mailCheckoutSummary,
   mailEntitlements,
+  mailEntitlementLimits,
   type MailEntitlement,
   reservedMailGrant,
   sharedMailActivationEnabled,
@@ -52,8 +53,10 @@ const engineSchema = z
 type ConfiguredEngine = z.infer<typeof engineSchema>;
 export type MailEngine = Omit<ConfiguredEngine, "webmailUrl"> & {
   webmailUrl: string | null;
+  ensureInstallerAccess?: () => Promise<void>;
   customerProjectId?: string;
   customerDomain?: string;
+  dedicatedServiceId?: string;
 };
 function configError() {
   return new AppError(
@@ -126,7 +129,7 @@ export async function requireMailEntitlement(org: string, serviceId?: string): P
   if (row?.order) entitlement = await dedicatedCoverage(row);
   else if (row?.placement === "dedicated") {
     entitlement = reservedMailGrant(org);
-    if (!entitlement && row.cloudServerId) entitlement = await mailEntitlement(org, "mailboxes");
+    if (!entitlement && !independentSendingService(row)) entitlement = await mailEntitlement(org, "mailboxes");
   } else entitlement = await mailEntitlement(org, "mailboxes");
   if (!entitlement)
     throw new AppError(
@@ -215,13 +218,26 @@ async function summary(
   const customerApp = row.order?.webmailProjectId ? await customerWebmailStatus(row) : null;
   const project = customerApp?.projectId ? { webmailProjectId: customerApp.projectId } : {};
   if (row.provisioning) {
+    const deployment = customerApp?.projectId && await repos.deployment.findLatestByProject(customerApp.projectId);
+    const readyHostname = row.engine && row.order?.readyMailHost === row.hostname ? row.hostname : null;
+    const address = customerApp ? customerApp.address : row.order?.webmailAddress;
     return {
       id: row.id,
       ...project,
-      ...(row.orderState === "funded" && row.order?.webmailOwner === "customer" &&
-        (!row.engine || row.order.webmailAddress) && {
+      ...(row.orderState === "funded" && row.order && (!row.order.reservedGrant || row.cloudServerId) &&
+        { mailboxStorageMB: row.order.storageGB * 1024 }),
+      ...(row.orderState === "funded" && row.order?.webmailOwner === "customer" && {
           webmailSetup: {
-            address: row.order.webmailAddress, hostname: customerApp?.hostname || undefined, inboxDomainDraft: row.order.inboxDomainDraft,
+            ...(readyHostname && { readyHostname, ...((!customerApp?.installed || !address || row.order.webmailDraft &&
+              deployment && deployment.id === row.order.webmailPreviousDeploymentId) && { needsInstall: true as const }) }),
+            runtime: {
+              webmail: customerApp?.installed ? "running" : !deployment ? "pending" :
+                ["failed", "cancelled", "rejected", "partial_failure"].includes(deployment.status) ? "failed" : "starting",
+              engine: readyHostname ? "ready" : row.order.workerAccessDenied && !row.order.worker ? "access_denied" :
+                row.engine || row.order.worker?.technicalDomain ? "installing" :
+                row.order.worker?.customerDns ? "awaiting_domain" : "connecting",
+            },
+            address, hostname: address && !row.order.webmailDraft && customerApp?.hostname || undefined, inboxDomainDraft: row.order.inboxDomainDraft, inboxSenderId: row.order.inboxSenderId,
             ...(row.order.reservedGrant && !row.cloudServerId && !reservedMailGrant(org)?.fundedVm && { needsHostAssignment: true as const }),
           },
         }),
@@ -294,7 +310,7 @@ export async function mailServiceSummary(
     plan: item.order?.plan,
     storageGB: item.order?.reservedGrant && !item.cloudServerId ? undefined : item.order?.storageGB,
     pendingCheckout: item.orderState === "checkout",
-    provisioning: item.provisioning,
+    provisioning: item.provisioning && !(item.hostname && item.order?.readyMailHost === item.hostname),
     ...(item.orderState === "funded" && item.provisioning && !item.engine &&
       item.order?.webmailOwner === "customer" && (!item.order.webmailAddress || item.order.worker?.customerDns) &&
       { needsSetup: true }),
@@ -324,10 +340,8 @@ export async function mailServiceSummary(
       accountPlans.mailboxServiceId = accountHost?.id;
     }
     if (row?.placement !== "dedicated" && (paid || account?.checkout?.id)) billed = await readSubscription();
-    const allowance = await pooledSendingAllowance(org, grant, orders, reserved);
-    recipients = allowance?.recipients ?? 0;
-    if (row?.order) grant = mailboxGrant = row.order.reservedGrant ? reservation : allowance?.orders.get(row.id) ?? null;
-    else if (row?.placement === "dedicated" && (reservation || !row.cloudServerId)) grant = mailboxGrant = reservation;
+    if (row && independentSendingService(row)) grant = mailboxGrant = await dedicatedSendingEntitlement(row);
+    recipients = grant ? mailEntitlementLimits(grant).recipients : 0;
   } catch (error) {
     if (!service && services.length === 0) throw error;
     return {
@@ -351,8 +365,8 @@ export async function mailServiceSummary(
   const checkout = row?.placement === "dedicated"
     ? {}
     : await mailCheckoutSummary(account, !!billed);
-  const plan = grant && PRICING.mail.plans[grant.plan];
-  const mailboxPlan = mailboxGrant && PRICING.mail.plans[mailboxGrant.plan];
+  const plan = grant && mailEntitlementLimits(grant);
+  const mailboxPlan = mailboxGrant && mailEntitlementLimits(mailboxGrant);
   return {
     service,
     services,
@@ -373,7 +387,7 @@ export async function mailServiceSummary(
     mailboxPlan: mailboxGrant?.plan ?? null,
     limits: plan
       ? {
-          domains: mailboxGrant?.allowance?.domains ?? mailboxPlan?.domains ?? plan.domains,
+          domains: mailboxPlan?.domains ?? plan.domains,
           recipients,
           ...(mailboxPlan
             ? managedMailboxCapacity(mailboxPlan, mailboxGrant?.dedicated, service)
@@ -391,14 +405,23 @@ export async function mailServiceSummary(
     checkoutEnabled: env.BILLING_ENABLED,
     hostedEnrollmentEnabled: env.OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED,
     dedicatedEnrollmentEnabled: dedicatedMailEnrollmentEnabled(org),
-    sendingConfigured: !!account?.sendingEnabled,
+    sendingConfigured: row && independentSendingService(row) ? row.sendingEnabled : !!account?.sendingEnabled,
     sendingAllowance: recipients,
     dedicated: !!mailboxGrant?.dedicated,
     hostingAvailable:
       !!service ||
       slots.some((engine, index) => engine.placement === "standard" && !occupancy[index]),
     reservedGrant: reservation && (!grantHost || bindings.some(item => item.id === grantHost.id))
-      ? { plan: reservation.plan, serviceId: grantHost?.id }
+      ? {
+          plan: reservation.plan,
+          serviceId: grantHost?.id,
+          limits: grantHost ? undefined : {
+            ...managedMailboxCapacity(PRICING.mail.plans[reservation.plan], true, reservation.fundedVm
+              ? { placement: "dedicated", mailboxStorageMB: reservation.fundedVm.storageGB * 1024 } : null),
+            domains: PRICING.mail.plans[reservation.plan].domains,
+            recipients: PRICING.mail.plans[reservation.plan].recipients,
+          },
+        }
       : undefined,
     reservedHostingAvailable: !reservation?.fundedVm && slots.some(
       (engine, index) =>
@@ -475,7 +498,7 @@ export async function customerEngine(org: string, serviceId: string) {
   const row = await repos.managedMail.service(org, serviceId);
   if (!row || row.orderState === "closed")
     throw new AppError("Mail service not found", 404, "MAIL_NOT_FOUND");
-  if (row.provisioning)
+  if (row.provisioning && !(row.engine && row.hostname && row.order?.readyMailHost === row.hostname))
     throw new AppError("Your mail VM is being prepared.", 409, "MAIL_PROVISIONING");
   const engine = await boundEngine(org, row);
   return row.shared ? sharedMailTarget(engine, sendingNamespace(org), row.id) : { ...engine, tenant: undefined };

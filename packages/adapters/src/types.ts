@@ -225,6 +225,7 @@ export interface BuildConfig {
   /** Explicit image-build arguments. Kept separate from runtime/container env;
    * compose services sharing one Dockerfile may carry different values. */
   buildArgs?: Record<string, string>;
+  buildTarget?: string;
   /** Resources allocated for the build container */
   resources: ResourceConfig;
   /** Ephemeral token for cloning private repos - never persisted */
@@ -681,6 +682,8 @@ interface BaseRouteConfig {
 }
 
 export interface ProxyRouteConfig extends BaseRouteConfig {
+  /** Retry one reset on dashboard page reads at the control plane’s loopback listener. */
+  controlPlaneDashboard?: boolean;
   /** Target container IP + port */
   targetUrl: string;
   staticRoot?: never;

@@ -7,18 +7,54 @@ import { TypeTable } from 'fumadocs-ui/components/type-table';
 
 ## Send email
 
-In OpenShip Cloud, open **Emails → Sending**, select a verified domain and choose **Create API key**. Copy the key to your app’s server-side secrets. This is an OpenShip personal access token (PAT) with a single grant, `mail_sender:write`, for that exact domain. OpenShip resolves the workspace automatically. Revoke the key at any time from the same screen.
+In OpenShip Cloud, open **Emails → Sending**, select a verified domain and choose **Create API key**. Copy the key to your app’s server-side secrets. This is an OpenShip personal access token (PAT) with a single grant, `mail_sender:write`, for that exact domain. OpenShip resolves the workspace and sending plan from the key’s domain. Revoke the key at any time from the same screen.
+
+Use the optional `serviceId` query parameter on `/api/mail/sending/*` to select a Cloud mail service returned by `GET /api/mail/managed/plans`. Omitting it selects the workspace’s default sending allowance. A linked self-hosted console forwards the selected service over its existing Cloud connection. The `POST /api/mail/send` endpoint determines ownership from the sending credential.
+
+### Send from an address without an inbox
+
+A key for `example.com` can send from any address at that exact domain, including `noreply@example.com`. This address can send without a mailbox or mailbox password. The key authenticates your app to the OpenShip SDK or HTTP API and grants sending access across the domain.
+
+By default, replies go to the `from` address. To receive them, the domain’s MX must route mail to a server that accepts that address through a mailbox, alias, or catch-all. To send notifications from `noreply@example.com` and collect replies in an existing support inbox, set `replyTo` as shown below.
 
 ```sh
 curl https://api.openship.io/api/mail/send \
   -H "Authorization: Bearer $OPENSHIP_MAIL_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"from":"hello@example.com","to":["reader@example.org"],"subject":"Welcome","text":"Your inbox is ready.","idempotencyKey":"welcome-user-123"}'
+  -d '{"from":"noreply@example.com","replyTo":["support@example.com"],"to":["reader@example.org"],"subject":"Welcome","text":"Your account is ready.","idempotencyKey":"welcome-user-123"}'
 ```
 
 Supply `text`, `html`, or both. Each recipient in `to`, `cc` and `bcc` counts toward your sending allowance, with up to 50 recipients per request. Use a distinct `idempotencyKey` per message. Reuse the same key and payload when retrying. Changing the payload with the same key returns HTTP 409.
 
+Set `from` to the bare address and optionally set `fromName` to the name recipients should see. For example, `"from": "support@example.com", "fromName": "Alex from Support"` displays as `Alex from Support <support@example.com>`. The API and SDK accept a single-line Unicode name of up to 128 characters. Omit `fromName` to send with just the address. Permissions and sending limits use `from`. [Sender names in webmail](/docs/dashboard/emails#sender-names-in-webmail)
+
 HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":null}`. A queued receipt means OpenShip has accepted the submission for processing. Delivery can occur later.
+
+### Sending limits
+
+Each mail plan has one outbound recipient allowance. All sender addresses, mailboxes, domains and API keys on that plan draw from it. Webmail, authenticated SMTP submission through the managed relay, the SDK, and dashboard test messages use the same sending budget. Receiving mail and reading it over IMAP use no sending credits.
+
+Paid Cloud compute includes shared email at no extra charge on one domain you own. The organization receives the allowance of its highest eligible compute subscription. All included mailboxes share the storage and sending limits below, including when compute is billed yearly. A separate shared mailbox subscription supplies its own limits. A standalone Sending API subscription supplies the sending limit while compute continues to cover the mailboxes.
+
+| Compute plan | Free mailboxes | Shared storage | Recipients per rolling 24 hours | Recipients per UTC calendar month |
+| --- | ---: | ---: | ---: | ---: |
+| Hobby | 3 | 3 GB | 500 | 3,000 |
+| Starter | 10 | 10 GB | 1,500 | 10,000 |
+| Pro | 25 | 25 GB | 5,000 | 50,000 |
+| Scale | 50 | 50 GB | 10,000 | 100,000 |
+
+| Mail tier | Recipients per rolling 24 hours | Shared mailboxes per month (recipients) | Sending API per month (recipients) |
+| --- | ---: | ---: | ---: |
+| Solo | 1,000 | 5,000 | 5,000 |
+| Team | 2,500 | 40,000 | 25,000 |
+| Business | 7,500 | 100,000 | 75,000 |
+| Scale | 20,000 | 300,000 | 200,000 |
+
+The table shows standard allowances. For a purchased or customized plan, check its current policy in **Emails → Sending** or with `GET /api/mail/sending/usage` for that service. Pending recipients reserve capacity, accepted recipients count toward usage, and released reservations free capacity. The daily window rolls forward as submissions age out. The monthly window resets on the first of the month at 00:00 UTC.
+
+Mailbox and domain cards report their own usage. An administrator can set an optional monthly cap for a sender address or domain within the plan pool. A cap of zero blocks that identity. Clearing a cap returns the identity to the shared plan allowance. Adding a mailbox, rotating a key, or setting a cap never adds sending credits.
+
+If a send returns HTTP 429, check the selected plan's usage and any sender or domain cap. For a temporary throttle, retry with backoff using the same idempotency key and payload. When a plan reaches its monthly allowance, sending pauses. In **Emails → Sending → Extra recipients**, a billing administrator can buy a one-time pack for that plan. The price is $0.50 per 1,000 recipients, sold in packs of 2,000 ($1), 10,000 ($5), or 50,000 ($25). A verified payment increases the selected plan’s monthly allowance across all of its addresses. Unused extra recipients expire at the end of the UTC calendar month in which payment is confirmed. Daily limits, sender caps, and domain caps still apply. A purchase requires an active plan and explicit checkout each time.
 
 ### SDK example
 
@@ -31,10 +67,11 @@ const client = new OpenshipClient({
 });
 
 await client.mail.send({
-  from: "hello@example.com",
+  from: "noreply@example.com",
+  replyTo: ["support@example.com"],
   to: ["reader@example.org"],
   subject: "Welcome",
-  text: "Your inbox is ready.",
+  text: "Your account is ready.",
   idempotencyKey: "welcome-user-123",
 });
 ```
@@ -474,10 +511,12 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Issue an SMTP relay credential for the linked installation. | HTTP only | `POST /api/mail/sending/domains/:id/smtp-key`<br />`billing:admin` |
 | Submit a test message from a verified sender domain. | HTTP only | `POST /api/mail/sending/domains/:id/test-email`<br />`billing:admin` |
 | Recheck the domain’s DNS verification records. | HTTP only | `POST /api/mail/sending/domains/:id/verify`<br />`billing:admin` |
-| List mail API keys for the workspace. | HTTP only | `GET /api/mail/sending/keys`<br />`billing:admin` |
+| List mail API keys for the selected plan. | HTTP only | `GET /api/mail/sending/keys`<br />`billing:admin` |
 | Revoke a mail API key. | HTTP only | `DELETE /api/mail/sending/keys/:id`<br />`billing:admin` |
 | Read a submitted message’s delivery receipt. | HTTP only | `GET /api/mail/sending/messages/:id`<br />`billing:admin` |
-| Read the workspace’s monthly sending usage. | HTTP only | `GET /api/mail/sending/usage`<br />`billing:read` |
+| Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout. | HTTP only | `POST /api/mail/sending/recipient-packs`<br />`billing:admin` |
+| Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL. | HTTP only | `GET /api/mail/sending/recipient-packs/:id`<br />`billing:admin` |
+| Read the selected plan’s sending usage. | HTTP only | `GET /api/mail/sending/usage`<br />`billing:read` |
 | Read accepted and pending recipients and caps by domain. | HTTP only | `GET /api/mail/sending/usage/domains`<br />`billing:read` |
 | Read accepted and pending recipients and caps by sender. | HTTP only | `GET /api/mail/sending/usage/senders`<br />`billing:read` |
 
@@ -489,6 +528,8 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Create a provider-verified inbox domain for an enrolled tenant with the enrolling operator credential. | HTTP only | `POST /api/mail/admin/:serverId/tenant-access/:mailTenant/:serviceId/domains`<br />`mail_server:admin` · Self-hosted |
 | Read the verified sign-in route of the Webmail app linked to this dedicated mail server. | HTTP only | `GET /api/mail/admin/:serverId/webmail/login-route`<br />`mail_server:read` · Self-hosted |
 | Set the hosting placement for the linked webmail installation. | HTTP only | `PUT /api/mail/admin/:serverId/webmail/hosting`<br />`mail_server:admin` · Self-hosted |
+| Read the dedicated mail engine’s SMTP relay configuration for its installation domain. | HTTP only | `GET /api/mail/admin/:serverId/smtp/sending/:domain`<br />`mail_server:admin` · Self-hosted |
+| Configure the dedicated engine to submit mail using a domain-scoped send key. | HTTP only | `PUT /api/mail/admin/:serverId/smtp/sending/:domain`<br />`mail_server:admin` · Self-hosted |
 | Read webmail’s managed sending configuration for this domain. | HTTP only | `GET /api/mail/admin/:serverId/webmail/sending/:domain`<br />`mail_server:admin` · Self-hosted |
 | Install the domain’s managed sending configuration in webmail. | HTTP only | `PUT /api/mail/admin/:serverId/webmail/sending/:domain`<br />`mail_server:admin` · Self-hosted |
 
@@ -502,9 +543,11 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Cancel an unused VM mail reservation. | HTTP only | `DELETE /api/mail/managed/:serverId/reservation`<br />`billing:admin` |
 | List the workspace’s mail plans and the mailbox services the caller can open. | HTTP only | `GET /api/mail/managed/plans`<br />`mail_server:list` |
 | Read the selected mail service and its provisioning state. | HTTP only | `GET /api/mail/managed/services/:serverId`<br />`mail_server:list` |
+| Open mailbox domain setup for the dedicated grant. Repeated requests use the same mail service. | HTTP only | `POST /api/mail/managed/reservation/inbox-setup`<br />`billing:admin` |
+| Once the dedicated mail engine is ready, open its Webmail App installer or manage its installed webmail address. | HTTP only | `POST /api/mail/managed/services/:serverId/webmail-app`<br />`mail_server:admin` |
 | Save the Webmail App address for the organization's dedicated mail grant. | HTTP only | `PUT /api/mail/managed/reservation/webmail-address`<br />`billing:admin` |
-| Choose the dedicated Webmail App address before setting up mailbox domains. | HTTP only | `PUT /api/mail/managed/services/:serverId/webmail-address`<br />`mail_server:admin` |
-| Save a mailbox domain draft with `draft: true`, or verify the ownership TXT and host AAAA to bind the domain to the dedicated VM. | HTTP only | `PUT /api/mail/managed/services/:serverId/inbox-domain`<br />`mail_server:admin` |
+| Save or resume a webmail address on a legacy dedicated order. New installations choose their address in the Apps installer. | HTTP only | `PUT /api/mail/managed/services/:serverId/webmail-address`<br />`mail_server:admin` |
+| Save a dedicated mailbox domain with `draft: true`. To enable sending, include its workspace `senderId` on both save and verification requests (requires `billing:admin`). Verification checks domain ownership, the host AAAA, and any requested sending records before installation. | HTTP only | `PUT /api/mail/managed/services/:serverId/inbox-domain`<br />`mail_server:admin` |
 | Preview ownership, dedicated setup, or receiving records using the workspace’s connected DNS provider. | HTTP only | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan`<br />`mail_server:admin` |
 | Read a hosted domain’s DNS records for provider setup on a linked instance. Requires an active mailbox entitlement. | HTTP only | `GET /api/mail/admin/:serverId/domains/:domain/dns/records`<br />`mail_server:write` |
 | Read the records for the specified inbox domain and setup stage. | HTTP only | `POST /api/mail/managed/services/:serverId/inbox-domain/dns/records`<br />`mail_server:admin` |

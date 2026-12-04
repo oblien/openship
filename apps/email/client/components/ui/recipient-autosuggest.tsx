@@ -1,12 +1,15 @@
 'use client';
 
-import { useState, useRef, useCallback, useMemo } from 'react';
+import { X } from 'lucide-react';
+import { MailIcon } from '@/components/icons/mail-icons';
+import { useState, useRef, useMemo, useImperativeHandle, useId, type Ref } from 'react';
 import { useController, type Control } from 'react-hook-form';
 import { useTRPC } from '@/providers/query-provider';
 import { useQuery } from '@tanstack/react-query';
 import { useDebounce } from '@/hooks/use-debounce';
 import { cn } from '@/lib/utils';
-import { X } from 'lucide-react';
+import { recipientAddresses } from '@/lib/recipient-addresses';
+import { m } from '@/paraglide/messages';
 import { Avatar, AvatarFallback } from './avatar';
 
 interface RecipientSuggestion {
@@ -55,7 +58,12 @@ const validateSuggestions = (data: unknown): RecipientSuggestion[] => {
   return valid;
 };
 
+export interface RecipientField {
+  commit: () => boolean;
+}
+
 interface RecipientAutosuggestProps {
+  ref?: Ref<RecipientField>;
   control: Control<any>;
   name: string;
   placeholder?: string;
@@ -64,6 +72,7 @@ interface RecipientAutosuggestProps {
 }
 
 export function RecipientAutosuggest({
+  ref,
   control,
   name,
   placeholder = 'Enter email',
@@ -72,20 +81,23 @@ export function RecipientAutosuggest({
 }: RecipientAutosuggestProps) {
 
   const {
-    field: { value: recipients = [], onChange: onRecipientsChange },
+    field: { value, onChange: onRecipientsChange, onBlur },
   } = useController({
     control,
     name,
     defaultValue: [],
   });
 
+  const recipients: string[] = value ?? [];
   const [inputValue, setInputValue] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const suggestionId = useId();
   const [isOpen, setIsOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [isComposing, setIsComposing] = useState(false);
   
   const inputDomRef = useRef<HTMLInputElement>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
 
   const debouncedSetQuery = useDebounce((query: string) => {
     setDebouncedQuery(query);
@@ -109,133 +121,127 @@ export function RecipientAutosuggest({
     );
   }, [allSuggestions, recipients]);
 
-  const isValidEmail = useCallback((email: string): boolean => {
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return emailRegex.test(email);
-  }, []);
-
-  const addRecipient = useCallback((email: string) => {
-    if (!recipients.includes(email) && isValidEmail(email)) {
-      onRecipientsChange([...recipients, email]);
-      setInputValue('');
-      setIsOpen(false);
-      setSelectedIndex(-1);
-    }
-  }, [recipients, onRecipientsChange, isValidEmail]);
-
-  const removeRecipient = useCallback((index: number) => {
-    const newRecipients = recipients.filter((_: string, i: number) => i !== index);
-    onRecipientsChange(newRecipients);
-  }, [recipients, onRecipientsChange]);
-
-  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setInputValue(value);
+  function finish() {
+    setInputValue('');
+    setEditing(null);
+    setInvalid(false);
+    setIsOpen(false);
     setSelectedIndex(-1);
-    debouncedSetQuery(value);
-    setIsOpen(value.trim().length > 0);
-  }, [debouncedSetQuery]);
+    debouncedSetQuery('');
+  }
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (isComposing) return;
+  function commit(text = inputValue) {
+    if (isComposing) return false;
+    if (text.trim() || editing !== null) {
+      const addresses = recipientAddresses(text);
+      if (text.trim() && !addresses.length) {
+        setInvalid(true);
+        setIsOpen(false);
+        return false;
+      }
+      // Replace an edited chip in its original position. Keep the original until
+      // the replacement is valid so Escape can restore it.
+      const next = editing === null ? [...recipients, ...addresses]
+        : recipients.flatMap(address => address === editing ? addresses : [address]);
+      onRecipientsChange([...new Set(next)]);
+    }
+    finish();
+    return true;
+  }
+
+  useImperativeHandle(ref, () => ({
+    commit: () => {
+      const valid = commit();
+      if (!valid) inputDomRef.current?.focus();
+      return valid;
+    },
+  }));
+
+  function startEditing(email: string) {
+    if (inputValue.trim() && !commit()) {
+      inputDomRef.current?.focus();
+      return;
+    }
+    setEditing(email);
+    setInputValue(email);
+    setInvalid(false);
+    setIsOpen(false);
+    inputDomRef.current?.focus();
+    requestAnimationFrame(() => inputDomRef.current?.select());
+  }
+
+  function removeRecipient(index: number) {
+    onRecipientsChange(recipients.filter((_, i) => i !== index));
+  }
+
+  function handleInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const text = e.target.value;
+    setInputValue(text);
+    setInvalid(false);
+    setSelectedIndex(-1);
+    debouncedSetQuery(text);
+    setIsOpen(text.trim().length > 0);
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (isComposing || e.nativeEvent.isComposing) return;
 
     switch (e.key) {
       case 'Enter':
         e.preventDefault();
-        if (selectedIndex >= 0 && filteredSuggestions[selectedIndex]) {
-          addRecipient(filteredSuggestions[selectedIndex].email);
-        } else if (inputValue.trim() && isValidEmail(inputValue.trim())) {
-          addRecipient(inputValue.trim());
-        }
+        commit(isOpen ? filteredSuggestions[selectedIndex]?.email ?? inputValue : inputValue);
         break;
       case 'ArrowDown':
-        e.preventDefault();
-        setSelectedIndex(prev => 
-          prev < filteredSuggestions.length - 1 ? prev + 1 : 0
-        );
-        break;
       case 'ArrowUp':
+        if (!isOpen || !filteredSuggestions.length) break;
         e.preventDefault();
-        setSelectedIndex(prev => 
-          prev > 0 ? prev - 1 : filteredSuggestions.length - 1
-        );
+        setSelectedIndex(e.key === 'ArrowDown'
+          ? (selectedIndex + 1) % filteredSuggestions.length
+          : selectedIndex <= 0 ? filteredSuggestions.length - 1 : selectedIndex - 1);
         break;
       case 'Escape':
+        if (editing !== null || invalid) finish();
         setIsOpen(false);
         setSelectedIndex(-1);
         break;
       case 'Backspace':
-        if (!inputValue && recipients.length > 0) {
-          removeRecipient(recipients.length - 1);
-        }
-        break;
-      case 'Tab':
-        if (inputValue.trim() && isValidEmail(inputValue.trim())) {
-          e.preventDefault();
-          addRecipient(inputValue.trim());
-        }
+        if (!inputValue && editing === null && recipients.length) removeRecipient(recipients.length - 1);
         break;
     }
-  }, [inputValue, selectedIndex, filteredSuggestions, recipients, isComposing, addRecipient, removeRecipient, isValidEmail]);
+  }
 
-  const handleSuggestionClick = useCallback((suggestion: RecipientSuggestion) => {
-    addRecipient(suggestion.email);
-  }, [addRecipient]);
-
-  const handlePaste = useCallback((e: React.ClipboardEvent<HTMLInputElement>) => {
+  function handlePaste(e: React.ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData.getData('text');
+    const input = e.currentTarget;
+    // Partial addresses use the browser’s normal paste at the caret.
+    if (inputValue && (input.selectionStart !== 0 || input.selectionEnd !== inputValue.length)) return;
+    if (!recipientAddresses(text).length) return;
     e.preventDefault();
-    const pastedText = e.clipboardData.getData('text');
-    const emails = pastedText
-      .split(/[,;\s]+/)
-      .map(email => email.trim())
-      .filter(email => email.length > 0 && isValidEmail(email))
-      .filter(email => !recipients.includes(email));
-    
-    if (emails.length > 0) {
-      onRecipientsChange([...recipients, ...emails]);
-    }
-  }, [recipients, onRecipientsChange, isValidEmail]);
-
-  const handleClickOutside = useCallback((event: MouseEvent) => {
-    if (
-      dropdownRef.current &&
-      !dropdownRef.current.contains(event.target as Node) &&
-      inputDomRef.current &&
-      !inputDomRef.current.contains(event.target as Node)
-    ) {
-      setIsOpen(false);
-      setSelectedIndex(-1);
-    }
-  }, []);
-
-  const handleInputFocus = useCallback(() => {
-    document.addEventListener('mousedown', handleClickOutside);
-  }, [handleClickOutside]);
-
-  const handleInputBlur = useCallback(() => {
-    setTimeout(() => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    }, 150);
-  }, [handleClickOutside]);
+    commit(text);
+  }
 
   return (
     <div className={cn('relative w-full', className)}>
       <div className="flex flex-wrap items-center gap-2 min-h-[32px]">
-        {recipients.map((email: string, index: number) => (
+        {recipients.map((email, index) => email !== editing && (
           <div
             key={`recipient-${email}-${index}`}
             className="flex items-center gap-1 rounded-full border px-2 py-0.5"
           >
-            <span className="flex gap-1 py-0.5 text-sm text-black dark:text-white">
+            <button type="button" disabled={disabled} onClick={() => startEditing(email)}
+              aria-label={`Edit ${email}`} title={`Edit ${email}`}
+              className="flex items-center gap-1 rounded-full py-0.5 text-sm text-black hover:underline dark:text-white">
               <Avatar className="h-5 w-5">
                 <AvatarFallback className="bg-offsetLight text-muted-foreground rounded-full text-xs font-bold dark:bg-[#373737] dark:text-[#9B9B9B]">
                   {email.charAt(0).toUpperCase()}
                 </AvatarFallback>
               </Avatar>
               {email}
-            </span>
+              <MailIcon name="pen" className="size-4 text-muted-foreground" />
+            </button>
             <button
               type="button"
+              aria-label={`${m['common.actions.remove']()} ${email}`}
               onClick={() => removeRecipient(index)}
               className="text-white/50 hover:text-white/90"
               disabled={disabled}
@@ -246,26 +252,37 @@ export function RecipientAutosuggest({
         ))}
         <input
           ref={inputDomRef}
-          type="email"
+          type="text"
+          inputMode="email"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={editing ? `Edit ${editing}` : placeholder}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? suggestionId + '-error' : undefined}
+          data-recipient-editing={editing !== null || isOpen || invalid ? '' : undefined}
           value={inputValue}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          onFocus={handleInputFocus}
-          onBlur={handleInputBlur}
+          onBlur={() => {
+            setIsOpen(false);
+            commit();
+            onBlur();
+          }}
           onCompositionStart={() => setIsComposing(true)}
           onCompositionEnd={() => setIsComposing(false)}
           placeholder={recipients.length === 0 ? placeholder : ''}
-          className="h-6 flex-1 bg-transparent text-sm font-normal leading-normal text-black placeholder:text-[#797979] focus:outline-none dark:text-white"
+          className="h-6 min-w-24 flex-1 bg-transparent text-sm font-normal leading-normal text-black placeholder:text-[#797979] focus:outline-none dark:text-white"
           disabled={disabled}
         />
       </div>
 
+      {invalid && <p id={suggestionId + '-error'} role="status" className="text-xs text-destructive">{m['pages.createEmail.invalidEmail']()}</p>}
       {isOpen && (filteredSuggestions.length > 0 || isLoading) && (
         <div
-          ref={dropdownRef}
           className="absolute top-full left-0 right-0 z-50 mt-1 max-h-60 overflow-auto rounded-md border bg-popover p-1 shadow-md animate-in fade-in-0 zoom-in-95"
-          id="recipient-suggestions"
+          id={suggestionId}
           role="listbox"
         >
           {isLoading && (
@@ -280,7 +297,9 @@ export function RecipientAutosuggest({
             <button
               key={suggestion.email}
               type="button"
-              onClick={() => handleSuggestionClick(suggestion)}
+              tabIndex={-1}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => commit(suggestion.email)}
               className={cn(
                 'w-full flex items-center gap-2 px-2 py-1.5 text-left text-sm rounded-sm transition-colors',
                 index === selectedIndex
@@ -309,4 +328,4 @@ export function RecipientAutosuggest({
       )}
     </div>
   );
-} 
+}

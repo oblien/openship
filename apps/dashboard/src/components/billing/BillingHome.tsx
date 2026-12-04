@@ -299,7 +299,7 @@ export function BillingPlanCards({
           status={t.billing.hub.active}
         >
           <p className="text-sm">{mail.reservedGrant.serviceId
-            ? t.emails.cloudClient.reservedDescription : t.emails.cloudClient.webmailFirstDescription}</p>
+            ? t.emails.cloudClient.reservedDescription : t.emails.cloudClient.inboxSetupDescription}</p>
         </PlanCard>
       )}
       {mail?.services?.filter(item => item.plan && item.id !== mail.reservedGrant?.serviceId).map(item => (

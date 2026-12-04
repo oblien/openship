@@ -16,6 +16,7 @@ export interface CloudPricing {
   available: boolean;
   annual: BillingPlans["annual"];
   tiers: PricedPlan[];
+  freeTier?: CloudPlan;
   customTiers: CloudPlan[];
   management?: BillingPlans["management"];
   mail?: MailPricing;
@@ -48,6 +49,7 @@ export const getCloudPricing = cache(async (locale: AppLocale = "en"): Promise<C
       annual: data.annual,
       management: data.management,
       mail: data.mail,
+      freeTier: data.plans.find((plan) => plan.id === "free"),
       tiers,
       customTiers: data.plans.filter((plan) => plan.price.monthly === null),
     };

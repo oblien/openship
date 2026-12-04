@@ -5,7 +5,7 @@ import Link from "next/link";
 import {
   MAIL_PRODUCTS,
   MAIL_PRODUCT_ICONS,
-  mailTierPrice,
+  mailTierRecipients, mailTierPrice,
   type MailProduct,
 } from "@repo/core/managed-mail";
 import { Icon } from "@repo/ui/icons";
@@ -255,7 +255,7 @@ function EmailPlanCatalog({
                 ? data.subscriptionPlan.product === mode && data.subscriptionPlan.plan === tier.id
                 : subscribed && activeProduct === mode && data.plan === tier.id;
             const facts = mailPlanFacts({
-              recipients: tier.recipients, domains: tier.domains,
+              recipients: mailTierRecipients(tier, mode), domains: tier.domains,
               mailboxes: mode === "mailboxes" ? tier.mailboxes : undefined,
               storageGB: mode === "dedicated" ? baseStorage!.storageGB : sending ? undefined : tier.storageMB / 1024,
             }, c, locale);

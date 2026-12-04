@@ -9,6 +9,7 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { project } from "./project";
 import { deployment } from "./deployment";
 import type { ComposeAdvanced, RedirectStatus } from "@repo/core";
@@ -356,6 +357,8 @@ export const serviceDeployment = pgTable(
     uniqueIndex("uq_service_deployment_dep_svc").on(t.deploymentId, t.serviceId),
     // "Latest deploy per service, newest first" — used by the per-
     // service status pill on the project page.
+    index("service_deployment_registry_digest").on(sql`split_part(${t.imageDigest}, '@', 2)`).where(sql`strpos(${t.imageDigest}, '@') > 0`),
+    index("service_deployment_registry_ref").on(sql`split_part(${t.imageRef}, '@', 2)`).where(sql`strpos(${t.imageRef}, '@') > 0`),
     index("ix_service_deployment_service_status").on(t.serviceId, t.status),
     index("ix_service_deployment_service_created").on(t.serviceId, t.createdAt),
   ],

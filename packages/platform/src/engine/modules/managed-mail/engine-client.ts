@@ -1,5 +1,5 @@
 import { TtlCache } from "../../../state/cache";
-import { CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
+import { CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_DEDICATED_VM_HEADER, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
 import { createHash } from "node:crypto";
 import { diagnostics } from "@repo/core/diagnostics";
 import { AppError } from "@repo/core";
@@ -47,6 +47,7 @@ export async function engineResponse(
   body?: unknown,
   timeout = 45_000,
 ) {
+  await engine.ensureInstallerAccess?.();
   const prefix = engine.tenant
     ? "/api/mail/tenants/" + encodeURIComponent(engine.tenant)
     : "/api/mail";
@@ -59,6 +60,10 @@ export async function engineResponse(
       "content-type": "application/json",
       ...(engine.customerProjectId && engine.placement === "dedicated" && !engine.tenant && path.includes("/webmail/") && { [CUSTOMER_WEBMAIL_PROJECT_HEADER]: engine.customerProjectId }),
       ...(engine.serviceId && { [MAIL_SERVICE_HEADER]: engine.serviceId }),
+      ...(!engine.tenant && engine.placement === "dedicated" && engine.dedicatedServiceId && engine.providerVmId && {
+        [MAIL_SERVICE_HEADER]: engine.dedicatedServiceId,
+        [MAIL_DEDICATED_VM_HEADER]: engine.providerVmId,
+      }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => {
@@ -95,6 +100,7 @@ export function workerStatus(engine: MailEngine) {
 export async function bindReadyMailEngine(engine: MailEngine, namespace: string, options?: {
   observed?: Awaited<ReturnType<typeof workerStatus>>;
   requireCustomerApp?: boolean;
+  dedicatedMailAlreadyAssigned?: boolean;
   prepareCustomerApp?: () => Promise<string | null>;
 }) {
   const slot = engine.hostname;
@@ -128,7 +134,9 @@ export async function bindReadyMailEngine(engine: MailEngine, namespace: string,
       engine,
       path + "/domains",
     );
-    if (domains.length !== 1 || "mail." + domains[0].domain !== engine.hostname) {
+    // Once assigned, the owner can add more domains before installing Webmail.
+    const hasInstallDomain = domains.some(({ domain }) => "mail." + domain === engine.hostname);
+    if (!hasInstallDomain || (!options?.dedicatedMailAlreadyAssigned && domains.length !== 1)) {
       diagnostics.warn("managed-mail", "Skipping an occupied mail installation.", { slot });
       return false;
     }

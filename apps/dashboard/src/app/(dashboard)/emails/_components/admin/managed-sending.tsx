@@ -12,8 +12,10 @@ import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { useResourceScope, useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi } from "../mail-sending-context";
 import { SendingQuotaCard, useSendingUsage } from "./sending-usage";
 import { SendingLimitRow, SendingLimitSkeleton, useSendingLimits } from "./sending-limits";
+import { RecipientPacks } from "./recipient-packs";
 import { MailApiKeys, MailApiQuickstart } from "./mail-api-keys";
 import { SenderDomainVerification } from "./sender-domain-verification";
 import { SenderDomainDetailSkeleton } from "./sender-domain-skeleton";
@@ -28,7 +30,8 @@ interface SendingProps {
   canAddDomain?: boolean;
   configured?: boolean;
   allowance?: number;
-  inboxDnsHref?(domain: string): string;
+  selectedDomain?: string;
+  dnsHref?(domain: string): string;
   onConfigured?(): void;
 }
 
@@ -41,7 +44,8 @@ export function ManagedSending(props: SendingProps) {
     {...props} senderId={senderId} list={list} />;
 }
 
-function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailReady, canAddDomain = true, configured, allowance, inboxDnsHref, onConfigured }: SendingProps & { senderId?: string; list: boolean }) {
+function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailReady, canAddDomain = true, configured, allowance, selectedDomain, dnsHref, onConfigured }: SendingProps & { senderId?: string; list: boolean }) {
+  const sendingApi = useSendingApi();
   const senderHref = useSenderHref();
   const router = useRouter();
   const { t } = useI18n();
@@ -50,8 +54,9 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
   const [requested, setRequested] = useState(false);
   const enabled = !!configured || requested || !!senderId || list;
   const domains = useSenderDomains(enabled);
-  const singleDomain = domains.data?.length === 1 ? domains.data[0] : undefined;
-  const selectedId = senderId ?? (list ? undefined : singleDomain?.id);
+  const defaultSender = selectedDomain ? domains.data?.find(item => item.domain === selectedDomain)
+    : domains.data?.length === 1 ? domains.data[0] : undefined;
+  const selectedId = senderId ?? (list ? undefined : defaultSender?.id);
   const sender = useSenderDomain(selectedId);
   const status = sender.data;
   const notifiedSender = useRef<string | null>(null);
@@ -61,7 +66,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
       onConfigured?.();
     }
   }, [status, configured, onConfigured]);
-  const keys = useScopedResource(useCallback(() => enabled ? managedMailApi.keys() : Promise.resolve(null), [enabled]));
+  const keys = useScopedResource(useCallback(() => enabled ? sendingApi.keys() : Promise.resolve(null), [sendingApi, enabled]));
   const mailboxDomain = status?.state === "ready" && webmailReady ? status.domain : undefined;
   const installed = useScopedResource(useCallback(() => serviceId && mailboxDomain
     ? managedMailApi.webmailKey(serviceId, mailboxDomain) : Promise.resolve(null), [serviceId, mailboxDomain]));
@@ -72,7 +77,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
   const activeKey = hosted.data?.configured || (!!installedKey?.apiOrigin && keys.data?.data.some(key => key.id === installedKey.keyId && key.domainId === selectedId));
   const nativeDomainId = webmailReady !== undefined && status?.state === "ready" ? status.id : undefined;
   const relay = useScopedResource(useCallback(() => serviceId && nativeDomainId
-    ? managedMailApi.apiRelay(serviceId, nativeDomainId) : Promise.resolve(null), [serviceId, nativeDomainId]));
+    ? sendingApi.apiRelay(serviceId, nativeDomainId) : Promise.resolve(null), [sendingApi, serviceId, nativeDomainId]));
   const apiRelayEnabled = !!relay.data?.keyId && keys.data?.data.some(key => key.id === relay.data?.keyId && key.domainId === nativeDomainId);
   const usage = useSendingUsage(enabled);
   const caps = useSendingLimits("domains", enabled, usage.data?.policy.period ?? allowance);
@@ -94,38 +99,35 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
     row.active && !domains.data?.some(sender => sender.domain === row.domain));
   const addSender = <SenderDomainForm initialDomain={initialDomain} disabled={busy} onConnected={result => {
     if (!configured) onConfigured?.();
-    router.push(senderHref(result.id), { scroll: false });
+    router.push(dnsHref && result.state !== "ready" ? dnsHref(result.domain) : senderHref(result.id), { scroll: false });
   }} />;
   const readError = domains.error || keys.error || usage.error || caps.error || hosted.error;
   return (
     <div className="@container/sending space-y-4">
+      {selectedId && <Link href={senderHref()} scroll={false} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+        <Icon name="arrow-left" className="size-4 rtl:rotate-180" />{c.senderDomains}
+      </Link>}
       <div className="grid grid-cols-1 items-start gap-4 @min-[60rem]/sending:grid-cols-[minmax(0,1.5fr)_minmax(260px,1fr)]">
         <div className="min-w-0 space-y-4">
           <section className="min-w-0 rounded-2xl bg-card p-5 sm:p-6">
             {selectedId ? <>
-              <Link href={senderHref()} scroll={false} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-                <Icon name="arrow-left" className="size-4 rtl:rotate-180" />{c.senderDomains}
-              </Link>
               {sender.error && <p role="alert" className="mt-4 text-sm text-danger">{sender.error} <Button size="sm" variant="ghost" onClick={sender.refresh}>{t.actions.retry}</Button></p>}
               {sender.loading && <div className="mt-4"><SenderDomainDetailSkeleton /></div>}
-              {status && <SenderDomainVerification key={status.id} sender={status} disabled={busy}
+              {status && <SenderDomainVerification key={status.id} sender={status} disabled={busy} dnsHref={dnsHref?.(status.domain)}
                 limit={<SendingLimitRow kind="domains" identity={status.domain} limits={caps.limits} />}
                 onVerified={result => { sender.update(result); domains.refresh(); }}>
-                {canAddDomain && <Button size="sm" disabled={busy || status.state === "disabled" || status.state === "verification_failed"} onClick={() => setTestOpen(true)}>
+                {canAddDomain && <Button size="sm" variant="secondary" disabled={busy || status.state === "disabled" || status.state === "verification_failed"} onClick={() => setTestOpen(true)}>
                   <Icon name="send" />{t.emailsAdmin.test.sendButton}
                 </Button>}
                 {mailboxService && inboxes.data && !currentInbox && (
                   <AddDomainButton serverId={mailboxService} initialSender={status}
                     onCreated={() => { inboxes.refresh(); sender.refresh(); }} size="sm" variant="secondary" />
                 )}
-                {currentInbox && inboxDnsHref && <Button asChild size="sm" variant="secondary">
-                  <Link href={inboxDnsHref(currentInbox.domain)}>{c.inboxDnsRecords}</Link>
-                </Button>}
                 {canAddDomain && status.state === "ready" && serviceId && (!mailboxService || currentInbox?.active) && (webmailReady === false ? (
                   <Button size="sm" variant="secondary" asChild><Link href={`/deploy/mail?serverId=${encodeURIComponent(serviceId)}`}>{t.emailsAdmin.overview.deployWebmail}</Link></Button>
                 ) : (
                   <Button size="sm" variant="secondary" disabled={busy || activeKey || (webmailReady ? installed.loading || keys.loading : hosted.loading)} onClick={() => void execute(async () => {
-                    await managedMailApi.connect(serviceId, status.id);
+                    await sendingApi.connect(serviceId, status.id);
                     if (webmailReady) installed.refresh();
                     else hosted.refresh();
                     keys.refresh();
@@ -135,8 +137,8 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
                 ))}
                 {nativeDomainId && serviceId && <div className="w-full space-y-2">
                   <Button size="sm" variant="secondary" disabled={busy || relay.loading || !!relay.error || keys.loading} onClick={() => void execute(async () => {
-                    if (apiRelayEnabled) await managedMailApi.disableApiRelay(serviceId, nativeDomainId);
-                    else await managedMailApi.enableApiRelay(serviceId, nativeDomainId);
+                    if (apiRelayEnabled) await sendingApi.disableApiRelay(serviceId, nativeDomainId);
+                    else await sendingApi.enableApiRelay(serviceId, nativeDomainId);
                     relay.refresh(); keys.refresh();
                   })}>{apiRelayEnabled ? c.disableApiRelay : c.enableApiRelay}</Button>
                   <p className="text-xs text-muted-foreground">{c.apiRelayHint}</p>
@@ -186,7 +188,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
                     <SendingLimitRow kind="domains" identity={item.domain} limits={caps.limits} />
                     <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
                       if (window.confirm(interpolate(c.releaseConfirm, { domain: item.domain }))) void execute(async () => {
-                        await managedMailApi.release(item.id);
+                        await sendingApi.release(item.id);
                         refresh();
                       });
                     }}>{c.release}</Button>
@@ -208,6 +210,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
         <div className="min-w-0 space-y-4">
           <SendingQuotaCard usage={usage.data} allowance={allowance} inactive={!enabled && configured === false}
             loading={enabled && usage.loading} onRetry={usage.error ? usage.refresh : undefined} />
+          {usage.data?.recipientPacks && <RecipientPacks pricing={usage.data.recipientPacks} onFunded={usage.refresh} />}
           <MailApiQuickstart domain={status?.state === "ready" ? status.domain : undefined} />
         </div>
       </div>

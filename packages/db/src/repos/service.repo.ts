@@ -72,6 +72,7 @@ export function toComposeSpec(s: {
   advanced?: ComposeAdvanced | null;
 }): ComposeServiceSpec {
   const advanced: ComposeAdvanced = { ...(s.advanced ?? {}) };
+  if (advanced.buildTarget === null) delete advanced.buildTarget;
   const environment = { ...(s.environment ?? {}) };
   if (s.environmentTemplates) {
     for (const [key, expression] of Object.entries(s.environmentTemplates)) {
@@ -236,6 +237,12 @@ export function reconcileComposeSpec(
   // other runtime settings while initializing newly supported build args.
   if (base === null && !options.acceptUpstream) {
     merged.buildArgs = { ...theirs.buildArgs, ...ours.buildArgs };
+    if (!ours.advanced?.buildTarget && !ours.advanced?.buildTargetTemplate) {
+      merged.advanced = mergeAdvanced(merged.advanced, {
+        buildTarget: theirs.advanced?.buildTarget,
+        buildTargetTemplate: theirs.advanced?.buildTargetTemplate,
+      });
+    }
   }
   const imageFromSource =
     options.acceptUpstream ||
@@ -361,6 +368,11 @@ export function composeWritePatch(
   ) {
     advanced.resources = { ...advanced.resources, swapDisabled: true };
   }
+  // Partial snapshots predate stage selection. Only an explicit default resets a stored target.
+  if (parsed.advanced?.buildTarget === null) delete advanced.buildTarget;
+  if (parsed.advanced?.buildTarget !== undefined && !parsed.advanced.buildTargetTemplate) {
+    delete advanced.buildTargetTemplate;
+  }
   if (usesLiteralImage) {
     // A writer that supplies an image without parser provenance means that
     // image literally. This includes manual edits AND old frozen snapshots;
@@ -437,6 +449,8 @@ export function composeWritePatch(
  * right way, through `reconcileFromCompose` applying `theirs` wholesale.
  */
 const COMPOSE_OWNED_ADVANCED_KEYS = [
+  "buildTarget",
+  "buildTargetTemplate",
   "dependsOnConditions",
   "networkMode",
   "pidMode",

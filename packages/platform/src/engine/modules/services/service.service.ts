@@ -831,6 +831,9 @@ export async function updateService(
     }
   }
 
+  if (data.advanced?.buildTarget !== undefined && data.advanced.buildTarget !== (svc.advanced?.buildTarget ?? null)) {
+    patch.advanced = mergeAdvanced(patch.advanced as ComposeAdvanced, { buildTargetTemplate: null });
+  }
   if ("buildArgs" in patch && !Object.hasOwn(data.advanced ?? {}, "buildArgTemplateKeys")) {
     // A manual arg edit replaces the old value's provenance as well as its
     // value. Otherwise a literal `$HOME` could inherit a repo-template marker

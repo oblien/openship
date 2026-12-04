@@ -1,6 +1,9 @@
 import type { CustomerCancellationEmail } from "@repo/db/repos";
 import type { OblienSubscription } from "../../lib/oblien-billing-api";
 
+export const isCancellationEvent = (eventType: string) =>
+  eventType === "subscription.updated" || eventType === "subscription.canceled";
+
 /** Provider truth, shared by enqueue and delivery. Resuming or replacing a
  * subscription invalidates a queued goodbye; unrelated updates cannot create it. */
 export function subscriptionCancellation(

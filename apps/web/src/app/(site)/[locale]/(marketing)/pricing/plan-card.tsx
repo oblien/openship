@@ -33,6 +33,7 @@ export function PlanCard({
   amount,
   per,
   billingNote,
+  comparison,
   href,
   cta,
   popular,
@@ -45,6 +46,7 @@ export function PlanCard({
   amount: string;
   per?: string | null;
   billingNote: ReactNode;
+  comparison?: ReactNode;
   href: string;
   cta: string;
   popular?: boolean;
@@ -66,8 +68,11 @@ export function PlanCard({
       <p className="pp-plan-lead">{copy(description)}</p>
       <div className="pp-plan-price-block">
         <div className="pp-plan-price">
-          <bdi className="pp-plan-amt">{copy(amount)}</bdi>
-          {per && <span className="pp-plan-per">{copy(per)}</span>}
+          <span className="pp-plan-charge">
+            <bdi className="pp-plan-amt">{copy(amount)}</bdi>
+            {per && <span className="pp-plan-per">{copy(per)}</span>}
+          </span>
+          {comparison}
         </div>
         <p className="pp-plan-billing">{copy(billingNote)}</p>
       </div>

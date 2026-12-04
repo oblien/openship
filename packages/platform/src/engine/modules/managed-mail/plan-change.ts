@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { PaidMailPlan, MailProduct } from "@repo/core/managed-mail";
+import { mailTierRecipients, type PaidMailPlan, type MailProduct } from "@repo/core/managed-mail";
 import { AppError, PRICING } from "@repo/core";
 import type {
   MailChangeSelection,
@@ -68,7 +68,7 @@ async function load(org: string, target: string) {
 
 type Owner = Awaited<ReturnType<typeof load>>;
 async function readMailVm(row: NonNullable<Owner["row"]>) {
-  if (!row.cloudServerId || row.provisioning)
+  if (!row.cloudServerId || (row.provisioning && (!row.hostname || row.order.readyMailHost !== row.hostname)))
     throw new AppError(
       "Wait for the dedicated mail server to finish setup before expanding its disk.",
       409,
@@ -137,7 +137,8 @@ function allowance(
   order?: DedicatedMailOrder,
 ): MailPlanAllowance {
   const limits = PRICING.mail.plans[plan];
-  const { domains, recipients } = order?.allowance ?? limits;
+  const domains = order?.allowance?.domains ?? limits.domains;
+  const recipients = order?.allowance?.recipients ?? mailTierRecipients(limits, product);
   return {
     domains,
     recipients,
@@ -344,10 +345,16 @@ export async function reconcileMailChange(org: string, target: string) {
         order: {
           ...nextOrder,
           worker: owner.row.order.worker,
+          readyMailHost: owner.row.order.readyMailHost,
+          bootstrapRelayKeyId: owner.row.order.bootstrapRelayKeyId,
+          inboxDomainDraft: owner.row.order.inboxDomainDraft,
+          inboxSenderId: owner.row.order.inboxSenderId,
           webmailProjectId: owner.row.order.webmailProjectId,
           webmailOwner: owner.row.order.webmailOwner,
           webmailAddress: owner.row.order.webmailAddress,
           webmailDraft: owner.row.order.webmailDraft,
+          webmailPreviousDeploymentId: owner.row.order.webmailPreviousDeploymentId,
+          workerAccessDenied: owner.row.order.workerAccessDenied,
           purchase: owner.row.order.purchase ?? {
             plan: owner.row.order.plan,
             storageGB: owner.row.order.storageGB,

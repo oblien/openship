@@ -597,6 +597,7 @@ describe("migration chain applies to an existing, populated database", () => {
         workspace_id: null,
         purpose: "deployment",
         ssh_host_key: null,
+        mail_installer_binding: null,
         gpu_override: null,
         build_cache_budget_bytes: null,
       })));

@@ -158,13 +158,18 @@ export const mailAssistant = sqliteTable('mail_assistant', {
   consentGrant: text('consent_grant'),
 });
 
-// Display metadata only. Mindwire owns provider secrets inside the mailbox runtime.
+// Only this display metadata is returned to mailbox clients.
 export const mailAssistantConnection = sqliteTable('mail_assistant_connection', {
   mailboxId: text('mailbox_id').primaryKey(),
   agent: text('agent', { enum: ['codex', 'claude-code'] }).notNull(),
   name: text('name').notNull(),
   model: text('model'),
   customProvider: text('custom_provider'),
+});
+
+export const mailAssistantProvider = sqliteTable('mail_assistant_provider', {
+  mailboxId: text('mailbox_id').primaryKey().references(() => mailAssistantConnection.mailboxId, { onDelete: 'cascade' }),
+  secret: blob('secret', { mode: 'buffer' }).notNull(),
 });
 
 export const sendingDomain = sqliteTable('sending_domain', {

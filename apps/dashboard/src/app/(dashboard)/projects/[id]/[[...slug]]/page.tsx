@@ -13,6 +13,7 @@ import { Deployments } from "../components/Deployments";
 import { HealthTab } from "../components/HealthTab";
 import { MonitoringTab } from "../components/MonitoringTab";
 import { AdvancedSettings } from "../components/AdvancedSettings";
+import { DedicatedMailAppStatus } from "../../../emails/_components/dedicated-mail-installation";
 import { OverviewTab } from "../components/OverviewTab";
 import { ServicesTab } from "../components/ServicesTab";
 import { ProjectTopologyPage } from "@/components/topology/ProjectTopologyPage";
@@ -929,8 +930,6 @@ const ProjectSettingsContent = () => {
 
   const renderTabContent = () => {
     switch (activeTab) {
-      case "overview":
-        return <OverviewTab />;
       case "topology":
         return (
           <ProjectTopologyPage
@@ -967,8 +966,13 @@ const ProjectSettingsContent = () => {
         return <BackupSettings />;
       case "advanced":
         return <AdvancedSettings onDeleteProject={handleDeleteProject} />;
+      case "overview":
       default:
-        return <OverviewTab />;
+        return <>
+          {projectData?.managedMailServiceId && !projectData.deletedAt && !projectData.deletionInProgress &&
+            <DedicatedMailAppStatus projectId={id} serviceId={projectData.managedMailServiceId} />}
+          <OverviewTab />
+        </>;
     }
   };
 
@@ -1112,9 +1116,10 @@ const ProjectSettingsContent = () => {
     // has no activeDeploymentId — that's the discriminator vs. a live delete.
     (projectData.deletionInProgress && !projectData.activeDeploymentId) ||
     (status === "deleting" && !projectData.activeDeploymentId);
-  // Configured drafts can inspect their services in Topology before deploying.
-  // Other draft tabs keep the focused setup screen, including stale runtime links.
-  if (isNeverDeployed && activeTab !== "topology" && activeTab !== "actions") {
+  // A Webmail App owns its login route as soon as its catalog draft exists.
+  const webmailDomains = projectData.isApp && projectData.appTemplateId === "webmail" && activeTab === "domains" && !projectData.deletionInProgress && !projectData.deletedAt;
+  const managedMailApp = projectData.managedMailServiceId && !projectData.deletedAt && !projectData.deletionInProgress && !deletionNotice;
+  if (isNeverDeployed && !managedMailApp && !webmailDomains && activeTab !== "topology" && activeTab !== "actions") {
     return (
       <PageContainer className="@container/project-draft">
         {deletionNotice}

@@ -5342,6 +5342,16 @@
       "section": "Worker administration",
       "description": "Set the hosting placement for the linked webmail installation."
     },
+    "GET /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read the dedicated mail engine’s SMTP relay configuration for its installation domain."
+    },
+    "PUT /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Configure the dedicated engine to submit mail using a domain-scoped send key."
+    },
     "GET /api/mail/admin/:serverId/webmail/sending/:domain": {
       "page": "mail",
       "section": "Worker administration",
@@ -5382,6 +5392,16 @@
       "section": "Hosted mail",
       "description": "Read the selected mail service and its provisioning state."
     },
+    "POST /api/mail/managed/reservation/inbox-setup": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open mailbox domain setup for the dedicated grant. Repeated requests use the same mail service."
+    },
+    "POST /api/mail/managed/services/:serverId/webmail-app": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Once the dedicated mail engine is ready, open its Webmail App installer or manage its installed webmail address."
+    },
     "PUT /api/mail/managed/reservation/webmail-address": {
       "page": "mail",
       "section": "Hosted mail",
@@ -5390,12 +5410,12 @@
     "PUT /api/mail/managed/services/:serverId/webmail-address": {
       "page": "mail",
       "section": "Hosted mail",
-      "description": "Choose the dedicated Webmail App address before setting up mailbox domains."
+      "description": "Save or resume a webmail address on a legacy dedicated order. New installations choose their address in the Apps installer."
     },
     "PUT /api/mail/managed/services/:serverId/inbox-domain": {
       "page": "mail",
       "section": "Hosted mail",
-      "description": "Save a mailbox domain draft with `draft: true`, or verify the ownership TXT and host AAAA to bind the domain to the dedicated VM."
+      "description": "Save a dedicated mailbox domain with `draft: true`. To enable sending, include its workspace `senderId` on both save and verification requests (requires `billing:admin`). Verification checks domain ownership, the host AAAA, and any requested sending records before installation."
     },
     "POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan": {
       "page": "mail",
@@ -5565,7 +5585,7 @@
     "GET /api/mail/sending/keys": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "List mail API keys for the workspace."
+      "description": "List mail API keys for the selected plan."
     },
     "DELETE /api/mail/sending/keys/:id": {
       "page": "mail",
@@ -5577,10 +5597,20 @@
       "section": "Managed sending",
       "description": "Read a submitted message’s delivery receipt."
     },
+    "POST /api/mail/sending/recipient-packs": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
+    },
+    "GET /api/mail/sending/recipient-packs/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+    },
     "GET /api/mail/sending/usage": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Read the workspace’s monthly sending usage."
+      "description": "Read the selected plan’s sending usage."
     },
     "GET /api/mail/sending/usage/domains": {
       "page": "mail",
