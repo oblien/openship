@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   PRICING,
+  resolveMailPricing,
   PLANS,
   PLAN_IDS,
   PRICING_LOCALES,
@@ -28,6 +29,7 @@ import {
   type PlanTierId,
   type PricingLocale,
 } from "./index";
+import { mailTierRecipients } from "../mail-server/managed-mail";
 import { pricingCatalogSchema, pricingCopySchema, planLimitsSchema } from "./schema";
 import { quoteCustomResources } from "./custom";
 import { RESOURCE_TIER_ORDER, RESOURCE_TIER_SPECS } from "../resources";
@@ -53,6 +55,16 @@ function leafKeys(value: unknown, prefix = ""): string[] {
 }
 
 describe("pricing catalog (pricing.json)", () => {
+  it("prices one-time recipient packs separately from shared, relay and compute subscriptions", () => {
+    const catalog = resolveMailPricing();
+    expect(catalog.tiers.map(tier => [tier.monthlyCents, mailTierRecipients(tier, "mailboxes")]))
+      .toEqual([[300, 5000], [900, 40000], [1900, 100000], [4900, 300000]]);
+    expect(catalog.tiers.map(tier => [tier.sendingMonthlyCents, mailTierRecipients(tier, "sending")]))
+      .toEqual([[100, 5000], [500, 25000], [1500, 75000], [4000, 200000]]);
+    const packs = catalog.recipientPacks;
+    expect(packs.thousands.map(n => [n * 1000, n * packs.centsPerThousand]))
+      .toEqual([[2000, 100], [10000, 500], [50000, 2500]]);
+  });
   it("rejects unfunded plan or top-up allowances and inherited retail capacity", () => {
     const overfundedPlan = structuredClone(PRICING);
     const metered = overfundedPlan.plans.find(plan => plan.id === "pro")!;

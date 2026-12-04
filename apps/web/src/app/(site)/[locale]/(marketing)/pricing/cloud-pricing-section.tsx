@@ -1,8 +1,9 @@
 import { useCopy } from "@/i18n/use-copy";
 import { getLocale } from "next-intl/server";
 import { getCopy } from "@/i18n/copy-server";
-import { ArrowRight, Check, ChevronDown } from "lucide-react";
-import { formatMemoryMb, resolveStandard } from "@repo/core";
+import { ArrowRight, Check, ChevronDown, Mail } from "lucide-react";
+import { formatMemoryMb, PRICING, resolveStandard, sendingAllowanceCents } from "@repo/core";
+import { Link } from "@/i18n/Link";
 import { IllustratedLink } from "@/components/marketing/illustrated-link";
 import { CLOUD_SLA, cloudSlaPlanSummary, cloudSlaUptimePercent } from "@/lib/cloud-service";
 import {
@@ -10,6 +11,7 @@ import {
   startingCloudPlan,
   priceParts,
   getCloudPricing,
+  money,
   cloudPlanSummary,
   type PricedPlan,
   type CloudPricing,
@@ -19,6 +21,7 @@ import { CloudBilling } from "./CloudBilling";
 import { cloudPlanHref } from "@/lib/cloud-links";
 
 import { PlanCard, PlanFacts, formatPlanCount } from "./plan-card";
+import { SavingsTooltip } from "./SavingsTooltip";
 
 const supportLabels: Record<string, string> = {
   community: "Community support",
@@ -26,6 +29,35 @@ const supportLabels: Record<string, string> = {
   priority: "Priority support",
   dedicated: "Dedicated support",
 };
+function PriceComparison({ plan, pricing, interval }: {
+  plan: PricedPlan;
+  pricing: CloudPricing;
+  interval: "monthly" | "annual";
+}) {
+  const copy = useCopy();
+  const { management, mail } = pricing;
+  const rate = mail?.sendingCentsPerThousand;
+  const price = plan.price[interval];
+  if (price == null || !plan.includedMail || !management?.includedWithCloud || rate === undefined) return null;
+
+  const months = interval === "annual" ? 12 : 1;
+  const sendingValue = sendingAllowanceCents(plan.includedMail.recipients, rate) * months;
+  const managementValue = management.monthlyCents * months;
+  const savings = sendingValue + managementValue;
+  if (savings === 0) return null;
+  return (
+    <SavingsTooltip label={copy("Separately")} amount={money(price + savings)}>
+      <strong>{copy("Included savings")} <bdi>{money(savings)}</bdi></strong>
+      <PlanFacts facts={[
+        { label: copy(plan.name), value: money(price) },
+        { label: copy("Sending at {rate} per 1,000 recipients", { rate: money(rate) }), value: money(sendingValue) },
+        { label: copy("Management for {count} servers", { count: management.includedServers }), value: money(managementValue) },
+      ]} />
+      <p>{copy("Based on standalone prices at full usage. Both are included in your plan.")}</p>
+    </SavingsTooltip>
+  );
+}
+
 function PlanResources({ plan }: { plan: PricedPlan }) {
   const copy = useCopy();
 
@@ -42,6 +74,10 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
     },
   ];
   const facts = [
+    {
+      label: copy("Free {suffix} subdomains", { suffix: PRICING.freeDomainSuffix }),
+      value: formatPlanCount(plan.limits.freeSubdomains),
+    },
     { label: copy("Projects"), value: formatPlanCount(plan.limits.maxProjects) },
     { label: copy("Running services"), value: formatPlanCount(plan.limits.runningServices) },
     { label: copy("Concurrent builds"), value: formatPlanCount(plan.limits.concurrentBuilds) },
@@ -73,6 +109,16 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
           </div>
         ))}
       </dl>
+      {plan.includedMail && (
+        <Link className="pp-compute-mail" href="/docs/api/mail#sending-limits">
+          <span className="pp-compute-mail-heading">
+            <strong className="pp-compute-mail-title"><Mail size={15} aria-hidden="true" />{copy("Free email")}</strong>
+            <span aria-hidden="true">·</span>
+            <span className="pp-compute-mail-quota">{copy("{count, number} recipients/mo", { count: plan.includedMail.recipients })}</span>
+          </span>
+          <span>{copy("{count, number} mailboxes", { count: plan.includedMail.mailboxes })} · {copy("{count, plural, one {# mail domain} other {# mail domains}}", { count: plan.includedMail.domains })}</span>
+        </Link>
+      )}
       <PlanFacts facts={facts} />
     </>
   );
@@ -118,6 +164,7 @@ async function CloudPlans({
               description={plan.description || cloudPlanSummary(plan, copy)}
               amount={price.amount}
               per={copy(price.per)}
+              comparison={<PriceComparison plan={plan} pricing={pricing} interval={interval} />}
               billingNote={
                 <>
                   {billing}
@@ -152,6 +199,15 @@ async function CloudPlans({
           );
         })}
       </div>
+      <p className="pp-compute-mail-note">
+        {plans.some(plan => plan.includedMail) && copy("Your mailboxes share one sending allowance. Connect a domain you own.")}
+        {typeof pricing.freeTier?.limits.freeSubdomains === "number" && (
+          <> {copy("Free compute includes {count, number} {suffix} subdomains and no hosted mailbox.", {
+            count: pricing.freeTier.limits.freeSubdomains,
+            suffix: PRICING.freeDomainSuffix,
+          })}</>
+        )}
+      </p>
       <div className="pp-billing-note">
         <p>
           {plans.every((plan) => plan.billingMode === "monthly")

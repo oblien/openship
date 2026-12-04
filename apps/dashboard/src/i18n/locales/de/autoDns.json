@@ -30,6 +30,7 @@
   "currentValue": "Aktueller Wert",
   "desiredValue": "Neuer Wert",
   "checkAgain": "Erneut prüfen",
+  "providerSetup": "Mit einem DNS-Anbieter einrichten",
   "manualSetup": "DNS manuell einrichten",
   "recordsFailed": "DNS-Einträge konnten nicht geladen werden. Bitte erneut versuchen.",
   "connection": {

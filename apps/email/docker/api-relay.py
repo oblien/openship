@@ -49,6 +49,11 @@ def submission(raw, login, sender, recipients, queue_id):
         raise InvalidMail("Invalid subject")
 
     payload = {"from": sender, "subject": subject, "to": []}
+    from_name = message["From"].addresses[0].display_name.strip()
+    if from_name:
+        if len(from_name) > 128 or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", from_name):
+            raise InvalidMail("Invalid sender display name")
+        payload["fromName"] = from_name
     visible_to = {s.lower() for s in header_addresses(message, "To")}
     visible_cc = {s.lower() for s in header_addresses(message, "Cc")}
     # Only the accepted envelope may deliver. Unlisted recipients stay blind.
@@ -76,7 +81,10 @@ def submission(raw, login, sender, recipients, queue_id):
     # Postfix retries the same queued bytes. Its Received stamp also distinguishes
     # a later submission of identical content if a short queue ID is recycled.
     digest = hashlib.sha256(raw)
-    for item in [queue_id, json.dumps(payload, sort_keys=True)]:
+    # The raw message already covers the name. Keep retry keys stable for
+    # messages queued before this relay began forwarding display names.
+    retry_payload = {key: value for key, value in payload.items() if key != "fromName"}
+    for item in [queue_id, json.dumps(retry_payload, sort_keys=True)]:
         digest.update(item.encode("utf-8") + b"\0")
     payload["idempotencyKey"] = digest.hexdigest()
     return payload

@@ -8,16 +8,16 @@ import {
 } from "@repo/platform/engine/lib/cloud/server-link";
 import { getRequestContext, type RequestContext } from "../../lib/request-context";
 import { permission } from "../../lib/permission";
-import { isManagedMailId } from "@repo/contracts/managed-mail";
+import { isManagedMailId, mailSendingPath } from "@repo/contracts/managed-mail";
 import { customerEngine } from "@repo/platform/engine/modules/managed-mail/service";
 
 /** Pin every request in an operation to the same linked Cloud identity. */
-export async function linkedMailRequest(ctx: RequestContext) {
+export async function linkedMailRequest(ctx: RequestContext, sendingServiceId?: string) {
   assertCloudProxyScope(ctx);
   const org = ctx.organizationId;
   const identity = await linkedCloudIdentity(org);
   const request = <T = object>(path: string, init?: RequestInit) =>
-    remoteCloudRequest<T>(org, "/api/mail" + path, init, identity);
+    remoteCloudRequest<T>(org, "/api/mail" + (path.startsWith("/sending/") ? mailSendingPath(path, sendingServiceId) : path), init, identity);
   return Object.assign(request, { identity });
 }
 

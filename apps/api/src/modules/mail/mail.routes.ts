@@ -12,7 +12,7 @@ import { secureRouter } from "../../lib/secure-router";
 import * as mail from "./mail.controller";
 import * as admin from "./admin/admin.controller";
 import * as webmail from "./webmail/webmail.controller";
-import { bindWebmailHosting, hostingSchema, linkedWebmailSending, sendingSettingsSchema } from "./webmail/sending-settings";
+import { dedicatedSmtpSending, bindWebmailHosting, hostingSchema, linkedWebmailSending, sendingSettingsSchema } from "./webmail/sending-settings";
 import * as inbound from "./inbound/inbound.controller";
 import * as certificate from "./admin/certificate.controller";
 
@@ -35,6 +35,15 @@ r.put(
     return c.json(await bindWebmailHosting(c, c.req.param("serverId")!, input.data));
   },
 );
+const smtpPath = "/admin/:serverId/smtp/sending/:domain";
+const dedicatedRelayAccess = { tag: "mail_server:admin" as const, mcpExcluded: "Configures the dedicated worker's private SMTP relay." };
+r.get(smtpPath, dedicatedRelayAccess, async c =>
+  c.json(await dedicatedSmtpSending(c, c.req.param("serverId")!, c.req.param("domain")!)));
+r.put(smtpPath, dedicatedRelayAccess, async c => {
+  const settings = sendingSettingsSchema.safeParse(await c.req.json());
+  if (!settings.success) return c.json({ error: "Invalid sending settings" }, 400);
+  return c.json(await dedicatedSmtpSending(c, c.req.param("serverId")!, c.req.param("domain")!, settings.data));
+});
 for (const sendingPath of [
   "/admin/:serverId/webmail/sending/:domain",
   "/tenants/:mailTenant/admin/:serverId/webmail/sending/:domain",
@@ -71,7 +80,7 @@ for (const sendingPath of [
 
 /* ── Setup wizard ─────────────────────────────────────────────────── */
 r.get("/steps", { tag: "mail_server:read", mcp: { description: "Read the ordered mail installation steps. Installing a new mail stack uses the dashboard’s streaming setup wizard." } }, mail.getSteps);
-r.get("/status", { tag: "mail_server:read", mcp: { description: "Read saved setup progress for query.serverId. A missing state after an SSH failure is not proof that mail is uninstalled; check the mail health tool for live reachability." }, query: MailRequestSchemas.status }, mail.getStatus);
+r.get("/status", { tag: "mail_server:read", queryResourceId: "serverId", mcp: { description: "Read saved setup progress for query.serverId. A missing state after an SSH failure is not proof that mail is uninstalled; check the mail health tool for live reachability." }, query: MailRequestSchemas.status }, mail.getStatus);
 // Cross-server mail-install summary - lets the /emails page auto-select
 // the only mail server when there's exactly one.
 r.get("/servers", { tag: "mail_server:list", mcp: { description: "List mail servers managed by this workspace, their installation state and linked webmail projects." } }, mail.listMailServers);

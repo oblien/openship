@@ -8,6 +8,7 @@ import {
   generateId,
   isCloudTerminalActivity,
 } from "@repo/core";
+import { dedicatedVmNamespace } from "@repo/core/managed-mail";
 import type { Database, DatabaseTransaction } from "../client";
 import {
   cloudDockerWorkspace,
@@ -218,17 +219,18 @@ export function createCloudWorkspaceRepo(db: Database) {
         )).for("update");
         if (!mail?.order || !mail.billingNamespace || mail.shared)
           throw new AppError("The dedicated VM does not belong to this mail order.", 409);
-        const existing = await tx.query.cloudWorkspace.findFirst({ where: eq(cloudWorkspace.namespace, mail.billingNamespace) });
+        const namespace = dedicatedVmNamespace(mail.order, mail.billingNamespace);
+        const existing = await tx.query.cloudWorkspace.findFirst({ where: eq(cloudWorkspace.namespace, namespace) });
         if (existing) {
           const binding = await tx.query.cloudDockerWorkspace.findFirst({ where: eq(cloudDockerWorkspace.ownerWorkspaceId, existing.id) });
           if (existing.organizationId !== organizationId || existing.remote || existing.deletionInProgress ||
-              binding?.workspaceId !== vmId || binding.namespace !== mail.billingNamespace)
+              binding?.workspaceId !== vmId || binding.namespace !== namespace)
             throw new AppError("The Cloud destination belongs to a different host.", 409);
           return existing;
         }
-        const workspace = await insertWorkspace(tx, { organizationId, name: "OpenShip Mail", namespace: mail.billingNamespace });
+        const workspace = await insertWorkspace(tx, { organizationId, name: "OpenShip Mail", namespace });
         await tx.insert(cloudDockerWorkspace).values({
-          ownerWorkspaceId: workspace.id, namespace: mail.billingNamespace, workspaceId: vmId,
+          ownerWorkspaceId: workspace.id, namespace, workspaceId: vmId,
           provisionKey: mail.id, image,
           resources: { cpuCores: mail.order.cpuCores, memoryMb: mail.order.memoryMB, diskMb: mail.order.diskGB * 1024 },
         });

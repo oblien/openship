@@ -57,7 +57,7 @@ vi.mock("./AdvancedSettings", () => ({
     <button onClick={() => void onDeleteProject()}>Delete project</button>
   ),
 }));
-vi.mock("./DomainSettings", () => ({ DomainSettings: () => null }));
+vi.mock("./DomainSettings", () => ({ DomainSettings: () => <section>App domain settings</section> }));
 vi.mock("./GitSettings", () => ({ GitSettings: () => null }));
 vi.mock("./IncomingWebhooks", () => ({ IncomingWebhooks: () => null }));
 vi.mock("./LogsSettings", () => ({ LogsSettings: () => null }));
@@ -115,11 +115,11 @@ function Probe() {
   return <ProjectSettingsContent />;
 }
 
-async function renderProject(id: string) {
-  window.history.replaceState(null, "", `/projects/${id}/advanced`);
+async function renderProject(id: string, tab = "advanced") {
+  window.history.replaceState(null, "", `/projects/${id}/${tab}`);
   await act(async () =>
     root.render(
-      <ProjectSettingsProvider id={id} slug={["advanced"]}>
+      <ProjectSettingsProvider id={id} slug={[tab]}>
         <Probe />
       </ProjectSettingsProvider>,
     ),
@@ -375,4 +375,10 @@ it("recognizes a completed deletion when its response was lost", async () => {
   await startDelete();
   expect(h.replace).toHaveBeenCalledExactlyOnceWith("/");
   expect(h.sidebar).toHaveBeenCalledOnce();
+});
+
+it("opens Domains on an undeployed Webmail App", async () => {
+  Object.assign(h.projects.get("project-a")!.project, { activeDeploymentId: null, isApp: true, appTemplateId: "webmail" });
+  await renderProject("project-a", "domains");
+  expect(host.textContent).toContain("App domain settings");
 });

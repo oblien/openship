@@ -1777,7 +1777,12 @@ export async function listProjects(
 
   const start = (page - 1) * perPage;
   const rows = displays.slice(start, start + perPage);
-
+  if (rows.some(p => p.isApp && p.appTemplateId === "webmail")) {
+    const orders = await repos.managedMail.orders(organizationId);
+    const linked = new Set(orders.filter(row => row.orderState === "funded" && row.placement === "dedicated")
+      .map(row => row.order?.webmailProjectId));
+    return { rows: rows.map(p => linked.has(p.id) ? { ...p, managedMailApp: true } : p), total: displays.length, page, perPage };
+  }
   return { rows, total: displays.length, page, perPage };
 }
 

@@ -5,6 +5,8 @@ const h = vi.hoisted(() => ({
   relay: vi.fn(),
   target: "local",
   env: {
+    PORT: 4051,
+    OPENSHIP_SYSTEM_MAIL_API_KEY: undefined as string | undefined,
     CLOUD_MODE: true,
     OBLIEN_CLIENT_ID: "fixture-owner",
     OBLIEN_CLIENT_SECRET: "fixture-secret",
@@ -36,11 +38,49 @@ beforeEach(() => {
   vi.resetModules();
   h.target = "local";
   h.env.CLOUD_MODE = true;
+  h.env.OPENSHIP_SYSTEM_MAIL_API_KEY = undefined;
   h.env.OBLIEN_CLIENT_SECRET = "fixture-secret";
   h.smtp.mockReset();
   h.relay.mockReset();
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("submits welcomes and no-reply mail through the configured plan with a stable retry key", async () => {
+  h.env.OPENSHIP_SYSTEM_MAIL_API_KEY = "fixture-domain-key";
+  const submit = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ id: "receipt", state: "accepted", reason: null }, { status: 202 }),
+  );
+  const { sendMail } = await import("@repo/platform/engine/lib/mail");
+  const welcome = { ...message, sender: "support" as const, replyTo: "support@openship.io", messageId: "<welcome>" };
+  await expect(sendMail(welcome)).resolves.toBe(true);
+  await sendMail(welcome);
+  await sendMail({ ...message, messageId: "<invoice>" });
+  const [url, options] = submit.mock.calls[0]!;
+  expect(url).toBe("http://127.0.0.1:4051/api/mail/send");
+  expect(options).toMatchObject({
+    method: "POST", redirect: "error",
+    headers: { authorization: "Bearer fixture-domain-key", "content-type": "application/json" },
+  });
+  const [first, retry, invoice] = submit.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+  expect(first).toMatchObject({ from: "support@openship.io", replyTo: ["support@openship.io"], to: [message.to] });
+  expect(first.idempotencyKey).toMatch(/^[a-f0-9]{64}$/);
+  expect(retry).toEqual(first);
+  expect(invoice.from).toBe("noreply@openship.io");
+  expect(invoice.idempotencyKey).not.toBe(first.idempotencyKey);
+  expect(invoice).not.toHaveProperty("replyTo");
+});
+
+it.each([
+  [403, { error: "forbidden" }], [429, {}], [202, {}], [202, { id: "receipt", state: "failed" }],
+])("leaves unsuccessful plan submissions retryable without switching transports (HTTP %i)", async (status, response) => {
+  h.env.OPENSHIP_SYSTEM_MAIL_API_KEY = "fixture-domain-key";
+  const submit = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(response, { status: Number(status) }));
+  const { sendMail } = await import("@repo/platform/engine/lib/mail");
+  await expect(sendMail(message)).rejects.toThrow("Cloud email submission");
+  expect(submit).toHaveBeenCalledOnce();
+  expect(h.smtp).not.toHaveBeenCalled();
+  expect(h.relay).not.toHaveBeenCalled();
+});
 
 it("keeps a failed Cloud submission on the API path even with working SMTP configured", async () => {
   const submit = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("lost response"));
@@ -53,7 +93,8 @@ it("keeps a failed Cloud submission on the API path even with working SMTP confi
   expect(h.smtp).not.toHaveBeenCalled();
 });
 
-it("reports Cloud mail unavailable when owner credentials are missing even with SMTP configured", async () => {
+it.each([undefined, "fixture-domain-key"])("reports Cloud mail unavailable when its provider credentials are missing", async (key) => {
+  h.env.OPENSHIP_SYSTEM_MAIL_API_KEY = key;
   h.env.OBLIEN_CLIENT_SECRET = "";
   const { canSendMail, sendMail } = await import("@repo/platform/engine/lib/mail");
   expect(await canSendMail()).toBe(false);

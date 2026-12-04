@@ -313,7 +313,7 @@
       "description": "Elige una dirección y una contraseña para este buzón.",
       "submit": "Crear buzón",
       "submitting": "Creando…",
-      "localPartLabel": "Parte local",
+      "localPartLabel": "Dirección de correo",
       "localPartHint": "La parte antes de @. En minúsculas, alfanumérica.",
       "fullNameLabel": "Nombre completo",
       "fullNameHint": "Nombre visible que se muestra en los clientes de correo. Opcional.",

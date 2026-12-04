@@ -83,6 +83,15 @@ const handleProviderRequest: Handler = async (c) =>
     const alias = aliases[url.pathname.slice("/api/auth".length)];
     if (alias) url.pathname = `/api/auth${alias}`;
     const forwarded = new Request(url, c.req.raw);
+    // Better Auth prefers JSON when Accept lists it. Let the provider send its
+    // usual redirect for browser navigation, including through the old alias.
+    if (
+      url.pathname === "/api/auth/oauth2/authorize" &&
+      forwarded.method === "GET" &&
+      forwarded.headers.get("sec-fetch-mode") === "navigate"
+    ) {
+      forwarded.headers.set("accept", "text/html");
+    }
     const request = await normalizeMcpRedirectUri(forwarded, async (clientId) => {
       const [client] = await db
         .select({ redirectUris: schema.oauthClient.redirectUris })

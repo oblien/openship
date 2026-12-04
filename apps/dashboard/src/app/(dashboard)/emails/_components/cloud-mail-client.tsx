@@ -1,15 +1,21 @@
 "use client";
 
+import { MailPlanScope } from "./mail-sending-context";
+
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ManagedMailSummary, type MailPlacement } from "@repo/contracts/managed-mail";
+import { dedicatedInboxRecords, type ManagedMailSummary, type MailPlacement } from "@repo/contracts/managed-mail";
 import { getActiveOrganizationId, subscribeActiveOrganization } from "@/lib/api/client";
 import { managedMailApi } from "@/lib/api/managed-mail";
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { getApiErrorMessage } from "@/lib/api";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
-import { mailPlanLabel } from "@/components/billing/plan-presentation";
+import { mailPlanLabel, mailServiceLabel } from "@/components/billing/plan-presentation";
 import { Icon } from "@repo/ui/icons";
+import { DedicatedInboxWelcome, WebmailInstallButton } from "./dedicated-webmail-setup";
+import { DedicatedInboxSetup } from "./dedicated-inbox-setup";
+import { CloudMailPlans, mailPlanChoices, type MailPlanChoice } from "./cloud-mail-plans";
 import { CloudMailSetup } from "./cloud-mail-setup";
 import DropdownMenu from "@/components/ui/DropdownMenu";
 import { PageContainer } from "@/components/ui/PageContainer";
@@ -50,7 +56,7 @@ export function CloudMailClient({ instanceHref }: { instanceHref?: string } = {}
     );
   return (
     <CloudMailService
-      key={org + ":" + (query.get("serviceId") ?? "")}
+      key={org + ":" + (query.get("serviceId") ?? query.get("mailProduct") ?? "")}
       organizationId={org}
       instanceHref={instanceHref}
     />
@@ -70,10 +76,7 @@ function MailRedirect({ href, label }: { href: string; label?: string }) {
   );
 }
 
-function CloudMailService({
-  organizationId,
-  instanceHref,
-}: {
+function CloudMailService({ organizationId, instanceHref }: {
   organizationId: string | null;
   instanceHref?: string;
 }) {
@@ -87,6 +90,11 @@ function CloudMailService({
   const checkout = useScopedMutation();
   const params = useSearchParams();
   const selectedService = params.get("serviceId");
+  const requestedView = params.get("mailView");
+  const accountProduct = selectedService ? null : params.get("mailProduct");
+  const landing = !selectedService && !requestedView && !accountProduct &&
+    !["tab", "senderId", "senderView", "domain"].some(key => params.has(key));
+  const scope = !selectedService && (landing || requestedView === "dedicated" || !!accountProduct) ? "plans" : "service";
   const path = usePathname();
   const router = useRouter();
   const copy = t.emails.cloudClient;
@@ -97,7 +105,8 @@ function CloudMailService({
     query.delete("domain");
     query.delete("senderId");
     query.delete("senderView");
-    if (view === "overview") query.delete("mailView");
+    if (view === "sending" && requestedView === "dedicated") query.set("tab", "sending");
+    else if (view === "overview") query.delete("mailView");
     else query.set("mailView", view);
     if (senderId) query.set("senderId", senderId);
     return query.size ? path + "?" + query : path;
@@ -107,9 +116,7 @@ function CloudMailService({
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const result = selectedService
-          ? await managedMailApi.service(selectedService)
-          : await managedMailApi.summary();
+        const result = await managedMailApi.summary(selectedService, scope);
         if (!current) return;
         provisioningPending.current = !!result.service?.provisioning;
         setData(result);
@@ -128,13 +135,17 @@ function CloudMailService({
       current = false;
       clearTimeout(timer);
     };
-  }, [attempt, selectedService]);
+  }, [attempt, selectedService, scope]);
   async function activate(placement: MailPlacement, serverId?: string) {
     if (!data) return;
     setBusy(true);
     setError("");
     try {
       const service = await managedMailApi.activate(placement, serverId);
+      if (placement === "dedicated" || mailPlanChoices(data).length > 1) {
+        router.push(serviceHref(service.id), { scroll: false });
+        return;
+      }
       setData({ ...data, service });
       if (service.provisioning) {
         provisioningPending.current = true;
@@ -146,25 +157,65 @@ function CloudMailService({
       setBusy(false);
     }
   }
-  const billingHref = emailPlansHref(
-    data?.pendingPlan,
-    organizationId,
-    data?.pendingProduct ?? data?.product,
-  );
   const serviceHref = useCallback(
-    (id?: string) => {
+    (id?: string, view?: "dedicated", product?: "sending" | "mailboxes") => {
       const query = new URLSearchParams(params.toString());
-      for (const key of ["mailView", "tab", "domain", "serviceId", "senderId", "senderView"]) query.delete(key);
+      for (const key of ["mailView", "tab", "domain", "serviceId", "senderId", "senderView", "mailProduct", "mailPack"]) query.delete(key);
       if (id) query.set("serviceId", id);
+      if (view) query.set("mailView", view);
+      if (product) query.set("mailProduct", product);
       return path + (query.size ? "?" + query : "");
     },
     [path, params],
   );
   const existingMailHost = data?.services?.find(item => !item.pendingCheckout) ?? data?.services?.[0];
-  const service = data?.service;
+  const choices = data ? mailPlanChoices(data) : [];
+  const selectedSending = accountProduct === "sending" && choices.some(choice => choice.product === "sending");
+  const billingHref = emailPlansHref(data?.pendingPlan, organizationId,
+    data?.pendingProduct ?? (selectedSending ? "sending" : accountProduct === "mailboxes" ? "mailboxes" : data?.product));
+  function choiceHref(choice: MailPlanChoice) {
+    if (choice.serviceId) return serviceHref(choice.serviceId);
+    if (choice.state === "payment") return emailPlansHref(choice.tier, organizationId, choice.product);
+    return choice.product === "dedicated" ? serviceHref(undefined, "dedicated") : serviceHref(undefined, undefined, choice.product);
+  }
+  const privateChoices = choices.filter(choice => choice.product === "dedicated");
+  const staleProduct = accountProduct && data?.accountPlans && !choices.some(choice => choice.product === accountProduct);
+  if (staleProduct) return <MailRedirect href={serviceHref()} label={copy.title} />;
+  const mailboxServiceId = accountProduct === "mailboxes" && data?.accountPlans?.mailboxServiceId;
+  if (mailboxServiceId) return <MailRedirect href={serviceHref(mailboxServiceId)} label={copy.openDashboard} />;
+  const readyHosts = data?.services?.filter(item => !item.pendingCheckout);
+  const ambiguousHost = !selectedService && !accountProduct && !data?.service && !data?.plan &&
+    requestedView !== "connect" && requestedView !== "dedicated" && (readyHosts?.length || data?.services?.length || 0) > 1;
+  const showPlans = ((landing || ambiguousHost) && choices.length > 1) ||
+    (requestedView === "dedicated" && !selectedService && !data?.reservedGrant && privateChoices.length > 1);
+  if (showPlans) return (
+    <CloudMailPlans choices={choices} href={choiceHref} browseHref={emailPlansHref(null, organizationId)}
+      instanceHref={instanceHref} billingUnavailable={data?.billingUnavailable} sendingConfigured={data?.sendingConfigured} />
+  );
+  const onlyPlan = choices.length === 1 ? choices[0] : undefined;
+  if (landing && onlyPlan?.serviceId && onlyPlan.serviceId !== data?.service?.id)
+    return <MailRedirect href={choiceHref(onlyPlan)} label={copy.openDashboard} />;
+  if (landing && onlyPlan?.state === "payment" && !onlyPlan.serviceId)
+    return <MailRedirect href={choiceHref(onlyPlan)} label={copy.resumeCheckout} />;
+  const pendingReservedPlan = data?.reservedGrant?.serviceId ? undefined : data?.reservedGrant?.plan;
+  if (landing && onlyPlan?.product === "dedicated" && !onlyPlan.serviceId && pendingReservedPlan)
+    return <MailRedirect href={choiceHref(onlyPlan)} label={copy.openDashboard} />;
+  const dedicatedSetup = !selectedService && requestedView === "dedicated";
+  const privateHost = data?.services?.find(item => item.placement === "dedicated" && item.id === (selectedService ?? data?.reservedGrant?.serviceId)) ??
+    data?.services?.find(item => item.placement === "dedicated" && !item.pendingCheckout) ??
+    data?.services?.find(item => item.placement === "dedicated");
+  if (dedicatedSetup && privateHost && (!pendingReservedPlan || selectedService === privateHost.id)) {
+    const query = new URLSearchParams(params.toString());
+    query.delete("mailView");
+    query.set("serviceId", privateHost.id);
+    return <MailRedirect href={path + "?" + query} label={copy.openDashboard} />;
+  }
+  const service = dedicatedSetup || selectedSending ? null : data?.service;
+  const webmailProject = service?.webmailProjectId;
+  const loginUrl = !service?.provisioning && service?.webmailUrl;
+  const webmail = loginUrl ? new URL(loginUrl) : null;
   const checkoutError = service?.provisioning === "payment" ? checkout.error : null;
   const capacity = data?.limits;
-  const requestedView = params.get("mailView");
   if (
     !selectedService && !data?.plan && !service && existingMailHost &&
     requestedView !== "connect" && requestedView !== "dedicated"
@@ -173,23 +224,66 @@ function CloudMailService({
     query.set("serviceId", existingMailHost.id);
     return <MailRedirect href={path + "?" + query} label={copy.openDashboard} />;
   }
-  const senderPlan = !!data?.plan && !data.mailboxPlan && (data.product === "sending" || (!data.product && data.mailboxPlan === null));
+  const senderPlan = selectedSending || !!data?.plan && !data.mailboxPlan && (data.product === "sending" || (!data.product && data.mailboxPlan === null));
   const connecting = requestedView === "connect";
   const sending = !service && (
     (senderPlan && requestedView !== "dedicated") ||
     (!data?.plan && data?.sendingConfigured && requestedView === "sending")
   );
-  const placement = service?.placement ?? (data?.plan && !senderPlan ? (data.product === "dedicated" ? "dedicated" : "standard") : null);
-  const access = !!data && !service && !data.plan && requestedView !== "dedicated";
+  const access = !!data && !service && !dedicatedSetup && (!data.plan || (landing && !!data.accountPlans && !choices.length));
+  const mailboxView = service?.placement === "standard" || accountProduct === "mailboxes";
+  const displayedPlan = dedicatedSetup ? pendingReservedPlan : mailboxView ? data?.mailboxPlan ?? data?.plan : data?.plan;
+  const subscriptionTarget = mailboxView && data?.subscriptionPlan?.product === "sending" ? undefined : data?.subscriptionTarget;
   const backToMail = connecting || (sending && !senderPlan);
   const backHref = backToMail
     ? href("overview")
-    : selectedService && error
+    : choices.length > 1 || (selectedService && error)
       ? serviceHref()
       : instanceHref;
   const go = (target: string) => router.push(target, { scroll: false });
   const markSendingConfigured = () => setData(current => current && { ...current, sendingConfigured: true });
-  const provisioning = service?.provisioning && (
+  const setup = service?.webmailSetup;
+  const inboxDomain = service?.customerDns?.domain ?? setup?.inboxDomainDraft;
+  const canPrepareInbox = !!service?.provisioning && !setup?.readyHostname && (!!service.customerDns ||
+    (!!setup && setup.runtime?.engine !== "installing"));
+  const domainQuery = new URLSearchParams(params.toString());
+  for (const key of ["senderId", "senderView", "domain", "mailView"]) domainQuery.delete(key);
+  if (inboxDomain) {
+    domainQuery.set("tab", "dns");
+    domainQuery.set("domain", inboxDomain);
+  } else {
+    domainQuery.set("tab", "domains");
+    domainQuery.set("mailView", "add-domain");
+  }
+  const domainSetupHref = canPrepareInbox ? "?" + domainQuery : undefined;
+  const addingDomain = requestedView === "add-domain";
+  const explicitSetupSender = addingDomain ? params.get("senderId") : null;
+  const setupSenderId = explicitSetupSender ?? setup?.inboxSenderId;
+  const inboxSetup = canPrepareInbox && service && (addingDomain ||
+    (!!inboxDomain && params.get("tab") === "dns" && params.get("domain") === inboxDomain)) ? (
+    <DedicatedInboxSetup key={service.id + ":" + ((addingDomain ? explicitSetupSender : setupSenderId) ?? "")} serviceId={service.id} dns={service.customerDns} draft={setup?.inboxDomainDraft}
+      senderId={setupSenderId} allowSending={!!setup}
+      hostStatus={setup?.needsHostAssignment && <Link className="underline" href="/support?new=1&topic=billing">{copy.requestMailHost}</Link>}
+      onDraftSaved={(domain, senderId) => {
+        setData(current => current?.service?.id === service.id && current.service.webmailSetup ? {
+          ...current, service: { ...current.service, webmailSetup: { ...current.service.webmailSetup, inboxDomainDraft: domain, inboxSenderId: senderId } },
+        } : current);
+        setAttempt(n => n + 1);
+      }}
+      onBack={() => router.push(serviceHref(service.id) + "&tab=domains", { scroll: false })}
+      onVerified={domain => {
+        setAttempt(n => n + 1);
+        router.replace(serviceHref(service.id) + "&tab=dns&domain=" + encodeURIComponent(domain), { scroll: false });
+      }} />
+  ) : undefined;
+  const provisioning = service?.provisioning && (service.webmailSetup ? (
+    <DedicatedInboxWelcome href={domainSetupHref} saved={!!inboxDomain} runtime={setup?.runtime} needsHostAssignment={setup?.needsHostAssignment} />
+  ) : service.customerDns ? (
+    <div className="space-y-3 rounded-2xl bg-card p-5">
+      <Button asChild><Link href={domainSetupHref!}>{inboxDomain ? t.emailsAdmin.overview.reviewDns : copy.addMailboxDomain}</Link></Button>
+      {!webmailProject && <p className="text-sm text-muted-foreground">{copy.dedicatedWebmailHint}</p>}
+    </div>
+  ) : (
     <div className="space-y-3 rounded-2xl bg-card p-5 text-sm">
       <p role="status">
         {service.provisioning === "payment"
@@ -202,7 +296,7 @@ function CloudMailService({
       </p>
       {service.provisioning === "payment" && (
         <Button
-          disabled={checkout.busy || data?.checkoutEnabled === false || (data?.dedicatedEnrollmentEnabled ?? data?.hostedEnrollmentEnabled) === false}
+          disabled={checkout.busy || data?.billingUnavailable || data?.checkoutEnabled === false || (data?.dedicatedEnrollmentEnabled ?? data?.hostedEnrollmentEnabled) === false}
           onClick={async () => {
             const result = await checkout.execute(() => managedMailApi.order(service.id, "resume"));
             if (result) window.location.assign(result.url);
@@ -231,8 +325,26 @@ function CloudMailService({
         </Button>
       )}
     </div>
-  );
+  ));
+  const grantSetup = dedicatedSetup && pendingReservedPlan && (data?.reservedHostingAvailable ? (
+    <section className="space-y-4 rounded-2xl bg-card p-5">
+      <p role="status" className="text-sm text-muted-foreground">{copy.reservedDescription}</p>
+      <Button disabled={busy} onClick={() => activate("dedicated")}>{busy ? copy.activating : copy.activate}</Button>
+    </section>
+  ) : <DedicatedInboxWelcome busy={busy} onStart={async () => {
+    setBusy(true);
+    try {
+      const { serviceId } = await managedMailApi.startDedicatedInbox();
+      go(serviceHref(serviceId) + "&tab=domains&mailView=add-domain");
+    } catch (cause) {
+      setError(getApiErrorMessage(cause, copy.addMailboxDomain));
+    } finally {
+      setBusy(false);
+    }
+  }} />);
+  const sendingServiceId = service?.id ?? (dedicatedSetup && pendingReservedPlan ? "reservation" : undefined);
   return (
+    <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId}>
     <PageContainer>
       {backHref && (
         <Link
@@ -240,48 +352,50 @@ function CloudMailService({
           className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
         >
           <Icon name="arrow-left" className="size-4 rtl:rotate-180" />
-          {backToMail || selectedService ? copy.title : "Back to instance mail"}
+          {backToMail || choices.length > 1 || selectedService ? copy.title : "Back to instance mail"}
         </Link>
       )}
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-medium tracking-tight">
-              {connecting ? copy.connectTitle : sending && !senderPlan ? copy.apiTitle : service || data?.plan ? "OpenShip Mail" : copy.title}
+              {connecting ? copy.connectTitle : selectedSending || (sending && !senderPlan) ? copy.apiTitle : service || displayedPlan ? "OpenShip Mail" : copy.title}
             </h1>
-            {data?.plan && !connecting && (
+            {displayedPlan && !connecting && (
               <span className="rounded-lg bg-secondary px-2 py-1 text-xs font-medium">
-                {mailPlanLabel(data.plan, copy.included)}
+                {mailPlanLabel(displayedPlan, copy.included)}
               </span>
             )}
           </div>
-          {!connecting && placement && requestedView !== "dedicated" && (
+          {!connecting && service && requestedView !== "dedicated" && (
             <p className="mt-1 text-sm text-muted-foreground">
-              {placement === "dedicated" ? copy.dedicatedTitle : copy.sharedTitle}
+              {mailServiceLabel("mailboxes", service.placement, copy)}
             </p>
           )}
         </div>
-        {data && !connecting && !access && (
+        {data && !connecting && !access && !dedicatedSetup && (
           <div className="flex flex-wrap items-center gap-2">
-            {service && !service.provisioning && service.webmailUrl && (
+            {webmail && (
               <Button asChild>
-                <a href={service.webmailUrl} target="_blank" rel="noopener noreferrer">
-                  {t.emailsAdmin.overview.openWebmail}<Icon name="arrow-up-right" />
+                <a href={webmail.href} target="_blank" rel="noopener noreferrer"
+                  aria-label={`${t.emailsAdmin.overview.openWebmail} (${webmail.host})`}>
+                  <bdi className="max-w-[60vw] truncate">{webmail.host}</bdi><Icon name="arrow-up-right" />
                 </a>
               </Button>
             )}
-            {service?.webmailProjectId && (
-              <Button asChild variant="secondary" size="sm">
-                <Link href={`/projects/${encodeURIComponent(service.webmailProjectId)}`}>{t.importProject.deploymentProcessing.openProject}</Link>
+            {setup?.readyHostname && setup.needsInstall && service && <WebmailInstallButton serviceId={service.id} />}
+            {webmailProject && (
+              <Button asChild variant="secondary">
+                <Link href={projectEnvironmentHref(webmailProject, "overview")}>{copy.manageMailApp}</Link>
               </Button>
             )}
-            {data.subscriptionTarget && (
-              <Button asChild variant="secondary" size="sm">
-                <Link href={changeMailPlanHref(data.subscriptionTarget, organizationId)}>{t.billing.workspaces.changePlan}</Link>
+            {subscriptionTarget && (
+              <Button asChild variant="secondary">
+                <Link href={changeMailPlanHref(subscriptionTarget, organizationId)}>{t.billing.workspaces.changePlan}</Link>
               </Button>
             )}
             {data.pendingPlan && (
-              <Button asChild variant="secondary" size="sm">
+              <Button asChild variant="secondary">
                 <Link href={billingHref}>{copy.resumeCheckout}</Link>
               </Button>
             )}
@@ -300,46 +414,17 @@ function CloudMailService({
                   icon: <Icon name="server" />,
                   onClick: () => go(href("connect")),
                 },
-                {
+                ...(!webmailProject ? [{
                   id: "apps",
                   label: copy.manageAction,
                   icon: <Icon name="mail" />,
                   onClick: () => go("/apps"),
-                },
+                }] : []),
               ]}
             />
           </div>
         )}
       </header>
-      {!!data?.services?.some((item) => item.plan) && !connecting && (
-        <div className="mb-5 flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-sm">
-            {copy.hostingTitle}
-            <select
-              className="max-w-full rounded-lg border bg-card px-3 py-2"
-              value={service?.id ?? ""}
-              onChange={(e) => go(serviceHref(e.target.value))}
-            >
-              {data.defaultProduct && !data.services.some((item) => !item.plan) && (
-                <option value="">
-                  {data.defaultProduct === "sending" ? copy.apiTitle : copy.sharedTitle}
-                </option>
-              )}
-              {data.services.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.hostname ??
-                    (item.plan
-                      ? copy.dedicatedTitle + " · " + item.plan + " · " + item.id.slice(-6)
-                      : copy.sharedTitle)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button asChild variant="link">
-            <Link href={emailPlansHref(null, organizationId, "dedicated")}>{copy.browsePlans}</Link>
-          </Button>
-        </div>
-      )}
       {(error || checkoutError) && !connecting && (
         <div role="alert" className="mb-4 text-sm">
           {error || checkoutError}{" "}
@@ -363,11 +448,20 @@ function CloudMailService({
       )}
       {connecting ? (
         <ExistingMailConnection />
-      ) : sending && senderPlan ? (
+      ) : dedicatedSetup && data && !pendingReservedPlan ? (
+        <section className="space-y-4 rounded-2xl bg-card p-5">
+          <h2 className="font-medium">{copy.dedicatedTitle}</h2>
+          {!data.billingUnavailable && <Button asChild>
+            <Link href={emailPlansHref(null, organizationId, "dedicated")}>{copy.browsePlans}</Link>
+          </Button>}
+        </section>
+      ) : sending && senderPlan && data ? (
         <MailAdminPanel managed limits={capacity} sendingConfigured={data.sendingConfigured} onRefresh={markSendingConfigured}
           setup={{
             sendingOnly: true,
-            mailboxes: existingMailHost
+            mailboxes: selectedSending && choices.some(choice => choice.product !== "sending")
+              ? <Button asChild variant="secondary"><Link href={serviceHref()}>{copy.plans}</Link></Button>
+              : existingMailHost
               ? <MailRedirect href={serviceHref(existingMailHost.id) + "&tab=mailboxes"} label={copy.openDashboard} />
               : <MailWelcomeCard title={copy.inboxOfferTitle} description={copy.inboxOfferDescription}>
                   <Button asChild className="mt-6">
@@ -393,50 +487,48 @@ function CloudMailService({
             </Button>
           )}
         </>
-      ) : service?.provisioning && !data?.plan ? provisioning : service && !service.provisioning ? (
+      ) : service?.provisioning === "payment" ? provisioning : service && (!service.provisioning || setup?.readyHostname) ? (
         <MailAdminPanel
           key={service.id}
+          mailboxDomain={inboxDomain}
           managed
           limits={capacity}
           sendingConfigured={data?.sendingConfigured}
           serverId={service.id}
+          mailHost={service.provisioning ? setup?.readyHostname : service.hostname}
           status={{
             active: false,
             steps: [],
-            domain: service.hostname.replace(/^mail\./, ""),
-            webmail: service.webmailUrl ? {
-              installed: true,
-              url: service.webmailUrl,
-              hostname: new URL(service.webmailUrl).hostname,
-            } : undefined,
+            ...(service.customerDns?.domain && {
+              domain: service.customerDns.domain,
+              dnsRecords: dedicatedInboxRecords(service.id, service.customerDns.domain, service.customerDns.ipv6),
+            }),
+            webmail: webmail ? { installed: true, url: webmail.href, hostname: webmail.hostname } : undefined,
           }}
           onRefresh={() => setAttempt((n) => n + 1)}
           onForgotten={() => setAttempt((n) => n + 1)}
         />
-      ) : data && !service && requestedView === "dedicated" ? (
-        <section className="space-y-4">
-          <h2 className="text-lg font-medium">{copy.dedicatedTitle}</h2>
-          {!data.billingUnavailable && <Button asChild>
-            <Link href={emailPlansHref(null, organizationId, "dedicated")}>{copy.browsePlans}</Link>
-          </Button>}
-        </section>
       ) : (
         data && (
           <CloudMailSetup
-            data={data}
+            data={dedicatedSetup ? { ...data, sendingConfigured: false } : data}
             busy={busy}
             availabilityCheck={attempt !== finishedAttempt ? "checking" : finishedAttempt > 0 && !error ? "checked" : "idle"}
             onActivate={activate}
             onRetry={() => setAttempt(n => n + 1)}
             onDomainConnected={nextHref => {
               markSendingConfigured();
+              if (sendingServiceId === "reservation") setAttempt(n => n + 1);
               go(nextHref);
             }}
             sendingHref={id => href("sending", id)}
-            provisioning={provisioning}
+            limits={dedicatedSetup ? data.reservedGrant?.limits : capacity}
+            provisioning={grantSetup || provisioning}
+            mailboxDomain={inboxDomain} inboxDomainSetup={inboxSetup} domainSetupHref={inboxDomain ? undefined : domainSetupHref}
           />
         )
       )}
     </PageContainer>
+    </MailPlanScope>
   );
 }

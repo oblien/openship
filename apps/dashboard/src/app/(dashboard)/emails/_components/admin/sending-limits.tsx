@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/Drawer";
 import { Input } from "@/components/ui/input";
 import { useScopedResource, useScopedMutation } from "@/hooks/use-scoped-resource";
-import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi } from "../mail-sending-context";
 import { QuotaRing } from "./sending-usage";
 import { Skeleton } from "./_shared/skeleton";
 
@@ -31,9 +31,10 @@ export function useSendingLimits(
   workspaceLimit?: number,
   onActivated?: () => void,
 ) {
+  const sendingApi = useSendingApi();
   const fetchUsage = useCallback(
-    () => (enabled ? managedMailApi.identityUsage(kind) : Promise.resolve(null)),
-    [enabled, kind],
+    () => (enabled ? sendingApi.identityUsage(kind) : Promise.resolve(null)),
+    [sendingApi, enabled, kind],
   );
   const report = useScopedResource(fetchUsage);
   const [selected, setSelected] = useState<string | null>(null);
@@ -65,7 +66,7 @@ export function useSendingLimits(
       report={snapshot.usage}
       onClose={() => setSelected(null)}
       onApply={async (cap) => {
-        await managedMailApi.setCap(kind, selected, cap);
+        await sendingApi.setCap(kind, selected, cap);
         setSelected(null);
         report.refresh();
         if (!snapshot.usage && cap !== null) onActivated?.();
@@ -109,10 +110,10 @@ export function SendingLimitRow({
   if (limits.loading) return <SendingLimitSkeleton showLabel={showLabel} />;
   const usage = limits.lookup(identity);
   const used = usage ? usage.accepted + usage.pending : null;
-  const limit = usage?.monthlyCap ?? limits.workspaceLimit;
+  const limit = usage?.monthlyCap;
   const content = (
     <>
-      <QuotaRing label={c.monthlySending} used={used} limit={limit} />
+      {limit != null && limit > 0 && <QuotaRing label={c.monthlySending} used={used} limit={limit} />}
       <span className="min-w-0 flex-1">
         {showLabel && <span className="block text-xs text-muted-foreground">{c.monthlySending}</span>}
         <span
@@ -124,11 +125,10 @@ export function SendingLimitRow({
           ) : (
             <bdi dir="ltr">
               {used?.toLocaleString(locale) ?? "—"}{" "}
-              <span className="font-normal text-muted-foreground">
-                / {limit?.toLocaleString(locale) ?? "—"}
-              </span>
+              {limit != null && <span className="font-normal text-muted-foreground">/ {limit.toLocaleString(locale)}</span>}
             </bdi>
           )}
+          {usage && limit === null && <span className="ms-1.5 text-xs font-normal text-muted-foreground">{c.fromPlanAllowance}</span>}
         </span>
       </span>
     </>
@@ -180,7 +180,7 @@ function SendingLimitEditor({
   const [input, setInput] = useState(String(usage.monthlyCap ?? workspaceLimit));
   const value = Number(input);
   const valid = /^\d+$/.test(input) && Number.isSafeInteger(value) && value <= workspaceLimit;
-  const cap = custom ? (valid ? value : null) : workspaceLimit;
+  const cap = custom && valid ? value : null;
   const canSave = !busy && (!custom || valid) && (custom ? value : null) !== usage.monthlyCap;
   const used = usage.accepted + usage.pending;
   const title = kind === "senders" ? c.mailboxLimit : c.domainLimit;
@@ -210,13 +210,13 @@ function SendingLimitEditor({
         </header>
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6">
           <div className="flex items-center gap-4 rounded-xl bg-card p-4">
-            <QuotaRing large label={c.monthlySending} used={used} limit={cap} />
+            {cap != null && cap > 0 && <QuotaRing large label={c.monthlySending} used={used} limit={cap} />}
             <div>
               <p className="text-xs text-muted-foreground">{c.monthlySending}</p>
               <p className="mt-1 font-semibold tabular-nums">
                 {cap === 0
                   ? c.sendingBlocked
-                  : `${used.toLocaleString(locale)} / ${cap?.toLocaleString(locale) ?? "—"}`}
+                  : cap != null ? `${used.toLocaleString(locale)} / ${cap.toLocaleString(locale)}` : used.toLocaleString(locale)}
               </p>
               <p className="text-xs text-muted-foreground">
                 {interpolate(c.sentUsage, {

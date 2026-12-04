@@ -1,16 +1,43 @@
-import { and, eq, isNull, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, gte, lt, lte, eq, isNull, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import {
   mailTenantAccess as access,
   managedMailService as services,
   managedMailHost as hosts,
   managedMailAccount as accounts,
+  managedMailPack as packs,
+  managedMailSender as senders,
+  managedMailSubmission as submissions,
 } from "../schema";
 
 class MailClaimConflict extends Error {}
 
 export function createManagedMailRepo(db: Database) {
   return {
+    async createPack(intent: typeof packs.$inferInsert) {
+      await db.insert(packs).values(intent).onConflictDoNothing();
+      return (await db.select().from(packs).where(and(eq(packs.organizationId, intent.organizationId),
+        eq(packs.requestId, intent.requestId))).limit(1))[0]!;
+    },
+    async pack(id: string) {
+      return (await db.select().from(packs).where(eq(packs.id, id)).limit(1))[0];
+    },
+    async updatePack(id: string, patch: Partial<Pick<typeof packs.$inferInsert, "checkoutId" | "granted" | "month" | "nextCheck" | "policyPending">>) {
+      await db.update(packs).set(patch).where(eq(packs.id, id));
+    },
+    async duePacks(now: Date) {
+      return db.select({ id: packs.id }).from(packs).where(lte(packs.nextCheck, now)).orderBy(packs.nextCheck).limit(50);
+    },
+    async queuePackReceipt(namespace: string, checkoutId: string) {
+      await db.update(packs).set({ nextCheck: new Date() }).where(and(
+        eq(packs.namespace, namespace), eq(packs.checkoutId, checkoutId)));
+    },
+    async packAllowance(org: string, serviceId: string | undefined, now: Date) {
+      const [row] = await db.select({ total: sql<number>`coalesce(sum(${packs.granted}), 0)`.mapWith(Number) })
+        .from(packs).where(and(eq(packs.organizationId, org), eq(packs.month, now.toISOString().slice(0, 7)),
+          serviceId ? eq(packs.serviceId, serviceId) : isNull(packs.serviceId)));
+      return row?.total ?? 0;
+    },
     async tenantAccess(tokenHash: string) {
       return (await db.select().from(access).where(eq(access.tokenHash, tokenHash)).limit(1))[0];
     },
@@ -40,7 +67,7 @@ export function createManagedMailRepo(db: Database) {
       data: Partial<
         Pick<
           typeof accounts.$inferInsert,
-          "change" | "checkout" | "namespaceReady" | "sendingEnabled"
+          "change" | "checkout" | "sendingBaseline" | "namespaceReady" | "sendingEnabled"
         >
       >,
     ) {
@@ -61,17 +88,89 @@ export function createManagedMailRepo(db: Database) {
       ]);
       return [...shared.map((row) => ({ ...row, target: "account" })), ...dedicated];
     },
+    senderBindings(org: string) {
+      return db.select().from(senders).where(eq(senders.organizationId, org));
+    },
+    async senderByDomain(org: string, domain: string) {
+      return (await db.select().from(senders).where(and(eq(senders.organizationId, org), eq(senders.domain, domain))))[0];
+    },
+    async senderById(org: string, id: string) {
+      return (await db.select().from(senders).where(and(eq(senders.organizationId, org), eq(senders.providerId, id))))[0];
+    },
+    async reserveSender(row: typeof senders.$inferInsert) {
+      await db.insert(senders).values(row).onConflictDoNothing();
+    },
+    async discardPendingSender(org: string, domain: string) {
+      await db.delete(senders).where(and(eq(senders.organizationId, org), eq(senders.domain, domain), isNull(senders.providerId)));
+    },
+    async bindSender(org: string, domain: string, providerId: string) {
+      await db.update(senders).set({ providerId, released: false }).where(and(eq(senders.organizationId, org), eq(senders.domain, domain)));
+    },
+    async releaseSender(org: string, id: string) {
+      await db.update(senders).set({ released: true }).where(and(eq(senders.organizationId, org), eq(senders.providerId, id)));
+    },
+    async submission(org: string, key: string) {
+      return (await db.select().from(submissions).where(and(eq(submissions.organizationId, org), eq(submissions.requestId, key))))[0];
+    },
+    async submissionByReceipt(org: string, receipt: string) {
+      return (await db.select().from(submissions).where(and(eq(submissions.organizationId, org), eq(submissions.receiptId, receipt))))[0];
+    },
+    async importSubmissions(rows: (typeof submissions.$inferInsert)[]) {
+      if (rows.length) await db.insert(submissions).values(rows).onConflictDoNothing();
+    },
+    async reserveSubmission(row: typeof submissions.$inferInsert) {
+      await db.insert(submissions).values(row);
+    },
+    async updateSubmission(org: string, request: string, patch: Pick<Partial<typeof submissions.$inferInsert>, "receiptId" | "status" | "createdAt" | "checkedAt">) {
+      await db.update(submissions).set(patch).where(and(eq(submissions.organizationId, org), eq(submissions.requestId, request)));
+    },
+    async settleReceipt(org: string, receipt: string, status: typeof submissions.$inferSelect.status) {
+      // Concurrent polls can return in a different order. A stale pending result cannot re-open a settled receipt.
+      if (status === "pending") return;
+      await db.update(submissions).set({ status }).where(and(eq(submissions.organizationId, org), eq(submissions.receiptId, receipt),
+        status === "released" ? ne(submissions.status, "released") : eq(submissions.status, "pending")));
+    },
+    async pendingReceipts(limit: number, before: Date) {
+      return db.select().from(submissions).where(and(eq(submissions.status, "pending"), isNotNull(submissions.receiptId), lt(submissions.checkedAt, before)))
+        .orderBy(submissions.checkedAt).limit(limit);
+    },
+    async submissionTotals(org: string, serviceId: string | undefined, month: Date, day: Date) {
+      const [totals] = await db.select({
+        accepted: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'accepted' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
+        pending: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
+        day: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.createdAt} >= ${day.toISOString()}), 0)`.mapWith(Number),
+        pendingDay: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${day.toISOString()}), 0)`.mapWith(Number),
+        firstInDay: sql<string | null>`min(${submissions.createdAt}) filter (where ${submissions.createdAt} >= ${day.toISOString()})`,
+      }).from(submissions).where(and(eq(submissions.organizationId, org), serviceId ? eq(submissions.serviceId, serviceId) : isNull(submissions.serviceId),
+        ne(submissions.status, "released"), gte(submissions.createdAt, new Date(Math.min(+month, +day)))));
+      return totals!;
+    },
+    async outstandingRecipients(org: string, serviceId?: string) {
+      const [row] = await db.select({ count: sql<number>`coalesce(sum(${submissions.recipients}), 0)`.mapWith(Number) }).from(submissions)
+        .where(and(eq(submissions.organizationId, org), serviceId ? eq(submissions.serviceId, serviceId) : isNull(submissions.serviceId), eq(submissions.status, "pending")));
+      return row!.count;
+    },
+    async sendingServices(org?: string) {
+      return db.select().from(services).where(and(eq(services.sendingEnabled, true),
+        org ? eq(services.organizationId, org) : isNotNull(services.organizationId)));
+    },
+    async setServiceSendingEnabled(org: string, id: string) {
+      const rows = await db.update(services).set({ sendingEnabled: true })
+        .where(and(eq(services.organizationId, org), eq(services.id, id), eq(services.placement, "dedicated"),
+          or(isNull(services.orderState), eq(services.orderState, "funded")))).returning();
+      return rows.length === 1;
+    },
     async senders() {
       return db
         .select({ organizationId: accounts.organizationId })
         .from(accounts)
         .where(eq(accounts.sendingEnabled, true));
     },
-    async forOrganization(organizationId: string) {
+    async forOrganization(organizationId: string, placement: typeof services.$inferSelect.placement = "standard") {
       const [row] = await db
         .select()
         .from(services)
-        .where(and(eq(services.organizationId, organizationId), isNull(services.billingNamespace)))
+        .where(and(eq(services.organizationId, organizationId), eq(services.placement, placement), isNull(services.billingNamespace)))
         .limit(1);
       return row ?? null;
     },
@@ -91,6 +190,13 @@ export function createManagedMailRepo(db: Database) {
         .from(services)
         .where(and(eq(services.organizationId, org), eq(services.id, id)));
       return row ?? null;
+    },
+    async forWebmailProject(org: string, projectId: string) {
+      const [row] = await db.select().from(services).where(and(
+        eq(services.organizationId, org), eq(services.placement, "dedicated"), eq(services.orderState, "funded"),
+        sql`${services.order}->>'webmailProjectId' = ${projectId}`,
+      )).limit(1);
+      return row;
     },
     async orders(org: string) {
       return db
@@ -112,6 +218,20 @@ export function createManagedMailRepo(db: Database) {
           ),
         );
     },
+    async recordWorkerSshExpiry(org: string, id: string, vmId: string, worker: { id: string; origin: string }, expiresAt: string) {
+      const [updated] = await db.update(services).set({
+        order: sql`jsonb_set(${services.order}, '{worker,sshExpiresAt}', to_jsonb(${expiresAt}::text))`,
+      }).where(and(eq(services.organizationId, org), eq(services.id, id), eq(services.cloudServerId, vmId),
+        eq(services.orderState, "funded"), sql`${services.order}->'worker'->>'id' = ${worker.id}`,
+        sql`${services.order}->'worker'->>'origin' = ${worker.origin}`)).returning();
+      return !!updated;
+    },
+    async workersDueForSshRenewal(before: Date) {
+      return db.select().from(services).where(and(
+        eq(services.orderState, "funded"), isNotNull(services.organizationId), isNotNull(services.cloudServerId),
+        sql`${services.order}->'worker'->>'sshExpiresAt' <= ${before.toISOString()}`,
+      ));
+    },
     async unprovisionedOrders() {
       return db
         .select()
@@ -129,6 +249,11 @@ export function createManagedMailRepo(db: Database) {
         await db.select().from(services).where(eq(services.billingNamespace, namespace)).limit(1)
       )[0];
     },
+    async fundedOrderByVm(organizationId: string, vmId: string) {
+      return (await db.select().from(services).where(and(
+        eq(services.organizationId, organizationId), eq(services.cloudServerId, vmId), eq(services.orderState, "funded"),
+      )).limit(1))[0];
+    },
     async createOrder(row: typeof services.$inferInsert) {
       return (await db.insert(services).values(row).returning())[0]!;
     },
@@ -138,7 +263,7 @@ export function createManagedMailRepo(db: Database) {
       data: Partial<
         Pick<
           typeof services.$inferInsert,
-          "change" | "checkoutId" | "orderState" | "cloudServerId" | "order"
+          "change" | "checkoutId" | "orderState" | "cloudServerId" | "billingNamespace" | "order"
         >
       >,
     ) {
@@ -174,7 +299,7 @@ export function createManagedMailRepo(db: Database) {
         .limit(1);
       return row;
     },
-    async attachVm(id: string, organizationId: string, engine: string, hostname: string) {
+    async attachVm(id: string, organizationId: string, engine: string, hostname: string, order?: NonNullable<typeof services.$inferSelect.order>) {
       try {
         return await db.transaction(async (tx) => {
           const [host] = await tx
@@ -185,11 +310,12 @@ export function createManagedMailRepo(db: Database) {
           if (!host) return false;
           const [row] = await tx
             .update(services)
-            .set({ engine, hostname })
+            .set({ engine, hostname, ...(order && { order }) })
             .where(
               and(
                 eq(services.id, id),
                 eq(services.organizationId, organizationId),
+                order ? eq(services.orderState, "funded") : undefined,
                 isNull(services.engine),
               ),
             )
@@ -205,8 +331,12 @@ export function createManagedMailRepo(db: Database) {
     async finishProvisioning(id: string, organizationId: string) {
       await db
         .update(services)
-        .set({ provisioning: false })
-        .where(and(eq(services.id, id), eq(services.organizationId, organizationId)));
+        .set({
+          provisioning: false,
+          order: sql`${services.order} - 'webmailDraft' - 'webmailPreviousDeploymentId' - 'bootstrapRelayKeyId'`,
+        })
+        .where(and(eq(services.id, id), eq(services.organizationId, organizationId), eq(services.provisioning, true),
+          or(isNull(services.order), eq(services.orderState, "funded"))));
     },
     async owner(id: string) {
       const [row] = await db

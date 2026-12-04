@@ -339,13 +339,13 @@ The current API has **580 unique tools**. Permission tags below describe the rou
 | `delete_mail_admin_by_serverId_inbound_rules_by_ruleId`<br />`DELETE /api/mail/admin/:serverId/inbound-rules/:ruleId` | Delete an inbound-mail notification rule and release capture that no remaining rule needs. | `mail_server:write`<br />Self-hosted |
 | `delete_mail_admin_by_serverId_mailboxes_by_email`<br />`DELETE /api/mail/admin/:serverId/mailboxes/:email` | Remove a mailbox account. query.hard=true also deletes its stored mail; read its details before requesting permanent removal. | `mail_server:admin` |
 | `delete_mail_servers_by_serverId`<br />`DELETE /api/mail/servers/:serverId` | Forget Openship’s mail-server registration without uninstalling daemons or deleting mail data. Scan and adopt can restore the registration. | `mail_server:admin`<br />Self-hosted |
-| `get_mail_admin_by_serverId_aliases`<br />`GET /api/mail/admin/:serverId/aliases` | List mail aliases and forwards, optionally filtered by query.domain. | `mail_server:list` |
+| `get_mail_admin_by_serverId_aliases`<br />`GET /api/mail/admin/:serverId/aliases` | List mail aliases and forwards, optionally filtered by query.domain. | `mail_server:read` |
 | `get_mail_admin_by_serverId_backup_policy`<br />`GET /api/mail/admin/:serverId/backup-policy` | Read this mail server’s saved backup policy, or null when no policy exists. | `mail_server:read`<br />Self-hosted |
 | `get_mail_admin_by_serverId_backup_runs`<br />`GET /api/mail/admin/:serverId/backup-runs` | Read this mail server’s recent backup runs. Follow run IDs with the general backup status and restore tools. | `mail_server:read`<br />Self-hosted |
 | `get_mail_admin_by_serverId_certificate`<br />`GET /api/mail/admin/:serverId/certificate` | Read the mail certificate, SMTP/IMAP TLS checks and automatic renewal settings. | `mail_server:read`<br />Self-hosted |
 | `get_mail_admin_by_serverId_components_by_key_logs`<br />`GET /api/mail/admin/:serverId/components/:key/logs` | Read recent logs for one managed mail component, with optional query.lines. Logs can contain recipient addresses; redact before sharing. | `mail_server:read`<br />Self-hosted |
 | `get_mail_admin_by_serverId_dns_scan`<br />`GET /api/mail/admin/:serverId/dns-scan` | Check current mail DNS records, optionally for query.domain. Does not apply changes. | `mail_server:read` |
-| `get_mail_admin_by_serverId_domains`<br />`GET /api/mail/admin/:serverId/domains` | List mail domains configured on this mail server. | `mail_server:list` |
+| `get_mail_admin_by_serverId_domains`<br />`GET /api/mail/admin/:serverId/domains` | List mail domains configured on this mail server. | `mail_server:read` |
 | `get_mail_admin_by_serverId_domains_by_domain`<br />`GET /api/mail/admin/:serverId/domains/:domain` | Read a mail domain’s configuration and status. | `mail_server:read` |
 | `get_mail_admin_by_serverId_domains_by_domain_dependents`<br />`GET /api/mail/admin/:serverId/domains/:domain/dependents` | Inspect mailboxes and aliases affected by deleting this mail domain. | `mail_server:read` |
 | `get_mail_admin_by_serverId_domains_by_domain_dns`<br />`GET /api/mail/admin/:serverId/domains/:domain/dns` | Read required DNS records and the current DNS acknowledgment state for this mail domain. | `mail_server:read` |
@@ -353,7 +353,7 @@ The current API has **580 unique tools**. Permission tags below describe the rou
 | `get_mail_admin_by_serverId_domains_dns_pending`<br />`GET /api/mail/admin/:serverId/domains-dns/pending` | List mail domains still requiring DNS configuration or acknowledgment. | `mail_server:read` |
 | `get_mail_admin_by_serverId_fail2ban_status`<br />`GET /api/mail/admin/:serverId/fail2ban/status` | Read fail2ban jail status and currently banned IP addresses on this mail server. Optional query.jail selects one jail. A failed read is unavailable, never an empty ban list. | `mail_server:read`<br />Self-hosted |
 | `get_mail_admin_by_serverId_inbound_rules`<br />`GET /api/mail/admin/:serverId/inbound-rules` | List inbound-mail notification rules and their enabled or paused state. | `mail_server:read`<br />Self-hosted |
-| `get_mail_admin_by_serverId_mailboxes`<br />`GET /api/mail/admin/:serverId/mailboxes` | List mailboxes, optionally filtered by query.domain. Passwords are not returned. | `mail_server:list` |
+| `get_mail_admin_by_serverId_mailboxes`<br />`GET /api/mail/admin/:serverId/mailboxes` | List mailboxes, optionally filtered by query.domain. Passwords are not returned. | `mail_server:read` |
 | `get_mail_admin_by_serverId_mailboxes_by_email`<br />`GET /api/mail/admin/:serverId/mailboxes/:email` | Read a mailbox’s profile, quota and enabled state without its password. | `mail_server:read` |
 | `get_mail_admin_by_serverId_relay`<br />`GET /api/mail/admin/:serverId/relay` | Read outbound relay configuration with its password hidden. Relay credentials are managed in the mail server’s settings. | `mail_server:read`<br />Self-hosted |
 | `get_mail_admin_by_serverId_stats`<br />`GET /api/mail/admin/:serverId/stats` | Read mail-server domain, mailbox, alias and storage totals. | `mail_server:read` |
@@ -948,10 +948,14 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `GET /api/health/env` | Public discovery or callback with its own HTTP authentication/transport. |
 | `GET /api/images` | Image upload/download uses binary HTTP transport. |
 | `GET /api/jobs/runs/:runId/stream` | Live SSE output can remain open. Poll GET /api/jobs/runs/:runId for captured output and completion over MCP. |
+| `GET /api/mail/admin/:serverId/domains/:domain/dns/records` | Record source for linked DNS setup. |
 | `POST /api/mail/admin/:serverId/platform-mailbox/rotate` | Rotates the platform’s private mail-delivery credential. Use the mail-server settings; this is not a user mailbox. |
 | `DELETE /api/mail/admin/:serverId/relay` | Changes server-wide delivery from relay to direct SMTP. Manage relay identity and removal together in the mail-server settings. |
 | `POST /api/mail/admin/:serverId/relay` | Configures outbound delivery credentials and provider identity in the mail-server settings; MCP can inspect the resulting relay state. |
+| `GET /api/mail/admin/:serverId/smtp/sending/:domain` | Configures the dedicated worker's private SMTP relay. |
+| `PUT /api/mail/admin/:serverId/smtp/sending/:domain` | Configures the dedicated worker's private SMTP relay. |
 | `POST /api/mail/admin/:serverId/tenant-access` | Operator enrollment for shared mail. |
+| `POST /api/mail/admin/:serverId/tenant-access/:mailTenant/:serviceId/domains` | Operator attestation of a hosted tenant’s verified sender domain. |
 | `PUT /api/mail/admin/:serverId/webmail/hosting` | Assigns an operator-managed private webmail deployment. |
 | `GET /api/mail/admin/:serverId/webmail/login-route` | Internal dedicated mailbox sign-in discovery. |
 | `GET /api/mail/admin/:serverId/webmail/sending/:domain` | Internal webmail sending configuration. |
@@ -969,16 +973,25 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/mail/managed/:serverId/sending/:id/smtp` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/checkout` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/checkout/cancel` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `GET /api/mail/managed/plans` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/managed/plans/:id/change` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/plans/:id/change` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/managed/plans/:id/change/:changeId` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/plans/:id/change/cancel` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/plans/:id/change/preview` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/portal` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/managed/reservation/inbox-setup` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `PUT /api/mail/managed/reservation/webmail-address` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/managed/services/:serverId` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/services/:serverId/cancel` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `PUT /api/mail/managed/services/:serverId/inbox-domain` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/managed/services/:serverId/inbox-domain/dns/apply` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/managed/services/:serverId/inbox-domain/dns/records` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/services/:serverId/portal` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/managed/services/:serverId/resume` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `PUT /api/mail/managed/services/:serverId/webmail-address` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/managed/services/:serverId/webmail-app` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/send` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `PUT /api/mail/sending/caps/domains` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `PUT /api/mail/sending/caps/senders` | Manage hosted mail and its credentials in the Emails dashboard. |
@@ -986,6 +999,8 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/mail/sending/domains` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `DELETE /api/mail/sending/domains/:id` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/sending/domains/:id` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/sending/domains/:id/dns/apply` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/sending/domains/:id/dns/plan` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/sending/domains/:id/key` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/sending/domains/:id/smtp-key` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `POST /api/mail/sending/domains/:id/test-email` | Manage hosted mail and its credentials in the Emails dashboard. |
@@ -993,6 +1008,8 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `GET /api/mail/sending/keys` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `DELETE /api/mail/sending/keys/:id` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/sending/messages/:id` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `POST /api/mail/sending/recipient-packs` | Manage hosted mail and its credentials in the Emails dashboard. |
+| `GET /api/mail/sending/recipient-packs/:id` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/sending/usage` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/sending/usage/domains` | Manage hosted mail and its credentials in the Emails dashboard. |
 | `GET /api/mail/sending/usage/senders` | Manage hosted mail and its credentials in the Emails dashboard. |

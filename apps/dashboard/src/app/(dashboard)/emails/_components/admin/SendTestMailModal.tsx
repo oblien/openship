@@ -21,7 +21,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ManagedMailReceipt, SendingDomainStatus } from "@repo/contracts/managed-mail";
-import { managedMailApi } from "@/lib/api/managed-mail";
+import { useSendingApi, SendingApiProvider } from "../mail-sending-context";
 import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import {
   getApiErrorMessage,
@@ -104,11 +104,12 @@ interface SendResult {
 }
 
 export function SendTestMailModal({ open, onClose, ...target }: Props) {
+  const sendingApi = useSendingApi();
   useHostedModal({
     open,
     onClose,
     maxWidth: "520px",
-    content: () => <SendTestMailContent {...target} onClose={onClose} />,
+    content: () => <SendingApiProvider value={sendingApi}><SendTestMailContent {...target} onClose={onClose} /></SendingApiProvider>,
   });
   return null;
 }
@@ -120,6 +121,7 @@ function SendTestMailContent({
   onSubmitted,
   onClose,
 }: Target & { onClose: () => void }) {
+  const sendingApi = useSendingApi();
   const [recipient, setRecipient] = useState("");
   const [senderDomain, setSenderDomain] = useState(managedDomain?.domain ?? "");
   const attempt = useRef<{ to: string; key: string } | null>(null);
@@ -134,7 +136,7 @@ function SendTestMailContent({
   // the recipient is being entered so activation never discards the draft.
   const pendingId = managedDomain && managedDomain.state !== "ready" ? managedDomain.id : undefined;
   const readiness = useScopedResource(
-    useCallback(async () => pendingId ? managedMailApi.sender(pendingId) : null, [pendingId]),
+    useCallback(async () => pendingId ? sendingApi.sender(pendingId) : null, [sendingApi, pendingId]),
     pendingDomainInterval,
   );
   useEffect(() => {
@@ -181,7 +183,7 @@ function SendTestMailContent({
     if (managedDomain) {
       if (attempt.current?.to !== trimmedRecipient)
         attempt.current = { to: trimmedRecipient, key: crypto.randomUUID() };
-      const res = await managedMailApi.testEmail(managedDomain.id, {
+      const res = await sendingApi.testEmail(managedDomain.id, {
         to: trimmedRecipient, idempotencyKey: attempt.current.key,
       });
       setResult(res);
@@ -263,6 +265,7 @@ function SentStage({
   result: SendResult;
   onClose: () => void;
 }) {
+  const sendingApi = useSendingApi();
   const { t } = useI18n();
   const s = t.emailsAdmin.sendTest;
   const delivery = t.emails.cloudClient.testDelivery;
@@ -304,7 +307,7 @@ function SentStage({
       <div className="flex items-center justify-end gap-3 pt-1">
         {receipt && !failed && receipt.state !== "delivered" && (
           <button type="button" disabled={check.busy} className="text-sm text-muted-foreground hover:text-foreground" onClick={async () => {
-            const current = await check.execute(() => managedMailApi.message(receipt.id));
+            const current = await check.execute(() => sendingApi.message(receipt.id));
             if (current) setReceipt(current);
           }}>{check.busy ? t.emailsAdmin.dns.loading : t.actions.refresh}</button>
         )}

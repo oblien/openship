@@ -260,6 +260,7 @@ export function assertOblienEntitlementMatchesSubscription(entitlement: OblienEn
 }
 
 const checkoutInput = z.object({
+  allowPromotionCodes: z.literal(false).optional(),
   namespace: z.string().min(1), successUrl: z.url(), cancelUrl: z.url(),
   idempotencyKey: z.string().min(1), offer: oblienOfferSchema, metadata: z.record(z.string(), z.string()),
 });
@@ -690,7 +691,7 @@ export class OblienBillingApi {
     // Oblien validates admin-issued codes against the authenticated reseller
     // and this saved namespace offer before creating the Stripe session.
     const parsed = oblienCheckoutInputSchema.parse(input);
-    const request = { ...parsed, allowPromotionCodes: parsed.offer?.unitAmount !== 0 };
+    const request = { ...parsed, allowPromotionCodes: parsed.allowPromotionCodes ?? (parsed.offer?.unitAmount !== 0) };
     const offer = request.offer ? toOblienVmOffer(request.offer) : undefined;
     const result = await this.validate((request.offer?.billingMode === "service" || (request.kind === "subscription" && !!request.affiliateBuyer))
       ? this.request({ method: "POST", path: "/billing/checkout", body: { ...request, offer } })

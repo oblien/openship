@@ -403,7 +403,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
 
     const existing = await listOwned(token, zoneId, { name: fqdn, type: input.type });
 
-    const { target, conflict } = selectDnsRecord(existing, data, input.append === true);
+    const { target, conflict } = selectDnsRecord(existing, data, input);
     if (conflict) throw new DnsRecordConflictError(fqdn, input.type, existing.length);
     if (target && input.append) return target;
 

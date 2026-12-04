@@ -1,5 +1,5 @@
 import { TtlCache } from "../../../state/cache";
-import { CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
+import { CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_DEDICATED_VM_HEADER, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
 import { createHash } from "node:crypto";
 import { diagnostics } from "@repo/core/diagnostics";
 import { AppError } from "@repo/core";
@@ -8,7 +8,7 @@ import type { Static } from "@sinclair/typebox";
 import type { MailEngine } from "./service";
 
 export type MailTarget = MailEngine &
-  ({ tenant?: undefined; serviceId?: undefined } | { tenant: string; serviceId: string });
+  ({ tenant?: undefined; serviceId?: undefined } | { tenant: string; serviceId: string; createVerifiedDomain(input: object): Promise<object> });
 const credentials = new TtlCache<string>();
 
 export async function sharedMailTarget(
@@ -32,7 +32,12 @@ export async function sharedMailTarget(
     token = access.token;
     credentials.set(key, token, 300);
   }
-  return { ...engine, token, tenant, serviceId };
+  // Only the Cloud operator can attest an externally verified claim. Every ordinary
+  // account operation continues to use the narrower tenant credential.
+  return { ...engine, token, tenant, serviceId, createVerifiedDomain: input =>
+    engineRequest(engine, "/admin/" + encodeURIComponent(engine.serverId) + "/tenant-access/" +
+      encodeURIComponent(tenant) + "/" + encodeURIComponent(serviceId) + "/domains", "POST", input),
+  };
 }
 
 export async function engineResponse(
@@ -42,6 +47,7 @@ export async function engineResponse(
   body?: unknown,
   timeout = 45_000,
 ) {
+  await engine.ensureInstallerAccess?.();
   const prefix = engine.tenant
     ? "/api/mail/tenants/" + encodeURIComponent(engine.tenant)
     : "/api/mail";
@@ -54,6 +60,10 @@ export async function engineResponse(
       "content-type": "application/json",
       ...(engine.customerProjectId && engine.placement === "dedicated" && !engine.tenant && path.includes("/webmail/") && { [CUSTOMER_WEBMAIL_PROJECT_HEADER]: engine.customerProjectId }),
       ...(engine.serviceId && { [MAIL_SERVICE_HEADER]: engine.serviceId }),
+      ...(!engine.tenant && engine.placement === "dedicated" && engine.dedicatedServiceId && engine.providerVmId && {
+        [MAIL_SERVICE_HEADER]: engine.dedicatedServiceId,
+        [MAIL_DEDICATED_VM_HEADER]: engine.providerVmId,
+      }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => {
@@ -90,6 +100,7 @@ export function workerStatus(engine: MailEngine) {
 export async function bindReadyMailEngine(engine: MailEngine, namespace: string, options?: {
   observed?: Awaited<ReturnType<typeof workerStatus>>;
   requireCustomerApp?: boolean;
+  dedicatedMailAlreadyAssigned?: boolean;
   prepareCustomerApp?: () => Promise<string | null>;
 }) {
   const slot = engine.hostname;
@@ -115,7 +126,7 @@ export async function bindReadyMailEngine(engine: MailEngine, namespace: string,
   } else if (
     !worker.webmail?.projectId || worker.webmail.routingUnknown || !worker.webmail.installed ||
     (engine.placement === "dedicated" && !isWebmailOnMailServer(worker.webmail, engine.serverId)) ||
-    !URL.canParse(worker.webmail.url) ||
+    !engine.webmailUrl || !URL.canParse(worker.webmail.url) ||
     new URL(worker.webmail.url).origin !== new URL(engine.webmailUrl).origin
   ) return false;
   if (!engine.shared) {
@@ -123,7 +134,9 @@ export async function bindReadyMailEngine(engine: MailEngine, namespace: string,
       engine,
       path + "/domains",
     );
-    if (domains.length !== 1 || "mail." + domains[0].domain !== engine.hostname) {
+    // Once assigned, the owner can add more domains before installing Webmail.
+    const hasInstallDomain = domains.some(({ domain }) => "mail." + domain === engine.hostname);
+    if (!hasInstallDomain || (!options?.dedicatedMailAlreadyAssigned && domains.length !== 1)) {
       diagnostics.warn("managed-mail", "Skipping an occupied mail installation.", { slot });
       return false;
     }

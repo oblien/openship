@@ -198,6 +198,7 @@ export function presentCloudPlans(requestedLocale?: string, capacityCatalog?: Ob
     const raw = PRICING.plans.find((item) => item.id === id)!;
     return {
       id,
+      ...(raw.includedMail && { includedMail: raw.includedMail }),
       availableForPurchase: plan.availableForPurchase,
       name: raw.billing.checkoutName ?? plan.name,
       description: raw.billing.checkoutDescription ?? (id === "free" ? "" : plan.description),

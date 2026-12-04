@@ -7,6 +7,7 @@ import {
   listJobs,
   rescheduleJob,
   jobDetails,
+  jobStatus,
   removeJob,
 } from "../../mail/outbox";
 
@@ -29,6 +30,9 @@ export const mailAgentsRouter = router({
 });
 
 export const outboxRouter = router({
+  status: protectedProcedure
+    .input(z.object({ id: z.string().min(1).max(100) }))
+    .query(({ ctx, input }) => jobStatus(ctx.session, input.id)),
   get: protectedProcedure
     .input(z.object({ id: z.string() }))
     .query(({ ctx, input }) => jobDetails(ctx.session, input.id)),

@@ -1,4 +1,4 @@
-import { Resolver } from "node:dns/promises";
+import { createNetworkDnsResolver, primaryMxHosts } from "@repo/platform/engine/lib/public-dns";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { AppError } from "@repo/core";
@@ -21,7 +21,7 @@ export async function discoverMailbox(input?: string) {
     throw new AppError("Enter a mailbox domain.", 400);
 
   // Pick up the current network's nameservers when a long-running API changes networks.
-  const dns = new Resolver({ timeout: 1500, tries: 2 });
+  const dns = createNetworkDnsResolver();
   const proof = managedMailDomainProof("", domain);
   const txt = await records(dns.resolveTxt(proof.name));
   const ids = new Set(
@@ -38,12 +38,7 @@ export async function discoverMailbox(input?: string) {
   }
   // The ownership TXT may be removed after setup. A primary MX can identify the same host.
   const mx = await records(dns.resolveMx(domain));
-  const priority = Math.min(...mx.map((record) => record.priority));
-  const hosts = new Set(
-    mx
-      .filter((record) => record.priority === priority)
-      .map((record) => record.exchange.toLowerCase().replace(/\.$/, "")),
-  );
+  const hosts = primaryMxHosts(mx);
   if (hosts.size !== 1) return null;
   const hostname = [...hosts][0]!;
   return hostname ? hostedMailboxOrigin({ hostname }, domain) : null;
