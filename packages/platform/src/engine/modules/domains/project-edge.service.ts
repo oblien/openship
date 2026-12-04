@@ -87,7 +87,7 @@ export async function staleProjectEdgeUpstreams(
   const deployment = await findActiveDeployment(project);
   if (!deployment) return [];
   const { deployTarget } = await resolveProjectLiveDeployTarget(project, deployment);
-  if (!deployTarget || deployTarget === "cloud") return [];
+  if (deployTarget !== "server" && deployTarget !== "local") return [];
   const managedRouting = usesManagedRouting(platform().target, deployTarget);
 
   const [domains, defs, rows] = await Promise.all([
@@ -147,7 +147,7 @@ export async function staleProjectEdgeUpstreams(
     const stale = await mapConcurrent(candidates, 4, async ({ hostname, containerId, containerPort }) => {
       try {
         const site = byHostname.get(hostname);
-        if (site?.target.kind !== "proxy" || (site.routes?.length ?? 0) > 1) return null;
+        if (site?.target.kind !== "proxy") return null;
         const upstream = new URL(site.target.url);
         const current = upstream.hostname;
         const currentPort = Number(upstream.port || (upstream.protocol === "https:" ? 443 : 80));

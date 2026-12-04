@@ -58,6 +58,7 @@ import {
   ACME_HTTP01_ADDRESS,
   ACME_HTTP01_PORT,
   ACME_CHALLENGE_LOCATION,
+  WEBHOOK_LOCATION_PREFIX,
   EDGE_CHALLENGE_DIR,
   EDGE_CHALLENGE_LOCATION,
   EDGE_CHALLENGE_URL_PREFIX,
@@ -275,12 +276,6 @@ const HTTPS_UPGRADE = `if ($openship_redirect_https) {
         }
 
         `;
-
-/**
- * Our own webhook-delivery location. Named so {@link renderProxyLocations} can claim it
- * and a generated location can never collide with it.
- */
-const WEBHOOK_LOCATION_PREFIX = "/_openship/hooks/";
 
 /**
  * Render extra path-prefix proxy locations (composite single-domain routing, and

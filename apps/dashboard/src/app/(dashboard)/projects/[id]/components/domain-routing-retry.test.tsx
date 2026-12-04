@@ -158,6 +158,18 @@ async function startRetry(strict = false) {
 }
 
 describe("routing retry on the Domains page", () => {
+  it("discards a stale edge check after the active deployment changes", async () => {
+    let finishFirst!: (value: { ready: boolean; staleUpstreams: string[] }) => void;
+    mocks.edgeStatus.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }));
+    await render();
+    mocks.settings.projectData.activeDeploymentId = "deploy-b";
+    await render();
+    expect(mocks.edgeStatus).toHaveBeenCalledTimes(2);
+    await act(async () => finishFirst({ ready: true, staleUpstreams: ["old.example.com"] }));
+    expect(host.textContent).toContain(baseDictionary.projectSettings.domains.edge.ready);
+    expect(host.textContent).not.toContain(baseDictionary.projectSettings.domains.edge.staleUpstream);
+  });
+
   it("does not infer HTTPS success from a ready edge after its stream disconnects", async () => {
     mocks.edgeStatus.mockResolvedValue({ ready: false });
     await render();
@@ -418,9 +430,11 @@ describe("routing retry on the Domains page", () => {
       await emit("session", { sessionId: "routing-a" });
       await emit("log", { message: "Checking the existing certificate", level: "info" });
       await emit("log", { message: "Certificate reused", level: "info" });
+      mocks.edgeStatus.mockClear();
       await emit("complete", { status: "completed" }, true);
       expect(host.textContent).toContain("Checking the existing certificate");
       expect(host.textContent).toContain("Certificate reused");
+      expect(mocks.edgeStatus).toHaveBeenCalledExactlyOnceWith("project-a");
       expect(host.textContent).toContain(retryCopy.success);
       expect(mocks.fetch).toHaveBeenCalledTimes(1);
 

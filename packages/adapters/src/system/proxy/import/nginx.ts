@@ -18,7 +18,7 @@ import {
 
 import type { CommandExecutor } from "../../../types";
 import type { ImportedSite, ProxyScanResult } from "../../types";
-import { EDGE_HOST_PATHS, OPENRESTY_DEFAULT_PATHS } from "../../../infra/openresty-lua";
+import { ACME_CHALLENGE_URL_PREFIX, EDGE_HOST_PATHS, OPENRESTY_DEFAULT_PATHS, WEBHOOK_LOCATION_PREFIX } from "../../../infra/openresty-lua";
 import { containerCommand } from "../../edge-container-executor";
 import { detectEdgeContainer, resolveOurEdgeContainer } from "../detect";
 import { swarmEdgePorts } from "../swarm";
@@ -446,11 +446,16 @@ function resolveStaticRoot(root: string, prefix?: string): { root: string } | { 
   return { root: `${prefix.replace(/\/+$/, "")}/${root}` };
 }
 
+interface NginxScanOptions {
+  prefix?: string;
+  directRootOnly?: boolean;
+}
+
 function parseServer(
   body: string,
   source: string,
   upstreams: Map<string, string[]>,
-  prefix?: string,
+  { prefix, directRootOnly }: NginxScanOptions,
 ): { site?: ImportedSite; warnings: string[] } {
   const warnings: string[] = [];
   const names =
@@ -477,7 +482,21 @@ function parseServer(
   // All routes for this vhost. Locations are the real source; fall back to a
   // (technically-invalid but seen-in-the-wild) server-level proxy_pass.
   const extracted = extractLocationProxies(body);
-  const rawTargets = extracted.routes;
+  // The edge's ACME and webhook locations belong to OpenShip. They do not
+  // make a direct workload route a multi-service vhost.
+  const rawTargets = directRootOnly
+    ? extracted.routes.filter(({ path }) => path !== ACME_CHALLENGE_URL_PREFIX && path !== WEBHOOK_LOCATION_PREFIX)
+    : extracted.routes;
+  if (directRootOnly) {
+    const [route] = rawTargets;
+    const authority = route?.proxyPass.match(HTTP_PROXY_TARGET_RE)?.[2];
+    // Migration can choose the first path or pool member as a primary target.
+    // Neither is evidence of the address used by a direct root route.
+    if (
+      rawTargets.length !== 1 || extracted.unsupported.length > 0 ||
+      route?.path !== "/" || route.exact || !authority || upstreams.has(authority)
+    ) return { warnings };
+  }
   for (const selector of extracted.unsupported) {
     warnings.push(
       `nginx: ${names[0]} location "${selector}" uses an unsupported regex or named selector (skipped)`,
@@ -545,7 +564,7 @@ function parseServer(
  *
  *  `prefix` absolutizes a prefix-relative `root`; our own edge always writes
  *  absolute roots, so the "ours" callers pass none. */
-function parseNginxConfig(raw: string, prefix?: string): ProxyScanResult {
+function parseNginxConfig(raw: string, options: NginxScanOptions = {}): ProxyScanResult {
   const warnings: string[] = [];
   const sites: ImportedSite[] = [];
 
@@ -563,7 +582,7 @@ function parseNginxConfig(raw: string, prefix?: string): ProxyScanResult {
   }
 
   for (const body of blocks) {
-    const { site, warnings: blockWarnings } = parseServer(body, "nginx", upstreams, prefix);
+    const { site, warnings: blockWarnings } = parseServer(body, "nginx", upstreams, options);
     warnings.push(...blockWarnings);
     if (site) sites.push(site);
   }
@@ -593,7 +612,7 @@ export async function scanNginx(executor: CommandExecutor): Promise<ProxyScanRes
   // cheap exec and nothing else — the prefix is unused if no site needs it.
   const relativeRoot = /(?:^|[;{\s])root\s+[^/;\s]/.test(raw);
   const prefix = relativeRoot ? await nginxPrefix(executor, ["nginx", "openresty"]) : null;
-  return parseNginxConfig(raw, prefix ?? undefined);
+  return parseNginxConfig(raw, { prefix: prefix ?? undefined });
 }
 
 /**
@@ -751,16 +770,17 @@ export async function scanOpenshipEdgeStrict(
   return parseStrictEdgeConfig(await readRunningOpenshipEdgeConfig(executor, container));
 }
 
-/** Read the selected running edge's own configuration and includes. */
+/** Read direct root proxy routes from the selected running edge. */
 export async function scanRunningOpenshipEdge(
-  executor: CommandExecutor,
+  executor: Pick<CommandExecutor, "exec">,
   container: string,
 ): Promise<ProxyScanResult> {
-  return parseNginxConfig(await readRunningOpenshipEdgeConfig(executor, container, { timeout: 10_000 }));
+  const raw = await readRunningOpenshipEdgeConfig(executor, container, { timeout: 10_000 });
+  return parseNginxConfig(raw, { directRootOnly: true });
 }
 
 async function readRunningOpenshipEdgeConfig(
-  executor: CommandExecutor,
+  executor: Pick<CommandExecutor, "exec">,
   container: string,
   options?: { timeout?: number },
 ): Promise<string> {
