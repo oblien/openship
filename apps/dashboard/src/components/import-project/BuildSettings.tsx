@@ -149,7 +149,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
     ...(runtimeImageSupported || generatedSubApp ? [{
       key: 'runtimeInstallCommand',
       label: bs.runtimeInstallCommandLabel,
-      placeholder: 'apt-get update && apt-get install -y postgresql-client',
+      placeholder: '',
       description: bs.runtimeInstallCommandDesc,
       type: 'text' as const,
       optional: true,
