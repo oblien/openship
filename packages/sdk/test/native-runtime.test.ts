@@ -7,8 +7,10 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { createShip, OperationError, type OwnedShip, type VerifiedIdentity } from "../src/native";
 
-// The engine owns a real worker, so a fetch mock in this test's thread would not
-// reach GitHub validation. Preload only the provider fixture inside each worker.
+const providerFixture = vi.hoisted(() => ({ cloudPlans: null as unknown }));
+
+// The engine owns a real worker, so provider fixtures must run in that worker.
+// Keep the native bridge, authorization, validation and persistence real.
 vi.mock("node:worker_threads", async (original) => {
   const actual = await original<typeof import("node:worker_threads")>();
   return {
@@ -17,10 +19,11 @@ vi.mock("node:worker_threads", async (original) => {
       constructor(filename: string | URL, options: import("node:worker_threads").WorkerOptions = {}) {
         super(filename, {
           ...options,
+          workerData: { ...options.workerData, testCloudPlans: providerFixture.cloudPlans },
           execArgv: [
             ...(options.execArgv ?? []),
             "--import",
-            new URL("./fixtures/github-fetch.mjs", import.meta.url).href,
+            new URL("./fixtures/provider-fetch.mjs", import.meta.url).href,
           ],
         });
       }
@@ -31,6 +34,17 @@ vi.mock("node:worker_threads", async (original) => {
 const execute = promisify(execFile);
 const key = "native-integration-test-persistent-key-32-bytes";
 beforeAll(async () => {
+  // Use the shared presenter so this fixture cannot drift into a second catalog.
+  // Only the generator uses this test credential; owned workers supply their own.
+  const previousToken = process.env.INTERNAL_TOKEN;
+  process.env.INTERNAL_TOKEN = key;
+  try {
+    const { presentCloudPlans } = await import("@repo/platform/engine/modules/billing/billing-catalog");
+    providerFixture.cloudPlans = presentCloudPlans("ar");
+  } finally {
+    if (previousToken === undefined) delete process.env.INTERNAL_TOKEN;
+    else process.env.INTERNAL_TOKEN = previousToken;
+  }
   // Exercise the same Node worker shipped in the npm artifact, with real PGlite.
   await execute("bun", ["run", "build:native"], { cwd: resolve(import.meta.dirname, "../../platform"), maxBuffer: 2 * 1024 * 1024 });
 }, 60_000);
@@ -107,7 +121,8 @@ describe("owned native platform on Node", () => {
       expect(Object.keys(scope.notices)).toEqual(["list"]);
       expect((await scope.notices.list()).advisories.map(row => row.id)).toEqual([notice.id]);
       expect((await scope.billing.listPlans({ locale: "ar" })).locale).toBe("ar");
-      await expect(scope.billing.getState()).rejects.toMatchObject({ code: "CLOUD_SCOPE_UNAVAILABLE" });
+      await expect(scope.referralProgram.overview()).rejects.toMatchObject({ code: "CLOUD_SCOPE_UNAVAILABLE" });
+      await expect(scope.billing.getState()).rejects.toMatchObject({ code: "CLOUD_NOT_CONNECTED" });
       await ship.close();
       ship = await createShip(options);
       expect(await ship.operator!.notices.listAll()).toEqual([notice]);
@@ -146,12 +161,15 @@ describe("owned native platform on Node", () => {
       await expect(scope.github.getLocalStatus()).rejects.toMatchObject({ statusCode: 403 });
       const server = await scope.servers.create({ name: "Git target", sshHost: "192.0.2.10", sshUser: "ship" });
       await scope.servers.useGitHubDeployKeys(server.id);
-      await expect(scope.servers.generateGitHubKey(server.id)).rejects.toMatchObject({ code: "HOST_EXECUTION_DISABLED" });
+      const generated = await scope.servers.generateGitHubKey(server.id);
+      expect(generated.publicKey).toMatch(/^ssh-ed25519 /);
+      expect(Object.keys(generated)).toEqual(["publicKey"]);
       await ship.close();
       ship = await createShip(options);
       await ship.start();
       scope = await ship.scope({ identity: "verified", organizationId: alice.personalOrganizationId });
-      expect(await scope.servers.githubStatus(server.id)).toMatchObject({ mode: "ssh-deploy-key", connected: false });
+      expect(await scope.servers.githubStatus(server.id)).toMatchObject({ mode: "ssh-server-key", connected: true });
+      expect(await scope.servers.generateGitHubKey(server.id)).toEqual(generated);
       await scope.servers.disconnectGitHub(server.id);
       expect(await scope.servers.githubStatus(server.id)).toEqual({ mode: null, connected: false, deployKeyCount: 0 });
     } finally { await ship?.close(); await rm(directory, { recursive: true, force: true }); }
@@ -711,7 +729,7 @@ describe("owned native platform on Node", () => {
       await controls.setSleepMode(projectId, { sleep_mode: "always_on" });
       expect((await controls.getResources(projectId)).sleepMode).toBe("always_on");
       const bobScope = await first!.ship.scope({ identity: "bob", organizationId: first!.customer.organizationId });
-      await expect(bobScope.credentials.create({ provider: "docker-registry", name: "Not an admin", values: { secret: "value" } })).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
+      await expect(bobScope.credentials.create({ provider: "docker-registry", name: "Not an admin", values: { secret: "value" } })).rejects.toMatchObject({ code: "NOT_FOUND" });
       await first!.ship.operator!.setMembership({ organizationId: first!.customer.organizationId, userId: first!.bob.user.id, role: null });
       await expect(bobScope.projects.get(projects[0]!.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
       await expect(bobScope.projects.setBranch(projectId, { branch: "forbidden" })).rejects.toMatchObject({ code: "NOT_FOUND" });

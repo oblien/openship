@@ -18,6 +18,8 @@ const {
   findById,
   listEnvVars,
   listByProject,
+  findDeploymentById,
+  listByDeployment,
   listDomains,
   getTemplateForOrg,
   resolveProjectServerHost,
@@ -25,6 +27,8 @@ const {
   findById: vi.fn(),
   listEnvVars: vi.fn(),
   listByProject: vi.fn(),
+  findDeploymentById: vi.fn(),
+  listByDeployment: vi.fn(),
   listDomains: vi.fn(),
   getTemplateForOrg: vi.fn(),
   resolveProjectServerHost: vi.fn(),
@@ -33,8 +37,10 @@ const {
 vi.mock("@repo/db", () => ({
   repos: {
     project: { findById, listEnvVars },
-    service: { listByProject },
+    deployment: { findById: findDeploymentById },
+    service: { listByProject, listByDeployment },
     domain: { listByProject: listDomains },
+    clusterDatabase: { list: async () => [] },
   },
 }));
 
@@ -128,6 +134,8 @@ beforeEach(() => {
   getTemplateForOrg.mockResolvedValue(convexTemplate);
   listByProject.mockResolvedValue([backend]);
   listEnvVars.mockResolvedValue([{ serviceId: "svc-backend", key: "CONVEX_ADMIN_KEY", value: "enc:admin-secret" }]);
+  findDeploymentById.mockResolvedValue(undefined);
+  listByDeployment.mockResolvedValue([]);
   listDomains.mockResolvedValue([]);
   resolveProjectServerHost.mockResolvedValue("203.0.113.5");
 });
@@ -204,6 +212,52 @@ describe("persisted route rows are read verbatim", () => {
     expect(valueOf(outputs, "site")).toBe("https://api.example.com");
     expect(valueOf(outputs, "url")).toBe("http://203.0.113.5:3210");
   });
+
+  it.each([
+    { scenario: "before deployment", activeDeploymentId: null, targetPort: 3211 },
+    { scenario: "on a live container port", activeDeploymentId: "dep1", targetPort: 3211 },
+    { scenario: "on a recorded host port", activeDeploymentId: "dep1", targetPort: 4421 },
+  ])(
+    "attributes a project route to a single service $scenario",
+    async ({ activeDeploymentId, targetPort }) => {
+      const sibling = { id: "svc-worker", name: "worker", exposed: true, ports: ["3211"] };
+      const app = {
+        ...backend,
+        exposed: !activeDeploymentId,
+        ports: ["3210:3210", "127.0.0.1::3211"],
+      };
+      listByProject.mockResolvedValue([app, sibling]);
+      getTemplateForOrg.mockResolvedValue({
+        ...convexTemplate,
+        connection: {
+          outputs: [
+            ...convexTemplate.connection.outputs,
+            { id: "worker", label: "Worker URL", source: "publicUrl:worker:3211" },
+          ],
+        },
+      });
+      findById.mockResolvedValue({
+        id: "proj1",
+        organizationId: "org1",
+        appTemplateId: "convex",
+        activeDeploymentId,
+      });
+      findDeploymentById.mockResolvedValue({
+        id: "dep1",
+        organizationId: "org1",
+        projectId: "proj1",
+      });
+      listByDeployment.mockResolvedValue([
+        { serviceId: app.id, containerId: "container-backend", hostPorts: { 3211: 4421 } },
+      ]);
+
+      listDomains.mockResolvedValue([domainRow({ targetPort })]);
+      const { outputs } = await getAppConnectionView(ctx, "proj1");
+      expect(valueOf(outputs, "site")).toBe("https://api.example.com");
+      expect(valueOf(outputs, "worker")).toBe("");
+      expect(listByDeployment.mock.calls).toEqual(activeDeploymentId ? [[activeDeploymentId]] : []);
+    },
+  );
 
   it("ignores a project-level row on a port no service publishes", async () => {
     listDomains.mockResolvedValue([domainRow({ serviceId: null, targetPort: 9999 })]);
@@ -337,6 +391,33 @@ describe("published-port pairs", () => {
 
     expect(valueOf(outputs, "url")).toBe("");
   });
+
+  it("ignores an interface-scoped port with no host side — its host port is random too", async () => {
+    listByProject.mockResolvedValue([
+      { ...backend, ports: ["127.0.0.1::3210"], exposedPort: "3210" },
+    ]);
+
+    const { outputs } = await getAppConnectionView(ctx, "proj1");
+
+    expect(valueOf(outputs, "url")).toBe("");
+    expect(valueOf(outputs, "direct")).toBe("");
+  });
+
+  it.each(["127.0.0.1::3211", "3211"])(
+    "adopts a PROJECT-level row on a port published as %s, with no fixed host port",
+    async (spec) => {
+      // The edge routes this domain to the service whichever way the port is
+      // published, so the card has to report it the same way.
+      listByProject.mockResolvedValue([
+        { ...backend, ports: ["3210:3210", spec], exposedPort: "3210" },
+      ]);
+      listDomains.mockResolvedValue([domainRow({ serviceId: null, targetPort: 3211 })]);
+
+      const { outputs } = await getAppConnectionView(ctx, "proj1");
+
+      expect(valueOf(outputs, "site")).toBe("https://api.example.com");
+    },
+  );
 
   it("an unset exposedPort is not port 0", async () => {
     listByProject.mockResolvedValue([
@@ -542,6 +623,45 @@ describe("database connection values for project services", () => {
     const { outputs } = await getAppConnectionView(ctx, "proj1");
     expect(outputs[0].value).toBe("postgresql://postgres:service-secret@db:5432/postgres");
   });
+
+  // #1309: the dashboard catalog generates these credentials (24 random bytes as
+  // hex). Each catalog default must yield a connection URL with that password.
+  const generated = "0123456789abcdef".repeat(3);
+  it.each([
+    {
+      image: "postgres:16-alpine",
+      port: "5432",
+      environment: { POSTGRES_USER: "postgres", POSTGRES_PASSWORD: generated, POSTGRES_DB: "app" },
+      url: `postgresql://postgres:${generated}@db:5432/app`,
+    },
+    {
+      image: "mysql:8",
+      port: "3306",
+      environment: { MYSQL_ROOT_PASSWORD: generated, MYSQL_DATABASE: "app" },
+      url: `mysql://root:${generated}@db:3306/app`,
+    },
+    {
+      image: "mariadb:11",
+      port: "3306",
+      environment: { MARIADB_ROOT_PASSWORD: generated, MARIADB_DATABASE: "app" },
+      url: `mysql://root:${generated}@db:3306/app`,
+    },
+    {
+      image: "mongo:7",
+      port: "27017",
+      environment: { MONGO_INITDB_ROOT_USERNAME: "root", MONGO_INITDB_ROOT_PASSWORD: generated },
+      url: `mongodb://root:${generated}@db:27017/?authSource=admin`,
+    },
+  ])(
+    "builds the $image catalog default's URL from its generated password",
+    async ({ image, port, environment, url }) => {
+      listByProject.mockResolvedValue([
+        { id: "svc-db", name: "db", image, ports: [port], enabled: true, environment },
+      ]);
+      const { outputs } = await getAppConnectionView(ctx, "proj1");
+      expect(outputs[0]).toMatchObject({ secret: true, value: url });
+    },
+  );
 
   it("does not offer a fabricated connection when credentials are missing", async () => {
     listByProject.mockResolvedValue([{ id: "svc-db", name: "db", image: "postgres:16", ports: ["5432"], environment: {} }]);

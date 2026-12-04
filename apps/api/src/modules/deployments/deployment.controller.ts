@@ -2,6 +2,7 @@
  * Deployment controller - Hono request handlers.
  */
 
+import { readOptionalJsonBody } from "../../lib/request-body";
 import type { Context } from "hono";
 import { AppError } from "@repo/core";
 import { freezeContext } from "@repo/platform";
@@ -22,6 +23,7 @@ export async function list(c: Context) {
     page: Number(c.req.query("page") ?? 1), perPage: Number(c.req.query("perPage") ?? 50),
     status: c.req.query("status") as import("@repo/core").DeploymentHistoryFilter | undefined,
     search: c.req.query("search"),
+    days: c.req.query("days") ? Number(c.req.query("days")) : undefined,
   });
   applyOperationContext(c, result.context);
   return c.json({ success: true, ...result.data });
@@ -122,8 +124,7 @@ export async function restorePlan(c: Context) {
 }
 
 export async function pin(c: Context) {
-  const body = await c.req.json<{ pinned?: boolean }>().catch(() => ({}));
-  const result = await getPlatformKernel().deployments.pin(operationContext(c), param(c, "id"), body);
+  const result = await getPlatformKernel().deployments.pin(operationContext(c), param(c, "id"), await readOptionalJsonBody(c));
   applyOperationContext(c, result.context);
   return c.json({ data: result.data });
 }
@@ -244,8 +245,7 @@ export async function buildStatus(c: Context) {
  *   resolves the latest commit on the branch — the auto-redeploy semantic.
  */
 export async function buildRedeploy(c: Context) {
-  const body = await c.req.json<{ useExistingCommit?: boolean }>().catch(() => ({}));
-  const result = await getPlatformKernel().deployments.redeploy(operationContext(c), param(c, "id"), body);
+  const result = await getPlatformKernel().deployments.redeploy(operationContext(c), param(c, "id"), await readOptionalJsonBody(c));
   applyOperationContext(c, result.context);
   return c.json({ success: true, ...result.data });
 }
@@ -258,6 +258,7 @@ export async function buildRedeploy(c: Context) {
 export async function buildStart(c: Context) {
   const result = await getPlatformKernel().deployments.start(operationContext(c), param(c, "id"));
   applyOperationContext(c, result.context);
+  if (result.data.awaiting_actions) return c.json({ success: true, ...result.data }, 202);
   return streamBuildSession(c, result.data.deployment_id, {
     event: "started", data: JSON.stringify({ type: "started", ...result.data }),
   });

@@ -1,4 +1,8 @@
 "use client";
+
+import { gitProviderDefinition, gitRepositoryLink } from "@repo/core";
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { useCloudResourceKey } from "./CloudResourceContext";
 import type { IconName } from "@repo/ui/icons";
 import React, {
   createContext,
@@ -10,7 +14,8 @@ import React, {
   useRef,
   useMemo,
 } from "react";
-import type { ReleaseSource, WorkloadType } from "@repo/core";
+import type { ProjectGitSource, ReleaseSource, WorkloadType } from "@repo/core";
+import type { ProjectRoutingClaim, ProjectRoutingRetry } from "@repo/contracts";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/components/i18n-provider";
 import { usePlatform } from "@/context/PlatformContext";
@@ -67,7 +72,9 @@ interface ProjectOptions {
   [key: string]: any;
 }
 
-interface BasicProjectData {
+interface BasicProjectData extends ProjectGitSource {
+  managedMailServiceId?: string;
+  environmentType?: "production" | "preview" | "development";
   id: string;
   slug: string;
   name: string;
@@ -75,6 +82,8 @@ interface BasicProjectData {
   framework: string;
   options?: ProjectOptions;
   domains?: ProjectDomain[];
+  routingClaims?: ProjectRoutingClaim[];
+  routingRetry?: ProjectRoutingRetry | null;
   access?: ProjectAccess;
   buildImage?: string;
   hasMultipleServices?: boolean;
@@ -99,9 +108,10 @@ interface BasicProjectData {
    */
   activeMigration?: ActiveMigration | null;
   deployTarget?: "cloud" | "server" | "local" | "cluster";
+  cloudStaticHosting?: "pages" | "server";
   clusterId?: string | null;
   clusterConfig?: import("@repo/core").ClusterWorkloadConfig | null;
-  cloudWorkspaceId?: string | null;
+  workspaceId?: string | null;
   deletedAt?: string | null;
   packageManager?: string;
   /** Source metadata for prebuilt release/image projects. */
@@ -135,6 +145,8 @@ interface EnvironmentData {
 }
 
 interface GitData {
+  githubChecks?: import("@repo/core").GitHubDeploymentChecks;
+  githubChecksDelivery?: { error: string | null; pending: string | null; updatedAt: string } | null;
   repository: any;
   branch: string;
   recentCommits: any[];
@@ -329,7 +341,14 @@ interface ProviderProps {
   initialProjectData?: BasicProjectData;
 }
 
-export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
+export const ProjectSettingsProvider: React.FC<ProviderProps> = (props) => {
+  const resourceKey = useCloudResourceKey();
+  const seedOwner = useRef(resourceKey);
+  return <ProjectSettingsState key={resourceKey} {...props}
+    initialProjectData={seedOwner.current === resourceKey ? props.initialProjectData : undefined} />;
+};
+
+const ProjectSettingsState: React.FC<ProviderProps> = ({
   children,
   id,
   slug,
@@ -505,7 +524,7 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
     if (updateRequestRef.current?.key === updateKey) return updateRequestRef.current.promise;
     const promise = projectsApi.getCommitStatus(id)
       .then(({ data }) => data)
-      .catch(() => null) // Best-effort hint: a failed check is not evidence of an update.
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/context/ProjectSettingsContext"); return null; }) // Best-effort hint: a failed check is not evidence of an update.
       .then((data) => {
         if (!updateMountedRef.current || currentUpdateKeyRef.current !== updateKey ||
           updateRequestRef.current?.promise !== promise) return;
@@ -597,7 +616,7 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
       }
     }
 
-    const target = projectData.cloudWorkspaceId
+    const target = projectData.workspaceId
       ? "cloud"
       : (projectData as any).serverId
         ? "server"
@@ -670,7 +689,7 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
         }));
       }
     } catch (error) {
-      console.error("Failed to fetch environment variables:", error);
+      errorDiagnostics.error("dashboard/context/ProjectSettingsContext", "Failed to fetch environment variables:", error);
       setEnvironmentData((prev) => ({
         ...prev,
         isLoading: false,
@@ -681,22 +700,19 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
   }, [id]);
 
   // Fetch git
-  const isLoadingGitRef = useRef(false);
-  // True once git info has loaded for the CURRENT project. Re-opening the Source
-  // tab remounts GitSettings and re-calls refreshGit; without this that flashed
-  // the skeleton on every visit even though the context already had the data.
-  // Now a re-open refreshes in the BACKGROUND (data stays visible). Reset on id
-  // change so a different project still shows the skeleton once.
-  const gitLoadedRef = useRef(false);
-  useEffect(() => {
-    gitLoadedRef.current = false;
-  }, [id]);
+  const gitRequestRef = useRef<{ id: string } | null>(null);
+  const gitCurrentIdRef = useRef(id);
+  gitCurrentIdRef.current = id;
+  // Refresh an already-loaded source in place, but show a skeleton for a new environment.
+  const gitLoadedIdRef = useRef<string | null>(null);
   const refreshGit = useCallback(async () => {
+    if (gitCurrentIdRef.current !== id || gitRequestRef.current?.id === id) return;
+    const request = { id };
+    gitRequestRef.current = request;
+    const isCurrent = () => gitRequestRef.current === request && gitCurrentIdRef.current === id;
     try {
-      if (isLoadingGitRef.current) return;
-      isLoadingGitRef.current = true;
       // Only the first load shows the skeleton; later refreshes update in place.
-      setGitData((prev) => ({ ...prev, isLoading: !gitLoadedRef.current, error: null }));
+      setGitData((prev) => ({ ...prev, isLoading: gitLoadedIdRef.current !== id, error: null }));
 
       if (!id) {
         setGitData((prev) => ({ ...prev, isLoading: false }));
@@ -704,6 +720,7 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
       }
 
       const response = await projectsApi.getGit(id);
+      if (!isCurrent()) return;
 
       if (response.success) {
         // Map commits from API response
@@ -723,14 +740,16 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
             // auto-deploy switch gates on; without it that control was hidden
             // for every git project.
             full_name: `${response.owner}/${response.repo}`,
-            provider: "GitHub",
-            url: `https://github.com/${response.owner}/${response.repo}`,
+            provider: gitProviderDefinition(response.provider)?.name ?? response.provider,
+            url: gitRepositoryLink(response.provider, response.owner, response.repo) ?? "",
           },
           branch: response.branch || "main",
           recentCommits: mappedCommits,
           isLoading: false,
           error: null,
           autoDeployEnabled: response.auto_deploy,
+          githubChecks: response.github_checks,
+          githubChecksDelivery: response.github_checks_delivery,
           webhookActive: response.webhook_active,
           webhookStrategy: response.webhook_strategy,
           webhookDomain: response.webhook_domain,
@@ -738,7 +757,8 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
           verifiedDomains: response.verified_domains,
           installationInstalled: response.installation_installed,
           installUrl: response.install_url,
-          defaultRollbackStrategy: response.default_rollback_strategy,
+          defaultRollbackStrategy:
+            response.default_rollback_strategy === "snapshot" ? "snapshot" : "git",
         });
       } else {
         // "No repository connected" is the NORMAL state for upload/local
@@ -769,7 +789,8 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
         }));
       }
     } catch (error) {
-      console.error("Failed to fetch git data:", error);
+      if (!isCurrent()) return;
+      errorDiagnostics.error("dashboard/context/ProjectSettingsContext", "Failed to fetch git data:", error);
       setGitData((prev) => ({
         ...prev,
         isLoading: false,
@@ -778,10 +799,10 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
         recentCommits: [],
       }));
     } finally {
-      isLoadingGitRef.current = false;
-      // Fetch attempt completed for this project → subsequent refreshGit calls
-      // (tab re-open, post-action refresh) update in the background, no skeleton.
-      gitLoadedRef.current = true;
+      if (isCurrent()) {
+        gitRequestRef.current = null;
+        gitLoadedIdRef.current = id;
+      }
     }
   }, [id]);
 
@@ -872,7 +893,7 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
         }
         return services;
       } catch (error) {
-        console.error("Failed to fetch project services:", error);
+        errorDiagnostics.error("dashboard/context/ProjectSettingsContext", "Failed to fetch project services:", error);
         fail();
         return [];
       } finally {
@@ -917,7 +938,7 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
         commit: setEnvironments,
         invalidate: invalidateProjectCachesFor,
         onRefreshError: (error) =>
-          console.warn("Failed to reconcile project environments after create", error),
+          errorDiagnostics.warn("dashboard/context/ProjectSettingsContext", "Failed to reconcile project environments after create", error),
       });
 
       return created;
@@ -927,8 +948,9 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
 
   const removeEnvironment = useCallback(
     (environmentId: string) => {
-      const remaining = removeProjectEnvironment(environments, environmentId);
-      setEnvironments(remaining);
+      // A deletion can finish after this provider switches to another project.
+      // Filter the current list; never replace it with the request's old list.
+      setEnvironments((current) => removeProjectEnvironment(current, environmentId));
       invalidateProjectCachesFor(projectEnvironmentIds(environmentId, environments));
     },
     [environments],
@@ -1037,12 +1059,20 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
 
   const tabs = useMemo<ProjectTab[]>(() => {
     const tl = t.projects.sidebar.tabs;
-    const healthAvailable = selfHosted && projectData.deployTarget !== "cloud";
+    const healthAvailable = projectData.deployTarget !== "cloud" && (selfHosted || !!projectData.serverId);
     return [
       { id: "overview", label: tl.overview, icon: "chart-pie" },
       { id: "topology", label: tl.topology, icon: "topology" },
       { id: "services", label: tl.services, icon: "layers" },
-      { id: "domains", label: tl.domains, icon: "globe" },
+      { id: "domains", label: tl.domains, icon: "globe", sections: [
+        { id: "domains", label: tl.domains },
+        { id: "routing", label: t.widgets.routing.pages.tabs.routing },
+        ...(projectData.deployTarget !== "cloud" && projectData.deployTarget !== "cluster" && !projectData.workspaceId && !projectData.clusterId ? [
+          { id: "access", label: t.widgets.routing.pages.tabs.access },
+          { id: "edge-pages", label: t.widgets.routing.pages.tabs.pages },
+          { id: "proxy", label: t.widgets.routing.pages.tabs.proxy },
+        ] : []),
+      ] },
       { id: "deployments", label: tl.deployments, icon: "rocket" },
       // Shown on cloud AND self-hosted, deliberately: both halves of the tab work
       // in both modes through adapters that already exist — resource usage via
@@ -1050,15 +1080,17 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
       // via the traffic-source resolver (OpenResty mgmt API | Oblien analytics).
       {
         id: "monitoring",
-        label: tl.monitoring,
+        label: tl.monitoringAndLogs,
         icon: "activity",
         // Incidents belong beside metrics. The health watch covers local/SSH
         // workloads; cloud monitoring continues to use its existing adapters.
-        sections: healthAvailable ? [
+        sections: [
           { id: "monitoring", label: tl.monitoring },
-          { id: "health", label: tl.health },
-        ] : undefined,
+          { id: "logs", label: tl.logs },
+          ...(healthAvailable ? [{ id: "health", label: tl.health }] : []),
+        ],
       },
+      { id: "actions", label: t.actions.title, icon: "play-circle" },
       {
         id: "source",
         label: tl.sourceAndTriggers,
@@ -1068,7 +1100,6 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = ({
           { id: "webhooks", label: tl.webhooks },
         ],
       },
-      { id: "logs", label: tl.logs, icon: "file-text" },
       { id: "backup", label: tl.backup, icon: "database-backup" },
       { id: "advanced", label: tl.settings, icon: "wrench" },
     ];

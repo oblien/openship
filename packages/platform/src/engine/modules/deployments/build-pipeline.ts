@@ -1,12 +1,41 @@
 /** Build → deploy execution engine. Extracted from build.service.ts — private pipeline: kickoffBuild fires executeBuildAndDeploy, which runs the build, deploy phases, and post-deploy sync. */
 
+import { withDeploymentExecutionOwnership } from "../../lib/deployment-execution-ownership";
+import { createProjectRouteRegistrar } from "../../lib/project-route-registration";
+import { withDiagnosticSpan } from "@repo/core/diagnostics/node";
+import { reportError, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import { posix as pathPosix } from "node:path";
-import { repos, type Project, type Deployment, type Domain } from "@repo/db";
-import { resolveDeploymentEnvironment } from "./deployment-environment";
 import {
+  repos,
+  runOutsideAdvisoryLock,
+  type Project,
+  type Deployment,
+  type Domain,
+} from "@repo/db";
+import {
+  CloudBuildAdmissionDeferredError,
+  withCloudBuildActivity,
+  releaseCloudBuildSlot,
+  runOutsideCloudBuildActivity,
+} from "../../lib/cloud-build-activity";
+import {
+  withCloudWorkspaceActivity,
+  runOutsideCloudWorkspaceActivity,
+} from "../../lib/cloud-workspace-lock";
+import {
+  runOutsideProjectRuntimeLock,
+  withProjectRuntimeTransition,
+} from "../../lib/project-runtime-lock";
+import { resolveDeploymentEnvironment } from "./deployment-environment";
+import { assertDeployVolumePolicy } from "./host-mount-policy";
+import { deploymentResourceFailure } from "./resource-failure";
+import { recordRuntimeImageReceipts, runtimeImageTrackingRef } from "../../lib/runtime-image-receipts";
+import {
+  DEFAULT_GIT_PROVIDER,
   BUILD_ENV_VARS,
   AppError,
+  DeployError,
   safeErrorMessage,
   sanitizeProxySettings,
   normalizeServiceLabel,
@@ -18,6 +47,7 @@ import type {
   CommandExecutor,
   DeployConfig,
   DeployEnvironment,
+  DeployPipelineResult,
   DeploymentResult,
   LogCallback,
   LogEntry,
@@ -27,39 +57,43 @@ import type {
 } from "@repo/adapters";
 import {
   BareRuntime,
+  CloudDockerRuntime,
   BuildLogger,
-  CloudRuntime,
   DockerRuntime,
   STATIC_RELEASE_BASE,
   sharedMountExecutor,
   resolveStaticOutputPath,
   ensurePortAvailable,
+  isDockerHostPortAvailable,
   allocateHostPort,
   runDeployPipeline,
   isMultiServiceRuntime,
   ensureEdge,
-  edgeProxyFor,
+  loopbackPortInventoryFor,
 } from "@repo/adapters";
 import { platform } from "../../lib/platform-config";
-import { cloudDockerResources, ensureCloudDockerWorkspace, usesCloudDockerWorkspace } from "../../lib/cloud-docker-workspace";
+import { cloudDockerNeedsBuild, ensureCloudDockerWorkspace } from "../../lib/cloud-docker-workspace";
 import { assertCloudDeploymentLimits } from "../../lib/plan-guard";
+import { cloudCapacityFailure } from "../../lib/cloud-capacity";
 import {
   resolveUpstreamUrl,
   resolveRouteStrategy,
   usesHostLoopbackUpstream,
 } from "../../lib/upstream-url";
 import { compileProjectRoutingFields } from "../../lib/project-routing-fields";
-import { webhookProxyTarget } from "../../config/index";
+import { env, webhookProxyTarget } from "../../config/index";
 import {
   disposeRuntime,
   resolveDeploymentRuntime,
   resolveDeploymentPlatform,
   resolveEffectiveTarget,
   hostChannelDeployNotice,
+  type DeploymentMeta,
 } from "../../lib/deployment-runtime";
 import { isRealContainerRef } from "../../lib/container-ref";
 import { ensureRoutingReady } from "../../lib/edge-reconcile";
 import {
+  needsRunningApplication,
   resolveBuildRuntimeModes,
   resolveDeployRouting,
   reusedReleaseRouting,
@@ -73,6 +107,7 @@ import { decryptEnvMap } from "../../lib/encryption";
 import {
   auditRoutedDomainTls,
   buildProjectRouteDomains,
+  buildServiceRouteDomains,
   createTrackedSslProvider,
   ensureRouteDomainRecord,
   toRoutedDomainInputs,
@@ -80,22 +115,21 @@ import {
 } from "../../lib/routing-domains";
 import { normalizeTargetPath } from "../../lib/public-endpoints";
 import { resolveRuntimeResources, resolveBuildResources } from "../../lib/resources";
-import { cloneOnServerAvailable, resolveBuildGitToken } from "../github/clone-auth";
-import { resolveGitHubWebBaseUrl } from "../github/github-source.service";
-import { openDeployRelay } from "../../lib/git-forwarding/index";
+import { cloneOnServerAvailable, resolveBuildGitCredentials } from "../git/clone-credentials";
+import { getGitProvider, requireGitCapability, projectGitProvider, projectRepositoryRef } from "../git/provider";
 import { resolveOrgOwner } from "../../lib/org-actor";
-import { resolveAcmeProviderOptions } from "../../lib/acme-config";
+import { resolveEdgeProviderOptions } from "../../lib/edge-provider-options";
 import { pinnedEdgeImage } from "../../lib/edge-image";
 import {
   preCreateServiceDeployments,
-  emitServiceCheckRun,
-  emitInitialServiceChecks,
   rollupDeploymentStatus,
 } from "./service-checks";
-import { firePreDeployBackups } from "../backups/triggers/pre-deploy";
+import { firePreDeployBackups, type PreDeployBackupPolicy } from "../backups/triggers/pre-deploy";
 import { buildBackgroundContext } from "../../lib/background-context";
 import * as sessionManager from "./session-manager";
 import {
+  beginBuildTiming,
+  completeBuildTiming,
   onFailure,
   onSuccess,
   onCancelled,
@@ -104,9 +138,11 @@ import {
   routeIssuesWarning,
   type LifecycleContext,
 } from "./deployment-lifecycle";
+import { recordDeploymentArtifacts } from "./deployment-artifacts";
 import { auditPorts } from "./port-audit.service";
 import {
   allocateAndReservePinnedHostPort,
+  suggestAlternativePinnedHostPort,
   convergeTargetHostPortClaims,
   convergeTargetHostPortClaimsUnlocked,
   findOwnedPinnedHostPort,
@@ -130,35 +166,51 @@ import {
   outputFindingIsBroken,
   staticOutputTargets,
 } from "./output-audit.service";
-import { RELEASE_COMMAND_TIMEOUT_MS, releasePhaseSkipReason, resolveReleaseCommands, runReleasePhase } from "./release-phase";
+import { MULTI_SERVICE_RELEASE_REMEDY, RELEASE_COMMAND_TIMEOUT_MS, releasePhaseSkipReason, resolveReleaseCommands, runReleasePhase } from "./release-phase";
 import { createBuildConfig } from "./build-config";
 import {
   pinnedAppImage,
   pinnedStaticDir,
   refreshAppDeploymentId,
   snapshotNeedsGitSource,
+  strictRefreshImages,
 } from "./pinned-artifacts";
 import { snapshotToClass } from "./deployment-class";
-import { shouldRetainArtifact } from "./rollback/restore-plan";
 import { resolveClonePlan } from "./clone-plan";
 import { collapseTerminalLogs } from "./terminal-logs";
 import { sanitizeLogsForPersistence } from "./build-log-sanitize";
+import { beginDeploymentVerification } from "./deployment-verification";
+import { restoreProjectRouting } from "./compose/recover-service-routing";
 import {
   executeComposePipeline,
   resolveProjectServicePreflightServices,
   shouldUseProjectServicePipeline,
 } from "./compose/index";
+import { listProjectComposeServices, primaryAppWithInfrastructure } from "./compose/project-services";
 import { serviceKind, type DeployableService } from "../../lib/deployable-service";
 import { resolveProjectRouteState } from "../domains/project-route.service";
 import { type DeploymentConfigSnapshot } from "./build.service";
+import { deploymentImagePullPolicy } from "./image-pull-policy";
 import * as settingsService from "../settings/settings.service";
 import {
   registerDeploymentExecution,
+  releaseDeploymentExecution,
+  bindDeploymentBuildCancellation,
   raceDeploymentCancellation,
   deploymentCancellationKeepsProvisioned,
   completeDeploymentExecution,
   throwIfDeploymentCancelled,
+  DeploymentCancelledError,
 } from "./deployment-cancellation";
+import { rolloutRoles, type RoleRollout } from "./role-rollout";
+import { rolesUnsupportedReason, runtimeRoleRolloutDeps } from "./role-runtime";
+import {
+  assertRoleInventorySettled,
+  beginRoleHandover,
+  pendingRoleHandover,
+  recoverProjectRoleHandovers,
+} from "./role-handover";
+import { roleHandoverEnvironment } from "./role-handover-environment";
 
 // Build env = CI/telemetry defaults (BUILD_ENV_VARS) + the customer's own env
 // vars. NODE_ENV is deliberately NOT set or overridden here: it's the customer's
@@ -195,6 +247,7 @@ export async function resolveServicePipelineMode(
   useSingleAppPipeline: boolean;
   useServicePipeline: boolean;
   servicePreflightServices: DeployableService[];
+  primaryApp?: NonNullable<ReturnType<typeof primaryAppWithInfrastructure>>;
 }> {
   // A deploy that TARGETS specific service IDs is a per-service action — "add
   // service", or redeploy one service. Those services are their own workspaces/
@@ -206,20 +259,37 @@ export async function resolveServicePipelineMode(
   const targetsSpecificServices = (snapshot.targetServiceIds?.length ?? 0) > 0;
 
   if (snapshot.serviceDeploymentMode === "single" && !targetsSpecificServices) {
-    if (snapshot.cloudDockerWorkspace || (project.cloudWorkspaceId &&
-        await repos.cloudDockerWorkspace.find(project.id, project.organizationId))) {
-      throw new AppError("This project uses a shared Docker workspace. Deploy its services to keep the existing containers and data.",
-        409, "CLOUD_DOCKER_SERVICE_MODE_REQUIRED");
-    }
     return { useSingleAppPipeline: true, useServicePipeline: false, servicePreflightServices: [] };
   }
 
+  const supportsPrimaryApp = !env.CLOUD_MODE && !project.workspaceId &&
+    !snapshot.managedWorkspaceId && !snapshot.managedServer && !snapshot.clusterId &&
+    snapshot.deployTarget !== "cloud" && snapshot.deployTarget !== "cluster" &&
+    snapshot.source !== "image" && !snapshot.releaseImageRef &&
+    snapshotToClass(snapshot).workload !== "static";
+  // Classify one canonical topology per decision. Re-reading between preflight
+  // and primary-app selection can combine different concurrent service edits.
+  // Other runtimes with frozen services keep their existing query-free path.
+  const services = supportsPrimaryApp || !snapshot.composeServices?.length
+    ? await listProjectComposeServices(project.id) : [];
   const [servicePreflightServices, useServicePipeline] = await Promise.all([
-    resolveProjectServicePreflightServices(project.id, snapshot.composeServices),
-    shouldUseProjectServicePipeline(project, snapshot.composeServices),
+    resolveProjectServicePreflightServices(project.id, snapshot.composeServices, services),
+    shouldUseProjectServicePipeline(project, snapshot.composeServices, services),
   ]);
 
-  return { useSingleAppPipeline: false, useServicePipeline, servicePreflightServices };
+  const primaryApp = useServicePipeline && supportsPrimaryApp
+    ? primaryAppWithInfrastructure({ ...project, ...snapshot }, services) : null;
+  const eligible = primaryApp && (!targetsSpecificServices ||
+    snapshot.targetServiceIds!.every(id => primaryApp.infrastructure.some(service => service.id === id)));
+  if (snapshot.retryBuildFromDeploymentId && snapshot.primaryAppServiceName &&
+      (!eligible || primaryApp?.app.name !== snapshot.primaryAppServiceName))
+    throw new AppError(
+      "The primary app's service configuration changed. Use Redeploy with the current configuration.",
+      409,
+      "DEPLOYMENT_RETRY_TOPOLOGY_CHANGED",
+    );
+  return { useSingleAppPipeline: false, useServicePipeline: useServicePipeline && !eligible,
+    servicePreflightServices, ...(eligible ? { primaryApp: primaryApp! } : {}) };
 }
 
 /**
@@ -235,7 +305,27 @@ export async function resolveServicePipelineMode(
  * row is missing. The caller decides whether to throw or carry on - for
  * `redeploy` we want to skip silently; for `triggerDeployment` we throw.
  */
+function detachedDeploymentContext<T>(work: () => T): T {
+  return runOutsideAdvisoryLock(() => runOutsideProjectRuntimeLock(() =>
+    runOutsideCloudWorkspaceActivity(() => runOutsideCloudBuildActivity(work))));
+}
+
+async function finishCloudBuildPhase(workspaceId: string | null) {
+  if (!env.CLOUD_MODE || !workspaceId) return;
+  await releaseCloudBuildSlot();
+  void detachedDeploymentContext(() => import("./cloud-build-queue")
+    .then(({ drainCloudBuildQueue }) => drainCloudBuildQueue(workspaceId)))
+    .catch(error => errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline", "Build-slot dispatch deferred to sweep", error));
+}
+
 export async function kickoffBuild(project: Project, dep: Deployment): Promise<string | null> {
+  if (!env.CLOUD_MODE || !project.workspaceId) return kickoffBuildNow(project, dep);
+  const { admitCloudBuild } = await import("./cloud-build-queue");
+  return admitCloudBuild(project, dep, (resources, backupPolicies) => kickoffBuildNow(project, dep, resources, backupPolicies));
+}
+
+async function kickoffBuildNow(project: Project, dep: Deployment, reservedBuildResources?: ResourceConfig | null,
+  backupPolicies?: readonly PreDeployBackupPolicy[]): Promise<string | null> {
   // Covers a legacy queued row submitted before the entry-point guard existed.
   resolveDeploymentEnvironment(project, dep.environment);
   const buildSession = await repos.deployment.findBuildSessionByDeploymentId(dep.id);
@@ -269,6 +359,11 @@ export async function kickoffBuild(project: Project, dep: Deployment): Promise<s
     buildSessionId: buildSession.id,
     projectId: project.id,
     organizationId: dep.organizationId,
+    executionFenced: true,
+    ...(env.CLOUD_MODE && project.workspaceId ? { cloudBuildReservation: {
+      workspaceId: project.workspaceId, resources: reservedBuildResources ?? null,
+      exclusivePreparation: (backupPolicies?.length ?? 0) > 0,
+    } } : {}),
   });
   if (claimed === "state_changed") return buildSession.id;
   if (claimed === "project_unavailable") {
@@ -281,16 +376,112 @@ export async function kickoffBuild(project: Project, dep: Deployment): Promise<s
   }
   dep.status = "building";
 
-  const cancellationSignal = registerDeploymentExecution(dep.id);
-
-  void (async () => {
+  void detachedDeploymentContext(() => withDeploymentExecutionOwnership(dep.id, () => withDiagnosticSpan({ kind: "deployment", operation: "deployment.execute", component: "build-pipeline", projectId: project.id,
+    deploymentId: dep.id, organizationId: dep.organizationId, serverId: project.serverId ?? undefined }, async () => {
+    // A deferred row can be claimed again before this worker unwinds. Register
+    // only after exact execution ownership, so it cannot reuse the old signal.
+    const cancellationSignal = registerDeploymentExecution(dep.id);
+    let deferred = false;
     try {
+      // Recovery/cancellation can win before this delayed worker owns its fence.
+      // This guard applies to SSH/local workers as well as managed Cloud builds.
+      const current = await repos.deployment.findById(dep.id);
+      if (!current || !["building", "deploying"].includes(current.status)) return;
       // Session admission can fail at capacity. It belongs inside the worker's
       // failure/lease cleanup so the claimed deployment cannot remain stuck.
-      sessionManager.createSession(dep.id, project.id);
-      await executeBuildAndDeploy(project, dep, buildSession.id, cancellationSignal);
+      if (env.CLOUD_MODE && project.workspaceId && sessionManager.getSession(dep.id)) {
+        // Deferred attempts keep their SSE subscribers, logs and sequence IDs.
+        sessionManager.updateStatus(dep.id, "building");
+      } else {
+        sessionManager.createSession(dep.id, project.id);
+      }
+      const preDeployLogs: LogEntry[] = [];
+      const persistPreDeployLogs = async () => {
+        if (preDeployLogs.length === 0) return;
+        await repos.deployment
+          .updateBuildSession(buildSession.id, {
+            logs: sanitizeLogsForPersistence(collapseTerminalLogs(preDeployLogs)),
+          })
+          .catch((error) =>
+            errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline", `[DEPLOY] Could not save backup logs for ${dep.id}:`, error),
+          );
+      };
+      // Backup workers need workspace admission themselves. Complete this gate
+      // before taking that lock, for every entry point and runtime (including
+      // cached builds / Compose). Failures reach the normal failure handler.
+      try {
+        await firePreDeployBackups({
+          projectId: project.id,
+          organizationId: dep.organizationId,
+          policies: backupPolicies,
+          signal: cancellationSignal,
+          log: (message, level = "info") => {
+            const entry: LogEntry = { timestamp: new Date().toISOString(), level, message };
+            preDeployLogs.push(entry);
+            sessionManager.appendLog(dep.id, entry);
+          },
+          promptUser: async (prompt) => {
+            await persistPreDeployLogs();
+            throwIfDeploymentCancelled(cancellationSignal);
+            return sessionManager.promptUser(dep.id, prompt);
+          },
+        });
+      } finally {
+        // Cancellation may originate on another replica. Do not strand a held
+        // prompt, and retain the backup progress/decision even if no build ran.
+        sessionManager.cancelPendingPrompt(dep.id);
+        await persistPreDeployLogs();
+      }
+      const execute = async () => {
+        // Cancellation/recovery can win while this worker waits for the server.
+        // Re-read after admission so a recovered lease cannot start late work.
+        if (project.workspaceId) {
+          const current = await repos.deployment.findById(dep.id);
+          if (!current || !["building", "deploying"].includes(current.status)) return;
+        }
+        await executeBuildAndDeploy(
+          project,
+          dep,
+          buildSession.id,
+          cancellationSignal,
+          preDeployLogs,
+          reservedBuildResources,
+        );
+      };
+      if (env.CLOUD_MODE && project.workspaceId) {
+        let activityStarted = false;
+        try {
+          await withCloudBuildActivity({ workspaceId: project.workspaceId, organizationId: dep.organizationId,
+            projectId: project.id, deploymentId: dep.id }, async () => {
+            activityStarted = true;
+            await execute();
+          }, cancellationSignal);
+        } catch (error) {
+          // Only an activation refusal is retryable. Never replay work or
+          // cleanup that threw after the activity callback began.
+          if (activityStarted || !(error instanceof CloudBuildAdmissionDeferredError)) throw error;
+          deferred = await repos.deployment.deferUnactivatedCloudBuild({
+            deploymentId: dep.id, buildSessionId: buildSession.id, projectId: project.id,
+            organizationId: dep.organizationId, workspaceId: project.workspaceId,
+          });
+          if (deferred) {
+            dep.status = "queued";
+            sessionManager.updateStatus(dep.id, "queued");
+          }
+          // false means cancellation/state change won; retain normal final
+          // acknowledgement rather than failing a deployment for temporary load.
+        }
+      } else {
+        await withCloudWorkspaceActivity(project.workspaceId, execute, cancellationSignal, { scope: `project:${project.id}` });
+      }
     } catch (err) {
-      console.error(`[DEPLOY] Fatal error for ${dep.id}:`, err);
+      // Once reset succeeds, presentation errors must not terminalize the newly
+      // queued job (or another replica's next claim).
+      if (deferred) {
+        errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline", `Queued session update failed for ${dep.id}`, err);
+        return;
+      }
+      errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline", `[DEPLOY] Fatal error for ${dep.id}:`, err);
       // executeBuildAndDeploy's inner try/catch only arms onFailure() after
       // snapshot + route state resolve. Anything that throws before that
       // (missing snapshot, route lookup crash, runtime resolution) would
@@ -299,19 +490,35 @@ export async function kickoffBuild(project: Project, dep: Deployment): Promise<s
       // message.
       await markDeploymentFailedFromOutside(dep.id, err);
     } finally {
-      // This is the quiescence acknowledgement used by project teardown. It is
-      // deliberately later than every lifecycle hook, cleanup, transport
-      // disposal, and fallback error write. A `cancelled` status by itself does
-      // not prove the deploy-phase worker stopped touching the host.
-      await completeDeploymentExecution(dep.id, buildSession.id, cancellationSignal);
-      // A limit can change while this worker is finishing, or after it fails.
-      // Reclamation starts only after acknowledgement, under the same lock as
-      // new deployment admission and teardown; either may win and defer it.
-      await import("./rollback/rollback-orchestrator")
-        .then(({ reconcileProjectRetentionSafe }) => reconcileProjectRetentionSafe(project.id))
-        .catch((err) => console.error(`[DEPLOY] Retention cleanup unavailable for ${project.id}:`, err));
+      if (deferred) {
+        // The transaction reset the durable lease. Keep execution ownership
+        // through unregistering, and let the scheduled sweep retry without a
+        // hot loop, completion acknowledgement, or retention work.
+        releaseDeploymentExecution(dep.id, cancellationSignal);
+      } else {
+        // This is the quiescence acknowledgement used by project teardown. It is
+        // deliberately later than every lifecycle hook, cleanup, transport
+        // disposal, and fallback error write. A `cancelled` status by itself does
+        // not prove the deploy-phase worker stopped touching the host.
+        await completeDeploymentExecution(dep.id, buildSession.id, cancellationSignal);
+        if (env.CLOUD_MODE && project.workspaceId) {
+          // Setup can fail before shared host admission. Active commands never
+          // lose their reservation through this unactivated-only cleanup.
+          await repos.cloudBuildActivity.cancelReservation({ workspaceId: project.workspaceId,
+            organizationId: dep.organizationId, projectId: project.id, deploymentId: dep.id });
+          void detachedDeploymentContext(() => import("./cloud-build-queue")
+            .then(({ drainCloudBuildQueue }) => drainCloudBuildQueue(project.workspaceId!)))
+            .catch(error => errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline", "Cloud build queue retry deferred to sweep", error));
+        }
+        // A limit can change while this worker is finishing, or after it fails.
+        // Reclamation starts only after acknowledgement, under the same lock as
+        // new deployment admission and teardown; either may win and defer it.
+        await import("./rollback/rollback-orchestrator")
+          .then(({ reconcileProjectRetentionSafe }) => reconcileProjectRetentionSafe(project.id))
+          .catch((err) => errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline", `[DEPLOY] Retention cleanup unavailable for ${project.id}:`, err));
+      }
     }
-  })();
+  }))).catch(error => errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline", `Execution cleanup remains pending for ${dep.id}`, error));
 
   return buildSession.id;
 }
@@ -330,9 +537,10 @@ async function markDeploymentFailedFromOutside(
   deploymentId: string,
   error: unknown,
 ): Promise<void> {
+  reportError(error, { kind: "deployment", component: "build-pipeline", deploymentId, handled: true });
   const message = safeErrorMessage(error);
   try {
-    const dep = await repos.deployment.findById(deploymentId).catch(() => null);
+    const dep = await repos.deployment.findById(deploymentId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return null; });
     if (!dep) return;
     if (["failed", "ready", "cancelled", "action_required", "no_changes"].includes(dep.status)) {
       // Inner onFailure already ran (or the deploy somehow succeeded). Nothing to do.
@@ -341,16 +549,24 @@ async function markDeploymentFailedFromOutside(
       // `updateStatus(id, "failed")` below would erase that distinction.
       return;
     }
-    await repos.deployment.updateStatus(deploymentId, "failed").catch(() => {});
+    const capacityError = cloudCapacityFailure(error, dep.projectId, undefined, (dep.meta as DeploymentMeta | null)?.managedWorkspaceId);
+    await repos.deployment.updateStatus(deploymentId, "failed", {
+      errorMessage: capacityError?.message ?? message,
+      ...(capacityError ? { errorCode: capacityError.code, errorDetails: capacityError.details } : {}),
+    }).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline");
+    });
     const buildSession = await repos.deployment
       .findBuildSessionByDeploymentId(deploymentId)
-      .catch(() => null);
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return null; });
     if (buildSession) {
       await repos.deployment
         .updateBuildSession(buildSession.id, {
           status: "failed",
         })
-        .catch(() => {});
+        .catch((diagnosticFailure) => {
+          observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline");
+        });
     }
     // SSE: surface the error to anyone watching the stream and close it.
     sessionManager.appendLog(deploymentId, {
@@ -360,7 +576,7 @@ async function markDeploymentFailedFromOutside(
     });
     sessionManager.updateStatus(deploymentId, "failed");
   } catch (handlerErr) {
-    console.error(
+    errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline",
       `[DEPLOY] markDeploymentFailedFromOutside crashed for ${deploymentId}:`,
       handlerErr,
     );
@@ -397,6 +613,7 @@ async function archivePreviousDeployment(
       await onDeploymentReady({ newDeployment: finalDep, previousActive: prevDep ?? null });
     }
   } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
     logger.log(
       `Warning: failed to record retention for rollback: ${safeErrorMessage(err)}\n`,
       "warn",
@@ -421,7 +638,7 @@ async function archivePreviousDeployment(
  */
 async function reuseRetainedArtifact(opts: {
   snapshot: DeploymentConfigSnapshot;
-  runtime: { name: string };
+  runtime: Pick<RuntimeAdapter, "name" | "supports">;
   buildSessionId: string;
   targetExecutor?: CommandExecutor | null;
   /** Reaches the static release tree; see `sharedMountExecutor`. */
@@ -458,12 +675,12 @@ async function reuseRetainedArtifact(opts: {
     // deploy, which is what an executor that can't reach the tree at all would do.
     const exists = await (opts.staticExecutor ?? targetExecutor)
       ?.exists(staticDir)
-      .catch(() => false);
+      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return false; });
     return exists ? reuse(staticDir) : gone(staticDir);
   }
 
   const refreshFrom = refreshAppDeploymentId(snapshot);
-  if (runtime.name === "kubernetes" && (refreshFrom || pinnedAppImage(snapshot))) {
+  if (runtime.supports("clusterStatus") && (refreshFrom || pinnedAppImage(snapshot))) {
     const image = pinnedAppImage(snapshot);
     if (!image || !/@sha256:[a-f0-9]{64}$/.test(image)) {
       throw new Error("This cluster release has no immutable image to reuse. Redeploy it before applying replica or configuration changes.");
@@ -486,7 +703,7 @@ async function reuseRetainedArtifact(opts: {
     }
 
     const image = pinnedAppImage(snapshot);
-    if (!image || !(await runtime.imageExistsLocally(image).catch(() => false))) {
+    if (!image || !(await runtime.imageExistsLocally(image).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return false; }))) {
       throw new Error(
         "Cannot refresh without rebuilding because the active container image is unavailable. Use Redeploy instead.",
       );
@@ -499,7 +716,7 @@ async function reuseRetainedArtifact(opts: {
   // Only Docker's artifact is an image; any other runtime takes its normal path.
   const present =
     runtime instanceof DockerRuntime
-      ? await runtime.imageExistsLocally(image).catch(() => false)
+      ? await runtime.imageExistsLocally(image).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return false; })
       : false;
   return present ? reuse(image) : gone(image);
 }
@@ -518,7 +735,7 @@ export async function finalizeComposeDeploy(opts: {
 }): Promise<void> {
   const { project, dep, logger } = opts;
 
-  // Rollup + per-service Checks. Failures here must not roll back the deploy.
+  // Roll up the runtime outcome; the durable GitHub reporter observes it later.
   try {
     const finalDep = await repos.deployment.findById(dep.id);
     if (finalDep && finalDep.status === "ready") {
@@ -563,38 +780,15 @@ export async function finalizeComposeDeploy(opts: {
         // at-least-one success — but guard defensively.
         await setDeploymentStatus(dep.id, "failed");
       }
-
-      // Per-service Checks API events.
-      for (const sd of perService) {
-        if (!sd.serviceName) continue;
-        if (sd.status === "skipped") continue; // already emitted up front
-        const conclusion =
-          sd.status === "success" || sd.status === "running"
-            ? "success"
-            : sd.status === "cancelled"
-              ? "cancelled"
-              : "failure";
-        await emitServiceCheckRun({
-          project,
-          dep,
-          serviceDeploymentId: sd.id,
-          serviceName: sd.serviceName,
-          conclusion,
-          output: {
-            title: `${sd.serviceName} ${conclusion}`,
-            summary: sd.errorMessage ?? sd.error ?? "",
-          },
-        }).catch(() => {});
-      }
     }
   } catch (err) {
     // Rollup failures must not roll back the deploy.
-    console.warn(`[build] rollup/Checks emission failed for ${dep.id}:`, err);
+    errorDiagnostics.warn("platform/engine/modules/deployments/build-pipeline", `[build] service rollup failed for ${dep.id}:`, err);
   }
 
   // Archive the predecessor only after this deployment reaches a success state.
   // Failed, cancelled, and reconciling deployments leave the live release intact.
-  const settled = await repos.deployment.findById(dep.id).catch(() => null);
+  const settled = await repos.deployment.findById(dep.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return null; });
   if (settled?.status === "ready" || settled?.status === "partial_failure") {
     await archivePreviousDeployment(dep, project, logger);
   }
@@ -605,6 +799,8 @@ async function executeBuildAndDeploy(
   dep: Deployment,
   buildSessionId: string,
   cancellationSignal?: AbortSignal,
+  initialLogs: LogEntry[] = [],
+  reservedBuildResources?: ResourceConfig | null,
 ) {
   const plat = platform();
   throwIfDeploymentCancelled(cancellationSignal);
@@ -613,17 +809,21 @@ async function executeBuildAndDeploy(
   // `plat`'s own runtime is the process-wide singleton and is deliberately never
   // added: disposing it would close the control plane's own Docker transport.
   const transports = new Set<RuntimeAdapter>();
+  let finishBuildCancellation: (() => Promise<void>) | undefined;
 
   const snapshot = dep.meta as DeploymentConfigSnapshot | null;
   if (!snapshot) {
     throw new Error("Deployment has no config snapshot (meta is empty)");
   }
+  if (!snapshot.roleConfiguration) delete snapshot.webOwnerDeploymentId;
   const routeState = await resolveProjectRouteState(project);
 
-  const logs: LogEntry[] = [];
+  const logs: LogEntry[] = [...initialLogs];
   const MAX_LOG_ENTRIES = 50_000;
+  const resourceEvidence: LogEntry[] = [];
 
   const logCallback = (entry: LogEntry) => {
+    if (entry.resourceIssue) resourceEvidence.push(entry);
     if (logs.length < MAX_LOG_ENTRIES) logs.push(entry);
     sessionManager.appendLog(dep.id, entry);
   };
@@ -639,7 +839,10 @@ async function executeBuildAndDeploy(
    * all), and the rejected UPDATE used to be read as a deploy failure. This is
    * the ONE place the persisted array is built.
    */
-  const persistLogs = () => sanitizeLogsForPersistence(collapseTerminalLogs(logs));
+  const persistLogs = () => {
+    logger.flush();
+    return sanitizeLogsForPersistence(collapseTerminalLogs(logs));
+  };
 
   const provisioned: { imageRef?: string } = {};
   const ctx: LifecycleContext = {
@@ -650,8 +853,10 @@ async function executeBuildAndDeploy(
     persistLogs,
     logger,
     provisioned,
+    resourceEvidence,
   };
 
+  let buildResourcesForRecovery: ResourceConfig | null | undefined;
   try {
     // Decide the runtime modes as DATA (no mutate-then-undo). Two historical
     // flips, encoded in resolveBuildRuntimeModes: services → Docker (containers
@@ -660,34 +865,35 @@ async function executeBuildAndDeploy(
     // persisted "docker" would make rollback/purge 404-no-op on the release dir and
     // leak it). Cloud static + Docker-less desktop-local static keep their own mode.
     const serviceMode = await resolveServicePipelineMode(project, snapshot);
-    const willRunServices = serviceMode.useServicePipeline;
+    snapshot.primaryAppServiceName = serviceMode.primaryApp?.app.name;
+    const willRunServices = serviceMode.useServicePipeline || !!serviceMode.primaryApp;
+    const managedTarget = resolveEffectiveTarget(plat.target, snapshot) === "cloud";
     await assertCloudDeploymentLimits(dep.organizationId, {
       projectId: project.id,
       resources: snapshot.resources, buildResources: snapshot.buildResources,
-      runsApplication: snapshotToClass(snapshot).workload !== "static",
+      runsApplication: needsRunningApplication({
+        workload: snapshotToClass(snapshot).workload,
+        runtimeMode: snapshot.runtimeMode,
+        cloudStaticHosting: snapshot.cloudStaticHosting,
+        willRunServices,
+        hasPrebuiltImage: Boolean(snapshot.releaseImageRef),
+      }),
       services: willRunServices ? serviceMode.servicePreflightServices : undefined,
+      retainedImages: strictRefreshImages(snapshot),
     });
-    if (willRunServices && resolveEffectiveTarget(plat.target, snapshot) === "cloud" &&
-        await usesCloudDockerWorkspace(project, snapshot.serviceDeploymentMode)) {
-      logger.log("→ Preparing the project's shared Docker workspace on Openship Cloud.\n");
-      snapshot.cloudDockerWorkspace = await ensureCloudDockerWorkspace({
+    if (managedTarget) {
+      if (!project.workspaceId || !project.serverId) throw new Error("Select a managed server before deploying this project");
+      logger.log("→ Connecting to the project's managed server.\n");
+      snapshot.managedServer = await ensureCloudDockerWorkspace({
         projectId: project.id, organizationId: dep.organizationId,
-        resources: cloudDockerResources({
-          resources: snapshot.resources, buildResources: snapshot.buildResources,
-          services: serviceMode.servicePreflightServices.map(service => ({
-            enabled: service.enabled,
-            resources: service.advanced?.resources,
-          })),
-        }),
-        signal: cancellationSignal,
-        onProgress: message => logger.log(message),
+        signal: cancellationSignal, onProgress: message => logger.log(message),
       });
-      snapshot.workspaceId = snapshot.cloudDockerWorkspace.workspaceId;
-      snapshot.runtimeMode = "docker";
+      snapshot.managedWorkspaceId = project.workspaceId;
+      snapshot.serverId = project.serverId;
+      snapshot.runtimeMode = willRunServices || snapshot.handoverAppImage ? "docker" : snapshot.runtimeMode ?? (project.runtimeMode === "bare" ? "bare" : "docker");
       snapshot.buildStrategy = "server";
-      // Every subsequent service action/recovery uses the frozen host identity.
       if (!await repos.deployment.updateStatus(dep.id, "building", { meta: snapshot })) {
-        throw new Error("Deployment was cancelled while preparing its Docker workspace");
+        throw new Error("Deployment was cancelled while connecting to its server");
       }
     }
     // The runtime/workload axis, resolved from the frozen snapshot triple
@@ -701,6 +907,8 @@ async function executeBuildAndDeploy(
       effectiveTarget: resolveEffectiveTarget(plat.target, snapshot),
       willRunServices,
       hasPrebuiltImage: Boolean(snapshot.releaseImageRef),
+      runtimeMode: snapshot.runtimeMode,
+      cloudStaticHosting: snapshot.cloudStaticHosting,
     });
     if (runtimeModes.buildRuntimeMode === "docker" && snapshot.deployTarget !== "cluster") {
       logger.log(
@@ -708,6 +916,8 @@ async function executeBuildAndDeploy(
           ? "→ Services require the Docker runtime — running this service deploy on Docker.\n"
           : snapshot.releaseImageRef
             ? "→ Prebuilt release image requires Docker — pulling and running it without a source build.\n"
+            : workload === "worker"
+              ? "→ Running the worker in Docker.\n"
             : "→ Static build runs in a Docker sandbox; files are served by the edge.\n",
       );
     }
@@ -723,6 +933,11 @@ async function executeBuildAndDeploy(
     );
 
     runtime = resolved.platform.runtime;
+    const buildRuntime = runtime;
+    finishBuildCancellation = bindDeploymentBuildCancellation(
+      cancellationSignal,
+      () => buildRuntime.cancelBuild(buildSessionId),
+    );
     if (cancellationSignal) runtime.setOperationSignal?.(cancellationSignal);
     routing = resolved.platform.routing;
     ssl = resolved.platform.ssl;
@@ -740,8 +955,17 @@ async function executeBuildAndDeploy(
     const deployRouting = resolveDeployRouting({
       workload,
       runtimeName: runtime.name,
+      managedServer: resolved.effectiveTarget === "cloud",
+      cloudStaticHosting: snapshot.releaseImageRef ? "server" : snapshot.cloudStaticHosting,
+      rootDirectory: snapshot.rootDirectory,
       outputDirectory: snapshot.outputDirectory,
     });
+
+    if (runtime instanceof CloudDockerRuntime && deployRouting.deployMode === "static-file-serve") {
+      // Failure/cancellation cleanup owns file artifacts, not Docker handles.
+      ctx.runtime = runtime.staticServeRuntime();
+      transports.add(ctx.runtime);
+    }
 
     const usesManagedRouting = resolved.usesManagedRouting;
     const targetExecutor: CommandExecutor | null = resolved.platform.executor;
@@ -760,12 +984,29 @@ async function executeBuildAndDeploy(
             ? `static (build runtime: ${runtime.name}, served as files)`
             : workload === "worker"
               ? "worker (supervised container, no port, no route)"
+              : runtime.name === "swarm" ? "Docker Swarm services"
               : runtime.name === "kubernetes" ? "Kubernetes replicas"
               : resolved.runtimeMode === "docker"
                 ? "sandboxed (Docker container)"
                 : "direct (host process)"
         }\n`,
     );
+
+    if (serviceMode.primaryApp && snapshot.targetServiceIds?.length) {
+      const { prepareInfrastructureScopeSnapshot } = await import("./primary-app-infrastructure");
+      await prepareInfrastructureScopeSnapshot(project, dep, snapshot, runtime);
+    }
+
+    // Runtime roles (#935) run beside the single-app web container on a Docker
+    // server. Refuse before the build, so a refused deploy runs no build, no
+    // release command and no container.
+    const rolesRefusal = rolesUnsupportedReason({
+      roles: snapshot.roles,
+      runtime,
+      deployMode: deployRouting.deployMode,
+      multiService: serviceMode.useServicePipeline,
+    });
+    if (rolesRefusal) throw new Error(rolesRefusal);
 
     // Say ONCE, next to the target it describes, that this box can't drive its host
     // (#509). Deliberately outside any `routeStrategy` branch: the port-scan hint it
@@ -779,37 +1020,35 @@ async function executeBuildAndDeploy(
     });
     await setDeploymentStatus(dep.id, "building");
 
-    // Pre-create service_deployment rows so the dashboard sees a
-    // complete fan-out even before any service starts building. Rows
-    // for targeted services start as `pending`; everyone else is
-    // marked `skipped` up front. The composeBuild pipeline patches
-    // status as it goes; we roll up at the end.
-    //
-    // Done UP FRONT so a downstream crash still leaves a coherent
-    // (deployment, services[]) shape behind.
-    const serviceFanOut = await preCreateServiceDeployments(dep.id, project.id, {
+    // Record unchanged services up front. The service pipeline owns progress
+    // rows for targeted services; GitHub observes the persisted attempt.
+    await preCreateServiceDeployments(dep.id, project.id, {
       targetServiceIds: snapshot.targetServiceIds,
       forceAll: dep.forceAll ?? false,
     }).catch((err) => {
       // Best-effort: fan-out is a dashboard concern. A crash here must
       // not block the main build.
-      console.warn(`[build] preCreateServiceDeployments crashed for ${dep.id}:`, err);
-      return new Map<
-        string,
-        { id: string; serviceId: string; serviceName: string; targeted: boolean }
-      >();
+      errorDiagnostics.warn("platform/engine/modules/deployments/build-pipeline", `[build] preCreateServiceDeployments crashed for ${dep.id}:`, err);
     });
 
-    await emitInitialServiceChecks(serviceFanOut, project, dep);
-
-    // Target-aware: cloud falls back to the metered free tier, self-hosted falls
-    // back to NO limits (the operator's box is the cap). Using the cloud default
-    // on both is what pinned every self-hosted container to 512 MB.
-    const isCloudDeploy = resolveEffectiveTarget(plat.target, snapshot) === "cloud";
-    const prodResources = resolveRuntimeResources(snapshot.resources, { isCloud: isCloudDeploy });
-    const buildResources = resolveBuildResources(snapshot.buildResources, {
-      isCloud: isCloudDeploy,
-    });
+    // Only the saved build configuration becomes Docker limits. Cloud admission
+    // reservations coordinate host activity; they must not replace those limits.
+    const prodResources = resolveRuntimeResources(snapshot.resources);
+    const buildResources = resolveBuildResources(snapshot.buildResources);
+    const needsBuild = !snapshot.releaseImageRef && !snapshot.refreshAppDeploymentId &&
+      (willRunServices ? cloudDockerNeedsBuild(serviceMode.servicePreflightServices, strictRefreshImages(snapshot)) : true);
+    if (reservedBuildResources !== undefined && needsBuild) {
+      if (!reservedBuildResources) throw new AppError("The build has no resource reservation. Submit a new deployment.", 409, "CLOUD_BUILD_RESERVATION_MISSING");
+      buildResourcesForRecovery = buildResources;
+      logger.log("→ Cloud build admitted on the selected server.\n");
+    } else if (snapshot.managedServer?.ownerWorkspaceId && needsBuild) {
+      const { sampleCloudWorkspaceResources, workspaceBuildResources } = await import("../../lib/cloud-workspace-host");
+      const id = snapshot.managedServer.ownerWorkspaceId;
+      const { usage, capacity } = await sampleCloudWorkspaceResources(dep.organizationId, id, buildResources.cpuCores > 0 || buildResources.memoryMb > 0);
+      workspaceBuildResources(capacity, usage, buildResources);
+      buildResourcesForRecovery = buildResources;
+      logger.log("→ Building inside the selected workspace.\n");
+    }
 
     // Decrypt env vars from deployment (self-contained). decryptEnvMap
     // drops keys that fail decryption rather than leaking ciphertext into
@@ -819,9 +1058,18 @@ async function executeBuildAndDeploy(
       (dep.envVars ?? {}) as Record<string, string>,
       (key: string, err: unknown) => {
         failedEnvKeys.push(key);
-        console.warn(`[build] failed to decrypt env var ${key}: ${safeErrorMessage(err)}`);
+        errorDiagnostics.warn("platform/engine/modules/deployments/build-pipeline", `[build] failed to decrypt env var ${key}: ${safeErrorMessage(err)}`);
       },
     );
+    logger.protectSecrets([
+      ...Object.values(envMap),
+      ...serviceMode.servicePreflightServices.flatMap(service => [
+        ...Object.values(service.environment ?? {}),
+        ...Object.values(service.buildArgs ?? {}).filter((value): value is string => typeof value === "string"),
+      ]),
+    ]);
+    if (snapshot.roleConfiguration && failedEnvKeys.length)
+      throw new Error("The active environment could not be decrypted. Re-enter the affected variables before applying role settings.");
     // Surface dropped env in the BUILD LOG (not just the server console) so a
     // key-rotation data loss is visible to the operator instead of the build
     // silently running with missing env.
@@ -867,30 +1115,39 @@ async function executeBuildAndDeploy(
     // the App installation and is the only role with default GitHub
     // access (members need an explicit grant). A "first member" actor
     // would be DENIED by the github-access gate and break the build.
-    const orgOwner = await resolveOrgOwner(dep.organizationId).catch(() => null);
+    const orgOwner = await resolveOrgOwner(dep.organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return null; });
     const actorUserId = orgOwner?.userId ?? "";
+
+    // Resolved up front so the relay-fallback gate below can exclude
+    // multi-service builds (whose clone path differs).
+    const { useServicePipeline, servicePreflightServices, primaryApp } = await resolveServicePipelineMode(
+      project,
+      snapshot,
+    );
+
+    if (serviceMode.primaryApp && !primaryApp)
+      throw new Error("Project services changed during deployment preparation. Retry the deployment.");
+    if (primaryApp) {
+      snapshot.attachedInfrastructureServiceIds = primaryApp.infrastructure.map(service => service.id);
+      await repos.deployment.updateStatus(dep.id, "building", { meta: snapshot });
+    }
+
+    // Pinned artifacts, image-only stacks and local uploads have no Git credential path.
+    const needsGitSource = snapshotNeedsGitSource(snapshot, servicePreflightServices);
+    const gitProvider = needsGitSource ? projectGitProvider(project) : null;
 
     // Projects created before a GitHub Enterprise source was connected may
     // still carry github.com's clone origin. The installation is the durable
     // source selector, so normalize the frozen snapshot at execution time too;
     // this covers old projects and source rebindings without a data rewrite.
-    if (project.gitOwner && project.gitRepo) {
-      const webBaseUrl = await resolveGitHubWebBaseUrl(
+    if (gitProvider && project.gitOwner && project.gitRepo) {
+      const cloneUrl = await gitProvider.cloneUrl(
         dep.organizationId,
-        project.gitOwner,
-        project.installationId ?? undefined,
-      ).catch(() => null);
-      if (webBaseUrl) {
-        snapshot.repoUrl = `${webBaseUrl.replace(/\/+$/, "")}/${project.gitOwner}/${project.gitRepo}.git`;
-      }
+        projectRepositoryRef(project),
+        project.installationId,
+      ).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return null; });
+      if (cloneUrl) snapshot.repoUrl = cloneUrl;
     }
-
-    // Resolved up front so the relay-fallback gate below can exclude
-    // multi-service builds (whose clone path differs).
-    const { useServicePipeline, servicePreflightServices } = await resolveServicePipelineMode(
-      project,
-      snapshot,
-    );
 
     // "Clone on the server" — clone the repo directly on the remote build host
     // instead of cloning on the orchestrator and transferring the context. The
@@ -904,6 +1161,7 @@ async function executeBuildAndDeploy(
     // and desktop-relay eligibility. The desktop relay (reverse tunnel; nothing
     // persisted) is opted into per deploy via snapshot.forwardGitCredentials.
     const clonePlan = resolveClonePlan({
+      isHosted: env.CLOUD_MODE,
       effectiveTarget: resolved.effectiveTarget,
       serverId: resolved.serverId,
       runtimeIsBare: runtime.name === "bare",
@@ -911,7 +1169,7 @@ async function executeBuildAndDeploy(
       buildStrategy,
       isDesktop: plat.target === "desktop",
       forwardGitCredentials: snapshot.forwardGitCredentials,
-      repoIsGithub: !!project.gitOwner,
+      preferTargetClone: !!project.gitOwner && !!gitProvider?.preferTargetClone,
       dockerTransport: runtime instanceof DockerRuntime ? runtime.transport.kind : undefined,
     });
     const cloneOnTarget = clonePlan.cloneRunsOnTarget;
@@ -941,10 +1199,10 @@ async function executeBuildAndDeploy(
     // adopted-Docker-created snapshot may leave set even though every service runs
     // a registry image. Same arguments preflight passes (preflight.ts) — the two
     // must agree or a rollback resolves a git token it has no use for.
-    const needsGitSource = snapshotNeedsGitSource(snapshot, servicePreflightServices);
 
-    const gitCred: Awaited<ReturnType<typeof resolveBuildGitToken>> = needsGitSource
-      ? await resolveBuildGitToken({
+
+    const gitCred: Awaited<ReturnType<typeof resolveBuildGitCredentials>> = needsGitSource
+      ? await resolveBuildGitCredentials(project.gitProvider ?? DEFAULT_GIT_PROVIDER, {
           ctx: buildBackgroundContext({
             userId: actorUserId,
             organizationId: dep.organizationId,
@@ -962,12 +1220,14 @@ async function executeBuildAndDeploy(
           // Docker clone-on-server can degrade to an api-host clone, so resolve
           // gracefully (a LOCAL fallback credential, flagged apiHostFallback) instead
           // of hard-failing at token resolution after the server is provisioned.
-          allowApiHostFallback: clonePlan.dockerClonesOnTarget,
+          allowApiHostFallback: !env.CLOUD_MODE && clonePlan.dockerClonesOnTarget,
           // Lets the chain ask the target server whether it already reaches this
           // repo on its own — only consulted for a clone that runs THERE.
           serverExecutor: clonePlan.cloneRunsOnTarget ? targetExecutor : null,
           repoUrl: snapshot.repoUrl,
           onLog: (message) => logger.log(message),
+          // Read .gitmodules at the deployed ref for submodule token expansion.
+          gitRef: dep.commitSha ?? dep.branch ?? null,
         })
       : {};
 
@@ -983,13 +1243,13 @@ async function executeBuildAndDeploy(
     // check shown in the picker and the decision made here can never disagree.
     const cloneCredentialAvailable = cloneOnServerAvailable(gitCred).available;
     const effectiveCloneOnTarget =
-      cloneOnTarget && (runtime.name === "bare" || cloneCredentialAvailable);
-    if (cloneOnTarget && runtime.name !== "bare" && !cloneCredentialAvailable) {
+      cloneOnTarget && (env.CLOUD_MODE || runtime.name === "bare" || cloneCredentialAvailable);
+    if (!env.CLOUD_MODE && cloneOnTarget && runtime.name !== "bare" && !cloneCredentialAvailable) {
       logger.log(
         "Clone-on-server was requested, but nothing can authenticate the clone on the build host — " +
-          "the server has no GitHub identity of its own, no App/PAT token is available, and no git " +
+          "the server has no Git identity of its own, no App/PAT token is available, and no git " +
           "identity could be forwarded. Falling back to cloning on the API host and transferring the " +
-          "build context. To clone directly on the server, connect it under Servers → GitHub " +
+          "build context. To clone directly on the server, connect it under Servers → Connections " +
           "(a read-only per-repo deploy key is the narrowest option), or install the Openship App / " +
           "add a per-project clone token.",
         "warn",
@@ -1019,6 +1279,8 @@ async function executeBuildAndDeploy(
     // hasServer=false but must build its OWN image, not the static nginx one —
     // so key strictly off the static workload, not `!hasServer` (issue #538-B).
     buildConfig.isStatic = workload === "static";
+    logger.protectSecrets([gitCred.token ?? "", gitCred.ssh?.privateKey ?? ""]);
+    buildConfig.gitTokenRepositories = gitCred.tokenRepositories;
     // When opted in, the runtime clones on the remote build host instead of the
     // orchestrator transferring the context. The credential arrives either via
     // the relay (gitCredentialHelperPath, set once the relay is open) or the
@@ -1046,7 +1308,7 @@ async function executeBuildAndDeploy(
           "Git credential forwarding is enabled, but no SSH executor is available for this server.",
         );
       }
-      const relay = await openDeployRelay({
+      const relay = await requireGitCapability(getGitProvider(project.gitProvider ?? DEFAULT_GIT_PROVIDER).openCloneRelay, "credential forwarding")({
         serverId: resolved.serverId,
         executor: targetExecutor,
         sessionId: buildSessionId,
@@ -1064,35 +1326,6 @@ async function executeBuildAndDeploy(
       return relay;
     };
 
-    // Pre-deploy backups — the project's ONLY call site, deliberately here:
-    // outside the mode branch so single-app, static-edge AND compose deploys are
-    // covered, and outside the entry points so the button, a webhook push, a CLI
-    // deploy, an app update and a rollback rebuild all reach it through
-    // kickoffBuild. Both halves of that were bugs: it once lived in
-    // executeServerDeploy only (the compose path, which tears down old containers
-    // in deployComposeServices, ran with NO backup) and it once had a second call
-    // in redeployBuildSession behind an opt-in only the app-update path passed
-    // (which enqueued a duplicate run per policy for the same cutover). Adding
-    // another call anywhere in this path duplicates runs, it does not add safety.
-    //
-    // Best-effort + policy-gated: we await only the enqueue (durably queued
-    // before anything is destroyed), never the run — a failing or slow backup
-    // must not block the deploy. See triggers/pre-deploy.ts for why "before the
-    // build" is what gives the run time to finish before the cutover.
-    try {
-      const preBackup = await firePreDeployBackups({
-        projectId: project.id,
-        organizationId: dep.organizationId,
-      });
-      if (preBackup.enqueued > 0 || preBackup.failed > 0) {
-        logger.log(`[pre-deploy-backup] enqueued=${preBackup.enqueued} failed=${preBackup.failed}`);
-      }
-    } catch (err) {
-      logger.log(
-        `[pre-deploy-backup] trigger crashed (ignoring, best-effort): ${safeErrorMessage(err)}`,
-      );
-    }
-
     if (useServicePipeline && isMultiServiceRuntime(runtime)) {
       // A compose project's release phase would have to name a SERVICE to run in
       // (there is no single app image), which v1 doesn't model — so say so
@@ -1102,6 +1335,7 @@ async function executeBuildAndDeploy(
         deliberateSkipReason: releasePhaseSkipReason(dep.trigger, snapshot.targetServiceIds),
         signal: cancellationSignal,
         unsupportedReason: "Project release commands are not supported on multi-service deployments",
+        unsupportedRemedy: MULTI_SERVICE_RELEASE_REMEDY,
         log: (message, level) => logger.log(`${message}\n`, level),
       });
 
@@ -1111,7 +1345,13 @@ async function executeBuildAndDeploy(
       // alongside the real monorepo row (no DB unique constraint on
       // (projectId, name)). Filter to compose-kind before handing it off.
       const composeOnly = snapshot.composeServices?.filter((s) => serviceKind(s) === "compose");
-      if (composeOnly?.length) {
+      if (snapshot.securityApproval) {
+        const { assertSecurityRefreshConfiguration } = await import("../updates/security-refresh-guard");
+        await assertSecurityRefreshConfiguration(await repos.project.findById(project.id), snapshot);
+      }
+      // An unattended trigger only updates artifacts. Its approval rejects config
+      // drift; it must not replay configuration over edits saved after admission.
+      if (composeOnly?.length && !snapshot.capacityAdjustment && !snapshot.securityApproval) {
         // removeMissing: false — this list is the release's frozen snapshot, not
         // an authoritative inventory. On a rollback it predates services added
         // since; on any deploy the delete cascades `service_deployment` and so
@@ -1148,14 +1388,18 @@ async function executeBuildAndDeploy(
           buildResources,
           runtimeResources: prodResources,
           gitToken: gitCred.token,
+          gitTokenRepositories: gitCred.tokenRepositories,
           gitCredentialHelperPath: composeRelay?.scriptPath,
           gitSsh: gitCred.ssh,
           gitAmbient: effectiveCloneOnTarget ? gitCred.ambient : undefined,
           cloneOnServer: effectiveCloneOnTarget,
           signal: cancellationSignal,
+          onBuildFinished: () => finishCloudBuildPhase(project.workspaceId),
         });
       } finally {
-        if (composeRelay) await composeRelay.close().catch(() => {});
+        if (composeRelay) await composeRelay.close().catch((diagnosticFailure) => {
+          observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline");
+        });
       }
 
       // Roll per-service results up into the project status, emit
@@ -1189,23 +1433,33 @@ async function executeBuildAndDeploy(
       if (deployRelay) {
         buildConfig.gitCredentialHelperPath = deployRelay.scriptPath;
       }
+      beginBuildTiming(ctx);
       try {
         // static-sandbox: build in a Docker sandbox, then extract the doc-root to a
         // host dir the edge serves. Everything else (server apps, bare-built static
         // on a Docker-less local box, cloud) builds normally.
         if (deployRouting.buildMode === "static-sandbox") {
           // buildMode is derived from runtime.name === "docker", so the cast is sound.
-          return await (runtime as DockerRuntime).buildStaticToHost(
+          const result = await (runtime as DockerRuntime).buildStaticToHost(
             buildConfig,
-            `${STATIC_RELEASE_BASE}/.builds/${buildSessionId}`,
+            runtime instanceof CloudDockerRuntime
+              ? runtime.staticBuildPath(buildSessionId)
+              : `${STATIC_RELEASE_BASE}/.builds/${buildSessionId}`,
             logger,
           );
+          return { ...result, durationMs: completeBuildTiming(ctx, result.durationMs) ?? undefined };
         }
-        return await runtime.build(buildConfig, logger);
+        const result = await runtime.build(buildConfig, logger);
+        return { ...result, durationMs: completeBuildTiming(ctx, result.durationMs) ?? undefined };
       } finally {
+        // A thrown adapter has no BuildResult. Freeze elapsed build work before
+        // closing the credential relay, whose teardown is not build time.
+        completeBuildTiming(ctx);
         // Reverse tunnel + remote helper script torn down regardless of outcome —
         // the credential is reachable only for the build's duration.
-        if (deployRelay) await deployRelay.close().catch(() => {});
+        if (deployRelay) await deployRelay.close().catch((diagnosticFailure) => {
+          observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline");
+        });
       }
     };
 
@@ -1222,7 +1476,11 @@ async function executeBuildAndDeploy(
     });
     let preparedReleaseImage: BuildResult | null = null;
     const releaseImageRef = snapshot.releaseImageRef?.trim();
+    if (reusedArtifact) completeBuildTiming(ctx, 0);
     if (!reusedArtifact && releaseImageRef) {
+      // Pulling an existing registry image is not a source build, even if image
+      // preparation or the later deployment fails.
+      completeBuildTiming(ctx, 0);
       if (!runtime.supports("prebuiltImage") || !runtime.prepareImage) {
         throw new Error(
           `The ${runtime.name} runtime cannot deploy a prebuilt container image. Choose Docker or Cloud.`,
@@ -1239,15 +1497,17 @@ async function executeBuildAndDeploy(
             ...(workload === "web" ? { PORT: String(snapshot.port) } : {}),
           },
           resources: prodResources,
-          // An explicit update is the one operation that promises to refresh a
-          // mutable upstream ref. Versioned release refs are otherwise reused
-          // when already present on the target.
-          forcePull: dep.trigger === "update" || snapshot.forcePullImages === true,
+          // Updates, deploy hooks and manual deploys of a mutable ref refresh the
+          // image; digest-pinned refs are reused when already present. Shared with
+          // the Compose path so Docker and the cluster builder behave the same.
+          forcePull: deploymentImagePullPolicy(dep, snapshot.forcePullImages, releaseImageRef).force,
+          refreshMutableTag: deploymentImagePullPolicy(dep, snapshot.forcePullImages, releaseImageRef).refreshMutableTag,
         },
         logger,
       );
     }
     const buildResult = reusedArtifact ?? preparedReleaseImage ?? (await buildFromSource());
+    buildResult.durationMs = completeBuildTiming(ctx, buildResult.durationMs) ?? undefined;
 
     // ONLY an artifact this deploy PRODUCED goes on the cleanup list. `provisioned`
     // exists so onFailure/onCancelled can reclaim a half-built image or build dir,
@@ -1263,6 +1523,7 @@ async function executeBuildAndDeploy(
     if (!reusedArtifact && buildResult.artifactOwned !== false) {
       provisioned.imageRef = buildResult.imageRef;
     }
+    await finishCloudBuildPhase(project.workspaceId);
 
     // The adapter's build abort controller ends when it returns an image. The
     // outer deployment signal remains live through preflight/activate/routing,
@@ -1294,7 +1555,10 @@ async function executeBuildAndDeploy(
     }
 
     if (buildResult.status === "failed") {
-      await onFailure(ctx, buildResult.errorMessage ?? "Build failed", buildResult.durationMs);
+      const capacityError = cloudCapacityFailure(buildResult.errorCause, project.id, buildResourcesForRecovery, project.workspaceId);
+      if (capacityError) throw capacityError;
+      await onFailure(ctx, buildResult.errorMessage ?? "Build failed", buildResult.durationMs,
+        deploymentResourceFailure({ project, message: buildResult.errorMessage ?? "", cause: buildResult.errorCause }));
       return;
     }
 
@@ -1306,9 +1570,29 @@ async function executeBuildAndDeploy(
       return;
     }
 
-    await setDeploymentStatus(dep.id, "deploying", {
+    if (buildResult.managedCacheTargets?.length) await repos.project.recordBuildCacheReceipt(project.id, project.id, { targets: buildResult.managedCacheTargets, deploymentId: dep.id, completedAt: new Date().toISOString() });
+    const previousBuild = project.activeDeploymentId ? await repos.deployment.findById(project.activeDeploymentId) : null;
+    if (buildResult.durationMs && previousBuild?.buildDurationMs) {
+      const difference = (buildResult.durationMs - previousBuild.buildDurationMs) / 1000;
+      logger.log(`Build time: ${(buildResult.durationMs / 1000).toFixed(1)}s; ${Math.abs(difference).toFixed(1)}s ${difference < 0 ? "faster" : "slower"} than the previous active build.\n`);
+    }
+
+    // Admission to release work and automatic cancellation race on this row.
+    // If cancellation wins, never proceed to release commands or activation.
+    if (await setDeploymentStatus(dep.id, "deploying", {
       extra: { imageRef: buildResult.imageRef, buildDurationMs: buildResult.durationMs },
-    });
+    }) === false) {
+      await onCancelled(ctx, buildResult.durationMs, { keepProvisioned: deploymentCancellationKeepsProvisioned(cancellationSignal) });
+      return;
+    }
+    // A completed Docker image can survive a later runtime failure. Recording
+    // is optional; a failed receipt write keeps the existing cleanup behavior.
+    try {
+      await recordDeploymentArtifacts(dep, runtime, [{ imageRef: buildResult.imageRef }]);
+    } catch (error) {
+      observeCaughtError(error, "platform/engine/modules/deployments/build-pipeline");
+      logger.log("The completed image could not be retained for a deployment-only retry.\n", "warn");
+    }
 
     // Keep the exact lock decision on the phase. Post-route claim convergence
     // must use the unlocked helper only when this wrapper really acquired the
@@ -1345,28 +1629,117 @@ async function executeBuildAndDeploy(
       deployRouting: servedRouting,
       transports,
       cancellationSignal,
+      primaryApp,
     };
 
-    // deployMode is derived from runtime.name === "cloud", so the cast is sound.
-    if (deployRouting.deployMode === "static-edge") {
-      await executeStaticEdgeDeploy(phase, runtime as CloudRuntime);
-    } else {
-      if (hostPortTargetLockHeld && !phase.hostPortTarget) {
-        throw new Error("Cannot allocate a routed host port without a physical target identity");
+    if (hostPortTargetLockHeld && !phase.hostPortTarget) {
+      throw new Error("Cannot allocate a routed host port without a physical target identity");
+    }
+    const deployConfig = createServerDeployConfig(phase);
+    if (snapshot.roleConfiguration) {
+      if (!(runtime instanceof DockerRuntime) || !runtime.supports("roles") || useServicePipeline)
+        throw new Error("Runtime role configuration requires a single-app Docker deployment");
+      const roleRuntime = runtime;
+      const configure = async () => {
+        if (primaryApp && (await repos.project.findById(project.id))?.activeDeploymentId !== snapshot.roleConfiguration!.sourceDeploymentId)
+          throw new Error("The active app changed. Retry this infrastructure or role configuration.");
+        if (primaryApp) {
+          const { prepareAttachedInfrastructure, carryAttachedInfrastructure } = await import("./primary-app-infrastructure");
+          if (snapshot.targetServiceIds?.length) await prepareAttachedInfrastructure(phase);
+          else await carryAttachedInfrastructure(phase);
+        }
+        const { runRoleConfigurationRollout } = await import("./role-configuration-rollout");
+        await runRoleConfigurationRollout({ project, dep, runtime: roleRuntime, config: deployConfig, logger, signal: cancellationSignal,
+          beforeStart: containerId => attachLinkedNetworks(project.id, roleRuntime, (message, level) => logger.log(`${message}\n`, level), dep.id, [containerId]),
+          publish: async (containerId, warningMessage) => {
+            if (primaryApp) {
+              const { recordPrimaryAppService } = await import("./primary-app-infrastructure");
+              await recordPrimaryAppService(phase, containerId);
+            }
+            await onSuccess(ctx, { containerId, url: dep.url ?? undefined, durationMs: buildResult.durationMs, warningMessage });
+          } });
+      };
+      if (primaryApp) await withProjectRuntimeTransition(project.id, configure, cancellationSignal);
+      else await configure();
+      await archivePreviousDeployment(dep, project, logger);
+      return;
+    }
+    const activate = async () => {
+      if (primaryApp) {
+        const { prepareAttachedInfrastructure } = await import("./primary-app-infrastructure");
+        await prepareAttachedInfrastructure(phase);
+        throwIfDeploymentCancelled(cancellationSignal);
       }
-      const deployConfig = createServerDeployConfig(phase);
-      // Release work can take minutes; it must not hold the server-wide port lock.
-      // The project execution lease still excludes another deployment or teardown.
+      if (runtime.prepareDeployment && servedRouting.deployMode !== "static-file-serve") {
+        const previous = await findActiveDeployment(project);
+        deployConfig.previousContainerId = previous?.containerId ?? undefined;
+        await runtime.prepareDeployment(deployConfig);
+      }
+      if (runtime instanceof DockerRuntime && servedRouting.deployMode !== "static-file-serve") {
+        const previous = await findActiveDeployment(project);
+        deployConfig.previousContainerId = previous?.containerId ?? undefined;
+        await runtime.prepareDeploymentVolumes(deployConfig);
+      }
       await executeReleasePhase(phase, deployConfig);
       throwIfDeploymentCancelled(cancellationSignal);
-      await (hostPortTargetLockHeld
+      return hostPortTargetLockHeld
         ? withHostPortTargetLock(
             phase.hostPortTarget!,
             () => executeServerDeploy(phase, deployConfig),
             cancellationSignal,
           )
-        : executeServerDeploy(phase, deployConfig));
-    }
+        : executeServerDeploy(phase, deployConfig);
+    };
+    const previous = await findActiveDeployment(project);
+    if (
+      runtime instanceof DockerRuntime &&
+      runtime.supports("roles") &&
+      (snapshot.roles?.length || previous?.roleContainers?.length || primaryApp)
+    ) {
+      // Runtime/project precedes host-port ownership, matching teardown. The
+      // wait is cancellable: deletion may hold this lock while stopping workers.
+      const roleRuntime = runtime;
+      await withProjectRuntimeTransition(
+        project.id,
+        async () => {
+          throwIfDeploymentCancelled(cancellationSignal);
+          await recoverProjectRoleHandovers(project.id);
+          const liveProject = await repos.project.findById(project.id);
+          if (primaryApp && liveProject?.activeDeploymentId !== project.activeDeploymentId)
+            throw new Error("The active app changed while building. Retry this deployment.");
+          if (!liveProject || liveProject.deletionInProgress)
+            throw new Error("Project cleanup is pending");
+          Object.assign(project, liveProject);
+          logger.log("Checking earlier runtime role containers before handover...\n");
+          const active = await findActiveDeployment(project);
+          await assertRoleInventorySettled(roleRuntime, project.id, active?.roleContainers ?? []);
+          try {
+            await activate();
+          } finally {
+            const current = await repos.deployment.findById(dep.id);
+            if (
+              current &&
+              pendingRoleHandover(current) &&
+              current.roleHandover?.phase !== "kept" &&
+              dep.roleHandover?.phase !== "kept" &&
+              ctx.settled !== "ready" &&
+              !deploymentCancellationKeepsProvisioned(cancellationSignal)
+            ) {
+              await recoverProjectRoleHandovers(project.id, {
+                executingDeploymentId: dep.id,
+              }).catch((error) => {
+                observeCaughtError(error, "platform/engine/modules/deployments/build-pipeline");
+                logger.log(
+                  `Role handover recovery is pending: ${safeErrorMessage(error)}\n`,
+                  "warn",
+                );
+              });
+            }
+          }
+        },
+        cancellationSignal,
+      );
+    } else await activate();
   } catch (err) {
     // Cancellation is a normal terminal outcome, not a pipeline failure. This
     // catches cancellation during setup/compose orchestration as well as the
@@ -1377,26 +1750,38 @@ async function executeBuildAndDeploy(
       await onCancelled(ctx, undefined, {
         keepProvisioned: deploymentCancellationKeepsProvisioned(cancellationSignal),
       }).catch((cancelErr) =>
-        console.error(`[DEPLOY] Cancel cleanup failed for ${dep.id}:`, cancelErr),
+        errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline", `[DEPLOY] Cancel cleanup failed for ${dep.id}:`, cancelErr),
       );
       return;
     }
-    const message = err instanceof Error ? err.message : "Unknown error";
-    if (process.env.OPENSHIP_DEBUG_PIPELINE) console.error("[pipeline]", err);
+    const message = logger.redact(err instanceof Error ? err.message : "Unknown error");
+    if (process.env.OPENSHIP_DEBUG_PIPELINE) errorDiagnostics.error("platform/engine/modules/deployments/build-pipeline", "[pipeline]", new Error(message));
     // Only an UNSETTLED error is a deploy failure. An error thrown after the
     // outcome was recorded is bookkeeping: reporting it as a failure would
     // invert a working deploy and tear its containers down.
-    await reportPipelineError(ctx, message, logger);
+    const capacityError = cloudCapacityFailure(err, project.id, buildResourcesForRecovery, project.workspaceId);
+    await reportPipelineError(
+      ctx, capacityError?.message ?? message, logger,
+      capacityError
+        ? { errorCode: capacityError.code, errorDetails: capacityError.details }
+        : deploymentResourceFailure({
+            project, message, cause: err,
+            meta: err instanceof DeployError
+              ? { errorCode: err.code, errorDetails: err.details }
+              : undefined,
+          }),
+    );
   } finally {
+    await finishBuildCancellation?.();
     // The deploy is over either way — release the loopback bridges it opened.
-    // Safe here and not earlier: the readiness/stabilization gate runs INLINE as
-    // the pipeline's healthCheck hook, so nothing still needs a transport once
-    // this function settles.
+    // Readiness and final verification both settle before these transports close.
     for (const rt of transports) disposeRuntime(rt);
+
   }
 }
 
-interface DeployPhaseInputs {
+export interface DeployPhaseInputs {
+  primaryApp?: NonNullable<ReturnType<typeof primaryAppWithInfrastructure>>;
   ctx: LifecycleContext;
   project: Project;
   dep: Deployment;
@@ -1443,78 +1828,6 @@ interface DeployPhaseInputs {
   transports: Set<RuntimeAdapter>;
 }
 
-/** Static edge deploy via CloudRuntime (Oblien Pages). */
-async function executeStaticEdgeDeploy(
-  phase: DeployPhaseInputs,
-  runtime: CloudRuntime,
-): Promise<void> {
-  const {
-    ctx,
-    project,
-    dep,
-    snapshot,
-    buildSessionId,
-    routeState,
-    buildResult,
-    envMap,
-    prodResources,
-    logger,
-  } = phase;
-
-  // Pages is a file upload, not a workload — there is nothing to run a command
-  // in. Declared commands are named in the log rather than silently dropped.
-  await runReleasePhase({
-    commands: resolveReleaseCommands(snapshot.releaseCommands),
-    deliberateSkipReason: releasePhaseSkipReason(dep.trigger, snapshot.targetServiceIds),
-    signal: phase.cancellationSignal,
-    unsupportedReason: "Static edge deployments cannot run release commands",
-    log: (message, level) => logger.log(`${message}\n`, level),
-  });
-
-  logger.step("deploy", "running", "Deploying to edge (static)...");
-
-  const staticResult = await runtime.deployStatic({
-    deploymentId: dep.id,
-    projectId: project.id,
-    buildSessionId,
-    imageRef: buildResult.imageRef!,
-    environment: dep.environment,
-    port: snapshot.port,
-    startCommand: snapshot.startCommand,
-    stack: snapshot.framework,
-    envVars: envMap,
-    resources: prodResources,
-    restartPolicy: "no",
-    runtimeName: project.slug ?? project.id,
-    publicEndpoints: routeState.publicEndpoints,
-    outputDirectory: resolveStaticOutputDirectory(
-      snapshot.outputDirectory,
-      routeState.publicEndpoints[0]?.targetPath,
-    ),
-    projectName: project.name,
-  });
-
-  if (staticResult.status === "failed" || !staticResult.containerId) {
-    logger.step("deploy", "failed", "Static deploy failed");
-    await onFailure(ctx, "Failed to deploy static site to edge", buildResult.durationMs);
-    return;
-  }
-
-  logger.step("deploy", "completed", "Deployed to edge successfully");
-
-  await onSuccess(ctx, {
-    containerId: staticResult.containerId,
-    url: staticResult.url,
-    durationMs: buildResult.durationMs ?? 0,
-  });
-
-  // Archive the previous-active deployment for rollback — same helper the
-  // server + compose paths use. (Previously hand-copied here WITHOUT the
-  // helper's best-effort try/catch, so an archive failure threw and failed the
-  // deploy; the shared helper keeps it best-effort per its contract.)
-  await archivePreviousDeployment(dep, project, logger);
-}
-
 /**
  * How a deploy SERVES its workload — the one place the static-file-serve vs
  * running-process divergence lives. `buildDeployEnvironment` composes the
@@ -1544,15 +1857,12 @@ interface ServeStrategy {
    */
   readiness?: (containerId: string, config: DeployConfig) => Promise<string | null>;
   /**
-   * Can `readiness` answer for a REMOTE target?
+   * Whether `readiness` can reach a non-local deployment.
    *
-   * false (running process): the probe dials a port from the orchestrator, and a
-   *   remote app's port isn't reachable from here — so it only runs for local.
-   * true (static file-serve): the probe goes through the routing provider, which
-   *   reaches the edge wherever it lives, so a remote server is fine.
-   *
-   * Without this the static check would be skipped on every remote deploy — i.e.
-   * exactly the deploys where a missing doc-root is hardest to notice.
+   * Static-output checks use the routing provider for every target.
+   * Running-process checks use the target executor on Server deployments.
+   * Omitted/false restricts this probe to local targets; stabilization is
+   * independent and can still reject remote deployments.
    */
   readinessWorksRemotely?: boolean;
 }
@@ -1568,8 +1878,7 @@ function buildDeployEnvironment(
     serve: ServeStrategy;
     previousRuntime: DeployPhaseInputs["runtime"];
     plannedDomains: ReturnType<typeof buildProjectRouteDomains>;
-    /** The project's opted-in readiness gate. `active: false` (the default) ⇒ no
-     *  gate is wired at all and the pipeline skips the step. */
+    /** Effective startup and optional readiness policy for this target. */
     readinessGate: ResolvedReadinessGate;
     /** Sink for a failure the gate decided to WARN about rather than veto. The
      *  caller folds these into the deploy's action-required warning. */
@@ -1592,55 +1901,17 @@ function buildDeployEnvironment(
 
   return {
     canOverlap: serve.canOverlap,
-    // Post-activate readiness gate — OPT-IN, and omitted entirely when the
-    // project didn't ask for one, so runDeployPipeline skips the step rather than
-    // calling a check that does nothing. That absence IS the default: a deploy
-    // reports ready as soon as the workload is up and routed. Listening state is
-    // still reported, by the advisory in-container `auditPorts` probe that runs
-    // after the deploy is live and cannot fail it.
-    //
-    // When a project does opt in, up to two layers run:
-    //
-    //  1. Stabilization — watch the container we just started and fail if it
-    //     bounces or exits. Asked of the RUNTIME (docker inspect), so unlike the
-    //     TCP probe it works for remote/SSH targets too.
-    //  2. Readiness probe — local targets only; the app runs on this host, so a
-    //     refused/timed-out connection genuinely means it never came up.
-    //
-    // `onFailure` decides what a failure means. "warn" (the default even when
-    // opted in) keeps the deploy ready and records an action-required warning;
-    // only "fail" throws, which vetoes the deploy before traffic is repointed and
-    // reverts to the previous deployment.
-    // Ordering + the warn-vs-fail decision live in runReadinessGate (readiness-gate.ts),
-    // shared with the compose pipeline so the two can't drift. This is just the
-    // adapter that supplies the two effects.
-    //
-    // `healthCheck` is the PIPELINE's name for this hook (DeployEnvironment, in
-    // @repo/adapters) and predates the project-level `readiness` field — the
-    // pipeline gates on any readiness verdict, whatever the caller calls it.
-    healthCheck: !readinessGate.active
+    requireSuccessfulRoutes:
+      effectiveTarget === "cloud" && phase.deployRouting.deployMode === "static-file-serve",
+    // Explicit readiness probes still gate publication. The longer startup
+    // observation is the final, visible phase while the new route can be opened.
+    healthCheck: !readinessGate.probe.enabled
       ? undefined
       : (containerId, cfg) =>
           runReadinessGate({
-            gate: readinessGate,
-            // A path-shaped id is a static release DIR — files, not a process, so
-            // there is nothing to watch for a restart loop.
-            stabilize: containerId.includes("/")
-              ? undefined
-              : async (windowMs) => {
-                  const [unstable] = (
-                    await verifyDeployedContainers(
-                      runtime,
-                      [{ serviceName: project.name || project.slug || "app", containerId }],
-                      logger,
-                      { windowMs },
-                    )
-                  ).filter((finding) => !finding.verdict.ok);
-                  return unstable ? unstable.detail : null;
-                },
-            // A port probe dials from the orchestrator, so it only answers for a
-            // LOCAL target. The static file probe goes through the routing provider
-            // and reaches the edge anywhere, so it isn't restricted.
+            gate: { ...readinessGate, stabilization: { ...readinessGate.stabilization, enabled: false } },
+            // Non-local probes must support the target's transport. Static-output
+            // checks always do; running-process checks support Server targets.
             probe:
               serve.readiness && (effectiveTarget === "local" || serve.readinessWorksRemotely)
                 ? () => serve.readiness!(containerId, cfg)
@@ -1653,6 +1924,31 @@ function buildDeployEnvironment(
             onWarn: onReadinessWarning,
             log: (message, level) => logger.log(`${message}\n`, level ?? "info"),
           }),
+    verifyPublished: async (containerId, _cfg, urls) => {
+      await beginDeploymentVerification(phase.dep, logger, urls);
+      await runReadinessGate({
+        gate: { ...readinessGate, probe: { ...readinessGate.probe, enabled: false } },
+        // A static release is files, not a process; it has no restart loop.
+        stabilize: containerId.includes("/")
+          ? undefined
+          : async (windowMs) => {
+              const [unstable] = (
+                await verifyDeployedContainers(
+                  runtime,
+                  [{ serviceName: project.name || project.slug || "app", containerId }],
+                  logger,
+                  { windowMs, onUnverified: onReadinessWarning },
+                )
+              ).filter((finding) => !finding.verdict.ok);
+              return unstable ? unstable.detail : null;
+            },
+        onWarn: onReadinessWarning,
+        log: (message, level) => logger.log(`${message}\n`, level ?? "info"),
+      });
+    },
+    restorePublishedRoutes: project.activeDeploymentId
+      ? () => restoreProjectRouting(project, targetExecutor)
+      : undefined,
     // Auto-revert for the stop-first (non-overlap) path. Wired for BOTH runtimes:
     // Docker takes this path too whenever routeStrategy is loopback-port (the
     // default), and while it was bare-only a failed gate left the old container
@@ -1676,7 +1972,7 @@ function buildDeployEnvironment(
             // deploys and runs on its port; routing is flagged action-required
             // and retried later (route registration below is also best-effort).
             try {
-              if (plannedDomains.length > 0 || deps.prepareHostPorts) {
+              if (plannedDomains.length > 0) {
                 // Routing needs OpenResty on 80/443. If a foreign proxy already
                 // holds them, HOLD the deploy and prompt (migrate / take over /
                 // cancel) — the same session prompt flow used for port conflicts.
@@ -1687,7 +1983,12 @@ function buildDeployEnvironment(
                       onLog: systemLog,
                       promptUser: p,
                     }),
-                  { promptUser, onLog: systemLog, nginx: resolveAcmeProviderOptions(), edgeImage: pinnedEdgeImage() },
+                  {
+                    promptUser,
+                    onLog: systemLog,
+                    nginx: await resolveEdgeProviderOptions(phase.serverId ?? undefined),
+                    edgeImage: pinnedEdgeImage(),
+                  },
                 );
                 if (edge.migrated && !edge.ok) {
                   // ensureEdge already rolled back to the previous proxy — we
@@ -1707,18 +2008,18 @@ function buildDeployEnvironment(
               // Same idea for Openship Cloud's target check: make the box able to
               // answer it now, so a free domain added later doesn't need a redeploy
               // first. Cheap and idempotent (a couple of stats once written).
-              await ensureEdgeChallengeReady(phase.project.organizationId, phase.routing, {
-                serverId: phase.serverId ?? undefined,
-                onLog: (m) => logger.log(m, "warn"),
-              });
-              // Bring the box's OTHER vhosts up to this build's shape while we're here.
-              // This project's own routes are rewritten by the deploy anyway; the ones
-              // that need it are the projects nobody is redeploying, which is where a
-              // generated-config fix otherwise never lands. No-op once converged.
-              await repairEdgeVhosts(phase.routing, {
-                onLog: (m, level) => logger.log(m, level ?? "info"),
-              });
+              if (plannedDomains.length > 0) {
+                await ensureEdgeChallengeReady(phase.project.organizationId, phase.routing, {
+                  serverId: phase.serverId ?? undefined,
+                  onLog: (m) => logger.log(m, "warn"),
+                });
+                // Converge the box's other vhosts only when this deploy needs edge routing.
+                await repairEdgeVhosts(phase.routing, {
+                  onLog: (m, level) => logger.log(m, level ?? "info"),
+                });
+              }
             } catch (err) {
+              observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
               logger.log(
                 `Edge/routing setup failed — deploy continues; the app runs on its port and routing is retried later: ${safeErrorMessage(err)}\n`,
                 "warn",
@@ -1788,7 +2089,7 @@ function buildDeployEnvironment(
       if (deps.usesHostLoopback && runtime.name !== "bare") {
         hostPort =
           deps.reservedHostPort?.() ??
-          (await runtime.getContainerInfo(id).catch(() => null))?.hostPort ??
+          (await runtime.getContainerInfo(id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return null; }))?.hostPort ??
           undefined;
       }
       const targetUrl = await resolveUpstreamUrl({
@@ -1798,12 +2099,17 @@ function buildDeployEnvironment(
         containerPort: port,
         hostPort,
       });
-      await reserveResolvedLoopbackRoutes({
-        target: phase.hostPortTarget,
-        projectId: project.id,
-        runtime,
-        routes: [{ targetUrl, serviceId: null, containerId: id, containerPort: port }],
-      });
+      // Managed routes validate the upstream against the project's processes
+      // and containers in CloudInfraProvider. A bare process uses the VM's
+      // loopback, but does not participate in self-hosted OpenResty claims.
+      if (phase.effectiveTarget !== "cloud") {
+        await reserveResolvedLoopbackRoutes({
+          target: phase.hostPortTarget,
+          projectId: project.id,
+          runtime,
+          routes: [{ targetUrl, serviceId: phase.primaryApp?.app.id ?? null, containerId: id, containerPort: port }],
+        });
+      }
       return targetUrl;
     },
   };
@@ -1811,8 +2117,9 @@ function buildDeployEnvironment(
 
 /** One candidate configuration for release commands and activation. Host-port
  * reservations and the previous release are assigned during activation preflight. */
-function createServerDeployConfig(phase: DeployPhaseInputs): DeployConfig {
+export function createServerDeployConfig(phase: DeployPhaseInputs): DeployConfig {
   const { dep, project, snapshot, buildSessionId, buildResult, envMap, prodResources, routeState } = phase;
+  assertDeployVolumePolicy(snapshot.volumes, phase.runtime);
   return {
     deploymentId: dep.id,
     projectId: project.id,
@@ -1919,12 +2226,17 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // port/route/readiness seams stubbed out below.
   const isWorker = phase.deployRouting.deployMode === "worker";
   const staticServeRuntime = isStaticFileServe
-    ? new BareRuntime({
-        workDir: process.env.OPENSHIP_NATIVE === "true" && phase.effectiveTarget === "local"
-          ? `${process.env.OPENSHIP_DATA_DIR}/workloads/static`
-          : STATIC_RELEASE_BASE,
-        executor: phase.staticExecutor ?? undefined,
-      })
+    ? runtime instanceof CloudDockerRuntime
+      ? runtime.staticServeRuntime()
+      : phase.effectiveTarget === "cloud" && runtime instanceof BareRuntime
+        ? runtime
+        : new BareRuntime({
+            workDir:
+              process.env.OPENSHIP_NATIVE === "true" && phase.effectiveTarget === "local"
+                ? `${process.env.OPENSHIP_DATA_DIR}/workloads/static`
+                : STATIC_RELEASE_BASE,
+            executor: phase.staticExecutor ?? undefined,
+          })
     : null;
   if (staticServeRuntime) phase.transports.add(staticServeRuntime);
   // Where the static doc-root lives: "" when a Docker sandbox build already
@@ -1939,13 +2251,14 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // allocates a host port on the orchestrator (cloud routes via Oblien, not a
   // loopback port) — defense-in-depth against a cloud→host-exec slip.
   const routeStrategy = resolveRouteStrategy(project.routeStrategy);
-  const usesHostLoopback = usesHostLoopbackUpstream(routeStrategy, runtime);
+  const usesHostLoopback = phase.effectiveTarget !== "cloud" || runtime.name === "bare"
+    ? usesHostLoopbackUpstream(routeStrategy, runtime) : false;
 
-  // The project's OPT-IN readiness gate. Inactive unless the project configured
-  // one, and inactive is the default — so by default nothing waits on the app
-  // after start and nothing can veto a deploy whose workload came up. Listening
-  // state still gets reported by the advisory `auditPorts` probe further down.
-  const readinessGate = resolveReadinessGate(project.readiness);
+  // Pages/file serving has no process to watch. Managed Cloud containers do,
+  // including workers and private apps that have no public HTTP endpoint.
+  const readinessGate = resolveReadinessGate(project.readiness, {
+    managedCloud: phase.effectiveTarget === "cloud" && !isStaticFileServe,
+  });
   // Failures the gate chose to WARN about (onFailure: "warn"), folded into the
   // deploy's action-required warning alongside routing issues.
   const readinessWarnings: string[] = [];
@@ -1956,7 +2269,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // edge/routing orchestration stays there (not duplicated per strategy).
   const baseServe: ServeStrategy = isStaticFileServe
     ? {
-        canOverlap: false,
+        canOverlap: phase.effectiveTarget === "cloud",
         ensureRuntimeReady: async () => {},
         ensurePorts: async () => {},
         activate: (cfg) =>
@@ -1999,9 +2312,9 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
         // Overlap (run-new-then-swap, zero-downtime) needs a unique container +
         // its own host port; a pinned loopback port can't be double-bound and bare
         // binds a fixed port → stop-first.
-        canOverlap: !usesHostLoopback,
+        canOverlap: !usesHostLoopback && !runtime.supports("retainedServiceCutover"),
         ensureRuntimeReady: async () => {
-          if (runtime.name === "kubernetes") return;
+          if (runtime.supports("clusterStatus")) return;
           const system = phase.system;
           if (!system) return;
           await system.ensureFeature("deploy", (entry) =>
@@ -2009,7 +2322,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
           );
         },
         ensurePorts: async (cfg, promptUser) => {
-          if (runtime.name === "kubernetes") return;
+          if (runtime.supports("clusterStatus") || phase.effectiveTarget === "cloud") return;
           const executor = phase.targetExecutor;
           if (!executor) return;
           // A published container binds exactly ONE host port — the loopback pin.
@@ -2029,13 +2342,40 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
               ? await previousRuntime
                   .getContainerInfo(prevDep.containerId)
                   .then((info) => info?.hostPort)
-                  .catch(() => undefined)
+                  .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return undefined; })
               : undefined;
             if (previousHostPort !== cfg.hostPort) {
-              await ensurePortAvailable(executor, cfg.hostPort, logger, promptUser);
+              const allocation = initialHostPortAllocation;
+              const target = phase.hostPortTarget;
+              await ensurePortAvailable(executor, cfg.hostPort, logger, promptUser, {
+                suggestAlternative:
+                  allocation && target && phase.hostPortTargetLockHeld
+                    ? (excluded) =>
+                        suggestAlternativePinnedHostPort({
+                          target,
+                          allocation,
+                          excluded,
+                          readClaims: () =>
+                            prepareTargetPinnedHostPorts({
+                              target,
+                              edgeProxy: loopbackPortInventoryFor(routing, executor),
+                            }),
+                          allocate: (options) => allocateHostPort(executor, options),
+                          isAvailable: (port) => isDockerHostPortAvailable(executor, port),
+                          onSelected: (allocation) => {
+                            attemptedHostPortAllocations.push(allocation);
+                            pinnedHostPort = cfg.hostPort = allocation.port;
+                          },
+                        })
+                    : undefined,
+              });
             }
             return;
           }
+          // Without an explicit host publish, a container's port belongs to
+          // its own network namespace. Checking it on the host can pause an
+          // unrelated Docker deployment on the edge's port (e.g. nginx on 80).
+          if (runtime.name !== "bare") return;
           // Bare: the app owns 127.0.0.1:<port> on the host, so its declared
           // ports are the ones to check.
           const ports = Array.from(
@@ -2048,8 +2388,13 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
                 .filter((port): port is number => Number.isFinite(port)),
             ),
           );
+          // As with the loopback pin above: the outgoing release still holds its
+          // ports at preflight, and bare can't overlap, so the pipeline stops it
+          // in the very next step. Prompting about it would stall every redeploy.
           for (const port of ports) {
-            await ensurePortAvailable(executor, port, logger, promptUser);
+            await ensurePortAvailable(executor, port, logger, promptUser, {
+              outgoingDeploymentId: prevDep?.id,
+            });
           }
         },
         activate: async (cfg, onLog) => {
@@ -2088,6 +2433,9 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
           }
           return verdict.failure;
         },
+        // Connected and managed servers share the same probe through their own
+        // executor. A cluster without a comparable host does not use this path.
+        readinessWorksRemotely: runtime.name !== "kubernetes" && Boolean(phase.targetExecutor),
       };
 
   // A worker serves through the running-process lifecycle (baseServe, since
@@ -2106,6 +2454,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     : baseServe;
 
   let pinnedHostPort: number | undefined;
+  let initialHostPortAllocation: AllocatedPinnedHostPort | undefined;
   const attemptedHostPortAllocations: Array<
     Pick<AllocatedPinnedHostPort, "claim" | "previousClaim" | "claimWasCreated">
   > = [];
@@ -2128,7 +2477,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
           const executor = phase.targetExecutor!;
           const claims = await prepareTargetPinnedHostPorts({
             target,
-            edgeProxy: edgeProxyFor(executor, "openresty", { ours: true }),
+            edgeProxy: loopbackPortInventoryFor(routing, executor),
           });
 
           if (runtime.name !== "bare") {
@@ -2137,7 +2486,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
             // inventory → reservation → Docker bind atomic against other deploys.
             const owner = {
               projectId: project.id,
-              serviceId: null,
+              serviceId: phase.primaryApp?.app.id ?? null,
               containerPort: snapshot.port,
             } as const;
             const allocation = await allocateAndReservePinnedHostPort({
@@ -2152,6 +2501,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
               allocate: (allocationOptions) => allocateHostPort(executor, allocationOptions),
             });
             attemptedHostPortAllocations.push(allocation);
+            initialHostPortAllocation = allocation;
             pinnedHostPort = allocation.port;
             // A scan that couldn't RUN is not "nothing is listening". Say so
             // here or the bind failure blames Docker for a host we couldn't read.
@@ -2178,12 +2528,12 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
               .filter((port): port is number => Number.isSafeInteger(port) && port > 0),
           );
           for (const port of barePorts) {
-            const owner = { projectId: project.id, serviceId: null, containerPort: port } as const;
+            const owner = { projectId: project.id, serviceId: phase.primaryApp?.app.id ?? null, containerPort: port } as const;
             const exact = findOwnedPinnedHostPort(claims, owner);
             const legacy = claims.find(
               (claim) =>
                 claim.projectId === project.id &&
-                claim.serviceId === null &&
+                claim.serviceId === (phase.primaryApp?.app.id ?? null) &&
                 claim.containerPort === null &&
                 claim.port === port,
             );
@@ -2219,7 +2569,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   const previousRuntime = prevDep?.containerId
     ? await resolveDeploymentRuntime(prevDep)
         .then((r) => r.runtime)
-        .catch(() => runtime)
+        .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return runtime; })
     : runtime;
   if (previousRuntime !== runtime) phase.transports.add(previousRuntime);
 
@@ -2231,15 +2581,43 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   const domainByHostname = new Map(
     projectDomains.map((domain) => [domain.hostname.toLowerCase(), domain]),
   );
-  const plannedDomains = buildProjectRouteDomains({
+  const projectPlannedDomains = buildProjectRouteDomains({
     project,
     projectDomains,
     managedSlug: routeState.publicEndpoints.length > 0 ? routeState.primarySlug : undefined,
     publicEndpoints: routeState.publicEndpoints,
     runtimeName: runtime.name,
+    certificateManagement: ssl.certificateManagement,
     usesManagedRouting,
     isStatic: isStaticFileServe,
+    // Match live routing repair: a verified Domains-tab hostname on a single
+    // app serves that app even when no endpoint mapping was saved (#1281).
+    ...(!isStaticFileServe && !isWorker && phase.effectiveTarget !== "cloud"
+      ? { defaultTargetPort: deployConfig.port }
+      : {}),
+    staticContainerPort:
+      !isStaticFileServe &&
+      phase.effectiveTarget === "cloud" &&
+      runtime.name === "docker" &&
+      snapshotToClass(snapshot).workload === "static"
+        ? deployConfig.port
+        : undefined,
   });
+  const servicePlannedDomains = phase.primaryApp ? buildServiceRouteDomains({
+    project, service: phase.primaryApp.app, runtimeName: runtime.name,
+    certificateManagement: ssl.certificateManagement, usesManagedRouting, domainByHostname,
+  }) : [];
+  // Keep the existing service row as hostname owner. Project-level aliases still
+  // work, while a mirrored endpoint cannot silently rebind a service domain.
+  const plannedDomains = phase.primaryApp
+    ? [...new Map([...projectPlannedDomains, ...servicePlannedDomains]
+        .map(route => [route.hostname, route])).values()]
+    : projectPlannedDomains;
+  if (isStaticFileServe && phase.effectiveTarget === "cloud" && plannedDomains.length === 0) {
+    throw new Error(
+      "Cloud Pages requires a public endpoint. Configure a free or custom domain before deploying.",
+    );
+  }
   // Domains to prune after a successful deploy: project-level rows that
   // no longer back a current public endpoint AND aren't among the routes
   // we just planned. The size>0 guard is a safety valve — if endpoint
@@ -2292,24 +2670,15 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
       // withEnsuredDomainRecord. Re-resolve against the row that exists now.
       routableDomains.push(withEnsuredDomainRecord(route, domainRecord));
     } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
       const message = safeErrorMessage(err);
       logger.log(`Skipping domain "${route.hostname}" (not routed — ${message}).\n`, "warn");
       domainClaimWarnings.push(`${route.hostname}: ${message}`);
     }
   }
 
-  // Overlap-capable = the new deployment can run alongside the old one (docker
-  // unique-name + random host port; cloud isolated workspace). Bare binds a
-  // fixed port and static is file-backed → stop-first. Drives the cutover order
-  // AND the snapshot-artifact gate below.
-  // Zero-downtime overlap (run new + old together, then swap) needs each to bind
-  // its own host port. A PINNED loopback port can't be double-bound, so
-  // loopback-port docker deploys stop-then-start (brief blip, like bare).
-  // container-ip keeps overlap.
-  const canOverlap = serve.canOverlap;
-
   // Runtime deploy environment (preflight + activate + deactivate + resolvers).
-  const deployEnv = buildDeployEnvironment(phase, {
+  let deployEnv = buildDeployEnvironment(phase, {
     serve,
     previousRuntime,
     plannedDomains,
@@ -2320,6 +2689,18 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     ...(prepareHostPorts ? { prepareHostPorts } : {}),
   });
 
+  // Publish managed edge mappings before advertising links. Obsolete routes
+  // stay available until verification succeeds, so recovery can restore them.
+  let postSync: { warningMessage?: string } = {};
+  const verifyPublished = deployEnv.verifyPublished!;
+  deployEnv.verifyPublished = async (containerId, config, urls) => {
+    postSync = await runPostDeploySync({
+      plannedDomains, obsoleteProjectDomains: [], routing, usesManagedRouting,
+      organizationId: dep.organizationId, serverId: phase.serverId ?? undefined, logger,
+    });
+    await verifyPublished(containerId, config, postSync.warningMessage ? [] : urls);
+  };
+
   // Gate on the ROUTABLE set, not the plan: `routableDomains` carries the
   // post-ensure SSL verdict (and drops hostnames another project owns), and it is
   // what `toRoutedDomainInputs` hands the pipeline. Reading the pre-ensure plan
@@ -2329,8 +2710,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     ? createTrackedSslProvider(ssl, domainByHostname, (m) => logger.log(`${m}\n`))
     : ssl;
 
-  // (Pre-deploy backups now fire once in executeBuildAndDeploy, covering all
-  // deploy modes — see the firePreDeployBackups call before the compose branch.)
+  // Pre-deploy backups have completed in kickoffBuild before workspace admission.
 
   // Reap leftover containers from a previous MULTI-SERVICE / monorepo
   // deployment when this deploy collapses to single-app mode. runDeployPipeline
@@ -2341,15 +2721,17 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // otherwise orphan. Skip the one runDeployPipeline already handles and the
   // sentinel. Best-effort; never blocks the deploy.
   if (prevDep) {
-    const prevServiceDeps = await repos.service.listByDeployment(prevDep.id).catch(() => []);
+    const prevServiceDeps = await repos.service.listByDeployment(prevDep.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return []; });
     for (const sd of prevServiceDeps) {
-      if (!isRealContainerRef(sd.containerId) || sd.containerId === prevDep.containerId) {
+      if (!isRealContainerRef(sd.containerId) || sd.containerId === prevDep.containerId ||
+        phase.primaryApp?.infrastructure.some(service => service.id === sd.serviceId)) {
         continue;
       }
       try {
         await previousRuntime.destroy(sd.containerId);
         logger.log(`Stopped leftover service container (${sd.containerId.slice(0, 12)}).\n`);
       } catch (err) {
+        observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
         logger.log(
           `Warning: failed to stop leftover service container: ${safeErrorMessage(err)}\n`,
           "warn",
@@ -2358,31 +2740,74 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     }
   }
 
-  // R1 gate: when the runtime can overlap two versions AND this project keeps
-  // artifacts, leave stopping the old one to archivePreviousDeployment — it keeps
-  // serving until then (still zero-downtime) and gets stop-and-RETAIN rather than
-  // a plain stop. Otherwise the pipeline stops it itself; bare (non-overlap)
-  // always stops first. previousContainerId stays accurate either way; the flag
-  // only controls WHO deactivates.
-  //
-  // Reads the project's LIVE retention preference, not the frozen
-  // `deployment.rollback_strategy` — that column is history only, and keying
-  // behaviour off it is what made a retention change apply to nothing that
-  // already existed.
-  const deactivateOldInPipeline = !(canOverlap && shouldRetainArtifact(project));
-
   // Sanitized rather than passed through: this reaches generated nginx config, and
   // the row can also carry a value seeded from a repo config, not just the API.
   const proxySettings = sanitizeProxySettings(project.routingConfig?.proxy);
 
-  const deployResult = await runDeployPipeline(
+  // Runtime roles (#935): start this deployment's worker and scheduler containers
+  // before the web container, beside the previous ones (see role-rollout.ts).
+  // Runs when this deploy declares roles OR the previous one ran some, so roles
+  // removed from openship.json are retired too.
+  let roleRollout: RoleRollout | undefined;
+  let roleFailure: DeployPipelineResult | undefined;
+  const roleHandover =
+    snapshot.roles?.length || prevDep?.roleContainers?.length
+      ? await beginRoleHandover({
+          dep,
+          previous: prevDep,
+          config: deployConfig,
+          roles: snapshot.roles,
+        })
+      : undefined;
+  if (roleHandover)
+    deployEnv = roleHandoverEnvironment(deployEnv, roleHandover, phase.cancellationSignal);
+  if (snapshot.roles?.length || prevDep?.roleContainers?.length) {
+    try {
+      roleRollout = await rolloutRoles(
+        runtimeRoleRolloutDeps({
+          roles: snapshot.roles,
+          previousRoles: (prevDep?.meta as DeploymentConfigSnapshot | null)?.roles,
+          previous: prevDep?.roleContainers,
+          recordCreated: roleHandover?.recordCreated,
+          recordStopIntent: roleHandover?.recordStopIntent,
+          runtime,
+          previousRuntime,
+          config: deployConfig,
+          logger,
+          beforeStart: (containerId) => attachLinkedNetworks(
+            project.id, runtime, (message, level) => logger.log(`${message}\n`, level),
+            dep.id, [containerId],
+          ),
+          stabilizationWindowMs: readinessGate.stabilization.windowMs,
+          signal: phase.cancellationSignal,
+          keepProvisionedOnCancel: () => deploymentCancellationKeepsProvisioned(phase.cancellationSignal),
+        }),
+      );
+    } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
+      // rolloutRoles unwinds failures, including a failed pre-start journal write.
+      const cancelled =
+        phase.cancellationSignal?.aborted === true || err instanceof DeploymentCancelledError;
+      if (cancelled) {
+        logger.log("Role rollout cancelled.\n", "warn");
+        roleFailure = { status: "cancelled", error: "Deployment cancelled" };
+      } else {
+        logger.log(`Role rollout failed: ${safeErrorMessage(err)}\n`, "error");
+        roleFailure = { status: "failed", error: safeErrorMessage(err) };
+      }
+    }
+  }
+
+  // The shared pipeline retires the previous workload after a successful swap.
+  // Snapshot retention keeps Docker images and stopped Bare releases, not live
+  // copies of old containers.
+  const deployResult: DeployPipelineResult = roleFailure ?? await runDeployPipeline(
     deployEnv,
     {
       config: deployConfig,
       previousContainerId: prevDep?.containerId ?? undefined,
-      deactivatePrevious: deactivateOldInPipeline,
       domains: toRoutedDomainInputs(routableDomains),
-      routing,
+      routing: createProjectRouteRegistrar(project, routing),
       ssl: deploySsl,
       routeOptions: {
         ...(project.webhookDomain
@@ -2412,48 +2837,71 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
       keepProvisionedOnCancel: deploymentCancellationKeepsProvisioned(phase.cancellationSignal),
     },
     logger,
-  );
+  ).catch(async (err) => {
+    await roleRollout?.abort();
+    throw err;
+  });
+
+  if (deployResult.preserveActivated) {
+    // The same durable "kept" journal used by cancellation prevents role
+    // recovery from removing a candidate that may still be receiving traffic.
+    if (dep.roleHandover) dep.roleHandover.phase = "kept";
+    await roleHandover?.kept().catch(error => {
+      observeCaughtError(error, "platform/engine/modules/deployments/build-pipeline");
+      logger.log("Could not persist retained role state; manual recovery is required.\n", "warn");
+    });
+    if (deployResult.containerId) await repos.deployment.setContainerId(dep.id, deployResult.containerId).catch(error => {
+      observeCaughtError(error, "platform/engine/modules/deployments/build-pipeline");
+      logger.log("Could not record the retained container; manual recovery is required.\n", "warn");
+    });
+  }
 
   if (deployResult.status === "cancelled") {
+    if (deploymentCancellationKeepsProvisioned(phase.cancellationSignal))
+      await roleHandover?.kept();
     // A cancellation can land after preflight reserved a host port or created a
     // generated domain, but before the pipeline reaches its normal success/fail
     // convergence. Reclaim only claims this attempt newly owns; an existing
     // exact claim remains protected for the live release.
-    if (phase.hostPortTarget && attemptedHostPortAllocations.length > 0) {
+    const keepProvisioned = deployResult.preserveActivated || deploymentCancellationKeepsProvisioned(phase.cancellationSignal);
+    if (!keepProvisioned && phase.hostPortTarget && attemptedHostPortAllocations.length > 0) {
       await releaseNewPinnedHostPortClaims(
         phase.hostPortTarget,
         attemptedHostPortAllocations,
       ).catch((err) =>
-        logger.log(
+        { observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline"); return logger.log(
           `Warning: failed to release cancelled host-port reservations: ${safeErrorMessage(err)}\n`,
           "warn",
-        ),
+        ); },
       );
     }
-    for (const id of createdDomainIds) {
-      await repos.domain.remove(id).catch(() => {});
+    for (const id of keepProvisioned ? [] : createdDomainIds) {
+      await repos.domain.remove(id).catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline");
+      });
     }
+    if (!keepProvisioned) await roleRollout?.abort();
     if (
-      !deploymentCancellationKeepsProvisioned(phase.cancellationSignal) &&
-      deployResult.containerId &&
+      !keepProvisioned && deployResult.containerId &&
       !isStaticFileServe
     ) {
       await runtime
         .destroy(deployResult.containerId)
         .catch((err) =>
-          logger.log(
+          { observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline"); return logger.log(
             `Warning: failed to clean up cancelled container: ${safeErrorMessage(err)}\n`,
             "warn",
-          ),
+          ); },
         );
     }
     await onCancelled(ctx, buildResult.durationMs, {
-      keepProvisioned: deploymentCancellationKeepsProvisioned(phase.cancellationSignal),
+      keepProvisioned,
     });
     return;
   }
 
   if (deployResult.status === "failed") {
+    if (!deployResult.preserveActivated) await roleRollout?.abort();
     // Reap the container this deploy STARTED if it failed during/after routing.
     // activeDeploymentId only advances on SUCCESS, so a started-but-failed
     // container is never any future deploy's prevDep and the 1-deep
@@ -2461,11 +2909,12 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     // piled up (3 for one project). Destroy it via the current runtime now.
     // Static deploys have no container. Best-effort + idempotent.
     let failedWorkloadCleaned = !deployResult.containerId || isStaticFileServe;
-    if (deployResult.containerId && !isStaticFileServe) {
+    if (!deployResult.preserveActivated && deployResult.containerId && !isStaticFileServe) {
       try {
         await runtime.destroy(deployResult.containerId);
         failedWorkloadCleaned = true;
       } catch (err) {
+        observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
         logger.log(
           `Warning: failed to clean up container after deploy failure: ${safeErrorMessage(err)}\n`,
           "warn",
@@ -2509,7 +2958,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
           target: phase.hostPortTarget,
           projectId: project.id,
           desiredPublishes,
-          edgeProxy: edgeProxyFor(phase.targetExecutor, "openresty", { ours: true }),
+          edgeProxy: loopbackPortInventoryFor(routing, phase.targetExecutor),
         };
         try {
           if (phase.hostPortTargetLockHeld) {
@@ -2518,6 +2967,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
             await convergeTargetHostPortClaims(convergence);
           }
         } catch (err) {
+          observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
           logger.log(
             `Host-port reservation cleanup deferred; uncertain reservations were retained safely. ${safeErrorMessage(err)}\n`,
             "warn",
@@ -2528,28 +2978,35 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     // Roll back the domain rows this deploy created — it didn't take, so
     // its routes must not linger (they'd resurface as planned routes next
     // deploy). Best-effort; pre-existing rows are left untouched.
-    for (const id of createdDomainIds) {
+    for (const id of deployResult.preserveActivated ? [] : createdDomainIds) {
       await repos.domain
         .remove(id)
         .catch((err) =>
-          logger.log(
+          { observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline"); return logger.log(
             `Warning: failed to roll back domain record: ${safeErrorMessage(err)}\n`,
             "warn",
-          ),
+          ); },
         );
     }
     await onFailure(ctx, deployResult.error, buildResult.durationMs, {
       errorCode: deployResult.errorCode,
       errorDetails: deployResult.errorDetails,
-    });
+    }, { keepProvisioned: deployResult.preserveActivated });
     return;
   }
+
+  // The web container is live and routed: the previous deployment's role
+  // containers retire now, the same moment its web container did. A removal
+  // that fails comes back as a warning for this deploy (folded in below).
+  await roleHandover?.committing();
+  const roleRetirementWarning = await roleRollout?.commit();
 
   // Allocation authority is the target-scoped claim written before activation.
   // Keep the historical scalar only as a routing/UI compatibility cache, and do
   // not move it to a migration target until that target is genuinely live.
   if (pinnedHostPort !== undefined && pinnedHostPort !== project.hostPort) {
     await repos.project.update(project.id, { hostPort: pinnedHostPort }).catch((err) => {
+      observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
       logger.log(
         `Warning: the deployment is live and its host port is reserved, but the project cache ` +
           `could not be updated: ${safeErrorMessage(err)}\n`,
@@ -2558,11 +3015,11 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     });
   }
 
-  const postSync = await runPostDeploySync({
+  await runPostDeploySync({
     plannedDomains,
     obsoleteProjectDomains,
     routing,
-    usesManagedRouting,
+    usesManagedRouting: false,
     organizationId: dep.organizationId,
     serverId: phase.serverId ?? undefined,
     // prevDep is intentionally NOT passed to runPostDeploySync anymore —
@@ -2585,17 +3042,17 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     const desiredPublishes = needsHostLoopbackClaim
       ? runtime.name === "bare"
         ? [...new Set(attemptedHostPortAllocations.map((allocation) => allocation.claim.port))].map(
-            (port) => ({ serviceId: null, containerPort: port, hostPort: port }),
+            (port) => ({ serviceId: phase.primaryApp?.app.id ?? null, containerPort: port, hostPort: port }),
           )
         : pinnedHostPort !== undefined
-          ? [{ serviceId: null, containerPort: snapshot.port, hostPort: pinnedHostPort }]
+          ? [{ serviceId: phase.primaryApp?.app.id ?? null, containerPort: snapshot.port, hostPort: pinnedHostPort }]
           : []
       : [];
     const convergence = {
       target: phase.hostPortTarget,
       projectId: project.id,
       desiredPublishes,
-      edgeProxy: edgeProxyFor(phase.targetExecutor, "openresty", { ours: true }),
+      edgeProxy: loopbackPortInventoryFor(routing, phase.targetExecutor),
     };
     try {
       const result = phase.hostPortTargetLockHeld
@@ -2607,6 +3064,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
         );
       }
     } catch (error) {
+      observeCaughtError(error, "platform/engine/modules/deployments/build-pipeline");
       hostPortClaimWarning =
         "Host-port reservation cleanup was deferred; uncertain reservations were retained safely.";
       logger.log(`${hostPortClaimWarning} ${safeErrorMessage(error)}\n`, "warn");
@@ -2656,10 +3114,18 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // `metaPatch` is spread into deployment.meta (persisted) and read back for the
   // SSE payload in onSuccess, so both live + refresh see the same result.
   const metaPatch: Record<string, unknown> = {};
+  const priorImageReceipts = (dep.meta as { runtimeImages?: unknown } | null)?.runtimeImages ??
+    (prevDep?.meta as { runtimeImages?: unknown } | null)?.runtimeImages;
+  metaPatch.runtimeImages = recordRuntimeImageReceipts(priorImageReceipts,
+    buildResult.baseImages !== undefined && buildResult.imageRef
+      ? [{ imageRef: buildResult.imageRef, baseImages: buildResult.baseImages }] : []);
   // Image preparation resolves a registry tag to its immutable repo digest.
   // Freeze that exact reference into the successful deployment so a rollback
   // can re-pull the same bytes even after local image retention expires.
-  if (snapshot.releaseImageRef && (runtime.name === "docker" || runtime.name === "kubernetes") && buildResult.imageRef) {
+  if (snapshot.releaseImageRef && (runtime.supports("dockerHost") || runtime.supports("clusterStatus")) && buildResult.imageRef) {
+    metaPatch.runtimeImageSource = runtimeImageTrackingRef(snapshot.releaseImageRef,
+      (dep.meta as { runtimeImageSource?: unknown } | null)?.runtimeImageSource,
+      dep.trigger === "rollback" || !!snapshot.refreshAppDeploymentId || !!snapshot.handoverAppImage);
     metaPatch.releaseImageRef = buildResult.imageRef;
   }
   if (portCheck.length > 0) metaPatch.portCheck = portCheck;
@@ -2740,23 +3206,38 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // absent from the persisted log — invisible on replay, in history, and to the
   // CLI. Emitting it here (matching the compose path's wording) makes the server
   // the single writer for every warning, so the client never has to add one.
+  // The role retirement warning stays out of `deployWarning` for the same reason
+  // as readiness: that key means routing trouble and offers "Retry routing".
   const deployWarnings = [
     metaPatch.deployWarning,
     metaPatch.readinessWarning,
     hostPortClaimWarning,
+    roleRetirementWarning,
   ].filter((warning): warning is string => typeof warning === "string" && warning.length > 0);
   const warningMessage = deployWarnings.join(" · ");
   if (warningMessage) {
     logger.log(`Deployment completed with warnings: ${warningMessage}\n`, "warn");
   }
 
+  throwIfDeploymentCancelled(phase.cancellationSignal);
+  if (phase.primaryApp) {
+    const { recordPrimaryAppService } = await import("./primary-app-infrastructure");
+    await recordPrimaryAppService(phase, deployResult.containerId!);
+  }
   await onSuccess(ctx, {
     containerId: deployResult.containerId!,
     url: deployResult.url,
-    durationMs: buildResult.durationMs ?? 0,
+    durationMs: buildResult.durationMs,
     ...(warningMessage ? { warningMessage } : {}),
     ...(Object.keys(metaPatch).length > 0 ? { metaPatch } : {}),
   });
+  if (
+    roleHandover &&
+    !roleRetirementWarning &&
+    (await repos.project.findById(project.id))?.activeDeploymentId === dep.id
+  ) {
+    await roleHandover.complete();
+  }
 
   // FINAL STEP (desktop-only, best-effort): mirror this project onto the
   // server's .openship/manifest.json so a fresh orchestrator can re-adopt it.
@@ -2822,6 +3303,7 @@ async function runPostDeploySync(opts: {
   for (const domain of obsoleteProjectDomains) {
     if (routing) {
       await routing.removeRoute(domain.hostname).catch((err) => {
+        observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
         const message = safeErrorMessage(err);
         logger.log(
           `Warning: failed to remove stale route ${domain.hostname}: ${message}\n`,
@@ -2831,6 +3313,7 @@ async function runPostDeploySync(opts: {
     }
 
     await repos.domain.remove(domain.id).catch((err) => {
+      observeCaughtError(err, "platform/engine/modules/deployments/build-pipeline");
       const message = safeErrorMessage(err);
       logger.log(
         `Warning: failed to remove stale domain record ${domain.hostname}: ${message}\n`,

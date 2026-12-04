@@ -22,8 +22,9 @@
  */
 
 import { AppError } from "@repo/core";
+import { dnsTxtValue } from "../../lib/dns-txt";
 
-export type DnsProviderName = "cloudflare";
+export type DnsProviderName = "cloudflare" | "digitalocean";
 
 export type DnsRecordType = "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "NS" | "SRV";
 
@@ -41,6 +42,8 @@ export interface DnsRecordInput {
   name: string;
   /** Value / target (IPv4 address, target hostname, TXT string). */
   content: string;
+  /** Add this TXT value without replacing other values at the same name. */
+  append?: true;
   /** TTL in seconds; omit for provider-automatic. */
   ttl?: number;
   /** Provider-specific proxying (Cloudflare's orange cloud). */
@@ -73,7 +76,8 @@ export interface DnsZone {
   id: string;
   /** Apex zone name (e.g. "example.com"). */
   name: string;
-  /** Zone status: "active", "pending", etc. */
+  /** Zone status: "active", "pending", etc. Only an "active" zone is managed:
+   *  records written to any other are served by nobody. */
   status: string;
 }
 
@@ -97,6 +101,9 @@ export interface DnsProviderDescriptor {
 }
 
 export interface DnsProvider {
+  /** Provider wire representation, shared by planning and writes so quoted
+   * TXT records converge and legacy unquoted records can be repaired. */
+  formatContent?(type: DnsRecordType, content: string): string;
   readonly name: DnsProviderName;
 
   /** Rendered by the dashboard's provider picker. Lives on the provider so a new
@@ -144,11 +151,44 @@ export interface DnsProvider {
     zoneId: string,
     recordId: string,
   ): Promise<void>;
+
+  /**
+   * Remove ownership bookkeeping at `name` whose record no longer exists (deleted
+   * outside Openship, or a delete whose bookkeeping cleanup failed). Only providers
+   * that keep the marker beside the record, rather than on it, need this.
+   */
+  pruneOrphanedMarkers?(
+    credentials: DnsProviderCredentials,
+    zoneId: string,
+    name: string,
+  ): Promise<void>;
 }
 
 /** True when this record carries our ownership marker, i.e. we wrote it. */
 export function isOpenshipManaged(record: DnsRecord): boolean {
   return record.comment?.trim() === OPENSHIP_RECORD_COMMENT;
+}
+
+export function mailTxtPolicy(name: string, value: string) {
+  const text = dnsTxtValue(value);
+  const version = /^v=(spf1|dmarc1|dkim1)\b/i.exec(text)?.[1]?.toLowerCase();
+  if (version) return version;
+  // The version tag is optional on a DKIM selector's public-key record.
+  if (name.toLowerCase().includes("._domainkey.") && /(?:^|;)\s*p\s*=/.test(text)) return "dkim1";
+}
+
+export function selectDnsRecord(existing: DnsRecord[], content: string, input: DnsRecordInput) {
+  if (input.append) return { target: existing.find((record) => record.content === content), conflict: false };
+  // Verification TXT values and mail policies can share a DNS name. Preserve
+  // unrelated values and leave an existing external policy for manual review.
+  const policy = input.type === "TXT" && mailTxtPolicy(input.name, content);
+  if (policy) {
+    const matches = existing.filter(record => mailTxtPolicy(input.name, record.content) === policy);
+    const target = matches[0];
+    return { target, conflict: matches.length > 1 || (!!target && target.content !== content && !isOpenshipManaged(target)) };
+  }
+  const target = existing.length > 1 ? existing.find(isOpenshipManaged) : existing[0];
+  return { target, conflict: existing.length > 1 && !target };
 }
 
 /* ────── Typed errors ───────────────────────────────────────────── */

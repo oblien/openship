@@ -1,15 +1,18 @@
 "use client";
 
+import { paginateRepoList } from "@repo/contracts/git-repo-list";
+import { DEFAULT_GIT_PROVIDER } from "@repo/core";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React, { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import type { GitHubRepo } from "@/context/GitHubContext";
+import type { RepositorySummary as GitHubRepo } from "@/lib/git-types";
 import { encodeRepoSlug } from "@/utils/repoSlug";
 import type { VisibilityFilter, SortBy } from "../types";
 import { LANG_COLORS } from "@/constants/lang-colors";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Input } from "@/components/ui/input";
+import { RepositoryAccounts } from "./RepositoryAccounts";
 
 /* ── Helpers ─────────────────────────────────────────────────────── */
 
@@ -67,6 +70,7 @@ export interface RepoServerPagination {
 }
 
 interface RepositoryListProps {
+  provider?: string;
   repos: GitHubRepo[];
   accounts: Account[];
   selectedOwner: string;
@@ -80,11 +84,14 @@ interface RepositoryListProps {
   /** Start a fresh, observed installation instead of using a page-load nonce. */
   onInstall: () => void;
   installing: boolean;
+  /** Library shortcut; other repository pickers keep their selection flow. */
+  onImportUrl?: () => void;
   /** Opt into server-side pagination (Library). Omit for client-side lists. */
   server?: RepoServerPagination;
 }
 
 export function RepositoryList({
+  provider = DEFAULT_GIT_PROVIDER,
   repos,
   accounts,
   selectedOwner,
@@ -95,6 +102,7 @@ export function RepositoryList({
   installUrl,
   onInstall,
   installing,
+  onImportUrl,
   server,
 }: RepositoryListProps) {
   const { t } = useI18n();
@@ -117,31 +125,13 @@ export function RepositoryList({
     // Server mode: `repos` is already the searched/sorted/sliced page.
     if (server) return repos;
     // Home can merge repositories from several App, CLI and personal-token owners.
-    let list = selectedOwner
+    const rows = selectedOwner
       ? repos.filter((repo) =>
           getOwnerLogin(repo.owner).toLowerCase() === selectedOwner.toLowerCase(),
         )
       : repos;
 
-    if (search) {
-      const q = search.toLowerCase();
-      list = list.filter(
-        (r) =>
-          r.name?.toLowerCase().includes(q) ||
-          r.description?.toLowerCase().includes(q)
-      );
-    }
-    if (visibility === "public") list = list.filter((r) => !r.private);
-    if (visibility === "private") list = list.filter((r) => r.private);
-
-    list = [...list].sort((a, b) => {
-      if (sortBy === "name") return a.name.localeCompare(b.name);
-      if (sortBy === "stars")
-        return (b.stars ?? b.stargazers_count ?? 0) - (a.stars ?? a.stargazers_count ?? 0);
-      return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-    });
-
-    return list;
+    return paginateRepoList(rows, { search, visibility, sort: sortBy }).data;
   }, [repos, selectedOwner, search, visibility, sortBy, server]);
 
   // Footer count: authoritative server count (search/visibility-scoped) in
@@ -149,7 +139,7 @@ export function RepositoryList({
   const footerCount = server ? server.count : filtered.length;
 
   const handleDeploy = (ownerLogin: string, repoName: string) => {
-    const slug = encodeRepoSlug(ownerLogin, repoName);
+    const slug = encodeRepoSlug(ownerLogin, repoName, provider);
     router.push(`/deploy/${slug}`);
   };
 
@@ -158,46 +148,17 @@ export function RepositoryList({
       {/* ── Card header: account selector + search ──── */}
       <div className="px-5 py-4 border-b border-border/50">
         {/* ── Accounts row ──────────────────────────────── */}
-        {accounts.length > 0 && (
-          <div className="flex items-center gap-1.5 mb-4 overflow-x-auto no-scrollbar">
-            {accounts.map((acc) => (
-              <button
-                key={acc.login}
-                onClick={() => setSelectedOwner(acc.login)}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all whitespace-nowrap ${
-                  selectedOwner === acc.login
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                }`}
-              >
-                {acc.avatar_url ? (
-                  <img
-                    src={acc.avatar_url}
-                    alt=""
-                    className="w-5 h-5 rounded-full"
-                  />
-                ) : (
-                  <span className="flex w-5 h-5 items-center justify-center rounded-full bg-muted">
-                    <UiIcon name="github" className="size-3" />
-                  </span>
-                )}
-                {acc.login}
-              </button>
-            ))}
-            {installUrl ? (
-              <a
-                href={installUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/50 text-muted-foreground transition-all hover:border-border hover:bg-muted/50 hover:text-foreground"
-                aria-label={t.library.repositoryList.addAccount}
-                title={t.library.repositoryList.addAccount}
-              >
-                <UiIcon name="plus" className="size-4" />
-              </a>
-            ) : null}
-          </div>
-        )}
+        <div className="mb-4">
+          <RepositoryAccounts
+            provider={provider}
+            accounts={accounts}
+            selectedOwner={selectedOwner}
+            onSelectOwner={setSelectedOwner}
+            onAddAccount={onInstall}
+            addingAccount={installing}
+            onImportUrl={onImportUrl}
+          />
+        </div>
 
         {/* ── Search + filter row ───────────────────────── */}
         <div className="flex items-center gap-2">
@@ -347,19 +308,6 @@ export function RepositoryList({
                       {repo.private && (
                         <span className="px-1.5 py-0.5 rounded-md bg-muted text-[10px] font-medium text-muted-foreground">
                           {t.library.repositoryList.privateBadge}
-                        </span>
-                      )}
-                      {/* "Local only" chip — surfaces when the repo is
-                          visible via gh CLI but the GitHub App isn't
-                          installed on its owner. Remote deploys will be
-                          refused at preflight; local builds work. */}
-                      {repo.source === "cli" && (
-                        <span
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-warning-bg text-[10px] font-medium text-warning"
-                          title={interpolate(t.library.repositoryList.localOnlyTooltip, { owner: typeof repo.owner === "string" ? repo.owner : repo.owner.login })}
-                        >
-                          <UiIcon name="warning" className="size-2.5" />
-                          {t.library.repositoryList.localOnly}
                         </span>
                       )}
                     </div>

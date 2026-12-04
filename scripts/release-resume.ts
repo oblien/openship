@@ -9,6 +9,7 @@ const workflows = new Set([
   ".github/workflows/docker-images.yml",
   ".github/workflows/release-gate.yml",
   ".github/workflows/scaling-e2e.yml",
+  ".github/workflows/actions-e2e.yml",
 ]);
 
 export function resumeRuns(annotation: string): string[] {
@@ -38,6 +39,15 @@ export function affectsScope(path: string, scope: string): boolean {
   // Native/API archives can contain source and fixture files. Builds retain the
   // full tree as input; only the installed SDK excludes the API's test tree.
   if (scope === "sdk" && path.startsWith("apps/api/test/")) return false;
+  // These fixtures are used only by unit suites. Keep archives and the
+  // installed SDK conservative, while allowing unchanged real-host journeys to
+  // retain their verified results after fixture-only corrections.
+  if (
+    path === "packages/platform/src/engine/modules/actions/github-checks.test.ts" ||
+    path === "packages/adapters/src/system/proxy/replace-edge-container.test.ts" ||
+    path === "apps/dashboard/src/app/(dashboard)/servers/[serverId]/offline-server.render.test.tsx"
+  )
+    return scope === "unit" || scope === "build" || scope === "sdk";
   const exclusive =
     path === "apps/api/test/helpers/cluster-host-lab.ts" ||
     path.startsWith("apps/api/test/fixtures/cluster-host/")
@@ -50,7 +60,10 @@ export function affectsScope(path: string, scope: string): boolean {
             ? "application"
             : path === "apps/api/test/e2e/rollback-build-restore.e2e.test.ts"
               ? "heavy"
-              : path === "apps/api/test/e2e/update-from-previous-release.e2e.test.ts"
+              : path === "apps/api/test/e2e/actions-runner.e2e.test.ts" || path === "apps/api/test/helpers/workspace-runtime.ts"
+                ? "actions-linux"
+              : path === "apps/api/test/e2e/update-from-previous-release.e2e.test.ts" ||
+                  path.startsWith("apps/api/test/fixtures/upgrade/")
                 ? "update"
                 : path.startsWith("apps/api/test/e2e/")
                   ? "fast"
@@ -126,7 +139,9 @@ export function assertResumeBinding(source: string, workflowPath: string, jobId:
   const inputs = job?.steps?.find((step: RecordValue) => step.id === "resume")?.with;
   if (!inputs) throw new Error("The job does not declare its resume inputs.");
   const scope =
-    workflowPath.endsWith("/scaling-e2e.yml") && jobId === "scaling"
+    workflowPath.endsWith("/actions-e2e.yml") && ["linux", "macos"].includes(jobId)
+      ? `actions-${jobId}`
+      : workflowPath.endsWith("/scaling-e2e.yml") && jobId === "scaling"
       ? "${{ matrix.journey }}"
       : workflowPath.endsWith("/release-gate.yml")
         ? (
@@ -182,17 +197,25 @@ async function github<T>(path: string): Promise<T> {
     return JSON.parse(
       execFileSync("gh", ["api", path], { encoding: "utf8", maxBuffer: 16 * 1024 ** 2 }),
     );
-  const response = await fetch(`https://api.github.com/${path}`, {
-    headers: {
-      Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok)
+  // History reads are safe to retry. Never treat unavailable history as proof
+  // that a check passed or that an unpublished tag can be moved.
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(`https://api.github.com/${path}`, {
+      headers: {
+        Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (response.ok) return response.json() as Promise<T>;
+    if (attempt < 2 && [502, 503, 504].includes(response.status)) {
+      await response.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
+      continue;
+    }
     throw new Error(`GitHub returned HTTP ${response.status} while checking release history.`);
-  return response.json() as Promise<T>;
+  }
 }
 
 async function allPages<T>(path: string, key: string): Promise<T[]> {
@@ -271,12 +294,6 @@ export async function findReusableJob(options: {
       run.head_sha !== git("rev-parse", "HEAD")
     )
       continue;
-    const jobs = await allPages<ResumeJob>(
-      `repos/${options.repository}/actions/runs/${id}/jobs?filter=latest`,
-      "jobs",
-    );
-    const job = successfulJob(jobs, options.jobName);
-    if (!job) continue;
     // A resume can use a previous revision, never an unrelated branch's run.
     try {
       git("merge-base", "--is-ancestor", run.head_sha, "HEAD");
@@ -292,6 +309,12 @@ export async function findReusableJob(options: {
       .split("\0")
       .filter(Boolean);
     if (changed.some((path) => affectsScope(path, options.scope))) continue;
+    const jobs = await allPages<ResumeJob>(
+      `repos/${options.repository}/actions/runs/${id}/jobs?filter=latest`,
+      "jobs",
+    );
+    const job = successfulJob(jobs, options.jobName);
+    if (!job) continue;
     let artifactId: number | undefined;
     if (options.artifact) {
       const artifacts = await allPages<{ id: number; name: string; expired: boolean }>(

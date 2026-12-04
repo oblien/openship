@@ -13,29 +13,34 @@
 
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
-import { getCookie } from 'hono/cookie';
-import { ImapFlow } from 'imapflow';
-import { env } from '../env';
+import { readActiveSessionId } from '../lib/session-cookies';
 import { getSession } from '../lib/session';
 import { bridgeImapIdle } from '../lib/imap-idle';
+import { createImapClient } from '../lib/imap';
+import { folderToMailbox, normalizeFolderSlug } from '../lib/imap-driver';
 
 export const idleRoute = new Hono();
 
 idleRoute.get('/idle', async (c) => {
-  const sid = getCookie(c, env.SESSION_COOKIE_NAME);
+  const sid = await readActiveSessionId(c);
   if (!sid) return c.text('Unauthorized', 401);
   const session = await getSession(sid);
   if (!session) return c.text('Unauthorized', 401);
 
-  const folder = c.req.query('folder') || 'INBOX';
+  const view = c.req.query('view');
+  const folder = view !== undefined
+    ? folderToMailbox(normalizeFolderSlug(view))
+    : c.req.query('folder') || 'INBOX';
 
+  // Nginx/OpenResty must forward each notification as it arrives.
+  c.header('X-Accel-Buffering', 'no');
   return streamSSE(c, async (stream) => {
-    const client = new ImapFlow({
+    const client = createImapClient({
       host: session.imapHost,
       port: session.imapPort,
-      secure: session.imapPort === 993,
-      auth: { user: session.email, pass: session.password },
-      logger: false,
+      user: session.email,
+      pass: session.password,
+    }, {
       disableAutoIdle: true,
       maxIdleTime: 25 * 60 * 1000,
     });

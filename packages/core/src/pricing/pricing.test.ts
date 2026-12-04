@@ -3,11 +3,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   PRICING,
+  resolveMailPricing,
   PLANS,
   PLAN_IDS,
   PRICING_LOCALES,
   CREDIT_PACKS,
   planLimits,
+  planServiceResources,
   planAllowsWorkload,
   planAllowsServices,
   planMonthlyCredits,
@@ -27,7 +29,9 @@ import {
   type PlanTierId,
   type PricingLocale,
 } from "./index";
-import { pricingCatalogSchema, pricingCopySchema } from "./schema";
+import { mailTierRecipients } from "../mail-server/managed-mail";
+import { pricingCatalogSchema, pricingCopySchema, planLimitsSchema } from "./schema";
+import { quoteCustomResources } from "./custom";
 import { RESOURCE_TIER_ORDER, RESOURCE_TIER_SPECS } from "../resources";
 
 const localesDir = fileURLToPath(new URL("./locales", import.meta.url));
@@ -51,6 +55,29 @@ function leafKeys(value: unknown, prefix = ""): string[] {
 }
 
 describe("pricing catalog (pricing.json)", () => {
+  it("prices one-time recipient packs separately from shared, relay and compute subscriptions", () => {
+    const catalog = resolveMailPricing();
+    expect(catalog.tiers.map(tier => [tier.monthlyCents, mailTierRecipients(tier, "mailboxes")]))
+      .toEqual([[300, 5000], [900, 40000], [1900, 100000], [4900, 300000]]);
+    expect(catalog.tiers.map(tier => [tier.sendingMonthlyCents, mailTierRecipients(tier, "sending")]))
+      .toEqual([[100, 5000], [500, 25000], [1500, 75000], [4000, 200000]]);
+    const packs = catalog.recipientPacks;
+    expect(packs.thousands.map(n => [n * 1000, n * packs.centsPerThousand]))
+      .toEqual([[2000, 100], [10000, 500], [50000, 2500]]);
+  });
+  it("rejects unfunded plan or top-up allowances and inherited retail capacity", () => {
+    const overfundedPlan = structuredClone(PRICING);
+    const metered = overfundedPlan.plans.find(plan => plan.id === "pro")!;
+    metered.billing.mode = "metered";
+    metered.billing.creditsPerCycle = 4001;
+    expect(pricingCatalogSchema.safeParse(overfundedPlan).success).toBe(false);
+    const overfundedPack = structuredClone(PRICING);
+    overfundedPack.creditPacks[0]!.creditsMilli = (overfundedPack.creditPacks[0]!.priceCents + 1) * 1000;
+    expect(pricingCatalogSchema.safeParse(overfundedPack).success).toBe(false);
+    const inherited = structuredClone(PRICING);
+    inherited.plans.find(plan => plan.id === "pro")!.billing.resourceLimits.max_total_vcpus = null;
+    expect(pricingCatalogSchema.safeParse(inherited).success).toBe(false);
+  });
   it("validates against the schema", () => {
     expect(() => pricingCatalogSchema.parse(JSON.parse(readFileSync(fileURLToPath(new URL("./pricing.json", import.meta.url)), "utf8")))).not.toThrow();
   });
@@ -59,17 +86,21 @@ describe("pricing catalog (pricing.json)", () => {
     // The union is hand-declared (a JSON import widens ids to `string`), so this
     // is the assertion that keeps type and data in lockstep. Adding a tier to
     // the JSON without the union means every exhaustive Record silently misses it.
-    const union: PlanTierId[] = ["free", "starter", "pro", "team", "enterprise"];
+    const union: PlanTierId[] = ["free", "hobby", "starter", "pro", "team", "enterprise"];
     expect(PRICING.plans.map((p) => p.id)).toEqual(union);
     expect(PLAN_IDS).toEqual(union);
   });
 
-  it("prices the published ladder: free, $10, $39, $99, custom", () => {
-    expect(PRICING.plans.map((p) => p.price.monthly)).toEqual([0, 1000, 3900, 9900, null]);
+  it("prices monthly compute from $12 and keeps management at $5", () => {
+    expect(PRICING.plans.map((p) => p.price.monthly)).toEqual([0, 1200, 2400, 4700, 11900, null]);
+    expect(PRICING.management.monthlyCents).toBe(500);
+    expect(PRICING.management.priorityMonthlyCents).toBe(2000);
+    expect(resolvePlan("hobby").support).toBe("email");
+    expect(resolvePlan("hobby").features).toContain("Email support");
   });
 
   it("ships exactly one popular tier", () => {
-    expect(PRICING.plans.filter((p) => p.popular).map((p) => p.id)).toEqual(["pro"]);
+    expect(PRICING.plans.filter((p) => p.popular).map((p) => p.id)).toEqual(["starter"]);
   });
 
   it("keeps prices monotonically increasing with the value ladder", () => {
@@ -77,13 +108,21 @@ describe("pricing catalog (pricing.json)", () => {
     const cents = paid.map((p) => p.price.monthly!);
     expect([...cents].sort((a, b) => a - b)).toEqual(cents);
     // Every allowance that is a number on both tiers must not shrink as price grows.
-    const dims = ["buildMinutesPerMonth", "runningServices", "maxProjects", "freeSubdomains"] as const;
+    const dims = ["buildMinutesPerMonth", "runningServices", "maxProjects", "freeSubdomains", "concurrentBuilds"] as const;
     for (let i = 1; i < paid.length; i++) {
       for (const dim of dims) {
         const lo = paid[i - 1]!.limits[dim];
         const hi = paid[i]!.limits[dim];
-        if (lo === null || hi === null) continue;
+        if (lo == null || hi == null) continue;
         expect(hi, `${paid[i]!.id}.${dim} must be >= ${paid[i - 1]!.id}.${dim}`).toBeGreaterThanOrEqual(lo);
+      }
+      // Disks cannot shrink: a paid upgrade must still accommodate every disk
+      // allowed by the previous tier, both per workspace and across the pool.
+      for (const dim of ["max_disk_gb", "max_total_disk_gb"] as const) {
+        const lo = paid[i - 1]!.billing.resourceLimits[dim];
+        const hi = paid[i]!.billing.resourceLimits[dim];
+        expect(hi ?? Infinity, `${paid[i]!.id}.${dim} cannot shrink on upgrade`)
+          .toBeGreaterThanOrEqual(lo ?? Infinity);
       }
     }
   });
@@ -119,14 +158,11 @@ describe("pricing catalog (pricing.json)", () => {
     expect(planMonthlyCredits("free")).toBe(0);
   });
 
-  it("never lets a count-bearing limit be 1", () => {
-    // The feature strings say "{maxProjects} projects" / "{runningServices}
-    // running services". A value of 1 renders "1 projects", and carrying a
-    // per-language plural system (Arabic alone has six forms) for one number is
-    // not worth it — so the catalog stays out of the singular instead.
+  it("uses singular service copy for the one-service Hobby allowance", () => {
     for (const plan of PRICING.plans) {
       expect(plan.limits.maxProjects, `${plan.id}.maxProjects`).not.toBe(1);
-      expect(plan.limits.runningServices, `${plan.id}.runningServices`).not.toBe(1);
+      if (plan.limits.runningServices === 1) expect(plan.features).toContain("oneRunningService");
+      else expect(plan.features).not.toContain("oneRunningService");
     }
   });
 
@@ -140,7 +176,9 @@ describe("pricing catalog (pricing.json)", () => {
       "services", // plan-guard: assertPlanAllowsServices
       "runningServices", // Oblien max_workspaces + plan-guard
       "maxProjects", // plan-guard: assertProjectQuota
-      "maxResourceTier", // Oblien max_vcpus/max_ram_mb/max_disk_gb
+      "concurrentBuilds", // cloud-build-queue admission
+      "maxResourceTier", // saved preset ceiling, plan-guard
+      "maxServiceResources", // explicit per-service CPU/RAM, plan-guard
       "computeMinutesPerMonth", // legacy display field, null on paid plans
       "buildMinutesPerMonth", // plan-guard: assertBuildMinutesAvailable
       "freeSubdomains", // plan-guard: assertFreeSubdomainQuota
@@ -166,9 +204,10 @@ describe("pricing catalog (pricing.json)", () => {
     for (const plan of PRICING.plans) expect(plan.limits.seats, plan.id).toBeNull();
   });
 
-  it("keeps annual hidden until it is published", () => {
-    expect(PRICING.annual.enabled).toBe(false);
-    for (const plan of PRICING.plans) expect(plan.price.annual, plan.id).toBeNull();
+  it("publishes annual totals separately from the monthly payment", () => {
+    expect(PRICING.annual.enabled).toBe(true);
+    expect(PRICING.plans.filter(p => p.price.monthly && !p.contactSales).map(p => [p.price.monthly, p.price.annual]))
+      .toEqual([[1200, 12000], [2400, 24000], [4700, 46800], [11900, 118800]]);
   });
 
   it("falls back to the most restrictive tier for an unknown plan id", () => {
@@ -190,23 +229,12 @@ describe("pricing catalog (pricing.json)", () => {
     }
   });
 
-  it("keeps paid allowances positive and gives an unsubscribed account zero", () => {
+  it("covers monthly capacity without granting a second credit allowance", () => {
     expect(planMonthlyCredits("free")).toBe(0);
-    for (const id of PLAN_IDS.filter(id => id !== "free")) {
-      const milli = planMonthlyCredits(id);
-      if (milli === null) continue; // enterprise: hand-granted
-      expect(milli, `${id} would be refused by toOblienCredits()`).toBeGreaterThan(0);
+    for (const id of ["hobby", "starter", "pro", "team"] as const) {
+      expect(resolvePlan(id)).toMatchObject({ billingMode: "monthly", monthlyCredits: null });
+      expect(PRICING.plans.find(plan => plan.id === id)!.billing.creditsPerCycle).toBe(0);
     }
-  });
-
-  it("uses the reseller's explicit credit allowance for each monthly cycle", () => {
-    for (const plan of PRICING.plans) {
-      const credits = plan.billing.creditsPerCycle;
-      expect(planMonthlyCredits(plan.id), plan.id).toBe(credits === null ? null : credits * 1000);
-    }
-    expect(planMonthlyCredits("starter")).toBe(1_200_000);
-    expect(planMonthlyCredits("pro")).toBe(3_000_000);
-    expect(planMonthlyCredits("team")).toBe(15_000_000);
   });
 
   it("defaults grace to zero without promising fixed runtime for metered credits", () => {
@@ -232,10 +260,11 @@ describe("pricing catalog (pricing.json)", () => {
     expect([...rates].sort((a, b) => a - b)).toEqual(rates);
   });
 
-  it("declares namespace count independently and inherits Oblien's VM capacity", () => {
-    expect(PLAN_IDS.map(id => PLANS[id].oblienLimits.max_workspaces)).toEqual([2, 5, 12, 52, null]);
-    for (const id of PLAN_IDS) {
-      expect(PLANS[id].oblienLimits).toMatchObject({ max_vcpus: null, max_ram_mb: null, max_disk_gb: null });
+  it("grants one managed server per retail subscription independently of the enterprise owner", () => {
+    expect(PLAN_IDS.map(id => PLANS[id].oblienLimits.max_workspaces)).toEqual([0, 1, 1, 1, 1, null]);
+    expect(["hobby", "starter", "pro", "team"].map(id => PLANS[id as PlanTierId].oblienLimits.max_total_vcpus)).toEqual([1, 2, 4, 8]);
+    for (const id of ["hobby", "starter", "pro", "team"] as const) {
+      expect(Object.values(PLANS[id].oblienLimits).every(value => Number.isInteger(value) && value! > 0)).toBe(true);
     }
   });
 
@@ -248,18 +277,76 @@ describe("pricing catalog (pricing.json)", () => {
     expect(PRICING.oblien.buildResources.diskGb).toBeGreaterThan(0);
   });
 
-  it("caps per-service power to a tier the deploy wizard can actually select", () => {
-    // The page used to advertise up to 64 vCPU while the picker topped out at 2,
-    // so nothing a customer read was choosable.
-    for (const id of PLAN_IDS) {
-      const tier = planLimits(id).maxResourceTier;
-      if (tier === null) continue;
-      expect(RESOURCE_TIER_ORDER, `${id} maxResourceTier`).toContain(tier);
+  it.each([
+    ["hobby", 1, 4096, 50], ["starter", 2, 8192, 128], ["pro", 4, 16384, 250], ["team", 8, 32768, 600],
+  ] as const)("allows one %s service the full workspace CPU and RAM pool", (id, cpuCores, memoryMb, diskGb) => {
+    const limits = planServiceResources(planLimits(id));
+    expect(limits).toEqual({ cpuCores, memoryMb });
+    expect(cpuCores).toBe(PLANS[id].oblienLimits.max_total_vcpus);
+    expect(cpuCores).toBe(PLANS[id].oblienLimits.max_vcpus);
+    expect(memoryMb).toBe(PLANS[id].oblienLimits.max_total_ram_mb);
+    expect(memoryMb).toBe(PLANS[id].oblienLimits.max_ram_mb);
+    expect(PLANS[id].oblienLimits.max_disk_gb).toBe(PLANS[id].oblienLimits.max_total_disk_gb);
+    expect(PLANS[id].oblienLimits.max_total_disk_gb).toBe(diskGb);
+    if (PLANS[id].availableForPurchase) {
+      expect(quoteCustomResources({ cpuCores, memoryMb, diskGb })).toMatchObject({
+        resources: { cpuCores, memoryMb, diskGb },
+        priceCents: PRICING.plans.find(plan => plan.id === id)!.price.monthly,
+      });
+    }
+    expect(resolvePlan(id).features).toContain(`Up to ${cpuCores} vCPU and ${memoryMb / 1024} GB RAM per app`);
+  });
+
+  it("offers the same entry pool through preset and custom checkout for either billing interval", () => {
+    expect(resolvePlan("hobby")).toMatchObject({
+      availableForPurchase: true,
+      price: { monthly: 1200, annual: 12000 },
+    });
+    expect(quoteCustomResources({ cpuCores: 1, memoryMb: 4096, diskGb: 50 })).toMatchObject({
+      basePlanTierId: "hobby",
+      priceCents: 1200,
+      resources: { cpuCores: 1, memoryMb: 4096, diskGb: 50 },
+    });
+  });
+
+  it.each(RESOURCE_TIER_ORDER)("retains a saved %s preset when no explicit ceiling was purchased", maxResourceTier => {
+    const { cpuCores, memoryMb } = RESOURCE_TIER_SPECS[maxResourceTier];
+    expect(planServiceResources({ maxResourceTier })).toEqual({ cpuCores, memoryMb });
+  });
+
+  it("resolves explicit limits independently of the preset, including uncapped contracts", () => {
+    expect(planServiceResources({ maxResourceTier: "xlarge", maxServiceResources: { cpuCores: 1, memoryMb: 3072 } }))
+      .toEqual({ cpuCores: 1, memoryMb: 3072 });
+    expect(planServiceResources({ maxResourceTier: "low", maxServiceResources: null })).toBeNull();
+    expect(planServiceResources({ maxResourceTier: null })).toBeNull();
+  });
+
+  it.each([
+    { cpuCores: 0, memoryMb: 1024 }, { cpuCores: 1, memoryMb: 0 },
+    { cpuCores: -1, memoryMb: 1024 }, { cpuCores: Infinity, memoryMb: 1024 },
+    { cpuCores: NaN, memoryMb: 1024 }, { cpuCores: 1, memoryMb: 1.5 },
+    { cpuCores: 1 }, { cpuCores: 1, memoryMb: 1024, diskMb: 8192 },
+  ])("rejects invalid saved service ceilings: %j", maxServiceResources => {
+    expect(planLimitsSchema.safeParse({ ...planLimits("starter"), maxServiceResources }).success).toBe(false);
+  });
+
+  it.each([null, undefined, { cpuCores: 3, memoryMb: 3072 }, { cpuCores: 1, memoryMb: 9216 }])(
+    "rejects new retail ceilings that are missing or exceed provider capacity: %j", maxServiceResources => {
+      const catalog = structuredClone(PRICING);
+      catalog.plans.find(plan => plan.id === "starter")!.limits.maxServiceResources = maxServiceResources;
+      expect(pricingCatalogSchema.safeParse(catalog).success).toBe(false);
+    },
+  );
+
+  it("includes builds on the server without inventing a fixed-minute allowance", () => {
+    for (const id of ["hobby", "starter", "pro", "team"] as const) {
+      expect(planLimits(id).buildMinutesPerMonth).toBeNull();
+      expect(resolvePlan(id).features).toContain("Builds share your server, with no monthly time cap");
     }
   });
 
   it("lets enterprise inherit all Oblien capacity dimensions", () => {
-    expect(PLANS.enterprise.oblienLimits).toEqual({ max_workspaces: null, max_vcpus: null, max_ram_mb: null, max_disk_gb: null });
+    expect(PLANS.enterprise.oblienLimits).toEqual({ max_workspaces: null, max_vcpus: null, max_ram_mb: null, max_disk_gb: null, max_total_vcpus: null, max_total_ram_mb: null, max_total_disk_gb: null });
   });
 
   it("marks enterprise as contact-sales and nothing else", () => {
@@ -298,34 +385,37 @@ describe("pricing catalog — schema rejects bad edits", () => {
     ).toBe(true);
   });
 
-  it("rejects paid offers without credits and invalid grace thresholds", () => {
-    expect(
-      mutate((c) => {
-        c.plans[1].billing.creditsPerCycle = null;
-      }),
-    ).toBe(false);
-    expect(
-      mutate((c) => {
-        c.plans[1].billing.creditsPerCycle = 0;
-      }),
-    ).toBe(false);
-    expect(
-      mutate((c) => {
-        c.plans[1].billing.overdraft = 60;
-      }),
-    ).toBe(false);
-    expect(
-      mutate((c) => {
-        c.plans[1].billing.overdraft = 60;
-        c.plans[1].billing.suspendThreshold = 60;
-      }),
-    ).toBe(true);
-    expect(
-      mutate((c) => {
-        c.annual.enabled = true;
-        c.plans[1].price.annual = 10000;
-      }),
-    ).toBe(false);
+  it("rejects a second credit allowance, grace or yearly billing on monthly capacity", () => {
+    for (const credits of [null, 400]) {
+      expect(mutate(c => { c.plans[1].billing.creditsPerCycle = credits; })).toBe(false);
+    }
+    expect(mutate(c => { c.plans[1].billing.creditsPerCycle = 0; })).toBe(true);
+    expect(mutate(c => {
+      c.plans[1].billing.overdraft = 60;
+      c.plans[1].billing.suspendThreshold = 60;
+    })).toBe(false);
+    expect(mutate(c => {
+      c.annual.enabled = true;
+      c.plans[1].price.annual = 5000;
+      c.plans[1].billing.yearlyCreditsPerCycle = 4000;
+    })).toBe(false);
+  });
+
+  it("retains validation of saved metered offers with a positive allowance and valid grace", () => {
+    const metered = (c: any) => {
+      c.plans[1].billing.mode = "metered";
+      c.plans[1].billing.creditsPerCycle = 400;
+      c.plans[1].billing.yearlyCreditsPerCycle = 4000;
+    };
+    for (const credits of [null, 0]) {
+      expect(mutate(c => { metered(c); c.plans[1].billing.creditsPerCycle = credits; })).toBe(false);
+    }
+    expect(mutate(c => { metered(c); c.plans[1].billing.overdraft = 60; })).toBe(false);
+    expect(mutate(c => {
+      metered(c);
+      c.plans[1].billing.overdraft = 60;
+      c.plans[1].billing.suspendThreshold = 60;
+    })).toBe(true);
   });
 
   it("rejects a tier that is neither priced nor contact-sales", () => {
@@ -539,7 +629,7 @@ describe("pricing copy (locales/*.json)", () => {
     // every competitor's German or French pricing page does, so an identical
     // plans.*.name is the intended state there — not pasted copy. A locale that
     // does localize the name (ar) still passes; this only stops the false alarm.
-    const isPlanName = (key: string) => /^plans\.[^.]+\.name$/.test(key);
+    const isPlanName = (key: string) => /^(?:plans|mailPlans)\.[^.]+\.name$/.test(key);
     const flat = (obj: unknown, prefix = ""): Record<string, string> => {
       if (obj === null || typeof obj !== "object") return prefix ? { [prefix]: String(obj) } : {};
       return Object.entries(obj as Record<string, unknown>).reduce<Record<string, string>>((acc, [k, v]) => {
@@ -570,22 +660,25 @@ describe("pricing resolution", () => {
     expect(free.features.join(" ")).not.toMatch(/\{[a-z]/i);
   });
 
-  it("formats large counts for the locale", () => {
-    expect(resolvePlan("team", "en").features).toContain("36,000 build minutes per month");
+  it("formats capacity and metered pack counts for the locale", () => {
+    expect(resolvePlan("team", "en").features).toContain("CPU, RAM and storage covered for the paid period");
     // Arabic is pinned to Latin numerals so a price stays legible.
-    expect(resolvePlan("team", "ar").features.join(" ")).toMatch(/36,000/);
+    expect(resolvePlan("team", "ar").features.join(" ")).toMatch(/600/);
+    expect(resolveCreditPacks("ar").find(pack => pack.id === "pack_1700")!.name).toMatch(/1,700/);
   });
 
   it("differentiates tiers on usage and size, not on capability", () => {
     // The point of the model: above free, what separates two tiers is FIVE numbers
     // and a support level. A tier that gained a capability bullet the tier below
     // lacks would be the regression this locks out.
-    for (const id of ["starter", "pro", "team"] as const) {
+    for (const id of ["hobby", "starter", "pro", "team"] as const) {
       const words = resolvePlan(id, "en").features.join(" ");
       expect(words, `${id} must not convert credits into fixed runtime`).not.toMatch(
         /compute minutes/,
       );
-      expect(words, `${id} must quote build minutes`).toMatch(/build minutes/);
+      expect(words, `${id} must explain paid coverage`).toMatch(/covered for the paid period/);
+      expect(words).not.toMatch(/usage credits|top-ups/);
+      expect(words).not.toMatch(/build minutes/);
       expect(words, `${id} must quote a machine size`).toMatch(/vCPU/);
       // Nothing that reads as a paywall on something every tier already has.
       expect(words, `${id} must not gate the audit log`).not.toMatch(/audit/i);
@@ -650,7 +743,7 @@ describe("pricing resolution", () => {
   });
 
   it("describes top-ups as metered credits without a fixed runtime promise", () => {
-    const small = resolveCreditPacks("en").find((pack) => pack.id === "pack_5k")!;
+    const small = resolveCreditPacks("en").find((pack) => pack.id === "pack_400")!;
     expect(small.explains).toBe(
       "Applied to metered Cloud usage; duration depends on your workload.",
     );
@@ -661,11 +754,11 @@ describe("pricing resolution", () => {
       }
     }
     expect(resolveCreditPacks("en").map((pack) => pack.name)).toEqual([
-      "5,000 credits",
-      "25,000 credits",
-      "100,000 credits",
+      "400 credits",
+      "1,700 credits",
+      "4,500 credits",
     ]);
-    expect(CREDIT_PACKS[0]!.credits_milli).toBe(5_000_000);
+    expect(CREDIT_PACKS[0]!.credits_milli).toBe(400_000);
   });
 
   it("narrows locale-ish input to a supported locale", () => {
@@ -719,34 +812,45 @@ describe("stripe price ids", () => {
   it("reports every unconfigured purchasable price, with the env var to set", () => {
     const missing = withEnv(
       {
+        STRIPE_PRICE_HOBBY_MONTHLY: undefined,
         STRIPE_PRICE_STARTER_MONTHLY: undefined,
         STRIPE_PRICE_PRO_MONTHLY: undefined,
         STRIPE_PRICE_TEAM_MONTHLY: undefined,
-        STRIPE_PRICE_PACK_5K: undefined,
-        STRIPE_PRICE_PACK_25K: undefined,
-        STRIPE_PRICE_PACK_100K: undefined,
+        STRIPE_PRICE_PACK_400: undefined,
+        STRIPE_PRICE_PACK_1700: undefined,
+        STRIPE_PRICE_PACK_4500: undefined,
       },
       () => validatePlanPriceIds().missing,
     );
     expect(missing).toEqual([
+      "hobby.monthly (STRIPE_PRICE_HOBBY_MONTHLY)",
+      "hobby.annual (STRIPE_PRICE_HOBBY_ANNUAL)",
       "starter.monthly (STRIPE_PRICE_STARTER_MONTHLY)",
+      "starter.annual (STRIPE_PRICE_STARTER_ANNUAL)",
       "pro.monthly (STRIPE_PRICE_PRO_MONTHLY)",
+      "pro.annual (STRIPE_PRICE_PRO_ANNUAL)",
       "team.monthly (STRIPE_PRICE_TEAM_MONTHLY)",
-      "pack_5k (STRIPE_PRICE_PACK_5K)",
-      "pack_25k (STRIPE_PRICE_PACK_25K)",
-      "pack_100k (STRIPE_PRICE_PACK_100K)",
+      "team.annual (STRIPE_PRICE_TEAM_ANNUAL)",
+      "pack_400 (STRIPE_PRICE_PACK_400)",
+      "pack_1700 (STRIPE_PRICE_PACK_1700)",
+      "pack_4500 (STRIPE_PRICE_PACK_4500)",
     ]);
   });
 
-  it("does not demand an annual price id while annual is unpublished", () => {
+  it("resolves all published annual and monthly Stripe price identifiers", () => {
     const missing = withEnv(
       {
+        STRIPE_PRICE_HOBBY_MONTHLY: "p0",
+        STRIPE_PRICE_HOBBY_ANNUAL: "y0",
         STRIPE_PRICE_STARTER_MONTHLY: "p1",
+        STRIPE_PRICE_STARTER_ANNUAL: "y1",
         STRIPE_PRICE_PRO_MONTHLY: "p2",
+        STRIPE_PRICE_PRO_ANNUAL: "y2",
         STRIPE_PRICE_TEAM_MONTHLY: "p3",
-        STRIPE_PRICE_PACK_5K: "p4",
-        STRIPE_PRICE_PACK_25K: "p5",
-        STRIPE_PRICE_PACK_100K: "p6",
+        STRIPE_PRICE_TEAM_ANNUAL: "y3",
+        STRIPE_PRICE_PACK_400: "p4",
+        STRIPE_PRICE_PACK_1700: "p5",
+        STRIPE_PRICE_PACK_4500: "p6",
       },
       () => validatePlanPriceIds().missing,
     );
@@ -754,17 +858,17 @@ describe("stripe price ids", () => {
   });
 
   it("resolves a pack price id by pack id", () => {
-    withEnv({ STRIPE_PRICE_PACK_25K: "price_pack_x" }, () => {
-      expect(resolveCreditPackPriceId("pack_25k")).toBe("price_pack_x");
+    withEnv({ STRIPE_PRICE_PACK_1700: "price_pack_x" }, () => {
+      expect(resolveCreditPackPriceId("pack_1700")).toBe("price_pack_x");
     });
     expect(resolveCreditPackPriceId("pack_nope")).toBeNull();
   });
 });
 
 describe("locale coverage matches the dashboard", () => {
-  it("covers exactly the dashboard's 9 locales", () => {
+  it("covers exactly the dashboard's 10 locales", () => {
     // Divergence would show a translated dashboard next to English prices.
-    expect([...PRICING_LOCALES].sort()).toEqual(["ar", "de", "en", "es", "fr", "ja", "pt", "tr", "zh"]);
+    expect([...PRICING_LOCALES].sort()).toEqual(["ar", "de", "en", "es", "fr", "ja", "pt", "ru", "tr", "zh"]);
   });
 });
 

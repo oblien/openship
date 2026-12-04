@@ -25,7 +25,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * edit surface can prefill from the server and never be silently defaulted.
  */
 
-import { useMemo, useReducer, useState } from "react";
+import { useCallback, useMemo, useReducer, useState } from "react";
 import { AccessControlEditor } from "@/components/permissions/AccessControlEditor";
 import {
   reduceSelection,
@@ -59,7 +59,12 @@ export function AccessEditorModal({
   initial: PickerGrant[];
   availableTypes?: ResourceType[];
   saveLabel?: string;
-  show?: { templates?: boolean; readOnlySwitch?: boolean; createCapability?: boolean };
+  show?: {
+    templates?: boolean;
+    readOnlySwitch?: boolean;
+    createCapability?: boolean;
+    capabilities?: boolean;
+  };
   suppressWildcardTypes?: ResourceType[];
   /** Called with the final selection. Throw to keep the modal open. */
   onSave: (grants: PickerGrant[]) => Promise<void> | void;
@@ -69,7 +74,7 @@ export function AccessEditorModal({
   const [saving, setSaving] = useState(false);
   const [labels, setLabels] = useState<ReadonlyMap<string, string>>(new Map());
 
-  const ctx = useMemo<TemplateContext>(() => ({ githubAccounts: [] }), []);
+  const ctx = useMemo<TemplateContext>(() => ({ gitAccounts: [] }), []);
   const [selection, dispatch] = useReducer(
     (state: AccessSelection, action: ScopeAction) => reduceSelection(state, action, ctx),
     initial,
@@ -79,13 +84,14 @@ export function AccessEditorModal({
     (grants): AccessSelection => ({ grants, readOnly: false, template: "custom" }),
   );
 
-  const onCatalogLoaded = (type: ResourceType, entries: CatalogEntry[]) => {
+  // ResourcePicker reloads when this callback changes; label updates must not restart its fetch.
+  const onCatalogLoaded = useCallback((type: ResourceType, entries: CatalogEntry[]) => {
     setLabels((prev) => {
       const next = new Map(prev);
       for (const e of entries) next.set(`${type} ${e.id}`, e.label);
       return next;
     });
-  };
+  }, []);
 
   const handleSave = async () => {
     setSaving(true);

@@ -9,8 +9,9 @@ import ComposeDeploymentProcessing from "./compose/ComposeDeploymentProcessing";
 import DeploymentProcessing from "./DeploymentProcessing";
 
 const mocks = vi.hoisted(() => ({
-  info: vi.fn(), push: vi.fn(), stop: vi.fn(), ready: vi.fn(), respond: vi.fn(),
+  info: vi.fn(), containers: vi.fn(), push: vi.fn(), stop: vi.fn(), ready: vi.fn(), respond: vi.fn(),
   showModal: vi.fn(), hideModal: vi.fn(), showToast: vi.fn(), pricing: vi.fn(),
+  portReview: vi.fn((_props: unknown) => null),
 }));
 let deployment: Pick<DeploymentContextType, "config" | "state" | "deploymentStatus" | "stopDeployment" | "onTerminalReady" | "respondToPrompt" | "steps" | "terminalRef">;
 vi.mock("@/context/DeploymentContext", () => ({ useDeployment: () => deployment }));
@@ -21,8 +22,13 @@ vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: mocks.s
 vi.mock("@/hooks/useCloudDeployPricing", () => ({ useCloudDeployPricing: () => mocks.pricing }));
 vi.mock("@/hooks/useProjectEndpoints", () => ({ invalidateProjectCaches: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
-vi.mock("@/lib/api", () => ({ projectsApi: { getInfo: mocks.info }, deployApi: {} }));
-vi.mock("./PortAdvisoryModal", () => ({ PortAdvisoryModal: () => null }));
+vi.mock("@/lib/api", () => ({ projectsApi: { getInfo: mocks.info }, deployApi: {},
+  servicesApi: { containers: mocks.containers },
+  getApiErrorMessage: (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback,
+}));
+vi.mock("./PortAdvisoryModal", () => ({
+  PortAdvisoryModal: (props: unknown) => mocks.portReview(props),
+}));
 vi.mock("@/components/i18n-provider", () => ({
   useI18n: () => ({ t: baseDictionary }),
   interpolate: (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? key),
@@ -110,6 +116,188 @@ function panel() { return host.querySelector<HTMLElement>('[role="tabpanel"][ari
 async function select(label: string) { await act(async () => tab(label).click()); }
 
 describe("build pages", () => {
+  it("updates the deployment header after a startup health warning is verified as recovered", async () => {
+    deployment.state.warningMessage = "api: healthcheck has not reported healthy yet";
+    mocks.info.mockResolvedValue({ data: { project: { activeDeploymentId: deployment.state.deploymentId } } });
+    mocks.containers.mockResolvedValue({ containers: [{ serviceId: "svc-api", serviceName: "api", containerId: "api-container", status: "running", health: "healthy" }] });
+    await render();
+    expect(host.querySelector("header [role=status]")?.textContent).toBe(copy.status.ready);
+    expect(host.querySelector("details")?.textContent).toContain(deployment.state.warningMessage);
+    expect(redeploy).not.toHaveBeenCalled();
+    expect(mocks.stop).not.toHaveBeenCalled();
+  });
+  it("defers port review until the partial deployment decision has been resolved", async () => {
+    deployment.state.decisionPending = true;
+    deployment.state.portCheck = [
+      { port: 4010, serviceId: "svc-api", checked: true, listening: true, loopbackOnly: true },
+    ];
+    await render();
+    expect(mocks.portReview).not.toHaveBeenCalled();
+
+    deployment.state.decisionPending = false;
+    await render();
+    expect(mocks.portReview).toHaveBeenCalledWith(
+      expect.objectContaining({ checks: deployment.state.portCheck }),
+    );
+  });
+
+  it.each([true, false])(
+    "shows Action required for a loopback bind without holding the live deployment (Compose: %s)",
+    async (compose) => {
+      deployment.state.portCheck = [
+        { port: 4010, serviceId: "svc-api", checked: true, listening: true, loopbackOnly: true },
+      ];
+      await render(compose);
+
+      expect(host.querySelector("header [role=status]")?.textContent).toBe(
+        composeCopy.title.actionRequired,
+      );
+      expect(mocks.showModal).not.toHaveBeenCalled();
+      expect(mocks.stop).not.toHaveBeenCalled();
+      expect(redeploy).not.toHaveBeenCalled();
+      expect(deployment.state.decisionPending).toBe(false);
+      expect(deployment.state.deploymentSuccess).toBe(true);
+
+      deployment.state.portCheckSkipped = [compose ? "svc-api" : 4010];
+      await render(compose);
+      expect(host.querySelector("header [role=status]")?.textContent).toBe(copy.status.ready);
+    },
+  );
+
+  it.each([true, false])(
+    "keeps a failed-backup decision usable through a network error and closes it on replacement or completion (Compose: %s)",
+    async (compose) => {
+      deployment.deploymentStatus = "building";
+      deployment.state.deploymentSuccess = false;
+      deployment.state.pendingPrompt = {
+        promptId: "backup:1",
+        title: "Pre-deploy backup failed",
+        message: "The new release has not started.",
+        actions: [
+          { id: "retry:1", label: "Retry backup", variant: "primary" },
+          { id: "skip:1", label: "Continue without backup", variant: "danger" },
+          { id: "stop:1", label: "Stop deployment", variant: "secondary" },
+        ],
+        details: { backupErrors: ["postgres: dump interrupted"] },
+      };
+      mocks.showModal.mockReturnValueOnce("backup-modal-1").mockReturnValueOnce("backup-modal-2");
+      await render(compose);
+      expect(mocks.showModal).toHaveBeenCalledOnce();
+      expect(mocks.showModal.mock.calls[0]![0]).toMatchObject({
+        closable: false,
+        showCloseButton: false,
+      });
+      const dialog = document.createElement("div");
+      document.body.append(dialog);
+      const dialogRoot = createRoot(dialog);
+      try {
+        await act(async () => dialogRoot.render(mocks.showModal.mock.calls[0]![0].customContent));
+        const buttons = [...dialog.querySelectorAll<HTMLButtonElement>("button")];
+        expect(buttons.map((button) => button.textContent)).toEqual([
+          "Retry backup",
+          "Continue without backup",
+          "Stop deployment",
+        ]);
+        expect(dialog.textContent).toContain("postgres: dump interrupted");
+        expect(dialog.textContent).not.toContain(copy.promptDetails.sites.warningsTitle);
+        expect(document.activeElement).toBe(buttons[0]);
+        await act(async () =>
+          buttons[0]!.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Tab",
+              shiftKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        );
+        expect(document.activeElement).toBe(buttons[2]);
+        await act(async () =>
+          buttons[2]!.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
+          ),
+        );
+        expect(document.activeElement).toBe(buttons[0]);
+        mocks.respond.mockRejectedValueOnce(new Error("Connection interrupted"));
+        await act(async () => buttons[0]!.click());
+        expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+          "Connection interrupted",
+        );
+        expect(buttons.every((button) => !button.disabled)).toBe(true);
+        expect(mocks.hideModal).not.toHaveBeenCalled();
+
+        let finishResponse!: () => void;
+        mocks.respond.mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              finishResponse = resolve;
+            }),
+        );
+        await act(async () => {
+          buttons[0]!.click();
+          buttons[0]!.click();
+        });
+        expect(mocks.respond).toHaveBeenCalledTimes(2); // the failed request + one retry
+        expect(buttons.every((button) => button.disabled)).toBe(true);
+        expect(mocks.hideModal).not.toHaveBeenCalled();
+        await act(async () => finishResponse());
+
+        deployment.state.pendingPrompt = {
+          ...deployment.state.pendingPrompt,
+          promptId: "backup:2",
+        };
+        await render(compose);
+        expect(mocks.hideModal).toHaveBeenCalledWith("backup-modal-1");
+        expect(mocks.showModal).toHaveBeenCalledTimes(2);
+        deployment.deploymentStatus = "failed";
+        await render(compose);
+        expect(mocks.hideModal).toHaveBeenCalledWith("backup-modal-2");
+      } finally {
+        await act(async () => dialogRoot.unmount());
+        dialog.remove();
+      }
+    },
+  );
+
+  it("offers the exact available host port without changing it on display or refresh", async () => {
+    deployment.deploymentStatus = "deploying";
+    deployment.state.pendingPrompt = {
+      promptId: "port_in_use:20001",
+      title: "Port In Use",
+      message:
+        "Port 20001 is occupied by openship-clincai-api. Port 20002 is available. Using it keeps the existing service running and saves the new host port for future deployments.",
+      actions: [
+        { id: "use_port:20002", label: "Use port 20002", variant: "primary" },
+        { id: "free_port", label: "Stop OpenShip Container & Continue", variant: "danger" },
+        { id: "abort", label: "Cancel Deploy", variant: "secondary" },
+      ],
+      details: { port: 20001, alternativePort: 20002, containerName: "openship-clincai-api" },
+    };
+    await render(false);
+    expect(mocks.respond).not.toHaveBeenCalled();
+    const dialog = document.createElement("div");
+    document.body.append(dialog);
+    const dialogRoot = createRoot(dialog);
+    try {
+      await act(async () => dialogRoot.render(mocks.showModal.mock.calls[0]![0].customContent));
+      const buttons = [...dialog.querySelectorAll<HTMLButtonElement>("button")];
+      expect(buttons.map((button) => button.textContent)).toEqual([
+        "Use port 20002",
+        "Stop OpenShip Container & Continue",
+        "Cancel Deploy",
+      ]);
+      expect(document.activeElement).toBe(buttons[0]);
+      expect(dialog.textContent).toContain("openship-clincai-api");
+      await render(false);
+      expect(mocks.respond).not.toHaveBeenCalled();
+      await act(async () => buttons[0]!.click());
+      expect(mocks.respond).toHaveBeenCalledExactlyOnceWith("use_port:20002");
+    } finally {
+      await act(async () => dialogRoot.unmount());
+      dialog.remove();
+    }
+  });
+
   it.each([true, false])("uses one shared header and action set (Compose: %s)", async compose => {
     if (!compose) {
       deployment.config.projectType = "app";

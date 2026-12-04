@@ -197,6 +197,38 @@ describe("cloudflareDnsProvider", () => {
   });
 
   describe("upsertRecord", () => {
+    it.each(["token", '"token"'])("creates a quoted TXT value from %s", async (content) => {
+      let posted: Record<string, unknown> | null = null;
+      global.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posted = JSON.parse(init.body as string) as Record<string, unknown>;
+          return cfOk(record({ type: "TXT", ...posted }));
+        }
+        return cfOk([]);
+      });
+      await cloudflareDnsProvider.upsertRecord({ apiToken: "t" }, "zone_123", {
+        type: "TXT", name: "_openship-challenge.app.example.com", content,
+      });
+      expect(posted).toMatchObject({ content: '"token"', comment: OPENSHIP_RECORD_COMMENT });
+    });
+
+    it("repairs an unquoted TXT record once and leaves the resulting record in sync", async () => {
+      let current = record({ type: "TXT", name: "_openship-challenge.app.example.com", content: "token" });
+      const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          current = { ...current, ...JSON.parse(init.body as string) };
+          return cfOk(current);
+        }
+        return cfOk([current]);
+      });
+      global.fetch = fetchMock;
+      const input = { type: "TXT" as const, name: current.name, content: "token" };
+      await cloudflareDnsProvider.upsertRecord({ apiToken: "t" }, "zone_123", input);
+      await cloudflareDnsProvider.upsertRecord({ apiToken: "t" }, "zone_123", input);
+      expect(current.content).toBe('"token"');
+      expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
+    });
+
     it("creates when nothing exists, stamping the ownership marker", async () => {
       let posted: Record<string, unknown> | null = null;
       global.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
@@ -215,6 +247,28 @@ describe("cloudflareDnsProvider", () => {
 
       expect(result.id).toBe("rec_new");
       expect(posted).toMatchObject({ comment: OPENSHIP_RECORD_COMMENT, ttl: 1, proxied: false });
+    });
+
+    it("appends a namespace proof beside another and reuses the exact value on retry", async () => {
+      const name = "_opsh.example.com";
+      const stored = [record({ id: "first", type: "TXT", name, content: '"verify=first"' })];
+      const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          const body = JSON.parse(init.body as string);
+          const next = record({ ...body, id: "second" });
+          stored.push(next);
+          return cfOk(next);
+        }
+        return cfOk(stored);
+      });
+      global.fetch = fetchMock;
+      const input = { type: "TXT", name, content: "verify=second", append: true } as const;
+
+      await cloudflareDnsProvider.upsertRecord({ apiToken: "t" }, "zone_123", input);
+      await cloudflareDnsProvider.upsertRecord({ apiToken: "t" }, "zone_123", input);
+
+      expect(stored.map(({ content }) => content)).toEqual(['"verify=first"', '"verify=second"']);
+      expect(fetchMock.mock.calls.map(([, init]) => init?.method).filter(method => method && method !== "GET")).toEqual(["POST"]);
     });
 
     it("updates in place when one record already matches", async () => {

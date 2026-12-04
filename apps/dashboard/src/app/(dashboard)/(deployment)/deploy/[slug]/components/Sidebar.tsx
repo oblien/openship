@@ -1,13 +1,19 @@
 "use client";
+import { useGit } from "@/context/GitContext";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback } from "react";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { RepositoryBranchSelect } from "@/components/github/RepositoryBranchSelect";
 import DropdownMenu from "@/components/ui/DropdownMenu";
+import { Button } from "@/components/ui/button";
 import DomainSettings from "./DomainSettings";
+import { MonorepoDomains } from "@/components/import-project/MonorepoDomains";
 import BuildSummary from "./BuildSummary";
+import type { ServerSelection } from "@/components/shared/ServerSelector";
+import { DeployButton } from "./DeployButton";
 import { LocalDeployComingSoonModal } from "@/components/LocalDeployComingSoonModal";
 import { useLocalDeployGate } from "@/hooks/useLocalDeployGate";
 import DnsRecordsModal from "@/components/domains/DnsRecordsModal";
@@ -25,7 +31,7 @@ import { canUseCloudConnection, usePlatform } from "@/context/PlatformContext";
 import { useModal } from "@/context/ModalContext";
 import { useRouter, useSearchParams } from "next/navigation";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
-import { projectsApi, githubApi, getApiErrorMessage } from "@/lib/api";
+import { projectsApi, getApiErrorMessage } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
 import { attachDeploymentDomainIds, deploymentDnsTargets } from "@/lib/deployment-dns";
 
@@ -152,7 +158,7 @@ const ComposeChecklist: React.FC = () => {
 
 // ─── Sidebar ─────────────────────────────────────────────────────────────────
 
-const Sidebar: React.FC = () => {
+const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerSelection }> = ({ destinationReady, reviewDestination }) => {
   const { config, state, updateConfig, startDeployment, rescanWithBranch, isRescanning } =
     useDeployment();
   const { t } = useI18n();
@@ -177,13 +183,14 @@ const Sidebar: React.FC = () => {
   // Copy a ready-to-run `git clone` command with a short-lived GitHub App
   // installation token. Cloud / GitHub-App mode only — surfaces a clear
   // message otherwise (the backend 409s in gh-CLI / PAT mode).
+  const { cloneCommand, icon, definition } = useGit(config.owner && config.owner !== "local" && config.repo && !config.isApp && !config.localPath && !config.uploadSessionId ? config.gitProvider : undefined);
   const handleCopyCloneToken = useCallback(async () => {
-    if (!config.owner || !config.repo || config.owner === "local") {
+    if (!cloneCommand || !config.owner || !config.repo || config.owner === "local") {
       showToast(t.deploy.sidebar.cloneTokenNoRepo, "error", t.deploy.sidebar.cloneTokenTitle);
       return;
     }
     try {
-      const { command } = await githubApi.getCloneToken(config.owner, config.repo);
+      const command = await cloneCommand(config.owner, config.repo);
       await navigator.clipboard.writeText(command);
       showToast(
         t.deploy.sidebar.cloneTokenCopied,
@@ -193,7 +200,7 @@ const Sidebar: React.FC = () => {
     } catch (err) {
       showToast(getApiErrorMessage(err, t.deploy.sidebar.cloneTokenFailed), "error", t.deploy.sidebar.cloneTokenTitle);
     }
-  }, [config.owner, config.repo, showToast, t]);
+  }, [cloneCommand, config.owner, config.repo, showToast, t]);
   const canConnectCloud = canUseCloudConnection({ selfHosted, deployMode });
   // Clone-strategy gate - only meaningful for self-hosted server deploys
   // where we need to pick how the repo gets cloned on the remote (local
@@ -223,19 +230,21 @@ const Sidebar: React.FC = () => {
   }, [startDeployment, router]);
 
   const continueDeploy = useCallback(async (overrides?: { buildStrategy?: BuildStrategy }) => {
-    // Pre-deploy DNS gate (self-hosted custom domain): surface the records to add
-    // BEFORE the deploy so DNS is pointed when the first-deploy SSL attempt runs.
+    // Pre-deploy DNS gate: new hostnames and changed destinations need setup;
+    // unchanged routes on an existing deployment do not.
     // A failed attempt just marks the domain Action Required — never blocks the
     // deploy. Informational-blocking: Deploy proceeds, Cancel aborts.
-    let dnsTargets = selfHosted ? deploymentDnsTargets(config) : [];
+    let dnsTargets = deploymentDnsTargets(config);
+    if (dnsTargets.length > 0 && config.projectId) {
+      const projectInfo = await projectsApi.getInfo(config.projectId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/(deployment)/deploy/[slug]/components/Sidebar"); return null; });
+      const domainRows = Array.isArray(projectInfo?.data?.project?.domains)
+        ? projectInfo.data.project.domains
+        : [];
+      dnsTargets = attachDeploymentDomainIds(
+        deploymentDnsTargets(config, projectInfo?.data?.project), domainRows,
+      );
+    }
     if (dnsTargets.length > 0) {
-      if (config.projectId) {
-        const projectInfo = await projectsApi.getInfo(config.projectId).catch(() => null);
-        const domainRows = Array.isArray(projectInfo?.data?.project?.domains)
-          ? projectInfo.data.project.domains
-          : [];
-        dnsTargets = attachDeploymentDomainIds(dnsTargets, domainRows);
-      }
       let modalId = "";
       modalId = showModal({
         customContent: (
@@ -249,14 +258,17 @@ const Sidebar: React.FC = () => {
             onCancel={() => hideModal(modalId)}
           />
         ),
+        width: "100%",
         maxWidth: "560px",
+        showCloseButton: false,
       });
       return;
     }
     await doDeploy(overrides);
-  }, [doDeploy, selfHosted, config, showModal, hideModal]);
+  }, [doDeploy, config, showModal, hideModal]);
 
   const handleDeploy = useCallback(async () => {
+    if (!destinationReady) return;
     // TODO: temporary desktop gate (useLocalDeployGate). Desktop mode controls
     // remote servers; the workload can't run on this machine yet. Scoped to NEW
     // projects on purpose — a project that already lives locally stays fully
@@ -315,10 +327,17 @@ const Sidebar: React.FC = () => {
 
     if (
       !isServices &&
-      !config.noPublicRoute &&
+      (!config.noPublicRoute ||
+        (config.projectType === "monorepo" && config.serviceDeploymentMode !== "single")) &&
       canConnectCloud &&
       config.deployTarget !== "cloud" &&
-      publicEndpointsNeedCloud(config.publicEndpoints)
+      publicEndpointsNeedCloud(
+        config.projectType === "monorepo" && config.serviceDeploymentMode !== "single"
+          ? (config.monorepoApps ?? [])
+              .filter((app) => app.enabled && app.exposed !== false)
+              .flatMap((app) => app.publicEndpoints)
+          : config.publicEndpoints,
+      )
     ) {
       if (!(await requireCloud("managed-project-domain", { domain: baseDomain }))) return;
     }
@@ -375,17 +394,48 @@ const Sidebar: React.FC = () => {
       return;
     }
 
-    await continueDeploy(buildStrategyOverride ? { buildStrategy: buildStrategyOverride } : undefined);
-  }, [baseDomain, canConnectCloud, cloneGate.preference, config.buildStrategy, config.deployTarget, config.owner, config.projectId, config.serverId, config.publicEndpoints, config.services, continueDeploy, hideModal, isServices, localDeployGate, requireCloud, selfHosted, showModal, showToast, updateConfig, t]);
+    await continueDeploy(
+      buildStrategyOverride ? { buildStrategy: buildStrategyOverride } : undefined,
+    );
+  }, [
+    baseDomain,
+    canConnectCloud,
+    cloneGate.preference,
+    config.buildStrategy,
+    config.deployTarget,
+    config.owner,
+    config.projectId,
+    config.serverId,
+    config.publicEndpoints,
+    config.services,
+    config.monorepoApps,
+    config.projectType,
+    config.serviceDeploymentMode,
+    config.noPublicRoute,
+    continueDeploy,
+    destinationReady,
+    hideModal,
+    isServices,
+    localDeployGate,
+    requireCloud,
+    selfHosted,
+    showModal,
+    showToast,
+    updateConfig,
+    t,
+  ]);
 
   // Edit mode (opened from project Settings with ?mode=config): the
   // finish button SAVES the config to the project and returns — no deploy, no
   // deploy gates (cloud/clone/domain checks are deploy concerns). Deploying is
   // the separate "Redeploy" action on the project page.
   const searchParams = useSearchParams();
-  const isConfigMode = searchParams.get("mode") === "config";
+  const isConfigMode = searchParams.get("mode") === "config" && Boolean(config.projectId);
   const [isSaving, setIsSaving] = React.useState(false);
+  const saveInFlight = React.useRef(false);
   const handleSave = useCallback(async () => {
+    if (!destinationReady || isRescanning || saveInFlight.current) return;
+    saveInFlight.current = true;
     setIsSaving(true);
     try {
       const projectId = await startDeployment({ saveConfigOnly: true });
@@ -396,9 +446,16 @@ const Sidebar: React.FC = () => {
         router.push(`/projects/${projectId}/advanced`);
       }
     } finally {
+      saveInFlight.current = false;
       setIsSaving(false);
     }
-  }, [startDeployment, router]);
+  }, [startDeployment, router, destinationReady, isRescanning]);
+
+  const handleCancel = () => {
+    if (saveInFlight.current || isRescanning || !config.projectId) return;
+    // Leaving the wizard unmounts its draft provider; no save or deploy is sent.
+    router.push(`/projects/${config.projectId}/advanced`);
+  };
 
   return (
     <div className="lg:sticky lg:top-6 h-fit space-y-4">
@@ -411,11 +468,11 @@ const Sidebar: React.FC = () => {
         </div>
         <div className="p-4 pt-3">
           <div className="flex items-center gap-3">
-            <UiIcon name="github" className="size-4 text-muted-foreground shrink-0" />
+            <UiIcon name={icon} className="size-4 text-muted-foreground shrink-0" />
             <div className="flex-1 min-w-0">
               {config.owner && config.owner !== "local" && config.repo ? (
                 <a
-                  href={`https://github.com/${config.owner}/${config.repo}`}
+                  href={`${definition.webBaseUrl}/${config.owner.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(config.repo)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   title={`${config.owner}/${config.repo}`}
@@ -430,7 +487,7 @@ const Sidebar: React.FC = () => {
                 </p>
               )}
             </div>
-            {config.owner && config.owner !== "local" && config.repo && (
+            {cloneCommand && config.owner && config.owner !== "local" && config.repo && (
               <DropdownMenu
                 align="right"
                 triggerClassName="p-1.5 -me-1 rounded-lg text-muted-foreground hover:bg-muted transition-colors"
@@ -448,8 +505,10 @@ const Sidebar: React.FC = () => {
           {config.branches.length > 0 && (
             <div className="mt-3">
               <RepositoryBranchSelect
+                provider={config.gitProvider}
                 owner={config.owner}
                 repo={config.repo}
+                serverId={config.serverId}
                 projectId={config.projectId}
                 value={config.branch}
                 onChange={(val) => void handleBranchChange(val)}
@@ -490,17 +549,13 @@ const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      {/* Domain - per-service for compose, checklist for others.
-          Monorepo flows through the single-app DomainSettings: its
-          `<PublicEndpointsCard>` already supports multiple endpoints
-          (the "+" button at the header adds another Domain card). The
-          monorepo init seeds `config.publicEndpoints` with one entry
-          per sub-app so the existing card renders them all without a
-          parallel UI. */}
-      {isServices ? (
+      {config.projectType === "monorepo" && config.serviceDeploymentMode !== "single" ? (
+        <MonorepoDomains />
+      ) : isServices ? (
         <ComposeChecklist />
       ) : (
         <DomainSettings
+          serverId={config.serverId}
           projectId={config.projectId}
           projectName={config.projectName}
           endpoints={config.publicEndpoints}
@@ -526,41 +581,52 @@ const Sidebar: React.FC = () => {
           config from the project Runtime page SAVES without deploying — deploy
           is the separate "Redeploy" action. */}
       {isConfigMode ? (
-        <button
-          onClick={handleSave}
-          disabled={isSaving || isRescanning}
-          className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25 hover:-translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isSaving ? (
-            <>
-              <UiIcon name="spinner" className="size-4 animate-spin" />
-              {t.deploy.sidebar.saving}
-            </>
-          ) : (
-            <>
-              <UiIcon name="check" className="size-4" />
-              {t.deploy.sidebar.saveChanges}
-            </>
-          )}
-        </button>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="min-w-0 flex-1 whitespace-normal"
+            onClick={handleCancel}
+            disabled={isSaving || isRescanning || !config.projectId}
+          >
+            {t.projectSettings.settingSection.cancel}
+          </Button>
+          <Button
+            type="button"
+            onClick={handleSave}
+            disabled={isSaving || isRescanning || !destinationReady}
+            className="min-w-0 flex-1 whitespace-normal"
+          >
+            {isSaving ? (
+              <>
+                <UiIcon name="spinner" className="size-4 animate-spin" />
+                {t.deploy.sidebar.saving}
+              </>
+            ) : (
+              <>
+                <UiIcon name="check" className="size-4" />
+                {t.deploy.sidebar.saveChanges}
+              </>
+            )}
+          </Button>
+        </div>
       ) : (
-        <button
-          onClick={handleDeploy}
-          disabled={state.isDeploying || isRescanning}
-          className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25 hover:-translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {state.isDeploying ? (
-            <>
-              <UiIcon name="spinner" className="size-4 animate-spin" />
-              {t.deploy.sidebar.deploying}
-            </>
-          ) : (
-            <>
-              <UiIcon name="rocket" className="size-4" />
-              {t.deploy.sidebar.deploy}
-            </>
-          )}
-        </button>
+        <DeployButton
+          key={reviewDestination?.resourceKey}
+          review={reviewDestination}
+          destinationReady={destinationReady}
+          projectName={config.projectName || config.repo}
+          branch={!config.isApp && !config.localPath && !config.uploadSessionId ? config.branch : undefined}
+          onDeploy={handleDeploy}
+          deploying={state.isDeploying}
+          disabled={
+            state.isDeploying ||
+            isRescanning ||
+            (config.projectType === "monorepo" &&
+              config.serviceDeploymentMode !== "single" &&
+              !config.monorepoApps?.some((app) => app.enabled))
+          }
+        />
       )}
 
       {/* Build Summary */}

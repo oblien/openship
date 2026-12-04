@@ -1,3 +1,4 @@
+import { gitProviderForGrant, gitProviderDefinition } from "@repo/core";
 /**
  * Access templates for the MCP consent screen — the pure part.
  *
@@ -50,8 +51,11 @@
 import {
   GRANTABLE_RESOURCE_TYPES,
   INFRASTRUCTURE_GRANT_TYPES,
+  capabilityAction,
   grantableTypesForMode,
+  isCapability,
   isSensitiveGrantType,
+  type Capability,
 } from "@repo/core";
 import type { Permission, PickerGrant, ResourceType } from "@/lib/api";
 
@@ -117,6 +121,12 @@ export const LEVEL_PERMISSIONS: Record<AccessLevel, Permission[]> = {
   full: ["read", "write", "admin"],
 };
 
+/** Does this grant entry write — a write/admin level, or a capability that does? */
+const writes = (p: Permission) =>
+  p === "write" || p === "admin" || (isCapability(p) && capabilityAction(p) !== "read");
+/** Does it delete — admin, or a capability standing for admin (`domains:delete`)? */
+const deletes = (p: Permission) => p === "admin" || (isCapability(p) && capabilityAction(p) === "admin");
+
 export function levelOf(permissions: readonly Permission[]): AccessLevel {
   if (permissions.includes("admin")) return "full";
   if (permissions.includes("write")) return "manage";
@@ -137,16 +147,8 @@ export function isProjectCreateGrant(g: PickerGrant): boolean {
 }
 
 export interface TemplateContext {
-  /**
-   * GitHub account logins to seed, from GET /api/github/home → `accounts`.
-   *
-   * That endpoint runs `filterAllowedAccounts`, so it returns exactly what THIS
-   * user may re-grant. Do NOT use GET /api/permissions/resources?type=
-   * github_installation here: that catalog is fetched as the org owner and is
-   * unfiltered, so for a non-owner admin it lists accounts they don't hold and
-   * the mint 403s GRANT_EXCEEDS_ACCESS on a grant the user never knowingly added.
-   */
-  githubAccounts: readonly string[];
+  /** Namespaces filtered by the connection for this caller, never the owner's catalog. */
+  gitAccounts: ReadonlyArray<{ provider: string; namespace: string }>;
 }
 
 export interface AccessSelection {
@@ -178,13 +180,12 @@ export function wouldSilentlyGrantEverything(selection: AccessSelection): boolea
   return !isUnscopedTemplate(selection.template) && wireGrants(selection).length === 0;
 }
 
-/** Read-only account grants for every seeded GitHub account. */
-function githubSeed(ctx: TemplateContext): PickerGrant[] {
-  return ctx.githubAccounts.map((login) => ({
-    resourceType: "github_installation",
-    resourceId: login,
-    permissions: ["read"],
-  }));
+/** Read-only namespace grants from the provider's existing permission family. */
+function gitSeed(ctx: TemplateContext): PickerGrant[] {
+  return ctx.gitAccounts.flatMap(account => {
+    const definition = gitProviderDefinition(account.provider);
+    return definition ? [{ resourceType: definition.grantTypes.namespace as PickerGrant["resourceType"], resourceId: account.namespace, permissions: ["read"] as PickerGrant["permissions"] }] : [];
+  });
 }
 
 /** The grant set a template stands for, resolved against the live catalog. */
@@ -193,13 +194,13 @@ export function templateGrants(id: AccessTemplateId, ctx: TemplateContext): Pick
     case "agent":
       // Read is all a deploy needs, and it's the least we can ask for. One grant
       // per account login covers every repo under it.
-      return [PROJECT_CREATE_GRANT, ...githubSeed(ctx)];
+      return [PROJECT_CREATE_GRANT, ...gitSeed(ctx)];
     case "existing":
       // DELIBERATELY no projects. Pre-selecting the org's projects would turn a
       // two-click Authorize into a write grant over everything that exists —
       // the opposite of what picking a narrow template means. GitHub read is
       // seeded because redeploying a git-linked project asserts repo read.
-      return githubSeed(ctx);
+      return gitSeed(ctx);
     default:
       return [];
   }
@@ -250,7 +251,7 @@ export function sameGrantSet(a: readonly PickerGrant[], b: readonly PickerGrant[
 function matchesExisting(selection: AccessSelection, ctx: TemplateContext): boolean {
   if (selection.readOnly) return false;
   if (hasCreateCapability(selection.grants)) return false;
-  const seeded = new Set(githubSeed(ctx).map(grantKey));
+  const seeded = new Set(gitSeed(ctx).map(grantKey));
   return selection.grants.every((g) => {
     if (g.resourceType === "project") return g.resourceId !== "*";
     return seeded.has(grantKey(g));
@@ -429,7 +430,7 @@ export function readOnlyContradictions(selection: AccessSelection): {
   return {
     create: hasCreateCapability(live),
     writes: live.filter(
-      (g) => !isProjectCreateGrant(g) && g.permissions.some((p) => p === "write" || p === "admin"),
+      (g) => !isProjectCreateGrant(g) && g.permissions.some(writes),
     ).length,
   };
 }
@@ -485,11 +486,11 @@ export function capabilityDigest(selection: AccessSelection): CapabilityDigest {
   const create = hasCreateCapability(live);
   const projects = live.filter((g) => g.resourceType === "project" && g.resourceId !== "*");
   const github = live.filter(
-    (g) => g.resourceType === "github_installation" || g.resourceType === "github_repository",
+    (g) => gitProviderForGrant(g.resourceType),
   );
   const servers = live.filter((g) => g.resourceType === "server" || g.resourceType === "mail_server");
   const backups = live.filter((g) => g.resourceType === "backup_destination");
-  const writable = (gs: PickerGrant[]) => gs.some((g) => g.permissions.some((p) => p === "write" || p === "admin"));
+  const writable = (gs: PickerGrant[]) => gs.some((g) => g.permissions.some(writes));
 
   if (create) {
     can.push("createProjects");
@@ -520,7 +521,7 @@ export function capabilityDigest(selection: AccessSelection): CapabilityDigest {
   // reach projects by id but 404 on enumeration (permission.ts:353-355).
   if (!create && projects.length > 0) cannot.push("notEnumerateProjects");
   if (servers.length === 0) cannot.push("notServers");
-  if (!selection.readOnly && !live.some((g) => g.permissions.includes("admin")) && !create) {
+  if (!selection.readOnly && !live.some((g) => g.permissions.some(deletes)) && !create) {
     cannot.push("notDelete");
   }
 
@@ -537,7 +538,10 @@ export interface SummaryRow {
    *  still the truth, just less friendly. */
   label: string;
   permissions: Permission[];
-  level: AccessLevel;
+  /** The coarse level, or null for a grant that holds only capabilities. */
+  level: AccessLevel | null;
+  /** Fine-grained capabilities held (`domains:delete`) — not the `kind` above. */
+  capabilities: Capability[];
   /** True for the "all X of this type" wildcard row. */
   wildcard: boolean;
 }
@@ -563,7 +567,10 @@ export function summaryRows(
         resourceId: g.resourceId,
         label: labels.get(labelKey(g.resourceType, g.resourceId)) ?? g.resourceId,
         permissions: [...g.permissions],
-        level: levelOf(g.permissions),
+        level: g.permissions.some((p) => !isCapability(p))
+          ? levelOf(g.permissions.filter((p) => !isCapability(p)))
+          : null,
+        capabilities: g.permissions.filter(isCapability) as Capability[],
         wildcard: !capability && g.resourceId === "*",
       };
     });
@@ -619,6 +626,7 @@ export function summaryGroups(rows: readonly SummaryRow[]): SummaryGroup[] {
   for (const [resourceType, bucket] of byType) {
     const first = bucket[0]!.level;
     const sharedLevel = bucket.every((r) => r.level === first) ? first : null;
+    // A null shared level (capability-only rows) just states nothing in the header.
     groups.push({ resourceType, rows: bucket, sharedLevel });
   }
   return groups;

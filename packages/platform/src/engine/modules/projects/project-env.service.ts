@@ -2,6 +2,7 @@
  * Project environment variables service - list & set encrypted env vars.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import { ValidationError, SYSTEM } from "@repo/core";
 import { encrypt, decrypt, decryptEnvMap } from "../../lib/encryption";
@@ -23,7 +24,8 @@ export async function listEnvVars(projectId: string, organizationId: string, env
     let plainValue: string;
     try {
       plainValue = decrypt(v.value);
-    } catch {
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-env.service");
       plainValue = v.value;
     }
     return {
@@ -36,6 +38,26 @@ export async function listEnvVars(projectId: string, organizationId: string, env
       updatedAt: v.updatedAt,
     };
   });
+}
+
+/**
+ * GH-1836: return the SHARED (project-level, serviceId IS NULL) env store's REAL
+ * (unmasked) values — the write-gated reveal that backs the shared-environment
+ * editor's "show values" toggle, mirroring `revealServiceEnvVars` for the
+ * service-scoped store. `listEnvVars` above always masks secrets.
+ *
+ * Returns the FULL stored map; the caller narrows it to the keys the request
+ * named (`pickRevealed`) so only those cross the wire.
+ */
+export async function revealEnvVars(
+  projectId: string,
+  organizationId: string,
+  environment?: string,
+): Promise<Record<string, string>> {
+  const p = await repos.project.findById(projectId);
+  assertResourceInOrg(p, "Project", organizationId, projectId);
+  const vars = await repos.project.listEnvVars(projectId, environment, null);
+  return decryptEnvMap(Object.fromEntries(vars.map((v) => [v.key, v.value])));
 }
 
 // ─── Set env vars ────────────────────────────────────────────────────────────

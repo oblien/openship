@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "صناديق بريد مشتركة",
+      "description": "صناديق بريد لفريقك تستضيفها OpenShip."
+    },
+    "dedicated": {
+      "name": "خادم بريد مخصص",
+      "description": "آلة افتراضية خاصة جديدة لصناديق بريدك، مع خدمة إرسال مُدارة."
+    },
+    "sending": {
+      "name": "واجهة إرسال البريد",
+      "description": "أرسل رسائل المعاملات من تطبيقك باستخدام نطاق موثّق."
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "فردي",
+      "tagline": "للمشاريع الشخصية."
+    },
+    "team": {
+      "name": "فريق",
+      "tagline": "للفرق الصغيرة."
+    },
+    "business": {
+      "name": "أعمال",
+      "tagline": "للفرق التي تدير عدة علامات تجارية."
+    },
+    "scale": {
+      "name": "توسّع",
+      "tagline": "للمنصات التي تقدم خدمات لعملائها."
+    }
+  },
   "plans": {
     "free": {
       "name": "مجاني",
@@ -19,6 +51,10 @@
     "enterprise": {
       "name": "المؤسسات",
       "tagline": "حدود مخصّصة وبنية تحتية مخصّصة واتفاقية SLA."
+    },
+    "hobby": {
+      "name": "Hobby",
+      "tagline": "خادم مُدار صغير لمشاريعك الشخصية وتطبيقاتك اليومية."
     }
   },
   "features": {
@@ -27,9 +63,9 @@
     "anyWorkload": "شغّل أي شيء — حاويات وCompose وعمليات خلفية وPostgres وRedis",
     "runningServices": "{runningServices} تطبيق أو قاعدة بيانات أو عملية خلفية قيد التشغيل",
     "buildMinutes": "{buildMinutes} دقيقة بناء شهريًا",
+    "sharedBuilds": "عمليات البناء تشارك موارد خادمك، دون حد زمني شهري",
     "power": "حتى {powerCpu} vCPU و{powerRamGb} GB RAM لكل تطبيق",
     "projects": "{maxProjects} مشروع",
-    "projectsUnlimited": "مشاريع غير محدودة",
     "freeSubdomains": "{freeSubdomains} نطاق فرعي مجاني على {freeDomainSuffix}",
     "freeSubdomainsUnlimited": "نطاقات فرعية مجانية غير محدودة على {freeDomainSuffix}",
     "gitDeploys": "النشر من GitHub أو GitLab أو أي مستودع Git",
@@ -49,7 +85,9 @@
     "selfHostedUnlimited": "عمليات نشر ومشاريع وخوادم ونطاقات غير محدودة",
     "selfHostedServices": "كل الخدمات المُدارة — Postgres وRedis والبريد",
     "selfHostedClients": "CLI وواجهة ويب وتطبيق سطح مكتب — خدمة خلفية واحدة",
-    "selfHostedFreeSubdomains": "{freeSubdomains} نطاق فرعي مجاني على {freeDomainSuffix} عند الربط مع Openship Cloud"
+    "selfHostedFreeSubdomains": "{freeSubdomains} نطاق فرعي مجاني على {freeDomainSuffix} عند الربط مع Openship Cloud",
+    "monthlyCoverage": "المعالج والذاكرة والتخزين مشمولة طوال الفترة المدفوعة",
+    "namespaceCapacity": "الإجمالي: {namespaceCpu} vCPU، و{namespaceRamGb} GB ذاكرة، و{namespaceDiskGb} GB تخزين"
   },
   "selfHosted": {
     "name": "استضافة ذاتية",
@@ -61,7 +99,12 @@
   "creditPacks": {
     "pack_5k": "{credits} رصيد",
     "pack_25k": "{credits} رصيد",
-    "pack_100k": "{credits} رصيد"
+    "pack_100k": "{credits} رصيد",
+    "pack_500": "{credits} رصيد",
+    "pack_2k": "{credits} رصيد",
+    "pack_400": "{credits} رصيد",
+    "pack_1700": "{credits} رصيد",
+    "pack_4500": "{credits} رصيد"
   },
   "ui": {
     "perMonth": "/شهر",

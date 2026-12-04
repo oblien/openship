@@ -475,10 +475,10 @@ function DnsRecordsCollapsibleCard({ dnsRecords }: { dnsRecords: DnsRecords }) {
       </button>
       {open && (
         <div className="px-5 pb-5 pt-1 space-y-3 border-t border-border/30">
-          <DnsRecordCard label="DKIM" record={dnsRecords.dkim} />
+          {dnsRecords.dkim && <DnsRecordCard label="DKIM" record={dnsRecords.dkim} />}
           <DnsRecordCard label="MX Record" record={dnsRecords.mx} />
-          <DnsRecordCard label="SPF" record={dnsRecords.spf} />
-          <DnsRecordCard label="DMARC" record={dnsRecords.dmarc} />
+          {dnsRecords.spf && <DnsRecordCard label="SPF" record={dnsRecords.spf} />}
+          {dnsRecords.dmarc && <DnsRecordCard label="DMARC" record={dnsRecords.dmarc} />}
         </div>
       )}
     </div>

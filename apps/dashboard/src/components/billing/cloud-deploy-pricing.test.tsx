@@ -14,8 +14,26 @@ import type { ApiPlan } from "./PricingCards";
 import { BillingUsage } from "./BillingUsage";
 import { BillingCapacity } from "./BillingCapacity";
 
-const mocks = vi.hoisted(() => ({ state: vi.fn(), get: vi.fn(), post: vi.fn(), deploy: vi.fn(), toast: vi.fn() }));
-vi.mock("@/lib/api/billing", () => ({ billingApi: { getBillingState: mocks.state } }));
+const mocks = vi.hoisted(() => ({
+  state: vi.fn(),
+  resources: vi.fn(),
+  get: vi.fn(),
+  post: vi.fn(),
+  deploy: vi.fn(),
+  toast: vi.fn(),
+}));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), useRouter: () => ({ refresh: vi.fn() }) }));
+// Billing fixtures must not start real session polling or leave delayed auth
+// cleanup running after happy-dom removes the browser globals.
+vi.mock("@/lib/auth-client", () => ({
+  useSession: () => ({
+    isPending: false,
+    data: { user: { id: "billing-viewer" }, session: { activeOrganizationId: "billing-org" } },
+  }),
+}));
+vi.mock("@/lib/api/billing", () => ({
+  billingApi: { getBillingState: mocks.state, getResources: mocks.resources },
+}));
 vi.mock("@/lib/api/client", async (original) => ({ ...await original<typeof import("@/lib/api/client")>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock("./UsageChart", () => ({ UsageChart: ({ buckets }: { buckets: unknown }) => <div data-testid="chart">{JSON.stringify(buckets)}</div> }));
 
@@ -44,7 +62,7 @@ function Harness() {
   const showPricing = useCloudDeployPricing();
   const [name, setName] = useState("My configured project");
   const deploy = async () => {
-    try { await mocks.deploy(); } catch (error) { if (!showPricing(error)) mocks.toast(error); }
+    try { await mocks.deploy(); } catch (error) { if (!showPricing(error, () => mocks.deploy())) mocks.toast(error); }
   };
   return <>
     <input aria-label="Project name" value={name} onChange={(event) => setName(event.target.value)} />
@@ -55,7 +73,6 @@ function Harness() {
 
 let root: Root;
 let container: HTMLDivElement;
-let checkoutTab: { opener: unknown; closed: boolean; location: { href: string }; close: ReturnType<typeof vi.fn> };
 let open: ReturnType<typeof vi.spyOn>;
 const restriction = () => new ApiError(402, "Payment Required", { code: "CLOUD_BILLING_BLOCKED" });
 function button(label: string) {
@@ -72,11 +89,14 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.state.mockResolvedValue(free);
+  mocks.resources.mockResolvedValue({
+    compute: { status: "unavailable" },
+    edge: { status: "unavailable", limits: {} },
+  });
   mocks.get.mockResolvedValue({ data: { locale: "en", annual: { enabled: true, monthsFree: 0 }, ui: pricingUi("en"), plans } });
   mocks.deploy.mockRejectedValue(restriction());
   mocks.post.mockResolvedValue({ data: { checkoutUrl: "https://checkout.example.test/session" } });
-  checkoutTab = { opener: window, closed: false, location: { href: "about:blank" }, close: vi.fn() };
-  open = vi.spyOn(window, "open").mockReturnValue(checkoutTab as unknown as Window);
+  open = vi.spyOn(window, "open").mockReturnValue(null);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -89,6 +109,22 @@ afterEach(async () => {
 });
 
 describe("deployment plan selection", () => {
+  it("retries after an entitlement refresh and keeps configuration when the retry fails", async () => {
+    await render();
+    await click("Deploy");
+    mocks.state.mockResolvedValue(paid);
+    await click(copy.deployGate.checkPlan);
+    mocks.deploy.mockRejectedValueOnce(new Error("Server is still provisioning"));
+    await click(copy.workspaces.retryDeployment);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Server is still provisioning");
+    expect(container.querySelector("input")?.value).toBe("My configured project");
+    mocks.deploy.mockResolvedValueOnce({ deploymentId: "retry-deploy" });
+    await click(copy.workspaces.retryDeployment);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(mocks.deploy).toHaveBeenCalledTimes(3);
+  });
+
   it("waits for Deploy, preserves project settings on dismissal, and allows a later retry", async () => {
     await render();
     await click("Save configuration");
@@ -112,13 +148,13 @@ describe("deployment plan selection", () => {
     let resolveCheckout!: (value: unknown) => void;
     mocks.post.mockReturnValueOnce(new Promise((resolve) => { resolveCheckout = resolve; }));
     await act(async () => { button("Choose Hobby").click(); button("Choose Hobby").click(); });
-    expect(open).toHaveBeenCalledOnce();
-    expect(checkoutTab.opener).toBeNull();
-    expect(checkoutTab.location.href).toBe("about:blank");
+    expect(open).not.toHaveBeenCalled();
     expect(mocks.post).toHaveBeenCalledTimes(1);
     expect(mocks.post).toHaveBeenCalledWith("billing/subscription", expect.objectContaining({ planTierId: "starter", interval: "monthly", idempotencyKey: expect.any(String) }));
     await act(async () => resolveCheckout({ data: { checkoutUrl: "https://checkout.example.test/session" } }));
-    expect(checkoutTab.location.href).toBe("https://checkout.example.test/session");
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://checkout.example.test/session", "_blank", "noopener,noreferrer");
+    await click("Choose Hobby");
+    expect(mocks.post).toHaveBeenCalledTimes(1);
     expect(container.querySelector("input")?.value).toBe("My configured project");
     expect(mocks.deploy).toHaveBeenCalledTimes(1);
     await click(copy.deployGate.checkPlan);
@@ -126,11 +162,28 @@ describe("deployment plan selection", () => {
     mocks.state.mockResolvedValue(paid);
     await click(copy.deployGate.checkPlan);
     expect(document.body.textContent).toContain(copy.deployGate.ready);
-    await click(copy.deployGate.close);
     mocks.deploy.mockResolvedValueOnce({ deploymentId: "paid-deploy" });
-    await click("Deploy");
+    await click(copy.workspaces.retryDeployment);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(mocks.deploy).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps recovery open during one continuation when Retry is clicked twice", async () => {
+    await render();
+    await click("Deploy");
+    mocks.state.mockResolvedValue(paid);
+    await click(copy.deployGate.checkPlan);
+    let complete!: (value: unknown) => void;
+    mocks.deploy.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    await act(async () => {
+      button(copy.workspaces.retryDeployment).click();
+      button(copy.workspaces.retryDeployment).click();
+    });
+    expect(mocks.deploy).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => complete({ deploymentId: "paid-deploy" }));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(container.querySelector("input")?.value).toBe("My configured project");
   });
 
   it("offers a secure checkout link when popups are blocked, without navigating the project", async () => {
@@ -164,7 +217,7 @@ describe("deployment plan selection", () => {
     await click("Deploy");
     await click("Choose Hobby");
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("Checkout temporarily unavailable");
-    expect(checkoutTab.close).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
     await click("Choose Hobby");
     expect(mocks.post.mock.calls[1]![1].idempotencyKey).toBe(mocks.post.mock.calls[0]![1].idempotencyKey);
   });
@@ -179,12 +232,18 @@ describe("deployment plan selection", () => {
   });
 
   it("uses the selected interval's live price and credits while build limits stay monthly", async () => {
+    // An older saved plan can still have a separate monthly time limit.
+    mocks.get.mockResolvedValue({ data: { locale: "en", annual: { enabled: true, monthsFree: 0 }, ui: pricingUi("en"),
+      plans: plans.map(plan => ({ ...plan, limits: { ...plan.limits, buildMinutesPerMonth: 3000 } })) } });
     await render();
     await click("Deploy");
-    expect(document.body.textContent).toContain("1,234 credits / billing cycle");
+    await click(copy.pricing.monthly);
+    expect(document.querySelector('[role="note"]')?.textContent).toContain("Hobby: 1,234");
+    expect(document.querySelector<HTMLDetailsElement>('[role="dialog"] details')?.open).toBe(false);
+    expect(document.querySelectorAll('[role="dialog"] [role="note"]')).toHaveLength(1);
     await click(copy.pricing.annual);
     expect(document.body.textContent).toContain("$150");
-    expect(document.body.textContent).toContain("14,555 credits / billing cycle");
+    expect(document.querySelector('[role="note"]')?.textContent).toContain("Hobby: 14,555");
     expect(document.body.textContent).toContain("3,000 min / month");
     await click("Choose Hobby");
     expect(mocks.post.mock.calls[0]![1].interval).toBe("annual");
@@ -236,26 +295,25 @@ describe("readable Cloud usage", () => {
   it("does not advertise the legacy free build limit as usable Cloud compute", async () => {
     await render(<BillingCapacity state={free} />);
     expect(container.textContent).toContain(copy.onboarding.workspaceDescription);
-    expect(container.textContent).toContain(copy.onboarding.planRequired);
+    expect(container.querySelector('a[href="/billing/plans"]')).not.toBeNull();
     expect(container.textContent).not.toContain("500");
   });
-  it("shows actual resource measurements and whole credit totals without fabricated resource costs", async () => {
+  it("shows actual resource measurements without attributing credits to individual resources", async () => {
     mocks.get.mockResolvedValue({ data: { usage: {
       buckets: [{ timestamp: "2026-09-18T00:00:00Z", credits: 125.5 }],
       totals: { vcpu_hours: 2, gb_hours: 4, disk_io_gb: 0.25, network_gb: 1.5, credits: 125.5 },
     } } });
     await render(<BillingUsage state={paid} />);
-    expect(container.textContent).not.toContain("125.5");
-    expect(container.textContent).toContain("2 vCPU-hours");
-    expect(container.textContent).toContain("4 GB-hours");
-    expect(container.textContent).toContain("0.25 GB");
-    expect(container.textContent).toContain(copy.resourcesGuide.diskHint);
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("125.5");
+    const measurements = [...container.querySelectorAll("tbody td")].map(cell => cell.textContent);
+    expect(measurements).toEqual(["2vCPU-hours", "4GB-hours", "0.25GB", "1.5GB"]);
+    const diskRow = [...container.querySelectorAll("tbody tr")].find(row => row.querySelector("th")?.textContent === copy.usage.resources.disk.label);
+    const diskHint = diskRow?.querySelector("button");
+    expect(diskHint).toBeDefined();
+    await act(async () => diskHint!.click());
+    expect(diskRow?.querySelector('[role="tooltip"]')?.textContent).toBe(copy.resourcesGuide.diskHint);
     expect(container.querySelector("table")?.textContent).not.toContain("Credits");
     expect(container.querySelector("table")?.textContent).not.toContain("%");
-    const accounting = container.querySelector("details")!;
-    expect(accounting.open).toBe(false);
-    await act(async () => { accounting.open = true; accounting.dispatchEvent(new Event("toggle")); });
-    expect(container.textContent).toContain("125.5");
     const requestedEnd = new Date(mocks.get.mock.calls[0]![1].params.to).getTime();
     expect(requestedEnd).toBeLessThanOrEqual(Date.now());
     expect(requestedEnd).toBeGreaterThan(Date.now() - 10_000);

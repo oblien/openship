@@ -1,4 +1,139 @@
 {
+  "appInstall": {
+    "configurationLoading": "正在加载应用配置…",
+    "catalogLoadFailed": "无法加载应用详情。请重试后再安装。",
+    "routingLoadFailed": "无法加载已保存的路由配置。请重试后再安装。",
+    "retryConfiguration": "重试",
+    "hostFitHint": "你可以继续，但此机器上的性能可能受限。",
+    "cloudFitTitle": "此应用需要更高的 Cloud 套餐",
+    "upgradePlan": "升级套餐",
+    "checkingCapacity": "正在检查容量…",
+    "checkCapacityAgain": "重新检查",
+    "cloudFitUnavailable": "无法检查容量。部署时将再次检查。",
+    "withoutDomainsTitle": "不配置域名，继续吗？",
+    "withoutDomainsBody": "这些 Web 端点只能通过其发布的端口访问。你可以稍后在项目中添加域名。",
+    "withoutDomainsCloudBody": "这些 Web 端点在 Cloud 上将没有公共 URL。此应用中的其他服务仍可访问它们。你可以稍后在项目中添加域名。",
+    "addDomains": "添加域名",
+    "continueWithoutDomains": "不配置域名，继续",
+    "generatedDomainsTitle": "使用免费域名？",
+    "generatedDomainsBody": "这些端点将获得免费的公共 URL。你也可以在安装前自行选择名称。",
+    "useGeneratedDomains": "使用免费域名",
+    "editDomains": "编辑域名",
+    "routePortCloudDesc": "仅限此 Cloud 工作区内部访问。添加域名即可获得公共 URL。",
+    "exposeTitle": "域名与路由",
+    "install": "安装",
+    "installing": "正在安装…",
+    "advanced": "高级部署选项",
+    "nameLabel": "名称",
+    "nameHint": "此应用在 OpenShip 中的显示名称。",
+    "domainTitle": "部署位置",
+    "domainFree": "免费子域名",
+    "domainFreeHint": "{domain} 上的免费子域名",
+    "domainCustom": "您自己的域名",
+    "domainCustomPlaceholder": "app.example.com",
+    "domainNone": "无公开 URL",
+    "domainNoneHint": "仅限内部访问 — 无公开地址。",
+    "customRequired": "请输入您的域名，或选择其他选项。",
+    "progressPreparing": "正在准备…",
+    "progressDeploying": "正在部署…",
+    "progressLive": "您的应用已上线",
+    "openApp": "打开应用",
+    "goToApp": "前往应用",
+    "installFailed": "安装失败",
+    "installFailedBody": "在所有组件运行前已停止。技术详情中包含完整的构建日志。",
+    "installCancelledSelf": "您已停止此安装。",
+    "installCancelledBody": "已创建的容器和镜像已移除，数据卷已保留 — 重新安装时将复用它们。已上线的组件保持不变。",
+    "settledAtPhase": "在 {phase} 阶段停止",
+    "viewDetails": "查看技术详情",
+    "showLogs": "显示日志",
+    "hideLogs": "隐藏日志",
+    "deployLogs": "部署日志",
+    "logsWaiting": "等待输出中…",
+    "logsEmpty": "未捕获到任何输出。",
+    "back": "返回",
+    "phaseImages": "准备镜像中",
+    "phaseServices": "启动服务中",
+    "phaseAppSetup": "完成设置中",
+    "phaseReady": "运行中",
+    "phaseQueued": "排队中…",
+    "stepperTitle": "安装步骤",
+    "firstLoginTitle": "首次登录",
+    "firstLoginUser": "用户名",
+    "firstLoginPassword": "密码",
+    "destinationTitle": "安装目标",
+    "destinationHint": "选择此应用运行的服务器或云端。",
+    "descMore": "展开",
+    "descLess": "收起",
+    "needsTitle": "所需资源",
+    "needsMemory": "{value} 内存",
+    "needsCpu": "{value}",
+    "hostFitTitle": "此服务器配置低于 {app} 的要求",
+    "hostFitMemory": "需要 {needed} 内存 — 当前仅有 {available}",
+    "hostFitCpu": "需要 {needed} — 当前仅有 {available}",
+    "routePortLabel": "仅端口（无域名）",
+    "routePortDesc": "通过主机地址和端口访问 — 无需域名或 Cloud。",
+    "routeFreeLabel": "免费子域名",
+    "routeFreeDesc": "{domain} 上的免费子域名，由 OpenShip Cloud 路由。",
+    "routeFreeNeedsCloud": "连接 OpenShip Cloud 以使用免费子域名。",
+    "routeCustomLabel": "您自己的域名",
+    "routeCustomDesc": "将您拥有的域名指向此应用。",
+    "routeDomainLabel": "域名",
+    "routeDomainDesc": "通过域名访问 — 免费子域名或您自己的域名。",
+    "httpBadge": "Web",
+    "tcpBadge": "数据库",
+    "tcpPublishLabel": "发布端口",
+    "tcpPublishDesc": "在主机上发布该端口，以便外部工具连接。",
+    "tcpInternalLabel": "仅内部访问",
+    "tcpInternalDesc": "仅此应用内的其他服务可访问。",
+    "tcpFirewallNote": "在服务器防火墙上开放端口 {port} 以从外部连接。",
+    "desktopReachNote": "在桌面端可通过 localhost 访问 — 或在“服务器 → 端口”中转发远程服务器的端口。",
+    "statusInstalling": "安装中",
+    "statusLive": "运行中",
+    "statusCancelled": "已取消",
+    "statusFailed": "失败",
+    "stopInstall": "停止安装",
+    "stopping": "正在停止…",
+    "installCancelled": "安装已取消",
+    "startOver": "重新开始",
+    "breadcrumbApps": "应用",
+    "appEyebrow": "应用",
+    "stopFailed": "无法停止安装",
+    "progressStep": "步骤 {current} / {total}",
+    "progressServicesReady": "{total} 个服务中有 {done} 个已就绪",
+    "summaryTitle": "配置",
+    "summaryDestination": "目标位置",
+    "summaryServices": "服务",
+    "mail": {
+      "title": "配置邮件",
+      "subtitle": "在您自己的域名上部署 Web 邮件，或连接现有邮箱。",
+      "chooseSelf": "自建邮件服务器",
+      "chooseSelfDesc": "在您的服务器上部署完整的 SMTP/IMAP + Web 邮件 (iRedMail) — 我们为您完成所有配置。",
+      "chooseConnect": "连接现有邮箱",
+      "chooseConnectDesc": "仅部署 Web 邮件界面，指向任意外部 SMTP/IMAP 服务商 — Amazon SES、Oracle Cloud、Gmail、Fastmail 等。",
+      "provider": "服务商",
+      "presets": {
+        "custom": "自定义",
+        "ses": "Amazon SES",
+        "gmail": "Gmail",
+        "fastmail": "Fastmail"
+      },
+      "sendOnlyNote": "{provider} 仅用于发送邮件 — 它不存储邮箱。IMAP 必须指向您实际存储邮件的位置。",
+      "sendOnlyNoInbox": "还没有收件箱？在此处配置邮件服务器，然后通过 {provider} 中继发送 →",
+      "imapOnOurServer": "邮箱从 {host}（此实例自身的邮件服务器）读取。仅发件经过 {provider}。",
+      "relayNote": "此实例已运行邮件服务器。如果邮箱位于其上，请改为在其“投递 → 发送”标签页中配置发送中继：IMAP 保持本地，仅发送按域名或按地址转至 {provider}，其自带的 Web 邮件仍正常工作。",
+      "relayCta": "改为配置中继 →",
+      "hostname": "Web 邮件地址",
+      "hostnameHint": "用户打开以阅读邮件的公开 URL，例如 mail.example.com。",
+      "imapHost": "IMAP 主机",
+      "imapPort": "IMAP 端口",
+      "smtpHost": "SMTP 主机",
+      "smtpPort": "SMTP 端口",
+      "deploy": "部署 Web 邮件",
+      "deploying": "正在部署…",
+      "hostnameRequired": "请输入 Web 邮件地址。",
+      "hostsRequired": "请输入 IMAP 和 SMTP 主机。"
+    }
+  },
   "settingSection": {
     "edit": "编辑",
     "save": "保存",
@@ -122,7 +257,7 @@
     },
     "statusActive": "已激活",
     "statusDisabled": "已禁用",
-    "hostedCloud": "Openship Cloud",
+    "hostedCloud": "OpenShip Cloud",
     "hostedServer": "服务器",
     "hostedLocal": "本地",
     "projectStatus": {
@@ -143,7 +278,7 @@
       "currentServer": "当前服务器",
       "migrate": "迁移",
       "noOtherServers": "请先添加第二台服务器作为迁移目标。",
-      "cloudLater": "服务器之间迁移。暂不支持与 Openship Cloud 之间的迁移。",
+      "cloudLater": "支持已连接或托管服务器上的 Docker 工作负载。工作角色和集群工作负载使用各自的部署流程。",
       "startFailed": "无法开始迁移",
       "confirmTitle": "将 {project} 迁移到 {server}",
       "confirmSubtitle": "在你开始迁移前，不会有任何更改。",
@@ -156,11 +291,11 @@
       "intentMove": "迁移",
       "intentCopy": "复制",
       "intentMoveHint": "项目整体迁移。确认后，其容器和数据卷将从旧服务器上移除。",
-      "intentCopyHint": "原项目继续运行。将在新服务器上创建第二个项目，并复制一份数据。",
+      "intentCopyHint": "创建一个拥有独立数据和设置的新项目。副本不会分担流量，也不会保持同步。",
       "confirmTitleCopy": "将 {project} 复制到 {server}",
       "confirmStartCopy": "开始复制",
-      "downtimeNoteCopy": "复制数据期间项目会短暂离线 —— 数据卷必须静止才能完整复制。复制完成后会立即在旧服务器上重新启动。",
-      "copyNoDomainsNote": "副本初始没有域名 —— 现有域名仍归正在提供服务的那个项目。",
+      "downtimeNoteCopy": "所选服务会在复制数据时暂停，复制完成后、部署副本前重新启动。没有存储数据时，原服务会持续运行。",
+      "copyNoDomainsNote": "副本初始没有域名。添加域名前请检查连接设置。",
       "fromLabel": "源",
       "toLabel": "目标",
       "modeLabel": "模式",
@@ -169,7 +304,15 @@
       "scopeHintAll": "所有服务及其数据。",
       "scopeHintSome": "{count} 个服务 —— 其余仅保留在原项目中。",
       "sourceServices": "{count} 个服务",
-      "runningStatus": "进行中 — {status}"
+      "runningStatus": "进行中 — {status}",
+      "copyName": "副本名称",
+      "retry": "重试",
+      "loadingServices": "正在加载服务…",
+      "servicesFailed": "无法加载服务。",
+      "singleApplication": "将复制整个应用。",
+      "dependenciesRequired": "请在副本中包含以下依赖服务：{services}。",
+      "selectService": "请至少选择一个现有服务进行复制。",
+      "sameServerHint": "命名卷会单独复制，并重新分配主机端口。主机挂载路径需要使用另一台服务器。"
     },
     "cache": {
       "title": "Docker 构建缓存",
@@ -191,7 +334,7 @@
       "anotherServer": "另一台服务器",
       "targetLocal": "本地机器",
       "targetServer": "自托管服务器",
-      "targetCloud": "Openship Cloud"
+      "targetCloud": "OpenShip Cloud"
     },
     "danger": {
       "title": "危险操作区",
@@ -240,6 +383,10 @@
         "failed": "无法更新内部主机名",
         "invalid": "请至少输入一个字母或数字"
       }
+    },
+    "export": {
+      "title": "导出项目",
+      "description": "以纯 JSON 格式下载所有项目设置、环境变量和凭据。"
     }
   },
   "backup": {
@@ -343,7 +490,7 @@
     },
     "runtime": {
       "title": "运行时配置",
-      "description": "只读。请通过部署向导进行编辑，使每次更改都作为新版本发布。",
+      "description": "在此保存配置。更改将在下次部署时生效。",
       "framework": "框架",
       "packageManager": "包管理器",
       "runtimeIsolation": "运行时隔离",
@@ -359,7 +506,11 @@
       "modeSandboxed": "沙盒化（容器）",
       "modeDirect": "直接（主机进程）",
       "modeDefault": "默认（部署时解析）",
-      "modeStatic": "无 — 以静态文件形式提供"
+      "modeStatic": "无 — 以静态文件形式提供",
+      "saved": "配置已保存。请部署以应用更改。",
+      "saveFailed": "无法保存配置。您的更改仍保留在表单中。",
+      "projectSettingsHint": "共享环境和资源限制在项目设置中管理。",
+      "invalidPort": "请输入 1 到 65535 之间的端口号。"
     },
     "storage": {
       "title": "持久化存储",
@@ -399,8 +550,9 @@
       "appliesOnDeploy": "将在下次部署时生效。"
     },
     "env": {
-      "title": "项目环境（构建和共享运行时）",
-      "description": "用于镜像构建和共享运行时输入。运行时优先使用 Compose 值和服务级覆盖值。密钥保持隐藏。",
+      "title": "项目环境变量",
+      "sharedTitle": "项目共享环境变量",
+      "description": "用于镜像构建和运行时的共享默认值。服务中的值优先，密钥保持隐藏。",
       "edit": "编辑"
     }
   },
@@ -428,7 +580,11 @@
       "saveFailed": "保存环境变量失败",
       "saveFailedTitle": "保存失败",
       "noChanges": "没有需要保存的更改——已保留已保存的值。",
-      "noChangesTitle": "无需保存"
+      "noChangesTitle": "无需保存",
+      "applying": "正在使用新环境变量重启服务 — 无需重新构建。",
+      "applyingTitle": "正在应用",
+      "applyFailed": "无法将环境变量应用到运行中的服务",
+      "applyFailedTitle": "应用失败"
     },
     "linkedBadge": "已链接",
     "linkedManaged": "通过 {app}",
@@ -436,21 +592,32 @@
     "linkedBody": "此值来自 {app} 连接。请在该应用中管理 — 这里的更改不会保留。",
     "unlink": "移除连接",
     "close": "关闭",
-    "applyText": "已保存。重启以应用运行时更改。镜像构建时使用的值需要重新构建并部署后才能生效。"
+    "applyText": "已保存。重启以应用运行时更改。镜像构建时使用的值需要重新构建并部署后才能生效。",
+    "rebuildTitle": "重新构建并部署",
+    "rebuildText": "已保存。请重新构建应用以应用这些环境变量。",
+    "applyTitle": "无需重新构建即可应用",
+    "applyButton": "应用（仅重启，不重新构建）",
+    "reload": "重新加载已保存的值",
+    "buildHint": "重新构建并部署以应用构建时使用的值。",
+    "runtimeHint": "应用操作会使用已保存的运行时变量重启，无需重新构建。要应用构建时的值，请重新构建。",
+    "sharedHint": "这些变量与此项目的服务共享。应用更改可能会重启受影响的服务。",
+    "firstDeployHint": "已保存的变量将在首次部署时使用。",
+    "applyProject": "应用到项目",
+    "updateStarted": "环境更新已开始。请在部署页面查看进度。"
   },
   "gitInfo": {
     "autoDeploy": "自动部署"
   },
   "git": {
     "connectFirst": {
-      "title": "请先连接 GitHub",
-      "description": "关联你的 GitHub 账户，以便将仓库连接到此项目。",
+      "title": "请先连接 {provider}",
+      "description": "关联你的 {provider} 账户，以便将仓库连接到此项目。",
       "connecting": "连接中…",
-      "connect": "连接 GitHub"
+      "connect": "连接 {provider}"
     },
     "link": {
       "title": "关联仓库",
-      "description": "连接一个 GitHub 仓库，以启用由 webhook 触发的部署。",
+      "description": "连接一个 {provider} 仓库，以启用由 webhook 触发的部署。",
       "select": "选择仓库"
     },
     "picker": {
@@ -460,19 +627,25 @@
     },
     "appBanner": {
       "title": "尚未安装 GitHub App",
-      "description": "在你的账户或组织上安装 Openship GitHub App，以便为云端项目启用自动部署和由 webhook 触发的部署。",
+      "description": "在你的账户或组织上安装 OpenShip GitHub App，以便为云端项目启用自动部署和由 webhook 触发的部署。",
       "install": "安装 GitHub App"
     },
     "webhookBanner": {
       "summary": "需要公共端点",
       "title": "启用自动部署",
-      "description": "自动部署需要一个直接的 webhook 端点。请将此 Openship API 暴露在公网 URL 上，或配置一个已验证的 webhook 域名以进行直接投递。"
+      "description": "自动部署需要一个直接的 webhook 端点。请将此 OpenShip API 暴露在公网 URL 上，或配置一个已验证的 webhook 域名以进行直接投递。"
     },
     "source": {
       "title": "源仓库",
       "description": "Git 集成、部署触发器和仓库健康状况",
       "repository": "仓库",
       "open": "打开"
+    },
+    "branch": {
+      "label": "部署分支",
+      "description": "用于此环境的后续部署。保存不会重新部署应用。",
+      "saved": "部署分支已保存",
+      "saveFailed": "无法保存部署分支"
     },
     "webhookEndpoint": {
       "title": "Webhook 端点",
@@ -481,6 +654,11 @@
       "updating": "更新中...",
       "select": "选择域名...",
       "clear": "清除选择"
+    },
+    "buildQueue": {
+      "label": "取消过时的构建",
+      "description": "仅保留最新的待处理推送。启用后，新推送还会在发布步骤开始前取消旧的自动构建。手动部署和回滚会保留。",
+      "saveFailed": "无法保存构建取消偏好"
     },
     "autoDeployCard": {
       "title": "自动部署",
@@ -496,7 +674,7 @@
       "active": "活跃",
       "inactive": "未活跃",
       "descDirect": "事件通过 {domain} 直接投递",
-      "descActive": "仓库事件正在到达 Openship",
+      "descActive": "仓库事件正在到达 OpenShip",
       "descInactive": "Webhook 尚未配置或未响应"
     },
     "rollbackStrategy": {
@@ -521,13 +699,15 @@
       "increaseAria": "增加回滚历史",
       "sizeEach": "每个镜像约 {size}，包含共享层",
       "diskFree": "剩余 {size}",
-      "autoBadge": "自动计算",
+      "autoBadge": "自动",
       "manualBadge": "手动设置",
       "kindFiles": "磁盘上的构建文件",
       "kindImages": "主机上的镜像",
       "descGitFiles": "最近版本的文件无论如何都会保留，因此回滚可以跳过构建。",
       "retentionHint": "保留最近部署的构建产物，以便快速回滚。",
       "retentionDescription": "保留的历史版本数量上限。当前运行和已固定的版本不计入此限制。旧的构建产物会被删除，但部署历史仍然保留。设为 0 时，仅保留当前运行和已固定的版本。",
+      "automaticValue": "最多 {count} 个版本",
+      "automaticDescription": "最多保留默认历史上限数量的版本。磁盘空间不足时，可恢复的构建产物可能提前被清理。正在运行和已固定的版本不计入上限。提交和配置历史仍然保留；回滚可能需要重新构建。",
       "defaultBadge": "实例默认值",
       "loadFailed": "无法加载回滚设置。"
     },
@@ -592,7 +772,7 @@
   },
   "resources": {
     "title": "机器性能",
-    "description": "此项目容器的 CPU 与内存上限。",
+    "description": "项目共享此服务器。仅在需要时设置 CPU 或内存限制。",
     "loading": "正在读取目标机器…",
     "unavailable": "机器性能不可用",
     "loadFailed": "无法加载机器性能",
@@ -602,9 +782,9 @@
     "appliesOnNextDeploy": "上限在容器重建时生效——请重新部署以应用更改。",
     "tiers": {
       "unlimited": {
-        "name": "无上限",
-        "description": "使用整台机器（默认）",
-        "spec": "机器容量"
+        "name": "全部容量",
+        "description": "使用服务器可用的 CPU 和内存（默认）",
+        "spec": "与其他项目共享"
       },
       "micro": {
         "name": "Micro",
@@ -646,6 +826,10 @@
       "updated": "机器性能已更新",
       "updateFailed": "更新机器性能失败",
       "invalidValues": "CPU 与内存必须为 0 或正数"
+    },
+    "customized": {
+      "name": "自定义",
+      "description": "选择预设或设置资源上限"
     }
   },
   "sleep": {
@@ -698,7 +882,12 @@
     "linkedTitleOne": "{count} 个项目连接到此应用",
     "linkedTitleOther": "{count} 个项目连接到此应用",
     "linkedNote": "它们会继续运行，数据不受影响 — 只会失去此连接。重新部署即可生效。",
-    "linkedNoteRecordOnly": "它们会继续运行，但关联会随记录一起删除 — 之后重新导入此应用也不会恢复。"
+    "linkedNoteRecordOnly": "它们会继续运行，但关联会随记录一起删除 — 之后重新导入此应用也不会恢复。",
+    "recordOnlyLabel": "仅从 OpenShip 中移除",
+    "recordOnlyDesc": "在服务器上保持应用及其数据运行 — 仅删除 OpenShip 中的记录。稍后您可以重新导入。",
+    "recordOnlyReversible": "可逆 — 应用保留在您的服务器上。",
+    "recordOnlyNote": "服务器上的内容均未受到影响 — 应用继续携带数据运行。仅移除了 OpenShip 的记录，稍后可重新导入。",
+    "confirmRecordOnly": "移除记录"
   },
   "routing": {
     "title": "路由",
@@ -728,7 +917,10 @@
       "provisioning": "等待证书",
       "expired": "已过期",
       "error": "错误",
-      "inactive": "未活跃"
+      "inactive": "未活跃",
+      "unknown": "未知",
+      "external": "外部 TLS",
+      "manual": "手动证书"
     },
     "typeCustom": "自定义域名",
     "typeFree": "免费子域名",
@@ -777,7 +969,13 @@
       "includeWwwDesc": "同时为 www.{domain} 生成记录",
       "includeWwwFallback": "yourdomain.com",
       "adding": "添加中...",
-      "submit": "添加域名"
+      "submit": "添加域名",
+      "servesPath": "服务路径",
+      "servesPathHint": "发送到此域名的请求将从构建产物中的该路径提供服务。",
+      "servesPathRedeploy": "新路径将在下次部署时生效。",
+      "externalIngress": "外部 ingress 与 TLS",
+      "externalIngressDesc": "TLS 在您的反向代理（Cloudflare Tunnel、Nginx Proxy Manager 或负载均衡器）处终止。域名无需指向此服务器，OpenShip 也不会颁发证书。",
+      "noWww": "该域名已存在于此项目中。"
     },
     "dns": {
       "title": "DNS 记录",
@@ -829,7 +1027,8 @@
       "title": "编辑路由",
       "internalOnly": "仅内部",
       "close": "关闭",
-      "disabledWarning": "服务已禁用——在重新启用该服务之前，路由处于非活跃状态。"
+      "disabledWarning": "服务已禁用——在重新启用该服务之前，路由处于非活跃状态。",
+      "save": "保存更改"
     },
     "menu": {
       "editRoute": "编辑路由",
@@ -840,7 +1039,8 @@
       "renewing": "续期中...",
       "renewSsl": "续期 SSL",
       "rechecking": "重新检查中...",
-      "recheckSsl": "重新检查 SSL"
+      "recheckSsl": "重新检查 SSL",
+      "uploadCert": "上传证书"
     },
     "toast": {
       "enterPort": "请输入此域名应路由到的端口（1–65535）。",
@@ -871,7 +1071,11 @@
       "enterPortShort": "请输入此域名应路由到的端口。",
       "noServicePort": "没有服务发布端口 {port}。请先将该端口添加到某个服务。",
       "enterCustom": "请输入自定义域名。",
-      "enterSubdomain": "请输入子域名。"
+      "enterSubdomain": "请输入子域名。",
+      "certUploaded": "已为 {hostname} 安装证书。",
+      "certUploadFailed": "为 {hostname} 安装证书失败。",
+      "publishing": "正在发布 — 部署以安装边缘并应用您的域名…",
+      "publishFailed": "域名已保存，但部署未启动 — 请重新部署以进行发布。"
     },
     "edge": {
       "setUp": "设置边缘",
@@ -898,15 +1102,20 @@
         "deployment": "此路由正在等待部署。请部署项目以应用路由。",
         "disabled": "此项目或服务已禁用。请先启用，再检查路由。",
         "removing": "正在删除此域名，未安排验证。",
-        "manual_certificate": "此域名使用手动上传的证书。请上传有效的替代证书后重新检查。Openship 不会自动续期此证书。",
-        "managed_certificate": "TLS 由外部代理或 Openship Cloud 管理。请检查相应提供方的配置。",
+        "manual_certificate": "此域名使用手动上传的证书。请上传有效的替代证书后重新检查。OpenShip 不会自动续期此证书。",
+        "managed_certificate": "TLS 由外部代理或 OpenShip Cloud 管理。请检查相应提供方的配置。",
         "route_missing": "已配置的路由尚未应用。请重试路由操作以应用配置。目前没有安排路由自动重试。",
-        "manual_dns": "此证书使用手动 TXT 验证。请打开 HTTPS 设置以确认新的 TXT 记录，或选择已连接的 DNS 提供商以自动续期。"
+        "manual_dns": "此证书使用手动 TXT 验证。请打开 HTTPS 设置以确认新的 TXT 记录，或选择已连接的 DNS 提供商以自动续期。",
+        "managed_owner": "此主机名及其证书由所属服务管理。请检查该服务的域名设置。"
       }
     },
     "records": {
       "failed": "无法加载此域名的 DNS 记录。",
-      "retry": "重试"
+      "retry": "重试",
+      "toggle": "DNS 记录",
+      "hint": "在您的 DNS 服务商处添加这些记录，然后点击“验证”。",
+      "loading": "正在加载记录…",
+      "none": "此域名无需添加记录。"
     },
     "outputHint": {
       "body": "在 {path} 未找到构建输出 — 请检查输出目录并重新部署。",
@@ -919,8 +1128,8 @@
       "notice": "通配符 HTTPS 需要 DNS 验证。保存后，请连接 DNS 提供商，或添加 HTTPS 设置中显示的 TXT 记录。",
       "automatic": "提供商自动验证",
       "manual": "手动 TXT",
-      "automaticHint": "在设置 → DNS 中连接 Cloudflare，即可创建证书验证记录并自动续期 HTTPS。",
-      "manualHint": "请在 DNS 提供商处添加临时 TXT 记录。每次续期都需要新的 TXT 记录；Openship 会显示何时需要续期。",
+      "automaticHint": "在设置 → 凭据中连接 DNS 提供商，即可创建证书验证记录并自动续期 HTTPS。",
+      "manualHint": "请在 DNS 提供商处添加临时 TXT 记录。每次续期都需要新的 TXT 记录；OpenShip 会显示何时需要续期。",
       "routing": "1. 将域名指向此服务器",
       "certificate": "2. 启用 HTTPS",
       "startAutomatic": "自动启用 HTTPS",
@@ -949,6 +1158,32 @@
         "cancelled": "验证已取消",
         "expired": "TXT 验证已过期"
       }
+    },
+    "verifyMissing": {
+      "both": "CNAME 记录和 TXT 记录均未解析 — 请添加下方记录，等待 DNS 生效后点击“验证”。",
+      "cname": "CNAME 记录尚未解析 — 请在下方添加，等待 DNS 生效后点击“验证”。",
+      "txt": "TXT 验证记录尚未解析 — 请在下方添加，等待 DNS 生效后点击“验证”。"
+    },
+    "portHint": {
+      "body": "端口 {port} 未响应 — 在应用监听该端口之前，请求可能会返回 502。",
+      "bodyService": "服务 \"{service}\"：端口 {port} 未响应 — 在其监听该端口之前，请求可能会返回 502。"
+    },
+    "certUpload": {
+      "title": "上传证书",
+      "desc": "使用您自己的证书（自带证书或 Cloudflare Origin CA）提供 TLS 服务，而非 Let's Encrypt。当上游代理位于此域名前端且源站仍需要真实证书时（如 Cloudflare Full-strict）使用。上传证书后，Certbot 将在此域名上停用 — 通过上传新证书进行续订。",
+      "certLabel": "证书 (fullchain PEM)",
+      "certPlaceholder": "-----BEGIN CERTIFICATE-----",
+      "keyLabel": "私钥 (PEM)",
+      "keyPlaceholder": "-----BEGIN PRIVATE KEY-----",
+      "submit": "安装证书",
+      "submitting": "正在安装…",
+      "close": "取消"
+    },
+    "removeRoute": {
+      "title": "删除路由",
+      "description": "应用将继续运行 — 仅删除此路由及其边缘注册。您可以随时重新添加它。",
+      "confirm": "删除路由",
+      "removing": "正在删除…"
     }
   },
   "serviceEnvironment": {
@@ -958,5 +1193,264 @@
     "buildArguments": "构建参数在 Compose 文件或源代码配置中设置，更改后需要重新构建。",
     "projectLink": "编辑共享项目环境",
     "loadFailed": "无法加载项目变量名称以检查覆盖关系。"
+  },
+  "cloudStaticHosting": {
+    "title": "静态托管",
+    "description": "选择构建文件的提供位置。",
+    "pages": "Cloud Pages（默认）",
+    "pagesDescription": "将文件发布到 Cloud 边缘，无需持续运行应用容器。",
+    "server": "托管服务器",
+    "serverDescription": "通过托管服务器上的 nginx 容器提供文件。",
+    "nextDeploy": "保存的托管更改将在下次部署时生效。"
+  },
+  "deploymentChecks": {
+    "title": "GitHub 部署检查",
+    "description": "在已部署的提交上显示部署和服务的结果。",
+    "customize": "自定义检查",
+    "deployment": "部署结果",
+    "services": "所有服务，包括新服务",
+    "selectedServices": "选择服务",
+    "includeErrors": "包含失败详情",
+    "errorsHint": "隐去敏感信息后的错误摘要将与有权读取此仓库的人共享。",
+    "emptySelection": "请至少选择一项检查，或关闭结果报告。",
+    "connectionHint": "需要具有 Checks 写入权限的 GitHub App。",
+    "connection": "GitHub 连接",
+    "deliveryFailed": "无法发送检查结果",
+    "saveFailed": "无法保存 GitHub 检查设置。"
+  },
+  "appSource": {
+    "title": "来源",
+    "description": "此应用从版本发布进行部署 — 无需推送代码仓库；更新将以新版本形式发布。",
+    "sourceType": "来源",
+    "kindRelease": "版本发布",
+    "kindImage": "容器镜像",
+    "current": "当前版本",
+    "latest": "最新版本",
+    "repository": "仓库",
+    "notChecked": "尚未检查",
+    "unverified": "无法验证镜像更新状态",
+    "upToDate": "已是最新",
+    "updateAvailable": "有可用更新",
+    "checkForUpdates": "检查更新",
+    "checkFailed": "无法检查更新",
+    "update": "更新",
+    "updateTo": "更新至 {version}",
+    "updating": "正在更新…",
+    "updateFailed": "更新失败",
+    "toastTitle": "来源",
+    "cliManaged": "这是 OpenShip 控制平面 — 它会自动更新。在主机上运行 \"openship update\" 即可升级；此处无需任何更改。"
+  },
+  "routeRules": {
+    "title": "路由规则",
+    "description": "在边缘实施的速率限制、封禁及允许/拒绝规则 — 立即生效，无需重新部署。",
+    "loading": "正在加载规则…",
+    "empty": "暂无路由规则。请在下方添加一条。",
+    "allHosts": "所有主机名",
+    "allPaths": "所有路径",
+    "addTitle": "添加规则",
+    "pathLabel": "路径前缀（可选）",
+    "rps": "请求数 / 秒",
+    "burst": "突发 (Burst)",
+    "methods": "仅允许的请求方法",
+    "banIps": "封禁 IP / CIDR",
+    "banCountries": "封禁国家/地区 (ISO)",
+    "allowCountries": "仅允许国家/地区 (ISO)",
+    "denyCidrs": "拒绝 CIDR",
+    "allowReferers": "防盗链：允许的 Referer",
+    "banUserAgents": "封禁 User-Agent（子字符串）",
+    "blockEmptyUa": "阻止空 User-Agent",
+    "blockStatus": "阻止响应状态码",
+    "add": "添加规则",
+    "remove": "移除",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "saved": "规则已保存",
+    "saveFailed": "保存规则失败",
+    "loadFailed": "加载规则失败"
+  },
+  "runtimeUpdates": {
+    "options": "重新部署选项",
+    "refresh": "刷新镜像并重新部署",
+    "refreshing": "正在刷新镜像…",
+    "check": "检查镜像更新",
+    "title": "镜像更新",
+    "failed": "无法启动镜像刷新。",
+    "uncertain": "请求超时。请先检查部署历史，再重试。",
+    "available": "有可用的镜像更新",
+    "current": "镜像摘要与最近观测到的仓库摘要一致。",
+    "checkUnavailable": "比较需要已记录的摘要和镜像仓库访问权限。",
+    "checkFailed": "无法检查镜像更新。",
+    "pinned": "镜像已通过摘要固定。请编辑配置的引用以更新镜像。"
+  },
+  "securityAdvisories": {
+    "applyPatch": "应用安全补丁",
+    "runtimePatchDescription": "{runtime} {current} → {target}。保存运行时和构建镜像，供后续部署使用。",
+    "bunRuntimePatchDescription": "所选 Bun 版本也用于安装依赖，优先于仓库中锁定的版本。",
+    "checksEnabled": "检查安全公告",
+    "checksDescription": "关闭后，将暂停此工作区的运行时和主机检查、新公告提醒及安全补丁操作。保留现有信息和项目更新授权。",
+    "checksDisabled": "此工作区已禁用安全公告检查。",
+    "manageChecks": "管理安全公告检查",
+    "retrySettings": "重试",
+    "bannerSettings": "安全横幅设置",
+    "hideBanners": "隐藏安全横幅",
+    "showBanners": "显示安全横幅",
+    "bannerDescription": "在此浏览器和工作区的仪表板顶部显示应用和服务器的安全通知。检查与通知渠道单独控制。",
+    "manualReviewRequired": "需要审查",
+    "manualReviewDescription": "阅读指导以判断此公告是否适用。仅在符合其条件时进行更改。",
+    "manualReviewUnverified": "尚未验证是否适用。需要检查配置或应用，才能确认此应用是否受影响。",
+    "openRuntimeConfiguration": "检查运行时配置",
+    "severity": {
+      "critical": "严重",
+      "high": "高",
+      "moderate": "中等",
+      "low": "低"
+    },
+    "sourceRedeployRequired": "刷新运行时之前，请从已保存的源代码重新构建此应用。当前镜像没有经过验证的源代码修订版本。从源代码重新部署可能会包含更新的代码；请先在“部署”中查看，然后再次检查此安全公告。",
+    "openSourceRedeploy": "打开源代码重新部署",
+    "reviewApps": "查看受影响的应用（{count}）",
+    "pendingApps": "{count} 个应用正在等待检查。结果将自动显示。",
+    "checkAgain": "重新检查",
+    "checking": "检查中…",
+    "title": "安全公告",
+    "unavailable": "安全检查不可用或已过期。已有公告仍会显示。",
+    "affected": "此工作区中你有权访问的应用和服务器的检查结果。",
+    "noMatches": "在已检查的数据中没有匹配公告。这不是完整的漏洞扫描。",
+    "partial": "部分运行时无法检查。",
+    "guidance": "阅读公告",
+    "automatic": "自动更新已验证的安全补丁",
+    "automaticDescription": "默认关闭。仅自动更新当前标签下具有签名修复的镜像服务。源码构建、固定镜像和版本变更需要审核。仍执行常规部署和健康检查。",
+    "notifications": "各通知渠道默认开启安全提醒。可在设置 → 通知中单独调整。",
+    "publicFeed": "查看公开数据源",
+    "checked": "证据检查时间",
+    "possible": "镜像标签匹配；需要核实已部署的版本。",
+    "tab": "安全",
+    "monitoring": "在监控中查看",
+    "persistent": "关闭横幅后，未解决的发现仍会保留在此处。",
+    "otherApps": "其他应用 ({count})",
+    "details": "详情与建议",
+    "refreshFailed": "安全更新失败。重试前请检查部署。",
+    "refreshAwaitingActions": "请检查待处理的部署操作以继续安全更新。",
+    "refreshInProgress": "安全更新正在进行。解决此警告前将验证运行环境。",
+    "viewRefresh": "查看更新"
+  },
+  "hostSecurity": {
+    "title": "服务器安全",
+    "reviewPatch": "检查补丁",
+    "applyPatch": "应用已检查的补丁",
+    "patchDetails": "检查服务器补丁",
+    "interruption": "将安装列出的软件包，并可能重启服务。请检查所有更改。已运行的服务可能仍需要管理员手动重启。",
+    "rebootRequired": "需要重启。重启后必须检查正在运行的内核。",
+    "manual": "需要手动检查",
+    "runs": "运行记录",
+    "noRuns": "暂无安全补丁运行记录。",
+    "scanTask": "安全公告检查任务",
+    "scanHint": "按保存的计划运行。检查结果会过期，失败的检查将以逐步延长的间隔重试。",
+    "schedulerPaused": "定期检查已暂停。",
+    "checkPending": "检查待处理。缓存的信息可能已过期。",
+    "verified": "版本检查通过",
+    "needsReview": "需要检查",
+    "nextCheck": "下次检查",
+    "notSupported": "主机补丁适用于客户自行管理的 Ubuntu 服务器。提供商管理的基础设施使用其自身的维护流程。",
+    "package": "软件包",
+    "current": "已安装",
+    "target": "计划版本",
+    "reviewResources": "查看受影响的资源 ({count})",
+    "openRuns": "打开服务器运行记录",
+    "lastRun": "上次检查",
+    "appOpen": "在 OpenShip 打开时运行。",
+    "scanStates": {
+      "pending": "待处理",
+      "running": "运行中",
+      "completed": "已完成",
+      "partial": "部分已检查",
+      "interrupted": "已中断"
+    },
+    "reviewReboot": "审核重启",
+    "applyReboot": "安排重启",
+    "rebooting": "已安排重启，等待内核验证",
+    "rebootInterruption": "服务器将在一分钟后重启，中断其所有工作负载。主机重新连接后，OpenShip 将验证正在运行的内核。"
+  },
+  "sourceImageUpdate": {
+    "github_access_required": "请在 GitHub 连接中为此仓库授予 Contents 和 Pull requests 的读写权限。更新后的应用权限可能需要所有者批准。",
+    "workspace_access_required": "请向工作区所有者申请此项目和源文件的写入权限。",
+    "repository_read_only": "此仓库已归档或停用。请先在 GitHub 中更新，再创建 PR。",
+    "manageConnection": "管理 GitHub 连接",
+    "checkAccess": "重新检查访问权限",
+    "finishPr": "在 GitHub 中完成 PR",
+    "open": "提议更新镜像",
+    "title": "更新源码中的镜像",
+    "hint": "Dockerfile 和 Compose 镜像在仓库中定义。检查源码变更并创建草稿拉取请求。",
+    "noRepository": "此项目需要连接 GitHub 仓库和部署分支。请在源文件中修改镜像，然后部署更新后的版本。",
+    "file": "源文件",
+    "format": "文件格式",
+    "browse": "浏览仓库",
+    "load": "读取镜像",
+    "reference": "镜像引用",
+    "image": "替换镜像",
+    "preview": "检查变更",
+    "diff": "源码差异",
+    "review": "合并前请检查兼容性和 CI。此操作只修改一个引用；其他阶段和依赖可能需要单独修改。此操作不会触发部署。",
+    "createPr": "创建草稿 PR",
+    "viewPr": "打开拉取请求",
+    "created": "合并审查过的 PR，然后通过常规部署流程部署其提交。重新检查已部署的运行时，验证安全公告是否已解决。",
+    "manual": "未找到可编辑的直接镜像引用。请打开源文件，更新变量、继承的镜像或自定义构建逻辑。",
+    "working": "处理中…",
+    "failed": "无法准备源码更新。"
+  },
+  "responseRoutes": {
+    "empty": "暂无虚拟路由",
+    "title": "虚拟路由",
+    "description": "在此域名的指定路径上直接由边缘返回内容。",
+    "add": "添加路由",
+    "edit": "编辑路由",
+    "staticResponse": "静态响应",
+    "loading": "正在加载路由",
+    "loadFailed": "无法加载虚拟路由。",
+    "retry": "重试",
+    "saveFailed": "无法保存路由。",
+    "duplicateHeader": "每个响应头的名称必须唯一。",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "enable": "启用",
+    "disable": "禁用",
+    "remove": "移除",
+    "removeHint": "移除此响应？请求将使用该域名的其他路由。",
+    "cancel": "取消",
+    "close": "关闭",
+    "path": "路径",
+    "match": "匹配方式",
+    "exact": "精确路径",
+    "prefix": "路径前缀",
+    "exactHint": "仅匹配此路径，忽略查询参数。",
+    "prefixHint": "匹配此路径及其子路径，最具体的路径优先。",
+    "status": "状态码",
+    "contentType": "内容类型",
+    "plainText": "纯文本",
+    "custom": "自定义",
+    "customContentType": "自定义内容类型",
+    "body": "响应正文",
+    "bodyPlaceholder": "输入要返回的内容…",
+    "bodyHint": "原样返回内容，最大 64 KiB。",
+    "headers": "响应头",
+    "addHeader": "添加响应头",
+    "headerName": "响应头名称",
+    "headerValue": "响应头值",
+    "removeHeader": "移除响应头",
+    "methods": "请求方法",
+    "methodsHint": "使用逗号分隔，留空表示所有方法。GET包含HEAD。",
+    "preview": "响应预览",
+    "applyHint": "无需重新部署应用即可生效。",
+    "save": "保存响应",
+    "saved": "已保存并应用到边缘。",
+    "pending": "已保存，等待应用到边缘。请更新或重新连接边缘，然后重试路由。",
+    "bytes": "字节",
+    "emptyBodyHint": "此状态码要求响应正文为空。",
+    "headersHint": "添加缓存、CORS 或其他响应标头。"
+  },
+  "icon": {
+    "change": "更改图标",
+    "label": "项目图标 URL",
+    "hint": "使用 HTTP 或 HTTPS 图片 URL。清空后将使用默认图标。",
+    "reset": "使用默认图标"
   }
 }

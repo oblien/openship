@@ -21,10 +21,12 @@
  * the queue until a slot opens.
  */
 
+import { diagnosticTraceparent, observedAllSettled, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { observeBackground } from "@repo/core/diagnostics/node";
 import cronParser from "cron-parser";
 import { repos } from "@repo/db";
 import { safeErrorMessage } from "@repo/core";
-import type { JobRunner } from "./types";
+import type { JobRunner, JobRunnerStartOptions } from "./types";
 
 const POLL_INTERVAL_MS = 30_000;
 const DEFAULT_CONCURRENCY = 2;
@@ -45,13 +47,13 @@ export class InProcessJobRunner implements JobRunner {
   private readonly recurring = new Map<string, RecurringSchedule>();
   private readonly inFlight = new Set<string>();
   private readonly activeTasks = new Set<Promise<unknown>>();
-  private readonly enqueueQueue: string[] = [];
+  private readonly enqueueQueue: { runId: string; traceparent?: string }[] = [];
   private readonly maxConcurrency = DEFAULT_CONCURRENCY;
   private shuttingDown = false;
   private started = false;
   private closed = false;
 
-  async start(opts: { processRun: (runId: string) => Promise<void> }): Promise<void> {
+  async start(opts: JobRunnerStartOptions): Promise<void> {
     if (this.started) return;
     this.shuttingDown = false;
     this.closed = false;
@@ -66,7 +68,7 @@ export class InProcessJobRunner implements JobRunner {
     // Poll periodically — backstop for runs the fast-path missed.
     this.pollTimer = setInterval(() => {
       void this.track(() => this.poll()).catch((err) =>
-        console.warn("[job-runner:in-process] poll error:", err),
+        errorDiagnostics.warn("platform/engine/lib/job-runner/in-process", "[job-runner:in-process] poll error:", err),
       );
     }, POLL_INTERVAL_MS);
     this.pollTimer.unref();
@@ -93,7 +95,7 @@ export class InProcessJobRunner implements JobRunner {
       let timer: NodeJS.Timeout | undefined;
       try {
         await Promise.race([
-          Promise.allSettled([...this.activeTasks]),
+          observedAllSettled([...this.activeTasks], "platform/engine/lib/job-runner/in-process"),
           ...(Number.isFinite(deadlineMs) ? [new Promise<void>(resolve => {
             timer = setTimeout(resolve, Math.max(0, deadlineMs - (Date.now() - start)));
           })] : []),
@@ -103,7 +105,7 @@ export class InProcessJobRunner implements JobRunner {
       }
     }
     if (this.activeTasks.size > 0) {
-      console.warn(
+      errorDiagnostics.warn("platform/engine/lib/job-runner/in-process",
         `[job-runner:in-process] shutdown deadline passed with ${this.activeTasks.size} active tasks`,
       );
     }
@@ -116,7 +118,7 @@ export class InProcessJobRunner implements JobRunner {
     // Fast path — fire as soon as the event loop yields. The persistent
     // row in backup_run guarantees crash-safety; the next poll picks it
     // up if we crash before fire.
-    if (!this.inFlight.has(runId) && !this.enqueueQueue.includes(runId)) this.enqueueQueue.push(runId);
+    if (!this.inFlight.has(runId) && !this.enqueueQueue.some(entry => entry.runId === runId)) this.enqueueQueue.push({ runId, traceparent: diagnosticTraceparent() });
     setImmediate(() => void this.drainQueue());
   }
 
@@ -161,8 +163,8 @@ export class InProcessJobRunner implements JobRunner {
       const interval = cronParser.parseExpression(entry.cronExpression);
       nextMs = Math.max(0, interval.next().getTime() - Date.now());
     } catch (err) {
-      console.warn(
-        `[job-runner:in-process] invalid cron "${entry.cronExpression}" for ${entry.jobId} — schedule disabled`,
+      errorDiagnostics.warn("platform/engine/lib/job-runner/in-process",
+        `[job-runner:in-process] invalid cron "${entry.cronExpression}" for ${entry.jobId} — schedule disabled`, err,
       );
       this.recurring.delete(entry.jobId);
       return;
@@ -178,11 +180,11 @@ export class InProcessJobRunner implements JobRunner {
       if (nextMs > MAX_TIMER_DELAY_MS) { this.armNextTick(entry); return; }
       void this.track(async () => {
         try {
-          await entry.onTick();
+          await observeBackground({ component: "job-runner", jobId: entry.jobId }, entry.onTick);
         } catch (err) {
-          console.warn(
+          errorDiagnostics.warn("platform/engine/lib/job-runner/in-process",
             `[job-runner:in-process] recurring ${entry.jobId} failed:`,
-            safeErrorMessage(err),
+            safeErrorMessage(err), err,
           );
         }
         // A replacement registered while this callback awaited owns the next tick.
@@ -198,17 +200,18 @@ export class InProcessJobRunner implements JobRunner {
       this.enqueueQueue.length > 0 &&
       this.inFlight.size < this.maxConcurrency
     ) {
-      const runId = this.enqueueQueue.shift();
-      if (!runId) break;
+      const queued = this.enqueueQueue.shift();
+      if (!queued) break;
+      const { runId, traceparent } = queued;
       if (this.inFlight.has(runId)) continue; // dedupe
       this.inFlight.add(runId);
       void this.track(async () => {
         try {
-          await this.processRun!(runId);
+          await observeBackground({ component: "backup-runner", runId }, () => this.processRun!(runId), { parent: traceparent });
         } catch (err) {
-          console.error(
+          errorDiagnostics.error("platform/engine/lib/job-runner/in-process",
             `[job-runner:in-process] run ${runId} crashed:`,
-            safeErrorMessage(err),
+            safeErrorMessage(err), err,
           );
         } finally {
           this.inFlight.delete(runId);
@@ -221,7 +224,7 @@ export class InProcessJobRunner implements JobRunner {
   private track<T>(work: () => Promise<T>): Promise<T> {
     const task = Promise.resolve().then(work);
     this.activeTasks.add(task);
-    void task.then(() => this.activeTasks.delete(task), () => this.activeTasks.delete(task));
+    void task.then(() => this.activeTasks.delete(task), () => { /* diagnostics-ignore: observeBackground records the failure; this branch only removes the tracked task. */ return this.activeTasks.delete(task); });
     return task;
   }
 
@@ -233,15 +236,15 @@ export class InProcessJobRunner implements JobRunner {
     try {
       const queued = await repos.backupRun.listQueued(20);
       for (const run of queued) {
-        if (!this.inFlight.has(run.id) && !this.enqueueQueue.includes(run.id)) {
-          this.enqueueQueue.push(run.id);
+        if (!this.inFlight.has(run.id) && !this.enqueueQueue.some(entry => entry.runId === run.id)) {
+          this.enqueueQueue.push({ runId: run.id });
         }
       }
       if (this.enqueueQueue.length > 0) void this.drainQueue();
     } catch (err) {
-      console.warn(
+      errorDiagnostics.warn("platform/engine/lib/job-runner/in-process",
         "[job-runner:in-process] poll query failed:",
-        safeErrorMessage(err),
+        safeErrorMessage(err), err,
       );
     }
   }
@@ -254,13 +257,13 @@ export class InProcessJobRunner implements JobRunner {
     try {
       const queued = await repos.backupRun.listQueued(100);
       for (const run of queued) {
-        this.enqueueQueue.push(run.id);
+        this.enqueueQueue.push({ runId: run.id });
       }
       if (this.enqueueQueue.length > 0) void this.drainQueue();
     } catch (err) {
-      console.warn(
+      errorDiagnostics.warn("platform/engine/lib/job-runner/in-process",
         "[job-runner:in-process] boot requeue failed:",
-        safeErrorMessage(err),
+        safeErrorMessage(err), err,
       );
     }
   }

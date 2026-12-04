@@ -1,16 +1,53 @@
-import { CREDENTIAL_PROVIDERS } from "@repo/core";
+import { canLinkGlab, connectGlab } from "../gitlab/cli";
+import { CREDENTIAL_PROVIDERS, supportsConnectionOAuth } from "@repo/core";
 import type { CredentialDependencies } from "../../../credentials";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { requireOrganizationAdmin } from "../../lib/organization-authorization";
 import { hasVerifier } from "./verify";
 import * as service from "./credential.service";
 
+import {
+  beginConnectionAuthorization,
+  completeConnectionAuthorization,
+  connectionAuthorizationAvailable,
+} from "./connection-authorization";
+
 /** Retained verification/encryption plus transport-independent audit and membership policy. */
 export const credentialDependencies: CredentialDependencies = {
   requireAdmin: requireOrganizationAdmin,
   collection: {
-    listProviders: async () => CREDENTIAL_PROVIDERS.filter(provider => hasVerifier(provider.id)),
-    list: ctx => service.listCredentials(ctx.organizationId),
+    async listProviders(ctx) {
+      const hostCli = await canLinkGlab(ctx);
+      return CREDENTIAL_PROVIDERS.filter((provider) => hasVerifier(provider.id)).map((provider) => ({
+        ...provider,
+        ...(supportsConnectionOAuth(provider.id) && {
+          authorization: {
+            available: connectionAuthorizationAvailable(provider.id),
+            ...(provider.id === "gitlab" && hostCli && { hostCli: true }),
+          },
+        }),
+      }));
+    },
+    async connectCli(ctx, { name }) {
+      const credential = await connectGlab(ctx, name);
+      audit.recordAsync(operationAuditContext(ctx), {
+        eventType: "credential.created", resourceType: "credential", resourceId: credential.id,
+        after: { provider: credential.provider, name: credential.name, authorization: "host-cli" },
+      });
+      return credential;
+    },
+    list: (ctx ) => service.listCredentials(ctx.organizationId),
+    authorize: beginConnectionAuthorization,
+    async completeAuthorization(ctx, input) {
+      const credential = await completeConnectionAuthorization(ctx, input);
+      audit.recordAsync(operationAuditContext(ctx), {
+        eventType: "credential.created",
+        resourceType: "credential",
+        resourceId: credential.id,
+        after: { provider: credential.provider, name: credential.name, authorization: "oauth" },
+      });
+      return credential;
+    },
     async create(ctx, input) {
       const credential = await service.createCredential(ctx.organizationId, input);
       audit.recordAsync(operationAuditContext(ctx), { eventType: "credential.created", resourceType: "credential", resourceId: credential.id,

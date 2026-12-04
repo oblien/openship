@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /**
  * The edge-orphan sweep's I/O half.
@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   removeRoute: vi.fn(async (_h: string) => {}),
   publicUrl: undefined as string | undefined,
   inventoryFailure: false,
+  cloud: false,
+  createExecutor: vi.fn(() => ({})),
 }));
 
 vi.mock("@repo/db", () => ({
@@ -36,7 +38,7 @@ vi.mock("@repo/db", () => ({
 }));
 
 vi.mock("@repo/adapters", () => ({
-  createExecutor: () => ({}),
+  createExecutor: h.createExecutor,
   edgeProxy: async () =>
     h.edgePresent
       ? {
@@ -48,6 +50,18 @@ vi.mock("@repo/adapters", () => ({
             h.sites.find((s) => s.serverNames.some((n) => n.toLowerCase() === host)) ?? null,
         }
       : null,
+  edgeProxyFor: (
+    _executor: unknown,
+    _kind: string,
+    opts: { ours?: boolean; container?: string | null },
+  ) => ({
+    kind: "openresty",
+    ours: opts.ours ?? false,
+    container: opts.container ?? null,
+    listSites: async () => ({ proxy: "openresty", sites: h.sites, warnings: [] }),
+    siteFor: async (host: string) =>
+      h.sites.find((s) => s.serverNames.some((n) => n.toLowerCase() === host)) ?? null,
+  }),
 }));
 
 vi.mock("../../src/lib/controller-helpers", () => ({
@@ -56,7 +70,7 @@ vi.mock("../../src/lib/controller-helpers", () => ({
 
 vi.mock("@repo/platform/engine/config/env", () => ({
   get env() {
-    return { OPENSHIP_PUBLIC_URL: h.publicUrl };
+    return { OPENSHIP_PUBLIC_URL: h.publicUrl, CLOUD_MODE: h.cloud };
   },
 }));
 
@@ -88,6 +102,8 @@ beforeEach(() => {
   h.inventoryFailure = false;
   h.removeRoute.mockClear();
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 it("refuses cleanup when the tracked hostname inventory cannot be read", async () => {
   h.sites = [staticSite("live.example.com")];
@@ -145,6 +161,21 @@ describe("scanEdgeOrphans", () => {
     expect(scan.scanned).toBe(false);
     expect(scan.reason).toBeTruthy();
     expect(scan.orphans).toEqual([]);
+  });
+
+  it("reads the bind-mounted compose edge when the API image has no Docker CLI", async () => {
+    vi.stubEnv("OPENSHIP_EDGE_MODE", "docker");
+    vi.stubEnv("OPENSHIP_EDGE_CONTAINER", "openship-edge");
+    h.edgePresent = false; // the shell-based probe cannot run without the Docker CLI
+    h.sites = [staticSite("forgotten.example.com")];
+
+    const scan = await scanEdgeOrphans();
+
+    expect(scan).toMatchObject({
+      scanned: true,
+      knownCount: 0,
+      orphans: [{ hostname: "forgotten.example.com" }],
+    });
   });
 
   it("refuses to judge a FOREIGN proxy's vhosts", async () => {
@@ -245,3 +276,15 @@ vi.mock("@repo/platform/engine/lib/platform-config", () => ({
 vi.mock("@repo/platform/engine/lib/resource-access", () => ({
   platform: () => ({ routing: { removeRoute: h.removeRoute } }),
 }));
+
+it("does not inspect the SaaS edge while checking a tenant's domain", async () => {
+  h.cloud = true;
+  h.createExecutor.mockClear();
+  try {
+    expect(await untrackedSiteFor("tenant.example.com")).toBeNull();
+    expect((await scanEdgeOrphans()).scanned).toBe(false);
+    expect(h.createExecutor).not.toHaveBeenCalled();
+  } finally {
+    h.cloud = false;
+  }
+});

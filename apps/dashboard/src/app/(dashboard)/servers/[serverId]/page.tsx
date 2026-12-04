@@ -1,8 +1,12 @@
 "use client";
+import { ServerIngressCard } from "@/components/ingress/ServerIngressCard";
 
-import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { useCloudResourceKey } from "@/context/CloudResourceContext";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { Icon as UiIcon } from "@repo/ui/icons";
+
+import { use, useState, useEffect, useCallback, useRef } from "react";
 import { BlurIp } from "@/components/BlurIp";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { ApiError, getApiErrorMessage, isAbortError, systemApi } from "@/lib/api";
@@ -18,6 +22,7 @@ import { useServerTunnels } from "@/hooks/useServerTunnels";
 import type { ServerInfo, ComponentStatus, SetupComponentProgress, SetupLogEvent } from "@/lib/api/system";
 import { PromptDetails } from "@/components/import-project/PromptDetails";
 import { ServerForm } from "@/components/servers/server-form";
+import { ServerSecurityRuns } from "@/components/updates/ServerSecurityRuns";
 import { OverviewTab } from "./_components/overview-tab";
 import { ComponentsTab } from "./_components/components-tab";
 import { ServerModuleUpdates } from "./_components/module-updates";
@@ -31,47 +36,39 @@ import {
   type ConnectionErrorKind,
 } from "./_components/connection-banner";
 
+import { EdgePagesPanel } from "@/components/routing/EdgePagesPanel";
 import { RateLimitSettings } from "./_components/rate-limit-settings";
+import { GpuCard } from "./_components/gpu-card";
+import { BuildCacheCard } from "./_components/build-cache-card";
 import { ExposedPortsCard } from "./_components/exposed-ports-card";
 import { PortForwardingCard } from "./_components/port-forwarding-card";
-import { ServerGitHubConnect } from "@/components/github/ServerGitHubConnect";
+import { useServerGitHubConnectModal } from "@/components/github/ServerGitHubConnect";
 import { MigrationsTab } from "@/components/migration/MigrationsTab";
 import { ServerConnectionCard } from "./_components/connection-card";
 import { ServerDeletionModal } from "@/components/servers/ServerDeletionModal";
 import { usePlatform } from "@/context/PlatformContext";
 import { ServerInfrastructure } from "@/components/servers/ServerInfrastructure";
+import { ServerSwarm } from "@/components/servers/ServerSwarm";
+import { Button } from "@/components/ui/button";
+import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
+import { ServerUsage } from "@/components/servers/ServerUsage";
+import { SERVER_TABS as TABS, type ServerTab as Tab } from "./_components/server-tabs";
+import { ManagedResourceDetail } from "@/components/resources/ManagedResourcesPage";
 
 
-type Tab = "overview" | "migrations" | "components" | "github" | "security" | "ports" | "terminal";
 type ManualActionMode = "remove" | null;
-
-interface TabDef {
-  key: Tab;
-  /** Narrower than ElementType so these feed the shared <Tabs> directly. */
-  icon: IconName;
-  /** Desktop-only tabs are filtered out in non-desktop deployments. */
-  desktopOnly?: boolean;
-}
-
-// Mail management lives in /emails - that page picks any server and reads
-// its mail-install state at runtime. We don't repeat that UI here.
-const TABS: TabDef[] = [
-  { key: "overview",   icon: "grid" },
-  { key: "migrations", icon: "migration" },
-  { key: "components", icon: "server-settings" },
-  { key: "github",     icon: "git-branch" },
-  { key: "security",   icon: "shield" },
-  // Port forwarding is meaningful only in desktop mode (the orchestrator IS
-  // the user's machine); hidden elsewhere.
-  { key: "ports",      icon: "port-forwarding", desktopOnly: true },
-  { key: "terminal",   icon: "terminal" },
-];
 
 export default function ServerDetailPage({
   params,
 }: {
   params: Promise<{ serverId: string }>;
 }) {
+  const { serverId } = use(params);
+  const resourceKey = useCloudResourceKey();
+  return <ServerDetail key={`${resourceKey}:${serverId}`} serverId={serverId} />;
+}
+
+function ServerDetail({ serverId }: { serverId: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -79,11 +76,12 @@ export default function ServerDetailPage({
   const { showToast } = useToast();
   const { showModal, hideModal } = useModal();
   const { t } = useI18n();
+  const openServerGitHub = useServerGitHubConnectModal();
   // Port forwarding is meaningful only in desktop mode (the orchestrator IS
   // the user's machine). Backend routes are independently gated by assertDesktop.
-  const { deployMode } = usePlatform();
+  const { deployMode, selfHosted } = usePlatform();
   const isDesktop = deployMode === "desktop";
-  const [serverId, setServerId] = useState<string>("");
+  const [server, setServer] = useState<ServerInfo | null>(null);
   // Single source of truth for saved port-forwards: drives the "Ports" tab
   // count badge (live even when the card is unmounted) AND the card's list.
   // No-ops off desktop, where the feature is gated away.
@@ -91,26 +89,51 @@ export default function ServerDetailPage({
     tunnels,
     loading: tunnelsLoading,
     refresh: refreshTunnels,
-  } = useServerTunnels(isDesktop ? serverId : null);
-  const [server, setServer] = useState<ServerInfo | null>(null);
+  } = useServerTunnels(isDesktop && server && !server.managed ? serverId : null);
   const [components, setComponents] = useState<ComponentStatus[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const fetching = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const managed = server?.managed;
+  const connectionIssue = managed?.connectionIssue;
+  const hostConfiguration = server?.capabilities?.hostConfiguration ?? !managed;
+  const ready = !managed || (!connectionIssue && ["ready", "running", "active"].includes(managed.state));
+  const canInspect = !!server && !managed && (server.capabilities?.exec ?? !managed) && ready;
+  const canMonitor = !managed && (server?.capabilities?.monitor ?? !managed) && ready;
+  const canTerminal = !managed && (server?.capabilities?.terminal ?? !managed) && ready;
+  const pending = ["queued", "running"].includes(managed?.operation?.status ?? "");
+  const deleting = useRef(false);
+  deleting.current = managed?.state === "deleting" || (pending && managed?.operation?.kind === "delete");
   const [checking, setChecking] = useState(false);
+  const healthCheckPending = useRef(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [checkErrorKind, setCheckErrorKind] = useState<ConnectionErrorKind | null>(null);
   /** Endpoint + remedy the API attached to the failure (host-channel case). */
   const [checkDiagnosis, setCheckDiagnosis] = useState<ConnectionDiagnosis | undefined>(undefined);
   const [installLogs, setInstallLogs] = useState<SetupLogEvent[]>([]);
-  const [activeTab, setActiveTab] = useState<Tab>("overview");
-  // Deep-link support: honour ?tab= once on mount (e.g. ?tab=github to land
-  // straight on the GitHub connect tab).
-  const tabParamApplied = useRef(false);
+  const [requestedTab, setActiveTab] = useState<Tab>("overview");
+  const visibleTabs = TABS.filter(tab => {
+    if (tab.desktopOnly && !isDesktop) return false;
+    if (tab.key === "terminal") return canTerminal;
+    if (tab.key === "components" || tab.key === "security") return canInspect;
+    return tab.key === "overview" || hostConfiguration;
+  });
+  const activeTab = visibleTabs.some(tab => tab.key === requestedTab) ? requestedTab : "overview";
+  const fullWidth = activeTab === "migrations" || activeTab === "runs";
+  // Follow real tab links and browser navigation as well as the initial URL.
   useEffect(() => {
-    if (tabParamApplied.current) return;
-    tabParamApplied.current = true;
     const tab = searchParams.get("tab");
-    if (tab && TABS.some((td) => td.key === tab)) setActiveTab(tab as Tab);
+    setActiveTab(tab && TABS.some(td => td.key === tab) ? tab as Tab : "overview");
   }, [searchParams]);
+  // Bookmarks from before Git setup moved to Settings still lead to a working connection flow.
+  useEffect(() => {
+    if (server && !server.managed && searchParams.get("tab") === "github") {
+      router.replace("/settings?tab=git");
+    }
+  }, [server, searchParams, router]);
   // Switch tab AND persist it in the URL (?tab=), so a reload / "service restart"
   // reopens the same tab. Shallow replace (no scroll) preserves other params.
   const changeTab = useCallback(
@@ -133,7 +156,6 @@ export default function ServerDetailPage({
     },
     [searchParams, pathname],
   );
-  const [showMenu, setShowMenu] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
   const [activeActionComponent, setActiveActionComponent] = useState<string | null>(null);
   const [manualActionComponents, setManualActionComponents] = useState<SetupComponentProgress[]>([]);
@@ -167,7 +189,7 @@ export default function ServerDetailPage({
     },
   });
 
-  const monitor = useMonitorStream(serverId || null, activeTab === "overview");
+  const monitor = useMonitorStream(server ? serverId : null, activeTab === "overview" && canMonitor);
 
   // Mid-install prompt (e.g. OpenResty edge takeover) — the SAME generic prompt
   // modal the deploy pipeline uses. Surfaced only when an install hits a
@@ -224,33 +246,47 @@ export default function ServerDetailPage({
     });
   }, [pendingPrompt, respondToPrompt, showModal, hideModal]);
 
-  useEffect(() => {
-    params.then((p) => setServerId(p.serverId));
-  }, [params]);
-
   const fetchData = useCallback(async () => {
-    if (!serverId) return;
+    if (fetching.current) return;
+    fetching.current = true;
+    setRefreshing(true);
     try {
-      setLoading(true);
-      const s = await systemApi.getServerById(serverId);
-      setServer(s);
-    } catch {
-      setServer(null);
+      const value = await systemApi.getServerById(serverId);
+      if (!mounted.current) return;
+      setServer(value);
+      setLoadError(null);
+    } catch (error) {
+      if (!mounted.current) return;
+      if (error instanceof ApiError && error.status === 404) {
+        if (deleting.current) router.replace("/servers");
+        else setServer(null);
+      } else setLoadError(getApiErrorMessage(error));
     } finally {
-      setLoading(false);
+      fetching.current = false;
+      if (mounted.current) { setLoading(false); setRefreshing(false); }
     }
-  }, [serverId]);
+  }, [serverId, router]);
+
+  useEffect(() => { void fetchData(); }, [fetchData]);
+  useEffect(() => {
+    if (!pending || connectionIssue) return;
+    const timer = setInterval(() => { if (document.visibilityState === "visible") void fetchData(); }, 3_000);
+    return () => clearInterval(timer);
+  }, [pending, connectionIssue, fetchData]);
 
   const runHealthCheck = useCallback(async () => {
-    if (!serverId) return;
+    if (!serverId || !canInspect || healthCheckPending.current) return;
+    healthCheckPending.current = true;
     setChecking(true);
     setCheckError(null);
     setCheckErrorKind(null);
     setCheckDiagnosis(undefined);
     try {
       const result = await systemApi.checkServer(serverId);
+      if (!mounted.current) return;
       setComponents(result.components);
     } catch (err) {
+      if (!mounted.current) return;
       const message = getApiErrorMessage(err, t.servers.detail.toastHealthCheckFailed);
       const body = err instanceof ApiError ? err.body : undefined;
       const kind = classifyConnectionError(body, message);
@@ -261,13 +297,14 @@ export default function ServerDetailPage({
       // The inline banner is the primary surface - only toast for unexpected
       // shapes so the user isn't getting both a toast and a banner for the
       // same problem.
-      if (kind === "unknown") {
+      if (hostConfiguration && kind === "unknown") {
         showToast(message, "error", t.servers.toastTitles.serverCheck);
       }
     } finally {
-      setChecking(false);
+      healthCheckPending.current = false;
+      if (mounted.current) setChecking(false);
     }
-  }, [serverId, showToast, t]);
+  }, [serverId, canInspect, hostConfiguration, showToast, t]);
 
   const installMissingComponents = useCallback(async () => {
     const missing = components.filter(
@@ -480,14 +517,16 @@ export default function ServerDetailPage({
   }, [hideModal, serverId, showModal, showToast, t]);
 
   useEffect(() => {
-    if (!serverId) return;
-    fetchData();
-    runHealthCheck();
+    if (!canInspect) return;
+    void runHealthCheck();
+  }, [canInspect, runHealthCheck]);
 
+  useEffect(() => {
+    if (!server || !hostConfiguration) return;
     // Check for active install session (page reload recovery)
     void (async () => {
       try {
-        const session = await systemApi.getInstallSession();
+        const session = await systemApi.getInstallSession(undefined, serverId);
         if (
           session.active &&
           session.status === "running" &&
@@ -497,13 +536,14 @@ export default function ServerDetailPage({
           setActiveTab("components");
           void setupStream.attachToSession(session.sessionId);
         }
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/servers/[serverId]/page");
         // No active session
       }
     })();
-  }, [serverId, fetchData, runHealthCheck]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [server?.id, hostConfiguration]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(searchParams.get("remove") === "true");
   const handleDelete = useCallback(() => setRemoveOpen(true), []);
 
   if (loading) {
@@ -513,6 +553,8 @@ export default function ServerDetailPage({
       </div>
     );
   }
+
+  if (!server && loadError) return <PageContainer><div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-card p-5 text-sm"><p className="text-danger">{loadError}</p><Button variant="secondary" disabled={refreshing} onClick={() => void fetchData()}>{t.billing.plansRoute.tryAgain}</Button></div></PageContainer>;
 
   if (!server) {
     return (
@@ -539,7 +581,9 @@ export default function ServerDetailPage({
 
   // Edit view shares the same route as the detail page (?edit=true) and reuses
   // the credentials form so add/edit stay in sync.
-  if (editing) {
+  if (Boolean(managed)) return <ManagedResourceDetail server={server} onRefresh={fetchData} refreshing={refreshing} error={loadError} />;
+
+  if (editing && !connectionIssue) {
     return (
       <PageContainer>
           <div className="flex items-center gap-3 mb-6">
@@ -557,7 +601,7 @@ export default function ServerDetailPage({
                 {t.servers.detail.editServer}
               </h1>
               <p className="text-sm text-muted-foreground/70 mt-0.5">
-                {interpolate(t.servers.detail.editSubtitle, { name: server.name || server.sshHost })}
+                {interpolate(t.servers.detail.editSubtitle, { name: server.name || server.sshHost || server.id })}
               </p>
             </div>
           </div>
@@ -577,6 +621,33 @@ export default function ServerDetailPage({
     );
   }
 
+  const serverActions: MenuAction[] = [];
+  if (selfHosted && hostConfiguration) {
+    serverActions.push({
+      id: "git-credentials",
+      label: t.servers.github.title,
+      icon: <UiIcon name="git-branch" className="size-4" />,
+      onClick: () => openServerGitHub(serverId),
+    });
+  }
+  if (isDesktop && hostConfiguration && !server.isLocal && !connectionIssue) {
+    serverActions.push({
+      id: "recover-project",
+      label: t.migration.entry.tab,
+      icon: <UiIcon name="folder" className="size-4" />,
+      onClick: () => changeTab("migrations"),
+    });
+  }
+  if (!server.isLocal && !connectionIssue) {
+    serverActions.push({
+      id: "remove",
+      label: t.servers.detail.removeServer,
+      icon: <UiIcon name="trash" className="size-4" />,
+      variant: "danger",
+      onClick: handleDelete,
+    });
+  }
+
   const allHealthy =
     components.length > 0 && components.every((c) => c.healthy);
   const actionBusy = setupStream.isConnected || setupStream.isConnecting || isRemoving;
@@ -594,9 +665,9 @@ export default function ServerDetailPage({
     : setupStream.finalStatus;
 
   return (
-    <PageContainer>
-        {/* Header */}
-        <div className="flex items-center gap-3 mb-6">
+    <PageContainer className="@container/server-detail">
+        {/* The description spans the header so action buttons cannot squeeze it. */}
+        <div className="mb-6 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 [.is-desktop_&]:grid-cols-[minmax(0,1fr)_auto]">
           {/* `app-nav-fallback` hides this in the desktop app, where the titlebar
               already carries back/forward. It stays on web/SaaS, which has no
               titlebar and would otherwise leave no way out of this page. */}
@@ -607,84 +678,57 @@ export default function ServerDetailPage({
           >
             <UiIcon name="arrow-left" className="size-4 text-muted-foreground rtl:rotate-180" />
           </button>
-          <div className="flex-1 min-w-0">
+          <div className="min-w-0">
             <h1
               className="text-2xl font-medium text-foreground/80 truncate"
               style={{ letterSpacing: "-0.2px" }}
             >
-              {server.name || <BlurIp>{server.sshHost}</BlurIp>}
+              {server.name || <BlurIp>{server.sshHost ?? server.id}</BlurIp>}
             </h1>
-            {/* Connection line: user@host + a clean status pill (no loud dot).
-                The country flag lives on the connection card's Host row — beside
-                the value it describes — and the SSH port lives there too. */}
-            <div className="mt-1 flex items-center gap-2">
-              <p className="text-sm text-muted-foreground/70 font-mono">
-                {server.sshUser ?? "root"}@<BlurIp>{server.sshHost}</BlurIp>
-              </p>
-              {allHealthy ? (
-                <span className="shrink-0 inline-flex items-center rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
-                  {t.servers.detail.healthy}
-                </span>
-              ) : components.length > 0 ? (
-                <span className="shrink-0 inline-flex items-center rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">
-                  {t.servers.detail.issues}
-                </span>
-              ) : null}
-            </div>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => router.push(`/servers/${serverId}?edit=true`)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-muted/50 text-foreground text-sm font-medium rounded-xl hover:bg-muted transition-colors"
+              disabled={!!connectionIssue}
+              aria-label={t.servers.detail.edit}
+              className="inline-flex size-9 items-center justify-center gap-2 bg-muted/50 text-foreground text-sm font-medium rounded-xl hover:bg-muted transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:px-4"
             >
               <UiIcon name="sliders" className="size-4" />
-              {t.servers.detail.edit}
+              <span className="hidden sm:inline">{t.servers.detail.edit}</span>
             </button>
-            <div className="relative">
-              <button
-                onClick={() => setShowMenu((v) => !v)}
-                className="w-8 h-8 rounded-lg hover:bg-muted flex items-center justify-center transition-colors text-muted-foreground hover:text-foreground"
-              >
-                <UiIcon name="more" className="size-4" />
-              </button>
-              {showMenu && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setShowMenu(false)}
-                  />
-                  <div className="absolute end-0 top-full mt-1 z-50 w-48 bg-popover border border-border rounded-xl shadow-lg py-1">
-                    <button
-                      onClick={() => {
-                        setShowMenu(false);
-                        handleDelete();
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-sm text-danger hover:bg-danger-bg transition-colors"
-                    >
-                      <UiIcon name="trash" className="size-3.5" />
-                      {t.servers.detail.removeServer}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+            <Button variant="ghost" size="icon" disabled={refreshing || checking} aria-label={t.servers.networks.refresh} onClick={() => { void fetchData(); void runHealthCheck(); monitor.reconnect(); }}><UiIcon name="refresh" className={`size-4 ${refreshing || checking ? "animate-spin" : ""}`} /></Button>
+            {serverActions.length > 0 && <DropdownMenu triggerLabel={t.actions.title} actions={serverActions} />}
+          </div>
+          <div className="col-span-2 col-start-2 flex min-w-0 flex-wrap items-center gap-2 [.is-desktop_&]:col-start-1">
+            <>
+              <p className="min-w-0 break-all text-sm text-muted-foreground font-mono">{server.sshUser ?? "root"}@<BlurIp>{server.sshHost ?? ""}</BlurIp></p>
+              {allHealthy ? <span className="rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">{t.servers.detail.healthy}</span> : components.length > 0 ? <span className="rounded-full bg-warning/10 text-xs px-2 py-0.5 text-warning">{t.servers.detail.issues}</span> : null}
+            </>
           </div>
         </div>
 
         {/* Connection error banner - surfaces SSH-unreachable / auth-failed /
             mis-configured state above the tabs so the user has context the
             moment they open the page, not just a toast that disappears. */}
-        {checkErrorKind && checkError && (
+        {hostConfiguration && checkErrorKind && checkError && (
           <ConnectionBanner
             serverId={serverId}
             kind={checkErrorKind}
-            host={server.sshHost}
+            host={server.sshHost ?? ""}
             port={server.sshPort ?? 22}
             message={checkError}
             retrying={checking}
             onRetry={runHealthCheck}
             diagnosis={checkDiagnosis}
           />
+        )}
+        {!hostConfiguration && checkError && activeTab !== "components" && (
+          <div role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-warning-bg p-4">
+            <p className="min-w-0 break-words text-sm text-foreground">{checkError}</p>
+            <Button size="sm" variant="secondary" disabled={checking || !canInspect} onClick={runHealthCheck}>
+              {checking ? t.servers.components.checking : t.servers.components.recheck}
+            </Button>
+          </div>
         )}
 
         {/* Tabs — the SHARED <Tabs> component, the same one the servers LIST uses,
@@ -695,7 +739,7 @@ export default function ServerDetailPage({
           className="mb-6"
           value={activeTab}
           onChange={(key) => changeTab(key)}
-          tabs={TABS.map(({ key, icon, desktopOnly }) => ({
+          tabs={visibleTabs.map(({ key, icon, desktopOnly }) => ({
             key,
             label: t.servers.detail.tabs[key],
             icon,
@@ -708,26 +752,33 @@ export default function ServerDetailPage({
 
         {/* Main Grid — the Migrations tab spans full width (its flow renders its
             own right column: connection card → migrate config / live progress). */}
-        <div className={`grid grid-cols-1 gap-6 items-start ${activeTab === "migrations" ? "" : "lg:grid-cols-[1fr_340px]"}`}>
+        <div className={`grid grid-cols-1 gap-6 items-start ${fullWidth ? "" : "@min-[60rem]/server-detail:grid-cols-[minmax(0,1fr)_340px]"}`}>
           {/* Left column */}
-          <div className="min-w-0">
-
+          <div className="min-w-0 space-y-5">
+            {loadError && <p role="alert" className="rounded-xl bg-danger/5 p-4 text-sm text-danger">{loadError}</p>}
             {/* Tab content */}
-            {activeTab === "overview" && (
-              <OverviewTab
+            {activeTab === "overview" && <>
+              {canMonitor && <OverviewTab
                 stats={monitor.stats}
                 components={components}
                 checking={checking}
                 monitorConnected={monitor.isConnected}
                 monitorError={monitor.error}
                 onReconnectMonitor={monitor.reconnect}
-              />
-            )}
+                showComponents={canInspect}
+              />}
+              {server.gpu && <GpuCard key={`${serverId}:${server.gpu.override ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
+              {server.buildCacheBudgetBytes !== undefined && server.capabilities?.buildCacheBudget && <BuildCacheCard key={`${serverId}:${server.buildCacheBudgetBytes ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
+              {canInspect && components.some(component => component.name === "docker" && component.installed) && <ServerSwarm serverId={serverId} />}
+              <ServerUsage serverId={serverId} showProjects metrics={!canMonitor} />
+            </>}
+
+            {activeTab === "runs" && <ServerSecurityRuns serverId={serverId} />}
 
             {activeTab === "components" && (
               <>
-              {serverId && <ServerContainerUpdates serverId={serverId} />}
-              {serverId && <ServerModuleUpdates serverId={serverId} />}
+              {hostConfiguration && <ServerContainerUpdates serverId={serverId} />}
+              {hostConfiguration && <ServerModuleUpdates serverId={serverId} />}
               <ComponentsTab
                 components={components}
                 checking={checking}
@@ -754,17 +805,14 @@ export default function ServerDetailPage({
               </>
             )}
 
-            {activeTab === "github" && serverId && (
-              <ServerGitHubConnect serverId={serverId} variant="card" />
-            )}
-
+            {activeTab === "pages" && hostConfiguration && <EdgePagesPanel serverId={serverId} />}
             {activeTab === "security" && (
               <div className="space-y-6">
+                {hostConfiguration && <ServerIngressCard serverId={serverId} />}
                 <ExposedPortsCard serverId={serverId} />
-                <RateLimitSettings serverId={serverId} />
+                {hostConfiguration && <RateLimitSettings serverId={serverId} />}
               </div>
             )}
-
             {activeTab === "ports" && isDesktop && serverId && (
               <PortForwardingCard
                 serverId={serverId}
@@ -778,6 +826,7 @@ export default function ServerDetailPage({
               <TerminalTab
                 serverId={serverId}
                 serverName={server?.name ?? undefined}
+                maxShells={server?.terminalSessionLimit}
                 enabled={activeTab === "terminal"}
               />
             )}
@@ -786,19 +835,18 @@ export default function ServerDetailPage({
                 that opens each run's steps + logs IN-PAGE, plus the scan-first
                 migrate flow (both are the reused ServerMigrationWizard). Kept
                 MOUNTED (visibility-toggled) so a scan/flow survives tab switches. */}
-            {serverId && (
+            {hostConfiguration && serverId && (
               <div className={activeTab === "migrations" ? "" : "hidden"}>
-                <MigrationsTab serverId={serverId} server={server} />
+                <MigrationsTab serverId={serverId} server={{ ...server, sshHost: server.sshHost ?? "" }} />
               </div>
             )}
           </div>
 
           {/* Right sidebar — connection summary. Hidden on the Migrations tab,
               whose flow renders its own right column. */}
-          {activeTab !== "migrations" && (
-            <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
-              <ServerConnectionCard server={server} />
-              <ServerInfrastructure serverId={serverId} />
+          {!fullWidth && (
+            <div className="space-y-4 @min-[60rem]/server-detail:sticky @min-[60rem]/server-detail:top-6 @min-[60rem]/server-detail:self-start">
+              <ServerConnectionCard server={{ ...server, sshHost: server.sshHost ?? "" }} /><ServerInfrastructure serverId={serverId} />
             </div>
           )}
         </div>

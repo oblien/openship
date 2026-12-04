@@ -1,3 +1,5 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { reportCliMessage } from "../lib/output";
 import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
@@ -9,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ensureDashboard } from "../lib/dashboard";
-import { installAndStart } from "../lib/service";
+import { installAndStart, serviceHeldPorts } from "../lib/service";
 import {
   composeUp,
   composePrefetch,
@@ -42,6 +44,7 @@ import { LocalExecutor } from "@repo/adapters";
 import {
   resolveInstallInputs,
   headlessProvision,
+  provisionInstanceDomain,
   HeadlessInputError,
 } from "../lib/instance-provision";
 import { mintBareInternalToken } from "../lib/internal-token";
@@ -153,7 +156,7 @@ function effectivePublicUrl(flag?: string): string | undefined {
 function normalizePublicUrl(raw: string): string {
   const url = normalizeUrl(raw);
   if (!url) {
-    console.error(
+    reportCliMessage("error",
       chalk.red(`\n  Invalid --public-url: ${raw}`) +
         chalk.dim("\n  Expected something like https://ops.example.com\n"),
     );
@@ -282,6 +285,26 @@ export const upCommand = new Command("up")
     if (opts.fromSource || opts.source) return runFromSource(opts);
     if (opts.foreground) return runForeground(opts);
     const headless = !!(opts.nonInteractive || opts.yes);
+    // Validate requested provisioning before pulling images or stopping services.
+    if (headless || opts.managedEdge) {
+      try {
+        if (opts.managedEdge) {
+          opts.publicUrl = effectivePublicUrl(opts.publicUrl);
+          if (!opts.publicUrl || new URL(opts.publicUrl).protocol !== "https:")
+            throw new HeadlessInputError("--managed-edge requires --public-url https://your-domain (or an existing saved HTTPS URL).");
+          if (opts.domainKind && opts.domainKind !== "custom")
+            throw new HeadlessInputError("--managed-edge requires --domain-kind custom.");
+          if (opts.hostname && opts.hostname !== new URL(opts.publicUrl).hostname)
+            throw new HeadlessInputError("--hostname must match --public-url when using --managed-edge.");
+          opts.trustProxy = true;
+        }
+        if (headless) upInstallInputs(opts);
+      } catch (error) {
+        reportCliMessage("error", (error as Error).message);
+        process.exit(1);
+      }
+    }
+
     // Install method: Compose is the default when it can actually work (Docker on
     // Linux — the edge container needs host networking); else bare. `planMethod`
     // owns the decision so `--dry-run` predicts the same one.
@@ -300,7 +323,7 @@ export const upCommand = new Command("up")
     if (method === "compose" && !dockerUsable) {
       // Explicitly asked for compose (the only way to get here): install Docker or
       // fail loudly. Falling back to bare would quietly ignore the flag.
-      console.error(
+      reportCliMessage("error",
         chalk.red("\n  --compose needs Docker + docker compose, and they couldn't be installed automatically.") +
           chalk.dim(
             "\n  Install Docker (https://docs.docker.com/engine/install/) and re-run, or use --bare.\n",
@@ -315,11 +338,12 @@ export const upCommand = new Command("up")
         // the bare ~/.openship token file) — authenticate the setup calls with it.
         const token = composeInternalToken();
         if (!token) {
-          console.warn(
+          reportCliMessage("warn",
             chalk.yellow(
-              "\n  Couldn't read the stack's internal token (compose/.env) — create the admin from the dashboard.\n",
+              "\n  Couldn't read the stack's internal token (compose/.env). Run this command as the installation owner (or sudo) to finish admin setup.\n",
             ),
           );
+          process.exit(1);
         } else {
           await runHeadlessProvision(
             opts,
@@ -327,12 +351,39 @@ export const upCommand = new Command("up")
             { token, method: "compose" },
           );
         }
+      } else if (opts.managedEdge) {
+        const result = await provisionInstanceDomain({
+          port: started.apiPort, dashPort: started.dashPort, token: composeInternalToken() ?? undefined,
+          domain: { kind: "custom", hostname: new URL(opts.publicUrl!).hostname, acmeEmail: opts.acmeEmail,
+            edge: opts.edge === "takeover" || opts.edge === "migrate" ? opts.edge : "cancel" },
+          onLog: message => console.log(chalk.dim(`  ${message}`)),
+        });
+        for (const warning of result.warnings) reportCliMessage("warn", warning);
+        if (!result.domainRegistered) {
+          reportCliMessage("error", "Managed domain registration did not complete. If this is a new install, run `openship` and choose Create first admin, then retry this command.");
+          process.exit(1);
+        }
       }
       return;
     }
     const started = await startService(opts);
     if (headless) await runHeadlessProvision(opts, started, { method: "bare" });
   });
+
+/** Flags and preflight share one provisioning interpretation. */
+function upInstallInputs(opts: UpOpts) {
+  return resolveInstallInputs({
+    adminName: opts.adminName,
+    adminEmail: opts.adminEmail,
+    adminPassword: opts.adminPassword,
+    domainKind: opts.domainKind ?? (opts.managedEdge ? "custom" : undefined),
+    hostname: opts.hostname,
+    slug: opts.slug,
+    publicUrl: opts.publicUrl,
+    acmeEmail: opts.acmeEmail,
+    edge: opts.edge,
+  });
+}
 
 /**
  * Headless install (bare service): after `startService` installs + supervises
@@ -347,20 +398,10 @@ export async function runHeadlessProvision(
 ): Promise<void> {
   let inputs;
   try {
-    inputs = resolveInstallInputs({
-      adminName: opts.adminName,
-      adminEmail: opts.adminEmail,
-      adminPassword: opts.adminPassword,
-      domainKind: opts.domainKind,
-      hostname: opts.hostname,
-      slug: opts.slug,
-      publicUrl: opts.publicUrl,
-      acmeEmail: opts.acmeEmail,
-      edge: opts.edge,
-    });
+    inputs = upInstallInputs(opts);
   } catch (err) {
     if (err instanceof HeadlessInputError) {
-      console.error(chalk.red(`\n  ${err.message}\n`));
+      reportCliMessage("error", chalk.red(`\n  ${err.message}\n`));
       process.exit(1);
     }
     throw err;
@@ -375,10 +416,13 @@ export async function runHeadlessProvision(
       method: extra?.method,
       onLog: (m) => console.log(chalk.dim(`  ${m}`)),
     });
+    for (const w of result.warnings) reportCliMessage("warn", chalk.yellow(`  ⚠ ${w}`));
+    if (opts.managedEdge && !result.domainRegistered)
+      throw new Error("Managed domain registration did not complete. Retry after resolving the domain warning above.");
     console.log(chalk.green(`\n  ✓ Openship provisioned${result.liveUrl ? `: ${result.liveUrl}` : "."}`));
-    for (const w of result.warnings) console.warn(chalk.yellow(`  ⚠ ${w}`));
   } catch (err) {
-    console.error(chalk.red(`\n  Headless provisioning failed: ${(err as Error).message}\n`));
+    observeCaughtError(err, "cli/commands/up");
+    reportCliMessage("error", chalk.red(`\n  Headless provisioning failed: ${(err as Error).message}\n`));
     process.exit(1);
   }
 }
@@ -392,7 +436,7 @@ export async function runHeadlessProvision(
 async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: string; dashPort: string }> {
   const headless = !!(opts.nonInteractive || opts.yes);
   if (!hasDockerCompose()) {
-    console.error(
+    reportCliMessage("error",
       chalk.red("\n  Docker + `docker compose` are required for the Compose install.\n") +
         chalk.dim("  Install Docker, or run `openship up --bare` for the process mode.\n"),
     );
@@ -401,7 +445,7 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
 
   // --edge validation (before any side effects).
   if (opts.edge && !EDGE_ACTIONS.includes(opts.edge as EdgeAction)) {
-    console.error(
+    reportCliMessage("error",
       chalk.red(`\n  Invalid --edge value: ${opts.edge}`) +
         chalk.dim(`\n  Expected one of: ${EDGE_ACTIONS.join(", ")}\n`),
     );
@@ -442,7 +486,7 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
   // (an api that can't authenticate to its own database) names nothing useful.
   const rotation = composeSecretRotationRisk({ resetSecrets: opts.resetSecrets });
   if (rotation) {
-    console.error(chalk.yellow(renderSecretRotationRefusal(rotation)));
+    reportCliMessage("error", chalk.yellow(renderSecretRotationRefusal(rotation)));
     process.exit(1);
   }
 
@@ -450,7 +494,7 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
   // writes `.env`, so a guessed OPENSHIP_PGDATA has to be refused before that, not after.
   const pgData = composePgDataRisk({ resetSecrets: opts.resetSecrets });
   if (pgData) {
-    console.error(chalk.yellow(renderPgDataRefusal(pgData)));
+    reportCliMessage("error", chalk.yellow(renderPgDataRefusal(pgData)));
     process.exit(1);
   }
 
@@ -480,7 +524,7 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
   });
   if (!fetched.ok) {
     prefetch.fail("Couldn't fetch the stack's images — nothing was changed on this box.");
-    console.error(
+    reportCliMessage("error",
       chalk.dim("\n  Your current proxy is untouched and still serving. Fix the pull/build error above and re-run.\n"),
     );
     process.exit(1);
@@ -491,7 +535,8 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
   try {
     edgePlan = await planAndApplyHostEdge({ edge: opts.edge as EdgeAction | undefined });
   } catch (e) {
-    console.error(
+    observeCaughtError(e, "cli/commands/up");
+    reportCliMessage("error",
       chalk.red(`\n  Edge preflight failed: ${(e as Error).message}\n`) +
         chalk.dim("  Re-run, or pass --edge=cancel to skip taking over :80/:443.\n"),
     );
@@ -548,7 +593,7 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
     // The preflight stopped AND disabled the operator's proxy to free 80/443. The
     // stack isn't coming up, so put it back — never leave the box dark.
     const restored = edgePlan.action ? await rollbackHostEdge() : false;
-    console.error(
+    reportCliMessage("error",
       chalk.dim("\n  Check `docker compose -f ~/.openship/compose/docker-compose.yml logs`.\n") +
         (restored
           ? chalk.yellow("  Restored the previous proxy on :80/:443 — your sites are serving again.\n")
@@ -572,14 +617,14 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
   // restart, and `completeHostEdge()` below (not reached) is what discards it.
   if (edgePlan.action && (await edgeIsBroken(new LocalExecutor()))) {
     const reason = await edgeCrashReason(new LocalExecutor());
-    console.error(
+    reportCliMessage("error",
       chalk.red(`\n  Openship's edge container is not running${reason ? ` — ${reason}` : "."}`),
     );
     const restored = await rollbackHostEdge();
     // The same "put your proxy back" hint `edge-import` and `uninstall` print, from the
     // same place: an Alpine or OpenRC box was being handed a systemctl command here.
     const back = startUnitHint("nginx");
-    console.error(
+    reportCliMessage("error",
       restored
         ? chalk.yellow(
             `  Your previous proxy has been restarted — the box is serving again, on it.\n` +
@@ -627,7 +672,9 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
   // to a bad key (#490). Diagnose it here, where the operator is still watching,
   // and offer the rule. Deliberately after the edge work: the takeover uses the
   // HOST executor, not this channel, so a blocked channel must not gate it.
-  await verifyHostChannel({ openFirewall: opts.openHostFirewall }).catch(() => {});
+  await verifyHostChannel({ openFirewall: opts.openHostFirewall }).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "cli/commands/up");
+  });
 
   const dashboardUrl = publicUrl ?? `http://localhost:${res.dashPort}`;
   console.log(
@@ -635,7 +682,7 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
       chalk.dim("  Images:    api + dashboard + edge (OpenResty on :80/:443)\n") +
       chalk.dim("  Manage:    openship stop · openship update · openship status\n") +
       // In headless mode the admin is bootstrapped below — don't tell the user to do it by hand.
-      (headless ? "" : chalk.dim("  Create an admin: open the dashboard and register the first account.\n")),
+      (headless ? "" : chalk.dim("  Admin setup: run `openship` → Create first admin, or use `openship up --non-interactive --admin-email <email>` with OPENSHIP_ADMIN_PASSWORD set.\n")),
   );
   return { apiPort: res.apiPort, dashPort: res.dashPort };
 }
@@ -655,7 +702,8 @@ async function runFromSource(opts: UpOpts): Promise<void> {
   try {
     src = await prepareFromSource({ ref: opts.ref, source: opts.source, repo: opts.repo });
   } catch (e) {
-    console.error(
+    observeCaughtError(e, "cli/commands/up");
+    reportCliMessage("error",
       chalk.red(`\n  Build from source failed: ${(e as Error).message}\n`) +
         chalk.dim("  Small boxes can OOM on the dashboard build — build on a bigger machine and pass --source, or use a published release.\n"),
     );
@@ -681,9 +729,13 @@ export async function startService(
 
   // No permanent port: switch off any occupied default / flag / remembered port
   // BEFORE writing the service unit, so the chosen ports are baked into its args.
+  // A re-run finds our own running service on its ports. installAndStart replaces
+  // that instance, so they're reclaimable rather than busy; otherwise every re-run
+  // waited out waitPortFree and then moved the install to new ports (#1570).
   const resolved = await resolvePorts({
     api: opts.port ? Number(opts.port) : undefined,
     dashboard: opts.dashboardPort ? Number(opts.dashboardPort) : undefined,
+    reclaimable: await serviceHeldPorts(),
   });
   const port = String(resolved.api);
   const dashPort = String(resolved.dashboard);
@@ -727,7 +779,7 @@ export async function startService(
     return { port, dashPort, publicUrl };
   } catch (e) {
     if (runOpts.quiet) throw e; // let the wizard present the failure
-    console.error(
+    reportCliMessage("error",
       chalk.red(`\n  Couldn't install the service: ${(e as Error).message}\n`) +
         chalk.dim("  Run `openship up --foreground` to run it attached instead.\n"),
     );
@@ -751,7 +803,7 @@ async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void
     } else {
       const serverEntry = join(SERVER_DIR, "index.js");
       if (!existsSync(serverEntry)) {
-        console.error(
+        reportCliMessage("error",
           chalk.red("\n  Bundled server not found in this install.") +
             chalk.dim("\n  Reinstall with `openship update` (or `npm i -g openship`).\n"),
         );
@@ -885,45 +937,6 @@ async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void
     child.stdout.on("data", (d) => instanceLog.write(d));
     child.stderr.on("data", (d) => instanceLog.write(d));
 
-    // Buffer output until healthy; on early exit, surface the tail.
-    let buffered = "";
-    const buffer = (d: Buffer) => {
-      buffered += d.toString();
-    };
-    child.stdout.on("data", buffer);
-    child.stderr.on("data", buffer);
-    child.on("exit", (code) => {
-      if (code && code !== 0) {
-        spinner.fail(`Openship server exited (code ${code})`);
-        process.stderr.write(buffered.slice(-2000));
-        process.exit(code);
-      }
-    });
-
-    const healthUrl = `http://127.0.0.1:${port}/api/health`;
-    let healthy = false;
-    for (let i = 0; i < 60 && child.exitCode === null; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
-      try {
-        const res = await fetch(healthUrl, { signal: AbortSignal.timeout(2000) });
-        if (res.ok) {
-          healthy = true;
-          break;
-        }
-      } catch {
-        // not up yet
-      }
-    }
-
-    if (!healthy) {
-      spinner.fail("Openship did not become healthy in time");
-      process.stderr.write(buffered.slice(-2000));
-      child.kill("SIGTERM");
-      process.exit(1);
-    }
-
-    spinner.succeed(`Openship API running at http://localhost:${port}`);
-
     // Track every child so Ctrl-C / a fatal exit / `openship stop` tears them all
     // down together. The API + dashboard hold keep-alive sockets to EACH OTHER,
     // so SIGTERM alone can hang their graceful shutdown (mutual wait) — we MUST
@@ -939,13 +952,17 @@ async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void
       try {
         if (c.pid && process.platform !== "win32") process.kill(-c.pid, sig);
         else c.kill(sig);
-      } catch { /* already gone */ }
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "cli/commands/up");
+ /* already gone */ }
     };
     let stopping = false;
     const stopAll = (exitCode = 0) => {
       if (stopping) return; // re-entrancy guard (signal + child-exit can race)
       stopping = true;
-      try { instanceLog.end(); } catch { /* noop */ }
+      try { instanceLog.end(); } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "cli/commands/up");
+ /* noop */ }
       for (const c of children) killTree(c, "SIGTERM");
       // Ref'd (NOT unref'd) so the loop stays alive to force-kill, then exit.
       // 1.5s comfortably beats launchd/systemd's own force-kill timeout.
@@ -954,6 +971,57 @@ async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void
         process.exit(exitCode);
       }, 1500);
     };
+    // Handle stop signals from the moment the API exists, not once startup is
+    // done. The API is in its own process group, so launchd stopping this
+    // process or a Ctrl-C in the terminal never reaches it: if we died on the
+    // signal while it was still starting, it kept the port and the PGlite lock.
+    // stopAll owns the exit (it force-kills after a grace, THEN process.exit).
+    // Calling process.exit() here would kill that timer and orphan the tree.
+    process.on("SIGINT", () => stopAll(0));
+    process.on("SIGTERM", () => stopAll(0));
+
+    // Buffer output until healthy; on early exit, surface the tail.
+    let buffered = "";
+    const buffer = (d: Buffer) => {
+      buffered += d.toString();
+    };
+    child.stdout.on("data", buffer);
+    child.stderr.on("data", buffer);
+    child.on("exit", (code) => {
+      if (code && code !== 0 && !stopping) {
+        spinner.fail(`Openship server exited (code ${code})`);
+        process.stderr.write(buffered.slice(-2000));
+        process.exit(code);
+      }
+    });
+
+    const healthUrl = `http://127.0.0.1:${port}/api/health`;
+    let healthy = false;
+    for (let i = 0; i < 60 && child.exitCode === null && !stopping; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      try {
+        const res = await fetch(healthUrl, { signal: AbortSignal.timeout(2000) });
+        if (res.ok) {
+          healthy = true;
+          break;
+        }
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "cli/commands/up");
+        // not up yet
+      }
+    }
+
+    // Stopped while starting: stopAll is already taking the API down and exits.
+    if (stopping) return;
+
+    if (!healthy) {
+      spinner.fail("Openship did not become healthy in time");
+      process.stderr.write(buffered.slice(-2000));
+      child.kill("SIGTERM");
+      process.exit(1);
+    }
+
+    spinner.succeed(`Openship API running at http://localhost:${port}`);
 
     // Dashboard (unless --no-ui): lazy-downloaded from GitHub releases, then run
     // alongside the API. A UI failure is non-fatal — the API keeps serving.
@@ -1024,7 +1092,8 @@ async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void
               dashUp = true;
               break;
             }
-          } catch {
+          } catch (diagnosticFailure) {
+            observeCaughtError(diagnosticFailure, "cli/commands/up");
             /* not up yet */
           }
         }
@@ -1040,6 +1109,7 @@ async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void
           process.stderr.write(dashBuf.slice(-1000));
         }
       } catch (e) {
+        observeCaughtError(e, "cli/commands/up");
         uiSpinner.warn(`Dashboard unavailable: ${(e as Error).message}`);
         console.log(
           chalk.dim(
@@ -1073,10 +1143,6 @@ async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void
     child.stdout.on("data", (d) => process.stdout.write(d));
     child.stderr.on("data", (d) => process.stderr.write(d));
 
-    // stopAll owns the exit (it force-kills after a grace, THEN process.exit).
-    // Calling process.exit() here would kill that timer and orphan the tree.
-    process.on("SIGINT", () => stopAll(0));
-    process.on("SIGTERM", () => stopAll(0));
     // If the API dies, bring the dashboard down with it and exit with its code.
     child.on("exit", (code) => stopAll(code ?? 0));
 }

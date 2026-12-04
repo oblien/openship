@@ -14,16 +14,24 @@
  * The runner handles retry policy uniformly so each worker stays simple.
  */
 
+import {
+  providerFailureMessage,
+  observedAllSettled,
+  reportError,
+  reportCaughtError as observeCaughtError,
+  diagnostics as errorDiagnostics,
+} from "@repo/core/diagnostics";
 import { createHmac } from "node:crypto";
 import { repos, type NotificationChannel, type NotificationDelivery } from "@repo/db";
-import { sendMail } from "@repo/platform/engine/lib/mail";
+import { CLOUD_MAIL_UNAVAILABLE, sendMail } from "@repo/platform/engine/lib/mail";
+import { isSaasDeployment } from "../config/saas-deployment";
 import { decrypt } from "@repo/platform/engine/lib/encryption";
 import { findCategory, headlineForEventType } from "@repo/platform/engine/lib/notification-categories";
 import { env } from "@repo/platform/engine/config/env";
 import { safeFetch } from "@repo/platform/engine/lib/safe-fetch";
-import { safeErrorMessage } from "@repo/core";
 import { trackBackgroundWork } from "./background-work";
 import { canReceiveNotification } from "./notification-access";
+import { notificationPreferenceAllows } from "./notification-preferences";
 
 /* ─── Render helpers ─────────────────────────────────────────────────────── */
 
@@ -62,6 +70,8 @@ function notificationContent(delivery: NotificationDelivery) {
   if (payload.jobName || payload.label) {
     fields.push({ label: "Job", value: String(payload.jobName ?? payload.label) });
   }
+  if (payload.workflowName) fields.push({ label: "Workflow", value: String(payload.workflowName) });
+  if (payload.runNumber) fields.push({ label: "Run", value: String(payload.runNumber) });
   if (payload.branch) fields.push({ label: "Branch", value: String(payload.branch) });
   if (payload.commitSha)
     fields.push({ label: "Commit", value: String(payload.commitSha).slice(0, 8) });
@@ -262,28 +272,36 @@ export function buildTelegramText(input: { title: string; body: string }): strin
   return `${text.slice(0, TELEGRAM_TEXT_LIMIT - 1).replace(/&[a-z]*$/, "")}…`;
 }
 
-/** Replace a bot token wherever it appears in an error string. */
-function redactBotToken(message: string, botToken: string): string {
-  return botToken ? message.split(botToken).join("bot<redacted>") : message;
-}
-
 /* ─── Channel workers ─────────────────────────────────────────────────────── */
+
+/** Only messages authored in this module cross the notification boundary. */
+class NotificationDeliveryError extends Error {}
+class PermanentNotificationError extends NotificationDeliveryError {}
 
 async function sendEmail(
   delivery: NotificationDelivery,
   channel: NotificationChannel,
 ): Promise<void> {
-  const config = channel.config as { address?: string };
+  const config = channel.config as { address?: string; accountEmail?: boolean };
   if (!config?.address) {
-    throw new Error("Email channel has no address configured");
+    throw new NotificationDeliveryError("Email channel has no address configured");
   }
 
+  if (config.accountEmail || channel.id.startsWith("nch_account_email_")) {
+    const account = await repos.user.findById(delivery.userId);
+    if (!account?.emailVerified || account.email !== config.address) throw new PermanentNotificationError("Account email is no longer verified");
+  }
   const { title, body } = renderMessage(delivery);
   const delivered = await sendMail({
     to: config.address,
     subject: `[Openship] ${title}`,
     text: body,
     html: renderEmailHtml(delivery),
+    // The one-off channel test uses a synthetic ID shared by all test sends.
+    ...(isSaasDeployment && delivery.id !== "test"
+      ? { messageId: `<notification-${delivery.id}@openship.io>` }
+      : {}),
+    organizationId: delivery.organizationId,
   });
   // THROW when nothing could carry it. `sendMail` only warns on an empty transport
   // chain, so ignoring its result meant this worker returned normally and the delivery
@@ -295,9 +313,11 @@ async function sendEmail(
   // alert is retried and the reason lands in the delivery row's lastError, and the test
   // endpoint's catch now refuses to verify the channel.
   if (!delivered) {
-    throw new Error(
-      "No email transport is configured on this instance, so the message could not be " +
-        "sent. Configure SMTP in Settings → Email.",
+    throw new NotificationDeliveryError(
+      isSaasDeployment
+        ? CLOUD_MAIL_UNAVAILABLE
+        : "No email transport is configured on this instance, so the message could not be " +
+          "sent. Configure SMTP in Settings → Email.",
     );
   }
 }
@@ -308,7 +328,7 @@ async function sendWebhook(
 ): Promise<void> {
   const config = channel.config as { url?: string; hmacSecret?: string };
   if (!config?.url) {
-    throw new Error("Webhook channel has no URL configured");
+    throw new NotificationDeliveryError("Webhook channel has no URL configured");
   }
 
   const payload = (delivery.payload ?? {}) as Record<string, unknown>;
@@ -360,8 +380,7 @@ async function sendWebhook(
     allowPrivate,
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Webhook returned ${res.status}: ${text.slice(0, 200)}`);
+    throw new NotificationDeliveryError(providerFailureMessage({ status: res.status }, "Webhook delivery failed"));
   }
 }
 
@@ -377,7 +396,7 @@ async function sendDiscord(
 ): Promise<void> {
   const config = channel.config as { webhookUrl?: string };
   if (!config?.webhookUrl) {
-    throw new Error("Discord channel has no webhook URL configured");
+    throw new NotificationDeliveryError("Discord channel has no webhook URL configured");
   }
 
   // Webhook URL is encrypted at storage time.
@@ -406,8 +425,7 @@ async function sendDiscord(
     allowPrivate,
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Discord webhook returned ${res.status}: ${text.slice(0, 200)}`);
+    throw new NotificationDeliveryError(providerFailureMessage({ status: res.status }, "Discord webhook delivery failed"));
   }
 }
 
@@ -417,7 +435,7 @@ async function sendSlack(
 ): Promise<void> {
   const config = channel.config as { webhookUrl?: string; channelName?: string };
   if (!config?.webhookUrl) {
-    throw new Error("Slack channel has no webhook URL configured");
+    throw new NotificationDeliveryError("Slack channel has no webhook URL configured");
   }
 
   // The webhook URL is encrypt()'d at storage time. Decrypt before
@@ -438,8 +456,7 @@ async function sendSlack(
     allowPrivate,
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Slack webhook returned ${res.status}: ${text.slice(0, 200)}`);
+    throw new NotificationDeliveryError(providerFailureMessage({ status: res.status }, "Slack webhook delivery failed"));
   }
 }
 
@@ -449,7 +466,7 @@ async function sendMSTeams(
 ): Promise<void> {
   const config = channel.config as { webhookUrl?: string };
   if (!config?.webhookUrl) {
-    throw new Error("Microsoft Teams channel has no webhook URL configured");
+    throw new NotificationDeliveryError("Microsoft Teams channel has no webhook URL configured");
   }
 
   // Webhook URL is encrypted at storage time.
@@ -480,8 +497,9 @@ async function sendMSTeams(
   };
 
   // SSRF-safe: the Teams webhook URL is user-configured. Creation-time
-  // validation restricts the host to *.logic.azure.com / *.webhook.office.com,
-  // but an attacker-provisioned Azure Logic App passes that suffix check and can
+  // validation restricts the host to *.environment.api.powerplatform.com /
+  // *.logic.azure.com / *.webhook.office.com, but an attacker-provisioned
+  // Azure Logic App or Power Automate workflow passes that suffix check and can
   // 302-redirect the server-side POST into the internal network / metadata IP.
   // So pin the resolved IP and never follow a redirect (maxRedirects defaults to
   // 0 → a 3xx is non-2xx → thrown), exactly like the Slack/webhook workers.
@@ -496,8 +514,7 @@ async function sendMSTeams(
   // Note: Power Automate Workflows respond 202 even when the flow fails
   // downstream — a 2xx means "accepted", not "delivered".
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Microsoft Teams webhook returned ${res.status}: ${text.slice(0, 200)}`);
+    throw new NotificationDeliveryError(providerFailureMessage({ status: res.status }, "Microsoft Teams webhook delivery failed"));
   }
 }
 
@@ -510,8 +527,8 @@ async function sendTelegram(
     chatId?: string;
     messageThreadId?: string;
   };
-  if (!config?.botToken) throw new Error("Telegram channel has no bot token configured");
-  if (!config?.chatId) throw new Error("Telegram channel has no chat ID configured");
+  if (!config?.botToken) throw new NotificationDeliveryError("Telegram channel has no bot token configured");
+  if (!config?.chatId) throw new NotificationDeliveryError("Telegram channel has no chat ID configured");
 
   // Bot token is encrypted at storage time.
   const botToken = decrypt(config.botToken);
@@ -529,38 +546,34 @@ async function sendTelegram(
   // The host is fixed (api.telegram.org), so unlike the user-URL workers there's
   // no allowPrivate escape hatch to honor — still routed through safeFetch for
   // the IP pin, the redirect refusal and the timeout.
-  let res: Awaited<ReturnType<typeof safeFetch>>;
-  let raw: string;
-  try {
-    res = await safeFetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      timeoutMs: 10_000,
-    });
-    raw = await res.text().catch(() => "");
-  } catch (err) {
-    // The token sits in the URL path, and delivery errors are persisted and shown
-    // in the dashboard — never let a transport error carry it out of here.
-    throw new Error(redactBotToken(safeErrorMessage(err), botToken));
-  }
-
+  // The shared channel error boundary exposes approved summaries and codes
+  // for transport failures; response bodies never become public error text.
+  const res = await safeFetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    timeoutMs: 10_000,
+  });
   if (!res.ok) {
-    throw new Error(`Telegram API returned ${res.status}: ${raw.slice(0, 200)}`);
+    throw new NotificationDeliveryError(providerFailureMessage({ status: res.status }, "Telegram delivery failed"));
   }
+  const raw = await res.text().catch((diagnosticFailure) => {
+    observeCaughtError(providerFailureMessage(diagnosticFailure, "The Telegram response could not be read"), "platform/engine/lib/notification-workers");
+    return "";
+  });
   // Telegram answers HTTP 200 with `{ok:false, description}` for the most common
   // misconfigurations (bot never started by the user, kicked from the group, bad
   // chat id). Checking only the status would mark those delivered — and, worse,
   // flip the channel to `verified`.
-  let parsed: { ok?: boolean; description?: string } | null = null;
+  let parsed: { ok?: boolean; error_code?: number } | null = null;
   try {
-    parsed = JSON.parse(raw) as { ok?: boolean; description?: string };
+    parsed = JSON.parse(raw) as { ok?: boolean; error_code?: number };
   } catch {
     return; // 200 with an unparseable body: accept rather than retry forever.
   }
   if (parsed && parsed.ok === false) {
-    throw new Error(
-      `Telegram rejected the message: ${(parsed.description ?? "unknown error").slice(0, 200)}`,
+    throw new NotificationDeliveryError(
+      providerFailureMessage({ status: parsed.error_code }, "Telegram rejected the message. Check the bot’s chat access and permissions"),
     );
   }
 }
@@ -587,9 +600,10 @@ const WORKERS: Record<
  */
 export async function sendTestToChannel(channel: NotificationChannel): Promise<void> {
   const worker = WORKERS[channel.kind];
-  if (!worker) throw new Error(`No worker for channel kind "${channel.kind}"`);
+  if (!worker) throw new NotificationDeliveryError("This notification channel type is not supported");
   const testDelivery = {
     id: "test",
+    userId: channel.userId,
     category: "test",
     createdAt: new Date(),
     payload: {
@@ -597,20 +611,15 @@ export async function sendTestToChannel(channel: NotificationChannel): Promise<v
     },
   } as unknown as NotificationDelivery;
   try { await worker(testDelivery, channel); }
-  catch (error) { throw new Error(channelErrorMessage(error, channel)); }
+  catch (error) {
+    // The caller receives an approved summary, never provider text or payloads.
+    throw new Error(notificationErrorMessage(error));
+  }
 }
 
-function channelErrorMessage(error: unknown, channel: NotificationChannel): string {
-  let message = safeErrorMessage(error);
-  const config = (channel.config ?? {}) as Record<string, unknown>;
-  for (const key of ["webhookUrl", "botToken", "hmacSecret", "url"]) {
-    const stored = config[key];
-    if (typeof stored !== "string" || !stored) continue;
-    let secret = stored;
-    if (key !== "url") { try { secret = decrypt(stored); } catch {} }
-    if (secret) message = message.split(secret).join("<redacted>");
-  }
-  return message;
+function notificationErrorMessage(error: unknown): string {
+  return error instanceof NotificationDeliveryError
+    ? error.message : providerFailureMessage(error, "Notification delivery failed");
 }
 
 /* ─── Runner loop ─────────────────────────────────────────────────────────── */
@@ -623,64 +632,77 @@ const MAX_ATTEMPTS = 5;
  * batch of queued rows, sends them concurrently, and marks the results.
  *
  * Retry policy:
- *   - Transient failures (worker throws): up to MAX_ATTEMPTS attempts,
- *     backoff via the next scheduled tick (no in-process delay — keeps
- *     the loop simple and the DB row visibly "queued" between tries)
- *   - Permanent failures (channel missing, malformed config): mark
- *     failed immediately, surface in the dashboard
+ *   - Transient failures: ordinary notices have MAX_ATTEMPTS; durable credit
+ *     alerts retry with persisted backoff. A renewable lease recovers a lost
+ *     worker or database acknowledgment without waiting for an API restart.
+ *   - Lost access or deleted/disabled/unverified channels fail permanently.
  */
 async function deliverQueuedNotifications(): Promise<void> {
-  const queued = await repos.notificationDelivery.claimQueued(25).catch(() => []);
+  const queued = await repos.notificationDelivery.claimQueued(25).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/notification-workers"); return []; });
   if (queued.length === 0) return;
 
-  const settled = await Promise.allSettled(
+  const settled = await observedAllSettled(
     queued.map(async (delivery) => {
-      // Resolve channel — null channelId means the subscription pointed
-      // at a now-deleted channel. Mark failed permanently.
-      if (!delivery.channelId) {
-        await repos.notificationDelivery.markFailed(delivery.id, "Channel deleted", false);
-        return;
-      }
-      const channel = await repos.notificationChannel
-        .findById(delivery.channelId)
-        .catch(() => undefined);
-      if (!channel) {
-        await repos.notificationDelivery.markFailed(delivery.id, "Channel not found", false);
-        return;
-      }
-      if (channel.userId !== delivery.userId || !channel.enabled || !channel.verified ||
-          !(await canReceiveNotification(delivery.userId, delivery.organizationId, delivery))) {
-        await repos.notificationDelivery.markFailed(delivery.id, "Channel or recipient access is no longer available", false);
-        return;
-      }
-
-      const worker = WORKERS[channel.kind];
-      if (!worker) {
-        await repos.notificationDelivery.markFailed(
-          delivery.id,
-          `No worker for channel kind "${channel.kind}"`,
-          false,
-        );
-        return;
-      }
-
+      let channel: NotificationChannel | undefined;
+      const attempt = delivery.attempts + 1;
+      let renewal: Promise<unknown> | undefined;
+      const heartbeat = setInterval(() => {
+        renewal ??= repos.notificationDelivery.renewLease(delivery.id, attempt)
+          .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/notification-workers"); return false; }).finally(() => { renewal = undefined; });
+      }, 20_000);
+      heartbeat.unref?.();
       try {
-        await worker(delivery, channel);
-        await repos.notificationDelivery.markSent(delivery.id);
-        await repos.notificationChannel.touchLastDelivered(channel.id).catch(() => {});
-      } catch (err) {
-        const message = channelErrorMessage(err, channel);
-        const attempts = delivery.attempts + 1;
-        const retry = attempts < MAX_ATTEMPTS;
-        await repos.notificationDelivery.markFailed(delivery.id, message, retry);
-        if (!retry) {
-          console.error(
-            `[notification] delivery ${delivery.id} failed permanently after ${attempts} attempts:`,
-            message,
-          );
+        // Resolve channel — null channelId means the subscription pointed
+        // at a now-deleted channel. Mark failed permanently.
+        if (!delivery.channelId) {
+          await repos.notificationDelivery.markFailed(delivery.id, "Channel deleted", false, attempt);
+          return;
         }
+        channel = await repos.notificationChannel.findById(delivery.channelId);
+        if (!channel) {
+          await repos.notificationDelivery.markFailed(delivery.id, "Channel not found", false, attempt);
+          return;
+        }
+        if (channel.userId !== delivery.userId || !channel.enabled || !channel.verified ||
+            !(await canReceiveNotification(delivery.userId, delivery.organizationId, delivery)) ||
+            !(await notificationPreferenceAllows(delivery.userId, delivery.organizationId, delivery.category, channel))) {
+          await repos.notificationDelivery.markFailed(delivery.id, "Channel or recipient access is no longer available", false, attempt);
+          return;
+        }
+
+        const worker = WORKERS[channel.kind];
+        if (!worker) {
+          await repos.notificationDelivery.markFailed(
+            delivery.id,
+            "This notification channel type is not supported",
+            false,
+            attempt,
+          );
+          return;
+        }
+
+        if (!(await repos.notificationDelivery.renewLease(delivery.id, attempt))) return;
+        await worker(delivery, channel);
+        await repos.notificationDelivery.markSent(delivery.id, attempt);
+        await repos.notificationChannel.touchLastDelivered(channel.id).catch((diagnosticFailure) => {
+          observeCaughtError(diagnosticFailure, "platform/engine/lib/notification-workers");
+        });
+      } catch (err) {
+        const message = channel ? notificationErrorMessage(err) : "Notification lookup temporarily unavailable";
+        const retry = !(err instanceof PermanentNotificationError) &&
+          ((delivery.payload as { durable?: boolean })?.durable === true || attempt < MAX_ATTEMPTS);
+        await repos.notificationDelivery.markFailed(delivery.id, message, retry, attempt);
+        reportError(message, {
+          source: "worker", kind: "background", component: "notification-delivery",
+          operation: "notifications.deliver", resourceType: "notification_delivery", resourceId: delivery.id,
+          userId: delivery.userId, organizationId: delivery.organizationId ?? undefined,
+          attempt, retryable: retry, severity: retry ? "warn" : "error", handled: true,
+        });
+      } finally {
+        clearInterval(heartbeat);
+        await renewal;
       }
-    }),
+    }), "platform/engine/lib/notification-workers",
   );
   const failures = settled.filter((result): result is PromiseRejectedResult => result.status === "rejected");
   if (failures.length) throw new AggregateError(failures.map(result => result.reason), "Notification delivery state could not be recorded");
@@ -699,7 +721,7 @@ export function startNotificationRunner(intervalMs = 5000): void {
   if (runnerInterval) return;
   runnerInterval = setInterval(() => {
     void processQueuedNotifications().catch((err) =>
-      console.error("[notification] runner tick failed:", err),
+      errorDiagnostics.error("platform/engine/lib/notification-workers", "[notification] runner tick failed:", err),
     );
   }, intervalMs);
   runnerInterval.unref?.();

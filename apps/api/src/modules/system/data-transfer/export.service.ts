@@ -4,6 +4,7 @@
  * the database snapshot. Downloads include readable values for both scopes.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -76,7 +77,7 @@ async function buildManifest(
   const cloudOrgs = [
     ...new Set(
       projects
-        .filter((project) => project.cloudWorkspaceId)
+        .filter((project) => project.workspaceId)
         .map((project) => project.organizationId),
     ),
   ];
@@ -91,7 +92,7 @@ async function buildManifest(
   );
   if (cloudAccounts.length)
     warnings.push(
-      "Cloud projects will work only when the destination workspace is connected to the same Openship Cloud account. A cloud server cannot be transferred in this file.",
+      "Managed server subscriptions and running resources are not transferred. Choose an existing destination server; imported Cloud projects stay disabled until deployed.",
     );
   if (servers.some((server) => !server.included))
     warnings.push(
@@ -99,7 +100,7 @@ async function buildManifest(
     );
   if (
     servers.some(needsExplicitServerMapping) ||
-    projects.some((project) => !project.serverId && !project.cloudWorkspaceId)
+    projects.some((project) => !project.serverId && !project.workspaceId)
   ) {
     warnings.push(
       "Projects on the source control-plane host need an explicit server mapping at the destination.",
@@ -151,7 +152,7 @@ export async function previewInstanceExport(
         slug: schema.project.slug,
         environmentName: schema.project.environmentName,
         serverId: schema.project.serverId,
-        cloudWorkspaceId: schema.project.cloudWorkspaceId,
+        workspaceId: schema.project.workspaceId,
         localPath: schema.project.localPath,
         deletedAt: schema.project.deletedAt,
       })
@@ -180,6 +181,7 @@ async function projectDump(
   try {
     return await dumpProjectTransfer(selection, excludedTables, metadataOnly);
   } catch (error) {
+    observeCaughtError(error, "api/modules/system/data-transfer/export.service");
     throw new InvalidExportSelectionError(
       error instanceof Error ? error.message : "The project selection could not be exported.",
     );
@@ -211,12 +213,10 @@ async function inheritCloneCredentials(dump: DatabaseDump, warnings: string[]): 
         !project.gitRepo
       )
         continue;
-      const inherited =
-        settings?.cloneTokenAsDefault && settings.cloneTokenEncrypted
-          ? settings.cloneTokenEncrypted
-          : project.gitProvider === "github"
-            ? instance?.ghDeviceTokenEncrypted
-            : null;
+      // Both legacy defaults are GitHub credentials. Never copy them to another provider's project.
+      const inherited = (project.gitProvider == null || project.gitProvider === "github")
+        ? (settings?.cloneTokenAsDefault && settings.cloneTokenEncrypted) || instance?.ghDeviceTokenEncrypted
+        : null;
       if (inherited) {
         project.cloneTokenEncrypted = inherited;
         project.cloneTokenSetAt = new Date().toISOString();
@@ -262,7 +262,7 @@ export async function prepareInstanceExport(
     for (const row of rows) {
       const id = row.id;
       if (typeof id !== "string") continue;
-      const entry = extractPlaintext(spec, id, row[spec.column]);
+      const entry = await extractPlaintext(spec, id, row[spec.column]);
       if (entry) entries.push(entry);
     }
   }
@@ -288,7 +288,8 @@ export async function prepareInstanceExport(
           value,
         });
         server.sshKeyPath = null;
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "api/modules/system/data-transfer/export.service");
         throw new InvalidExportSelectionError(
           `The SSH key file for ${String(server.name ?? server.sshHost)} could not be read. Add its private key in server settings or export without credentials.`,
         );

@@ -19,6 +19,7 @@
  * enough for normal installs but bounded to keep the state file small
  * (SSH-read on every getStatus).
  */
+import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 const MAX_PERSISTED_LOGS = 800;
 
 import type { CommandExecutor } from "@repo/adapters";
@@ -153,6 +154,7 @@ export interface MailStepResult {
  * as `PlatformMailboxState.password`, and is NEVER returned to the client.
  */
 export interface OutboundRelay {
+  linkedInstallation?: string;
   enabled: boolean;
   /**
    * Provider id from the `@repo/core` RELAY_PROVIDERS registry (`custom` for
@@ -170,6 +172,8 @@ export interface OutboundRelay {
   username: string;
   /** Encrypted SASL password blob (lib/encryption). Never returned to the client. */
   passwordEncrypted: string;
+  /** Public provider key identifier used when rotating a managed relay. */
+  credentialId?: string;
   /**
    * Routing scope. `"all"` (or absent — back-compat) → a global Postfix
    * `relayhost`: every domain sends via the relay. `"selected"` → only
@@ -238,9 +242,9 @@ export interface PersistedDnsRecord {
  */
 export interface DnsRecordSet {
   mx: PersistedDnsRecord;
-  spf: PersistedDnsRecord;
+  spf?: PersistedDnsRecord;
   dkim?: PersistedDnsRecord;
-  dmarc: PersistedDnsRecord;
+  dmarc?: PersistedDnsRecord;
   /**
    * Extra records beyond the fixed set — the outbound-relay send-hop records
    * (SES DKIM CNAMEs + MAIL FROM) when this domain routes through the relay.
@@ -389,22 +393,25 @@ export interface MailServerState {
  */
 export async function readState(
   exec: CommandExecutor,
+  options: { strict?: boolean } = {},
 ): Promise<MailServerState | null> {
-  const trimmed = await readOpenshipFile(exec, MAIL_STATE_FILE);
+  const trimmed = await readOpenshipFile(exec, MAIL_STATE_FILE, options);
   if (!trimmed) return null;
 
   try {
     const parsed = JSON.parse(trimmed) as MailServerState;
     if (parsed.version !== STATE_VERSION) {
-      console.warn(
+      if (options.strict) throw new Error("The mail setup state has an unsupported version");
+      errorDiagnostics.warn("platform/engine/modules/mail/mail-state",
         `mail-state: ${STATE_FILE_PATH} has version ${parsed.version}, expected ${STATE_VERSION} - ignoring`,
       );
       return null;
     }
     return parsed;
   } catch (err) {
-    console.warn(
-      `mail-state: failed to parse ${STATE_FILE_PATH}: ${safeErrorMessage(err)}`,
+    if (options.strict) throw new Error("The saved mail setup state could not be read", { cause: err });
+    errorDiagnostics.warn("platform/engine/modules/mail/mail-state",
+      `mail-state: failed to parse ${STATE_FILE_PATH}: ${safeErrorMessage(err)}`, err,
     );
     return null;
   }

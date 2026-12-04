@@ -1,3 +1,5 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { assertCloudProxyScope } from "../../lib/cloud/scope";
 import { setTimeout as delay } from "node:timers/promises";
 import { AppError, ValidationError, type DeploymentEvent } from "@repo/contracts";
 import { repos } from "@repo/db";
@@ -8,8 +10,9 @@ import { authorization } from "../../lib/authorization";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { trackBackgroundWork } from "../../lib/background-work";
 import { assertResourceInOrg } from "../../lib/resource-access";
-import { fetchMgmt, resolveProjectTrafficSources } from "../../lib/project-analytics";
-import { getAdminOblienClient } from "../../lib/oblien-user-client";
+import { resolveProjectTrafficSources } from "../../lib/project-analytics";
+import { fetchMgmt } from "../../lib/edge-management";
+import { env } from "../../config/env";
 import { sshManager } from "../../lib/ssh-manager";
 import { scrapeServerIfStale } from "../system/analytics-scraper";
 import { pushProjectAnalyticsConfig } from "./analytics-config.service";
@@ -24,8 +27,8 @@ async function analyticsRead(ctx: ExecutionContext) {
 }
 async function trafficRead(ctx: ExecutionContext, id: string) {
   await analyticsRead(ctx);
-  if (ctx.scopeMode === "fixed" && !getAdminOblienClient() && (await resolveProjectTrafficSources(id)).some(source => source.kind === "cloud"))
-    throw new AppError("This cloud link has no tenant mapping. Connect the SDK directly to the cloud instance with its organizationId.", 409, "CLOUD_SCOPE_UNAVAILABLE");
+  if (!env.CLOUD_MODE && (await resolveProjectTrafficSources(id)).some(source => source.kind === "cloud"))
+    assertCloudProxyScope(ctx);
 }
 function minute(value: string | undefined, fallback: number): number {
   const parsed = value === undefined ? fallback : /^-?\d+$/.test(value) ? Number(value) : Math.floor(new Date(value).getTime() / 60_000);
@@ -41,7 +44,9 @@ function checkedRange(input: { from?: string; to?: string }, days = 1) {
   if (to - from > 366 * DAY_MS) throw new ValidationError("Analytics ranges cannot exceed 366 days");
   return { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
 }
-function refresh(serverId: string) { void trackBackgroundWork(scrapeServerIfStale(serverId)).catch(() => {}); }
+function refresh(serverId: string) { void trackBackgroundWork(scrapeServerIfStale(serverId)).catch((diagnosticFailure) => {
+  observeCaughtError(diagnosticFailure, "platform/engine/modules/analytics/analytics.operations");
+}); }
 
 export const analyticsDependencies: AnalyticsDependencies = {
   projects: {
@@ -66,7 +71,9 @@ export const analyticsDependencies: AnalyticsDependencies = {
       const { enabled } = input;
       await repos.project.update(id, { collectPaths: enabled });
       const target = await resolveProjectPushTarget(id);
-      if (target) await pushProjectAnalyticsConfig(id, target.serverId).catch(() => {});
+      if (target) await pushProjectAnalyticsConfig(id, target.serverId).catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "platform/engine/modules/analytics/analytics.operations");
+      });
       audit.recordAsync(operationAuditContext(ctx), { eventType: "project:write", resourceType: "project", resourceId: id, after: { operation: "setPathsCollection", enabled } });
       return { enabled };
     },
@@ -110,7 +117,8 @@ export const analyticsDependencies: AnalyticsDependencies = {
           const value = await sample();
           if (closedSignal.aborted) break;
           yield { event: "usage", data: JSON.stringify(value) };
-        } catch {
+        } catch (diagnosticFailure) {
+          observeCaughtError(diagnosticFailure, "platform/engine/modules/analytics/analytics.operations");
           if (closedSignal.aborted) break;
           yield { event: "error", data: JSON.stringify({ error: "Failed to fetch usage" }) };
         }

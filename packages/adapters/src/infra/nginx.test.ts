@@ -1,4 +1,5 @@
-import { describe, expect, test, vi } from "vitest";
+import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import {
   NginxProvider,
@@ -29,12 +30,14 @@ import {
   EDGE_CHALLENGE_ROOT,
   EDGE_CHALLENGE_URL_PREFIX,
   ensureOpenRestyConfig,
+  edgeChallengeVhostConf,
   edgeDefaultCertPaths,
   type OpenRestyPaths,
 } from "./openresty-lua";
 import { EDGE_NOT_FOUND_HTML } from "./edge-not-found";
 import type { CommandExecutor, RouteConfig } from "../types";
 import type { RootChecked } from "../system/privilege";
+import { renderRouteProtection, type RouteProtection } from "./route-protection";
 
 // L1 — config GENERATION. Proves NginxProvider emits the right nginx directives
 // for each branch, that the injection guard holds, and that a failed
@@ -91,7 +94,7 @@ function makeExecutor(
   opts: FakeOpts,
   calls: string[],
   removed: string[] = [],
-  writes: Array<{ path: string; content: string }> = [],
+  writes: Array<{ path: string; content: string; mode?: number }> = [],
 ): RootChecked {
   let masterGenerationCaptured = false;
   const exec = async (command: string): Promise<string> => {
@@ -255,8 +258,9 @@ function makeExecutor(
   };
   return {
     exec,
-    writeFile: async (p: string, c: string) => {
-      writes.push({ path: p, content: c });
+    writeFile: async (p: string, c: string, mode?: { mode?: number }) => {
+      if (mode?.mode !== undefined && opts.failChmod) throw new Error("chmod failed");
+      writes.push({ path: p, content: c, mode: mode?.mode });
       files.set(p, c);
     },
     readFile: async (p: string) => {
@@ -281,7 +285,7 @@ function setup(opts: FakeOpts = {}) {
   const files = new Map<string, string>();
   const calls: string[] = [];
   const removed: string[] = [];
-  const writes: Array<{ path: string; content: string }> = [];
+  const writes: Array<{ path: string; content: string; mode?: number }> = [];
   const nginx = new NginxProvider({
     ...opts.provider,
     paths: opts.paths ?? PATHS,
@@ -305,6 +309,31 @@ const PROXY: RouteConfig = {
 /** Same route, flagged as one whose TLS this box terminates (a custom domain). */
 const OURS: RouteConfig = { ...PROXY, terminatesTlsLocally: true };
 const BOOTSTRAP_DIR = "/etc/letsencrypt/openship-bootstrap/app.example.com";
+
+describe("NginxProvider path-only routes", () => {
+  test.each([false, true])("returns 404 outside explicit paths (existing TLS cert: %s)", async (withCert) => {
+    const { nginx, conf, files } = setup({ certDomains: withCert ? ["app.example.com"] : [] });
+    await nginx.registerRoute({
+      domain: "app.example.com",
+      tls: true,
+      terminatesTlsLocally: true,
+      notFound: true,
+      proxyLocations: [
+        { pathPrefix: "/v3", targetUrl: "http://10.0.0.2:9000" },
+        { pathPrefix: "/mcp", targetUrl: "http://10.0.0.3:4000", exact: true },
+        { pathPrefix: "/", targetUrl: "http://10.0.0.2:9000", exact: true },
+      ],
+    });
+    const config = conf("app-example-com")!;
+    expect(config).toMatch(/location \/ \{\s*(?:if[\s\S]*?\n\s*\}\s*)?return 404;/);
+    expect(config).toContain("location ^~ /v3 {");
+    expect(config).toContain("location = /mcp {");
+    expect(config).toContain("location = / {");
+    expect(config).not.toContain("proxy_pass undefined");
+    expect(config).toContain("listen 443 ssl;");
+    expect(JSON.parse(files.get(`${SITES}/app-example-com.route.json`)!)).toMatchObject({ notFound: true });
+  });
+});
 
 /**
  * Openship Cloud's shared edge proves this box controls a routing target by fetching
@@ -497,6 +526,19 @@ describe("NginxProvider.reapplyStoredRoutes", () => {
     expect(conf("myapp-opsh-io")).toContain("proxy_pass_header X-Accel-Buffering;");
   });
 
+  test.each([undefined, false])("repairs generation-3 static routes without changing saved policy: %s", async (spaFallback) => {
+    const { nginx, files, conf } = setup();
+    await nginx.registerRoute({ domain: "static.test", tls: false, staticRoot: "/opt/openship/site", spaFallback });
+    files.set(`${SITES}/static-test.conf`, conf("static-test")!
+      .replace(/^# openship-vhost-gen: \d+$/m, "# openship-vhost-gen: 3")
+      .replace("@osh_fallback;", "/index.html;"));
+    expect(VHOST_GENERATION).toBeGreaterThan(3);
+    expect((await nginx.reapplyStoredRoutes()).repaired).toEqual(["static.test"]);
+    expect(conf("static-test")).toContain("try_files $uri $uri/ @osh_fallback;");
+    expect(conf("static-test")!.includes("try_files /index.html =404;")).toBe(spaFallback !== false);
+    expect((await nginx.reapplyStoredRoutes()).repaired).toEqual([]);
+  });
+
   test("a converged box writes nothing and reloads nothing", async () => {
     // This runs on the ordinary edge-ensure path, so the steady state has to be free.
     const { nginx, calls, writes } = setup();
@@ -635,7 +677,7 @@ describe("NginxProvider.serveEdgeChallenge", () => {
     expect(c).not.toContain("default_server");
   });
 
-  test("is idempotent — a second identical call neither rewrites nor reloads", async () => {
+  test("refreshes challenge tokens and reconfirms the vhost on a second call", async () => {
     const { nginx, calls, files } = setup();
     await nginx.serveEdgeChallenge({ host: "203.0.113.10", tokens: ["tok-abcdef123456"] });
     const reloadsAfterFirst = calls.filter(
@@ -651,7 +693,7 @@ describe("NginxProvider.serveEdgeChallenge", () => {
     const reloadsAfterSecond = calls.filter(
       (c) => c.includes("reload") || c.includes("openresty"),
     ).length;
-    expect(reloadsAfterSecond).toBe(reloadsAfterFirst);
+    expect(reloadsAfterSecond).toBe(reloadsAfterFirst * 2);
   });
 
   test("defers to an existing vhost that already claims the host", async () => {
@@ -669,6 +711,50 @@ describe("NginxProvider.serveEdgeChallenge", () => {
     expect(r).toMatchObject({ served: true, via: "existing-vhost" });
     expect(files.get(`${SITES}/_oblien-challenge-app-example-com.conf`)).toBeUndefined();
     expect(files.get(`${SITES}/app-example-com.conf`)).toBe(before); // untouched
+  });
+
+  test("registering a real route retires the earlier single-purpose challenge vhost", async () => {
+    const { nginx, files, conf } = setup();
+    const challenge = `${SITES}/_oblien-challenge-app-example-com.conf`;
+    await nginx.serveEdgeChallenge({
+      host: "app.example.com",
+      tokens: ["tok-abcdef123456"],
+    });
+    expect(files.get(challenge)).toBeDefined();
+
+    await nginx.registerRoute(PROXY);
+
+    expect(files.get(challenge)).toBeUndefined();
+    expect(conf("app-example-com")).toContain(`location ^~ ${EDGE_CHALLENGE_URL_PREFIX} {`);
+    // Tokens stay in the shared directory because the full vhost serves them now.
+    expect(files.get(`${EDGE_CHALLENGE_DIR}/tok-abcdef123456`)).toBe("tok-abcdef123456");
+  });
+
+  test("restores the challenge vhost when the replacement route cannot reload", async () => {
+    const opts: FakeOpts = {};
+    const { nginx, files, conf } = setup(opts);
+    const challenge = `${SITES}/_oblien-challenge-app-example-com.conf`;
+    await nginx.serveEdgeChallenge({ host: "app.example.com" });
+    const before = files.get(challenge);
+    opts.failReload = true;
+
+    await expect(nginx.registerRoute(PROXY)).rejects.toThrow();
+
+    expect(files.get(challenge)).toBe(before);
+    expect(conf("app-example-com")).toBeUndefined();
+  });
+
+  test("the readiness sweep removes a stale challenge vhost beside a full route", async () => {
+    const { nginx, files } = setup();
+    const challenge = `${SITES}/_oblien-challenge-app-example-com.conf`;
+    await nginx.registerRoute(PROXY);
+    // What an older build left after the full route was registered.
+    files.set(challenge, edgeChallengeVhostConf("app.example.com"));
+
+    const r = await nginx.serveEdgeChallenge({ host: "app.example.com" });
+
+    expect(r).toMatchObject({ served: true, via: "existing-vhost" });
+    expect(files.get(challenge)).toBeUndefined();
   });
 
   test("refuses (with the file named) when a STALE vhost claims the host", async () => {
@@ -846,6 +932,67 @@ describe("NginxProvider config generation", () => {
     expect(c).toContain("proxy_pass http://127.0.0.1:3009;");
   });
 
+  test("subdomain inherits parent wildcard cert when available", async () => {
+    const { nginx, conf, files } = setup();
+    const wildcardCert = makeTestCert(["*.example.com"]);
+    files.set("/etc/letsencrypt/live/*.example.com/fullchain.pem", wildcardCert.certPem);
+    files.set("/etc/letsencrypt/live/*.example.com/privkey.pem", wildcardCert.keyPem);
+
+    await nginx.registerRoute(PROXY);
+    const c = conf("app-example-com")!;
+    expect(c).toContain("ssl_certificate /etc/letsencrypt/live/*.example.com/fullchain.pem;");
+    expect(c).toContain("ssl_certificate_key /etc/letsencrypt/live/*.example.com/privkey.pem;");
+
+    const sslInfo = await nginx.verifyCert("app.example.com");
+    expect(sslInfo.verified).toBe(true);
+  });
+
+  test.each(["wrong-host", "wrong-key", "expired", "missing-key"])(
+    "does not serve an unusable wildcard certificate (%s)",
+    async (failure) => {
+      const { nginx, conf, files } = setup();
+      const pair = makeTestCert([failure === "wrong-host" ? "*.elsewhere.test" : "*.example.com"], {
+        days: 1,
+      });
+      files.set("/etc/letsencrypt/live/*.example.com/fullchain.pem", pair.certPem);
+      if (failure !== "missing-key") {
+        files.set(
+          "/etc/letsencrypt/live/*.example.com/privkey.pem",
+          failure === "wrong-key" ? makeTestCert(["other.test"]).keyPem : pair.keyPem,
+        );
+      }
+      if (failure === "expired") vi.setSystemTime(Date.now() + 2 * 86_400_000);
+      try {
+        await nginx.registerRoute(PROXY);
+        expect(conf("app-example-com")).not.toContain(
+          "ssl_certificate /etc/letsencrypt/live/*.example.com/",
+        );
+        expect((await nginx.verifyCert(PROXY.domain)).verified).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test("keeps exact certificates preferred and never reuses a wildcard across two labels", async () => {
+    const { nginx, conf, files } = setup();
+    const exact = makeTestCert(["app.example.com"]),
+      wildcard = makeTestCert(["*.example.com"]);
+    for (const [name, pair] of [
+      ["app.example.com", exact],
+      ["*.example.com", wildcard],
+    ] as const) {
+      files.set(`/etc/letsencrypt/live/${name}/fullchain.pem`, pair.certPem);
+      files.set(`/etc/letsencrypt/live/${name}/privkey.pem`, pair.keyPem);
+    }
+    await nginx.registerRoute(PROXY);
+    expect(conf("app-example-com")).toContain(
+      "ssl_certificate /etc/letsencrypt/live/app.example.com/fullchain.pem;",
+    );
+    expect((await nginx.verifyCert("deep.app.example.com")).verified).toBe(false);
+    expect(files.get("/etc/letsencrypt/live/*.example.com/fullchain.pem")).toBe(wildcard.certPem);
+  });
+
   test("static route → root + try_files, app is not proxied", async () => {
     const { nginx, conf } = setup();
     await nginx.registerRoute({
@@ -855,7 +1002,7 @@ describe("NginxProvider config generation", () => {
     });
     const c = conf("site-example-com")!;
     expect(c).toContain("root /opt/openship/static/site/dist;");
-    expect(c).toContain("try_files $uri $uri/ /index.html;");
+    expect(c).toContain("try_files $uri $uri/ @osh_fallback;");
     // The ONLY proxy_pass allowed on a static vhost is the ACME-challenge
     // location (→ certbot's standalone server); the app itself is served, not
     // proxied. Assert no UPSTREAM/app proxy, rather than a blanket absence.
@@ -1015,20 +1162,17 @@ describe("NginxProvider config generation", () => {
     expect(configPath).toBeDefined();
     // git-ssh-material layout: the ini lives in its own 0700 directory (locked
     // down BEFORE any secret bytes land, covering even the staged temp file),
-    // the file itself is chmod 600 before the rename publishes it, and cleanup
+    // the file itself is written with mode 600 before rename publishes it, and cleanup
     // removes the whole directory as a unit.
     const secretDir = configPath!.replace(/\/eab\.ini$/, "");
     expect(secretDir).toContain(".openship-eab-");
     const dirChmodIdx = calls.findIndex(
       (c) => c.startsWith("chmod ") && c.includes("'700'") && c.includes(secretDir),
     );
-    const fileChmodIdx = calls.findIndex(
-      (c) => c.startsWith("chmod ") && c.includes("'600'") && c.includes(`${configPath}.tmp-`),
-    );
     const publishIdx = calls.findIndex((c) => c.startsWith("mv ") && c.includes(`'${configPath}'`));
     expect(dirChmodIdx).toBeGreaterThanOrEqual(0);
-    expect(fileChmodIdx).toBeGreaterThan(dirChmodIdx);
-    expect(publishIdx).toBeGreaterThan(fileChmodIdx);
+    expect(secretWrite?.mode).toBe(0o600);
+    expect(publishIdx).toBeGreaterThan(dirChmodIdx);
     expect(removed).toContain(secretDir);
   });
 
@@ -1486,9 +1630,9 @@ describe("NginxProvider config generation", () => {
 });
 
 describe("renderProxyOptions (curated reverse-proxy directives)", () => {
-  test("empty / undefined → no directives", () => {
-    expect(renderProxyOptions(undefined)).toBe("");
-    expect(renderProxyOptions({})).toBe("");
+  test("empty / undefined → bounded header defaults", () => {
+    expect(renderProxyOptions(undefined)).toContain("proxy_buffer_size 32k;");
+    expect(renderProxyOptions({})).toBe(renderProxyOptions(undefined));
   });
 
   test("renders each valid directive", () => {
@@ -1522,12 +1666,33 @@ describe("renderProxyOptions (curated reverse-proxy directives)", () => {
       proxyReadTimeout: "60x",
       proxySendTimeout: "0s",
     } as never);
-    expect(out).toBe("");
+    expect(out).toBe(renderProxyOptions(undefined));
     expect(out).not.toContain("add_header");
   });
 });
 
 describe("registerRoute renders proxy directives at server scope", () => {
+  test("accepts bounded large session headers without changing response streaming", async () => {
+    const { nginx, conf } = setup({ certDomains: ["app.example.com"] });
+    await nginx.registerRoute({ ...PROXY, proxy: { proxyBuffering: false } });
+    for (const block of serverBlocks(conf("app-example-com")!)) {
+      expect(block).toContain("large_client_header_buffers 4 32k;");
+      expect(block).toContain("proxy_buffer_size 32k;");
+      expect(block).toContain("proxy_buffers 8 32k;");
+      expect(block).toContain("proxy_busy_buffers_size 64k;");
+      expect(block).toContain("proxy_buffering off;");
+      expect(block.match(/proxy_buffer_size /g)).toHaveLength(1);
+    }
+  });
+  test("preserves an explicitly configured response-buffer tuple", async () => {
+    const { nginx, conf } = setup({ certDomains: ["app.example.com"] });
+    await nginx.registerRoute({ ...PROXY, proxy: { proxyBufferSize: "16k", largeClientHeaderBuffers: "4 16k" } });
+    const output = conf("app-example-com")!;
+    expect(output).toContain("proxy_buffer_size 16k;");
+    expect(output).toContain("large_client_header_buffers 4 16k;");
+    expect(output).not.toContain("proxy_buffers ");
+    expect(output).not.toContain("proxy_busy_buffers_size ");
+  });
   test("route.proxy → directive present in the generated vhost", async () => {
     const { nginx, conf } = setup({ certDomains: ["app.example.com"] });
     await nginx.registerRoute({ ...PROXY, proxy: { clientMaxBodySize: "50m" } });
@@ -1755,7 +1920,7 @@ describe("the generated vhost carries the tunables in every server block", () =>
 describe("render → parse round-trip (the renderer and the read-back agree)", () => {
   /** Read our own edge back the way the live read-back and migrate both do. */
   async function scanBack(conf: string) {
-    const exec = async (cmd: string) => (cmd.startsWith("cat ") ? conf : "");
+    const exec = async (cmd: string) => (cmd.startsWith("sh -c ") ? conf : "");
     const result = await scanOpenshipEdge({ exec } as unknown as CommandExecutor);
     return result.sites.find((s) => s.serverNames.includes("app.example.com"))!;
   }
@@ -1772,13 +1937,13 @@ describe("render → parse round-trip (the renderer and the read-back agree)", (
     expect(site.proxy).toEqual(expectedProxyState(FULL_PROXY, { tls: true }));
   });
 
-  test("an unset directive comes back absent, not defaulted", async () => {
+  test("shared defaults read back without false drift", async () => {
     const { nginx, conf } = setup({ certDomains: ["app.example.com"] });
     await nginx.registerRoute({ ...PROXY, proxy: { clientMaxBodySize: "50m" } });
 
     const site = await scanBack(conf("app-example-com")!);
-    expect(site.proxy).toEqual({ clientMaxBodySize: "50m" });
-    expect(site.proxyRaw).toEqual({ clientMaxBodySize: "50m" });
+    expect(site.proxy).toEqual(expectedProxyState({ clientMaxBodySize: "50m" }, { tls: true }));
+    expect(site.proxyRaw).toEqual(site.proxy);
   });
 
   test("gzip's companion defaults read back as expected, not as drift", async () => {
@@ -1789,7 +1954,6 @@ describe("render → parse round-trip (the renderer and the read-back agree)", (
     await nginx.registerRoute({ ...PROXY, proxy: { gzip: true } });
 
     const site = await scanBack(conf("app-example-com")!);
-    expect(site.proxy).toEqual({ gzip: true, gzipMinLength: 1024 });
     expect(site.proxy).toEqual(expectedProxyState({ gzip: true }, { tls: true }));
   });
 
@@ -1898,6 +2062,27 @@ describe("provisionCert legacy route recovery", () => {
       expect(JSON.parse(files.get(statePath)!)).toMatchObject({ ...route, tls: true });
     },
   );
+
+  test.each(["missing", "invalid JSON", "missing policy"])(
+    "never drops an existing password gate when its sidecar is %s",
+    async (state) => {
+      const { nginx, files, conf } = await legacy();
+      files.set(configPath, conf(slug)!.replace("server {", "server {\nset $openship_route_auth 'private-policy';"));
+      if (state === "invalid JSON") files.set(statePath, "{");
+      if (state === "missing policy") files.set(statePath, JSON.stringify({ domain, tls: true, targetUrl: "http://127.0.0.1:3000" }));
+      const before = conf(slug);
+      await expect(nginx.provisionCert(domain)).rejects.toThrow("Cannot recover this protected route");
+      expect(conf(slug)).toBe(before);
+    },
+  );
+
+  test("does not expose private sidecar data in a parse failure", async () => {
+    const { nginx, files } = await legacy();
+    files.set(statePath, '{"signingKey":"private-key-material"');
+    await expect(nginx.setRouteProtection(domain, null)).rejects.toThrow(
+      "Saved route configuration is invalid.",
+    );
+  });
 
   test("renewal recovers the backend beyond the nested HTTPS redirect", async () => {
     const { nginx, files, conf, issue } = issuing();
@@ -2022,25 +2207,14 @@ describe("provisionCert legacy route recovery", () => {
  * the key file is the only thing left protecting it.
  */
 describe("installCert leaves the private key unreadable to other users", () => {
-  /** Drop the two random staging segments so the assertion can be an exact path. */
-  const chmods = (calls: string[]) =>
-    calls
-      .filter((c) => c.startsWith("chmod "))
-      .map((c) => c.replace(/\.staging-[^/]+/, "").replace(/\.tmp-[^']+/, ""));
-
-  test("chmods the key to 0600 on the staged path, before it is published", async () => {
-    const { nginx, calls, files } = setup();
+  test("creates the key with 0600 on the file channel before it is published", async () => {
+    const { nginx, calls, files, writes } = setup();
     await nginx.installCert("app.example.com", makeTestCert(["app.example.com"]));
 
-    // On the STAGED path, because `mv` preserves the mode and a chmod afterwards would
-    // leave a window where the key is already in place and still 0644.
-    expect(chmods(calls)).toEqual([
-      `chmod '600' '/etc/letsencrypt/live/app.example.com/privkey.pem'`,
-    ]);
-    const chmodAt = calls.findIndex((c) => c.startsWith("chmod "));
-    const publishAt = calls.findIndex((c) => c.startsWith("mv -f "));
-    expect(chmodAt).toBeGreaterThanOrEqual(0);
-    expect(chmodAt).toBeLessThan(publishAt);
+    const keyWrite = writes.find(write => write.content.includes("PRIVATE KEY"));
+    expect(keyWrite).toMatchObject({ mode: 0o600 });
+    expect(keyWrite!.path).toContain(".staging-");
+    expect(calls.some(c => c.startsWith("chmod "))).toBe(false);
 
     // The pair still lands as a pair — the mode must not cost the atomic swap.
     expect(files.get("/etc/letsencrypt/live/app.example.com/privkey.pem")).toContain("PRIVATE KEY");
@@ -2048,6 +2222,53 @@ describe("installCert leaves the private key unreadable to other users", () => {
       "CERTIFICATE",
     );
   });
+});
+
+describe("route protection rollback keeps credentials private", () => {
+  test.each(["unlock", "remove"] as const)(
+    "restores private file permissions after a failed %s",
+    async (operation) => {
+      const opts: FakeOpts = { certDomains: ["app.example.com"] };
+      const { nginx, files, writes } = setup(opts);
+      await nginx.registerRoute(OURS);
+      const policy: RouteProtection = {
+        version: "1".repeat(32),
+        salt: "2".repeat(64),
+        verifier: "3".repeat(64),
+        signingKey: "4".repeat(64),
+        iterations: 600_000,
+        sessionSeconds: 86_400,
+      };
+      const configPath = `${SITES}/app-example-com.conf`;
+      const statePath = `${SITES}/app-example-com.route.json`;
+      const config = files
+        .get(configPath)!
+        .replaceAll(
+          "server_name app.example.com;",
+          `server_name app.example.com;\n${renderRouteProtection(policy)}`,
+        );
+      const state = JSON.stringify({ ...OURS, protection: policy });
+      files.set(configPath, config);
+      files.set(statePath, state);
+      writes.length = 0;
+      opts.failReload = true;
+
+      await expect(
+        operation === "unlock"
+          ? nginx.setRouteProtection(OURS.domain, null)
+          : nginx.removeRoute(OURS.domain),
+      ).rejects.toThrow();
+
+      for (const [path, content] of [
+        [configPath, config],
+        [statePath, state],
+      ]) {
+        expect(files.get(path)).toBe(content);
+        const restored = writes.filter((write) => write.content === content).at(-1);
+        expect(restored).toMatchObject({ content, mode: 0o600 });
+      }
+    },
+  );
 });
 
 describe("manual DNS certificate activation", () => {
@@ -2076,14 +2297,17 @@ describe("manual DNS certificate activation", () => {
     await nginx.registerRoute(wildcard);
     const paths = [...files.keys()].filter((path) => path.endsWith(".conf") || path.endsWith(".route.json"));
     const previous = paths.map((path) => [path, files.get(path)]);
+    const cert = makeTestCert([wildcard.domain]);
     opts.failReload = true;
-    await expect(nginx.installCert(wildcard.domain, makeTestCert([wildcard.domain]))).rejects.toThrow();
+    await expect(nginx.installCert(wildcard.domain, cert)).rejects.toThrow();
     expect(paths.map((path) => [path, files.get(path)])).toEqual(previous);
+    expect(files.has(`/etc/letsencrypt/live/${wildcard.domain}/fullchain.pem`)).toBe(false);
+    expect(files.has(`/etc/letsencrypt/live/${wildcard.domain}/privkey.pem`)).toBe(false);
 
-    // The certificate did get written. A retry must activate it instead of
-    // accepting readable PEM files as proof the previous reload succeeded.
+    // A failed upload rolls back its files too; retry the upload through the
+    // same installation path once the edge can reload again.
     opts.failReload = false;
-    await expect(nginx.provisionCert(wildcard.domain)).resolves.toMatchObject({ verified: true });
+    await expect(nginx.installCert(wildcard.domain, cert)).resolves.toMatchObject({ verified: true });
     const config = files.get(paths.find((path) => path.endsWith(".conf"))!)!;
     expect(config).toContain("listen 443 ssl;");
     expect(config).toContain("proxy_pass http://127.0.0.1:4010;");
@@ -2092,7 +2316,7 @@ describe("manual DNS certificate activation", () => {
 
 /**
  * On a CONTAINER edge the two halves of "write it, then tighten it" travel different
- * channels: the write lands on the HOST (bind mount) while `chmod` runs INSIDE the
+ * channels: the write lands on the HOST (bind mount) while publication runs INSIDE the
  * container. Only a mount whose two sides are the same string — `/etc/letsencrypt`,
  * `/opt/openship/static` in `EDGE_CONTAINER_MOUNTS` — makes those the same file, which
  * is why both of today's mode-passing callers happen to work.
@@ -2102,11 +2326,11 @@ describe("manual DNS certificate activation", () => {
  * HMAC key at the default mode with the operation reporting success. So the provider
  * refuses by name instead of writing the secret it cannot protect.
  */
-describe("a container edge refuses a mode it cannot aim at the file it wrote", () => {
+describe("a container edge refuses certificate publication across different namespaces", () => {
   /** A cert store OUTSIDE the same-path mounts — visible on the host, not in the container. */
   const OFF_MOUNT_CERT_DIR = "/var/lib/openship/edge/certs/live";
 
-  test("installCert refuses rather than staging a key it cannot chmod", async () => {
+  test("installCert refuses rather than staging a pair it cannot publish", async () => {
     const { nginx, calls, files, writes } = setup({
       provider: { containerEdge: true, certDir: OFF_MOUNT_CERT_DIR },
     });
@@ -2120,10 +2344,7 @@ describe("a container edge refuses a mode it cannot aim at the file it wrote", (
 
     // Names the path it refused — the STAGED one, which is where the write was aimed —
     // and the mounts that would have been legal.
-    expect(message).toMatch(/^Refusing to write .*privkey\.pem with mode 0600/);
-    expect(message.replace(/\.staging-[^/]+/, "")).toContain(
-      `${OFF_MOUNT_CERT_DIR}/app.example.com/privkey.pem`,
-    );
+    expect(message).toContain(`Refusing to stage certificate files in ${OFF_MOUNT_CERT_DIR}/app.example.com`);
     expect(message).toContain("/etc/letsencrypt");
 
     // Refused BEFORE the key bytes went anywhere: no write, no chmod at a path the
@@ -2157,17 +2378,13 @@ describe("a container edge refuses a mode it cannot aim at the file it wrote", (
     expect(removed.some((p) => p.includes(".openship-eab-"))).toBe(true);
   });
 
-  test("but the mount they actually live on is still tightened", async () => {
+  test("the mounted key is private from creation", async () => {
     // The other half of the guard: refusing must not become "never chmod on a
     // container edge", which would ship the world-readable key this all exists to stop.
-    const { nginx, calls, files } = setup({ provider: { containerEdge: true } });
+    const { nginx, writes, files } = setup({ provider: { containerEdge: true } });
     await nginx.installCert("app.example.com", makeTestCert(["app.example.com"]));
 
-    expect(
-      calls
-        .filter((c) => c.startsWith("chmod "))
-        .map((c) => c.replace(/\.staging-[^/]+/, "").replace(/\.tmp-[^']+/, "")),
-    ).toEqual([`chmod '600' '/etc/letsencrypt/live/app.example.com/privkey.pem'`]);
+    expect(writes.find(write => write.content.includes("PRIVATE KEY"))?.mode).toBe(0o600);
     expect(files.get("/etc/letsencrypt/live/app.example.com/privkey.pem")).toContain("PRIVATE KEY");
   });
 
@@ -2180,7 +2397,7 @@ describe("a container edge refuses a mode it cannot aim at the file it wrote", (
    * inside the container, so `openresty -t` fails for EVERY domain on the edge.
    */
   test("a placeholder cert it cannot place is declined, not published", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(errorDiagnostics, "warn").mockImplementation(() => {});
     try {
       const { nginx, conf, calls } = setup({
         provider: { containerEdge: true, certDir: OFF_MOUNT_CERT_DIR },
@@ -2196,7 +2413,7 @@ describe("a container edge refuses a mode it cannot aim at the file it wrote", (
       // own filesystem either.
       expect(calls.some((c) => c.startsWith("openssl "))).toBe(false);
 
-      const said = warn.mock.calls.map((a) => String(a[0])).join("\n");
+      const said = warn.mock.calls.map((a) => a.slice(1).map(String).join(" ")).join("\n");
       expect(said).toContain("not the same path");
       expect(said).toContain("serving HTTP only");
       // The real reason, not the openssl-missing guess the generic failure path prints.
@@ -2896,7 +3113,7 @@ describe("vercel.json path headers and URL shape", () => {
     const c = appConf(conf);
     expect(c).toContain('if ($request_uri ~ "^([^?]*)[.]html([?].*)?$") {');
     expect(c).toContain("return 308 $1$2;");
-    expect(c).toContain("try_files $uri $uri.html $uri/ /index.html;");
+    expect(c).toContain("try_files $uri $uri.html $uri/ @osh_fallback;");
     // Inside `location /`, so an ACME challenge (its own location) can never reach it.
     const serve = c.indexOf("location / {");
     expect(c.indexOf("if ($request_uri")).toBeGreaterThan(serve);
@@ -2910,8 +3127,8 @@ describe("vercel.json path headers and URL shape", () => {
     const { nginx, conf } = setup();
     await nginx.registerRoute({ ...STATIC, trailingSlash: false });
     const c = appConf(conf);
-    expect(c).toContain("try_files $uri $uri/index.html /index.html;");
-    expect(c).not.toContain("$uri/ /index.html");
+    expect(c).toContain("try_files $uri $uri/index.html @osh_fallback;");
+    expect(c).not.toContain("$uri/ @osh_fallback");
     expect(c).toContain('if ($request_uri ~ "^([^?]+)/([?].*)?$") {');
   });
 
@@ -2924,11 +3141,12 @@ describe("vercel.json path headers and URL shape", () => {
     const { nginx, conf } = setup();
     await nginx.registerRoute({ ...STATIC, trailingSlash: true });
     const c = appConf(conf);
-    expect(c).toContain("try_files $uri $uri/ @osh_add_slash;");
-    expect(c).toContain("location @osh_add_slash {");
+    expect(c).toContain("try_files $uri $uri/ @osh_fallback;");
+    expect(c).toContain("location @osh_fallback {");
     // A named location inherits nothing, so it must repeat `root` — without it
     // `try_files /index.html` serves OpenResty's stock welcome page, not the site.
-    expect(c).toMatch(/location @osh_add_slash \{\n\s+root \/opt\/openship\/site;/);
+    expect(c).toMatch(/location @osh_fallback \{\n\s+root \/opt\/openship\/site;/);
+    expect(c.indexOf("return 308 $1/$2;")).toBeLessThan(c.indexOf("try_files /index.html =404;"));
     // Declines a path that already ends in `/`, so the retry falls through to the index
     // instead of bouncing again.
     expect(c).toContain('if ($request_uri ~ "^([^?]*[^/?])([?].*)?$") {');
@@ -2943,7 +3161,7 @@ describe("vercel.json path headers and URL shape", () => {
     const { nginx, conf } = setup();
     await nginx.registerRoute({ ...STATIC, cleanUrls: true, trailingSlash: true });
     const c = appConf(conf);
-    expect(c).toContain("try_files $uri $uri.html $uri/ @osh_add_slash;");
+    expect(c).toContain("try_files $uri $uri.html $uri/ @osh_fallback;");
     expect(c).toContain("[.]html"); // cleanUrls kept
   });
 
@@ -2972,7 +3190,7 @@ describe("vercel.json path headers and URL shape", () => {
       expect(c).toContain(`add_header ${key} $${names[i]} always;`);
     }
     // The path lands in a regex, so an unescaped `.` would over-match.
-    expect(c).toContain('~^/a-b/ "dash";');
+    expect(c).toContain('~^/a-b/(?:\\?|$) "dash";');
   });
 
   test("escapes a dot in a path-scoped header's path", async () => {
@@ -3020,9 +3238,21 @@ describe("vercel.json path headers and URL shape", () => {
     const { nginx, conf } = setup();
     await nginx.registerRoute(STATIC);
     const c = appConf(conf);
-    expect(c).toContain("try_files $uri $uri/ /index.html;");
+    expect(c).toContain("try_files $uri $uri/ @osh_fallback;");
     expect(c).not.toContain("$request_uri ~");
     expect(c).not.toContain("map ");
+  });
+
+  // Every unknown path used to answer 200 with the home page, so a multi-page site's own
+  // 404.html never showed and `/.well-known/x.json` was "found" as HTML (#1624).
+  test.each([undefined, true, false])("only disables SPA fallback when requested: %s", async (spaFallback) => {
+    const { nginx, conf } = setup();
+    await nginx.registerRoute({ ...STATIC, spaFallback });
+    const c = appConf(conf);
+    expect(c.includes("try_files /index.html =404;")).toBe(spaFallback !== false);
+    expect(c.includes("error_page 404 =404 @osh_not_found;")).toBe(spaFallback === false);
+    expect(c.includes("try_files /404.html =404;")).toBe(spaFallback === false);
+    expect(c).not.toContain("error_page 404 /404.html;");
   });
 });
 
@@ -3048,6 +3278,15 @@ describe("canonical host redirect", () => {
       expect(block).toContain("return 301 https://example.com$request_uri;");
       expect(block).not.toContain("proxy_pass http://127.0.0.1:3009;");
     }
+  });
+
+  test("redirects a host that has no upstream of its own (#1418)", async () => {
+    const { nginx, conf } = setup({ certDomains: ["www.example.com"] });
+    const { targetUrl: _upstream, ...noUpstream } = REDIRECT as RouteConfig & { targetUrl?: string };
+    await nginx.registerRoute({ ...noUpstream, notFound: true } as RouteConfig);
+    const c = wwwConf(conf);
+    expect(c).toContain("return 301 https://example.com$request_uri;");
+    expect(c).not.toContain("return 404;");
   });
 
   test("goes STRAIGHT to the target from :80 — no bounce through our own https", async () => {
@@ -3551,5 +3790,305 @@ describe("isAcmePortBindFailure", () => {
     expect(code).toContain("isAcmePortBindFailure(raw) && this.executor");
     // Exactly one place spells the pattern out.
     expect((code.match(/could not bind \(\?:tcp \)\?port/g) ?? []).length).toBe(1);
+  });
+});
+
+/**
+ * The containerized edge's nginx.conf is baked, so OPENSHIP_EDGE_TRUSTED_PROXIES has to
+ * reach it through sites-enabled. Behind a proxy outside Cloudflare's ranges (a tunnel
+ * connector on the same host, say) every visitor otherwise shares the connector's
+ * address: one rate-limit bucket, one ban target.
+ */
+describe("operator-trusted proxies on a container edge", () => {
+  const INCLUDE = `${SITES}/_openship-real-ip.conf`;
+  afterEach(() => {
+    delete process.env.OPENSHIP_EDGE_TRUSTED_PROXIES;
+  });
+
+  test("are written into sites-enabled before the edge reloads", async () => {
+    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "172.17.0.0/16";
+    const { nginx, files, calls } = setup({ provider: { containerEdge: true } });
+    await nginx.registerRoute(PROXY);
+
+    expect(files.get(INCLUDE)).toContain("set_real_ip_from 172.17.0.0/16;");
+    const written = calls.findIndex((c) => c.includes("_openship-real-ip.conf"));
+    const reloaded = calls.findIndex((c) => c.includes("-s reload"));
+    expect(written).toBeGreaterThanOrEqual(0);
+    expect(written).toBeLessThan(reloaded);
+  });
+
+  test("follow the variable on the next apply, including its removal", async () => {
+    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "172.17.0.0/16";
+    const { nginx, files } = setup({ provider: { containerEdge: true } });
+    await nginx.registerRoute(PROXY);
+
+    delete process.env.OPENSHIP_EDGE_TRUSTED_PROXIES;
+    await nginx.registerRoute({ ...PROXY, domain: "other.example.com" });
+    expect(files.get(INCLUDE)).not.toContain("set_real_ip_from");
+  });
+
+  test("are left to the bare edge's own include there", async () => {
+    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "172.17.0.0/16";
+    const { nginx, files } = setup();
+    await nginx.registerRoute(PROXY);
+    expect(files.has(INCLUDE)).toBe(false);
+  });
+});
+
+
+describe("inherited TLS certificate read safety", () => {
+  const parent = "/etc/letsencrypt/live/*.example.com";
+  const child = "/etc/letsencrypt/live/app.example.com";
+  const certificate = `ssl_certificate ${parent}/fullchain.pem;`;
+
+  function installParent(files: Map<string, string>, days = 2) {
+    const pair = makeTestCert(["*.example.com"], { days });
+    files.set(`${parent}/fullchain.pem`, pair.certPem);
+    files.set(`${parent}/privkey.pem`, pair.keyPem);
+    return pair;
+  }
+
+  function executorOf(nginx: NginxProvider) {
+    return (nginx as unknown as { executor: RootChecked }).executor;
+  }
+
+  function interruptRead(nginx: NginxProvider, name: string) {
+    const executor = executorOf(nginx);
+    const read = executor.readFile.bind(executor);
+    let failed = false;
+    return vi.spyOn(executor, "readFile").mockImplementation(async (path) => {
+      if (!failed && path === `${parent}/${name}`) {
+        failed = true;
+        throw new Error("Temporary SFTP read failure");
+      }
+      return read(path);
+    });
+  }
+
+  test.each(["fullchain.pem", "privkey.pem"])(
+    "keeps a temporary %s read failure distinct from a missing certificate",
+    async (name) => {
+      const { nginx, files } = setup();
+      installParent(files);
+      expect((await nginx.verifyCert(PROXY.domain)).verified).toBe(true);
+      const read = interruptRead(nginx, name);
+      try {
+        expect(await nginx.verifyCert(PROXY.domain)).toMatchObject({
+          verified: false,
+          reason: "read_error",
+        });
+        expect((await nginx.verifyCert(PROXY.domain)).verified).toBe(true);
+      } finally {
+        read.mockRestore();
+      }
+    },
+  );
+
+  test.each(["fullchain.pem", "privkey.pem"])(
+    "preserves the vhost and sidecar without reloading after a temporary %s read failure",
+    async (name) => {
+      const { nginx, files, conf, writes, calls } = setup();
+      installParent(files);
+      await nginx.registerRoute(OURS);
+      const previous = new Map(files);
+      const writeCount = writes.length;
+      const callCount = calls.length;
+      const read = interruptRead(nginx, name);
+      try {
+        await expect(
+          nginx.registerRoute({ ...OURS, targetUrl: "http://127.0.0.1:3010" }),
+        ).rejects.toThrow("Routing was not changed");
+        expect(files).toEqual(previous);
+        expect(writes).toHaveLength(writeCount);
+        expect(
+          calls
+            .slice(callCount)
+            .some((command) => /openssl|certbot|-s reload/.test(command)),
+        ).toBe(false);
+        expect(conf("app-example-com")).toContain(certificate);
+        await nginx.registerRoute({
+          ...OURS,
+          targetUrl: "http://127.0.0.1:3010",
+        });
+        expect(conf("app-example-com")).toContain(certificate);
+        expect(conf("app-example-com")).toContain(
+          "proxy_pass http://127.0.0.1:3010;",
+        );
+      } finally {
+        read.mockRestore();
+      }
+    },
+  );
+
+  test("validates inherited material once per verification and never copies the key to the child", async () => {
+    const { nginx, files } = setup();
+    installParent(files);
+    const read = vi.spyOn(executorOf(nginx), "readFile");
+    try {
+      expect((await nginx.verifyCert(PROXY.domain)).verified).toBe(true);
+      expect(read.mock.calls.map(([path]) => path)).toEqual([
+        `${parent}/fullchain.pem`,
+        `${parent}/privkey.pem`,
+      ]);
+      expect(files.has(`${child}/fullchain.pem`)).toBe(false);
+      expect(files.has(`${child}/privkey.pem`)).toBe(false);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  test("keeps an exact certificate authoritative without reading the parent pair", async () => {
+    const { nginx, files } = setup();
+    installParent(files);
+    const pair = makeTestCert([PROXY.domain]);
+    files.set(`${child}/fullchain.pem`, pair.certPem);
+    files.set(`${child}/privkey.pem`, pair.keyPem);
+    const read = vi.spyOn(executorOf(nginx), "readFile");
+    try {
+      expect((await nginx.verifyCert(PROXY.domain)).verified).toBe(true);
+      expect(read.mock.calls.map(([path]) => path)).toEqual([
+        `${child}/fullchain.pem`,
+        `${child}/privkey.pem`,
+      ]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  test.each(["provision", "renew"])(
+    "does not issue a replacement on uncertain reads during %s",
+    async (action) => {
+      const { nginx, files, calls } = setup();
+      installParent(files);
+      const previous = new Map(files);
+      const read = interruptRead(nginx, "privkey.pem");
+      try {
+        const result =
+          action === "provision"
+            ? await nginx.provisionCert(PROXY.domain)
+            : await nginx.renewCert(PROXY.domain);
+        expect(result).toMatchObject({ verified: false, reason: "read_error" });
+        expect(
+          calls.some((command) => /certbot|openssl|-s reload/.test(command)),
+        ).toBe(false);
+        expect(files).toEqual(previous);
+      } finally {
+        read.mockRestore();
+      }
+    },
+  );
+
+  test.each([`${child}/fullchain.pem`, `${parent}/fullchain.pem`])(
+    "preserves read uncertainty when the existence probe rejects for %s",
+    async (path) => {
+      const { nginx, files, writes } = setup();
+      installParent(files);
+      await nginx.registerRoute(OURS);
+      const previous = new Map(files);
+      const writeCount = writes.length;
+      const executor = executorOf(nginx);
+      const exists = executor.exists.bind(executor);
+      const probe = vi
+        .spyOn(executor, "exists")
+        .mockImplementation(async (requested) => {
+          if (requested === path) throw new Error("SSH connection lost");
+          return exists(requested);
+        });
+      try {
+        expect(await nginx.verifyCert(PROXY.domain)).toMatchObject({
+          verified: false,
+          reason: "read_error",
+        });
+        await expect(nginx.registerRoute(OURS)).rejects.toThrow(
+          "Routing was not changed",
+        );
+        expect(files).toEqual(previous);
+        expect(writes).toHaveLength(writeCount);
+      } finally {
+        probe.mockRestore();
+      }
+    },
+  );
+
+  test("reuses a valid parent without ACME and permits an explicitly forced child certificate", async () => {
+    let issued!: () => void;
+    const { nginx, files, conf, calls } = setup({ onCertbot: () => issued() });
+    const original = installParent(files);
+    const replacement = makeTestCert([PROXY.domain]);
+    issued = () => {
+      files.set(`${child}/fullchain.pem`, replacement.certPem);
+      files.set(`${child}/privkey.pem`, replacement.keyPem);
+    };
+    await nginx.registerRoute(OURS);
+    expect((await nginx.provisionCert(PROXY.domain)).verified).toBe(true);
+    expect(calls.some((command) => /^certbot\b/.test(command))).toBe(false);
+    expect(files.has(`${child}/privkey.pem`)).toBe(false);
+    expect(
+      (await nginx.provisionCert(PROXY.domain, { force: true })).verified,
+    ).toBe(true);
+    expect(
+      calls.some((command) => /^certbot\b.*\bcertonly\b/.test(command)),
+    ).toBe(true);
+    expect(conf("app-example-com")).toContain(
+      `ssl_certificate ${child}/fullchain.pem;`,
+    );
+    expect(files.get(`${parent}/fullchain.pem`)).toBe(original.certPem);
+    expect(files.get(`${parent}/privkey.pem`)).toBe(original.keyPem);
+  });
+
+  test("serializes a parent rotation with inherited reads using the existing configuration lock", async () => {
+    const { nginx, files, conf } = setup();
+    const original = installParent(files);
+    const replacement = makeTestCert(["*.example.com"], { days: 20 });
+    await nginx.registerRoute({ ...OURS, domain: "*.example.com" });
+    await nginx.registerRoute(OURS);
+    const before = await nginx.verifyCert(PROXY.domain);
+    const executor = executorOf(nginx);
+    const readFile = executor.readFile.bind(executor);
+    let release!: () => void;
+    let entered!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let first = true;
+    const read = vi
+      .spyOn(executor, "readFile")
+      .mockImplementation(async (path) => {
+        if (first && path === `${parent}/privkey.pem`) {
+          first = false;
+          entered();
+          await paused;
+        }
+        return readFile(path);
+      });
+    const verification = nginx.verifyCert(PROXY.domain);
+    let rotation: Promise<unknown> | undefined;
+    try {
+      await started;
+      rotation = nginx.installCert("*.example.com", replacement);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(files.get(`${parent}/fullchain.pem`)).toBe(original.certPem);
+      release();
+      expect(await verification).toMatchObject({
+        verified: true,
+        expiresAt: before.expiresAt,
+      });
+      expect(await rotation).toMatchObject({ verified: true });
+      const after = await nginx.verifyCert(PROXY.domain);
+      expect(after.verified).toBe(true);
+      expect(new Date(after.expiresAt).getTime()).toBeGreaterThan(
+        new Date(before.expiresAt).getTime(),
+      );
+      expect(conf("app-example-com")).toContain(certificate);
+      expect(files.has(`${child}/privkey.pem`)).toBe(false);
+    } finally {
+      release();
+      await Promise.allSettled([verification, ...(rotation ? [rotation] : [])]);
+      read.mockRestore();
+    }
   });
 });

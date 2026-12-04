@@ -1,3 +1,4 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 /**
  * Cloudflare DNS provider.
  *
@@ -6,6 +7,7 @@
  * zone-scoped.
  */
 
+import { cloudflareRequest, CloudflareApiError } from "../../../lib/cloudflare-api";
 import type {
   DnsProvider,
   DnsProviderCredentials,
@@ -19,9 +21,11 @@ import {
   DnsRecordConflictError,
   OPENSHIP_RECORD_COMMENT,
   isOpenshipManaged,
+  selectDnsRecord,
 } from "../types";
-
-const CF_API_BASE = "https://api.cloudflare.com/client/v4";
+import { quotedDnsTxt } from "../../../lib/dns-txt";
+// The walk is most-specific-first so a Cloudflare subdomain zone wins over its parent.
+import { normalizeName, zoneCandidates } from "../names";
 
 /** Cloudflare's max page size for DNS record lists. */
 const PER_PAGE = 100;
@@ -33,30 +37,13 @@ const PER_PAGE = 100;
  */
 const MAX_PAGES = 50;
 
-/**
- * How many domain suffixes we'll probe when looking for the zone.
- *
- * The walk is most-specific-first so a Cloudflare subdomain zone wins over its
- * parent. The cap bounds outbound calls per lookup — real hostnames are 2-5
- * labels, so it never truncates a genuine candidate, and it stops a long
- * caller-supplied name from turning one request into hundreds.
- */
-const MAX_ZONE_CANDIDATES = 8;
-
-interface CfResponse<T> {
-  success: boolean;
-  errors: Array<{ code: number; message: string }>;
-  messages: string[];
-  result: T;
-  result_info?: { page: number; per_page: number; count: number; total_count: number; total_pages: number };
-}
-
 interface CfTokenVerifyResult {
   id: string;
   status: string;
 }
 
 interface CfZoneItem {
+  account?: {id:string};
   id: string;
   name: string;
   status: string;
@@ -74,81 +61,12 @@ interface CfDnsRecordItem {
   comment?: string | null;
 }
 
-/** api.cloudflare.com should never hang. This runs inline on `POST /domains`:
- *  zone discovery walks up to MAX_ZONE_CANDIDATES suffixes per credential and
- *  then lists+writes once per record, so an unbounded call holds the operator's
- *  request open long past the point their client gave up on it. */
-const CF_FETCH_TIMEOUT_MS = 15_000;
-
-/** Call the Cloudflare REST API, returning the whole envelope. */
-async function cfRequest<T>(
-  apiToken: string,
-  path: string,
-  options: RequestInit = {},
-): Promise<CfResponse<T>> {
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${apiToken}`,
-    "Content-Type": "application/json",
-    Accept: "application/json",
-    ...(options.headers as Record<string, string> | undefined),
-  };
-
-  // The deadline covers reading the body, not just the handshake: a response that
-  // never finishes streaming stalls the caller exactly like one that never arrives.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CF_FETCH_TIMEOUT_MS);
-
-  let res: Response;
-  let text: string;
-  try {
-    res = await fetch(`${CF_API_BASE}${path}`, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
-    text = await res.text();
-  } catch (err) {
-    // DNS failure, TLS error, connection reset, or our own timeout —
-    // indistinguishable from a 5xx to the caller, and just as transient. 503 keeps
-    // `isTransient` true so the caller reports "couldn't check" rather than "not
-    // managed here".
-    throw new DnsApiError("cloudflare", 503, err instanceof Error ? err.message : String(err));
-  } finally {
-    clearTimeout(timer);
-  }
-
-  let body: CfResponse<T>;
-  try {
-    body = JSON.parse(text) as CfResponse<T>;
-  } catch {
-    throw new DnsApiError(
-      "cloudflare",
-      res.status,
-      `non-JSON response: ${text.slice(0, 150)}`,
-    );
-  }
-
-  if (!res.ok || !body.success) {
-    const detail = body.errors?.map((e) => e.message).filter(Boolean).join(", ");
-    throw new DnsApiError("cloudflare", res.status, detail || `HTTP ${res.status}`);
-  }
-
-  return body;
+/** Preserve the DNS provider's public error contract. */
+async function cfRequest<T>(token:string,path:string,options?:RequestInit) {
+  try { return await cloudflareRequest<T>(token,path,options); }
+  catch (error) { if(error instanceof CloudflareApiError) throw new DnsApiError("cloudflare",error.providerStatus,error.message); throw error; }
 }
-
-/** Call the API and return just the result payload. */
-async function cfFetch<T>(
-  apiToken: string,
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  return (await cfRequest<T>(apiToken, path, options)).result;
-}
-
-/** Trailing dots and case are not part of a name's identity. */
-function normalizeName(name: string): string {
-  return name.trim().toLowerCase().replace(/\.+$/, "");
-}
+async function cfFetch<T>(token:string,path:string,options?:RequestInit):Promise<T> { return (await cfRequest<T>(token,path,options)).result; }
 
 function toRecord(r: CfDnsRecordItem): DnsRecord {
   return {
@@ -164,25 +82,10 @@ function toRecord(r: CfDnsRecordItem): DnsRecord {
   };
 }
 
-/**
- * Suffixes to probe for `hostname`, most specific first, bounded.
- *
- * "a.b.example.com" → ["a.b.example.com", "b.example.com", "example.com"].
- * Single-label inputs yield nothing: there is no zone to find for "localhost".
- */
-function zoneCandidates(hostname: string): string[] {
-  const parts = normalizeName(hostname).split(".").filter(Boolean);
-  const out: string[] = [];
-  for (let i = 0; i <= parts.length - 2; i++) {
-    out.push(parts.slice(i).join("."));
-  }
-  // Keep the LAST N — the apex end. A deep name's zone is near the apex, so
-  // truncating from the specific end is what preserves the real candidate.
-  return out.slice(-MAX_ZONE_CANDIDATES);
-}
-
 export const cloudflareDnsProvider: DnsProvider = {
   name: "cloudflare",
+
+  formatContent(type, content) { return type === "TXT" ? quotedDnsTxt(content) : content; },
 
   descriptor: {
     name: "cloudflare",
@@ -209,6 +112,7 @@ export const cloudflareDnsProvider: DnsProvider = {
       }
       return { ok: false, reason: `Cloudflare reports this token as "${result.status}".` };
     } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/dns/providers/cloudflare.provider");
       const reason =
         err instanceof DnsApiError && err.isAuthFailure
           ? "Cloudflare rejected this token. Check it was copied in full and has Zone:Read + DNS:Edit."
@@ -226,11 +130,11 @@ export const cloudflareDnsProvider: DnsProvider = {
       // reads as a configuration mistake the operator did not make.
       const zones = await cfFetch<CfZoneItem[]>(
         credentials.apiToken,
-        `/zones?name=${encodeURIComponent(candidate)}&status=active`,
+        `/zones?name=${encodeURIComponent(candidate)}&status=active${credentials.accountId?`&account.id=${encodeURIComponent(credentials.accountId)}`:""}`,
         { method: "GET" },
       );
 
-      const zone = zones?.[0];
+      const zone = zones?.find(zone=>!credentials.accountId || zone.account?.id===credentials.accountId);
       if (zone) {
         return { id: zone.id, name: zone.name, status: zone.status };
       }
@@ -273,21 +177,15 @@ export const cloudflareDnsProvider: DnsProvider = {
     input: DnsRecordInput,
   ): Promise<DnsRecord> {
     const name = normalizeName(input.name);
+    const content = this.formatContent!(input.type, input.content);
     const desiredTtl = input.ttl ?? 1; // 1 = "automatic" in Cloudflare
     const ownMarker = input.comment ?? OPENSHIP_RECORD_COMMENT;
 
     const existing = await this.listRecords(credentials, zoneId, { name, type: input.type });
 
-    // More than one record at this name+type is a SET the operator maintains
-    // (round-robin origins, multiple MX). Rewriting one member leaves the
-    // hostname answering with a mix of their origin and ours — worse than not
-    // acting. Ours-if-present, otherwise refuse and say so.
-    const target =
-      existing.length > 1 ? existing.find(isOpenshipManaged) : existing[0];
-
-    if (existing.length > 1 && !target) {
-      throw new DnsRecordConflictError(name, input.type, existing.length);
-    }
+    const { target, conflict } = selectDnsRecord(existing, content, input);
+    if (conflict) throw new DnsRecordConflictError(name, input.type, existing.length);
+    if (target && input.append) return target;
 
     if (target) {
       // Preserve what we don't manage. Cloudflare proxying in particular is the
@@ -302,7 +200,7 @@ export const cloudflareDnsProvider: DnsProvider = {
       const comment = isOpenshipManaged(target) ? ownMarker : target.comment;
 
       const unchanged =
-        target.content === input.content &&
+        target.content === content &&
         target.proxied === proxied &&
         target.ttl === desiredTtl &&
         (input.priority == null || target.priority === input.priority) &&
@@ -317,7 +215,7 @@ export const cloudflareDnsProvider: DnsProvider = {
           body: JSON.stringify({
             type: input.type,
             name,
-            content: input.content,
+            content,
             ttl: desiredTtl,
             proxied,
             ...(input.priority != null ? { priority: input.priority } : {}),
@@ -338,7 +236,7 @@ export const cloudflareDnsProvider: DnsProvider = {
         body: JSON.stringify({
           type: input.type,
           name,
-          content: input.content,
+          content,
           ttl: desiredTtl,
           proxied: input.proxied ?? false,
           ...(input.priority != null ? { priority: input.priority } : {}),

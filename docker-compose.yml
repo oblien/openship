@@ -4,6 +4,10 @@
 #   cp .env.example .env          # then edit
 #   docker compose up -d --build
 #
+# For a co-located OpenShip Mail engine, see apps/email/MANAGED.md, "Run mail
+# in the OpenShip Compose stack". docker-compose.mail.yml adds the persistent
+# Postfix/Dovecot and mail database services to this project.
+#
 # This is the CONTROL PLANE: it BUILDS api + dashboard + web from source and
 # runs postgres + redis. It's what we deploy for the openship.io SaaS, and what
 # a from-source contributor runs locally. The MODE is decided entirely by .env —
@@ -115,7 +119,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "bun -e \"fetch('http://127.0.0.1:${API_PORT:-4000}/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:${API_PORT:-4000}/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -135,6 +139,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: "${DASHBOARD_PORT:-3001}"
+      HOSTNAME: "0.0.0.0"
       INTERNAL_API_URL: http://api:${API_PORT:-4000}
     depends_on:
       api:
@@ -150,6 +155,7 @@ services:
     ports:
       - "${OPENSHIP_BIND_ADDR:-127.0.0.1}:${WEB_PORT:-3000}:${WEB_PORT:-3000}"
     environment:
+      CONTACT_TURNSTILE_SITE_KEY: ${CONTACT_TURNSTILE_SITE_KEY:-}
       NODE_ENV: production
       PORT: "${WEB_PORT:-3000}"
 

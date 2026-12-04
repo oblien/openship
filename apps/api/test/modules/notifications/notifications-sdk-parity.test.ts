@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { seedOwner, installFakeRunner, db, schema, repos, type SeededOwner } from "../jobs/_harness";
-import { eq } from "@repo/db";
+import { eq, sql } from "@repo/db";
 import { createShip } from "@repo/sdk/native";
 import { OpenshipClient } from "@repo/sdk/client";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
@@ -13,10 +13,11 @@ import { notificationsRoutes } from "../../../src/modules/notifications/notifica
 import { healthRoutes } from "../../../src/modules/health/health.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 
-const h = vi.hoisted(() => ({ fetch: vi.fn() }));
+const h = vi.hoisted(() => ({ fetch: vi.fn(), mail: vi.fn() }));
 // All provider sends are local fakes. Exercise retained rendering, signing,
 // response handling and authorization without sending any external messages.
 vi.mock("@repo/platform/engine/lib/safe-fetch", async original => ({ ...await original<object>(), safeFetch: h.fetch }));
+vi.mock("@repo/platform/engine/lib/mail", async original => ({ ...await original<object>(), sendMail: h.mail }));
 
 installFakeRunner();
 const app = new Hono().onError(handleApiError).route("/api/health", healthRoutes).route("/api/notifications", notificationsRoutes);
@@ -24,6 +25,7 @@ beforeEach(async () => {
   await stopNotificationRunner();
   await db.delete(schema.notificationDelivery);
   h.fetch.mockReset().mockImplementation(async () => new Response("{}"));
+  h.mail.mockReset().mockResolvedValue(true);
 });
 async function clients(owner: SeededOwner) {
   const user = (await repos.user.findById(owner.userId))!;
@@ -42,6 +44,40 @@ async function delivery(owner: SeededOwner, channelId: string, projectId?: strin
 }
 
 describe("notifications shared SDK/HTTP operations", () => {
+  it("paginates visible history across hidden rows without shifting on inserts or crossing scopes", async () => {
+    const owner = await seedOwner(), other = await seedOwner(), c = await clients(owner);
+    const visible = await project(owner, "history-visible"), hidden = await project(owner, "history-hidden");
+    const base = { userId: owner.userId, organizationId: owner.orgId, channelKind: "in_app", category: "deploy.failed" };
+    await db.insert(schema.notificationDelivery).values([
+      ...Array.from({ length: 260 }, (_, index) => ({ ...base, id: `history-hidden-${String(index).padStart(3, "0")}`, payload: { resourceType: "project", resourceId: hidden.id } })),
+      ...["a", "b", "c"].map(id => ({ ...base, id: `history-${id}`, payload: { resourceType: "project", resourceId: visible.id } })),
+      { ...base, id: "foreign-user", userId: other.userId, payload: {} },
+      { ...base, id: "foreign-org", organizationId: other.orgId, payload: {} },
+    ]);
+    // Equal sub-millisecond timestamps exercise the ID tie-break without rounding
+    // the database cursor through JavaScript Date serialization.
+    await db.update(schema.notificationDelivery).set({ createdAt: sql`'2026-10-23 12:34:56.123456'::timestamp` });
+    await db.update(schema.member).set({ role: "restricted" }).where(eq(schema.member.userId, owner.userId));
+    for (const [resourceType, resourceId, permissions] of [["notifications", "*", ["read"]], ["project", visible.id, ["read"]]] as const)
+      await repos.resourceGrant.upsert({ organizationId: owner.orgId, userId: owner.userId, resourceType, resourceId, permissions: [...permissions], grantedByUserId: owner.userId });
+
+    for (const client of [c.native, c.remote]) {
+      const first = await client.listDeliveries({ limit: 2 });
+      expect(first.map(row => row.id)).toEqual(["history-c", "history-b"]);
+      expect((await client.listDeliveries({ limit: 2, before: first.at(-1)!.id })).map(row => row.id)).toEqual(["history-a"]);
+      for (const before of ["foreign-user", "foreign-org", "missing", "history-a"])
+        expect(await client.listDeliveries({ limit: 2, before })).toEqual([]);
+    }
+    await db.insert(schema.notificationDelivery).values({ ...base, id: "newest", createdAt: new Date("2026-10-24"), payload: { resourceType: "project", resourceId: visible.id } });
+    expect((await c.remote.listDeliveries({ limit: 2, before: "history-b" })).map(row => row.id)).toEqual(["history-a"]);
+    expect((await c.native.listDeliveries({ limit: 2 })).map(row => row.id)).toEqual(["newest", "history-c"]);
+    expect((await repos.notificationDelivery.findById("history-a"))?.seenAt).toBeNull();
+    for (const client of [c.native, c.remote])
+      await expect(client.listDeliveries({ before: "x".repeat(129) })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await repos.resourceGrant.upsert({ organizationId: owner.orgId, userId: owner.userId, resourceType: "project", resourceId: visible.id, permissions: [], grantedByUserId: owner.userId });
+    expect(await c.remote.listDeliveries({ before: "history-b" })).toEqual([]);
+  });
+
   it("retains channel encryption, one-time reveal, verification and exactly one audit", async () => {
     const owner = await seedOwner(), c = await clients(owner);
     const created = await c.remote.createChannel({ kind: "webhook", label: "Receiver", config: { url: "https://receiver.example.test/notify" } });
@@ -97,7 +133,7 @@ describe("notifications shared SDK/HTTP operations", () => {
     expect(await c.native.listDefaults()).toEqual([value]);
     expect(await c.native.categories()).toEqual(await c.remote.categories());
     await db.update(schema.member).set({ role: "member" }).where(eq(schema.member.userId, owner.userId));
-    for (const client of [c.native, c.remote]) await expect(client.upsertDefault({ category: "deploy.failed", defaultEnabled: false })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    for (const client of [c.native, c.remote]) await expect(client.upsertDefault({ category: "deploy.failed", defaultEnabled: false })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("does not verify a replacement configuration or hide normal delivery failures", async () => {
@@ -113,7 +149,19 @@ describe("notifications shared SDK/HTTP operations", () => {
     expect((await c.remote.listChannels())[0]?.verified).toBe(false);
     h.fetch.mockImplementation(async () => { throw new Error("Failed https://receiver.example.test/new"); });
     const result = await c.remote.testChannel(channel.id);
-    expect(result).toEqual({ ok: false, error: "Failed <redacted>" });
+    expect(result).toEqual({ ok: false, error: "Notification delivery failed" });
+  });
+
+  it("persists approved provider evidence while keeping unknown credentials private", async () => {
+    const owner = await seedOwner(), c = await clients(owner);
+    const { channel, secret } = await c.native.createChannel({ kind: "webhook", label: "Receiver", config: { url: "https://receiver.example.test/notify" } });
+    await c.native.testChannel(channel.id);
+    const queued = await delivery(owner, channel.id, undefined, "webhook");
+    const prefix = "p".repeat(1975);
+    h.fetch.mockRejectedValueOnce(Object.assign(new Error(`${prefix}${secret} unregistered-private-value`), { code: "ECONNREFUSED" }));
+    await processQueuedNotifications();
+    expect(await repos.notificationDelivery.findById(queued.id))
+      .toMatchObject({ status: "queued", attempts: 1, lastError: "Notification delivery failed (ECONNREFUSED)" });
   });
 
   it("filters the inbox and dispatch by current project grants and rechecks queued recipients", async () => {
@@ -163,5 +211,77 @@ describe("notifications shared SDK/HTTP operations", () => {
     await Promise.all([first, second, stopping]);
     expect((await repos.notificationDelivery.findById(queued.id))?.status).toBe("sent");
     expect((await repos.notificationDelivery.findById(queued.id))?.attempts).toBe(1);
+  });
+
+  it("retries durable credit emails beyond ordinary limits and keeps the organization and delivery identity", async () => {
+    const owner = await seedOwner();
+    await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, owner.userId));
+    const prepared = await notification.prepare({
+      organizationId: owner.orgId, eventType: "billing.credit_low", resourceType: "billing",
+      idempotencyKey: "quota-source-event", payload: { durable: true, message: "95% used", url: `https://dashboard.test/cloud-billing?organizationId=${owner.orgId}` },
+    });
+    await prepared(db);
+    const queued = await repos.notificationDelivery.listForUser(owner.userId, owner.orgId);
+    expect(queued.map(row => row.channelKind).sort()).toEqual(["email", "in_app"]);
+    const email = queued.find(row => row.channelKind === "email")!;
+    await db.update(schema.notificationDelivery).set({ attempts: 8 }).where(eq(schema.notificationDelivery.id, email.id));
+    h.mail.mockResolvedValue(false);
+    await processQueuedNotifications();
+    expect((await repos.notificationDelivery.findById(email.id))?.status).toBe("queued");
+    expect((await repos.notificationDelivery.findById(email.id))?.attempts).toBe(9);
+    expect(h.mail).toHaveBeenCalledOnce();
+    await processQueuedNotifications();
+    expect(h.mail).toHaveBeenCalledOnce(); // Persisted backoff also applies to new worker ticks.
+    h.mail.mockResolvedValue(true);
+    await db.update(schema.notificationDelivery).set({ nextAttemptAt: new Date(0) }).where(eq(schema.notificationDelivery.id, email.id));
+    await processQueuedNotifications();
+    expect((await repos.notificationDelivery.findById(email.id))?.status).toBe("sent");
+    expect(h.mail).toHaveBeenLastCalledWith(expect.objectContaining({ organizationId: owner.orgId, text: expect.stringContaining(owner.orgId) }));
+    expect(await repos.notificationDelivery.listForUser(owner.userId, owner.orgId)).toHaveLength(2);
+    const c = await clients(owner);
+    expect(await c.native.testChannel(email.channelId!)).toMatchObject({ ok: true });
+  });
+
+  it("reuses Settings destinations and sends one credit email when the source event is retried", async () => {
+    const owner = await seedOwner();
+    await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, owner.userId));
+    const user = (await repos.user.findById(owner.userId))!;
+    const email = await repos.notificationChannel.create({
+      userId: owner.userId, kind: "email", label: "My email", config: { address: user.email },
+      verified: true, enabled: true,
+    });
+    const inbox = await repos.notificationChannel.create({
+      userId: owner.userId, kind: "in_app", label: "My inbox", config: {}, verified: true, enabled: true,
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const enqueue = await notification.prepare({
+        organizationId: owner.orgId, eventType: "billing.credit_low", resourceType: "billing",
+        idempotencyKey: "same-credit-warning", payload: { durable: true, message: "95% used" },
+      });
+      await enqueue(db);
+    }
+    const deliveries = await repos.notificationDelivery.listForUser(owner.userId, owner.orgId);
+    expect(deliveries.map(row => row.channelId).sort()).toEqual([email.id, inbox.id].sort());
+    await processQueuedNotifications();
+    expect(h.mail).toHaveBeenCalledOnce();
+    expect(h.mail).toHaveBeenCalledWith(expect.objectContaining({ to: user.email, organizationId: owner.orgId }));
+  });
+
+  it("never sends queued credit email after the account address or billing permission is revoked", async () => {
+    const owner = await seedOwner();
+    await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, owner.userId));
+    const prepare = () => notification.prepare({ organizationId: owner.orgId, eventType: "billing.credit_exhausted", resourceType: "billing", idempotencyKey: "revoked-email", payload: { durable: true } });
+    await (await prepare())(db);
+    await db.update(schema.user).set({ emailVerified: false }).where(eq(schema.user.id, owner.userId));
+    await processQueuedNotifications();
+    const email = (await repos.notificationDelivery.listForUser(owner.userId, owner.orgId)).find(row => row.channelKind === "email")!;
+    expect(email.status).toBe("failed");
+    expect(h.mail).not.toHaveBeenCalled();
+    await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, owner.userId));
+    await db.update(schema.notificationDelivery).set({ status: "queued", nextAttemptAt: new Date(0) }).where(eq(schema.notificationDelivery.id, email.id));
+    await db.update(schema.member).set({ role: "restricted" }).where(eq(schema.member.userId, owner.userId));
+    await processQueuedNotifications();
+    expect((await repos.notificationDelivery.findById(email.id))?.status).toBe("failed");
+    expect(h.mail).not.toHaveBeenCalled();
   });
 });

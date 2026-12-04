@@ -1,12 +1,25 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { BuildServiceInput } from "./deployment-inputs";
-import { EnsureProjectBody } from "./project-inputs";
+import { EnsureProjectBody, FolderSessionBody } from "./project-inputs";
 import { EnvRevealKeysSchema, type SourceScanOptions } from "./env-reveal";
 
 export type CodeSource = { type: "directory"; path: string } | { type: "files"; files: Readonly<Record<string, string | Uint8Array>> };
-export interface StageSourceInput { source: CodeSource; projectId?: string; name?: string; stack?: string; packageManager?: string }
+export interface StageSourceInput { source: CodeSource; projectId?: string; serverId?: string; name?: string; stack?: string; packageManager?: string }
+
+/** Small UTF-8 source trees can travel over JSON, including authenticated MCP. */
+export const MAX_SOURCE_FILES_BODY_BYTES = 4_000_000;
+export const SourceFilesBody = Type.Object({
+  ...FolderSessionBody.properties,
+  files: Type.Record(Type.String(), Type.String(), {
+    minProperties: 1,
+    maxProperties: 10_000,
+    description: "Relative POSIX file paths mapped to UTF-8 contents. The complete JSON body must fit within 4MB. Use the archive upload for larger trees or binary files.",
+  }),
+}, { additionalProperties: false });
 export const StagedSourceSchema = Type.Object({
+  serverId: Type.Optional(Type.String()),
+  workspaceId: Type.Optional(Type.String()),
   sessionId: Type.String({ minLength: 1 }), expiresAt: Type.Integer({ minimum: 0 }),
 });
 export const FolderSessionResultSchema = Type.Object({
@@ -18,14 +31,21 @@ export const FolderSessionResultSchema = Type.Object({
   }),
 });
 export const SourceScanSchema = Type.Object({
+  serverId: Type.Optional(Type.String()),
+  workspaceId: Type.Optional(Type.String()),
   name: Type.String(), stack: Type.String(), projectType: Type.String(), packageManager: Type.String(),
   installCommand: Type.String(), buildCommand: Type.String(), startCommand: Type.String(), buildImage: Type.String(),
   outputDirectory: Type.String(), rootDirectory: Type.String(),
   port: Type.Optional(Type.Number()), productionPaths: Type.Optional(Type.Array(Type.String())),
   productionMode: Type.Optional(Type.String()), workloadType: Type.Optional(Type.String()), runtimeMode: Type.Optional(Type.String()),
+  runtimeVersion: EnsureProjectBody.properties.runtimeVersion,
+  runtimeImage: EnsureProjectBody.properties.runtimeImage,
   composePath: Type.Optional(Type.String()), volumes: EnsureProjectBody.properties.volumes,
   routing: EnsureProjectBody.properties.routingConfig,
   releaseCommands: EnsureProjectBody.properties.releaseCommands,
+  roles: EnsureProjectBody.properties.roles,
+  /** Detected suggestions only; never enabled by scanning a source. */
+  rolePresets: EnsureProjectBody.properties.roles,
   services: Type.Optional(Type.Array(Type.Object({
     ...BuildServiceInput.properties,
     commandArgv: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Null()])),
@@ -48,7 +68,7 @@ export const RevealSourceSchema = Type.Object({
 });
 export interface SourceOperations {
   stage(input: StageSourceInput, options?: { signal?: AbortSignal; onStep?: (message: string) => void }): Promise<StagedSource>;
-  open(input?: { projectId?: string; name?: string; stack?: string; packageManager?: string }): Promise<FolderSessionResult>;
+  open(input?: { projectId?: string; serverId?: string; name?: string; stack?: string; packageManager?: string }): Promise<FolderSessionResult>;
   scan(id: string, options?: SourceScanOptions): Promise<SourceScan>;
   reveal(id: string, input: Static<typeof RevealSourceSchema>): Promise<Record<string, string>>;
 }

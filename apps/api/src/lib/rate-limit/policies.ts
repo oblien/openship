@@ -22,19 +22,58 @@ const MINUTE_MS = 60_000;
 
 /** All policy ids — keep in sync with `POLICIES` below. */
 export type PolicyId =
+  | "actions-runtime"
+  | "diagnostics"
   | "flood-ip"
   | "default-anon"
   | "default-authed"
   | "auth-tight"
   | "auth-loose"
+  | "auth-otp-mail"
   | "transfer-chunk"
   | "mcp"
   | "read-authed"
   | "write-authed"
   | "webhook-ingress"
-  | "billing-portal";
+  | "webhook-flood"
+  | "billing-portal"
+  | "mail-test-send"
+  | "support-contact"
+  | "support-reply"
+  | "support-contact-ip";
 
 export const POLICIES: Record<PolicyId, RateLimitPolicy> = {
+  "support-contact-ip": {
+    id: "support-contact-ip", limit: 20, windowMs: 15 * MINUTE_MS, subject: "ip",
+    description: "Contact and support writes per trusted client IP, across accounts and API replicas.",
+  },
+  "actions-runtime": {
+    id: "actions-runtime", limit: 1200, windowMs: MINUTE_MS, subject: "ip",
+    description: "Capability-authenticated Actions artifact/cache metadata and bounded upload chunks, including runners behind a shared NAT.",
+  },
+  "diagnostics": {
+    id: "diagnostics",
+    limit: 20,
+    windowMs: MINUTE_MS,
+    subject: "ip",
+    description: "Bounded browser error batches, including before sign-in; never an unmetered log ingestion endpoint.",
+  },
+  "support-reply": {
+    id: "support-reply",
+    limit: 30,
+    windowMs: 15 * MINUTE_MS,
+    subject: "user",
+    description: "New replies to Cloud support tickets per authenticated customer, across API replicas.",
+  },
+  // Intake has no account requirement. The route checks this policy directly
+  // using a hashed contact identity, alongside the ordinary per-IP limit.
+  "support-contact": {
+    id: "support-contact",
+    limit: 5,
+    windowMs: 15 * MINUTE_MS,
+    subject: "user",
+    description: "New Cloud support tickets per hashed contact address, across API replicas.",
+  },
   /** Pre-auth flood ceiling on the whole `/api` tree (see middleware/
    *  rate-limiter.ts `floodGuard`). Its ONLY job is bounding abusive per-IP
    *  volume before authMiddleware runs its session DB lookup — a distinct
@@ -79,6 +118,14 @@ export const POLICIES: Record<PolicyId, RateLimitPolicy> = {
     windowMs: MINUTE_MS,
     subject: "ip",
     description: "Login/signup/reset endpoints — per-IP, brute-force gate.",
+  },
+
+  "auth-otp-mail": {
+    id: "auth-otp-mail",
+    limit: 30,
+    windowMs: 60 * MINUTE_MS,
+    subject: "ip",
+    description: "Cloud verification and password-reset email requests per trusted client IP.",
   },
 
   /** Authed auth operations (logout, switch org, session refresh).
@@ -132,15 +179,22 @@ export const POLICIES: Record<PolicyId, RateLimitPolicy> = {
     description: "Write API — per-user.",
   },
 
-  /** Webhook ingress (GitHub, Stripe, etc.). Per-IP — sources hit us
-   *  from a fixed set of IPs and shouldn't burst beyond their published
-   *  delivery rate. */
+  /** Independent hook quotas preserve deliveries behind shared provider IPs. */
   "webhook-ingress": {
     id: "webhook-ingress",
     limit: 120,
     windowMs: MINUTE_MS,
+    subject: "webhook",
+    description: "Inbound webhook deliveries — per-endpoint and source IP.",
+  },
+  // Endpoint hints are untrusted before signature/token verification. Rotating
+  // IDs must not provide an unlimited bypass of the ingress rate limit.
+  "webhook-flood": {
+    id: "webhook-flood",
+    limit: 6000,
+    windowMs: MINUTE_MS,
     subject: "ip",
-    description: "Inbound webhook deliveries — per-source-IP.",
+    description: "Coarse inbound webhook ceiling per source IP, across endpoints.",
   },
 
   /** Billing portal — expensive Stripe round-trip. Per-org, tight. */
@@ -150,6 +204,13 @@ export const POLICIES: Record<PolicyId, RateLimitPolicy> = {
     windowMs: MINUTE_MS,
     subject: "org",
     description: "Stripe portal / checkout creation — per-org.",
+  },
+  "mail-test-send": {
+    id: "mail-test-send",
+    limit: 5,
+    windowMs: MINUTE_MS,
+    subject: "org",
+    description: "Dashboard test emails per organization.",
   },
 };
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
 /**
@@ -19,7 +20,6 @@ import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { usePlatform } from "@/context/PlatformContext";
-import { useSession, authClient } from "@/lib/auth-client";
 import { useI18n } from "@/components/i18n-provider";
 import { systemApi } from "@/lib/api/system";
 
@@ -41,7 +41,9 @@ function useInfraIssuesCount(): number {
       .then((r) => {
         if (!cancelled) setCount(r.total);
       })
-      .catch(() => {});
+      .catch((diagnosticFailure) => {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/SettingsSidebar");
+      });
     return () => {
       cancelled = true;
     };
@@ -49,7 +51,7 @@ function useInfraIssuesCount(): number {
   return enabled ? count : 0;
 }
 
-export type SettingsTabId = "general" | "git" | "tokens" | "mcp" | "team" | "notifications" | "email" | "credentials" | "dns" | "cloud" | "infrastructure" | "instance";
+export type SettingsTabId = "general" | "security" | "git" | "tokens" | "mcp" | "assistant" | "chat-apps" | "team" | "notifications" | "email" | "credentials" | "connections" | "dns" | "cloud" | "infrastructure" | "instance";
 
 export interface SettingsTab {
   id: SettingsTabId;
@@ -62,29 +64,28 @@ export interface SettingsTab {
 }
 
 export function useSettingsTabs(): { tabs: SettingsTab[]; activeTab: SettingsTabId } {
-  const { selfHosted, deployMode, productView } = usePlatform();
+  const { selfHosted, deployMode, productView, authMode } = usePlatform();
   const { t } = useI18n();
   const searchParams = useSearchParams();
   const raw = (searchParams.get("tab") ?? "general") as SettingsTabId;
-  // `dns` is still accepted, though the DNS tab is gone: AutoDnsPanel deep-links to
-  // `/settings?tab=dns` in two places (and a render test pins that string), and a value
-  // missing from this list silently falls back to "general".
-  const allowedTabs: SettingsTabId[] = ["general", "git", "tokens", "mcp", "team", "notifications", "email", "credentials", "dns", "cloud", "infrastructure", "instance"];
+  // Keep DNS and Credentials bookmarks working under Connections.
+  const allowedTabs: SettingsTabId[] = ["general", "security", "git", "tokens", "mcp", "assistant", "chat-apps", "team", "notifications", "email", "credentials", "connections",
+    "dns", "cloud", "infrastructure", "instance"];
   const requested: SettingsTabId = allowedTabs.includes(raw) ? raw : "general";
-  // DNS credentials moved into Credentials — one screen for every third-party secret
-  // instead of three. The old link lands on the screen that now owns them.
-  const activeTab: SettingsTabId = requested === "dns" ? "credentials" : requested;
+  const activeTab: SettingsTabId = requested === "dns" || requested === "credentials"
+      ? "connections"
+    : requested === "security" && authMode !== "local" ? "general" : requested;
 
   const tabs: SettingsTab[] = [
     { id: "general", label: t.settings.sidebar.tabs.general, icon: "settings", visible: true },
-    // Git sources, as their own domain rather than a card on General: the App install, the
-    // clone PAT and per-server auth are one subject with several shapes, and more providers
-    // (GitLab, Bitbucket) land here rather than widening anything else. Hidden in the
-    // mail-only shell, which deploys nothing from source.
+    { id: "security", label: t.settings.sidebar.tabs.security, icon: "shield-check", visible: authMode === "local" },
+    // Mail-only workspaces deploy from images.
     { id: "git", label: t.settings.sidebar.tabs.git, icon: "git-branch", visible: productView !== "mail" },
-    { id: "credentials", label: t.settings.sidebar.tabs.credentials, icon: "key", visible: true, requiresRole: "admin" },
+    { id: "connections", label: t.settings.sidebar.tabs.credentials, icon: "key", visible: true, requiresRole: "admin" },
     { id: "tokens", label: t.settings.sidebar.tabs.tokens, icon: "terminal", visible: true },
     { id: "mcp", label: t.settings.sidebar.tabs.mcp, icon: "mcp", visible: true },
+    { id: "assistant", label: "Assistant", icon: "assistant", visible: productView !== "mail" },
+    { id: "chat-apps", label: "Chat apps", icon: "message", visible: productView !== "mail" },
     { id: "team", label: t.settings.sidebar.tabs.team, icon: "users", visible: true },
     { id: "notifications", label: t.settings.sidebar.tabs.notifications, icon: "bell", visible: true },
     // Instance SMTP transport — self-hosted only (the SaaS uses its own mailer).
@@ -113,7 +114,6 @@ export function useSettingsTabs(): { tabs: SettingsTab[]; activeTab: SettingsTab
 
 export function SettingsSidebar() {
   const router = useRouter();
-  const { data: session } = useSession();
   const { t } = useI18n();
   const { tabs, activeTab } = useSettingsTabs();
   const infraIssues = useInfraIssuesCount();
@@ -123,61 +123,37 @@ export function SettingsSidebar() {
     router.replace(url, { scroll: false });
   };
 
-  // Resolve active org name for the header card.
-  const orgClient = (authClient as unknown as {
-    organization: {
-      getFullOrganization: () => Promise<{ data?: { id: string; name: string } | null }>;
-    };
-  }).organization;
-  // Note: simple sync read — we just use the session.user email/name in the header.
-  // The full org name is shown in the AccountSwitcher dropdown elsewhere.
-
   return (
-    <div className="space-y-3">
-      <div className="bg-card rounded-2xl border border-border/50 p-4">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-muted flex items-center justify-center">
-            <UiIcon name="settings" className="size-4 text-foreground" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-foreground truncate">{t.settings.sidebar.title}</p>
-            {session?.user?.email && (
-              <p className="text-xs text-muted-foreground truncate">{session.user.email}</p>
-            )}
-          </div>
-        </div>
+    <nav aria-label={t.settings.sidebar.title} className="rounded-2xl bg-card p-3">
+      <div className="space-y-1">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleTabChange(tab.id)}
+              aria-current={isActive ? "page" : undefined}
+              className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-[14px] font-medium transition-colors ${
+                isActive
+                  ? "bg-foreground/[0.07] text-foreground"
+                  : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
+              }`}
+            >
+              <UiIcon name={Icon} className="size-[17px] shrink-0" />
+              {tab.label}
+              {tab.id === "infrastructure" && infraIssues > 0 && (
+                <span
+                  className="ms-auto size-1.5 rounded-full bg-warning-solid"
+                  aria-label="Infrastructure needs attention"
+                />
+              )}
+            </button>
+          );
+        })}
       </div>
-
-      <div className="bg-card rounded-2xl border border-border/50 p-3">
-        <div className="space-y-1">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleTabChange(tab.id)}
-                className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-[14px] font-medium transition-colors ${
-                  isActive
-                    ? "bg-foreground/[0.07] text-foreground"
-                    : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
-                }`}
-              >
-                <UiIcon name={Icon} className="size-[17px] shrink-0" />
-                {tab.label}
-                {tab.id === "infrastructure" && infraIssues > 0 && (
-                  <span
-                    className="ms-auto size-1.5 rounded-full bg-warning-solid"
-                    aria-label="Infrastructure needs attention"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
+    </nav>
   );
 }
 

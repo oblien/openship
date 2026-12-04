@@ -1,11 +1,13 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import { AppError } from "@repo/core";
 import type { RuntimeAdapter } from "@repo/adapters";
 import {
   resolveDeploymentPlatform,
   resolveDeploymentRuntimeForRead,
+  type DeploymentMeta,
 } from "../../lib/deployment-runtime";
-import { resolveLiveServiceState } from "./live-state";
+import { resolveLiveServiceState, type LiveMatchKind } from "./live-state";
 import { isRealContainerRef } from "../../lib/container-ref";
 import { pickPrimaryServiceId } from "../../lib/public-endpoints";
 import type { DeploymentConfigSnapshot } from "../deployments/build.service";
@@ -43,17 +45,14 @@ export async function containerIdForService(
   );
 }
 
-/** A service is a Docker container (including Cloud Compose) or an independent
- *  native Cloud workspace — never the app's bare host process. Resolve the platform
- *  with the runtime pinned to Docker so service start/stop/logs target the real
- *  service runtime even when the project's app deploys "bare". The persisted
- *  Cloud Docker binding selects the shared workspace; native Cloud keeps its runtime. */
+/** Image services use Docker even when the main application runs bare. Resolve
+ * the shared Docker engine on the deployment's connected or managed server. */
 export async function resolveServicePlatform(
   project: { id?: string; organizationId: string },
   dep: { meta: unknown },
 ) {
   const snapshot = { ...(dep.meta as DeploymentConfigSnapshot), runtimeMode: "docker" as const };
-  if (snapshot.cloudDockerWorkspace && project.id && snapshot.cloudDockerWorkspace.projectId !== project.id) {
+  if (snapshot.managedServer && project.id && snapshot.managedServer.projectId !== project.id) {
     throw new AppError("Cloud Docker workspace does not belong to this project", 404, "CLOUD_WORKSPACE_NOT_FOUND");
   }
   return resolveDeploymentPlatform(snapshot, { organizationId: project.organizationId });
@@ -70,12 +69,12 @@ export async function resolveServiceRuntimeForRead(
   dep: { meta: unknown },
 ): Promise<RuntimeAdapter | null> {
   return resolveDeploymentRuntimeForRead({
-    meta: dep.meta,
+    meta: { ...(dep.meta as DeploymentConfigSnapshot), runtimeMode: "docker" },
     organizationId: project.organizationId,
     projectId: project.id,
   })
     .then((r) => r.runtime)
-    .catch(() => null);
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/services/service-container"); return null; });
 }
 
 /** The runtime surface live identity resolution needs — anything that can list
@@ -106,8 +105,13 @@ export interface HostContainerLister {
  */
 export async function liveContainerIdWithRuntime(
   runtime: HostContainerLister | null | undefined,
-  args: { service: { id: string; name: string }; projectId: string; slug: string; tracked: string | null },
-  opts?: { requireLiveQuery?: boolean },
+  args: {
+    service: { id: string; name: string };
+    projectId: string;
+    slug: string;
+    tracked: string | null;
+  },
+  opts?: { requireLiveQuery?: boolean; tiers?: readonly LiveMatchKind[] },
 ): Promise<string | null> {
   return (await liveContainerStateWithRuntime(runtime, args, opts)).containerId;
 }
@@ -131,8 +135,13 @@ export async function liveContainerIdWithRuntime(
  */
 export async function liveContainerStateWithRuntime(
   runtime: HostContainerLister | null | undefined,
-  args: { service: { id: string; name: string }; projectId: string; slug: string; tracked: string | null },
-  opts?: { requireLiveQuery?: boolean },
+  args: {
+    service: { id: string; name: string };
+    projectId: string;
+    slug: string;
+    tracked: string | null;
+  },
+  opts?: { requireLiveQuery?: boolean; tiers?: readonly LiveMatchKind[] },
 ): Promise<{ containerId: string | null; running: boolean | null }> {
   if (!runtime?.supports("hostContainerQuery") || !runtime.listAllContainers) {
     return { containerId: args.tracked, running: null };
@@ -150,6 +159,7 @@ export async function liveContainerStateWithRuntime(
     projectId: args.projectId,
     slug: args.slug,
     trackedIds: { [args.service.id]: args.tracked },
+    tiers: opts?.tiers,
   }).get(args.service.id);
   if (!match?.containerId) return { containerId: null, running: null };
   return { containerId: match.containerId, running: match.status !== "stopped" };
@@ -177,21 +187,33 @@ export async function liveContainerStateWithRuntime(
  */
 export async function livePrimaryContainerId(
   runtime: HostContainerLister | null | undefined,
-  dep: { id: string; projectId: string; containerId: string | null },
+  dep: { id: string; projectId: string; containerId: string | null; meta?: unknown },
 ): Promise<string | null> {
   const recorded = isRealContainerRef(dep.containerId) ? dep.containerId : null;
   const [project, rows] = await Promise.all([
-    repos.project.findById(dep.projectId).catch(() => null),
-    repos.service.listByDeployment(dep.id).catch(() => []),
+    repos.project.findById(dep.projectId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/services/service-container"); return null; }),
+    repos.service.listByDeployment(dep.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/services/service-container"); return []; }),
   ]);
-  // THIS release's own rows decide whether it was a service deploy. The project's
-  // current service list would misread a single-app release that later gained a
-  // sidecar, and answer for the sidecar.
   if (!project || rows.length === 0) return recorded;
 
+  // Starting a companion service adds a row to the active app deployment.
+  // Its presence does not make that release a service deployment: retain the
+  // independent app container unless the frozen release identifies a service
+  // pipeline or a service row owns that container. Compose releases still use
+  // live service resolution, including when their primary record is stale.
+  const snapshot = dep.meta as DeploymentMeta | null | undefined;
+  if (
+    recorded &&
+    snapshot?.serviceDeploymentMode !== "services" &&
+    !snapshot?.composeDeployment &&
+    !rows.some((row) => row.containerId === recorded)
+  ) {
+    return recorded;
+  }
+
   const [services, domainRows] = await Promise.all([
-    repos.service.listByProject(dep.projectId).catch(() => []),
-    repos.domain.listByProject(dep.projectId).catch(() => []),
+    repos.service.listByProject(dep.projectId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/services/service-container"); return []; }),
+    repos.domain.listByProject(dep.projectId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/services/service-container"); return []; }),
   ]);
   const candidates = services.filter(
     (svc) => svc.enabled && rows.some((r) => r.serviceId === svc.id && r.containerId),
@@ -210,7 +232,9 @@ export async function livePrimaryContainerId(
     tracked: row.containerId,
   });
   if (live && live !== row.containerId) {
-    await repos.service.updateServiceDeployment(row.id, { containerId: live }).catch(() => {});
+    await repos.service.updateServiceDeployment(row.id, { containerId: live }).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/services/service-container");
+    });
   }
   return live;
 }
@@ -266,6 +290,8 @@ export async function liveContainerForService(
       tracked,
     });
   } finally {
-    void Promise.resolve(runtime.dispose?.()).catch(() => {});
+    void Promise.resolve(runtime.dispose?.()).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/services/service-container");
+    });
   }
 }

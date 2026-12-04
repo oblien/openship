@@ -5,10 +5,23 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
+    "./locale": {
+      "types": "./src/locale.ts",
+      "import": "./src/locale.ts"
+    },
+    "./diagnostics": {
+      "types": "./src/diagnostics/index.ts",
+      "import": "./src/diagnostics/index.ts"
+    },
+    "./diagnostics/node": {
+      "types": "./src/diagnostics/node.ts",
+      "import": "./src/diagnostics/node.ts"
+    },
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./managed-mail": "./src/mail-server/managed-mail.ts",
     "./ports": {
       "types": "./src/ports.ts",
       "import": "./src/ports.ts"
@@ -21,6 +34,9 @@
   "//typesVersions": "Electron main (apps/desktop) emits CommonJS, so it is stuck on classic moduleResolution, which predates `exports` maps and cannot see the ./ports subpath. This is how that resolver finds it; modern consumers use `exports` above.",
   "typesVersions": {
     "*": {
+      "diagnostics": ["./src/diagnostics/index.ts"],
+      "diagnostics/node": ["./src/diagnostics/node.ts"],
+      "managed-mail": ["./src/mail-server/managed-mail.ts"],
       "ports": [
         "./src/ports.ts"
       ],
@@ -30,6 +46,7 @@
     }
   },
   "scripts": {
+    "generate:bootstrap": "bun scripts/generate-package-manager-bootstrap.ts",
     "build": "tsup src/index.ts src/scale/index.ts --format esm --dts --clean",
     "dev": "tsup src/index.ts src/scale/index.ts --format esm --dts --watch",
     "lint": "tsc --noEmit",
@@ -37,12 +54,14 @@
     "clean": "rm -rf dist .turbo node_modules"
   },
   "dependencies": {
-    "zod": "^4.3.6"
+    "semver": "7.7.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
+    "@types/semver": "^7.8.0",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
-    "vitest": "^4.0.18"
+    "vitest": "^4.1.12"
   }
 }

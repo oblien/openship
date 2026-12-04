@@ -13,12 +13,14 @@
  * their own personal org (GHSA-rwq6-r63g-3c8h).
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { Context } from "hono";
 import type { SSEStreamingApi } from "hono/streaming";
-import { PkCollisionError } from "@repo/db";
+import { PkCollisionError, RestoreSchemaError } from "@repo/db";
 
 import { audit, auditContextFrom } from "../../../lib/audit";
 import { getRequestContext } from "../../../lib/request-context";
+import { readOptionalJsonBody } from "../../../lib/request-body";
 import { streamSSE } from "../../../lib/sse";
 import { assertInstanceAdmin } from "../../../middleware/instance-admin";
 import {
@@ -87,7 +89,7 @@ function readPassphrase(v: unknown): string | undefined {
 }
 
 async function readJsonBody<T>(c: Context): Promise<T | null> {
-  return c.req.json<T>().catch(() => null);
+  return c.req.json<T>().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/system/data-transfer/data-transfer.controller"); return null; });
 }
 
 async function readFileFinalizeInput(c: Context): Promise<{
@@ -112,7 +114,7 @@ export async function exportInstanceHandler(c: Context) {
   const ctx = getRequestContext(c);
   await assertInstanceAdmin(ctx);
 
-  const body = ((await c.req.json<ExportBody>().catch(() => ({}))) ?? {}) as ExportBody;
+  const body = (await readOptionalJsonBody<ExportBody>(c)) ?? {};
 
   let file: DataTransferFile;
   try {
@@ -150,7 +152,7 @@ export async function previewInstanceExportHandler(c: Context) {
   const ctx = getRequestContext(c);
   await assertInstanceAdmin(ctx);
   try {
-    const body = c.req.method === "POST" ? await readJsonBody<ExportBody>(c) : null;
+    const body = c.req.method === "POST" ? await readOptionalJsonBody<ExportBody>(c) : null;
     return c.json(await previewInstanceExport(body?.selection));
   } catch (err) {
     if (err instanceof CloudInstanceNotTransferableError) {
@@ -165,8 +167,7 @@ export async function previewInstanceExportHandler(c: Context) {
 export async function createDirectReceiveSessionHandler(c: Context) {
   const ctx = getRequestContext(c);
   await assertInstanceAdmin(ctx);
-  const body = ((await c.req.json<CreateReceiveBody>().catch(() => ({}))) ??
-    {}) as CreateReceiveBody;
+  const body = (await c.req.json<CreateReceiveBody>()) ?? {};
   if (typeof body.apiBase !== "string") {
     return c.json(
       { error: "Missing destination API URL.", code: "INVALID_DIRECT_TRANSFER_CODE" },
@@ -237,6 +238,9 @@ function importOperationFailure(err: unknown): TransferFailure | null {
   }
   if (err instanceof InvalidTransferFileError || err instanceof WrongPassphraseError) {
     return { status: 400, error: err.message, code: err.code };
+  }
+  if (err instanceof RestoreSchemaError) {
+    return { status: 409, error: err.message, code: err.code };
   }
   if (err instanceof PkCollisionError) {
     return {
@@ -315,7 +319,7 @@ async function writeTransferStreamResult<T>(
       error: "The data transfer failed unexpectedly.",
       code: "DATA_TRANSFER_FAILED",
     };
-    if (!classified) console.error("[data-transfer] streamed operation failed:", error);
+    if (!classified) errorDiagnostics.error("api/modules/system/data-transfer/data-transfer.controller", "[data-transfer] streamed operation failed:", error);
     await stream.writeSSE({ event: "error", data: JSON.stringify(failure) });
     return null;
   }
@@ -460,7 +464,7 @@ export async function finalizeDirectChunkUploadStreamHandler(c: Context) {
 export async function sendDirectTransferHandler(c: Context) {
   const ctx = getRequestContext(c);
   await assertInstanceAdmin(ctx);
-  const body = ((await c.req.json<SendDirectBody>().catch(() => ({}))) ?? {}) as SendDirectBody;
+  const body = (await c.req.json<SendDirectBody>()) ?? {};
   if (typeof body.code !== "string") {
     return c.json({ error: "Missing receive code.", code: "INVALID_DIRECT_TRANSFER_CODE" }, 400);
   }
@@ -478,7 +482,7 @@ export async function sendDirectTransferHandler(c: Context) {
 export async function sendDirectTransferStreamHandler(c: Context) {
   const ctx = getRequestContext(c);
   await assertInstanceAdmin(ctx);
-  const body = ((await c.req.json<SendDirectBody>().catch(() => ({}))) ?? {}) as SendDirectBody;
+  const body = (await c.req.json<SendDirectBody>()) ?? {};
   if (typeof body.code !== "string") {
     return c.json({ error: "Missing receive code.", code: "INVALID_DIRECT_TRANSFER_CODE" }, 400);
   }
@@ -496,7 +500,8 @@ export async function receiveDirectTransferHandler(c: Context) {
   let envelope: DirectTransferEnvelope;
   try {
     envelope = await c.req.json<DirectTransferEnvelope>();
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "api/modules/system/data-transfer/data-transfer.controller");
     return c.json(
       { error: "Invalid encrypted transfer body.", code: "INVALID_DIRECT_TRANSFER_CODE" },
       400,
@@ -518,7 +523,8 @@ export async function importInstanceHandler(c: Context) {
   let body: ImportBody;
   try {
     body = await c.req.json<ImportBody>();
-  } catch {
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "api/modules/system/data-transfer/data-transfer.controller");
     return c.json({ error: "Invalid JSON body.", code: "INVALID_JSON" }, 400);
   }
   if (!body?.file) {

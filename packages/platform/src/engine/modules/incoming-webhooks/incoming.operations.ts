@@ -1,3 +1,4 @@
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { AppError, NotFoundError, ValidationError, safeErrorMessage } from "@repo/core";
 import { repos, type IncomingWebhookActionConfig } from "@repo/db";
 import type { WebhookDependencies } from "../../../webhooks";
@@ -16,7 +17,8 @@ function recorded(ctx: ExecutionContext, projectId: string, operation: string, h
 }
 function normalize(config: IncomingWebhookActionConfig) {
   try { return normalizeDeployActionConfig(config); }
-  catch (error) { throw new ValidationError(safeErrorMessage(error)); }
+  catch (error) {
+    observeCaughtError(error, "platform/engine/modules/incoming-webhooks/incoming.operations"); throw new ValidationError(safeErrorMessage(error)); }
 }
 async function authorizeAction(ctx: ExecutionContext, projectId: string, type: "deploy" | "job", config: IncomingWebhookActionConfig, auth: "none" | "token" | "hmac") {
   if (type === "job") {
@@ -26,7 +28,8 @@ async function authorizeAction(ctx: ExecutionContext, projectId: string, type: "
     await assertJobRunnable(ctx, config.jobKey);
   } else {
     try { await service.assertDeployServiceTargets(projectId, config); }
-    catch (error) { throw new ValidationError(safeErrorMessage(error)); }
+    catch (error) {
+      observeCaughtError(error, "platform/engine/modules/incoming-webhooks/incoming.operations"); throw new ValidationError(safeErrorMessage(error)); }
   }
 }
 async function requireHook(projectId: string, hookId: string) {
@@ -93,7 +96,10 @@ export const webhooksDependencies: WebhookDependencies = {
       if (!row.enabled) throw new AppError("This webhook is disabled", 409, "WEBHOOK_DISABLED");
       await authorizeAction(ctx, projectId, row.actionType, row.actionConfig ?? {}, row.authMode);
       const result = await service.dispatchIncomingWebhook(row, { clientIp: ctx.clientIp ?? undefined, userAgent: ctx.userAgent ?? undefined });
-      if ("error" in result) throw new AppError("Action failed", 502, "WEBHOOK_ACTION_FAILED");
+      if ("error" in result) {
+        if (result.error === "unauthorized") throw new AppError("Unauthorized", 401, "UNAUTHORIZED");
+        throw new AppError(result.message || "Action failed", 502, result.code ?? "WEBHOOK_ACTION_FAILED");
+      }
       recorded(ctx, projectId, "invoke", hookId);
       return { action: result.action, ...(result.ref ? { ref: result.ref } : {}) };
     },

@@ -1,8 +1,10 @@
 "use client";
 
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@repo/ui/icons";
+import { FeatureIllustration } from "@repo/ui/illustrations";
 import { isPayloadKind, payloadSpec } from "@repo/core";
 import type { BackupDestinationRun } from "@repo/contracts";
 import { useI18n, interpolate } from "@/components/i18n-provider";
@@ -20,7 +22,13 @@ const PAGE_SIZE = 10;
 // including ones outside the page currently being viewed.
 const noSeparatePoll = () => false;
 
-export function BackupDestinationHistory({ refreshKey }: { refreshKey: unknown }) {
+export function BackupDestinationHistory({
+  refreshKey,
+  hideWhenEmpty = false,
+}: {
+  refreshKey: unknown;
+  hideWhenEmpty?: boolean;
+}) {
   const { t, locale } = useI18n();
   const b = t.projectSettings.backup;
   const m = t.misc.backups;
@@ -76,16 +84,27 @@ export function BackupDestinationHistory({ refreshKey }: { refreshKey: unknown }
     }
   };
 
+  // A fresh workspace has one setup prompt. Retained history, failures, open
+  // details and pagination remain visible even if all destinations were removed.
+  if (
+    hideWhenEmpty &&
+    data?.runs.length === 0 &&
+    !data.nextCursor &&
+    cursors.length === 1 &&
+    error == null &&
+    !actionError &&
+    !details &&
+    !restore
+  )
+    return null;
+
   return (
     <>
-      <section
-        aria-label={b.recent.title}
-        className="min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-card"
-      >
+      <section aria-label={b.recent.title} className="min-w-0 overflow-hidden rounded-2xl bg-card">
         <div className="flex items-start justify-between gap-4 px-5 py-4">
           <div>
-            <h2 className="text-base font-medium text-foreground">{b.recent.title}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{m.historyDescription}</p>
+            <h2 className="text-sm font-medium text-foreground">{b.recent.title}</h2>
+            <p className="sr-only">{m.historyDescription}</p>
           </div>
           {refreshing && data && (
             <Icon
@@ -115,26 +134,27 @@ export function BackupDestinationHistory({ refreshKey }: { refreshKey: unknown }
             ))}
           </div>
         ) : data && data.runs.length === 0 ? (
-          <div className="flex items-center gap-4 px-5 py-8">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted/50 text-muted-foreground">
-              <Icon name="database-backup" className="size-5" />
-            </div>
-            <div>
+          <div className="flex flex-col items-center gap-4 px-5 pb-8 pt-4 text-center sm:flex-row sm:text-start">
+            <FeatureIllustration
+              name="backups-restore"
+              className="illustration-color h-auto w-16"
+            />
+            <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">{b.recent.empty}</p>
               <p className="mt-1 text-sm text-muted-foreground">{m.historyEmptyHint}</p>
             </div>
           </div>
         ) : data ? (
           <div className="relative overflow-x-auto">
-            <table className="w-full min-w-[760px] table-fixed text-start text-xs">
-              <colgroup>
+            <table className="block w-full table-fixed text-start text-xs md:table">
+              <colgroup className="hidden md:table-column-group">
                 <col className="w-[30%]" />
                 <col />
                 <col className="w-44" />
                 <col className="w-20" />
                 <col className="w-40" />
               </colgroup>
-              <thead className="border-y border-border/40 bg-muted/20 text-muted-foreground">
+              <thead className="hidden border-b border-border/40 text-[11px] text-muted-foreground md:table-header-group">
                 <tr>
                   <th className="px-5 py-3 text-start font-medium" scope="col">
                     {b.recent.backup}
@@ -153,7 +173,7 @@ export function BackupDestinationHistory({ refreshKey }: { refreshKey: unknown }
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/40">
+              <tbody className="block divide-y divide-border/40 md:table-row-group">
                 {data.runs.map((run) => {
                   const name = sourceName(run);
                   const contextName = run.projectName ?? run.mailServerName;
@@ -172,8 +192,11 @@ export function BackupDestinationHistory({ refreshKey }: { refreshKey: unknown }
                     !!run.serviceId &&
                     !!run.projectId;
                   return (
-                    <tr key={run.id} className="hover:bg-muted/20">
-                      <td className="px-5 py-3">
+                    <tr
+                      key={run.id}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] px-5 py-3 hover:bg-muted/20 md:table-row md:p-0"
+                    >
+                      <td className="col-span-2 pb-3 md:px-5 md:py-4">
                         <div className="flex items-center gap-2">
                           <span
                             className="truncate text-sm font-medium text-foreground"
@@ -197,11 +220,11 @@ export function BackupDestinationHistory({ refreshKey }: { refreshKey: unknown }
                                   {source}
                                 </Link>
                               ) : (
-                                <span className="truncate" title={source}>{source}</span>
+                                <span className="truncate" title={source}>
+                                  {source}
+                                </span>
                               ))}
-                            {source && run.destinationName && (
-                              <span aria-hidden="true">·</span>
-                            )}
+                            {source && run.destinationName && <span aria-hidden="true">·</span>}
                             {run.destinationName &&
                               (run.destinationId ? (
                                 <Link
@@ -224,10 +247,10 @@ export function BackupDestinationHistory({ refreshKey }: { refreshKey: unknown }
                           </p>
                         )}
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="min-w-0 py-1 md:px-3 md:py-4">
                         <Payloads payloads={run.payloads} />
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">
+                      <td className="col-start-1 row-start-3 min-w-0 py-1 text-muted-foreground md:whitespace-nowrap md:px-3 md:py-4">
                         <time
                           dateTime={run.startedAt}
                           className="block truncate"
@@ -242,14 +265,14 @@ export function BackupDestinationHistory({ refreshKey }: { refreshKey: unknown }
                           {trigger}
                         </p>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-end tabular-nums text-muted-foreground">
+                      <td className="col-start-2 row-start-2 whitespace-nowrap py-1 text-end tabular-nums text-muted-foreground md:px-3 md:py-4">
                         {run.bytesTransferred === null ? "—" : formatBytes(run.bytesTransferred)}
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="col-start-2 row-start-3 py-1 md:px-3 md:py-4">
                         <div className="flex items-center justify-end gap-1">
                           {canRestore ? (
                             <Button
-                              variant="outline"
+                              variant="secondary"
                               size="sm"
                               className="min-w-0"
                               disabled={opening !== null}
@@ -395,9 +418,9 @@ function Payloads({ payloads }: { payloads: BackupDestinationRun["payloads"] }) 
       {items(values.slice(0, 1))}
       {values.length > 1 && (
         <details>
-          <summary className="cursor-pointer rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <DisclosureSummary className="cursor-pointer rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             {interpolate(m.moreContents, { count: String(values.length - 1) })}
-          </summary>
+          </DisclosureSummary>
           <div className="mt-2 space-y-2">{items(values.slice(1))}</div>
         </details>
       )}

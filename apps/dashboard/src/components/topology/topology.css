@@ -26,6 +26,7 @@
   }
   .topology-actions {
     flex: 1;
+    flex-wrap: wrap;
   }
   .topology-add-service {
     flex: 1;
@@ -37,36 +38,43 @@
 .topology-workspace .react-flow {
   --xy-background-color: var(--th-card-on-page);
 }
+.topology-workspace .react-flow__node-resource {
+  /* Keep the canvas grid behind translucent selection surfaces. */
+  background: var(--th-card-on-page);
+  border-radius: 1rem;
+}
+.topology-workspace .react-flow__node-resource.topology-replica-group {
+  background: transparent;
+}
 .topology-notice {
   top: 16px;
 }
 .topology-node {
-  border: 0;
-  background: color-mix(in oklab, var(--scale-node-color) 12%, var(--th-card-on-page));
-  box-shadow: none;
   transition: background-color 160ms ease-out;
 }
-.topology-node:hover {
+.topology-node:not([data-picked="true"]):hover {
   background: color-mix(in oklab, var(--scale-node-color) 18%, var(--th-card-on-page));
 }
-.topology-node-icon {
-  background: var(--scale-node-tint);
-  color: var(--scale-node-color);
+.topology-node[data-picked="true"] .topology-node-action {
+  color: var(--foreground);
 }
-.topology-node .react-flow__handle {
+.topology-node[data-unavailable="true"] .topology-node-action {
+  cursor: not-allowed;
+}
+.topology-port.react-flow__handle {
   width: 9px;
   height: 9px;
   border: 2px solid var(--th-card-on-page);
   background: var(--muted-foreground);
 }
-.topology-node .react-flow__handle::after {
+.topology-port.react-flow__handle::after {
   content: "";
   position: absolute;
   inset: -7px;
 }
-.topology-node .react-flow__handle:hover,
-.topology-node .react-flow__handle.connectingto {
-  background: var(--scale-node-color);
+.topology-port.react-flow__handle:hover,
+.topology-port.react-flow__handle.connectingto {
+  background: var(--scale-node-color, var(--foreground));
 }
 .topology-canvas-controls {
   background: var(--background);
@@ -75,7 +83,8 @@
 .topology-status {
   color: var(--muted-foreground);
 }
-.topology-status[data-state="running"] {
+.topology-status[data-state="running"],
+.topology-status[data-state="succeeded"] {
   color: var(--success);
 }
 .topology-status[data-state="starting"],

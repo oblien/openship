@@ -12,6 +12,9 @@ import { JOURNAL_PATH } from "./takeover-journal";
 import type { CommandExecutor } from "../../types";
 import type { InstallerConfig } from "../types";
 
+const replacement = vi.hoisted(() => vi.fn());
+vi.mock("./replace-edge-container", () => ({ replaceEdgeContainer: replacement }));
+
 const IMAGE = "ghcr.io/oblien/openship-edge:1.2.3";
 
 /**
@@ -57,6 +60,9 @@ interface BoxOpts {
   canonicalMounts?: Record<string, string>;
   /** Bind sources reported by Docker for an existing edge, keyed by container path. */
   mountedSources?: Record<string, string>;
+  identityLabels?: Record<string, string> | null;
+  identityReadFails?: boolean;
+  replacementPending?: boolean;
 }
 
 /** procfs socket table rows: state 0A = LISTEN, hex 0050 = 80, 01BB = 443. */
@@ -86,6 +92,11 @@ const PROC_LISTENING = [
  */
 function box(opts: BoxOpts = {}) {
   const commands: string[] = [];
+  replacement.mockReset().mockImplementation(async (_executor, args) => {
+    commands.push("replace-edge");
+    commands.push(buildEdgeRunCommand(args.container, args.image, args.mounts, args.predecessor.labels, "create"));
+    return { swapped: !opts.runFails, down: Boolean(opts.runFails) };
+  });
   const files = new Map<string, string>();
   let edgeState = opts.edgeStatus ?? (opts.edgeContainer ? "running" : "");
   let unitUp = Boolean(opts.hostOpenResty);
@@ -100,10 +111,22 @@ function box(opts: BoxOpts = {}) {
 
   const answer = async (cmd: string): Promise<string> => {
     commands.push(cmd);
+    if (cmd.includes("{{json .Swarm}}")) return '{"LocalNodeState":"inactive"}';
+    if (opts.replacementPending && cmd.includes("--filter name='openship-edge-update-'")) return "openship-edge-update-fixture-next";
 
-    if (cmd.startsWith("docker ps --filter name=openship-edge")) return opts.edgeContainer ?? "";
+    if (cmd.startsWith("docker ps --filter name=openship-edge")) {
+      return opts.edgeContainer?.includes("openship-edge") ? opts.edgeContainer : "";
+    }
+    if (cmd.startsWith("docker ps --format") && opts.edgeContainer) {
+      return `${opts.edgeContainer}\t${opts.edgeContainerImage ?? IMAGE}`;
+    }
     if (cmd.startsWith("docker ps")) return "";
     if (cmd.startsWith("docker version")) return opts.dockerMissing ? "" : "27.0.0";
+    if (cmd.includes("{{json .Config.Labels}}")) {
+      if (opts.identityReadFails) throw new Error("Docker permission denied");
+      if (!edgeState) throw new Error("No such container: openship-edge");
+      return `${"a".repeat(64)}\t${JSON.stringify(opts.identityLabels ?? {})}`;
+    }
     if (cmd.includes("{{.State.Status}}")) return edgeState;
     // `containerState` asks for run state AND image in one inspect, TAB-separated —
     // answering with a bare image ref parses as `running:"<ref>", image:undefined`,
@@ -348,6 +371,15 @@ describe("resolveEdgeContainerMounts", () => {
 });
 
 describe("ensureContainerEdge", () => {
+  it.each([undefined, "restarting"])("does not repair over an unfinished detached replacement (state=%s)", async (edgeStatus) => {
+    const { executor, commands, onLog } = box({
+      replacementPending: true,
+      edgeContainer: edgeStatus ? "openship-edge" : undefined,
+      edgeStatus,
+    });
+    await expect(ensureContainerEdge(executor, { onLog, image: IMAGE })).rejects.toThrow("edge replacement is in progress");
+    expect(commands.some(c => c.startsWith("docker rm") || c.startsWith("docker run"))).toBe(false);
+  });
   it("is a no-op when our edge is already running the pinned image", async () => {
     const { executor, commands, onLog } = box({
       edgeContainer: "openship-edge",
@@ -380,7 +412,7 @@ describe("ensureContainerEdge", () => {
     const result = await ensureContainerEdge(executor, { onLog, image: IMAGE });
 
     expect(result.container).toBe("openship-edge");
-    const run = commands.find((command) => command.startsWith("docker run -d"));
+    const run = commands.find((command) => command.startsWith("docker create"));
     expect(run).toContain(
       "'/private/var/lib/openship/edge/sites-enabled:/usr/local/openresty/nginx/conf/sites-enabled:z'",
     );
@@ -430,8 +462,67 @@ describe("ensureContainerEdge", () => {
 
     expect(result.updated).toBe(true);
     // Pull before the old one is removed, same rule as the migration path.
-    expect(idx(commands, "docker pull")).toBeLessThan(idx(commands, "docker rm -f"));
-    expect(commands.some((c) => c.includes(`docker run -d --name 'openship-edge'`))).toBe(true);
+    expect(idx(commands, "docker pull")).toBeLessThan(idx(commands, "replace-edge"));
+    expect(replacement).toHaveBeenCalledOnce();
+    expect(commands.some((c) => c.startsWith("docker rm -f"))).toBe(false);
+  });
+
+  it("does not race a server-owned replacement with client-side rollback after connection loss", async () => {
+    const { executor, commands, onLog } = box({ edgeContainer: "openship-edge", edgeContainerImage: "edge:old", imagePresent: true });
+    replacement.mockRejectedValueOnce(new Error("SSH channel closed"));
+    await expect(ensureContainerEdge(executor, { onLog, image: IMAGE })).rejects.toThrow("SSH channel closed");
+    expect(replacement).toHaveBeenCalledOnce();
+    expect(commands.some(c => c.startsWith("docker rm") || c.startsWith("docker run"))).toBe(false);
+  });
+
+  it.each([false, true])("preserves service identity through image update and rollback (failure=%s)", async (runFails) => {
+    const identityLabels = {
+      "openship.project": "proj-native", "openship.deployment": "dep-current", "openship.service": "edge",
+      "com.docker.compose.project": "imported-stack", "com.docker.compose.service": "edge",
+      "com.docker.compose.container-number": "1",
+      "com.docker.compose.config-hash": "stale-build-hash",
+      "org.opencontainers.image.revision": "old-image-revision",
+    };
+    const { executor, commands, onLog } = box({
+      edgeContainer: "openship-edge", edgeContainerImage: "edge:old", identityLabels, runFails,
+    });
+    await ensureContainerEdge(executor, { onLog, image: IMAGE, verifyTimeoutMs: 50 });
+    const runs = commands.filter(command => command.startsWith("docker create"));
+    expect(runs).toHaveLength(1);
+    for (const run of runs) {
+      expect(run).toContain("--label 'openship.project=proj-native'");
+      expect(run).toContain("--label 'openship.deployment=dep-current'");
+      expect(run).toContain("--label 'openship.service=edge'");
+      expect(run).toContain("--label 'com.docker.compose.project=imported-stack'");
+      expect(run).toContain("--label 'com.docker.compose.service=edge'");
+      expect(run).not.toContain("config-hash");
+      expect(run).not.toContain("image.revision");
+    }
+    expect(replacement.mock.calls[0]?.[1].predecessor.id).toBe("a".repeat(64));
+    expect(idx(commands, "{{json .Config.Labels}}")).toBeLessThan(idx(commands, "replace-edge"));
+  });
+
+  it.each(["running", "restarting"])("keeps the existing %s edge when its identity cannot be read", async (edgeStatus) => {
+    const { executor, commands, onLog } = box({
+      edgeContainer: "openship-edge", edgeContainerImage: "edge:old", identityReadFails: true, edgeStatus,
+    });
+    await expect(ensureContainerEdge(executor, { onLog, image: IMAGE })).rejects.toThrow("permission denied");
+    expect(commands.some(command => command.startsWith("docker rm") || command.startsWith("docker run"))).toBe(false);
+  });
+
+  it.each(["restarting", "stale mounts"])("keeps a renamed edge's identity when recreating for %s", async (cause) => {
+    const { executor, commands, onLog } = box({
+      edgeContainer: "renamed-edge", edgeContainerImage: IMAGE,
+      edgeStatus: cause === "restarting" ? "restarting" : "running",
+      mountedSources: cause === "stale mounts" ? { [EDGE_CONTAINER_MOUNTS[0]!.container]: "/stale/source" } : undefined,
+      identityLabels: { "openship.project": "project-one", "openship.service": "edge" },
+    });
+    await ensureContainerEdge(executor, { onLog, image: IMAGE, verifyTimeoutMs: 50 });
+    const inspect = commands.find(command => command.includes("{{json .Config.Labels}}"));
+    expect(inspect).toContain("'renamed-edge'");
+    const run = commands.find(command => command.startsWith(cause === "stale mounts" ? "docker create" : "docker run -d"));
+    expect(run).toContain("--label 'openship.project=project-one'");
+    expect(run).toContain("--label 'openship.service=edge'");
   });
 
   // The mounted vhost dir is HOST state that outlives every container. Our own
@@ -479,7 +570,7 @@ describe("ensureContainerEdge", () => {
     expect(commands.some((c) => c.startsWith("docker rm -f"))).toBe(false);
   });
 
-  it("puts the OLD image back when the new one won't come up", async () => {
+  it("reports the server-owned replacement recovery outcome", async () => {
     const { executor, commands, onLog } = box({
       edgeContainer: "openship-edge",
       edgeContainerImage: "ghcr.io/oblien/openship-edge:1.0.0",
@@ -488,8 +579,7 @@ describe("ensureContainerEdge", () => {
     const result = await ensureContainerEdge(executor, { onLog, image: IMAGE, verifyTimeoutMs: 50 });
 
     expect(result.updated).toBe(false);
-    const runs = commands.filter((c) => c.startsWith("docker run -d"));
-    expect(runs.at(-1)).toContain("openship-edge:1.0.0");
+    expect(replacement).toHaveBeenCalledOnce();
     // Neither image came up, so the box has NO edge — and that has to be reported,
     // not just logged, or the worst outcome this function has is invisible.
     expect(result.edgeDown).toBe(true);
@@ -703,6 +793,6 @@ describe("ensureContainerEdge — image acquisition gate", () => {
 
     expect(result.updated).toBe(true);
     expect(commands.some((c) => c.startsWith("docker pull"))).toBe(false);
-    expect(commands.some((c) => c.includes(`docker run -d --name 'openship-edge'`))).toBe(true);
+    expect(replacement).toHaveBeenCalledOnce();
   });
 });

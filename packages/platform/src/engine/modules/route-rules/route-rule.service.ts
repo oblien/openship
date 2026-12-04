@@ -9,11 +9,12 @@
  * which re-pushes (so a reloaded/reinstalled edge with an empty dict repopulates).
  */
 
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import { repos } from "@repo/db";
 import type { RouteRuleSpec } from "@repo/core";
 import { safeErrorMessage } from "@repo/core";
-import { postEdgeMgmt } from "../../lib/project-analytics";
+import { postEdgeMgmt } from "../../lib/edge-management";
 import { withDeploymentPlatform } from "../../lib/deployment-runtime";
 
 /** One host's rules in the shape `rules_guard.lua` reads (longest prefix wins). */
@@ -71,7 +72,19 @@ async function pushHost(
 ): Promise<void> {
   // organizationId is how a null serverId gets resolved to the "This Server" row. Without
   // it a local target has no edge to reach — see postEdgeMgmt.
-  await postEdgeMgmt(serverId, "/rules", { host, rules }, organizationId);
+  const hasResponses = rules.some(rule => rule.spec.response);
+  const capabilities = hasResponses
+    ? await postEdgeMgmt<{ staticResponses?: boolean }>(serverId, "/rules/capabilities", {}, organizationId)
+    : null;
+  const responseSupported = !hasResponses || capabilities?.staticResponses === true;
+  // Old guards interpret unknown rule kinds as access policies. Never send
+  // responses to one; existing policy edits must still reach that edge.
+  const supportedRules = responseSupported ? rules : rules.filter(rule => !rule.spec.response);
+  const result = await postEdgeMgmt<{ ok?: boolean; staticResponses?: boolean }>(
+    serverId, "/rules", { host, rules: supportedRules }, organizationId);
+  if (!result?.ok) throw new Error("The edge has not acknowledged its route rules.");
+  if (!responseSupported || (hasResponses && result.staticResponses !== true))
+    throw new Error("Update the edge scripts and reload the edge to apply static responses.");
 }
 
 /**
@@ -83,11 +96,11 @@ export async function pushProjectRules(
   projectId: string,
   serverId: string | null,
   priorHostnames: string[] = [],
-): Promise<void> {
+): Promise<boolean> {
   const [map, domains, project] = await Promise.all([
     serializeProjectRules(projectId),
     repos.domain.listByProject(projectId),
-    repos.project.findById(projectId).catch(() => null),
+    repos.project.findById(projectId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/route-rules/route-rule.service"); return null; }),
   ]);
   // Push EVERY current hostname (empty ruleset = clear), so a deleted/disabled
   // rule stops enforcing without the caller tracking prior state. priorHostnames
@@ -97,13 +110,15 @@ export async function pushProjectRules(
     ...domains.map((d) => d.hostname.toLowerCase()),
     ...priorHostnames.map((h) => h.toLowerCase()),
   ]);
-  await Promise.all(
+  const applied = await Promise.all(
     Array.from(hosts).map((host) =>
-      pushHost(serverId, host, map.get(host) ?? [], project?.organizationId).catch((err) =>
-        console.warn(`[route-rules] push failed for ${host}: ${safeErrorMessage(err)}`),
-      ),
+      pushHost(serverId, host, map.get(host) ?? [], project?.organizationId).then(() => true).catch((err) => {
+        errorDiagnostics.warn("platform/engine/modules/route-rules/route-rule.service", `[route-rules] push failed for ${host}: ${safeErrorMessage(err)}`, err);
+        return false;
+      }),
     ),
   );
+  return applied.every(Boolean);
 }
 
 /**
@@ -117,7 +132,7 @@ export async function resolveProjectPushTarget(
 ): Promise<{ serverId: string | null } | null> {
   const project = await repos.project.findById(projectId);
   if (!project) return null;
-  if (project.cloudWorkspaceId) return null; // cloud edge is not OpenResty
+  if (project.workspaceId) return null; // cloud edge is not OpenResty
   if (!project.activeDeploymentId) return { serverId: null }; // not deployed → local default
   const deployment = await findActiveDeployment(project);
   if (!deployment) return { serverId: null };
@@ -130,8 +145,8 @@ export async function resolveProjectPushTarget(
 }
 
 /** Push after a rule mutation (resolves the target itself). Best-effort. */
-export async function pushProjectRulesResolved(projectId: string): Promise<void> {
+export async function pushProjectRulesResolved(projectId: string): Promise<boolean> {
   const target = await resolveProjectPushTarget(projectId);
-  if (!target) return;
-  await pushProjectRules(projectId, target.serverId);
+  if (!target) return false;
+  return pushProjectRules(projectId, target.serverId);
 }

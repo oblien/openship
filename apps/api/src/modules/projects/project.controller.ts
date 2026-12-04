@@ -1,3 +1,5 @@
+import { readOptionalJsonBody } from "../../lib/request-body";
+import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { operationContext, applyOperationContext } from "../../lib/operation-context";
 /**
@@ -18,7 +20,7 @@ import type { TEnsureProjectBody } from "@repo/contracts";
 import { parseProjectDeleteOptions } from "./project-delete-options";
 
 function logEnsureProjectError(userId: string, body: TEnsureProjectBody, err: unknown) {
-  console.error("[PROJECT] Failed to ensure project", {
+  errorDiagnostics.error("api/modules/projects/project.controller", "[PROJECT] Failed to ensure project", {
     userId,
     projectId: body.projectId,
     name: body.name,
@@ -33,10 +35,10 @@ function logEnsureProjectError(userId: string, body: TEnsureProjectBody, err: un
       domainType: endpoint.domainType,
     })),
   });
-  console.error(err);
+  errorDiagnostics.error("api/modules/projects/project.controller", err);
 
   if (err instanceof Error && err.cause) {
-    console.error("[PROJECT] Ensure project cause:", err.cause);
+    errorDiagnostics.error("api/modules/projects/project.controller", "[PROJECT] Ensure project cause:", err.cause);
   }
 }
 
@@ -49,6 +51,7 @@ export async function ensure(c: Context) {
     applyOperationContext(c, result.context);
     return c.json(result.data);
   } catch (err) {
+    observeCaughtError(err, "api/modules/projects/project.controller");
     logEnsureProjectError(getRequestContext(c).userId, body, err);
     if (err instanceof AppError)
       return c.json({ success: false, error: err.message, code: err.code }, err.statusCode as 400);
@@ -135,7 +138,6 @@ export async function update(c: Context) {
  * row only drops after remote cleanup; FK CASCADE handles dependents.
  */
 export async function remove(c: Context) {
-  const raw = await c.req.text();
   const options = parseProjectDeleteOptions(
     {
       force: c.req.query("force"),
@@ -144,7 +146,7 @@ export async function remove(c: Context) {
       wipeVolumes: c.req.query("wipeVolumes"),
       recordOnly: c.req.query("recordOnly"),
     },
-    raw.trim() ? JSON.parse(raw) : undefined,
+    await readOptionalJsonBody(c),
   );
   const result = await getPlatformKernel().projects.remove(
     operationContext(c),
@@ -194,6 +196,37 @@ export async function mergeEnvVars(c: Context) {
   );
   applyOperationContext(c, result.context);
   return c.json(result.data);
+}
+
+export async function revealEnv(c: Context) {
+  const result = await getPlatformKernel().projects.revealEnv(
+    operationContext(c),
+    param(c, "id"),
+    await c.req.json(),
+  );
+  applyOperationContext(c, result.context);
+  return c.json({ success: true, environment: result.data });
+}
+
+export async function migrateCommandEnvironment(c: Context) {
+  const result = await getPlatformKernel().projects.migrateCommandEnvironment(operationContext(c), param(c, "id"), await c.req.json());
+  applyOperationContext(c, result.context);
+  return c.json({ success: true, data: result.data });
+}
+export async function buildCacheMigration(c: Context) {
+  const result = await getPlatformKernel().projects.buildCacheMigration(operationContext(c), param(c, "id"), await c.req.json());
+  applyOperationContext(c, result.context);
+  return c.json({ success: true, data: result.data });
+}
+export async function configurePreviews(c: Context) {
+  const result = await getPlatformKernel().projects.configurePreviews(operationContext(c), param(c, "id"), await c.req.json());
+  applyOperationContext(c, result.context);
+  return c.json({ success: true, data: result.data });
+}
+export async function listPreviews(c: Context) {
+  const result = await getPlatformKernel().projects.listPreviews(operationContext(c), param(c, "id"));
+  applyOperationContext(c, result.context);
+  return c.json({ success: true, data: result.data });
 }
 
 // ─── Resources ───────────────────────────────────────────────────────────────
@@ -359,6 +392,7 @@ async function clusterResourceStream(c: Context, kind: "database" | "volume") {
       ](initial.context, id, { signal: abort.signal }))
         await stream.writeSSE(event);
     } catch (error) {
+      observeCaughtError(error, "api/modules/projects/project.controller");
       if (!abort.signal.aborted)
         await stream.writeSSE({
           event: "error",
@@ -452,7 +486,35 @@ export async function runtimeLogs(c: Context) {
   const result = await getPlatformKernel().projects.runtimeLogs(
     operationContext(c),
     param(c, "id"),
-    { tail: c.req.query("tail") === undefined ? undefined : Number(c.req.query("tail")) },
+    runtimeLogInput(c),
+  );
+  applyOperationContext(c, result.context);
+  return c.json({ data: result.data });
+}
+
+function runtimeLogInput(c: Context) {
+  return {
+    tail: c.req.query("tail") === undefined ? undefined : Number(c.req.query("tail")),
+    role: c.req.query("role"),
+    replica: c.req.query("replica") === undefined ? undefined : Number(c.req.query("replica")),
+    deploymentId: c.req.query("deploymentId"),
+  };
+}
+
+export async function runtimeRoleConfiguration(c: Context) {
+  const result = await getPlatformKernel().projects.getRuntimeRoleConfiguration(operationContext(c), param(c, "id"));
+  applyOperationContext(c, result.context);
+  return c.json({ data: result.data });
+}
+export async function configureRuntimeRoles(c: Context) {
+  const result = await getPlatformKernel().projects.configureRuntimeRoles(operationContext(c), param(c, "id"), await c.req.json());
+  applyOperationContext(c, result.context);
+  return c.json({ data: result.data });
+}
+export async function runtimeRoles(c: Context) {
+  const result = await getPlatformKernel().projects.getRuntimeRoles(
+    operationContext(c),
+    param(c, "id"),
   );
   applyOperationContext(c, result.context);
   return c.json({ data: result.data });
@@ -464,7 +526,7 @@ export async function runtimeLogs(c: Context) {
 export async function runtimeLogStream(c: Context) {
   const ctx = operationContext(c);
   const id = param(c, "id");
-  const input = { tail: c.req.query("tail") ? Number(c.req.query("tail")) : undefined };
+  const input = runtimeLogInput(c);
   return streamSSE(c, async (stream) => {
     const abort = new AbortController();
     stream.onAbort(() => abort.abort());
@@ -475,6 +537,7 @@ export async function runtimeLogStream(c: Context) {
         await stream.writeSSE(event);
       }
     } catch (error) {
+      observeCaughtError(error, "api/modules/projects/project.controller");
       if (!abort.signal.aborted)
         await stream.writeSSE({
           event: "error",
@@ -705,16 +768,26 @@ export async function retryRouting(c: Context) {
 export async function retryRoutingStream(c: Context) {
   const context = operationContext(c);
   const id = param(c, "id");
+  const sessionId = c.req.method === "GET" ? c.req.query("sessionId") : undefined;
+  if (c.req.method === "GET" && !sessionId)
+    throw new AppError(
+      "Choose the routing log to reconnect to.",
+      400,
+      "ROUTING_RETRY_SESSION_REQUIRED",
+    );
   return streamSSE(c, async (stream) => {
     const abort = new AbortController();
     stream.onAbort(() => abort.abort());
     try {
       for await (const event of getPlatformKernel().projects.retryRoutingStream(context, id, {
         signal: abort.signal,
+        sessionId,
+        idempotencyKey: c.req.method === "POST" ? c.req.query("idempotencyKey") : undefined,
       })) {
         await stream.writeSSE(event);
       }
     } catch (error) {
+      observeCaughtError(error, "api/modules/projects/project.controller");
       if (!abort.signal.aborted) {
         await stream.writeSSE({
           event: "log",

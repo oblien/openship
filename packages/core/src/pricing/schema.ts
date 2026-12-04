@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { PAID_MAIL_PLANS } from "../mail-server/managed-mail";
 import { WORKLOAD_TYPES } from "../deployment-class";
 import { RESOURCE_TIER_ORDER } from "../resources";
 
@@ -25,7 +26,7 @@ import { RESOURCE_TIER_ORDER } from "../resources";
  */
 
 /** Highest `schemaVersion` this build understands. */
-export const MAX_SUPPORTED_PRICING_SCHEMA = 1;
+export const MAX_SUPPORTED_PRICING_SCHEMA = 2;
 
 /** A limit that may be "unlimited" (null). Non-negative integers only. */
 const limitNumber = z.number().int().nonnegative().nullable();
@@ -42,15 +43,17 @@ export const planLimitsSchema = z.object({
    * this app-level rule is independent of Oblien's workspace count.
    */
   runningServices: limitNumber,
+  /** Active deployment build slots. Absent on existing paid offers. */
+  concurrentBuilds: limitNumber.optional(),
   /** Projects (project groups). Oblien has no project concept — Openship gates it. */
   maxProjects: limitNumber,
-  /**
-   * The largest per-service machine this tier may select, named in the deploy
-   * wizard's OWN vocabulary (`RESOURCE_TIER_SPECS`). Stating a raw vCPU number
-   * here is what made the pricing page advertise sizes no picker offered.
-   * `null` = uncapped (enterprise).
-   */
+  /** Preset ceiling for saved offers without explicit service resources. */
   maxResourceTier: z.enum(RESOURCE_TIER_ORDER).nullable(),
+  /** CPU/RAM ceiling, including custom sizes. Absent on older paid snapshots. */
+  maxServiceResources: z.object({
+    cpuCores: z.number().finite().positive(),
+    memoryMb: z.number().int().positive(),
+  }).strict().nullable().optional(),
   /** Legacy display field. Paid offers leave it null: metered credits do not
    * imply a fixed number of runtime minutes. It never determines a credit grant. */
   computeMinutesPerMonth: limitNumber,
@@ -62,28 +65,39 @@ export const planLimitsSchema = z.object({
   seats: z.null(),
 });
 
+const positiveCount = z.number().int().positive();
+const mailLimits = {
+  domains: positiveCount, mailboxes: positiveCount, storageMB: positiveCount,
+  recipients: positiveCount, dailyRecipients: positiveCount,
+};
+const validDailyLimit = (plan: { recipients: number; dailyRecipients: number }) => plan.dailyRecipients <= plan.recipients;
 const planSchema = z.object({
+  includedMail: z.object(mailLimits).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity").optional(),
   id: z.string().min(1),
+  availableForPurchase: z.boolean().default(true),
   price: z.object({
     /** USD cents, or null for "contact sales". */
     monthly: z.number().int().nonnegative().nullable(),
     annual: z.number().int().nonnegative().nullable(),
   }),
-  /** Oblien namespace allowance, independent of the USD price and product copy. */
+  /** Compute contract, independent of checkout copy and application limits. */
   billing: z
     .object({
+      mode: z.enum(["metered", "monthly"]).default("metered"),
       creditsPerCycle: z.number().int().min(0).max(1_000_000_000).nullable(),
       yearlyCreditsPerCycle: z.number().int().min(1).max(1_000_000_000).nullable(),
       overdraft: z.number().int().min(0).max(1_000_000_000),
       suspendThreshold: z.number().int().min(0).max(1_000_000_000),
       onOverdraftAction: z.enum(["block", "stop_workspaces"]),
-      /** Declarative namespace policy. null inherits Oblien capacity; only
-       * max_workspaces is a namespace-wide count. Other fields cap one VM. */
+      /** VM ceilings and a separate total allocation for the namespace. */
       resourceLimits: z.object({
         max_workspaces: namespaceLimit,
         max_vcpus: namespaceLimit,
         max_ram_mb: namespaceLimit,
         max_disk_gb: namespaceLimit,
+        max_total_vcpus: namespaceLimit,
+        max_total_ram_mb: namespaceLimit,
+        max_total_disk_gb: namespaceLimit,
       }).strict(),
       checkoutName: z.string().min(1).max(120).optional(),
       checkoutDescription: z.string().min(1).max(500).optional(),
@@ -170,6 +184,75 @@ const creditPackSchema = z.object({
   sortOrder: z.number().int(),
 });
 
+const resourceRangeSchema = z.object({
+  min: z.number().int().positive(),
+  max: z.number().int().positive(),
+  step: z.number().int().positive(),
+}).strict().refine(range => range.max >= range.min && range.min % range.step === 0 && range.max % range.step === 0,
+  "Resource bounds must be ordered and align with their step");
+
+export const customPricingSchema = z.object({
+  resources: z.object({
+    cpuCores: resourceRangeSchema,
+    memoryMb: resourceRangeSchema,
+    diskGb: resourceRangeSchema,
+  }).strict(),
+  extraMonthlyCents: z.object({
+    cpuCore: z.number().int().positive(),
+    memoryGb: z.number().int().positive(),
+    diskGb: z.number().int().positive(),
+  }).strict(),
+  extraAnnualCents: z.object({
+    cpuCore: z.number().int().positive(),
+    memoryGb: z.number().int().positive(),
+    diskGb: z.number().int().positive(),
+  }).strict(),
+}).strict();
+
+/** Retail worker time, separate from app-server subscriptions and provider usage. */
+const actionsPricingSchema = z.object({
+  version: z.number().int().positive(),
+  currency: z.literal("usd"),
+  maxParallel: z.number().int().min(1).max(16),
+  depositsCents: z.array(z.number().int().min(100).max(100_000)).min(1),
+  runners: z.array(z.object({
+    id: z.string().regex(/^linux_[1-9]\d*$/),
+    cpuCores: z.number().int().min(1).max(12),
+    memoryMb: z.number().int().positive(),
+    diskGb: z.number().int().positive(),
+  }).strict()).min(1),
+}).strict().superRefine((value, ctx) => {
+  if (new Set(value.runners.map(runner => runner.id)).size !== value.runners.length)
+    ctx.addIssue({ code: "custom", path: ["runners"], message: "Actions runner identities must be unique" });
+  if (value.depositsCents.some((amount, index) => index > 0 && amount <= value.depositsCents[index - 1]!))
+    ctx.addIssue({ code: "custom", path: ["depositsCents"], message: "Actions deposits must be unique and ascending" });
+});
+
+const mailPlanSchema = z.object({
+  checkoutAvailable: z.boolean(),
+  mailboxRecipients: positiveCount.optional(),
+  monthlyCents: z.number().int().nonnegative(),
+  ...mailLimits,
+}).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity");
+const mailPricingSchema = z.object({
+  version: positiveCount,
+  plans: z.record(z.enum(["included", ...PAID_MAIL_PLANS]), mailPlanSchema),
+  popularTier: z.enum(PAID_MAIL_PLANS),
+  features: z.record(z.enum(["shared", "dedicated", "relay"]), z.array(z.string().min(1))),
+  dedicated: z.object({
+    cpuCores: positiveCount, memoryMB: positiveCount, systemDiskGB: positiveCount,
+    storage: z.array(z.object({ storageGB: positiveCount, vmMonthlyCents: positiveCount })).nonempty(),
+  }),
+  sendingCentsPerThousand: positiveCount,
+  recipientPacks: z.object({
+    centsPerThousand: positiveCount,
+    thousands: z.array(positiveCount).nonempty(),
+  }).strict().refine(({ centsPerThousand, thousands }) => thousands.every((size, i) =>
+    (i === 0 || size > thousands[i - 1]!) && size * centsPerThousand >= 100 &&
+    size * centsPerThousand <= 1_000_000 && size * 1000 <= 2_147_483_647),
+    "Recipient packs must be ascending and within hosted checkout limits"),
+}).strict();
+
 export const pricingCatalogSchema = z
   .object({
     schemaVersion: z.number().int().positive(),
@@ -191,6 +274,19 @@ export const pricingCatalogSchema = z
     }),
     /** Time-bounded automatic discounts. Empty = list price. */
     campaigns: z.array(campaignSchema),
+    custom: customPricingSchema,
+    actions: actionsPricingSchema,
+    mail: mailPricingSchema,
+    management: z.object({
+      version: z.number().int().positive(),
+      monthlyCents: z.number().int().min(100),
+      priorityMonthlyCents: z.number().int().min(100),
+      includedServers: z.number().int().positive(),
+      extraServerMonthlyCents: z.number().int().min(100),
+      maxServers: z.number().int().positive(),
+      includedWithCloud: z.boolean(),
+      dedicatedContact: z.email(),
+    }).strict(),
     plans: z.array(planSchema).min(1),
     creditPacks: z.array(creditPackSchema),
     /**
@@ -218,13 +314,26 @@ export const pricingCatalogSchema = z
       });
     }
 
+    if (data.management.priorityMonthlyCents <= data.management.monthlyCents) {
+      ctx.addIssue({ code: "custom", path: ["management", "priorityMonthlyCents"], message: "Priority must include the Basic price and an additional support fee" });
+    }
     const ids = new Set<string>();
+    if (data.mail.plans.included.checkoutAvailable)
+      ctx.addIssue({ code: "custom", path: ["mail", "plans", "included"], message: "The compute benefit cannot be purchased separately" });
     data.plans.forEach((plan, i) => {
       if (ids.has(plan.id)) {
         ctx.addIssue({ code: "custom", path: ["plans", i, "id"], message: `duplicate plan id "${plan.id}"` });
       }
       ids.add(plan.id);
     });
+
+    const retailPlans = data.plans.filter(plan => (plan.price.monthly ?? 0) > 0 && !plan.contactSales);
+    if (!retailPlans.length || retailPlans.some(plan => plan.billing.resourceLimits.max_workspaces !== 1)) {
+      ctx.addIssue({ code: "custom", path: ["custom"], message: "Custom pricing requires single-server retail bundles" });
+    }
+    if (data.custom.resources.memoryMb.step % 1024 !== 0) {
+      ctx.addIssue({ code: "custom", path: ["custom", "resources", "memoryMb"], message: "Custom memory increments must be whole GB" });
+    }
 
     data.plans.forEach((plan, i) => {
       // `inherits` drives the "Everything in X" bullet, so a dangling id would
@@ -237,15 +346,46 @@ export const pricingCatalogSchema = z
       }
       // Namespace offers use dynamic provider prices; no Stripe price ID is needed.
       const monthlyPurchasable = plan.price.monthly !== null && plan.price.monthly > 0;
-      if (monthlyPurchasable && !plan.billing.creditsPerCycle) {
+      if (monthlyPurchasable && plan.billing.mode === "metered" && !plan.billing.creditsPerCycle) {
         ctx.addIssue({
           code: "custom",
           path: ["plans", i, "billing", "creditsPerCycle"],
           message: `plan "${plan.id}" needs a finite positive namespace allowance`,
         });
       }
+      if (plan.billing.mode === "monthly" && (plan.billing.creditsPerCycle !== 0 ||
+          plan.billing.yearlyCreditsPerCycle !== null ||
+          plan.billing.overdraft !== 0 || plan.billing.suspendThreshold !== 0)) {
+        ctx.addIssue({ code: "custom", path: ["plans", i, "billing"], message: "Prepaid capacity has no compute-credit allowance or overdraft" });
+      }
       const annualPurchasable = plan.price.annual !== null && plan.price.annual > 0;
-      if (annualPurchasable && !plan.billing.yearlyCreditsPerCycle) {
+      // Oblien wallet funding is 100 credits/USD. Retail allowances must be
+      // funded at list price; admin promotions record any deliberate subsidy.
+      for (const [price, credits, field] of [[plan.price.monthly, plan.billing.creditsPerCycle, "creditsPerCycle"],
+        [plan.price.annual, plan.billing.yearlyCreditsPerCycle, "yearlyCreditsPerCycle"]] as const) {
+        if (price != null && price > 0 && credits != null && credits > price) {
+          ctx.addIssue({ code: "custom", path: ["plans", i, "billing", field], message: "Namespace credits cannot exceed the wallet funding for this payment" });
+        }
+      }
+      if (monthlyPurchasable && !plan.contactSales && Object.values(plan.billing.resourceLimits).some(value => value === null)) {
+        ctx.addIssue({ code: "custom", path: ["plans", i, "billing", "resourceLimits"], message: "Retail plans require explicit VM and total namespace capacity limits" });
+      }
+      const service = plan.limits.maxServiceResources;
+      if (monthlyPurchasable && !plan.contactSales && !service) {
+        ctx.addIssue({ code: "custom", path: ["plans", i, "limits", "maxServiceResources"], message: "Retail plans require explicit per-service CPU and memory limits" });
+      }
+      if (service) {
+        const policy = plan.billing.resourceLimits;
+        for (const [dimension, caps] of [
+          ["cpuCores", [policy.max_vcpus, policy.max_total_vcpus]],
+          ["memoryMb", [policy.max_ram_mb, policy.max_total_ram_mb]],
+        ] as const) {
+          if (caps.some(cap => cap !== null && service[dimension] > cap)) {
+            ctx.addIssue({ code: "custom", path: ["plans", i, "limits", "maxServiceResources", dimension], message: "A service must fit within its workspace and shared capacity" });
+          }
+        }
+      }
+      if (annualPurchasable && plan.billing.mode === "metered" && !plan.billing.yearlyCreditsPerCycle) {
         ctx.addIssue({
           code: "custom",
           path: ["plans", i, "billing", "yearlyCreditsPerCycle"],
@@ -276,6 +416,10 @@ export const pricingCatalogSchema = z
     });
 
     const campaignIds = new Set<string>();
+    data.creditPacks.forEach((pack, i) => {
+      if (pack.creditsMilli / 1000 > pack.priceCents) ctx.addIssue({ code: "custom", path: ["creditPacks", i],
+        message: "Top-up credits cannot exceed the wallet funding for this payment" });
+    });
     data.campaigns.forEach((c, i) => {
       if (campaignIds.has(c.id)) {
         ctx.addIssue({ code: "custom", path: ["campaigns", i, "id"], message: `duplicate campaign id "${c.id}"` });
@@ -330,6 +474,7 @@ export type PricingCreditPackRaw = PricingCatalogRaw["creditPacks"][number];
 /** Shape gate for a `locales/<lang>.json` copy file. Every leaf is a string;
  *  non-English files may be PARTIAL (missing keys deep-merge from English). */
 export const pricingCopySchema = z.object({
+  mailPlans: z.record(z.string(), z.object({ name: z.string(), tagline: z.string() })).optional(),
   plans: z.record(z.string(), z.object({ name: z.string(), tagline: z.string() }).partial()).optional(),
   features: z.record(z.string(), z.string()).optional(),
   selfHosted: z

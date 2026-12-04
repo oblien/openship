@@ -66,6 +66,7 @@
  * so DMARC still passes on DKIM alignment through the relay.
  */
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { CommandExecutor } from "@repo/adapters";
 import {
   hasRelaySelection,
@@ -164,6 +165,8 @@ export interface ConfigureRelayInput {
   port: number;
   /** SASL username (SES SMTP username — NOT an AWS access key). */
   username: string;
+  credentialId?: string;
+  linkedInstallation?: string;
   /** Plaintext SASL password — encrypted before it hits state; never persisted raw. */
   password: string;
   /** Routing scope: "all" domains (global relayhost) or only `domains`/`addresses` (per-sender). Default "all". */
@@ -446,7 +449,7 @@ async function readParam(
   engine: (cmd: string) => string,
   param: string,
 ): Promise<string> {
-  const out = await exec.exec(engine(`postconf -h ${param}`)).catch(() => "");
+  const out = await exec.exec(engine(`postconf -h ${param}`)).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/admin/outbound-relay.service"); return ""; });
   return (out ?? "").trim();
 }
 
@@ -462,8 +465,9 @@ async function pinRelayTlsPolicy(
   engine: (cmd: string) => string,
   tlsPolicy: { write: string; engine: string },
   nexthop: string,
+  policy: "encrypt" | "secure",
 ): Promise<string> {
-  await writeMailConfigFile(hostFiles, tlsPolicy.write, `${nexthop} encrypt\n`, {
+  await writeMailConfigFile(hostFiles, tlsPolicy.write, `${nexthop} ${policy}\n`, {
     mode: 0o644,
   });
   await engineExec.exec(engine(`postmap ${tlsPolicy.engine}`));
@@ -495,8 +499,8 @@ async function dropRelayTlsPolicy(
   }
   // Keep one SSH channel at a time. A channel failure resets the pooled
   // connection, which would tear down a concurrent sibling operation too.
-  await hostFiles.rm(tlsPolicy.write).catch(() => undefined);
-  await hostFiles.rm(`${tlsPolicy.write}.db`).catch(() => undefined);
+  await hostFiles.rm(tlsPolicy.write).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/admin/outbound-relay.service"); return undefined; });
+  await hostFiles.rm(`${tlsPolicy.write}.db`).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/admin/outbound-relay.service"); return undefined; });
 }
 
 /**
@@ -507,6 +511,7 @@ async function dropRelayTlsPolicy(
 export async function configureOutboundRelay(
   exec: CommandExecutor,
   input: ConfigureRelayInput,
+  options: { reload?: boolean } = {},
 ): Promise<MailServerState> {
   validate(input);
   const { saslMap, tlsPolicy, hostFiles, engineExec, engine } = await relayTransport(exec);
@@ -575,13 +580,15 @@ export async function configureOutboundRelay(
       exec,
       `DELETE FROM sender_relayhost WHERE relayhost = ${q(nexthop)}` +
         (priorNexthop ? ` OR relayhost = ${q(priorNexthop)}` : ""),
-    ).catch(() => {});
+    ).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/admin/outbound-relay.service");
+    });
   } else {
     await engineExec.exec(engine("postconf -X relayhost") + " 2>/dev/null || true");
     // Opportunistic globally (the engine default) so non-relayed domains still
     // reach MXes without STARTTLS; `encrypt` applies to the relay hop only.
     sasl.push("smtp_tls_security_level=may", "smtp_tls_wrappermode=no");
-    const policyMaps = await pinRelayTlsPolicy(hostFiles, engineExec, engine, tlsPolicy, nexthop);
+    const policyMaps = await pinRelayTlsPolicy(hostFiles, engineExec, engine, tlsPolicy, nexthop, input.linkedInstallation ? "secure" : "encrypt");
     await engineExec.exec(
       engine(`postconf -e ${[...sasl, `${TLS_POLICY_PARAM}=${policyMaps}`].map(sq).join(" ")}`),
     );
@@ -604,11 +611,13 @@ export async function configureOutboundRelay(
       exec,
       `DELETE FROM sender_relayhost WHERE (relayhost = ${q(nexthop)}${notIn})` +
         (priorNexthop ? ` OR relayhost = ${q(priorNexthop)}` : ""),
-    ).catch(() => {});
+    ).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/admin/outbound-relay.service");
+    });
   }
 
   // 4) Reload Postfix (inside the engine).
-  await engineExec.exec(engine("postfix reload"));
+  if (options.reload !== false) await engineExec.exec(engine("postfix reload"));
 
   // 5) Persist the relay block (encrypted password) + fan DNS across every
   //    relayed domain (primary + additional).
@@ -623,6 +632,8 @@ export async function configureOutboundRelay(
     port: input.port,
     username: input.username,
     passwordEncrypted: encrypt(input.password),
+    credentialId: input.credentialId,
+    linkedInstallation: input.linkedInstallation,
     scope,
     // Persist the same case-folded values the `sender_relayhost` rows use, so the
     // UI's selection round-trips to exactly what Postfix will match.
@@ -645,7 +656,7 @@ export async function configureOutboundRelay(
 }
 
 /** Disable the outbound relay — revert Postfix to direct-to-MX + clear state. */
-export async function disableOutboundRelay(exec: CommandExecutor): Promise<MailServerState | null> {
+export async function disableOutboundRelay(exec: CommandExecutor, options: { reload?: boolean } = {}): Promise<MailServerState | null> {
   const { saslMap, tlsPolicy, hostFiles, engineExec, engine } = await relayTransport(exec);
 
   // Remove the relay-specific directives (leave smtp_tls_security_level — it's
@@ -668,10 +679,12 @@ export async function disableOutboundRelay(exec: CommandExecutor): Promise<MailS
   const staleInclude = relay ? relaySpfInclude(relay) : undefined;
   if (relay?.host) {
     const nexthop = `[${relay.host}]:${relay.port}`;
-    await execute(exec, `DELETE FROM sender_relayhost WHERE relayhost = ${q(nexthop)}`).catch(() => {});
+    await execute(exec, `DELETE FROM sender_relayhost WHERE relayhost = ${q(nexthop)}`).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/mail/admin/outbound-relay.service");
+    });
   }
 
-  await engineExec.exec(engine("postfix reload"));
+  if (options.reload !== false) await engineExec.exec(engine("postfix reload"));
 
   const state = await readState(exec);
   if (!state) return null;

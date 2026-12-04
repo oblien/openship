@@ -1,3 +1,5 @@
+export * from "./actions";
+import { createActionOperations, type ActionDependencies, type PlatformActionOperations } from "./actions";
 export * from "./context";
 export * from "./authorization";
 export * from "./instance-authorization";
@@ -17,6 +19,7 @@ export * from "./backups";
 export * from "./billing";
 export * from "./notices";
 export * from "./github";
+export * from "./git";
 export * from "./permissions";
 export * from "./tokens";
 export * from "./webhooks";
@@ -35,6 +38,7 @@ export * from "./state/prompt-registry";
 export * from "./state/encryption";
 
 import { createDeploymentOperations, type DeploymentDependencies, type PlatformDeploymentOperations } from "./deployments";
+import { observePlatformOperations } from "./diagnostics";
 import type { Authorization } from "./authorization";
 import { createProjectOperations, type PlatformProjectOperations, type ProjectDependencies } from "./projects";
 import { createSourceOperations, type PlatformSourceOperations, type SourceDependencies } from "./sources";
@@ -68,11 +72,13 @@ import { createTokenOperations, type PlatformTokenOperations, type TokenDependen
 
 import { createPermissionOperations, type PlatformPermissionOperations, type PermissionDependencies } from "./permissions";
 
+import { createGitOperations, type GitDependencies, type PlatformGitOperations } from "./git";
 import { createGitHubOperations, type PlatformGitHubOperations, type GitHubDependencies } from "./github";
 
 import { createNoticeOperations, type PlatformNoticeOperations, type NoticeDependencies } from "./notices";
 
 import { createBillingOperations, type PlatformBillingOperations, type BillingDependencies } from "./billing";
+import { createReferralOperations, type PlatformReferralOperations, type ReferralDependencies } from "./referrals";
 
 export interface PlatformKernel {
   readonly resolveScope: Authorization["resolveScope"];
@@ -89,8 +95,10 @@ export interface PlatformKernel {
   readonly backupDestinations: PlatformBackupDestinationOperations;
   readonly backups: PlatformBackupOperations;
   readonly billing: PlatformBillingOperations;
+  readonly referralProgram: PlatformReferralOperations;
   readonly notices: PlatformNoticeOperations;
   readonly github: PlatformGitHubOperations;
+  readonly git: PlatformGitOperations;
   readonly permissions: PlatformPermissionOperations;
   readonly tokens: PlatformTokenOperations;
   readonly webhooks: PlatformWebhookOperations;
@@ -101,11 +109,12 @@ export interface PlatformKernel {
   readonly issues: PlatformIssueOperations;
   readonly analytics: PlatformAnalyticsOperations;
   readonly jobs: PlatformJobOperations;
+  readonly actions: PlatformActionOperations;
 }
 
 /** Composition boundary. It acquires no resources and owns no implicit global state. */
-export function createPlatform(deps: DeploymentDependencies & { projects?: ProjectDependencies; sources?: SourceDependencies; services?: ServiceDependencies; domains?: DomainDependencies; dns?: DnsDependencies; credentials?: CredentialDependencies; servers?: ServerDependencies; system?: SystemDependencies; apps?: AppDependencies; backupDestinations?: BackupDestinationDependencies; backups?: BackupDependencies; billing?: BillingDependencies; notices?: NoticeDependencies; github?: GitHubDependencies; permissions?: PermissionDependencies; tokens?: TokenDependencies; webhooks?: WebhookDependencies; updates?: UpdateDependencies; audit?: AuditDependencies; settings?: UserSettingsDependencies; notifications?: NotificationDependencies; issues?: IssueDependencies; analytics?: AnalyticsDependencies; jobs?: JobDependencies }): PlatformKernel {
-  return Object.freeze({
+export function createPlatform(deps: DeploymentDependencies & { projects?: ProjectDependencies; sources?: SourceDependencies; services?: ServiceDependencies; domains?: DomainDependencies; dns?: DnsDependencies; credentials?: CredentialDependencies; servers?: ServerDependencies; system?: SystemDependencies; apps?: AppDependencies; backupDestinations?: BackupDestinationDependencies; backups?: BackupDependencies; billing?: BillingDependencies; referralProgram?: ReferralDependencies; notices?: NoticeDependencies; github?: GitHubDependencies; git?: GitDependencies; permissions?: PermissionDependencies; tokens?: TokenDependencies; webhooks?: WebhookDependencies; updates?: UpdateDependencies; audit?: AuditDependencies; settings?: UserSettingsDependencies; notifications?: NotificationDependencies; issues?: IssueDependencies; analytics?: AnalyticsDependencies; jobs?: JobDependencies; actions?: ActionDependencies }): PlatformKernel {
+  const kernel = {
     resolveScope: deps.authorization.resolveScope,
     deployments: createDeploymentOperations(deps),
     projects: createProjectOperations(deps.authorization, deps.projects),
@@ -120,8 +129,10 @@ export function createPlatform(deps: DeploymentDependencies & { projects?: Proje
     backupDestinations: createBackupDestinationOperations(deps.authorization, deps.backupDestinations),
     backups: createBackupOperations(deps.authorization, deps.backups),
     billing: createBillingOperations(deps.authorization, deps.billing),
+    referralProgram: createReferralOperations(deps.authorization, deps.referralProgram),
     notices: createNoticeOperations(deps.authorization, deps.notices),
     github: createGitHubOperations(deps.authorization, deps.github),
+    git: createGitOperations(deps.authorization, deps.git),
     permissions: createPermissionOperations(deps.authorization, deps.permissions),
     tokens: createTokenOperations(deps.authorization, deps.tokens),
     webhooks: createWebhookOperations(deps.authorization, deps.webhooks),
@@ -132,5 +143,9 @@ export function createPlatform(deps: DeploymentDependencies & { projects?: Proje
     issues: createIssueOperations(deps.authorization, deps.issues),
     analytics: createAnalyticsOperations(deps.authorization, deps.analytics),
     jobs: createJobOperations(deps.authorization, deps.jobs),
-  });
+    actions: createActionOperations(deps.authorization, deps.actions),
+  };
+  return Object.freeze(Object.fromEntries(Object.entries(kernel).map(([name, value]) =>
+    [name, typeof value === "object" ? observePlatformOperations(name, value) : value],
+  ))) as unknown as PlatformKernel;
 }

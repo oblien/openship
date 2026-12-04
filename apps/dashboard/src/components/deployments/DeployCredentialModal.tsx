@@ -1,5 +1,9 @@
 "use client";
+import { useGitHub } from "@/context/GitHubContext";
+import { usePlatform } from "@/context/PlatformContext";
+import { useServerGitHubConnectModal } from "@/components/github/ServerGitHubConnect";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 /**
@@ -7,13 +11,13 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  *
  * Shown whenever a deploy needs the user to pick HOW the repo gets cloned
  * onto the build worker — same decision for self-hosted server and
- * Openship Cloud, so one modal handles both. Replaces the previous split
+ * OpenShip Cloud, so one modal handles both. Replaces the previous split
  * between `CloneStrategyModalContent` (preemptive gate) and
  * `CloneCredentialMissingModal` (post-failure recovery).
  *
  * Up to four options are surfaced, conditionally:
  *
- *   1. Install Openship App on {owner}             — recommended, short-lived
+ *   1. Install OpenShip App on {owner}             — recommended, short-lived
  *                                                    repo-scoped tokens. Works
  *                                                    for buildStrategy=local
  *                                                    AND remote. Shown when
@@ -66,6 +70,8 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useI18n } from "@/components/i18n-provider";
 import { useToast } from "@/context/ToastContext";
 import { openAuthWindow } from "@/utils/authWindow";
 import { settingsApi, type CloneStrategyPreference } from "@/lib/api";
@@ -89,14 +95,12 @@ export interface DeployCredentialModalProps {
 
   /** Repo owner. Used in copy + as the App install target. */
   owner: string;
-  /** URL to install the Openship App on this owner. Null if unavailable
+  /** URL to install the OpenShip App on this owner. Null if unavailable
    *  (e.g. no cloud connection yet on self-hosted). */
   installUrl: string | null;
   /** Project id — required for the "add a project clone token" option. */
   projectId: string | null;
-  /** Target server id (self-hosted server deploys only). When present, the
-   *  "Connect GitHub on this server" option is offered — it deep-links to the
-   *  server's Security tab where the per-server credential is configured. */
+  /** SSH deployment target. Only self-hosted controllers can configure a server credential. */
   serverId?: string | null;
   /** Where is the deploy headed? Affects copy. */
   deployTarget: "local" | "server" | "cloud" | "cluster" | null | undefined;
@@ -143,6 +147,7 @@ export function DeployCredentialModal({
   onDismiss,
 }: DeployCredentialModalProps) {
   const router = useRouter();
+  const { t } = useI18n();
   const { showToast } = useToast();
   const [busy, setBusy] = useState<DeployCredentialChoice["kind"] | null>(null);
 
@@ -154,7 +159,8 @@ export function DeployCredentialModal({
       if (trigger !== "preflight-gate") return;
       try {
         await settingsApi.updateCloneStrategyPreference(pref);
-      } catch {
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "dashboard/components/deployments/DeployCredentialModal");
         // Silent — non-fatal, the deploy can still proceed without it.
       }
     },
@@ -164,7 +170,7 @@ export function DeployCredentialModal({
   const handleInstallApp = useCallback(() => {
     if (!installUrl) {
       showToast(
-        "Install URL is not available — connect Openship Cloud first.",
+        "Install URL is not available — connect OpenShip Cloud first.",
         "error",
         "GitHub App",
       );
@@ -200,9 +206,7 @@ export function DeployCredentialModal({
   const handleConnectServerGithub = useCallback(() => {
     if (!serverId) return;
     setBusy("connect-server-github");
-    // The parent opens the shared per-server connect model (same component as
-    // the server's GitHub tab) and owns the post-connect retry, so the flow is
-    // identical everywhere it appears.
+    // The parent opens the server credential dialog and owns the post-connect retry.
     onChoice({ kind: "connect-server-github" });
   }, [serverId, onChoice]);
 
@@ -220,16 +224,12 @@ export function DeployCredentialModal({
   // ── Visibility gates ───────────────────────────────────────────────
   const targetIsRemote = deployTarget === "server" || deployTarget === "cloud";
   const showInstallApp = !!installUrl;
-  // Per-server GitHub — self-hosted server target only (cloud is App-token
-  // only). Deep-links to the server's own credential setup, the tightest path
-  // when the App/cloud round-trip isn't wanted.
-  const showConnectServer = deployTarget === "server" && !!serverId;
+  // An SSH destination can belong to either a hosted or self-hosted controller.
+  const showConnectServer = selfHosted && deployTarget === "server" && !!serverId;
   const showAddToken = !!projectId;
-  // "Build locally" makes no sense for a local target (clone is already
-  // local) or when buildStrategy is already local. Otherwise show it for
-  // both server AND cloud targets — the cloud runtime supports local-build
-  // + artifact upload via CloudRuntime.build.
-  const showBuildLocal = targetIsRemote && buildStrategy !== "local";
+  // Only an operator-owned API can build locally and transfer the artifact.
+  // Cloud tenants must execute on their selected managed server.
+  const showBuildLocal = selfHosted && targetIsRemote && buildStrategy !== "local";
   // Used in the build-local sub-copy to acknowledge the gh CLI session
   // explicitly when it's logged in — clarifies that picking "build
   // locally" will use the user's existing gh session as one of the
@@ -238,7 +238,7 @@ export function DeployCredentialModal({
 
   // ── Copy ───────────────────────────────────────────────────────────
   const targetLabel =
-    deployTarget === "cloud" ? "Openship Cloud" : "your server";
+    deployTarget === "cloud" ? "OpenShip Cloud" : "your server";
   const headline =
     trigger === "preflight-gate"
       ? `How should we clone ${owner} on the build worker?`
@@ -281,7 +281,7 @@ export function DeployCredentialModal({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <p className="text-sm font-semibold text-foreground">
-                    Install the Openship GitHub App on {owner}
+                    Install the OpenShip GitHub App on {owner}
                   </p>
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-primary">
                     Recommended
@@ -295,6 +295,22 @@ export function DeployCredentialModal({
               <UiIcon name="external-link" className="size-4 text-muted-foreground shrink-0" />
             </div>
           </button>
+        )}
+
+        {!showInstallApp && (
+          <Link
+            href="/settings?tab=git"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-3 rounded-xl border border-border/50 bg-card p-4 text-start hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <UiIcon name="github" className="size-5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">{t.library.connect.default.manualCta}</span>
+              <span className="mt-1 block text-sm text-muted-foreground">{t.library.sidebar.footnote}</span>
+            </span>
+            <UiIcon name="external-link" className="size-4 shrink-0 text-muted-foreground" />
+          </Link>
         )}
 
         {showConnectServer && (
@@ -351,7 +367,7 @@ export function DeployCredentialModal({
                 <p className="mt-1 text-sm text-muted-foreground leading-relaxed">
                   {hasGlobalToken
                     ? "Use the global PAT you've already saved — scoped narrower than your GitHub session."
-                    : "Paste a fine-grained PAT scoped to this repo. You control the scope and expiry — Openship just uses it for clones."}
+                    : "Paste a fine-grained PAT scoped to this repo. You control the scope and expiry — OpenShip just uses it for clones."}
                 </p>
               </div>
             </div>
@@ -403,4 +419,30 @@ export function DeployCredentialModal({
       </div>
     </div>
   );
+}
+
+
+/** GitHub adapter recovery; the shared deployment hook only supplies callbacks. */
+export function GithubDeployCredentialRecovery(props: import("@/context/GitContext").GitCredentialRecoveryProps) {
+  const { installUrl, state } = useGitHub();
+  const { selfHosted } = usePlatform();
+  const openConnect = useServerGitHubConnectModal();
+  const { showToast } = useToast();
+  return <DeployCredentialModal
+    {...props}
+    projectId={props.projectId ?? null}
+    deployTarget={props.deployTarget}
+    buildStrategy={props.buildStrategy}
+    installUrl={installUrl ?? null}
+    selfHosted={selfHosted}
+    ghCliAvailable={!!state.sources.ghCli.available}
+    onChoice={choice => {
+      props.onDismiss();
+      if (choice.kind === "build-local") { props.onBuildLocal(); props.onResolved?.(); }
+      else if (choice.kind === "install-app") props.onResolved?.();
+      else if (choice.kind === "connect-server-github" && props.serverId) openConnect(props.serverId, {
+        onConnected: props.onResolved ?? (() => showToast("GitHub connected — deploy again to continue.", "success", "GitHub")),
+      });
+    }}
+  />;
 }

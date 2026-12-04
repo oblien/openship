@@ -37,7 +37,7 @@ export async function inviteSignup(c: Context) {
   // router, so a future remount cannot accidentally expose it on SaaS.
   if (isSaasDeployment) return c.notFound();
 
-  const body = (await c.req.json().catch(() => ({}))) as {
+  const body = (await c.req.json()) as {
     invitationId?: unknown;
     name?: unknown;
     password?: unknown;

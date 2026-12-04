@@ -78,6 +78,7 @@
     "latest": "En son sürüm",
     "repository": "Depo",
     "notChecked": "Henüz kontrol edilmedi",
+    "unverified": "İmaj güncelleme durumu doğrulanamadı",
     "upToDate": "Güncel",
     "updateAvailable": "Güncelleme mevcut",
     "checkForUpdates": "Güncellemeleri kontrol et",
@@ -86,7 +87,8 @@
     "updateTo": "{version} sürümüne güncelle",
     "updating": "Güncelleniyor…",
     "updateFailed": "Güncelleme başarısız oldu",
-    "toastTitle": "Kaynak"
+    "toastTitle": "Kaynak",
+    "cliManaged": "Bu OpenShip kontrol panelidir — kendi kendini günceller. Yükseltmek için ana makinede \"openship update\" komutunu çalıştırın; burada değiştirilecek bir şey yoktur."
   },
   "appSettings": {
     "modeApp": "Uygulama ayarları",
@@ -109,6 +111,27 @@
     "unmanaged": "Bu uygulamanın henüz yapılandırılabilir bir ayarı yok."
   },
   "appInstall": {
+    "configurationLoading": "Uygulama yapılandırması yükleniyor…",
+    "catalogLoadFailed": "Uygulama ayrıntıları yüklenemedi. Yüklemeden önce yeniden deneyin.",
+    "routingLoadFailed": "Kaydedilmiş yönlendirme yüklenemedi. Yüklemeden önce yeniden deneyin.",
+    "retryConfiguration": "Yeniden dene",
+    "hostFitHint": "Devam edebilirsiniz. Bu makinede performans sınırlı olabilir.",
+    "cloudFitTitle": "Bu uygulama daha büyük bir Cloud planı gerektiriyor",
+    "upgradePlan": "Planı yükselt",
+    "checkingCapacity": "Kapasite kontrol ediliyor…",
+    "checkCapacityAgain": "Yeniden kontrol et",
+    "cloudFitUnavailable": "Kapasite kontrol edilemedi. Dağıtım sırasında yeniden kontrol edilecek.",
+    "withoutDomainsTitle": "Alan adları olmadan devam edilsin mi?",
+    "withoutDomainsBody": "Bu web uç noktalarına yalnızca yayınlanan bağlantı noktalarından erişilebilecek. Daha sonra projeden alan adları ekleyebilirsiniz.",
+    "withoutDomainsCloudBody": "Bu web uç noktalarının Cloud üzerinde herkese açık bir URL’si olmayacak. Bu uygulamadaki diğer hizmetler erişmeye devam edebilir. Daha sonra projeden alan adları ekleyebilirsiniz.",
+    "addDomains": "Alan adı ekle",
+    "continueWithoutDomains": "Alan adı olmadan devam et",
+    "generatedDomainsTitle": "Ücretsiz alan adları kullanılsın mı?",
+    "generatedDomainsBody": "Bu uç noktalar ücretsiz, herkese açık URL’ler alacak. Yüklemeden önce adlarını kendiniz seçebilirsiniz.",
+    "useGeneratedDomains": "Ücretsiz alan adları kullan",
+    "editDomains": "Alan adlarını düzenle",
+    "routePortCloudDesc": "Bu Cloud çalışma alanına özel. Herkese açık bir URL için alan adı ekleyin.",
+    "exposeTitle": "Alan adları ve yönlendirme",
     "install": "Kur",
     "installing": "Kuruluyor…",
     "advanced": "Gelişmiş dağıtım seçenekleri",
@@ -173,7 +196,7 @@
       "provider": "Sağlayıcı",
       "presets": {
         "custom": "Özel",
-        "ses": "Amazon SES",
+        "ses": "Amazon SES",
         "gmail": "Gmail",
         "fastmail": "Fastmail"
       },
@@ -192,7 +215,35 @@
       "deploying": "Dağıtılıyor…",
       "hostnameRequired": "Webmail adresini girin.",
       "hostsRequired": "Hem IMAP hem de SMTP sunucu adresini girin."
-    }
+    },
+    "nameLabel": "Ad",
+    "nameHint": "Bu uygulamanın OpenShip'te nasıl görüneceği.",
+    "showLogs": "Günlükleri göster",
+    "hideLogs": "Günlükleri gizle",
+    "deployLogs": "dağıtım günlükleri",
+    "needsTitle": "Gereksinimler",
+    "needsMemory": "{value} Bellek",
+    "needsCpu": "{value}",
+    "hostFitTitle": "Bu sunucu {app} için gerekenden daha küçük",
+    "hostFitMemory": "{needed} RAM gerekiyor — bu sunucuda {available} mevcut",
+    "hostFitCpu": "{needed} gerekiyor — bu sunucuda {available} mevcut",
+    "routePortLabel": "Yalnızca bağlantı noktası (etki alanı yok)",
+    "routePortDesc": "Ana makine adresi ve bağlantı noktasından erişilebilir — etki alanı veya Cloud gerekmez.",
+    "routeFreeLabel": "Ücretsiz alt etki alanı",
+    "routeFreeDesc": "OpenShip Cloud tarafından yönlendirilen, {domain} üzerinde ücretsiz bir alt etki alanı.",
+    "routeFreeNeedsCloud": "Ücretsiz bir alt etki alanı kullanmak için OpenShip Cloud'a bağlanın.",
+    "routeCustomLabel": "Kendi etki alanınız",
+    "routeCustomDesc": "Sahip olduğunuz bir etki alanını bu uygulamaya yönlendirin.",
+    "routeDomainLabel": "Etki alanı",
+    "routeDomainDesc": "Bir etki alanından erişin — ücretsiz bir alt etki alanı veya kendinize ait.",
+    "httpBadge": "Web",
+    "tcpBadge": "Veritabanı",
+    "tcpPublishLabel": "Bağlantı noktasını yayınla",
+    "tcpPublishDesc": "Harici araçların bağlanabilmesi için ana makinede yayınlayın.",
+    "tcpInternalLabel": "Yalnızca dahili",
+    "tcpInternalDesc": "Yalnızca bu uygulamadaki diğer hizmetler erişebilir.",
+    "tcpFirewallNote": "Dışarıdan bağlanmak için sunucu güvenlik duvarınızda {port} numaralı bağlantı noktasını açın.",
+    "desktopReachNote": "Masaüstünde localhost üzerinden açabilir — veya uzak bir sunucu için Sunucular → Bağlantı Noktaları bölümünden bağlantı noktasını iletebilirsiniz."
   },
   "advanced": {
     "projectInfo": {
@@ -228,7 +279,7 @@
     },
     "statusActive": "Aktif",
     "statusDisabled": "Pasif",
-    "hostedCloud": "Openship Bulut",
+    "hostedCloud": "OpenShip Bulut",
     "hostedServer": "Sunucu",
     "hostedLocal": "Yerel",
     "projectStatus": {
@@ -249,7 +300,7 @@
       "currentServer": "Mevcut sunucu",
       "migrate": "Taşı",
       "noOtherServers": "Bu projeyi taşımak için ikinci bir sunucu ekleyin.",
-      "cloudLater": "Sunucudan sunucuya. Openship Cloud'a veya oradan taşıma henüz desteklenmiyor.",
+      "cloudLater": "Bağlı veya yönetilen sunuculardaki Docker iş yükleri. Worker rolleri ve küme iş yükleri kendi dağıtım akışını kullanır.",
       "startFailed": "Taşıma başlatılamadı",
       "confirmTitle": "{project} projesini {server} sunucusuna taşı",
       "confirmSubtitle": "Taşımayı başlatana kadar hiçbir şey değişmez.",
@@ -262,11 +313,11 @@
       "intentMove": "Taşı",
       "intentCopy": "Çoğalt",
       "intentMoveHint": "Proje taşınır. Onayladığınızda konteynerleri ve volume'ları eski sunucudan silinir.",
-      "intentCopyHint": "Özgün proje çalışmaya devam eder. Yeni sunucuda, verinin bir kopyasıyla ikinci bir proje oluşur.",
+      "intentCopyHint": "Bağımsız veri ve ayarlara sahip ikinci bir proje oluşturulur. Kopyalar trafiği paylaşmaz ve eşitlenmez.",
       "confirmTitleCopy": "{project} projesini {server} sunucusuna çoğalt",
       "confirmStartCopy": "Çoğaltmayı başlat",
-      "downtimeNoteCopy": "Veriler kopyalanırken proje kısa süre çevrimdışı olur — düzgün kopyalanabilmesi için volume'ların durması gerekir. Kopyalama biter bitmez eski sunucuda yeniden başlar.",
-      "copyNoDomainsNote": "Kopya alan adı olmadan başlar — mevcut alan adları, onları sunan projede kalır.",
+      "downtimeNoteCopy": "Seçilen servisler veri kopyalanırken duraklar, kopya dağıtılmadan önce yeniden başlar. Saklanan veri yoksa asıl servis çalışmaya devam eder.",
+      "copyNoDomainsNote": "Kopya alan adı olmadan başlar. Alan adı eklemeden önce bağlantı ayarlarını inceleyin.",
       "fromLabel": "Kaynak",
       "toLabel": "Hedef",
       "modeLabel": "Mod",
@@ -275,7 +326,15 @@
       "scopeHintAll": "Tüm servisler ve verileri.",
       "scopeHintSome": "{count} servis — gerisi yalnızca özgün projede kalır.",
       "sourceServices": "{count} servis",
-      "runningStatus": "Sürüyor — {status}"
+      "runningStatus": "Sürüyor — {status}",
+      "copyName": "Kopya adı",
+      "retry": "Yeniden dene",
+      "loadingServices": "Servisler yükleniyor…",
+      "servicesFailed": "Servisler yüklenemedi.",
+      "singleApplication": "Uygulamanın tamamı kopyalanacak.",
+      "dependenciesRequired": "Bu bağımlılıkları kopyaya ekleyin: {services}.",
+      "selectService": "Çoğaltmak için en az bir mevcut servis seçin.",
+      "sameServerHint": "Adlandırılmış birimler ayrı kopyalanır ve ana makine portları yeniden atanır. Ana makine yolları farklı bir sunucu gerektirir."
     },
     "cache": {
       "title": "Docker Derleme Önbelleği",
@@ -297,7 +356,7 @@
       "anotherServer": "Başka bir sunucu",
       "targetLocal": "Yerel Bilgisayar",
       "targetServer": "Self-Hosted Sunucu",
-      "targetCloud": "Openship Bulut"
+      "targetCloud": "OpenShip Bulut"
     },
     "danger": {
       "title": "Tehlikeli Bölge",
@@ -346,6 +405,10 @@
         "failed": "Dahili ana bilgisayar adı güncellenemedi",
         "invalid": "En az bir harf veya rakam girin"
       }
+    },
+    "export": {
+      "title": "Projeyi dışa aktar",
+      "description": "Tüm proje ayarlarını, ortam değişkenlerini ve kimlik bilgilerini düz JSON olarak indirin."
     }
   },
   "routeRules": {
@@ -462,7 +525,7 @@
   "build": {
     "edit": "Düzenle",
     "webmail": {
-      "title": "Openship tarafından yönetilmektedir",
+      "title": "OpenShip tarafından yönetilmektedir",
       "description": "Webmail sabit bir derleme ve başlatma hattı kullanır — yükleme, derleme ve çalıştırma komutları yapılandırılamaz. Güncellemeleri almak için e-posta genel bakışından yeniden dağıtın."
     },
     "services": {
@@ -477,7 +540,7 @@
     },
     "runtime": {
       "title": "Çalışma zamanı yapılandırması",
-      "description": "Salt okunur. Dağıtım sihirbazı aracılığıyla düzenleyin, böylece her değişiklik yeni bir sürüm olarak yayınlansın.",
+      "description": "Yapılandırmayı buradan kaydedin. Değişiklikler bir sonraki dağıtımda uygulanır.",
       "framework": "Framework",
       "packageManager": "Paket yöneticisi",
       "runtimeIsolation": "Çalışma zamanı izolasyonu",
@@ -493,7 +556,11 @@
       "modeSandboxed": "Korumalı Alan (konteyner)",
       "modeDirect": "Doğrudan (ana makine süreci)",
       "modeDefault": "Varsayılan (dağıtımda çözümlenir)",
-      "modeStatic": "Yok — statik dosya olarak sunulur"
+      "modeStatic": "Yok — statik dosya olarak sunulur",
+      "saved": "Yapılandırma kaydedildi. Değişiklikleri uygulamak için dağıtım yapın.",
+      "saveFailed": "Yapılandırma kaydedilemedi. Değişiklikleriniz formda korunuyor.",
+      "projectSettingsHint": "Paylaşılan ortam ve kaynak sınırları proje ayarlarından yönetilir.",
+      "invalidPort": "1 ile 65535 arasında bir bağlantı noktası girin."
     },
     "storage": {
       "title": "Kalıcı depolama",
@@ -533,8 +600,9 @@
       "appliesOnDeploy": "Bir sonraki dağıtımda uygulanır."
     },
     "env": {
-      "title": "Proje ortamı (derleme ve ortak çalışma zamanı)",
-      "description": "İmaj derlemelerinde ve ortak çalışma zamanı girdisi olarak kullanılır. Çalışma zamanında Compose ve servise özel değerler önceliklidir. Gizli değerler maskeli kalır.",
+      "title": "Proje ortamı",
+      "sharedTitle": "Paylaşılan proje ortamı",
+      "description": "İmaj derlemeleri ve çalışma zamanı için paylaşılan varsayılan değerler. Hizmet değerleri önceliklidir. Gizli değerler maskelenir.",
       "edit": "Düzenle"
     }
   },
@@ -542,6 +610,8 @@
     "cancel": "İptal",
     "saveChanges": "Değişiklikleri kaydet",
     "close": "Kapat",
+    "rebuildTitle": "Yeniden derle ve dağıt",
+    "rebuildText": "Kaydedildi. Bu ortam değişkenlerini uygulamak için uygulamayı yeniden derleyin.",
     "applyTitle": "Yeniden derleme olmadan uygula",
     "applyText": "Kaydedildi. Çalışma zamanı değişikliklerini uygulamak için yeniden başlatın. İmaj derlenirken kullanılan değerler için yeniden derleyip dağıtın.",
     "applyButton": "Uygula (yeniden başlat, derleme yok)",
@@ -576,21 +646,28 @@
     "linkedManaged": "{app} üzerinden",
     "linkedTitle": "Bağlı entegrasyon",
     "linkedBody": "Bu değer {app} bağlantısından gelir. Bunu o uygulamadan yönetin — buradaki değişiklikler kalıcı olmaz.",
-    "unlink": "Bağlantıyı kaldır"
+    "unlink": "Bağlantıyı kaldır",
+    "reload": "Kaydedilen değerleri yeniden yükle",
+    "buildHint": "Derleme sırasında kullanılan değerleri uygulamak için yeniden derleyip dağıtın.",
+    "runtimeHint": "Uygula, kayıtlı çalışma zamanı değerlerini kullanır ve yeniden derlemeden yeniden başlatır. Derleme değerleri için yeniden derleyin.",
+    "sharedHint": "Bu değişkenler projenin servisleriyle paylaşılır. Uygulamak, etkilenen servisleri yeniden başlatabilir.",
+    "firstDeployHint": "Kaydedilen değişkenler ilk dağıtımda kullanılacak.",
+    "applyProject": "Projeye uygula",
+    "updateStarted": "Ortam güncellemesi başlatıldı. İlerlemeyi Dağıtımlar bölümünden izleyin."
   },
   "gitInfo": {
     "autoDeploy": "Otomatik dağıtım"
   },
   "git": {
     "connectFirst": {
-      "title": "Önce GitHub'a bağlanın",
-      "description": "Bu projeye bir depo bağlamak için GitHub hesabınızı bağlayın.",
+      "title": "Önce {provider}'a bağlanın",
+      "description": "Bu projeye bir depo bağlamak için {provider} hesabınızı bağlayın.",
       "connecting": "Bağlanılıyor…",
-      "connect": "GitHub'a Bağlan"
+      "connect": "{provider}'a Bağlan"
     },
     "link": {
       "title": "Bir Depo Bağlayın",
-      "description": "Webhook tetiklemeli dağıtımları etkinleştirmek için bir GitHub deposu bağlayın.",
+      "description": "Webhook tetiklemeli dağıtımları etkinleştirmek için bir {provider} deposu bağlayın.",
       "select": "Depo Seç"
     },
     "picker": {
@@ -606,13 +683,19 @@
     "webhookBanner": {
       "summary": "Herkese açık uç nokta gerekli",
       "title": "Otomatik dağıtımı etkinleştirin",
-      "description": "Otomatik dağıtım doğrudan bir webhook uç noktasına ihtiyaç duyar. Bu Openship API'sini herkese açık bir URL'de kullanıma sunun veya doğrudan teslimat için doğrulanmış bir webhook alan adı yapılandırın."
+      "description": "Otomatik dağıtım doğrudan bir webhook uç noktasına ihtiyaç duyar. Bu OpenShip API'sini herkese açık bir URL'de kullanıma sunun veya doğrudan teslimat için doğrulanmış bir webhook alan adı yapılandırın."
     },
     "source": {
       "title": "Kaynak Depo",
       "description": "Git entegrasyonu, dağıtım tetikleyicileri ve depo sağlığı",
       "repository": "Depo",
       "open": "Aç"
+    },
+    "branch": {
+      "label": "Dağıtım dalı",
+      "description": "Bu ortamın sonraki dağıtımlarında kullanılır. Kaydetmek uygulamayı yeniden dağıtmaz.",
+      "saved": "Dağıtım dalı kaydedildi",
+      "saveFailed": "Dağıtım dalı kaydedilemedi"
     },
     "webhookEndpoint": {
       "title": "Webhook Uç Noktası",
@@ -621,6 +704,11 @@
       "updating": "Güncelleniyor...",
       "select": "Alan adı seçin...",
       "clear": "Seçimi temizle"
+    },
+    "buildQueue": {
+      "label": "Eski derlemeleri iptal et",
+      "description": "Yalnızca bekleyen en son push saklanır. Etkinleştirildiğinde yeni bir push, sürüm adımları başlamadan önce eski otomatik derlemeyi de iptal eder. Manuel dağıtımlar ve geri almalar korunur.",
+      "saveFailed": "Derleme iptal tercihi kaydedilemedi"
     },
     "autoDeployCard": {
       "title": "Otomatik Dağıtım",
@@ -636,7 +724,7 @@
       "active": "Aktif",
       "inactive": "Pasif",
       "descDirect": "Olaylar {domain} üzerinden doğrudan teslim edilir",
-      "descActive": "Depo olayları Openship'e ulaşıyor",
+      "descActive": "Depo olayları OpenShip'e ulaşıyor",
       "descInactive": "Webhook yapılandırılmadı veya yanıt vermiyor"
     },
     "rollbackStrategy": {
@@ -661,13 +749,15 @@
       "increaseAria": "Geri alma geçmişini artır",
       "sizeEach": "paylaşılan katmanlar dahil imaj başına ~{size}",
       "diskFree": "{size} boş",
-      "autoBadge": "otomatik boyutlandırıldı",
+      "autoBadge": "Otomatik",
       "manualBadge": "elle ayarlandı",
       "kindFiles": "diskteki üretilmiş dosyalar",
       "kindImages": "sunucudaki imajlar",
       "descGitFiles": "Son sürümlerin dosyaları her durumda saklanır, böylece geri alma derlemeyi atlayabilir.",
       "retentionHint": "Hızlı geri dönüş için son dağıtımların çıktılarını saklayın.",
       "retentionDescription": "Saklanacak önceki sürümlerin en yüksek sayısıdır. Etkin ve sabitlenmiş sürümler bu sınıra dahil değildir. Eski çıktılar silinir; dağıtım geçmişi korunur. Yalnızca etkin ve sabitlenmiş sürümleri saklamak için 0 olarak ayarlayın.",
+      "automaticValue": "En fazla {count} sürüm",
+      "automaticDescription": "Varsayılan geçmiş sınırına kadar saklar. Disk alanı azaldığında yeniden oluşturulabilen çıktılar daha erken kaldırılabilir. Etkin ve sabitlenmiş sürümler sınıra dahil değildir. Commit ve yapılandırma geçmişi korunur; geri alma yeniden derleme gerektirebilir.",
       "defaultBadge": "örnek varsayılanı",
       "loadFailed": "Geri alma ayarları yüklenemedi."
     },
@@ -732,7 +822,7 @@
   },
   "resources": {
     "title": "Makine gücü",
-    "description": "Bu projenin konteynerleri için CPU ve bellek sınırları.",
+    "description": "Projeler bu sunucuyu paylaşır. Yalnızca gerekirse CPU veya bellek sınırı ekleyin.",
     "loading": "Hedef makine okunuyor…",
     "unavailable": "Makine gücü kullanılamıyor",
     "loadFailed": "Makine gücü yüklenemedi",
@@ -742,9 +832,9 @@
     "appliesOnNextDeploy": "Sınırlar konteyner yeniden oluşturulduğunda uygulanır — değişikliğin etkili olması için yeniden dağıtın.",
     "tiers": {
       "unlimited": {
-        "name": "Sınır yok",
-        "description": "Makinenin tamamını kullan (varsayılan)",
-        "spec": "Makine kapasitesi"
+        "name": "Tam kapasite",
+        "description": "Sunucunun kullanılabilir CPU ve RAM kapasitesini kullan (varsayılan)",
+        "spec": "Diğer projelerle paylaşılır"
       },
       "micro": {
         "name": "Micro",
@@ -786,6 +876,10 @@
       "updated": "Makine gücü güncellendi",
       "updateFailed": "Makine gücü güncellenemedi",
       "invalidValues": "CPU ve bellek 0 veya pozitif bir sayı olmalıdır"
+    },
+    "customized": {
+      "name": "Özelleştirilmiş",
+      "description": "Hazır ayar seçin veya kendi sınırlarınızı belirleyin"
     }
   },
   "sleep": {
@@ -838,7 +932,12 @@
     "linkedTitleOne": "{count} proje bu uygulamaya bağlı",
     "linkedTitleOther": "{count} proje bu uygulamaya bağlı",
     "linkedNote": "Verileri dokunulmadan çalışmaya devam eder — yalnızca bu bağlantıyı kaybederler. Uygulamak için yeniden dağıtın.",
-    "linkedNoteRecordOnly": "Çalışmaya devam ederler, ama bağlantı kayıtla birlikte gider — uygulamayı sonra yeniden içe aktarmak onu geri getirmez."
+    "linkedNoteRecordOnly": "Çalışmaya devam ederler, ama bağlantı kayıtla birlikte gider — uygulamayı sonra yeniden içe aktarmak onu geri getirmez.",
+    "recordOnlyLabel": "Yalnızca OpenShip'ten kaldır",
+    "recordOnlyDesc": "Uygulamayı ve verilerini sunucunuzda çalışır durumda tutar — yalnızca OpenShip kaydı kaldırılır. Daha sonra tekrar içe aktarabilirsiniz.",
+    "recordOnlyReversible": "Geri alınabilir — uygulama sunucunuzda kalır.",
+    "recordOnlyNote": "Sunucudaki hiçbir şeye dokunulmaz — uygulama verileriyle çalışmaya devam eder. Yalnızca OpenShip'in kaydı kaldırılır ve daha sonra tekrar içe aktarılabilir.",
+    "confirmRecordOnly": "Kaydı kaldır"
   },
   "routing": {
     "title": "Yönlendirme",
@@ -870,13 +969,14 @@
       "error": "Hata",
       "inactive": "Pasif",
       "external": "Harici TLS",
-      "manual": "Manuel sertifika"
+      "manual": "Manuel sertifika",
+      "unknown": "Bilinmiyor"
     },
     "typeCustom": "Özel alan adı",
     "typeFree": "Ücretsiz alt alan adı",
     "primaryDomainTitle": "Birincil alan adı",
     "domainNTitle": "Alan adı {n}",
-    "portLabel": "Port {port}",
+    "portLabel": "Port: {port}",
     "noPortSelected": "Port seçilmedi",
     "meta": {
       "accessTitle": "Erişim URL'si",
@@ -919,7 +1019,7 @@
       "includeWwwDesc": "Ayrıca www.{domain} için de kayıtlar oluştur",
       "includeWwwFallback": "alanadiniz.com",
       "externalIngress": "Harici trafik girişi ve TLS",
-      "externalIngressDesc": "TLS ters proxy’nizde (Cloudflare Tunnel, Nginx Proxy Manager veya yük dengeleyici) sonlandırılır. Alan adının bu sunucuya yönlenmesi gerekmez ve Openship sertifika düzenlemez.",
+      "externalIngressDesc": "TLS ters proxy’nizde (Cloudflare Tunnel, Nginx Proxy Manager veya yük dengeleyici) sonlandırılır. Alan adının bu sunucuya yönlenmesi gerekmez ve OpenShip sertifika düzenlemez.",
       "dnsChallenge": "DNS-01 doğrulamasını kullan",
       "dnsChallengeDesc": "Bir DNS sağlayıcısı veya geçici TXT kaydı ile doğrulayın. Port 80 kullanılamadığında yararlıdır.",
       "dnsChallengeWildcardDesc": "Joker alan adı için HTTPS kurulumunda gereklidir. Bağlı bir DNS sağlayıcısı kullanın veya HTTPS kurulumu sırasında geçici bir TXT kaydı ekleyin.",
@@ -1085,10 +1185,11 @@
         "deployment": "Bu rota dağıtım bekliyor. Uygulamak için projeyi dağıtın.",
         "disabled": "Bu proje veya hizmet devre dışı. Rotayı kontrol etmeden önce etkinleştirin.",
         "removing": "Bu alan adı kaldırılıyor. Planlanmış doğrulama yok.",
-        "manual_certificate": "Bu alan adı yüklenmiş bir sertifika kullanıyor. Geçerli bir yenisini yükleyip tekrar kontrol edin. Openship bunu otomatik yenilemez.",
-        "managed_certificate": "TLS, harici vekil sunucunuz veya Openship Cloud tarafından yönetiliyor. Sağlayıcının yapılandırmasını kontrol edin.",
+        "manual_certificate": "Bu alan adı yüklenmiş bir sertifika kullanıyor. Geçerli bir yenisini yükleyip tekrar kontrol edin. OpenShip bunu otomatik yenilemez.",
+        "managed_certificate": "TLS, harici vekil sunucunuz veya OpenShip Cloud tarafından yönetiliyor. Sağlayıcının yapılandırmasını kontrol edin.",
         "route_missing": "Yapılandırılmış bu rota henüz uygulanmadı. Uygulamak için yönlendirmeyi yeniden deneyin. Otomatik yönlendirme denemesi planlanmamış.",
-        "manual_dns": "Bu sertifika manuel TXT doğrulaması kullanıyor. Yeni bir TXT kaydını onaylamak için HTTPS kurulumunu açın veya otomatik yenileme için bağlı bir DNS sağlayıcısı seçin."
+        "manual_dns": "Bu sertifika manuel TXT doğrulaması kullanıyor. Yeni bir TXT kaydını onaylamak için HTTPS kurulumunu açın veya otomatik yenileme için bağlı bir DNS sağlayıcısı seçin.",
+        "managed_owner": "Bu ana makine adı ve sertifikası, sahibi olan hizmet tarafından yönetilir. O hizmetin alan adı ayarlarını kontrol edin."
       }
     },
     "wildcard": {
@@ -1097,8 +1198,8 @@
       "notice": "Joker alan adı için HTTPS, DNS doğrulaması gerektirir. Kaydettikten sonra bir DNS sağlayıcısı bağlayın veya HTTPS kurulumundaki TXT kaydını ekleyin.",
       "automatic": "Otomatik sağlayıcı",
       "manual": "Manuel TXT",
-      "automaticHint": "Sertifika doğrulama kayıtları oluşturmak ve HTTPS'i otomatik yenilemek için Ayarlar → DNS bölümünden Cloudflare'i bağlayın.",
-      "manualHint": "DNS sağlayıcınızda geçici bir TXT kaydı ekleyin. Her yenileme yeni bir TXT kaydı gerektirir; Openship yenileme zamanını gösterecektir.",
+      "automaticHint": "Sertifika doğrulama kayıtları oluşturmak ve HTTPS'i otomatik yenilemek için Ayarlar → Kimlik bilgileri bölümünden bir DNS sağlayıcısı bağlayın.",
+      "manualHint": "DNS sağlayıcınızda geçici bir TXT kaydı ekleyin. Her yenileme yeni bir TXT kaydı gerektirir; OpenShip yenileme zamanını gösterecektir.",
       "routing": "1. Alan adını bu sunucuya yönlendirin",
       "certificate": "2. HTTPS'i etkinleştirin",
       "startAutomatic": "HTTPS'i otomatik etkinleştir",
@@ -1127,6 +1228,12 @@
         "cancelled": "Doğrulama iptal edildi",
         "expired": "TXT doğrulamasının süresi doldu"
       }
+    },
+    "removeRoute": {
+      "title": "Rotayı kaldır",
+      "description": "Uygulama çalışmaya devam eder — yalnızca bu rota ve edge kaydı kaldırılır. İstediğiniz zaman tekrar ekleyebilirsiniz.",
+      "confirm": "Rotayı kaldır",
+      "removing": "Kaldırılıyor…"
     }
   },
   "serviceEnvironment": {
@@ -1136,5 +1243,214 @@
     "buildArguments": "Derleme argümanları Compose dosyasında veya kaynak yapılandırmasında tanımlanır ve yeniden derleme gerektirir.",
     "projectLink": "Ortak proje ortamını düzenle",
     "loadFailed": "Geçersiz kılmaları denetlemek için proje değişkenlerinin adları yüklenemedi."
+  },
+  "cloudStaticHosting": {
+    "title": "Statik barındırma",
+    "description": "Derlenen dosyaların nereden sunulacağını seçin.",
+    "pages": "Cloud Pages (varsayılan)",
+    "pagesDescription": "Çalışan bir uygulama konteyneri olmadan dosyaları Cloud uç ağında yayınlayın.",
+    "server": "Yönetilen sunucu",
+    "serverDescription": "Dosyaları yönetilen sunucunuzdaki bir nginx konteynerinden sunun.",
+    "nextDeploy": "Kaydedilen barındırma değişiklikleri bir sonraki dağıtımda uygulanır."
+  },
+  "deploymentChecks": {
+    "title": "GitHub dağıtım kontrolleri",
+    "description": "Dağıtım ve hizmet sonuçlarını dağıtılan commit üzerinde gösterin.",
+    "customize": "Kontrolleri özelleştir",
+    "deployment": "Dağıtım sonucu",
+    "services": "Yeniler dahil tüm hizmetler",
+    "selectedServices": "Hizmetleri seç",
+    "includeErrors": "Hata ayrıntılarını dahil et",
+    "errorsHint": "Hassas veriler gizlenmiş hata özetleri, bu depoyu okuyabilen kişilerle paylaşılır.",
+    "emptySelection": "En az bir kontrol seçin veya raporlamayı kapatın.",
+    "connectionHint": "Checks yazma iznine sahip bir GitHub App gerektirir.",
+    "connection": "GitHub bağlantısı",
+    "deliveryFailed": "Kontroller iletilemedi",
+    "saveFailed": "GitHub kontrol ayarları kaydedilemedi."
+  },
+  "runtimeUpdates": {
+    "options": "Yeniden dağıtım seçenekleri",
+    "refresh": "İmajları yenile ve yeniden dağıt",
+    "refreshing": "İmajlar yenileniyor…",
+    "check": "İmaj güncellemelerini denetle",
+    "title": "İmaj güncellemeleri",
+    "failed": "İmaj yenileme başlatılamadı.",
+    "uncertain": "İstek zaman aşımına uğradı. Yeniden denemeden önce dağıtım geçmişini kontrol edin.",
+    "available": "İmaj güncellemeleri mevcut",
+    "current": "İmaj özetleri kayıt defterinde son gözlenen özetlerle eşleşiyor.",
+    "checkUnavailable": "Karşılaştırma için kayıtlı özetler ve kayıt deposuna erişim gerekir.",
+    "checkFailed": "İmaj güncellemeleri denetlenemedi.",
+    "pinned": "İmajlar özetle sabitlenmiş. Güncellemek için yapılandırılan referansı düzenleyin."
+  },
+  "securityAdvisories": {
+    "applyPatch": "Güvenlik yamasını uygula",
+    "runtimePatchDescription": "{runtime} {current} → {target}. Çalışma zamanı ve derleme imajlarını sonraki dağıtımlar için kaydeder.",
+    "bunRuntimePatchDescription": "Seçilen Bun sürümü bağımlılık kurulumunda da kullanılır ve depoda sabitlenen sürümün yerini alır.",
+    "checksEnabled": "Güvenlik duyurularını kontrol et",
+    "checksDescription": "Kapatıldığında bu çalışma alanındaki çalışma zamanı ve ana makine kontrolleri, yeni uyarılar ve yama işlemleri duraklatılır. Veriler ve proje güncelleme onayları korunur.",
+    "checksDisabled": "Bu çalışma alanında güvenlik kontrolleri kapalı.",
+    "manageChecks": "Güvenlik denetimlerini yönet",
+    "retrySettings": "Tekrar dene",
+    "bannerSettings": "Güvenlik bannerı ayarları",
+    "hideBanners": "Güvenlik bannerlarını gizle",
+    "showBanners": "Güvenlik bannerlarını göster",
+    "bannerDescription": "Bu tarayıcı ve çalışma alanında uygulama ve sunucu güvenlik bildirimlerini panonun üstünde göster. Kontroller ve bildirim kanalları ayrı yönetilir.",
+    "manualReviewRequired": "İnceleme gerekli",
+    "manualReviewDescription": "Bu uyarının geçerli olup olmadığını belirlemek için yönergeleri okuyun. Yalnızca koşulları mevcutsa değişiklik yapın.",
+    "manualReviewUnverified": "Geçerlilik doğrulanmadı. Uygulamanın etkilenip etkilenmediğini belirlemek için yapılandırma veya uygulama incelenmelidir.",
+    "openRuntimeConfiguration": "Çalışma ortamı ayarlarını incele",
+    "severity": {
+      "critical": "Kritik",
+      "high": "Yüksek",
+      "moderate": "Orta",
+      "low": "Düşük"
+    },
+    "sourceRedeployRequired": "Çalışma ortamını yenilemeden önce bu uygulamayı kayıtlı kaynak kodundan yeniden derleyin. Mevcut imajın doğrulanmış bir kaynak revizyonu yok. Kaynaktan yeniden dağıtım daha yeni kod içerebilir; Dağıtımlar bölümünde inceleyin, ardından bu güvenlik duyurusunu tekrar kontrol edin.",
+    "openSourceRedeploy": "Kaynaktan yeniden dağıtımı aç",
+    "reviewApps": "Etkilenen uygulamaları incele ({count})",
+    "pendingApps": "{count} uygulama için kontroller bekleniyor. Sonuçlar otomatik olarak görünecek.",
+    "checkAgain": "Tekrar kontrol et",
+    "checking": "Kontrol ediliyor…",
+    "title": "Güvenlik bildirimleri",
+    "unavailable": "Güvenlik kontrolleri kullanılamıyor veya güncel değil. Önceki bildirimler görünür kalır.",
+    "affected": "Bu çalışma alanında erişebildiğiniz uygulama ve sunucuların bulguları.",
+    "noMatches": "Kontrol edilen verilerle eşleşen bildirim yok. Bu, tam bir güvenlik açığı taraması değildir.",
+    "partial": "Bazı çalışma ortamları kontrol edilemedi.",
+    "guidance": "Bildirimi oku",
+    "automatic": "Doğrulanmış güvenlik yamalarını otomatik güncelle",
+    "automaticDescription": "Varsayılan olarak kapalıdır. Yalnızca mevcut etiketinde imzalı düzeltme bulunan imaj servisleri otomatik güncellenir. Kaynak derlemeleri, sabitlenmiş imajlar ve sürüm değişiklikleri inceleme gerektirir. Normal dağıtım ve sağlık kontrolleri geçerlidir.",
+    "notifications": "Güvenlik bildirimleri kanallarda varsayılan olarak açıktır. Her kanalı Ayarlar → Bildirimler bölümünden yönetebilirsiniz.",
+    "publicFeed": "Herkese açık akışı gör",
+    "checked": "Kanıtlar kontrol edildi",
+    "possible": "İmaj etiketi eşleşiyor; dağıtılan sürüm doğrulanmalı.",
+    "tab": "Güvenlik",
+    "monitoring": "İzlemede görüntüle",
+    "persistent": "Etkin bulgular, bildirim kapatıldıktan sonra da burada kalır.",
+    "otherApps": "Diğer uygulamalar ({count})",
+    "details": "Ayrıntılar ve öneriler",
+    "refreshFailed": "Güvenlik güncellemesi başarısız oldu. Yeniden denemeden önce dağıtımı inceleyin.",
+    "refreshAwaitingActions": "Güncellemeye devam etmek için bekleyen dağıtım işlemlerini inceleyin.",
+    "refreshInProgress": "Güvenlik güncellemesi sürüyor. Uyarı çözülmüş sayılmadan önce çalışma ortamı doğrulanacak.",
+    "viewRefresh": "Güncellemeyi görüntüle"
+  },
+  "hostSecurity": {
+    "title": "Sunucu güvenliği",
+    "reviewPatch": "Yamayı incele",
+    "applyPatch": "İncelenen yamayı uygula",
+    "patchDetails": "Sunucu yamasını incele",
+    "interruption": "Listelenen paketler yüklenir ve hizmetler yeniden başlayabilir. Tüm değişiklikleri inceleyin. Çalışan hizmetlerin ayrıca elle yeniden başlatılması gerekebilir.",
+    "rebootRequired": "Yeniden başlatma gerekli. Ardından çalışan çekirdek kontrol edilmelidir.",
+    "manual": "Elle inceleme gerekiyor",
+    "runs": "Çalıştırmalar",
+    "noRuns": "Henüz güvenlik yaması çalıştırılmadı.",
+    "scanTask": "Güvenlik duyurusu inceleme görevi",
+    "scanHint": "Kayıtlı zamanlamaya göre çalışır. Sonuçların süresi dolar; başarısız kontroller artan aralıklarla yeniden denenir.",
+    "schedulerPaused": "Zamanlanmış incelemeler duraklatıldı.",
+    "checkPending": "Kontrol bekleniyor. Önbellekteki veriler güncel olmayabilir.",
+    "verified": "Sürüm kontrolü başarılı",
+    "needsReview": "İnceleme gerekiyor",
+    "nextCheck": "Sonraki inceleme",
+    "notSupported": "Ana makine yamaları müşterinin yönettiği Ubuntu sunucularında kullanılabilir. Sağlayıcının yönettiği altyapının kendi bakım süreci vardır.",
+    "package": "Paket",
+    "current": "Yüklü",
+    "target": "Planlanan sürüm",
+    "reviewResources": "Etkilenen kaynakları incele ({count})",
+    "openRuns": "Sunucu çalıştırmalarını aç",
+    "lastRun": "Son inceleme",
+    "appOpen": "OpenShip açıkken çalışır.",
+    "scanStates": {
+      "pending": "Bekliyor",
+      "running": "Çalışıyor",
+      "completed": "Tamamlandı",
+      "partial": "Kısmen kontrol edildi",
+      "interrupted": "Kesintiye uğradı"
+    },
+    "reviewReboot": "Yeniden başlatmayı incele",
+    "applyReboot": "Yeniden başlatmayı zamanla",
+    "rebooting": "Yeniden başlatma zamanlandı; çekirdek doğrulaması bekleniyor",
+    "rebootInterruption": "Sunucu bir dakika içinde yeniden başlatılır ve tüm iş yükleri kesintiye uğrar. OpenShip, bağlantı yeniden kurulduğunda çalışan çekirdeği doğrular."
+  },
+  "sourceImageUpdate": {
+    "github_access_required": "GitHub bağlantınızda bu depo için Contents ve Pull requests okuma/yazma erişimi verin. Güncellenen uygulama izinlerini bir sahibin onaylaması gerekebilir.",
+    "workspace_access_required": "Çalışma alanı sahibinden bu projeye ve kaynak dosyaya yazma erişimi isteyin.",
+    "repository_read_only": "Bu depo arşivlenmiş veya devre dışı. PR oluşturmadan önce GitHub’da güncelleyin.",
+    "manageConnection": "GitHub bağlantısını yönet",
+    "checkAccess": "Erişimi yeniden kontrol et",
+    "finishPr": "PR’ı GitHub’da tamamla",
+    "open": "İmaj güncellemesi öner",
+    "title": "Kaynakta imajı güncelle",
+    "hint": "Dockerfile ve Compose imajları deponuzda tanımlanır. Kaynak değişikliğini inceleyin ve taslak pull request oluşturun.",
+    "noRepository": "Bu proje için bağlı bir GitHub deposu ve dağıtım dalı gerekir. İmajı kaynağında değiştirin ve güncel sürümü dağıtın.",
+    "file": "Kaynak dosyası",
+    "format": "Dosya biçimi",
+    "browse": "Depoya göz at",
+    "load": "İmajları oku",
+    "reference": "İmaj referansı",
+    "image": "Yeni imaj",
+    "preview": "Değişikliği incele",
+    "diff": "Kaynak farkı",
+    "review": "Birleştirmeden önce uyumluluğu ve CI sonuçlarını kontrol edin. Tek bir referans değişir; diğer aşamalar ve bağımlılıklar ayrı değişiklikler gerektirebilir. Bu işlem dağıtım başlatmaz.",
+    "createPr": "Taslak PR oluştur",
+    "viewPr": "Pull request aç",
+    "created": "İncelenen PR’ı birleştirip commit’ini normal dağıtım akışınızla dağıtın. Uyarının giderildiğini doğrulamak için dağıtılan çalışma ortamını yeniden kontrol edin.",
+    "manual": "Düzenlenebilir doğrudan imaj referansı bulunamadı. Değişkenleri, devralınan imajları veya özel derleme mantığını güncellemek için kaynak dosyasını açın.",
+    "working": "İşleniyor…",
+    "failed": "Kaynak güncellemesi hazırlanamadı."
+  },
+  "responseRoutes": {
+    "empty": "Henüz sanal rota yok",
+    "title": "Sanal rotalar",
+    "description": "Bu alan adındaki bir yolda doğrudan edge üzerinden içerik döndürün.",
+    "add": "Rota ekle",
+    "edit": "Rotayı düzenle",
+    "staticResponse": "Statik yanıt",
+    "loading": "Rotalar yükleniyor",
+    "loadFailed": "Sanal rotalar yüklenemedi.",
+    "retry": "Yeniden dene",
+    "saveFailed": "Rota kaydedilemedi.",
+    "duplicateHeader": "Her yanıt başlığının adı benzersiz olmalıdır.",
+    "enabled": "Etkin",
+    "disabled": "Devre dışı",
+    "enable": "Etkinleştir",
+    "disable": "Devre dışı bırak",
+    "remove": "Kaldır",
+    "removeHint": "Bu yanıt kaldırılsın mı? İstekler alan adının kalan rotalarını kullanır.",
+    "cancel": "İptal",
+    "close": "Kapat",
+    "path": "Yol",
+    "match": "Eşleşme",
+    "exact": "Tam yol",
+    "prefix": "Yol öneki",
+    "exactHint": "Yalnızca bu yolla eşleşir. Sorgu parametreleri yok sayılır.",
+    "prefixHint": "Bu yol ve alt yollarıyla eşleşir. En özel yol önceliklidir.",
+    "status": "Durum kodu",
+    "contentType": "İçerik türü",
+    "plainText": "Düz metin",
+    "custom": "Özel",
+    "customContentType": "Özel içerik türü",
+    "body": "Yanıt gövdesi",
+    "bodyPlaceholder": "Döndürülecek içeriği girin…",
+    "bodyHint": "İçerik olduğu gibi döndürülür. En fazla 64 KiB.",
+    "headers": "Yanıt başlıkları",
+    "addHeader": "Başlık ekle",
+    "headerName": "Başlık adı",
+    "headerValue": "Başlık değeri",
+    "removeHeader": "Başlığı kaldır",
+    "methods": "İstek yöntemleri",
+    "methodsHint": "Virgülle ayrılmış yöntemler. Tüm yöntemler için boş bırakın. GET, HEAD yöntemini içerir.",
+    "preview": "Yanıt önizlemesi",
+    "applyHint": "Uygulamayı yeniden dağıtmadan uygulanır.",
+    "save": "Yanıtı kaydet",
+    "saved": "Kaydedildi ve edge üzerinde uygulandı.",
+    "pending": "Kaydedildi. Edge uygulaması bekliyor. Edge'i güncelleyin veya yeniden bağlayın, ardından yönlendirmeyi yeniden deneyin.",
+    "bytes": "bayt",
+    "emptyBodyHint": "Bu durum kodu boş bir yanıt gövdesi gerektirir.",
+    "headersHint": "Önbellek, CORS veya diğer yanıt başlıklarını ekleyin."
+  },
+  "icon": {
+    "change": "Simgeyi değiştir",
+    "label": "Proje simgesi URL’si",
+    "hint": "HTTP veya HTTPS resim URL’si kullanın. Varsayılan simgeyi kullanmak için URL’yi temizleyin.",
+    "reset": "Varsayılan simgeyi kullan"
   }
 }

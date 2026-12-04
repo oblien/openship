@@ -1,6 +1,8 @@
 import type { IconName } from "@repo/ui/icons";
+import type { ComposeChanges } from "@repo/contracts";
 import type { Terminal } from "@xterm/xterm";
 import type { FrameworkId, EnvironmentVariable } from "@/components/import-project/types";
+import type { RouteProtectionDraft } from "@/components/routing/RouteProtectionButton";
 import type { PrepareComposeService, PrepareSingleAppCandidate } from "@/lib/api/deploy";
 import {
   getBuildImage,
@@ -14,6 +16,7 @@ import {
   type StackId,
   type RoutingConfig,
   type OpenshipReadiness,
+  type PortCheckResult,
   type ResourceTier as CoreResourceTier,
 } from "@repo/core";
 import type { BuildLog } from "@/utils/deploymentPhaseDetector";
@@ -30,6 +33,9 @@ import { randomUUID } from "@/lib/random-uuid";
  * monorepoWorkspace install at the repo root.
  */
 export interface MonorepoAppConfig {
+  suggested?: boolean;
+  /** Public routing is separate from whether the app is deployed. */
+  exposed?: boolean;
   /** Stable identifier (defaults to rootDirectory). */
   id: string;
   /** Display name (last segment of rootDirectory, or package.json name). */
@@ -79,12 +85,14 @@ export interface Screenshot {
 
 /**
  * Compose-service shape as it travels through the dashboard's deployment
- * context. Aliased to PrepareComposeService (the API client's matching
- * type) so the two stay synchronized - same wire shape, one place to
- * change it. The dashboard's deployment context uses this name for
- * legacy reasons; new code should reach for PrepareComposeService.
+ * context. Source response fields stay synchronized with PrepareComposeService;
+ * endpoints are normalized to the UI shape with string ports and stable ids.
  */
-export type ComposeServiceInfo = PrepareComposeService;
+export type ComposeServiceInfo = Omit<PrepareComposeService, "publicEndpoints"> & {
+  publicEndpoints?: PublicEndpoint[];
+  /** UI-only draft of the same effective environment edited in the service panel. */
+  environmentDraft?: import("@/lib/service-environment-editor").ServiceEnvironmentDraft;
+};
 
 /**
  * Loosely-typed compose service as it arrives from any saved source — a DB
@@ -103,6 +111,8 @@ export type RawComposeService = {
   dockerfile?: string | null;
   buildArgs?: Record<string, string | null> | null;
   ports?: string[] | null;
+  /** Container ports from the compose file's `expose:` — not published to the host. */
+  expose?: string[] | null;
   dependsOn?: string[] | null;
   environment?: Record<string, string> | null;
   volumes?: string[] | null;
@@ -163,6 +173,7 @@ export function normalizeComposeService(raw: RawComposeService): ComposeServiceI
     dockerfile: raw.dockerfile ?? undefined,
     buildArgs: raw.buildArgs ?? undefined,
     ports: raw.ports ?? [],
+    expose: raw.expose ?? [],
     dependsOn: raw.dependsOn ?? [],
     environment: raw.environment ?? {},
     volumes: raw.volumes ?? [],
@@ -189,6 +200,8 @@ export function normalizeComposeService(raw: RawComposeService): ComposeServiceI
 }
 
 export interface PublicEndpoint {
+  /** In-memory only. Persisted through the dedicated write-only route-protection operation. */
+  protectionDraft?: RouteProtectionDraft;
   id: string;
   port: string;
   targetPath: string;
@@ -328,6 +341,7 @@ export interface DeploymentModeSnapshot {
   buildImage: string;
   buildStrategy: BuildStrategy;
   runtimeMode: RuntimeMode;
+  runtimeModeExplicit?: boolean;
   publicEndpoints: PublicEndpoint[];
   options: DeploymentOptions;
 }
@@ -343,12 +357,10 @@ export interface DeploymentModeSnapshots {
 
 /**
  * Resource tier IDs for Openship Cloud deploys — DERIVED from the one tier union
- * in @repo/core, which the backend provisioner reads too. `unlimited` is excluded
- * because a metered cloud workspace must be provisioned at a concrete size.
- * The picker's display specs come from the same core table (see
- * `CLOUD_RESOURCE_TIERS` in `DeployTargetStep.tsx`).
+ * in @repo/core. A managed server already has its purchased allocation, so
+ * `unlimited` lets a container use the host's available capacity, as on self-hosted.
  */
-export type CloudResourceTier = Exclude<CoreResourceTier, "unlimited">;
+export type CloudResourceTier = CoreResourceTier;
 
 /**
  * User-supplied resource values when `cloudResourceTier === "custom"`.
@@ -365,6 +377,8 @@ export interface CloudResourceCustom {
 }
 
 export interface DeploymentConfig {
+  /** Explicitly staged Actions links and future push deployment rules. */
+  actions?: Pick<import("@repo/contracts").ActionProjectPolicy, "mode" | "workflowIds" | "requiredWorkflowIds">;
   /** Existing deployable environment to update/deploy, when launched from a project page. */
   projectId?: string;
   /** One-click catalog app (repo-less services project). Deploys from its saved
@@ -376,6 +390,7 @@ export interface DeploymentConfig {
   projectName: string;
   repo: string;
   owner: string;
+  gitProvider?: string;
   /** Absolute path for local projects (mutually exclusive with owner/repo git source) */
   localPath?: string;
   /**
@@ -386,6 +401,8 @@ export interface DeploymentConfig {
    * redeploys re-read the same path.
    */
   composePath?: string;
+  composeRevision?: string;
+  composeChanges?: ComposeChanges;
   /** Folder-upload deploy: the upload session whose workspace/staging dir holds
    *  the source. Sent to buildAccess so the build adopts that uploaded source. */
   uploadSessionId?: string;
@@ -401,6 +418,8 @@ export interface DeploymentConfig {
    */
   rollbackWindow?: number | null;
   rollbackStrategy?: "git" | "snapshot";
+  /** Subscription-owned Cloud execution target. Immutable after project creation. */
+  workspaceId?: string;
   /** Which server to deploy to when deployTarget === "server" */
   serverId?: string;
   /**
@@ -414,11 +433,16 @@ export interface DeploymentConfig {
   serverName?: string;
   /** Runtime mode: "bare" (direct process) or "docker" (container-based) */
   runtimeMode: RuntimeMode;
+  /** Saved project, source declaration or user choice; automatic recommendations
+   * must never overwrite it when server capacity becomes available. */
+  runtimeModeExplicit?: boolean;
   projectType: ProjectType;
   framework: FrameworkId;
   detectedFramework: FrameworkId | null;
   packageManager: string;
   buildImage: string;
+  runtimeVersion?: string | null;
+  runtimeImage?: string | null;
   publicEndpoints: PublicEndpoint[];
   envVars: EnvironmentVariable[];
   /**
@@ -454,6 +478,7 @@ export interface DeploymentConfig {
   monorepoWorkspace?: MonorepoWorkspaceConfig;
   /** Routing config parsed from the repo's vercel.json; carried from prepare to
    *  project create so the backend persists + compiles it. Opaque passthrough. */
+  cloudStaticHosting?: "pages" | "server";
   routingConfig?: RoutingConfig | null;
   /**
    * Deploy-time readiness gate, set in the wizard's collapsed Health section and
@@ -462,8 +487,11 @@ export interface DeploymentConfig {
    * and nothing post-start can delay or veto it.
    */
   readiness?: OpenshipReadiness | null;
+  githubChecks?: import("@repo/core").GitHubDeploymentChecks | null;
   /** Ordered commands required before activating a single-app release. */
   releaseCommands?: string[] | null;
+  /** Runtime roles (workers, a scheduler) seeded from openship.json. Data only, no editor yet. */
+  roles?: import("@repo/core").StackRole[] | null;
   /**
    * What the scan's openship.json parse refused (#641). NOT a user setting — it's
    * a fresh observation of the repo, so it is never hydrated from the saved
@@ -471,14 +499,10 @@ export interface DeploymentConfig {
    */
   configDiagnostics?: { errors: string[]; warnings: string[]; wholeFile?: true };
   /**
-   * Resource tier picked for Openship Cloud deploys. Self-hosted servers
-   * inherit the host's capacity, so this field is meaningless for them
-   * — kept on the config (not nested under cloud) because operators
-   * sometimes preview the cost before picking the target. The backend
-   * is responsible for translating the tier into a real ResourceConfig
-   * (cpuCores/memoryMb/diskMb) and the corresponding billing line. See
-   * `CLOUD_RESOURCE_TIERS` in the deploy-target step for placeholder
-   * values; real numbers come from the pricing service later.
+   * Container resource tier for Cloud deployments. Presets come from
+   * @repo/core; custom values use cloudResourceCustom. The selection is
+   * independent of the managed server's subscription and is bounded by
+   * that server's capacity.
    */
   cloudResourceTier?: CloudResourceTier;
   /** Custom CPU/RAM/disk values, used only when cloudResourceTier === "custom". */
@@ -521,7 +545,7 @@ export const DEFAULT_CONFIG: DeploymentConfig = {
   branchesHasMore: false,
   services: [],
   serviceDeploymentMode: "single",
-  cloudResourceTier: "low",
+  cloudResourceTier: "unlimited",
   productionPortTouched: false,
   lastAutoDetectedEnvPort: null,
   options: {
@@ -611,16 +635,20 @@ export function resolveBuildImageForDeploymentMode(
 // importers are unchanged and client + server share one definition.
 export { servicesNeedCloud, endpointsNeedCloud as publicEndpointsNeedCloud } from "@repo/core";
 
-export function createPublicEndpoint(overrides: Partial<PublicEndpoint> = {}): PublicEndpoint {
+/** Keep UI ports as strings, including endpoints returned by source scans. */
+export function createPublicEndpoint(
+  overrides: Omit<Partial<PublicEndpoint>, "port"> & { port?: number | string | null } = {},
+): PublicEndpoint {
   return {
+    ...(overrides.protectionDraft ? { protectionDraft: overrides.protectionDraft } : {}),
     id: overrides.id ?? randomUUID(),
-    port: overrides.port ?? "",
+    port: overrides.port != null ? String(overrides.port) : "",
     targetPath: overrides.targetPath ?? "",
     ...(overrides.exact ? { exact: true } : {}),
     domain: overrides.domain ?? "",
     customDomain: overrides.customDomain ?? "",
     domainType: overrides.domainType ?? "free",
-    ...(overrides.redirectTo ? { redirectTo: overrides.redirectTo } : {}),
+    ...(overrides.redirectTo !== undefined ? { redirectTo: overrides.redirectTo } : {}),
     ...(overrides.redirectStatus ? { redirectStatus: overrides.redirectStatus } : {}),
   };
 }
@@ -672,6 +700,9 @@ function normalizePublicEndpointForMode(
 }
 
 export function syncPublicEndpointState(config: DeploymentConfig): DeploymentConfig {
+  if (config.projectType === "monorepo" && config.serviceDeploymentMode === "services") {
+    return { ...config, publicEndpoints: [] };
+  }
   const workload = workloadOf(config.options);
 
   // A worker (#538) binds no port and is never routed — it has no public
@@ -757,15 +788,8 @@ export function getPublicEndpointHosts(
 
 // ─── State ───────────────────────────────────────────────────────────────────
 
-/** One exposed port's advisory probe result (mirrors the API `PortCheckResult`). */
-export interface PortCheckUI {
-  port: number;
-  listening: boolean;
-  checked: boolean;
-  serviceId?: string;
-  serviceName?: string;
-  skippedReason?: string;
-}
+/** Use the engine's persisted/SSE shape for live checks and deployment review. */
+export type PortCheckUI = PortCheckResult;
 
 /** One routed path's advisory static-output result (mirrors `OutputCheckResult`). */
 export interface OutputCheckUI {
@@ -783,7 +807,16 @@ export interface OutputCheckUI {
   skippedReason?: string;
 }
 
+export interface CloudBuildQueueStatus {
+  position: number | null;
+  reason: "concurrency" | "resources" | "server";
+  simultaneousBuilds: number | null;
+  activeBuilds: number;
+  workspaceId: string;
+}
+
 export interface DeploymentState {
+  queue: CloudBuildQueueStatus | null;
   deploymentId: string | null;
   isDeploying: boolean;
   isStopping: boolean;
@@ -792,6 +825,9 @@ export interface DeploymentState {
   deploymentCanceled: boolean;
   /** A cancelled row whose worker lease has not acknowledged completion yet. */
   cancellationPending: boolean;
+  /** A terminal outcome whose worker is still completing cleanup. */
+  completionPending: boolean;
+  canRetryDeployment: boolean;
   failureMessage: string;
   warningMessage: string;
   /**
@@ -820,6 +856,7 @@ export interface DeploymentState {
   buildLogs: BuildLog[];
   currentProgress: number;
   currentStepIndex: number;
+  verification: import("@repo/core").DeploymentVerification | null;
   screenshots: Screenshot[];
   projectId: string | null;
   /** Final build duration in ms (set when build finishes). */
@@ -851,9 +888,11 @@ export const BUILD_PHASES: ReadonlyArray<{ id: string; label: string; oneTime?: 
   { id: "install", label: "Install" },
   { id: "build", label: "Build" },
   { id: "deploy", label: "Deploy" },
+  { id: "verify", label: "Verify" },
 ];
 
 export const INITIAL_STATE: DeploymentState = {
+  queue: null,
   deploymentId: null,
   isDeploying: false,
   isStopping: false,
@@ -861,6 +900,8 @@ export const INITIAL_STATE: DeploymentState = {
   deploymentFailed: false,
   deploymentCanceled: false,
   cancellationPending: false,
+  completionPending: false,
+  canRetryDeployment: false,
   failureMessage: "",
   warningMessage: "",
   decisionPending: false,
@@ -872,6 +913,7 @@ export const INITIAL_STATE: DeploymentState = {
   buildLogs: [],
   currentProgress: 0,
   currentStepIndex: 0,
+  verification: null,
   screenshots: [],
   projectId: null,
   buildDurationMs: null,
@@ -913,7 +955,7 @@ export function resolveBuildElapsedMs(state: BuildTimingState, now = Date.now())
 
 // ─── Status ──────────────────────────────────────────────────────────────────
 
-export type DeploymentStatus = "building" | "deploying" | "ready" | "failed" | "cancelled";
+export type DeploymentStatus = "building" | "deploying" | "verifying" | "ready" | "failed" | "cancelled";
 
 // ─── Context type ────────────────────────────────────────────────────────────
 
@@ -936,13 +978,21 @@ export interface DeploymentContextType {
     repo: string,
     force?: string,
     context?: {
+      provider?: string;
       branch?: string;
+      serverId?: string;
       projectId?: string;
       composePath?: string;
       env?: Record<string, string>;
       preserveEnvState?: boolean;
     },
-  ) => Promise<{ success: boolean; error?: string; errorType?: string; buildInProgress?: boolean }>;
+  ) => Promise<{
+    success: boolean;
+    error?: string;
+    errorType?: string;
+    errorCode?: string;
+    buildInProgress?: boolean;
+  }>;
   initializeFromLocal: (
     path: string,
     context?: {
@@ -976,7 +1026,7 @@ export interface DeploymentContextType {
   /** Config-edit hydration from SAVED project data — no repo re-detection. */
   initializeFromProject: (
     projectId: string,
-    context?: { branch?: string },
+    context?: { branch?: string; reviewCompose?: boolean },
   ) => Promise<{ success: boolean; error?: string; errorType?: string }>;
 
   // Build lifecycle
@@ -988,8 +1038,10 @@ export interface DeploymentContextType {
   connectToBuild: (deploymentId?: string, startBuild?: boolean) => Promise<void>;
   loadBuildSession: (deploymentId: string) => Promise<BuildSessionLoadResult>;
   stopDeployment: () => Promise<void>;
-  redeploy: (deploymentId: string) => Promise<string | null>;
+  redeploy: (deploymentId: string, options?: { reuseBuild?: boolean }) => Promise<string | null>;
   respondToPrompt: (action: string) => Promise<void>;
+  /** Reflect a successful port edit/dismissal only in the deployment it belongs to. */
+  resolvePortCheck: (deploymentId: string, target: number | string) => void;
   /** Open the shared clone-credential modal for a github-credential error code
    *  (single handler for the deploy wizard, redeploy, and the build page).
    *  Returns true when it opened; false when the code isn't credential-related. */

@@ -6,7 +6,7 @@ import { GitHubProvider, useGitHub, type GitHubConnectionState } from "./GitHubC
 import { CloneCredentials } from "@/app/(dashboard)/settings/_components/CloneCredentials";
 import { GitHubConnection } from "@/app/(dashboard)/settings/_components/GitHubConnection";
 import { ConnectPrompt } from "@/app/(dashboard)/library/components/ConnectPrompt";
-import { LibrarySidebar } from "@/app/(dashboard)/library/components/LibrarySidebar";
+import { GitHubConnectionStatus } from "@/components/github/GitHubConnectionStatus";
 import { RepositoryList } from "@/app/(dashboard)/library/components/RepositoryList";
 import { useLibraryRepos } from "@/app/(dashboard)/library/useLibraryRepos";
 import { githubApi, GITHUB_SOURCES_CHANGED_EVENT } from "@/lib/api/github";
@@ -42,7 +42,7 @@ const capabilities = {
   primary: "app",
   methods: [
     { kind: "app", available: true },
-    { kind: "token", available: false },
+    { kind: "token", available: true, credentialScope: "user" },
     { kind: "device", available: false },
     { kind: "forwarding", available: false },
   ],
@@ -120,17 +120,16 @@ function Flow() {
           connecting={false}
           onConnect={ctx.connect}
           onRefresh={ctx.refresh}
+          onBrowseApps={() => {}}
           cliAction={null}
         />
       )}
       <GitHubConnection />
       <CloneCredentials />
-      <LibrarySidebar
+      <GitHubConnectionStatus
         selectedOwner={ctx.selectedOwner}
-        repos={library.repos}
         state={ctx.state}
         selfHosted={false}
-        cloudConnected
       />
     </>
   );
@@ -149,7 +148,7 @@ beforeEach(() => {
     if (url === endpoints.settings.get)
       return { cloneToken: { ...credential }, forwardGitToServer: false };
     if (url === endpoints.github.status || url === endpoints.github.userHome) return home();
-    if (url === endpoints.github.userRepos) {
+    if (url === endpoints.github.userRepos || url === "/git/github/repos") {
       const data = home().repos.filter((repo) => repo.owner === options?.params?.owner);
       return { data, total: data.length, count: data.length, totalPages: 1 };
     }
@@ -211,6 +210,24 @@ async function save(token = "ghp_alice") {
 }
 
 describe("Cloud personal-token onboarding", () => {
+  it("uses the personal-token endpoint from the connection chooser and updates the library immediately", async () => {
+    await render();
+    const method = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Access token"));
+    expect(method).toBeDefined();
+    await act(async () => method!.click());
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="GitHub token"]');
+    expect(input).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "ghp_alice");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const connect = [...input!.parentElement!.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Connect")!;
+    await act(async () => connect.click());
+    expect(h.patch).toHaveBeenCalledWith(endpoints.settings.cloneCredentials, { token: "ghp_alice", asDefault: true });
+    expect(container.querySelector('[data-testid="repos"]')?.textContent).toBe("alice-repo");
+    expect(container.textContent).toContain("@alice");
+  });
+
   it("links alternative methods to Git settings and makes a saved token usable immediately", async () => {
     await render();
     expect(
@@ -226,7 +243,7 @@ describe("Cloud personal-token onboarding", () => {
     expect(container.querySelector('[data-testid="repos"]')?.textContent).toBe("alice-repo");
     expect(container.textContent).toContain("@alice");
     expect(container.textContent).not.toContain("Other connection methods");
-    expect(container.textContent).not.toContain("Connected via Openship GitHub App");
+    expect(container.textContent).not.toContain("Connected via OpenShip GitHub App");
   });
 
   it("switches the selected owner and repository list on replacement and removes access on clear", async () => {

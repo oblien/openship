@@ -17,18 +17,23 @@ openship domain [options] [command]
 | Subcommand | Purpose |
 | --- | --- |
 | [`list [options]`](/docs/cli/reference/domain#openship-domain-list) | List a project's custom domains |
-| [`add [options] <hostname>`](/docs/cli/reference/domain#openship-domain-add) | Add a custom domain to a project |
+| [`add [options] <hostname>`](/docs/cli/reference/domain#openship-domain-add) | Add a custom domain and route it on the next deploy |
 | [`preview <hostname>`](/docs/cli/reference/domain#openship-domain-preview) | Preview the DNS records a hostname would need (no changes saved) |
-| [`verify <id>`](/docs/cli/reference/domain#openship-domain-verify) | Run DNS verification for a domain |
+| [`verify [options] <id>`](/docs/cli/reference/domain#openship-domain-verify) | Run DNS verification for a domain |
 | [`primary <id>`](/docs/cli/reference/domain#openship-domain-primary) | Make a domain the project's primary hostname |
 | [`records <id>`](/docs/cli/reference/domain#openship-domain-records) | Show the DNS records for an existing domain |
 | [`renew <id>`](/docs/cli/reference/domain#openship-domain-renew) | Renew the SSL certificate for a domain |
 | [`verify-ssl <id>`](/docs/cli/reference/domain#openship-domain-verify-ssl) | Recheck that a domain's SSL certificate is issued and valid (no reissue) |
 | [`renew-all`](/docs/cli/reference/domain#openship-domain-renew-all) | Renew SSL for every near-expiry domain in your organization |
+| [`dns`](/docs/cli/reference/domain/dns#openship-domain-dns) | Plan and apply provider-managed DNS records |
+| [`get <id>`](/docs/cli/reference/domain#openship-domain-get) | Show a domain and its routing configuration |
+| [`remove\|rm [options] <id>`](/docs/cli/reference/domain#openship-domain-remove) | Remove a domain and its managed route |
+| [`upload-cert [options] <id>`](/docs/cli/reference/domain#openship-domain-upload-cert) | Install a manual certificate through the shared hostname and key validation |
+| [`verify-pending [options]`](/docs/cli/reference/domain#openship-domain-verify-pending) | Retry eligible pending domains within the selected organization |
 
 ## openship domain add
 
-Add a custom domain to a project
+Add a custom domain and route it on the next deploy
 
 ```text
 openship domain add [options] <hostname>
@@ -42,6 +47,20 @@ openship domain add [options] <hostname>
 | --- | --- |
 | `-p, --project <id>` | Project ID to attach the domain to |
 | `--primary` | Mark this domain as the project's primary (default: false) |
+| `--service <name\|id>` | Target service within the selected project |
+| `--port <port>` | Container port to route (required for ambiguous service ports) |
+
+## openship domain get
+
+Show a domain and its routing configuration
+
+```text
+openship domain get [options] <id>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `id` | Domain ID |
 
 ## openship domain list
 
@@ -91,6 +110,22 @@ openship domain records [options] <id>
 | --- | --- |
 | `id` | Domain ID |
 
+## openship domain remove
+
+Remove a domain and its managed route
+
+```text
+openship domain remove|rm [options] <id>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `id` | Domain ID |
+
+| Option | Meaning |
+| --- | --- |
+| `-y, --yes` | Skip confirmation |
+
 ## openship domain renew
 
 Renew the SSL certificate for a domain
@@ -111,6 +146,23 @@ Renew SSL for every near-expiry domain in your organization
 openship domain renew-all [options]
 ```
 
+## openship domain upload-cert
+
+Install a manual certificate through the shared hostname and key validation
+
+```text
+openship domain upload-cert [options] <id>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `id` | Domain ID |
+
+| Option | Meaning |
+| --- | --- |
+| `--cert <file>` | PEM certificate chain file |
+| `--key <file>` | PEM private key file |
+
 ## openship domain verify
 
 Run DNS verification for a domain
@@ -122,6 +174,25 @@ openship domain verify [options] <id>
 | Argument | Meaning |
 | --- | --- |
 | `id` | Domain ID |
+
+| Option | Meaning |
+| --- | --- |
+| `--force` | Recheck an already-verified hostname |
+| `--follow` | Stream DNS and certificate progress |
+| `--timeout <ms>` | Stop following after this deadline |
+
+## openship domain verify-pending
+
+Retry eligible pending domains within the selected organization
+
+```text
+openship domain verify-pending [options]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--limit <number>` | Maximum domains to inspect |
+| `--min-age <minutes>` | Minimum pending age in minutes |
 
 ## openship domain verify-ssl
 

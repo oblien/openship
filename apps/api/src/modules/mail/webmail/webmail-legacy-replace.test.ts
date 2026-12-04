@@ -28,7 +28,7 @@ const WEBMAIL_PROJECT = {
   appTemplateId: "webmail",
   framework: "docker-compose",
   serverId: "srv1",
-  cloudWorkspaceId: null,
+  workspaceId: null,
   activeDeploymentId: null,
 };
 
@@ -40,11 +40,12 @@ const LEGACY_PROJECT = {
   appTemplateId: "mail-webmail",
   framework: "webmail",
   serverId: "srv1",
-  cloudWorkspaceId: null,
+  workspaceId: null,
   activeDeploymentId: "dep-old",
 };
 
 const h = vi.hoisted(() => ({
+  webmailVolumes: [] as string[],
   /** The project `mail_servers.webmail_project_id` points at, if any. */
   linked: null as Record<string, unknown> | null,
   /** null = this instance's catalog has no webmail app. */
@@ -66,7 +67,10 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@repo/db", () => ({
   repos: {
-    server: { get: vi.fn(async (id: string) => ({ id, organizationId: "org1" })) },
+    server: {
+      get: vi.fn(async (id: string) => ({ id, organizationId: "org1" })),
+      getInOrganization: vi.fn(async (id: string) => ({ id, organizationId: "org1" })),
+    },
     mailServer: {
       get: vi.fn(async () => ({ domain: "example.com", webmailProjectId: h.linked?.id ?? null })),
       setWebmailProject: h.setWebmailProject,
@@ -75,7 +79,7 @@ vi.mock("@repo/db", () => ({
       findById: vi.fn(async (id: string) => (h.linked?.id === id ? h.linked : null)),
       findFirstBySlug: vi.fn(async () => null),
     },
-    service: { listByProject: vi.fn(async () => [{ id: "svc1", name: "webmail" }]) },
+    service: { listByProject: vi.fn(async () => [{ id: "svc1", name: "webmail", volumes: h.webmailVolumes }]) },
     deployment: { findById: vi.fn(async () => ({ id: h.linked?.activeDeploymentId, projectId: h.linked?.id, organizationId: "org1", status: "ready" })) },
   },
 }));
@@ -83,6 +87,7 @@ vi.mock("@repo/db", () => ({
 vi.mock("@repo/platform/engine/modules/projects/project-teardown", () => ({
   teardownProject: h.teardownProject,
 }));
+vi.mock("@repo/platform/engine/lib/authorization", () => ({ authorization: { authorize: vi.fn() } }));
 vi.mock("@repo/platform/engine/modules/apps/catalog-source", () => ({
   getTemplateForOrg: vi.fn(async () => h.template),
 }));
@@ -96,6 +101,7 @@ vi.mock("@repo/platform/engine/modules/apps/app-settings.service", () => ({
 }));
 vi.mock("@repo/platform/engine/modules/deployments/build.service", () => ({
   requestBuildAccess: h.requestBuildAccess,
+  resolveSnapshotTarget: vi.fn(async () => ({})),
 }));
 vi.mock("@repo/platform/engine/modules/domains/project-route.service", () => ({
   listProjectRouteRows: vi.fn(async () => []),
@@ -121,6 +127,7 @@ const input = {
 };
 
 beforeEach(() => {
+  h.webmailVolumes = [];
   vi.clearAllMocks();
   h.linked = LEGACY_PROJECT;
   // The REAL catalog entry: the install derives the service + port from it, so a
@@ -227,6 +234,16 @@ describe("legacy webmail replace", () => {
     expect(h.installApp).not.toHaveBeenCalled();
     // Reuse re-applies routing to the existing service rows instead.
     expect(h.requestBuildAccess).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("deploys Webmail without an assistant engine socket (existing mount: %s)", async hasMount => {
+    h.linked = WEBMAIL_PROJECT;
+    const retained = "webmail_data:/data";
+    const socket = "mail_assistant_runtime:/run/openship-mail-assistants:ro";
+    h.webmailVolumes = hasMount ? [retained, socket] : [retained];
+    await startWebmailDeploy(ctx, { ...input, target: { kind: "self", serverId: "mail-1" }, dedicatedAssistant: true });
+    if (hasMount) expect(h.updateService).toHaveBeenCalledWith(ctx, WEBMAIL_PROJECT.id, "svc1", expect.objectContaining({ volumes: [retained] }));
+    else expect(h.updateService).not.toHaveBeenCalledWith(ctx, WEBMAIL_PROJECT.id, "svc1", expect.objectContaining({ volumes: expect.anything() }));
   });
 
   it("reports a legacy install as legacy so the UI can offer the replace", async () => {
