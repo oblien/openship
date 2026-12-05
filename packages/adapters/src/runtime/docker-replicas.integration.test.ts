@@ -17,7 +17,7 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
   let ref: string;
   const app = `const http=require('http'), id=require('crypto').randomUUID();
     if(process.env.FAIL_INSTANCE==='1' && require('os').hostname().endsWith('-2')) process.exit(2);
-    const server=http.createServer((req,res)=>{console.log('request '+id);res.setHeader('Connection','close');res.end(JSON.stringify({id,version:process.env.VERSION}));}).listen(8080,'0.0.0.0');process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
+    const server=http.createServer((req,res)=>{console.log('request '+id);res.setHeader('Connection','close');res.end(JSON.stringify({id,version:process.env.VERSION,address:req.socket.localAddress}));}).listen(8080,'0.0.0.0');process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`;
   const inventory = () =>
     runtime.docker.listContainers({
       all: true,
@@ -27,8 +27,8 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
     (await inventory()).filter(
       (row) => row.Labels[REPLICA_INDEX_LABEL] && row.Labels[REPLICA_INDEX_LABEL] !== "0",
     );
-  async function request(count = 1, hostname = "api") {
-    const id = (await instances()).find((member) => member.State === "running")?.Id;
+  async function request(count = 1, hostname = "api", callerId?: string) {
+    const id = callerId ?? (await instances()).find((member) => member.State === "running")?.Id;
     if (!id) throw new Error("No test application instance");
     const exec = await runtime.docker.getContainer(id).exec({
       Cmd: [
@@ -53,7 +53,7 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
     return text
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line) as { id: string; version?: string });
+      .map((line) => JSON.parse(line) as { id: string; address: string; version?: string });
   }
   beforeAll(async () => {
     runtime = await DockerRuntime.create({ dockerSocketPath: socket });
@@ -129,14 +129,17 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
       .toBe(3);
   }, 30_000);
   it("follows a member whose network address changes without restarting the gateway", async () => {
-    const member = (await instances())[1]!;
+    const members = await instances();
+    const [caller, member] = members;
     const network = runtime.docker.getNetwork(group.id);
-    const address = async () =>
-      Object.values(
-        (await runtime.docker.getContainer(member.Id).inspect()).NetworkSettings.Networks,
-      )[0]?.IPAddress;
-    const before = await address();
-    // Keep an endpoint on the bridge so reconnecting the member can receive a new address.
+    const networkName = (await network.inspect()).Name;
+    const container = runtime.docker.getContainer(member!.Id);
+    const inspect = await container.inspect();
+    const name = inspect.Name.replace(/^\//, "");
+    const before = inspect.NetworkSettings.Networks[networkName]!;
+    const [original] = await request(1, name, caller!.Id);
+    expect(original!.address).toBe(before.IPAddress);
+    // Reserve an endpoint while the member is detached so Docker assigns it a new IP.
     const holder = await runtime.docker.createContainer({
       Image: config.image,
       Cmd: ["sleep", "60"],
@@ -145,15 +148,35 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
     });
     try {
       await holder.start();
-      await network.disconnect({ Container: member.Id });
+      await network.disconnect({ Container: container.id });
       await network.connect({ Container: holder.id });
-      await network.connect({ Container: member.Id });
-      expect(await address()).not.toBe(before);
+      await network.connect({
+        Container: container.id,
+        EndpointConfig: { Aliases: before.Aliases },
+      });
+      const after = (await container.inspect()).NetworkSettings.Networks[networkName]!;
+      expect(after.IPAddress).toBeTruthy();
+      expect(after.IPAddress).not.toBe(before.IPAddress);
+      // Check Docker's DNS and the listener separately from gateway discovery.
+      expect(await request(1, name, caller!.Id)).toMatchObject([
+        { id: original!.id, address: after.IPAddress },
+      ]);
+      const expected = new Set(
+        members.map((row) =>
+          row.Id === member!.Id
+            ? after.IPAddress
+            : row.NetworkSettings.Networks[networkName]!.IPAddress,
+        ),
+      );
+      expect(expected.size).toBe(3);
       await expect
-        .poll(async () => new Set((await request(12)).map((row) => row.id)).size, {
-          timeout: 15_000,
-        })
-        .toBe(3);
+        .poll(
+          async () => new Set((await request(12, "api", caller!.Id)).map((row) => row.address)),
+          {
+            timeout: 15_000,
+          },
+        )
+        .toEqual(expected);
     } finally {
       await holder.remove({ force: true });
     }
