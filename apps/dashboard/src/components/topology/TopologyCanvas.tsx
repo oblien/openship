@@ -587,6 +587,8 @@ function Canvas({
         nodesConnectable={!inert && !!onConnect}
         elementsSelectable={false}
         selectNodesOnDrag={false}
+        // The pan shortcut listens on window, even while the canvas is inert.
+        panActivationKeyCode={inert ? null : "Space"}
         panOnDrag={!inert}
         zoomOnDoubleClick={false}
         proOptions={{ hideAttribution: true }}
