@@ -491,13 +491,12 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
     if (previousScope.current === scopeKey) return;
     previousScope.current = scopeKey;
     const frame = requestAnimationFrame(() => {
-      const label = scopeKey === "overview" ? t.scale.canvasOptions : t.scale.backToOverview;
       workspaceRef.current
-        ?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+        ?.querySelector<HTMLButtonElement>("button[data-scope-focus]")
         ?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [scopeKey, t.scale]);
+  }, [scopeKey]);
 
   useEffect(() => {
     if (!storage.ready) return;

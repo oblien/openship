@@ -264,6 +264,7 @@ export function ScaleToolbar(props: ScaleToolbarProps) {
             variant="outline"
             className="h-9 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs"
             onClick={props.onBack}
+            data-scope-focus
             aria-label={t.scale.backToOverview}
             title={t.scale.backToOverview}
           >
@@ -306,6 +307,7 @@ export function ScaleToolbar(props: ScaleToolbarProps) {
           <Button
             variant="ghost"
             size="icon"
+            data-scope-focus={props.cluster ? undefined : true}
             aria-label={t.scale.canvasOptions}
             title={t.scale.canvasOptions}
             aria-expanded={moreOpen}
@@ -356,7 +358,7 @@ export function ScaleToolbar(props: ScaleToolbarProps) {
         role="group"
         aria-label={t.scale.editTopology}
       >
-        <div className="flex items-center" role="group" aria-label={t.scale.history}>
+        <div className="scale-toolbar-history flex items-center" role="group" aria-label={t.scale.history}>
           <Button
             variant="ghost"
             size="icon"

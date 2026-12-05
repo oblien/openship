@@ -44,10 +44,11 @@ import actions from "./locales/en/actions.json";
 import ingress from "./locales/en/ingress.json";
 import assistant from "./locales/en/assistant.json";
 import topology from "./locales/en/topology.json";
+import dataTransfer from "./locales/en/dataTransfer.json";
 import scale from "./locales/en/scale.json";
 
 /** The base (English) dictionary — bundled, used as the type + fallback. */
-export const baseDictionary = { brand, auth, dashboard, settings, servers, billing, referrals, library, onboarding, deploy, deployments, importProject, projects, projectSettings, projectDetail, emails, emailsAdmin, chrome, overview, widgets, misc, migration, jobs, issues, autoDns, support, actions, ingress, assistant, topology, scale };
+export const baseDictionary = { brand, auth, dashboard, settings, servers, billing, referrals, library, onboarding, deploy, deployments, importProject, projects, projectSettings, projectDetail, emails, emailsAdmin, chrome, overview, widgets, misc, migration, jobs, issues, autoDns, support, actions, ingress, assistant, topology, dataTransfer, scale };
 export type Dictionary = typeof baseDictionary;
 
 export { APP_LOCALES as locales } from "@repo/core";

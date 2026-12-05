@@ -64,15 +64,21 @@ of a self-hosted edge, configure which proxy addresses it trusts:
 
 - `OPENSHIP_EDGE_TRUSTED_PROXIES` adds trusted proxy addresses or CIDR ranges.
   Only include proxies you control or trust to supply the client address.
-- On bare or remote OpenResty installations,
-  `OPENSHIP_EDGE_REAL_IP_HEADER` selects the client-IP header when configuration
-  is generated. The default is `CF-Connecting-IP`.
-- On containerized edges, the generated configuration adds trusted proxy
-  addresses but retains the header baked into the image. Setting
-  `OPENSHIP_EDGE_REAL_IP_HEADER` does not override that header.
+- `OPENSHIP_EDGE_REAL_IP_HEADER` selects the header your proxy supplies. The
+  default is `CF-Connecting-IP` with Cloudflare's published ranges. For a
+  custom header, list the proxies that set it and ensure they overwrite it or
+  append the actual client address when using `X-Forwarded-For`.
 
-Reapply routing after changing these settings. A reload alone does not
-regenerate configuration.
+Update both the API and the containerized edge to use a custom header. Either
+upgrade order works. Older edge images keep their baked header. Reapply routing
+after editing the API environment to publish the new settings. Before rolling
+back the API alone, restore the default header and reapply routing.
+
+Free `*.opsh.io` domains accept the visitor address only from Cloud proxies
+configured on that origin. An administrator can place verified proxy IPs or
+CIDRs in `sites-enabled/_openship-cloud-proxies.txt` and reapply routing.
+Without that configuration, visitors behind the same proxy share its IP rate
+limit. Removing the file and reapplying routing revokes access.
 
 ### Visitor country
 

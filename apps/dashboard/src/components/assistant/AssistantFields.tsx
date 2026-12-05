@@ -5,6 +5,7 @@ import { resolveAssistantFields, type AssistantField } from "@repo/contracts";
 import { Input } from "@/components/ui/input";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Checkbox } from "@/components/ui/Checkbox";
+import { useI18n } from "@/components/i18n-provider";
 
 /** Render Mindwire's declared fields; no provider-specific credential forms. */
 export function AssistantFields({
@@ -18,6 +19,7 @@ export function AssistantFields({
   onChange(values: Record<string, string>): void;
   disabled?: boolean;
 }) {
+  const { t } = useI18n();
   const prefix = useId(),
     resolved = resolveAssistantFields(fields, values);
   const render = (field: AssistantField) => {
@@ -29,7 +31,9 @@ export function AssistantFields({
         <label htmlFor={id} className="text-sm font-medium">
           {field.label}
           {!field.required && (
-            <span className="ms-1.5 font-normal text-muted-foreground">(optional)</span>
+            <span className="ms-1.5 font-normal text-muted-foreground">
+              {t.assistant.fields.optional}
+            </span>
           )}
         </label>
         {field.type === "select" && field.options ? (
@@ -94,7 +98,7 @@ export function AssistantFields({
       {visible.some((f) => f.advanced) && (
         <details>
           <DisclosureSummary className="cursor-pointer text-sm text-muted-foreground">
-            Advanced options
+            {t.assistant.fields.advancedOptions}
           </DisclosureSummary>
           <div className="mt-4 space-y-5">{visible.filter((f) => f.advanced).map(render)}</div>
         </details>

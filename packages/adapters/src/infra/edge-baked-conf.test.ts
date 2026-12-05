@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bakedEdgeNginxConf } from "./edge-baked-conf";
+import { DEFAULT_EDGE_REAL_IP_HEADER, edgeRealIpConf } from "./edge-real-ip";
 import { EDGE_NOT_FOUND_HTML } from "./edge-not-found";
 import {
   ACME_HTTP01_PORT,
@@ -38,6 +39,8 @@ describe("baked edge nginx.conf", () => {
     // If this fails: `bun run edge:conf` in packages/adapters. Never hand-edit
     // apps/edge/nginx.conf — the next regeneration silently reverts it.
     expect(onDisk).toBe(conf);
+    const policy = readFileSync(new URL("../../../../apps/edge/real-ip-default.inc", import.meta.url), "utf-8");
+    expect(policy).toBe(edgeRealIpConf(DEFAULT_EDGE_REAL_IP_HEADER, []));
   });
 
   test("raises the upload ceiling off nginx's 1 MB default, at http scope", () => {
@@ -154,7 +157,7 @@ describe("baked edge nginx.conf", () => {
     expect(dockerfile).toContain(keyPath);
     // And the build must prove the result loads rather than shipping an edge that
     // crash-loops on a config we never parsed.
-    expect(dockerfile).toContain("RUN openresty -t");
+    expect(dockerfile).toContain("RUN openship-edge-entrypoint openresty -t");
   });
 
   test("serves the branded not-found page on BOTH catch-alls", () => {
