@@ -112,4 +112,3 @@ export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
 }
 
 export const CLOUD_CTA_HREF = cloudPlanHref();
-export const SELF_HOST_CTA_HREF = "/docs/getting-started/quickstart";

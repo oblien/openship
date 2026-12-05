@@ -2,6 +2,7 @@ import { getLocale } from "next-intl/server";
 
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
+import { SELF_HOST_CTA_HREF } from "@/lib/self-host-link";
 import { ArrowRight } from "lucide-react";
 import { cloudPlanHref } from "@/lib/cloud-links";
 import { cloudFrom, getCloudPricing } from "@/lib/pricing";
@@ -78,7 +79,7 @@ export async function Hero() {
             <ArrowRight className="size-4" aria-hidden="true" />
           </a>
           <Link
-            href="/docs/getting-started/quickstart"
+            href={SELF_HOST_CTA_HREF}
             className="th-btn-ghost rounded-full px-7 py-3 text-[15px]"
           >
             {copy("Self-host for free")}
