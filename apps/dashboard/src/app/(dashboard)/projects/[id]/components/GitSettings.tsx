@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import Link from "next/link";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
@@ -509,10 +510,9 @@ const GitProjectSettingsBody = ({ onUseReleaseImage }: { onUseReleaseImage?: () 
                       {cannotReceive && (
                         <div className="max-w-72 space-y-2 text-end">
                           <details className="text-xs text-muted-foreground">
-                            <summary className="flex cursor-pointer list-none items-center justify-end gap-1.5 rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [&::-webkit-details-marker]:hidden">
+                            <DisclosureSummary className="justify-end gap-1.5">
                               {t.projectSettings.git.webhookBanner.summary}
-                              <UiIcon name="info" className="size-3.5 shrink-0" />
-                            </summary>
+                            </DisclosureSummary>
                             <p className="mt-2 text-start leading-relaxed">
                               {selfHosted
                                 ? t.settings.instance.location.webhookAccessHint

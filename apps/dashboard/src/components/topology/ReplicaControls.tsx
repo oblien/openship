@@ -6,6 +6,8 @@ import {
   formatMemoryMb,
   type ProjectResources,
 } from "@repo/core";
+import { useId } from "react";
+import { NumberStepper } from "@/components/ui/NumberStepper";
 import { Icon } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -28,27 +30,33 @@ export function ReplicaCountInput({
   disabled?: boolean;
 }) {
   const { t } = useI18n();
+  const id = useId();
+  const valid = validReplicaCount(value);
   return (
-    <>
-      <label className="block space-y-1.5 text-xs text-muted-foreground">
-        <span>{t.projects.quickScale.instances}</span>
-        <input
-          className="topology-input"
-          type="number"
-          min={1}
-          max={MAX_WORKLOAD_REPLICAS}
-          step={1}
-          value={value}
-          disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      </label>
-      {!validReplicaCount(value) && (
-        <p role="alert" className="text-xs text-danger">
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label htmlFor={id} className="text-sm font-medium">
+          {t.projects.quickScale.instances}
+        </label>
+        <div className="w-32">
+          <NumberStepper
+            id={id}
+            label={t.projects.quickScale.instances}
+            value={value}
+            min={1}
+            max={MAX_WORKLOAD_REPLICAS}
+            disabled={disabled}
+            errorId={valid ? undefined : `${id}-error`}
+            onChange={onChange}
+          />
+        </div>
+      </div>
+      {!valid && (
+        <p id={`${id}-error`} role="alert" className="text-xs text-danger">
           Choose between 1 and {MAX_WORKLOAD_REPLICAS} instances.
         </p>
       )}
-    </>
+    </div>
   );
 }
 

@@ -1373,7 +1373,9 @@ button. Show status once beside the resource name. Put lifecycle and deployment
 actions first in Overview; keep IDs, ports and addresses in a collapsed Runtime
 details section at the bottom. Use quiet filled action buttons, not a bordered
 card for a single status word.
-Keep replica controls directly accessible. Single-server Docker applications and
+Keep the server name, editable count and review action together. Show readiness totals
+in a disclosure, with instance rows inside and runtime warnings visible when collapsed.
+Refresh status from the section header. Single-server Docker applications and
 services use the same count input and deployment review as cluster scaling. The
 count belongs to the selected workload; label environment-wide cluster defaults
 explicitly when opened from a service. Explain the fixed count, Docker restart

@@ -6,6 +6,7 @@ import { Icon } from "@repo/ui/icons";
 import type { WorkloadScaling } from "@repo/contracts";
 import type { ProjectResources } from "@repo/core";
 import { useI18n } from "@/components/i18n-provider";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api";
 import { workloadScalingApi } from "@/lib/api/workload-scaling";
@@ -118,8 +119,33 @@ function WorkloadScaling({ project, service, disabled, resources }: Props) {
   };
   return (
     <section className="space-y-3" aria-label="Application instances">
-      <h3 className="text-sm font-medium">{text.instances}</h3>
-      {loading && (
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-sm font-medium">
+            {view?.unavailableReason ? text.instances : "On this server"}
+          </h3>
+          {project.serverName && (
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Icon name="server" className="size-3.5 shrink-0" />
+              <span className="truncate">{project.serverName}</span>
+            </p>
+          )}
+        </div>
+        {(error || view?.status) && (
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-8 shrink-0"
+            aria-label="Refresh instance status"
+            title="Refresh instance status"
+            disabled={busy || loading}
+            onClick={() => setRevision((value) => value + 1)}
+          >
+            <Icon name="refresh" className={loading ? "animate-spin" : undefined} />
+          </Button>
+        )}
+      </div>
+      {loading && !view && (
         <div
           role="status"
           className="h-10 animate-pulse rounded-xl bg-muted/40"
@@ -131,45 +157,45 @@ function WorkloadScaling({ project, service, disabled, resources }: Props) {
       )}
       {view && !view.unavailableReason && (
         <>
-          {view.status && (
-            <div className="rounded-xl bg-muted/40 p-3 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span>Ready instances</span>
-                <span className="font-medium tabular-nums">
-                  {view.status.ready} / {view.status.desired}
-                </span>
-              </div>
-              <ul className="mt-3 space-y-2">
-                {view.status.pods.map((pod) => (
-                  <li key={pod.name} className="flex items-center justify-between gap-2">
-                    <span>{pod.name}</span>
-                    <span className={pod.ready ? "text-muted-foreground" : "text-warning"}>
-                      {pod.ready ? "Ready" : pod.phase}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {view.status.message && <p className="mt-2 text-warning">{view.status.message}</p>}
-            </div>
-          )}
           <ReplicaCountInput
             value={instances}
             onChange={setInstances}
             disabled={disabled || busy || loading}
           />
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {service
-              ? "This count applies to this service."
-              : "This count applies to the application."}{" "}
-            All instances run on {project.serverName || "this server"}. Web traffic is balanced
-            between them; workers process jobs independently.
-          </p>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            Docker applies the workload's restart policy. All instances share the server's capacity
-            and availability.
-          </p>
+          {view.status && (
+            <div className="space-y-1.5">
+              <details className="rounded-xl bg-muted/40">
+                <DisclosureSummary className="px-3 py-2 text-xs">
+                  <span
+                    className={`font-medium tabular-nums ${view.status.ready < view.status.desired ? "text-warning" : ""}`}
+                  >
+                    {view.status.ready} / {view.status.desired}
+                  </span>{" "}
+                  ready
+                </DisclosureSummary>
+                <div className="space-y-2 px-3 pb-3 text-xs text-muted-foreground">
+                  <ul className="max-h-40 space-y-1 overflow-y-auto">
+                    {view.status.pods.map((pod) => (
+                      <li key={pod.name} className="flex items-center justify-between gap-2">
+                        <span>{pod.name}</span>
+                        <span className={pod.ready ? undefined : "text-warning"}>
+                          {pod.ready ? "Ready" : pod.phase}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="leading-relaxed">
+                    Web instances share traffic. Workers process jobs independently. All instances
+                    share this server’s capacity and follow the workload’s Docker restart policy.
+                  </p>
+                </div>
+              </details>
+              {view.status.message && <p className="text-xs text-warning">{view.status.message}</p>}
+            </div>
+          )}
           <Button
             size="sm"
+            className="w-full"
             disabled={blocked || !changed}
             onClick={() => {
               if (view.activeDeploymentId)
@@ -189,17 +215,6 @@ function WorkloadScaling({ project, service, disabled, resources }: Props) {
         <p role="alert" className="text-xs text-danger">
           {error}
         </p>
-      )}
-      {(error || view?.status) && (
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy || loading}
-          onClick={() => setRevision((value) => value + 1)}
-        >
-          <Icon name="refresh" className="size-3.5" />
-          Refresh
-        </Button>
       )}
       {review && (
         <ReplicaScaleReview

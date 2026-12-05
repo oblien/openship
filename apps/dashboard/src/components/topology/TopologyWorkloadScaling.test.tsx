@@ -90,6 +90,24 @@ describe("single-server instance controls", () => {
     expect(h.push).toHaveBeenCalledWith("/build/new-release");
     expect(button("Apply scaling").disabled).toBe(true);
   });
+  it("reviews the requested count while instance health remains expandable", async () => {
+    h.get.mockResolvedValue({ ...state(), replicas: 1 });
+    await render();
+    const increase = host.querySelector<HTMLButtonElement>('[aria-label="Increase instances"]')!;
+    const decrease = host.querySelector<HTMLButtonElement>('[aria-label="Decrease instances"]')!;
+    const details = host.querySelector("details")!;
+    expect(details.open).toBe(false);
+    expect(details.querySelector('summary [data-icon="chevron-down"]')).not.toBeNull();
+    expect(decrease.disabled).toBe(true);
+    await act(async () => increase.click());
+    expect(host.querySelector("input")?.value).toBe("2");
+    await act(async () => button("Review scaling").click());
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("1 → 2 instances");
+    expect(h.scale).not.toHaveBeenCalled();
+    await act(async () => button("Back").click());
+    await act(async () => decrease.click());
+    expect(button("Review scaling").disabled).toBe(true);
+  });
   it("honors action locks and runtime capability failures", async () => {
     await render(undefined, true);
     expect(button("Review scaling").disabled).toBe(true);
@@ -120,7 +138,9 @@ describe("single-server instance controls", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("release changed");
     expect(button("Review scaling").disabled).toBe(true);
     expect(h.scale).toHaveBeenCalledOnce();
-    await act(async () => button("Refresh").click());
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Refresh instance status"]')!.click(),
+    );
     expect(button("Review scaling").disabled).toBe(false);
   });
 });

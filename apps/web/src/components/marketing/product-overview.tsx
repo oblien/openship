@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@repo/ui/disclosure";
 import { ArrowRight } from "lucide-react";
 import { useCopy } from "@/i18n/use-copy";
 import { Link } from "@/i18n/Link";
@@ -65,7 +66,7 @@ export function ProductQuestions() {
       <div className="product-questions">
         {PRODUCT_QUESTIONS.map(({ question, answer }) => (
           <details key={question}>
-            <summary>{copy(question)}</summary>
+            <DisclosureSummary>{copy(question)}</DisclosureSummary>
             <p>{copy(answer)}</p>
           </details>
         ))}

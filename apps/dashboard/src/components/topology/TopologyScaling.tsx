@@ -15,6 +15,7 @@ import {
   type ProjectResources,
 } from "@repo/core";
 import { Button } from "@/components/ui/button";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { Switch } from "@/components/ui/Switch";
 import { getApiErrorMessage, projectsApi } from "@/lib/api";
 import type { Service } from "@/lib/api/services";
@@ -79,6 +80,7 @@ export function TopologyScaling({
     };
   }, [project.id, service?.id, revision]);
 
+  const duplicateLabel = service ? "Duplicate service" : "Duplicate environment";
   const canPlace =
     (project.deployTarget === "server" || project.deployTarget === "cloud") &&
     !!project.serverId &&
@@ -129,9 +131,14 @@ export function TopologyScaling({
           ) : (
             selfHosted &&
             project.deployTarget !== "cloud" && (
-              <details className="rounded-xl bg-muted/30 p-3">
-                <summary className="cursor-pointer text-xs font-medium">Run across servers</summary>
-                <div className="pt-3">
+              <details className="rounded-xl bg-muted/30">
+                <DisclosureSummary className="rounded-xl p-3">
+                  <span className="block text-sm font-medium">Run across servers</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Place replicas on a cluster.
+                  </span>
+                </DisclosureSummary>
+                <div className="px-3 pb-3">
                   <TopologyClusterScaling
                     project={project}
                     resources={view?.production}
@@ -147,35 +154,24 @@ export function TopologyScaling({
       )}
       {project.deployTarget !== "cluster" && (
         <section className="space-y-3" aria-label="Clone">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <UiIcon name="server" className="size-4 shrink-0" />
-            <span className="truncate">
-              {project.serverName ||
-                (project.deployTarget === "cloud"
-                  ? "OpenShip Cloud"
-                  : project.deployTarget === "local"
-                    ? "Local machine"
-                    : "Current server")}
-            </span>
-          </div>
           {canPlace ? (
             <>
               <Button
                 variant="secondary"
-                className="w-full justify-between"
+                className="h-auto w-full justify-between gap-2 whitespace-normal rounded-xl px-3 py-2.5 text-start"
+                aria-label={duplicateLabel}
                 disabled={disabled || placementDisabled}
                 onClick={() => onPlacement("copy", service)}
               >
-                <span className="flex items-center gap-2">
-                  <UiIcon name="copy" />
-                  {service ? "Duplicate service" : "Duplicate environment"}
+                <UiIcon name="copy" className="text-muted-foreground" />
+                <span className="min-w-0 flex-1">
+                  <span className="block">{duplicateLabel}</span>
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    Independent copy on this or another server.
+                  </span>
                 </span>
-                <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
+                <UiIcon name="arrow-right" className="rtl:rotate-180" />
               </Button>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Create a separate copy on this server or another one. It has its own data and does
-                not share traffic or stay in sync.
-              </p>
               {placementDisabled && (
                 <p className="text-xs text-warning">Apply or discard pending changes first.</p>
               )}
@@ -187,21 +183,14 @@ export function TopologyScaling({
           )}
         </section>
       )}
-      <details className="group rounded-xl bg-muted/30">
-        <summary className="flex cursor-pointer list-none items-center gap-3 rounded-xl p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [&::-webkit-details-marker]:hidden">
-          <UiIcon name="sliders" className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium">Advanced</span>
-            <span className="block text-xs text-muted-foreground">
-              {service ? "CPU, memory & swap" : "Resource limits"}
-              {canPlace ? " · Move environment" : ""}
-            </span>
+      <details className="rounded-xl bg-muted/30">
+        <DisclosureSummary className="rounded-xl p-3">
+          <span className="block text-sm font-medium">Advanced</span>
+          <span className="block text-xs text-muted-foreground">
+            {service ? "CPU, memory & swap" : "Resource limits"}
+            {canPlace ? " · Move environment" : ""}
           </span>
-          <UiIcon
-            name="chevron-down"
-            className="size-4 shrink-0 text-muted-foreground group-open:rotate-180"
-          />
-        </summary>
+        </DisclosureSummary>
         <div className="space-y-5 px-3 pb-3">
           <section className="space-y-3">
             <p className="text-xs text-muted-foreground">
