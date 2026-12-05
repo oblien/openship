@@ -173,13 +173,12 @@
   align-items: center;
   gap: clamp(32px, 6vw, 88px);
   padding-block: 56px;
-  scroll-margin-top: 96px;
 }
 .dl-cli-copy > .marketing-illustration { margin-bottom: 22px; }
 .dl-cli h2 span { display: block; color: var(--th-text-muted); font-weight: 300; }
 .dl-cli-copy p { max-width: 400px; margin-top: 20px; color: var(--th-text-body); font-size: 16px; line-height: 1.7; }
 .dl-cli-copy > .marketing-text-link { margin-top: 24px; }
-.dl-cli-install { min-width: 0; }
+.dl-cli-install { min-width: 0; scroll-margin-top: 96px; }
 .dl-cli .install-tabs { margin: 0; border: 0; border-radius: 18px; }
 .dl-cli .install-methods { padding: 12px; background: var(--th-bg-subtle); }
 .dl-cli .install-command { padding: 28px 22px; }

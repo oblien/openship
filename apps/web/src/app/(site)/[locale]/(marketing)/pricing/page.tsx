@@ -7,7 +7,8 @@ import { useCopy } from "@/i18n/use-copy";
 import { PublicMailPlans } from "./public-mail-plans";
 import { cloudEmailPlanHref, managePlanHref } from "@/lib/cloud-links";
 import { getCloudPricing, money, type CloudPricing } from "@/lib/pricing";
-import { SELF_HOST_CTA_HREF, faq } from "./_data";
+import { SELF_HOST_CTA_HREF } from "@/lib/self-host-link";
+import { faq } from "./_data";
 import { CloudPricingSection } from "./cloud-pricing-section";
 import { PlanCard, PlanFacts, formatPlanCount } from "./plan-card";
 
