@@ -104,6 +104,8 @@ function AssistantEntry({ scope }: { scope: string }) {
   const [targetId, setTargetId] = useState("");
   const targets = status.data?.targets ?? [];
   const chosenTarget = targets.find((t) => t.id === targetId) ?? targets[0];
+  // Self-hosted lists this host first; show the picker once a connected server can replace it.
+  const showHostPicker = chosenTarget?.kind !== "local" || targets.length > 1;
   const action = useScopedMutation();
   const openPermissions = async () => {
     setAuthorization(null);
@@ -174,7 +176,7 @@ function AssistantEntry({ scope }: { scope: string }) {
             {t.dashboard.investigation.setup}
           </p>
         )}
-        {!status.loading && chosenTarget && chosenTarget.kind !== "local" && (
+        {!status.loading && chosenTarget && showHostPicker && (
           <div className="mb-5 text-start">
             {targets.length === 1 && chosenTarget.kind === "cloud" ? (
               <div className="flex items-center gap-3 rounded-xl bg-muted/60 px-4 py-3">
