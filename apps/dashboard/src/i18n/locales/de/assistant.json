@@ -1,0 +1,47 @@
+{
+  "introduction": {
+    "title": "Setzen Sie Ihre Agenten ein.",
+    "description": "Verbinden Sie einen Agenten und sprechen Sie über Ihre Apps, Repositories oder Server.",
+    "setupTitle": "Mit Ihrem Agenten entwickeln",
+    "setupDescription": "Nutzen Sie Codex oder Claude Code in OpenShip oder Grok über eine eigene API.",
+    "mcpBefore": "Verbinden Sie Antigravity und weitere Tools über die",
+    "mcpLink": "MCP-Einrichtung",
+    "mcpAfter": "."
+  },
+  "preview": {
+    "explore": "Beispiel ansehen",
+    "tabsLabel": "Was Agenten leisten können",
+    "actionsLabel": "Beispielschritte",
+    "deploy": {
+      "label": "Bereitstellen",
+      "title": "Vom Repository zur laufenden App",
+      "prompt": "Stelle meine API aus GitHub bereit und verbinde ihre Domain.",
+      "stepInspect": "Repository prüfen",
+      "stepBuild": "App bauen und bereitstellen",
+      "stepConnect": "Domain verbinden und Zustand prüfen",
+      "result": "Ihre API ist online.",
+      "detail": "Build erfolgreich, Domain verbunden, Zustandsprüfungen bestanden."
+    },
+    "investigate": {
+      "label": "Untersuchen",
+      "title": "Ursache finden. Lösung prüfen.",
+      "prompt": "Die letzte Bereitstellung ist fehlgeschlagen. Finde die Ursache und behebe sie.",
+      "stepLogs": "Build-Logs lesen",
+      "stepTrace": "Fehler auf eine Codeänderung zurückführen",
+      "stepFix": "Korrektur in einem Pull Request vorbereiten",
+      "result": "Korrektur bereit zur Prüfung.",
+      "detail": "Ein fehlender Import hat den Build verhindert. Der Patch liegt in einem neuen Branch."
+    },
+    "automate": {
+      "label": "Automatisieren",
+      "title": "Routineaufgaben auslösen lassen",
+      "prompt": "Wenn meine App ausfällt, untersuche das Problem und schicke mir einen Bericht.",
+      "stepTrigger": "Ein Dienstausfall löst eine Untersuchung aus",
+      "stepCheck": "Der Agent prüft Logs und letzte Änderungen",
+      "stepReport": "Ergebnisse erscheinen in Ihrem Chat",
+      "result": "Sie erhalten einen Vorfallbericht.",
+      "detail": "Legen Sie den Umfang fest, wählen Sie einen Auslöser und aktivieren Sie die Automatisierung.",
+      "caption": "Automatisierungen laufen, solange OpenShip und Ihr Agentenhost online sind."
+    }
+  }
+}

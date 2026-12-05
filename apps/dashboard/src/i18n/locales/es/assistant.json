@@ -1,0 +1,47 @@
+{
+  "introduction": {
+    "title": "Pon tus agentes a trabajar.",
+    "description": "Conecta un agente y empieza a hablar sobre tus aplicaciones, repositorios o servidores.",
+    "setupTitle": "Crea con tu agente",
+    "setupDescription": "Usa Codex o Claude Code en OpenShip, o Grok mediante una API personalizada.",
+    "mcpBefore": "Conecta Antigravity y otras herramientas desde la",
+    "mcpLink": "configuración de MCP",
+    "mcpAfter": "."
+  },
+  "preview": {
+    "explore": "Explora un ejemplo",
+    "tabsLabel": "Qué pueden hacer los agentes",
+    "actionsLabel": "Pasos del ejemplo",
+    "deploy": {
+      "label": "Desplegar",
+      "title": "Del repositorio a una aplicación en marcha",
+      "prompt": "Despliega mi API desde GitHub y conecta su dominio.",
+      "stepInspect": "Inspeccionar el repositorio",
+      "stepBuild": "Compilar y desplegar la aplicación",
+      "stepConnect": "Conectar el dominio y comprobar su estado",
+      "result": "Tu API ya está disponible.",
+      "detail": "Compilación correcta, dominio conectado y comprobaciones de estado superadas."
+    },
+    "investigate": {
+      "label": "Investigar",
+      "title": "Encuentra la causa. Revisa la solución.",
+      "prompt": "Falló el último despliegue. Encuentra la causa y arréglalo.",
+      "stepLogs": "Leer los registros de compilación",
+      "stepTrace": "Rastrear el fallo hasta un cambio de código",
+      "stepFix": "Preparar una solución en una solicitud de cambios",
+      "result": "Solución lista para revisar.",
+      "detail": "Una importación ausente impidió la compilación. El parche está en una rama nueva."
+    },
+    "automate": {
+      "label": "Automatizar",
+      "title": "Activa el trabajo rutinario con un desencadenante",
+      "prompt": "Si mi aplicación deja de funcionar, investiga y envíame un informe.",
+      "stepTrigger": "Un servicio con problemas inicia una investigación",
+      "stepCheck": "El agente revisa registros y cambios recientes",
+      "stepReport": "Los resultados llegan a tu chat",
+      "result": "Recibirás un informe del incidente.",
+      "detail": "Define el alcance, elige un desencadenante y activa la automatización.",
+      "caption": "Las automatizaciones funcionan mientras OpenShip y el servidor de tu agente estén conectados."
+    }
+  }
+}

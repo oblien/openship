@@ -1,0 +1,47 @@
+{
+  "introduction": {
+    "title": "Ajanlarınızı işe koyun.",
+    "description": "Bir ajan bağlayın; uygulamalarınız, depolarınız veya sunucularınız hakkında konuşmaya başlayın.",
+    "setupTitle": "Ajanınızla geliştirin",
+    "setupDescription": "OpenShip'te Codex veya Claude Code'u, özel bir API üzerinden de Grok'u kullanın.",
+    "mcpBefore": "Antigravity ve diğer araçları bağlamak için",
+    "mcpLink": "MCP ayarlarına gidin",
+    "mcpAfter": "."
+  },
+  "preview": {
+    "explore": "Bir örneğe göz atın",
+    "tabsLabel": "Ajanların yapabilecekleri",
+    "actionsLabel": "Örnek adımlar",
+    "deploy": {
+      "label": "Dağıt",
+      "title": "Depodan çalışan uygulamaya",
+      "prompt": "API'mi GitHub'dan dağıt ve alan adını bağla.",
+      "stepInspect": "Depoyu incele",
+      "stepBuild": "Uygulamayı derle ve dağıt",
+      "stepConnect": "Alan adını bağla ve çalıştığını doğrula",
+      "result": "API'niz yayında.",
+      "detail": "Derleme başarılı, alan adı bağlı, sağlık kontrolleri sorunsuz."
+    },
+    "investigate": {
+      "label": "İncele",
+      "title": "Nedeni bulun, düzeltmeyi gözden geçirin.",
+      "prompt": "Son dağıtım başarısız oldu. Nedenini bul ve düzelt.",
+      "stepLogs": "Derleme günlüklerini oku",
+      "stepTrace": "Sorunun hangi kod değişikliğinden kaynaklandığını bul",
+      "stepFix": "Bir pull request ile düzeltme hazırla",
+      "result": "Düzeltme incelenmeye hazır.",
+      "detail": "Eksik bir import derlemeyi bozdu. Düzeltme yeni bir dalda."
+    },
+    "automate": {
+      "label": "Otomatikleştir",
+      "title": "Rutin işleri tetikleyiciye bağlayın",
+      "prompt": "Uygulamam durursa sorunu incele ve bana rapor gönder.",
+      "stepTrigger": "Servis sağlıksız olduğunda inceleme başlar",
+      "stepCheck": "Ajan günlükleri ve son değişiklikleri kontrol eder",
+      "stepReport": "Bulgular sohbetinize gelir",
+      "result": "Olay raporunuz hazır.",
+      "detail": "Kapsamı belirleyin, tetikleyici seçin ve otomasyonu etkinleştirin.",
+      "caption": "Otomasyonlar, OpenShip ve ajanınızın çalıştığı sistem çevrimiçiyken çalışır."
+    }
+  }
+}

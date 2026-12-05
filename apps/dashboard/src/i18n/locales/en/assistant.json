@@ -1,0 +1,47 @@
+{
+  "introduction": {
+    "title": "Put your agents to work.",
+    "description": "Connect an agent and start a conversation about your apps, repositories, or servers.",
+    "setupTitle": "Build with your agent",
+    "setupDescription": "Use Codex or Claude Code in OpenShip, or Grok through a custom API.",
+    "mcpBefore": "Connect Antigravity and other tools through",
+    "mcpLink": "MCP setup",
+    "mcpAfter": "."
+  },
+  "preview": {
+    "explore": "Explore an example",
+    "tabsLabel": "What agents can do",
+    "actionsLabel": "Example actions",
+    "deploy": {
+      "label": "Deploy",
+      "title": "From repository to running app",
+      "prompt": "Deploy my API from GitHub and connect its domain.",
+      "stepInspect": "Inspect the repository",
+      "stepBuild": "Build and deploy the app",
+      "stepConnect": "Connect the domain and verify health",
+      "result": "Your API is live.",
+      "detail": "Build passed, domain connected, health checks passing."
+    },
+    "investigate": {
+      "label": "Investigate",
+      "title": "Find the cause. Review the fix.",
+      "prompt": "The latest deploy failed. Find the cause and fix it.",
+      "stepLogs": "Read the build logs",
+      "stepTrace": "Trace the failure to a code change",
+      "stepFix": "Prepare a fix in a pull request",
+      "result": "Fix ready to review.",
+      "detail": "A missing import broke the build. The patch is in a new branch."
+    },
+    "automate": {
+      "label": "Automate",
+      "title": "Give routine work a trigger",
+      "prompt": "When my app goes down, investigate and send me a report.",
+      "stepTrigger": "Unhealthy service triggers an investigation",
+      "stepCheck": "Agent checks logs and recent changes",
+      "stepReport": "Findings arrive in your chat",
+      "result": "An incident report, delivered to you.",
+      "detail": "Give it a scope, choose a trigger, and enable the automation.",
+      "caption": "Automations run while OpenShip and your agent host are online."
+    }
+  }
+}
