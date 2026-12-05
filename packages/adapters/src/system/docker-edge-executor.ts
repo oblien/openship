@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 
 import type { CommandExecutor, LogEntry } from "../types";
 import { LocalExecutor } from "./local-executor";
-import { logEntry, sq } from "./local-shell";
+import { logEntry, mkdirCommand, sq } from "./local-shell";
 import { explainEdgeDown, isEdgeDownFailure } from "./edge-exec-error";
 import { edgeFailureReason } from "./proxy/detect";
 import { framedCatCommand, unframeFileRead } from "./exact-file-read";
@@ -264,7 +264,7 @@ export class DockerEdgeExecutor implements CommandExecutor {
 
   async mkdir(path: string, opts?: { mode?: number }): Promise<void> {
     if (this.fileMode === "mounted") return this.files.mkdir(path, opts);
-    await this.exec(`mkdir -p ${opts?.mode === undefined ? "" : `-m ${opts.mode.toString(8)} `}${sq(path)}`);
+    await this.exec(mkdirCommand(path, opts?.mode));
   }
 
   async rm(path: string): Promise<void> {

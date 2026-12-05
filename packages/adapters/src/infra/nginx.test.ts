@@ -1182,7 +1182,7 @@ describe("NginxProvider config generation", () => {
 
   test("EAB HMAC is passed through an ephemeral 0600 config and never argv or errors", async () => {
     const hmac = "c3VwZXItc2VjcmV0LWhtYWM";
-    const { nginx, calls, writes, removed } = setup({
+    const { nginx, calls, writes, removed, mkdirs } = setup({
       provider: { acmeEabKid: "kid-123", acmeEabHmacKey: hmac },
       certbotFailure: `CA rejected EAB key ${hmac}`,
     });
@@ -1210,35 +1210,23 @@ describe("NginxProvider config generation", () => {
     // removes the whole directory as a unit.
     const secretDir = configPath!.replace(/\/eab\.ini$/, "");
     expect(secretDir).toContain(".openship-eab-");
-    const dirChmodIdx = calls.findIndex(
-      (c) => c.startsWith("chmod ") && c.includes("'700'") && c.includes(secretDir),
-    );
-    const publishIdx = calls.findIndex((c) => c.startsWith("mv ") && c.includes(`'${configPath}'`));
-    expect(dirChmodIdx).toBeGreaterThanOrEqual(0);
+    expect(mkdirs).toContainEqual({ path: secretDir, mode: 0o700 });
+    expect(calls.some(call => call.startsWith("chmod ") && call.includes(secretDir))).toBe(false);
     expect(secretWrite?.mode).toBe(0o600);
-    expect(publishIdx).toBeGreaterThan(dirChmodIdx);
     expect(removed).toContain(secretDir);
   });
 
-  // The other end of that cleanup. `provisionCert` can only remove a directory whose
-  // path was RETURNED to it, so anything that throws while building the material has to
-  // clean up itself — and the directory exists from the mkdir onward, not just from the
-  // write. A refused `chmod` (read-only mount; or a container edge running the command
-  // inside while the mkdir landed on the host) left one `.openship-eab-*` behind in
-  // certbot's config dir on every attempt.
-  test("a refused chmod leaves no EAB directory behind", async () => {
-    const { nginx, calls, removed, writes } = setup({
+  test("a failed EAB file write cleans up the private scratch directory", async () => {
+    const { nginx, calls, mkdirs, removed, writes } = setup({
       failChmod: true,
       provider: { acmeEabKid: "kid-123", acmeEabHmacKey: "c3VwZXItc2VjcmV0LWhtYWM" },
     });
     await expect(nginx.provisionCert("app.example.com")).rejects.toThrow(/chmod/);
-    const dirChmod = calls.find((c) => c.startsWith("chmod ") && c.includes("'700'"));
-    const secretDir = dirChmod?.match(/'(\/[^']*\.openship-eab-[^']*)'/)?.[1];
-    expect(secretDir).toBeDefined();
-    expect(removed).toContain(secretDir);
-    // It failed BEFORE the secret bytes were staged, and certbot never ran.
+    const dir = mkdirs.find(({ path }) => path.includes(".openship-eab-"));
+    expect(dir?.mode).toBe(0o700);
+    expect(removed).toContain(dir?.path);
     expect(writes.some((w) => w.path.includes(".openship-eab-"))).toBe(false);
-    expect(calls.some((c) => c.startsWith("certbot "))).toBe(false);
+    expect(calls.some((c) => c.includes("certonly"))).toBe(false);
   });
 
   test("rejects incomplete or malformed EAB configuration before issuance", () => {
@@ -2413,25 +2401,19 @@ describe("a container edge refuses certificate publication across different name
     expect(files.get(`${OFF_MOUNT_CERT_DIR}/app.example.com/fullchain.pem`)).toBeUndefined();
   });
 
-  test("the EAB ini refuses too, and leaves no directory or secret behind", async () => {
-    const hmac = "c3VwZXItc2VjcmV0LWhtYWM";
-    const { nginx, calls, removed, writes } = setup({
+  test.each(["dns", "eab"] as const)("refuses off-mount %s material before creating the directory", async (kind) => {
+    const { nginx, calls, mkdirs, writes } = setup({
       provider: {
-        containerEdge: true,
-        certDir: OFF_MOUNT_CERT_DIR,
-        acmeEabKid: "kid-123",
-        acmeEabHmacKey: hmac,
+        containerEdge: true, certDir: OFF_MOUNT_CERT_DIR,
+        ...(kind === "eab" && { acmeEabKid: "kid-123", acmeEabHmacKey: "ZmFrZQ" }),
       },
     });
-
-    await expect(nginx.provisionCert("app.example.com")).rejects.toThrow(
-      /Refusing to write .*\.openship-eab-.* with mode 0700/,
-    );
-    // The 0700 parent is refused first, so the HMAC never reaches disk and certbot
-    // never runs — and the mkdir'd directory is still cleaned up.
-    expect(writes.some((w) => w.content.includes(hmac))).toBe(false);
-    expect(calls.some((c) => c.startsWith("certbot ") || c.startsWith("env "))).toBe(false);
-    expect(removed.some((p) => p.includes(".openship-eab-"))).toBe(true);
+    await expect(nginx.provisionCert("app.example.com", kind === "dns"
+      ? { challenge: "dns-01", dnsAuthHookScript: "#!/bin/sh\nexit 0" } : undefined))
+      .rejects.toThrow(`Refusing to stage ACME ${kind} files`);
+    expect(mkdirs.some(({ path }) => path.includes(".openship-"))).toBe(false);
+    expect(writes.some(({ path }) => path.includes(`.openship-${kind}-`))).toBe(false);
+    expect(calls.some(call => call.includes("certonly"))).toBe(false);
   });
 
   test("the mounted key is private from creation", async () => {

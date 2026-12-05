@@ -21,7 +21,7 @@ import type {
   ShellSession,
   SshConfig,
 } from "../types";
-import { logEntry, sq } from "./local-shell";
+import { logEntry, mkdirCommand, sq } from "./local-shell";
 import { canUseRemoteRsync, extractRemoteArchive, packLocalArchive, uploadFileWithRsync } from "./remote-transfer";
 import {
   buildBaseSshArgs,
@@ -431,7 +431,7 @@ export class SystemSshExecutor implements CommandExecutor {
   }
 
   async mkdir(path: string, opts?: { mode?: number }): Promise<void> {
-    await this.exec(`mkdir -p ${opts?.mode === undefined ? "" : `-m ${opts.mode.toString(8)} `}${sq(path)}`);
+    await this.exec(mkdirCommand(path, opts?.mode));
   }
 
   async rm(path: string): Promise<void> {
