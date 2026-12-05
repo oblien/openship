@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useState } from "react";
 import { chatNativeCommands, chatSlackCommands, type ChatAppView } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
@@ -9,7 +10,7 @@ import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { chatAppsApi } from "@/lib/api/chat-apps";
 import { ChatAppLogo, PROVIDER_NAMES } from "./ChatAppForm";
-import { chatAppGuide } from "./chat-app-guides";
+import { chatAppGuide, COMMAND_DESCRIPTION_KEYS } from "./chat-app-guides";
 
 export function ChatCommandMenu({
   connection: c,
@@ -20,6 +21,7 @@ export function ChatCommandMenu({
   onClose(): void;
   onChanged(): void;
 }) {
+  const { t } = useI18n();
   const action = useScopedMutation();
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -45,7 +47,7 @@ export function ChatCommandMenu({
       setCopied(true);
     } catch {
       /* diagnostics-ignore: Clipboard denial is shown inline with a manual copy alternative. */
-      action.setError("Couldn’t copy. Select and copy the definitions below.");
+      action.setError(t.chatApps.couldnTCopySelectAndCopyTheDefinitionsBelow);
     }
   }
   return (
@@ -72,14 +74,16 @@ export function ChatCommandMenu({
           <ChatAppLogo provider={c.provider} />
           <div className="flex-1">
             <h3 id="native-commands-title" className="text-lg font-medium">
-              {PROVIDER_NAMES[c.provider]} commands
+              {interpolate(t.chatApps.namedCommands, { name: PROVIDER_NAMES[c.provider] })}
             </h3>
-            <p className="mt-1 text-sm text-muted-foreground">Choose a command as you type /.</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t.chatApps.chooseACommandAsYouType}
+            </p>
           </div>
           <Button
             variant="ghost"
             size="icon"
-            aria-label="Close commands"
+            aria-label={t.chatApps.closeCommands}
             onClick={close}
             disabled={action.busy}
           >
@@ -89,16 +93,19 @@ export function ChatCommandMenu({
         <div className="min-h-0 overflow-y-auto px-6 pb-6 space-y-5">
           <p className="text-sm leading-6 text-muted-foreground">
             {slack
-              ? "Update this connector, then copy these entries into features.slash_commands in your Slack app’s manifest. Keep your other app settings and commands."
+              ? t.chatApps
+                  .updateThisConnectorThenCopyTheseEntriesIntoFeaturesSlashCommandsInYourSlackAppSM
               : c.provider === "telegram"
-                ? "Your bot’s command menu updates when you enable or save it. Type / or open Menu in Telegram to see its commands."
-                : "Type /openship in Discord to choose an action and fill in its arguments. Commands update when you enable or save this bot."}
+                ? t.chatApps
+                    .yourBotSCommandMenuUpdatesWhenYouEnableOrSaveItTypeOrOpenMenuInTelegramToSeeItsC
+                : t.chatApps
+                    .typeOpenshipInDiscordToChooseAnActionAndFillInItsArgumentsCommandsUpdateWhenYouE}
           </p>
           {slack ? (
             <div className="rounded-xl bg-background p-4">
               <pre
                 tabIndex={0}
-                aria-label="Slack slash command definitions"
+                aria-label={t.chatApps.slackSlashCommandDefinitions}
                 className="max-h-64 overflow-auto text-xs leading-5 text-foreground"
               >
                 {definitions}
@@ -114,15 +121,23 @@ export function ChatCommandMenu({
                     {command.argument ? ` <${command.argument}>` : ""}
                   </code>
                   <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                    {command.description}
+                    {
+                      t.chatApps[
+                        COMMAND_DESCRIPTION_KEYS[
+                          command.name as keyof typeof COMMAND_DESCRIPTION_KEYS
+                        ]
+                      ]
+                    }
                   </p>
                 </div>
               ))}
             </div>
           )}
           <p className="text-xs leading-5 text-muted-foreground">
-            Menus reflect this bot’s roles. Each command still checks your linked account’s
-            permissions.
+            {
+              t.chatApps
+                .menusReflectThisBotSRolesEachCommandStillChecksYourLinkedAccountSPermissions
+            }
           </p>
           <a
             href={chatAppGuide(c.provider)}
@@ -130,10 +145,13 @@ export function ChatCommandMenu({
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
           >
-            Setup guide <Icon name="arrow-up-right" className="size-4" />
+            {t.chatApps.setupGuide}
+            <Icon name="arrow-up-right" className="size-4" />
           </a>
           {!c.enabled && (
-            <p className="text-sm text-muted-foreground">Enable this bot to update its commands.</p>
+            <p className="text-sm text-muted-foreground">
+              {t.chatApps.enableThisBotToUpdateItsCommands}
+            </p>
           )}
           {action.error && (
             <p role="alert" className="text-sm text-danger">
@@ -143,8 +161,8 @@ export function ChatCommandMenu({
           {saved && (
             <p role="status" className="text-sm">
               {slack
-                ? "Connector updated. Paste the definitions into Slack to finish."
-                : "Command menu updated."}
+                ? t.chatApps.connectorUpdatedPasteTheDefinitionsIntoSlackToFinish
+                : t.chatApps.commandMenuUpdated}
             </p>
           )}
         </div>
@@ -152,7 +170,7 @@ export function ChatCommandMenu({
           {slack && (
             <Button variant="secondary" onClick={copy}>
               <Icon name={copied ? "check" : "copy"} className="size-4" />
-              {copied ? "Copied" : "Copy definitions"}
+              {copied ? t.chatApps.copied : t.chatApps.copyDefinitions}
             </Button>
           )}
           <Button onClick={sync} disabled={action.busy || !c.enabled || saved}>
@@ -160,7 +178,7 @@ export function ChatCommandMenu({
               name={action.busy ? "spinner" : "refresh"}
               className={`size-4 ${action.busy ? "animate-spin" : ""}`}
             />
-            {slack ? "Update connector" : "Refresh command menu"}
+            {slack ? t.chatApps.updateConnector : t.chatApps.refreshCommandMenu}
           </Button>
         </footer>
       </div>

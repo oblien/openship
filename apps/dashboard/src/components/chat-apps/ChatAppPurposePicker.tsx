@@ -1,14 +1,10 @@
 "use client";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { ChatAppPurpose } from "@repo/contracts";
 import { Icon, type IconName } from "@repo/ui/icons";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { cn } from "@/lib/utils";
 
-export const CHAT_PURPOSE_LABELS: Record<ChatAppPurpose, string> = {
-  assistant: "Assistant",
-  commands: "Control plane",
-  both: "Assistant & control plane",
-};
 const choices: { purpose: "assistant" | "commands"; icon: IconName }[] = [
   { purpose: "assistant", icon: "assistant" },
   { purpose: "commands", icon: "terminal" },
@@ -24,9 +20,15 @@ export function ChatAppPurposePicker({
   disabled?: boolean;
   stacked?: boolean;
 }) {
+  const { t } = useI18n();
+  const labels: Record<ChatAppPurpose, string> = {
+    assistant: t.chatApps.assistant,
+    commands: t.chatApps.controlPlane,
+    both: t.chatApps.assistantControlPlane,
+  };
   return (
     <fieldset disabled={disabled} className="min-w-0">
-      <legend className="mb-2 text-sm">Use this bot for</legend>
+      <legend className="mb-2 text-sm">{t.chatApps.useThisBotFor}</legend>
       <div className={cn("grid gap-2", stacked ? "grid-cols-1" : "grid-cols-2")}>
         {choices.map(({ purpose, icon }) => {
           const checked = value === purpose || value === "both";
@@ -37,7 +39,7 @@ export function ChatAppPurposePicker({
               type="button"
               role="checkbox"
               aria-checked={checked}
-              aria-label={CHAT_PURPOSE_LABELS[purpose]}
+              aria-label={labels[purpose]}
               disabled={disabled}
               onClick={() =>
                 onChange(checked ? (value === "both" ? other : null) : value ? "both" : purpose)
@@ -53,7 +55,7 @@ export function ChatAppPurposePicker({
                 name={icon}
                 className={cn("size-4 shrink-0", checked && purpose === "assistant" && "text-info")}
               />
-              <span className="flex-1 whitespace-nowrap">{CHAT_PURPOSE_LABELS[purpose]}</span>
+              <span className="flex-1 whitespace-nowrap">{labels[purpose]}</span>
               <Checkbox asButton={false} checked={checked} size="sm" />
             </button>
           );
@@ -61,7 +63,7 @@ export function ChatAppPurposePicker({
       </div>
       {!value && (
         <p role="alert" className="mt-2 text-xs text-danger">
-          Select at least one option.
+          {t.chatApps.selectAtLeastOneOption}
         </p>
       )}
     </fieldset>
