@@ -321,6 +321,25 @@ const affectedOverview = {
   unknownProjects: 0,
 };
 describe("global runtime advisories", () => {
+  it("counts affected apps and servers once across services and ignores pending checks", async () => {
+    const [app] = affectedOverview.projects;
+    const [finding] = app.findings;
+    feed.overview = {
+      projects: [
+        { ...app, findings: ["api", "worker"].map(serviceName => ({ ...finding, serviceName })) },
+        { ...app, projectId: "pending", findings: [] },
+      ],
+      servers: [{ serverId: "host", findings: [finding] }],
+      pendingProjects: 1,
+      unknownProjects: 1,
+    };
+    await mount();
+    expect(state[0].affectedResourceCount).toBe(2);
+    feed.overview = { projects: [], servers: [], pendingProjects: 1, unknownProjects: 0 };
+    await act(async () => state[0].refresh());
+    expect(state[0].affectedResourceCount).toBe(0);
+  });
+
   it.each(["high", "critical"])(
     "preserves %s warnings that require manual review",
     async (severity) => {

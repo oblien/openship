@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { baseDictionary } from "@/i18n";
+import { AdvisoryBanner } from "./AdvisoryBanner";
 import { UpdateCenter } from "./UpdateCenter";
 import { SecurityAdvisorySettings } from "@/app/(dashboard)/settings/_components/SecurityAdvisorySettings";
 import { SecurityOverviewPanel } from "./SecurityOverviewPanel";
@@ -49,7 +50,8 @@ let container: HTMLDivElement;
 function render() {
   root.render(
     <>
-      <UpdateCenter />
+      <section data-surface="dashboard"><UpdateCenter updates={h.updates()} /></section>
+      <section data-surface="monitoring"><AdvisoryBanner updates={h.updates()} onViewSecurity={() => {}} /></section>
       <SecurityAdvisorySettings />
     </>,
   );
@@ -105,7 +107,8 @@ it.each(["high", "critical"] as const)(
   async (severity) => {
     project.findings[0].severity = severity;
     await act(async () => render());
-    expect(container.textContent).toContain(runtime.title);
+    expect(container.querySelector('[data-surface="dashboard"]')?.textContent).not.toContain(runtime.title);
+    expect(container.querySelector('[data-surface="monitoring"]')?.textContent).toContain(runtime.title);
     expect(
       [...container.querySelectorAll("span")].some(
         (item) => item.textContent === copy.severity[severity],
@@ -131,7 +134,8 @@ it.each(["high", "critical"] as const)(
     await act(async () => render());
     expect(container.textContent).not.toContain(runtime.title);
     await act(async () => button(copy.showBanners).click());
-    expect(container.textContent).toContain(runtime.title);
+    expect(container.querySelector('[data-surface="dashboard"]')?.textContent).not.toContain(runtime.title);
+    expect(container.querySelector('[data-surface="monitoring"]')?.textContent).toContain(runtime.title);
     expect(localStorage.getItem("openship_security_banners:account-one")).toBe("1");
   },
 );
@@ -185,7 +189,7 @@ it("labels an unverified manual review without presenting it as a high or critic
   expect(button(copy.reviewApps.replace("{count}", "1"))).toBeDefined();
 });
 
-it("opens a host-only advisory from the root banner and links to server runs", async () => {
+it("opens a host-only advisory from the Monitoring banner and links to server runs", async () => {
   const server = {
     serverId: "host-one",
     name: "Customer host",

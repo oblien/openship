@@ -15,8 +15,8 @@ resume. Public feed polling, platform updates and other workspaces remain indepe
 
 ## What users see
 
-Matching runtime advisories appear in the existing root-level critical/update
-banner, on Home and every dashboard page. **Review affected apps** opens one
+Matching runtime advisories appear in **Monitoring → Open**. The red Monitoring count
+includes actionable issues and one entry per affected app or server. **Review affected apps** opens one
 dialog with the affected applications, services and detected evidence. You do not
 need to open a project or deployment to discover a warning. The review links to
 the upstream report. Generated single-app Node.js and Bun Docker builds offer
@@ -155,7 +155,7 @@ Each inspection and background sweep has a work budget, so large installations c
    digests and observed runtime version ranges can confirm a match; a tag alone
    only produces a possible match. An image tag is never treated as a runtime
    version.
-4. Matching findings appear in the global banner and go through the existing
+4. Matching findings appear in Monitoring and go through the existing
    notification queue. Durable keys prevent repeated scans or feed-signature renewals from sending the same notice
    again. Updating the advisory's own revision can produce a new notice.
 
@@ -179,7 +179,7 @@ schedule, pending/partial/interrupted state, and the link to its default-on poli
 Cloud gets workspace-local task status, without exposing other tenants' system jobs.
 The background sweep has separate bounded project and host budgets. Host cache reads
 are batched; no host advisory rules means no host enumeration or execution from the
-root banner. Host observations share the six-hour expiry and bounded failure backoff.
+Monitoring page. Host observations share the six-hour expiry and bounded failure backoff.
 Changed server connections invalidate review and make the host eligible for inspection.
 Unsupported/offline hosts back off instead of monopolizing every sweep.
 
