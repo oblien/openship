@@ -3,6 +3,7 @@
 import type { AssistantAgent, AssistantConversation } from "@repo/contracts";
 import { AssistantLink } from "./AssistantLink";
 import { SkeletonBlock } from "./AssistantSkeletons";
+import { useI18n } from "@/components/i18n-provider";
 
 /** The speaker and the conversation are separate identities, including while loading. */
 export function AssistantChatIdentity({
@@ -14,11 +15,13 @@ export function AssistantChatIdentity({
   agent?: AssistantAgent | null;
   loading: boolean;
 }) {
+  const { t } = useI18n();
+  const c = t.assistant.chatIdentity;
   if (loading)
     return (
       <div
         role="status"
-        aria-label="Opening conversation"
+        aria-label={c.opening}
         aria-busy="true"
         className="flex min-w-0 items-center gap-3"
       >
@@ -26,9 +29,9 @@ export function AssistantChatIdentity({
       </div>
     );
   const agentId = conversation?.agentId;
-  const name = agentId ? (agent?.name ?? "Agent") : "OpenShip assistant";
-  const kind = conversation?.automationRunId ? "Automation" : agentId ? "Agent" : "General";
-  const title = conversation?.title ?? "New chat";
+  const name = agentId ? (agent?.name ?? c.agent) : c.openshipAssistant;
+  const kind = conversation?.automationRunId ? c.automation : agentId ? c.agent : c.general;
+  const title = conversation?.title ?? c.newChat;
 
   return (
     <div className="flex min-w-0 items-center gap-2.5">

@@ -43,5 +43,136 @@
       "detail": "対象範囲とトリガーを選び、自動化を有効にします。",
       "caption": "自動化は OpenShip とエージェントのホストがオンラインの間に動作します。"
     }
+  },
+  "copyButton": {
+    "copied": "コピーしました",
+    "failed": "コピーできませんでした"
+  },
+  "fields": {
+    "optional": "（任意）",
+    "advancedOptions": "詳細オプション"
+  },
+  "accessRequest": {
+    "previousRequest": "以前のアクセス要求",
+    "requested": "アクセスが要求されました",
+    "changed": "アクセス権が変更されました",
+    "previousPermissions": "この要求は以前の権限に対するものです。以下で現在のアクセス権を使って続行してください。",
+    "reviewPermissions": "権限を確認",
+    "saveNotice": "保存するまで変更は適用されません。"
+  },
+  "composer": {
+    "composerLabel": "メッセージ入力",
+    "dropImages": "ここに画像をドロップ",
+    "attachedImages": "添付画像",
+    "removeImage": "{name} を削除",
+    "messageLabel": "アシスタントにメッセージを送る",
+    "placeholder": "アプリについて質問するか、やりたいことを説明してください…",
+    "uploadImages": "画像をアップロード",
+    "attachImages": "画像を添付",
+    "attachImageTypes": "画像を添付 · PNG、JPEG、WebP",
+    "imagesUnavailable": "このエージェントでは画像を利用できません",
+    "stopResponse": "応答を停止",
+    "sendMessage": "メッセージを送信"
+  },
+  "questions": {
+    "agentQuestions": "エージェントからの質問",
+    "hideQuestions": "エージェントの質問を隠す",
+    "showQuestions": "エージェントの質問を表示",
+    "waiting": "回答を待っています",
+    "requestsNeedAnswer": "{count} 件の依頼が回答を待っています",
+    "hide": "隠す",
+    "answer": "回答する",
+    "answerQuestions": "エージェントの質問に回答",
+    "questionNumber": "質問 {number}",
+    "questionForYou": "あなたへの質問",
+    "optional": "（任意）",
+    "answerTitle": "回答: {title}",
+    "answerPlaceholder": "回答または補足情報",
+    "sending": "送信中…",
+    "sendAnswer": "回答を送信"
+  },
+  "agentAvatar": {
+    "chooseAvatar": "ボットのアバターを選択",
+    "chooseCharacter": "キャラクターを選択",
+    "avatars": "ボットのアバター"
+  },
+  "conversationHistory": {
+    "today": "今日",
+    "yesterday": "昨日",
+    "earlier": "以前",
+    "tryAgain": "再試行",
+    "loading": "会話を読み込み中",
+    "emptyTitle": "次のアイデアを始めましょう",
+    "emptyDescription": "会話はここに表示され、続きから再開できます。",
+    "search": "会話を検索",
+    "searchPlaceholder": "会話を検索…",
+    "clearSearch": "検索をクリア",
+    "noMatches": "一致する会話はありません。",
+    "running": "実行中",
+    "deleteChat": "{title} を削除"
+  },
+  "skeletons": {
+    "loadingAgents": "エージェントを読み込み中",
+    "loadingConversation": "会話を読み込み中",
+    "loadingAiAgents": "AI エージェントを読み込み中",
+    "loadingNavigation": "ナビゲーションを読み込み中",
+    "loadingAgentSettings": "エージェント設定を読み込み中",
+    "loadingAgentAccess": "エージェントのアクセス権を読み込み中"
+  },
+  "markdown": {
+    "image": "画像",
+    "copyCode": "コードをコピー"
+  },
+  "toolResult": {
+    "failed": "操作を完了できませんでした",
+    "waiting": "OpenShip を待機中…",
+    "noResult": "この処理が終了するまでに結果を受信できませんでした。",
+    "resultFrom": "OpenShip からの結果",
+    "request": "リクエスト",
+    "copyRequest": "リクエストをコピー",
+    "resultData": "結果データ",
+    "copyResultData": "結果データをコピー",
+    "yes": "はい",
+    "no": "いいえ",
+    "noItems": "項目は返されませんでした。",
+    "truncated": "{count} 件中 20 件を表示しています。完全な応答は生データを開いて確認してください。"
+  },
+  "toolResources": {
+    "fromTool": "ツールからの {title}",
+    "details": "詳細",
+    "viewAll": "返された {count} 件すべてを表示",
+    "returnedCount": "この呼び出しで {total} 件中 {shown} 件が返されました。"
+  },
+  "drawer": {
+    "closeAutomation": "自動化を閉じる",
+    "closeAgents": "エージェントを閉じる",
+    "editAutomation": "自動化を編集",
+    "createAutomation": "自動化を作成",
+    "editAgent": "エージェントを編集",
+    "createAgent": "エージェントを作成",
+    "agents": "エージェント"
+  },
+  "transcript": {
+    "instructions": "調査の指示",
+    "sending": "送信中",
+    "working": "作業中"
+  },
+  "agentSetup": {
+    "setupOnHost": "接続するには、アシスタントホストで {name} を設定してください。",
+    "installOnHost": "アシスタントホストに {name} をインストールしてから、この接続を更新してください。",
+    "settingUp": "設定中…",
+    "retrySetup": "設定を再試行",
+    "setup": "{name} を設定"
+  },
+  "chatIdentity": {
+    "opening": "会話を開いています",
+    "agent": "エージェント",
+    "openshipAssistant": "OpenShip アシスタント",
+    "automation": "自動化",
+    "general": "一般",
+    "newChat": "新しいチャット"
+  },
+  "dialog": {
+    "close": "{label} を閉じる"
   }
 }

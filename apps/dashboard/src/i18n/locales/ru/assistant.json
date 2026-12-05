@@ -43,5 +43,136 @@
       "detail": "Задайте область работы, выберите событие и включите автоматизацию.",
       "caption": "Автоматизация работает, пока OpenShip и хост вашего агента подключены к сети."
     }
+  },
+  "copyButton": {
+    "copied": "Скопировано",
+    "failed": "Не удалось скопировать"
+  },
+  "fields": {
+    "optional": "(необязательно)",
+    "advancedOptions": "Дополнительные параметры"
+  },
+  "accessRequest": {
+    "previousRequest": "Предыдущий запрос доступа",
+    "requested": "Запрошен доступ",
+    "changed": "Доступ изменён",
+    "previousPermissions": "Этот запрос относится к прежним разрешениям. Продолжите ниже с текущим доступом.",
+    "reviewPermissions": "Проверить разрешения",
+    "saveNotice": "Изменения вступят в силу только после сохранения."
+  },
+  "composer": {
+    "composerLabel": "Поле сообщения",
+    "dropImages": "Перетащите изображения сюда",
+    "attachedImages": "Прикреплённые изображения",
+    "removeImage": "Удалить {name}",
+    "messageLabel": "Напишите ассистенту",
+    "placeholder": "Спросите о своих приложениях или опишите, что хотите сделать…",
+    "uploadImages": "Загрузить изображения",
+    "attachImages": "Прикрепить изображения",
+    "attachImageTypes": "Прикрепить изображения · PNG, JPEG, WebP",
+    "imagesUnavailable": "Этот агент не поддерживает изображения",
+    "stopResponse": "Остановить ответ",
+    "sendMessage": "Отправить сообщение"
+  },
+  "questions": {
+    "agentQuestions": "Вопросы агента",
+    "hideQuestions": "Скрыть вопросы агента",
+    "showQuestions": "Показать вопросы агента",
+    "waiting": "Ожидается ваш ответ",
+    "requestsNeedAnswer": "Запросов, ожидающих ответа: {count}",
+    "hide": "Скрыть",
+    "answer": "Ответить",
+    "answerQuestions": "Ответить на вопросы агента",
+    "questionNumber": "Вопрос {number}",
+    "questionForYou": "Вопрос для вас",
+    "optional": " (необязательно)",
+    "answerTitle": "Ответ: {title}",
+    "answerPlaceholder": "Ваш ответ или дополнительная информация",
+    "sending": "Отправка…",
+    "sendAnswer": "Отправить ответ"
+  },
+  "agentAvatar": {
+    "chooseAvatar": "Выбрать аватар бота",
+    "chooseCharacter": "Выбрать персонажа",
+    "avatars": "Аватары бота"
+  },
+  "conversationHistory": {
+    "today": "Сегодня",
+    "yesterday": "Вчера",
+    "earlier": "Ранее",
+    "tryAgain": "Повторить попытку",
+    "loading": "Загрузка бесед",
+    "emptyTitle": "Место для вашей новой идеи",
+    "emptyDescription": "Здесь появятся ваши беседы, чтобы вы могли продолжить с того места, где остановились.",
+    "search": "Поиск бесед",
+    "searchPlaceholder": "Поиск бесед…",
+    "clearSearch": "Очистить поиск",
+    "noMatches": "Подходящих бесед нет.",
+    "running": "Выполняется",
+    "deleteChat": "Удалить {title}"
+  },
+  "skeletons": {
+    "loadingAgents": "Загрузка агентов",
+    "loadingConversation": "Загрузка беседы",
+    "loadingAiAgents": "Загрузка ИИ-агентов",
+    "loadingNavigation": "Загрузка навигации",
+    "loadingAgentSettings": "Загрузка настроек агента",
+    "loadingAgentAccess": "Загрузка доступа агента"
+  },
+  "markdown": {
+    "image": "Изображение",
+    "copyCode": "Скопировать код"
+  },
+  "toolResult": {
+    "failed": "Не удалось завершить операцию",
+    "waiting": "Ожидание OpenShip…",
+    "noResult": "До завершения этого шага результат не был получен.",
+    "resultFrom": "Результат от OpenShip",
+    "request": "Запрос",
+    "copyRequest": "Скопировать запрос",
+    "resultData": "Данные результата",
+    "copyResultData": "Скопировать данные результата",
+    "yes": "Да",
+    "no": "Нет",
+    "noItems": "Элементы не возвращены.",
+    "truncated": "Показаны 20 из {count} элементов. Откройте исходный результат для полного ответа."
+  },
+  "toolResources": {
+    "fromTool": "{title} из инструмента",
+    "details": "Подробности",
+    "viewAll": "Показать все {count} возвращённых элементов",
+    "returnedCount": "Этот вызов вернул {shown} из {total} элементов."
+  },
+  "drawer": {
+    "closeAutomation": "Закрыть автоматизацию",
+    "closeAgents": "Закрыть агентов",
+    "editAutomation": "Изменить автоматизацию",
+    "createAutomation": "Создать автоматизацию",
+    "editAgent": "Изменить агента",
+    "createAgent": "Создать агента",
+    "agents": "Агенты"
+  },
+  "transcript": {
+    "instructions": "Инструкции по расследованию",
+    "sending": "Отправка",
+    "working": "В работе"
+  },
+  "agentSetup": {
+    "setupOnHost": "Настройте {name} на сервере ассистента для подключения.",
+    "installOnHost": "Установите {name} на сервере ассистента, затем обновите это подключение.",
+    "settingUp": "Настройка…",
+    "retrySetup": "Повторить настройку",
+    "setup": "Настроить {name}"
+  },
+  "chatIdentity": {
+    "opening": "Открытие беседы",
+    "agent": "Агент",
+    "openshipAssistant": "Ассистент OpenShip",
+    "automation": "Автоматизация",
+    "general": "Общее",
+    "newChat": "Новый чат"
+  },
+  "dialog": {
+    "close": "Закрыть {label}"
   }
 }

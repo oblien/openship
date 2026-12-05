@@ -43,5 +43,136 @@
       "detail": "Define el alcance, elige un desencadenante y activa la automatización.",
       "caption": "Las automatizaciones funcionan mientras OpenShip y el servidor de tu agente estén conectados."
     }
+  },
+  "copyButton": {
+    "copied": "Copiado",
+    "failed": "No se pudo copiar"
+  },
+  "fields": {
+    "optional": "(opcional)",
+    "advancedOptions": "Opciones avanzadas"
+  },
+  "accessRequest": {
+    "previousRequest": "Solicitud de acceso anterior",
+    "requested": "Acceso solicitado",
+    "changed": "El acceso ha cambiado",
+    "previousPermissions": "Esta solicitud pertenece a los permisos anteriores. Continúa abajo con tu acceso actual.",
+    "reviewPermissions": "Revisar permisos",
+    "saveNotice": "Nada cambia hasta que guardes."
+  },
+  "composer": {
+    "composerLabel": "Redactor de mensajes",
+    "dropImages": "Suelta las imágenes aquí",
+    "attachedImages": "Imágenes adjuntas",
+    "removeImage": "Quitar {name}",
+    "messageLabel": "Escribe a tu asistente",
+    "placeholder": "Pregunta por tus aplicaciones o describe lo que quieres hacer…",
+    "uploadImages": "Subir imágenes",
+    "attachImages": "Adjuntar imágenes",
+    "attachImageTypes": "Adjuntar imágenes · PNG, JPEG, WebP",
+    "imagesUnavailable": "Este agente no admite imágenes",
+    "stopResponse": "Detener respuesta",
+    "sendMessage": "Enviar mensaje"
+  },
+  "questions": {
+    "agentQuestions": "Preguntas del agente",
+    "hideQuestions": "Ocultar preguntas del agente",
+    "showQuestions": "Mostrar preguntas del agente",
+    "waiting": "Esperando tu respuesta",
+    "requestsNeedAnswer": "{count} solicitudes necesitan tu respuesta",
+    "hide": "Ocultar",
+    "answer": "Responder",
+    "answerQuestions": "Responder preguntas del agente",
+    "questionNumber": "Pregunta {number}",
+    "questionForYou": "Una pregunta para ti",
+    "optional": " (opcional)",
+    "answerTitle": "Respuesta: {title}",
+    "answerPlaceholder": "Tu respuesta o más contexto",
+    "sending": "Enviando…",
+    "sendAnswer": "Enviar respuesta"
+  },
+  "agentAvatar": {
+    "chooseAvatar": "Elegir avatar del bot",
+    "chooseCharacter": "Elegir un personaje",
+    "avatars": "Avatares del bot"
+  },
+  "conversationHistory": {
+    "today": "Hoy",
+    "yesterday": "Ayer",
+    "earlier": "Anteriormente",
+    "tryAgain": "Intentar de nuevo",
+    "loading": "Cargando conversaciones",
+    "emptyTitle": "Espacio para tu próxima idea",
+    "emptyDescription": "Tus conversaciones aparecerán aquí para que puedas retomarlas donde las dejaste.",
+    "search": "Buscar conversaciones",
+    "searchPlaceholder": "Buscar conversaciones…",
+    "clearSearch": "Borrar búsqueda",
+    "noMatches": "No hay conversaciones coincidentes.",
+    "running": "En curso",
+    "deleteChat": "Eliminar {title}"
+  },
+  "skeletons": {
+    "loadingAgents": "Cargando agentes",
+    "loadingConversation": "Cargando conversación",
+    "loadingAiAgents": "Cargando agentes de IA",
+    "loadingNavigation": "Cargando navegación",
+    "loadingAgentSettings": "Cargando ajustes del agente",
+    "loadingAgentAccess": "Cargando acceso del agente"
+  },
+  "markdown": {
+    "image": "Imagen",
+    "copyCode": "Copiar código"
+  },
+  "toolResult": {
+    "failed": "No se pudo completar la operación",
+    "waiting": "Esperando a OpenShip…",
+    "noResult": "No se recibió ningún resultado antes de terminar este turno.",
+    "resultFrom": "Resultado de OpenShip",
+    "request": "Solicitud",
+    "copyRequest": "Copiar solicitud",
+    "resultData": "Datos del resultado",
+    "copyResultData": "Copiar datos del resultado",
+    "yes": "Sí",
+    "no": "No",
+    "noItems": "No se devolvieron elementos.",
+    "truncated": "Se muestran 20 de {count} elementos. Abre el resultado sin procesar para ver la respuesta completa."
+  },
+  "toolResources": {
+    "fromTool": "{title} de la herramienta",
+    "details": "Detalles",
+    "viewAll": "Ver los {count} elementos devueltos",
+    "returnedCount": "Esta llamada devolvió {shown} de {total} elementos."
+  },
+  "drawer": {
+    "closeAutomation": "Cerrar automatización",
+    "closeAgents": "Cerrar agentes",
+    "editAutomation": "Editar automatización",
+    "createAutomation": "Crear automatización",
+    "editAgent": "Editar agente",
+    "createAgent": "Crear agente",
+    "agents": "Agentes"
+  },
+  "transcript": {
+    "instructions": "Instrucciones de investigación",
+    "sending": "Enviando",
+    "working": "Trabajando"
+  },
+  "agentSetup": {
+    "setupOnHost": "Configura {name} en el servidor de tu asistente para conectarte.",
+    "installOnHost": "Instala {name} en el servidor de tu asistente y actualiza esta conexión.",
+    "settingUp": "Configurando…",
+    "retrySetup": "Reintentar configuración",
+    "setup": "Configurar {name}"
+  },
+  "chatIdentity": {
+    "opening": "Abriendo conversación",
+    "agent": "Agente",
+    "openshipAssistant": "Asistente de OpenShip",
+    "automation": "Automatización",
+    "general": "General",
+    "newChat": "Nuevo chat"
+  },
+  "dialog": {
+    "close": "Cerrar {label}"
   }
 }
