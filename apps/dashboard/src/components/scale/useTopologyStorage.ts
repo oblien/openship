@@ -2,6 +2,7 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch } from "react";
+import { useI18n } from "@/components/i18n-provider";
 import { parseDraft, type DraftAction, type ScaleDraft } from "./topology";
 
 export function useTopologyStorage(
@@ -9,6 +10,7 @@ export function useTopologyStorage(
   draft: ScaleDraft,
   dispatch: Dispatch<DraftAction>,
 ) {
+  const { t } = useI18n();
   const serialized = useMemo(() => JSON.stringify(draft), [draft]);
   const initialSnapshot = useRef(serialized);
   const [ready, setReady] = useState(false);
@@ -27,21 +29,21 @@ export function useTopologyStorage(
           setSavedSnapshot(JSON.stringify(restored));
         } else {
           setBlocked(true);
-          setNotice("The saved layout is incompatible. It has not been replaced.");
+          setNotice(t.scale.savedLayoutIncompatible);
         }
       }
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "dashboard/components/scale/useTopologyStorage");
-      setNotice("Local storage is unavailable. Changes stay in this session.");
+      setNotice(t.scale.localStorageUnavailable);
     }
     setReady(true);
-  }, [storageKey, dispatch]);
+  }, [storageKey, dispatch, t.scale]);
 
   const persist = useCallback(
     (replace = false) => {
       if (blocked && !replace) return false;
       if (!parseDraft(serialized)) {
-        setNotice("Check the node configuration before saving this layout locally.");
+        setNotice(t.scale.checkConfiguration);
         return false;
       }
       try {
@@ -52,11 +54,11 @@ export function useTopologyStorage(
         return true;
       } catch (diagnosticFailure) {
         observeCaughtError(diagnosticFailure, "dashboard/components/scale/useTopologyStorage");
-        setNotice("Changes could not be saved locally. Retry or export the topology.");
+        setNotice(t.scale.saveFailed);
         return false;
       }
     },
-    [blocked, serialized, storageKey],
+    [blocked, serialized, storageKey, t.scale],
   );
 
   useEffect(() => {

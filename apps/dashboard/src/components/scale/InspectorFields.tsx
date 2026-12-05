@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -54,6 +55,7 @@ export function TextField({
   required?: boolean;
   placeholder?: string;
 }) {
+  const { t } = useI18n();
   const id = useId();
   const [text, setText] = useState(value);
   const [error, setError] = useState("");
@@ -81,7 +83,7 @@ export function TextField({
           const next = text.trim();
           if ((required && !next) || (path && !next.startsWith("/"))) {
             setText(value);
-            setError(path ? "Use a path starting with /." : "A name is required.");
+            setError(path ? t.scale.pathRequired : t.scale.nameRequired);
           } else {
             setText(next);
             onChange(next);
@@ -112,6 +114,7 @@ export function NumberField({
   onChange: (value: number) => void;
   step?: number;
 }) {
+  const { t } = useI18n();
   const id = useId();
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
@@ -126,7 +129,7 @@ export function NumberField({
           variant="outline"
           size="icon"
           className="size-10 shrink-0"
-          aria-label={`Decrease ${label.toLowerCase()}`}
+          aria-label={interpolate(t.scale.decrease, { name: label.toLowerCase() })}
           disabled={value <= min}
           onClick={() => onChange(Math.max(min, value - step))}
         >
@@ -154,7 +157,7 @@ export function NumberField({
           variant="outline"
           size="icon"
           className="size-10 shrink-0"
-          aria-label={`Increase ${label.toLowerCase()}`}
+          aria-label={interpolate(t.scale.increase, { name: label.toLowerCase() })}
           disabled={value >= max}
           onClick={() => onChange(Math.min(max, value + step))}
         >

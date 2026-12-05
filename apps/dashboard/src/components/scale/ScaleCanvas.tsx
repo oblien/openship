@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -30,7 +31,10 @@ import { ClusterNode, type ClusterFlowNode } from "./ClusterNode";
 import { TrafficEdge, type ScaleFlowEdge } from "./TrafficEdge";
 import {
   connectionError,
-  connectionLabel,
+  getConnectionSettings,
+  isDatabaseResource,
+  DATABASE_ENGINES,
+  CONNECTION_PROTOCOLS,
   isClusterResource,
   type ClusterResource,
   type ScaleDraft,
@@ -82,6 +86,7 @@ function CanvasTools({
   onToggleMap: () => void;
   fitOptions: FitViewOptions;
 }) {
+  const { t } = useI18n();
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const { zoom } = useViewport();
   return (
@@ -92,8 +97,8 @@ function CanvasTools({
       <Button
         variant="ghost"
         size="icon"
-        title="Zoom out"
-        aria-label="Zoom out"
+        title={t.scale.zoomOut}
+        aria-label={t.scale.zoomOut}
         onClick={() => zoomOut()}
       >
         <UiIcon name="minus" />
@@ -104,8 +109,8 @@ function CanvasTools({
       <Button
         variant="ghost"
         size="icon"
-        title="Zoom in"
-        aria-label="Zoom in"
+        title={t.scale.zoomIn}
+        aria-label={t.scale.zoomIn}
         onClick={() => zoomIn()}
       >
         <UiIcon name="plus" />
@@ -114,8 +119,8 @@ function CanvasTools({
       <Button
         variant="ghost"
         size="icon"
-        title="Fit topology to view"
-        aria-label="Fit topology to view"
+        title={t.scale.fitTopology}
+        aria-label={t.scale.fitTopology}
         onClick={() => fitView(fitOptions)}
       >
         <UiIcon name="expand" />
@@ -124,8 +129,8 @@ function CanvasTools({
       <Button
         variant="ghost"
         size="icon"
-        title={locked ? "Unlock canvas" : "Lock canvas"}
-        aria-label={locked ? "Unlock canvas" : "Lock canvas"}
+        title={locked ? t.scale.unlockCanvas : t.scale.lockCanvas}
+        aria-label={locked ? t.scale.unlockCanvas : t.scale.lockCanvas}
         aria-pressed={locked}
         onClick={onToggleLock}
       >
@@ -134,8 +139,8 @@ function CanvasTools({
       <Button
         variant="ghost"
         size="icon"
-        title="Toggle minimap"
-        aria-label="Toggle minimap"
+        title={t.scale.toggleMinimap}
+        aria-label={t.scale.toggleMinimap}
         aria-pressed={showMap}
         onClick={onToggleMap}
       >
@@ -160,6 +165,7 @@ function Canvas({
   defaultViewport,
   onViewportChange,
 }: ScaleCanvasProps) {
+  const { t } = useI18n();
   const [initialViewport] = useState(defaultViewport);
   const canvasWidth = useStore((state) => state.width);
   const inCluster = !!cluster;
@@ -210,7 +216,10 @@ function Canvas({
             data: unchanged ? existing.data : { member, kind: cluster.kind, connected, slots },
             selected,
             deletable,
-            ariaLabel: `${member.name}, ${member.role}. Select, then choose Expand settings.`,
+            ariaLabel: interpolate(t.scale.memberCanvasLabel, {
+              name: member.name,
+              role: member.role === "primary" ? t.scale.primary : t.scale.replicaRole,
+            }),
           };
         });
       }
@@ -231,11 +240,24 @@ function Canvas({
           position: resource.position,
           data: unchanged ? existing.data : { resource, service, onOpenCluster },
           selected,
-          ariaLabel: `${resource.name}, ${resource.kind}. ${isClusterResource(resource) ? "Double-click to open cluster." : "Select, then choose Expand settings."}`,
+          ariaLabel: interpolate(t.scale.resourceCanvasLabel, {
+            name: resource.name,
+            kind:
+              resource.kind === "edge"
+                ? "OpenShip Edge"
+                : resource.kind === "service"
+                  ? t.scale.application
+                  : resource.kind === "postgres"
+                    ? "PostgreSQL"
+                    : "Redis",
+            hint: isClusterResource(resource)
+              ? t.scale.openClusterHint
+              : t.scale.expandSettingsHint,
+          }),
         };
       });
     });
-  }, [draft.nodes, draft.services, cluster, topology, selection, setNodes, onOpenCluster]);
+  }, [draft.nodes, draft.services, cluster, topology, selection, setNodes, onOpenCluster, t.scale]);
   useEffect(() => {
     const resources = new Map(draft.nodes.map((resource) => [resource.id, resource]));
     setEdges((current) => {
@@ -243,7 +265,7 @@ function Canvas({
       if (cluster && topology) {
         return topology.edges.map((edge): ScaleFlowEdge => {
           const selected = selection?.type === "edge" && selection.id === edge.id;
-          const label = edge.mode === "sync" ? "Sync replication" : "Async replication";
+          const label = edge.mode === "sync" ? t.scale.syncReplication : t.scale.asyncReplication;
           const existing = previous.get(edge.id);
           if (
             existing?.source === edge.source &&
@@ -262,7 +284,11 @@ function Canvas({
             targetHandle: "in",
             data: { label, showLabel: true },
             selected,
-            ariaLabel: `${label} from ${topology.nodes.find((node) => node.id === edge.source)?.name} to ${topology.nodes.find((node) => node.id === edge.target)?.name}`,
+            ariaLabel: interpolate(t.scale.connectionFromTo, {
+              status: label,
+              source: topology.nodes.find((node) => node.id === edge.source)?.name ?? "",
+              target: topology.nodes.find((node) => node.id === edge.target)?.name ?? "",
+            }),
           };
         });
       }
@@ -271,9 +297,14 @@ function Canvas({
         if (!target) return [];
         const existing = previous.get(edge.id);
         const selected = selection?.type === "edge" && selection.id === edge.id;
-        const label = `${edge.label ? `${edge.label} · ` : ""}${connectionLabel(draft, target, edge)}`;
+        const details = getConnectionSettings(draft, target, edge);
+        const label = `${edge.label ? `${edge.label} · ` : ""}${details.enabled ? "" : t.scale.disabledPrefix}${isDatabaseResource(target) ? DATABASE_ENGINES[target.kind] + (details.protocol === "tls" ? " (TLS)" : "") : CONNECTION_PROTOCOLS[details.protocol]} · ${details.port}`;
         const enabled = edge.enabled !== false;
-        const ariaLabel = `${enabled ? "Connection" : "Disabled connection"} from ${resources.get(edge.source)?.name} to ${target.name}`;
+        const ariaLabel = interpolate(t.scale.connectionFromTo, {
+          status: enabled ? t.scale.connection : t.scale.disabledConnection,
+          source: resources.get(edge.source)?.name ?? "",
+          target: target.name,
+        });
         if (
           existing?.source === edge.source &&
           existing.target === edge.target &&
@@ -297,7 +328,7 @@ function Canvas({
         ];
       });
     });
-  }, [draft, cluster, topology, selection, setEdges]);
+  }, [draft, cluster, topology, selection, setEdges, t.scale]);
   useEffect(() => {
     if (!nodesInitialized || fittedRevision.current === fitRequest.revision) return;
     // The draft can request a fit before its new nodes and positions reach the canvas.
@@ -384,7 +415,9 @@ function Canvas({
       dir="ltr"
       inert={inert}
       aria-label={
-        cluster ? `Interactive ${cluster.name} cluster topology` : "Interactive scaling topology"
+        cluster
+          ? interpolate(t.scale.interactiveClusterTopology, { name: cluster.name })
+          : t.scale.interactiveScalingTopology
       }
       onKeyDownCapture={(event) => {
         if (event.key === "Escape") onSelect(null);
@@ -425,9 +458,9 @@ function Canvas({
         {!cluster && !draft.nodes.length && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
             <UiIcon name="network" className="size-8 text-muted-foreground/50" />
-            <h3 className="text-lg font-medium text-foreground/80">No resources yet</h3>
+            <h3 className="text-lg font-medium text-foreground/80">{t.scale.noResourcesYet}</h3>
             <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-              Add an edge, application, or cluster to start your topology.
+              {t.scale.addResourceHint}
             </p>
           </div>
         )}
