@@ -43,5 +43,136 @@
       "detail": "Give it a scope, choose a trigger, and enable the automation.",
       "caption": "Automations run while OpenShip and your agent host are online."
     }
+  },
+  "copyButton": {
+    "copied": "Copied",
+    "failed": "Couldn’t copy"
+  },
+  "fields": {
+    "optional": "(optional)",
+    "advancedOptions": "Advanced options"
+  },
+  "accessRequest": {
+    "previousRequest": "Previous access request",
+    "requested": "Access requested",
+    "changed": "Access has changed",
+    "previousPermissions": "This request belongs to the previous permissions. Continue below with your current access.",
+    "reviewPermissions": "Review permissions",
+    "saveNotice": "Nothing changes until you save."
+  },
+  "composer": {
+    "composerLabel": "Message composer",
+    "dropImages": "Drop images here",
+    "attachedImages": "Attached images",
+    "removeImage": "Remove {name}",
+    "messageLabel": "Message your assistant",
+    "placeholder": "Ask about your apps, or describe what you want to do…",
+    "uploadImages": "Upload images",
+    "attachImages": "Attach images",
+    "attachImageTypes": "Attach images · PNG, JPEG, WebP",
+    "imagesUnavailable": "Images are unavailable for this agent",
+    "stopResponse": "Stop response",
+    "sendMessage": "Send message"
+  },
+  "questions": {
+    "agentQuestions": "Agent questions",
+    "hideQuestions": "Hide agent questions",
+    "showQuestions": "Show agent questions",
+    "waiting": "Waiting for your answer",
+    "requestsNeedAnswer": "{count} requests need your answer",
+    "hide": "Hide",
+    "answer": "Answer",
+    "answerQuestions": "Answer agent questions",
+    "questionNumber": "Question {number}",
+    "questionForYou": "A question for you",
+    "optional": " (optional)",
+    "answerTitle": "Answer: {title}",
+    "answerPlaceholder": "Your answer or more context",
+    "sending": "Sending…",
+    "sendAnswer": "Send answer"
+  },
+  "agentAvatar": {
+    "chooseAvatar": "Choose bot avatar",
+    "chooseCharacter": "Choose a character",
+    "avatars": "Bot avatars"
+  },
+  "conversationHistory": {
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "earlier": "Earlier",
+    "tryAgain": "Try again",
+    "loading": "Loading conversations",
+    "emptyTitle": "Room for your next idea",
+    "emptyDescription": "Your conversations will appear here, ready to pick up where you left off.",
+    "search": "Search conversations",
+    "searchPlaceholder": "Search conversations…",
+    "clearSearch": "Clear search",
+    "noMatches": "No matching conversations.",
+    "running": "Running",
+    "deleteChat": "Delete {title}"
+  },
+  "skeletons": {
+    "loadingAgents": "Loading agents",
+    "loadingConversation": "Loading conversation",
+    "loadingAiAgents": "Loading AI Agents",
+    "loadingNavigation": "Loading navigation",
+    "loadingAgentSettings": "Loading agent settings",
+    "loadingAgentAccess": "Loading agent access"
+  },
+  "markdown": {
+    "image": "Image",
+    "copyCode": "Copy code"
+  },
+  "toolResult": {
+    "failed": "The operation could not be completed",
+    "waiting": "Waiting for OpenShip…",
+    "noResult": "No result was received before this turn ended.",
+    "resultFrom": "Result from OpenShip",
+    "request": "Request",
+    "copyRequest": "Copy request",
+    "resultData": "Result data",
+    "copyResultData": "Copy result data",
+    "yes": "Yes",
+    "no": "No",
+    "noItems": "No items returned.",
+    "truncated": "Showing 20 of {count} items. Open the raw result for the complete response."
+  },
+  "toolResources": {
+    "fromTool": "{title} from tool",
+    "details": "Details",
+    "viewAll": "View all {count} returned items",
+    "returnedCount": "{shown} of {total} returned by this call."
+  },
+  "drawer": {
+    "closeAutomation": "Close automation",
+    "closeAgents": "Close agents",
+    "editAutomation": "Edit automation",
+    "createAutomation": "Create automation",
+    "editAgent": "Edit agent",
+    "createAgent": "Create agent",
+    "agents": "Agents"
+  },
+  "transcript": {
+    "instructions": "Investigation instructions",
+    "sending": "Sending",
+    "working": "Working"
+  },
+  "agentSetup": {
+    "setupOnHost": "Set up {name} on your assistant host to connect.",
+    "installOnHost": "Install {name} on your assistant host, then refresh this connection.",
+    "settingUp": "Setting up…",
+    "retrySetup": "Retry setup",
+    "setup": "Set up {name}"
+  },
+  "chatIdentity": {
+    "opening": "Opening conversation",
+    "agent": "Agent",
+    "openshipAssistant": "OpenShip assistant",
+    "automation": "Automation",
+    "general": "General",
+    "newChat": "New chat"
+  },
+  "dialog": {
+    "close": "Close {label}"
   }
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ComponentProps } from "react";
 import { Icon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { MigrationSourceKind } from "@repo/core";
 import { AppLogo } from "@/components/AppLogo";
 import { useSession } from "@/lib/auth-client";
@@ -16,31 +17,6 @@ type Props = ComponentProps<typeof ServerMigrationWizard> & {
   source?: MigrationSourceKind | null;
   onSourceChange?: (source: MigrationSourceKind | null) => void;
 };
-const sources: Array<{
-  id: MigrationSourceKind;
-  name: string;
-  description: string;
-  detail: string;
-}> = [
-  {
-    id: "server",
-    name: "Server or Docker",
-    description: "Move existing Docker workloads from a server you own.",
-    detail: "Containers, databases and volumes",
-  },
-  {
-    id: "railway",
-    name: "Railway",
-    description: "Bring a project and its connected services from Railway.",
-    detail: "Repositories, databases and volumes",
-  },
-  {
-    id: "vercel",
-    name: "Vercel",
-    description: "Move a deployed application and its settings from Vercel.",
-    detail: "Repositories and linked PostgreSQL",
-  },
-];
 
 export function MigrationWizard(props: Props) {
   const { data } = useSession();
@@ -54,6 +30,33 @@ export function MigrationWizard(props: Props) {
 }
 
 function ScopedMigrationWizard(props: Props) {
+  const { t } = useI18n();
+  const copy = t.migration.platform.source;
+  const sources: Array<{
+    id: MigrationSourceKind;
+    name: string;
+    description: string;
+    detail: string;
+  }> = [
+    {
+      id: "server",
+      name: copy.serverName,
+      description: copy.serverDesc,
+      detail: copy.serverDetail,
+    },
+    {
+      id: "railway",
+      name: "Railway",
+      description: copy.railwayDesc,
+      detail: copy.railwayDetail,
+    },
+    {
+      id: "vercel",
+      name: "Vercel",
+      description: copy.vercelDesc,
+      detail: copy.vercelDetail,
+    },
+  ];
   const [localSource, setLocalSource] = useState<MigrationSourceKind | null>(
     props.origin === "project" && !props.initialRunId ? "server" : null,
   );
@@ -82,7 +85,7 @@ function ScopedMigrationWizard(props: Props) {
         else setLocalSource("server");
       })
       .catch((error) => {
-        if (!cancelled) setError(getApiErrorMessage(error, "The migration could not be loaded."));
+        if (!cancelled) setError(getApiErrorMessage(error, copy.loadError));
       });
     return () => {
       cancelled = true;
@@ -121,22 +124,20 @@ function ScopedMigrationWizard(props: Props) {
               setRetry((value) => value + 1);
             }}
           >
-            Retry
+            {copy.retry}
           </Button>
         </>
       ) : (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading migration…
+          {copy.loading}
         </p>
       )}
     </div>
   ) : (
     <div className="w-full space-y-7 py-3">
       <div className="space-y-2">
-        <h2 className="text-xl font-semibold">Where are you moving from?</h2>
-        <p className="text-sm text-muted-foreground">
-          Connect your platform, choose what to bring, and review the import.
-        </p>
+        <h2 className="text-xl font-semibold">{copy.heading}</h2>
+        <p className="text-sm text-muted-foreground">{copy.intro}</p>
       </div>
       <div className="grid gap-4 md:grid-cols-3">
         {sources.map((item) => (
@@ -168,7 +169,7 @@ function ScopedMigrationWizard(props: Props) {
       </div>
       <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
         <Icon name="shield" className="size-4" />
-        Review everything before importing. Move your domains when you’re ready.
+        {copy.safety}
       </p>
     </div>
   );

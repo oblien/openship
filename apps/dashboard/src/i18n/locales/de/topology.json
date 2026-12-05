@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "Dienst",
+    "serviceDescription": "Stelle eine App, einen Worker oder einen Dienst auf dem Server dieses Projekts bereit.",
+    "database": "Datenbank",
+    "databaseDescription": "PostgreSQL oder Redis auf einem Cluster, mit Replikation und Backups.",
+    "sharedFiles": "Gemeinsame Dateien",
+    "sharedFilesDescription": "Ein gemeinsamer Ordner für jede Anwendungsinstanz.",
+    "addResource": "Ressource hinzufügen",
+    "closeAddResource": "Ressource hinzufügen schließen",
+    "chooseResource": "Wähle aus, was du diesem Projekt hinzufügen möchtest."
+  },
+  "placement": {
+    "loadingMigration": "Migration wird geladen…",
+    "duplicateService": "{name} duplizieren",
+    "duplicateEnvironment": "Umgebung duplizieren",
+    "moveEnvironment": "Umgebung verschieben",
+    "production": "Produktion"
+  },
+  "scalingSetup": {
+    "unavailable": "Skalierung ist auf dieser Instanz nicht verfügbar.",
+    "readinessChanged": "Die Skalierungsbereitschaft hat sich geändert. Aktualisiere die Einrichtung, bevor du fortfährst."
+  }
+}

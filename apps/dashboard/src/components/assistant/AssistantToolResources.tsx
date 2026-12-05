@@ -7,6 +7,7 @@ import { AssistantChatAppSetup } from "./AssistantChatAppSetup";
 import { ChannelLogo } from "@/components/ui/ChannelLogo";
 import { AgentAvatar } from "./AgentAvatar";
 import { AssistantAutomationResources } from "./AssistantAutomationResources";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 /** Inline preview and inspector share the same resource links and field selection. */
 export function AssistantToolResources({
@@ -20,6 +21,8 @@ export function AssistantToolResources({
   onDetails?(id?: string): void;
   onNavigate?(): void;
 }) {
+  const { t } = useI18n();
+  const c = t.assistant.toolResources;
   if (view.kind === "automations")
     return (
       <AssistantAutomationResources view={view} onDetails={onDetails} onNavigate={onNavigate} />
@@ -27,7 +30,7 @@ export function AssistantToolResources({
   const shown = compact ? view.items.slice(0, 4) : view.items;
   return (
     <section
-      aria-label={`${view.title} from tool`}
+      aria-label={interpolate(c.fromTool, { title: view.title })}
       className="min-w-0 rounded-2xl bg-card p-4 sm:p-5"
     >
       <div className="mb-3 flex items-center gap-2 text-sm">
@@ -39,7 +42,7 @@ export function AssistantToolResources({
             onClick={() => onDetails()}
             className="ms-auto flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
-            Details <Icon name="expand" className="size-3.5" />
+            {c.details} <Icon name="expand" className="size-3.5" />
           </button>
         )}
       </div>
@@ -111,13 +114,13 @@ export function AssistantToolResources({
           onClick={() => onDetails()}
           className="mt-2 rounded-lg py-2 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
-          View all {view.items.length} returned items{" "}
+          {interpolate(c.viewAll, { count: view.items.length })}{" "}
           <Icon name="chevron-right" className="ms-1 inline size-3" />
         </button>
       )}
       {view.total > view.items.length && (
         <p className="mt-3 text-xs text-muted-foreground">
-          {view.items.length} of {view.total} returned by this call.
+          {interpolate(c.returnedCount, { shown: view.items.length, total: view.total })}
         </p>
       )}
       {view.note && view.items.length > 0 && (

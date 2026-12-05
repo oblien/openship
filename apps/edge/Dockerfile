@@ -52,6 +52,8 @@ COPY apps/api/assets/geoip/GeoLite2-Country.mmdb /usr/share/GeoIP/GeoLite2-Count
 # Complete config: shared dicts, lua path, ACME/default catch-all, the loopback
 # management API, and the dynamic sites-enabled include. No runtime sed.
 COPY apps/edge/nginx.conf /usr/local/openresty/nginx/conf/nginx.conf
+COPY apps/edge/real-ip-default.inc /usr/local/openresty/nginx/conf/real-ip-default.inc
+COPY apps/edge/entrypoint.sh /usr/local/bin/openship-edge-entrypoint
 
 # Create the shared-volume mount points so a first boot (before the api writes
 # anything) still validates + starts.
@@ -94,9 +96,10 @@ RUN mkdir -p /usr/local/openresty/nginx/conf/openship-default-cert && \
 # invalid, which at runtime means a crash-looping edge (fresh container) or a
 # reload that `openresty -t` refuses forever (existing one). This is the gate that
 # turns both into a red build.
-RUN openresty -t
+RUN openship-edge-entrypoint openresty -t
 
 EXPOSE 80 443
 # Graceful OpenResty stop.
 STOPSIGNAL SIGQUIT
+ENTRYPOINT ["openship-edge-entrypoint"]
 CMD ["openresty", "-g", "daemon off;"]

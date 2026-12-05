@@ -43,5 +43,136 @@
       "detail": "设定范围、选择触发条件并启用自动化。",
       "caption": "OpenShip 和智能体主机在线时，自动化会持续运行。"
     }
+  },
+  "copyButton": {
+    "copied": "已复制",
+    "failed": "复制失败"
+  },
+  "fields": {
+    "optional": "（可选）",
+    "advancedOptions": "高级选项"
+  },
+  "accessRequest": {
+    "previousRequest": "之前的访问请求",
+    "requested": "已请求访问权限",
+    "changed": "访问权限已更改",
+    "previousPermissions": "此请求属于之前的权限。请在下方使用当前访问权限继续。",
+    "reviewPermissions": "检查权限",
+    "saveNotice": "保存前不会发生任何更改。"
+  },
+  "composer": {
+    "composerLabel": "消息输入框",
+    "dropImages": "将图片拖放到此处",
+    "attachedImages": "已附加的图片",
+    "removeImage": "移除 {name}",
+    "messageLabel": "向助手发送消息",
+    "placeholder": "询问有关应用的问题，或描述您想做什么…",
+    "uploadImages": "上传图片",
+    "attachImages": "附加图片",
+    "attachImageTypes": "附加图片 · PNG、JPEG、WebP",
+    "imagesUnavailable": "此智能体无法使用图片",
+    "stopResponse": "停止回复",
+    "sendMessage": "发送消息"
+  },
+  "questions": {
+    "agentQuestions": "智能体的问题",
+    "hideQuestions": "隐藏智能体的问题",
+    "showQuestions": "显示智能体的问题",
+    "waiting": "等待您的回答",
+    "requestsNeedAnswer": "有 {count} 个请求等待您的回答",
+    "hide": "隐藏",
+    "answer": "回答",
+    "answerQuestions": "回答智能体的问题",
+    "questionNumber": "问题 {number}",
+    "questionForYou": "有个问题需要您回答",
+    "optional": "（可选）",
+    "answerTitle": "回答：{title}",
+    "answerPlaceholder": "您的回答或更多背景信息",
+    "sending": "正在发送…",
+    "sendAnswer": "发送回答"
+  },
+  "agentAvatar": {
+    "chooseAvatar": "选择机器人的头像",
+    "chooseCharacter": "选择角色",
+    "avatars": "机器人头像"
+  },
+  "conversationHistory": {
+    "today": "今天",
+    "yesterday": "昨天",
+    "earlier": "更早",
+    "tryAgain": "重试",
+    "loading": "正在加载对话",
+    "emptyTitle": "为下一个想法留出空间",
+    "emptyDescription": "您的对话将显示在这里，方便您接着上次的进度继续。",
+    "search": "搜索对话",
+    "searchPlaceholder": "搜索对话…",
+    "clearSearch": "清除搜索",
+    "noMatches": "没有匹配的对话。",
+    "running": "运行中",
+    "deleteChat": "删除 {title}"
+  },
+  "skeletons": {
+    "loadingAgents": "正在加载智能体",
+    "loadingConversation": "正在加载对话",
+    "loadingAiAgents": "正在加载 AI 智能体",
+    "loadingNavigation": "正在加载导航",
+    "loadingAgentSettings": "正在加载智能体设置",
+    "loadingAgentAccess": "正在加载智能体访问权限"
+  },
+  "markdown": {
+    "image": "图片",
+    "copyCode": "复制代码"
+  },
+  "toolResult": {
+    "failed": "操作无法完成",
+    "waiting": "正在等待 OpenShip…",
+    "noResult": "此轮结束前未收到结果。",
+    "resultFrom": "来自 OpenShip 的结果",
+    "request": "请求",
+    "copyRequest": "复制请求",
+    "resultData": "结果数据",
+    "copyResultData": "复制结果数据",
+    "yes": "是",
+    "no": "否",
+    "noItems": "未返回任何项目。",
+    "truncated": "正在显示 {count} 项中的 20 项。打开原始结果以查看完整回复。"
+  },
+  "toolResources": {
+    "fromTool": "工具返回的 {title}",
+    "details": "详情",
+    "viewAll": "查看返回的全部 {count} 项",
+    "returnedCount": "此调用返回了 {total} 项中的 {shown} 项。"
+  },
+  "drawer": {
+    "closeAutomation": "关闭自动化",
+    "closeAgents": "关闭智能体",
+    "editAutomation": "编辑自动化",
+    "createAutomation": "创建自动化",
+    "editAgent": "编辑智能体",
+    "createAgent": "创建智能体",
+    "agents": "智能体"
+  },
+  "transcript": {
+    "instructions": "调查说明",
+    "sending": "正在发送",
+    "working": "工作中"
+  },
+  "agentSetup": {
+    "setupOnHost": "要连接，请在助手主机上设置 {name}。",
+    "installOnHost": "请在助手主机上安装 {name}，然后刷新此连接。",
+    "settingUp": "正在设置…",
+    "retrySetup": "重试设置",
+    "setup": "设置 {name}"
+  },
+  "chatIdentity": {
+    "opening": "正在打开对话",
+    "agent": "智能体",
+    "openshipAssistant": "OpenShip 助手",
+    "automation": "自动化",
+    "general": "常规",
+    "newChat": "新对话"
+  },
+  "dialog": {
+    "close": "关闭 {label}"
   }
 }
