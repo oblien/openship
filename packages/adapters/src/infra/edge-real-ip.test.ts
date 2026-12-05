@@ -196,15 +196,15 @@ describe("a host fronted by Openship Cloud's edge", () => {
 });
 
 describe("both install paths get it", () => {
-  it("bakes the block into the container config inside http {}", () => {
+  it("loads the runtime real-ip include inside http {}", () => {
     const conf = bakedEdgeNginxConf();
     const http = conf.slice(conf.indexOf("http {"));
-    expect(http).toContain("real_ip_header CF-Connecting-IP;");
-    expect(http).toContain(`set_real_ip_from ${CLOUDFLARE_IPV4[0]};`);
-    // Must land in http {}, not inside one of the nested server blocks, or it would
-    // apply to the ACME/default vhost only and every managed site would keep the proxy
-    // address.
-    expect(conf.indexOf("real_ip_header")).toBeLessThan(conf.indexOf("server {"));
+    expect(http).not.toContain("real_ip_header ");
+    // The wildcard loads the complete generated include at http scope before any
+    // server block, so its realip directives cover managed routes and built-in vhosts.
+    expect(conf.indexOf(`include ${OPENRESTY_DEFAULT_PATHS.sitesDir}/*.conf;`)).toBeLessThan(
+      conf.indexOf("server {"),
+    );
   });
 });
 
@@ -212,35 +212,37 @@ describe("the containerized edge's operator include", () => {
   const directives = (conf: string) =>
     conf.split("\n").filter((l) => l.trim() && !l.trim().startsWith("#"));
 
-  it("is loaded inside the baked http block, after the baked real-ip settings", () => {
+  it("is loaded inside the baked http block", () => {
     // The image's nginx.conf cannot be edited at runtime; its sites-enabled glob is
     // the one include the api can write into.
     const baked = bakedEdgeNginxConf();
     const sites = baked.indexOf(`include ${OPENRESTY_DEFAULT_PATHS.sitesDir}/*.conf;`);
-    expect(sites).toBeGreaterThan(baked.indexOf("real_ip_header "));
+    expect(sites).toBeGreaterThan(baked.indexOf("lua_package_path "));
+    expect(baked).not.toContain("real_ip_header ");
     expect(EDGE_CONTAINER_REAL_IP_CONF_NAME).toMatch(/^_.*\.conf$/);
   });
 
-  it("adds the operator's proxies to the baked trust list", () => {
+  it("includes Cloudflare and operator proxies", () => {
     process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "172.17.0.0/16, fd00::/8";
-    expect(directives(edgeContainerRealIpConf())).toEqual([
-      "set_real_ip_from 172.17.0.0/16;",
-      "set_real_ip_from fd00::/8;",
-    ]);
+    const conf = directives(edgeContainerRealIpConf());
+    expect(conf).toContain("real_ip_header CF-Connecting-IP;");
+    expect(conf).toContain(`set_real_ip_from ${CLOUDFLARE_IPV4[0]};`);
+    expect(conf).toContain("set_real_ip_from 172.17.0.0/16;");
+    expect(conf).toContain("set_real_ip_from fd00::/8;");
   });
 
-  it("never repeats a directive the baked block already set", () => {
-    // A second real_ip_header or real_ip_recursive in the same scope is
-    // `[emerg] ... is duplicate`: every reload on the box would be refused.
+  it("applies a validated operator header override", () => {
     process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "10.0.0.0/8";
     process.env.OPENSHIP_EDGE_REAL_IP_HEADER = "X-Forwarded-For";
     const conf = edgeContainerRealIpConf();
-    expect(directives(conf).every((l) => l.startsWith("set_real_ip_from "))).toBe(true);
-    expect(conf).toContain("OPENSHIP_EDGE_REAL_IP_HEADER=X-Forwarded-For is NOT applied");
+    expect(conf).toContain("real_ip_header X-Forwarded-For;");
+    expect(conf).toContain("real_ip_recursive on;");
+    expect(conf).toContain("set_real_ip_from 10.0.0.0/8;");
   });
 
   it("trusts nothing extra when the operator declares nothing", () => {
     // Still written, so unsetting the variable withdraws the trust it granted.
-    expect(directives(edgeContainerRealIpConf())).toEqual([]);
+    expect(directives(edgeContainerRealIpConf())).toContain("real_ip_header CF-Connecting-IP;");
+    expect(directives(edgeContainerRealIpConf())).toContain("real_ip_recursive on;");
   });
 });

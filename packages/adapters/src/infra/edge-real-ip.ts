@@ -196,39 +196,17 @@ export function edgeRealIpConf(): string {
 export const EDGE_CONTAINER_REAL_IP_CONF_NAME = "_openship-real-ip.conf";
 
 /**
- * The operator half of the real-ip block, for the containerized edge.
+ * The runtime real-ip block for the containerized edge.
  *
- * Only `set_real_ip_from` lines: they accumulate, so they extend the baked Cloudflare
- * list. `real_ip_header` and `real_ip_recursive` cannot be set twice in one scope —
- * nginx refuses the config as `[emerg] ... is duplicate` — so the baked header stands
- * and an override is recorded in the file instead of breaking every reload.
+ * The baked image loads this file from its `sites-enabled/*.conf` glob. Keeping the
+ * whole block here lets the API apply the operator's header and trusted-proxy settings
+ * at runtime; nginx's realip directives are set once, in this include.
  *
- * Written even when empty, so that removing the env var removes the trust on the next
- * apply instead of leaving the last list behind.
+ * Written on every apply, so removing an env var updates the effective config instead
+ * of leaving the previous header or trust list behind.
  */
 export function edgeContainerRealIpConf(): string {
-  const header = edgeRealIpHeader();
-  const extra = edgeTrustedProxies();
-  const lines: string[] = [
-    "# Openship — operator-declared front proxies for the containerized edge.",
-    "#",
-    "# GENERATED on every routing apply. Source: packages/adapters/src/infra/edge-real-ip.ts",
-    "#",
-    "# The baked nginx.conf already trusts Cloudflare's ranges and reads the client",
-    "# address from its real_ip_header. This file adds OPENSHIP_EDGE_TRUSTED_PROXIES, for",
-    "# a proxy in front of this edge that is not Cloudflare (for example a tunnel",
-    "# connector on this host). Each of these can set that header and be believed, so",
-    "# keep the list to hosts you control.",
-  ];
-  if (header.toLowerCase() !== "cf-connecting-ip") {
-    lines.push(
-      "#",
-      `# OPENSHIP_EDGE_REAL_IP_HEADER=${header} is NOT applied here: the baked config`,
-      "# already sets real_ip_header, and nginx rejects a second one in the same scope.",
-    );
-  }
-  lines.push("", ...extra.map((c) => `set_real_ip_from ${c};`));
-  return lines.join("\n") + "\n";
+  return edgeRealIpConf();
 }
 
 /**

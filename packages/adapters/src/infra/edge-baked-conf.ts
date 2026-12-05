@@ -27,7 +27,6 @@
  */
 
 import { ROUTE_AUTH_THREAD_POOL, ROUTE_AUTH_VM_POOL, ROUTE_AUTH_STATE } from "./route-protection";
-import { edgeRealIpConf } from "./edge-real-ip";
 import { EDGE_NOT_FOUND_LOCATION } from "./edge-not-found";
 import {
   ACME_CHALLENGE_LOCATION,
@@ -119,9 +118,10 @@ ${dicts}
     # OpenResty default lualib + the baked openship modules.
     lua_package_path "${EDGE_LUA_PACKAGE_PATH}";
 
-${indent(edgeRealIpConf().trimEnd(), 4)}
-
-    # Managed vhosts — the api drops <slug>.conf here (host bind mount). An empty
+    # Managed vhosts — the api drops <slug>.conf and runtime real-ip settings here
+    # (host bind mount). The real-ip include contains the complete Cloudflare + operator
+    # trust list and header, so it can follow environment changes without rebuilding
+    # this image. An empty
     # glob is not an error, so a fresh edge boots fine.
     include ${OPENRESTY_DEFAULT_PATHS.sitesDir}/*.conf;
 

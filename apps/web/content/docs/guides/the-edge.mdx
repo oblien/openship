@@ -67,9 +67,8 @@ of a self-hosted edge, configure which proxy addresses it trusts:
 - On bare or remote OpenResty installations,
   `OPENSHIP_EDGE_REAL_IP_HEADER` selects the client-IP header when configuration
   is generated. The default is `CF-Connecting-IP`.
-- On containerized edges, the generated configuration adds trusted proxy
-  addresses but retains the header baked into the image. Setting
-  `OPENSHIP_EDGE_REAL_IP_HEADER` does not override that header.
+- On containerized edges, the generated configuration applies both trusted proxy
+  addresses and `OPENSHIP_EDGE_REAL_IP_HEADER` at the next routing change.
 
 Reapply routing after changing these settings. A reload alone does not
 regenerate configuration.
