@@ -18,6 +18,7 @@ import {
   BareRuntime,
   CloudDockerRuntime,
   CloudInfraProvider,
+  cloudWorkspaceStatus,
   edgeProxyFor,
   ownsBuiltImage,
   type EdgeProxyApi,
@@ -43,6 +44,8 @@ import type { HostPortTargetIdentity } from "../../lib/host-port-target";
 import { connectionHostPortTargetKey } from "../../lib/host-port-target";
 import { convergeTargetHostPortClaims } from "../deployments/pinned-host-ports";
 import { cloudDockerWorkspaceForCleanup } from "../../lib/cloud-docker-workspace";
+import { readCloudWorkspaceHost } from "../../lib/cloud-workspace-host";
+import { getOblienBillingApi } from "../../lib/oblien-client";
 
 /** Identity keys a DELETE may act on: each one proves the container is this
  *  project's. Deliberately excludes `compose` (see ResolveLiveStateInput.tiers). */
@@ -163,6 +166,7 @@ export interface DeletionPreview {
   projectName: string;
   /** Self-hosted (docker / bare / ssh) or cloud? Cloud teardown is always complete. */
   selfHosted: boolean;
+  renewalWorkspaceId?: string;
   services: DeletionPreviewService[];
   /** Named volumes attached to the main deployment container, if any. */
   deploymentVolumes: string[];
@@ -901,15 +905,26 @@ export async function collectProjectManifest(
   };
 }
 
-/**
- * Build a deletion-preview snapshot for the UI to render before the user
- * confirms. Returns the list of services and their named volumes, plus
- * any networks that exist on the host - so the user sees exactly what
- * will be wiped (or what'll be left behind if they skip `wipeVolumes`).
- *
- * Read-only - does NOT modify state. Cheap enough to call on modal open.
- */
+/** Verify the stopped VM and expired subscription before offering Billing. */
+async function deletionRenewalWorkspace(project: Project): Promise<string | undefined> {
+  if (!project.workspaceId) return;
+  const owner = await repos.cloudWorkspace.findByIdInOrganization(project.workspaceId, project.organizationId);
+  if (!owner?.namespace || owner.remote || !["canceled", "credit_exhausted"].includes(owner.subscriptionStatus)) return;
+  const { provider } = await readCloudWorkspaceHost(project.organizationId, owner.id);
+  if (!provider || !["stopped", "paused", "suspended"].includes(cloudWorkspaceStatus(provider.workspace))) return;
+  const { subscription } = await getOblienBillingApi().getSubscription(owner.namespace);
+  const ended = owner.subscriptionStatus === "canceled" ||
+    (owner.currentPeriodEnd !== null && owner.currentPeriodEnd.getTime() <= Date.now());
+  if (subscription?.status === "canceled" || (!subscription && ended)) return owner.id;
+}
+
+/** Read-only preview of the resources and named volumes affected by project deletion. */
 export async function previewProjectDeletion(project: Project): Promise<DeletionPreview> {
+  const renewal = withTimeout(deletionRenewalWorkspace(project), 5_000, "Check the Cloud plan for project deletion")
+    .catch((error) => {
+      observeCaughtError(error, "platform/engine/modules/projects/project-cleanup.service");
+      return undefined;
+    });
   const services = await repos.service.listByProject(project.id, { includeArchived: true }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service"); return []; });
   const { rows: allDeps } = await repos.deployment.listByProject(project.id, { perPage: 1000 });
 
@@ -1034,11 +1049,13 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
     if (!attachedVolumes.has(name)) deploymentVolumes.push(name);
   }
   const totalVolumes = new Set([...attachedVolumes, ...ownedVolumes]).size;
+  const renewalWorkspaceId = await renewal;
 
   return {
     projectId: project.id,
     projectName: project.name,
     selfHosted,
+    ...(renewalWorkspaceId && { renewalWorkspaceId }),
     services: previewServices,
     deploymentVolumes: Array.from(new Set(deploymentVolumes)),
     networks: Array.from(networkSlugs).map((slug) => `openship-${slug}`),

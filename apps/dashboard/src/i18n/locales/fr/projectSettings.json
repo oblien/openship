@@ -862,6 +862,8 @@
     "delete": "Supprimer le projet"
   },
   "deletion": {
+    "expiredCloudPlan": "Votre offre Cloud a expiré et le serveur est arrêté. Renouvelez l’offre pour terminer la suppression de cet environnement. Vérifiez le prix et les conditions de renouvellement avant de payer. L’abonnement reste actif après la suppression de l’environnement.",
+    "reviewCloudPlan": "Consulter l’offre Cloud",
     "title": "Supprimer le projet",
     "cannotUndo": "Cette action est irréversible.",
     "aboutToPrefix": "Vous êtes sur le point de supprimer ",
