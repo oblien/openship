@@ -273,6 +273,7 @@ function ProviderConnections({ gitProvider }: ConnectionsProps) {
                               label={row.name}
                               sublabel={[
                                 row.publicFields.username && `@${row.publicFields.username}`,
+                                row.selector,
                                 method.label,
                               ]
                                 .filter(Boolean)

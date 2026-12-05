@@ -1,4 +1,5 @@
 "use client";
+import { gitRepositoryLink } from "@repo/core";
 import { useGit } from "@/context/GitContext";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
@@ -472,7 +473,7 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
             <div className="flex-1 min-w-0">
               {config.owner && config.owner !== "local" && config.repo ? (
                 <a
-                  href={`${definition.webBaseUrl}/${config.owner.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(config.repo)}`}
+                  href={gitRepositoryLink(definition.id, config.owner, config.repo)}
                   target="_blank"
                   rel="noopener noreferrer"
                   title={`${config.owner}/${config.repo}`}

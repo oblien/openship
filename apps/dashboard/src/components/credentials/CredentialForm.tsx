@@ -49,9 +49,9 @@ export function CredentialForm({
   const { showToast } = useToast();
   const id = useId();
   const submission = useRef<AbortController | null>(null);
-  const gitLabSetup = provider.id === "gitlab" && !existing;
+  const gitSetup = provider.capability === "git" && !existing;
   const [nameInput, setName] = useState(existing?.name ?? initialName);
-  const name = gitLabSetup ? nameInput.trim() || provider.label : nameInput;
+  const name = gitSetup ? nameInput.trim() || provider.label : nameInput;
   const [selector, setSelector] = useState(existing?.selector ?? "");
   const [values, setValues] = useState<Record<string, string>>(() => {
     const seed: Record<string, string> = {};
@@ -65,11 +65,11 @@ export function CredentialForm({
   const linkedMethod = existing?.publicFields.authorization;
   const linked = linkedMethod === "oauth" || linkedMethod === "host-cli";
   const methods: { id: "oauth" | "token" | "host-cli"; label: string }[] = [];
-  const oauthLabel = gitLabSetup ? copy.gitlab.continue : `Connect ${provider.label}`;
+  const oauthLabel = provider.id === "gitlab" ? copy.gitlab.continue : `Connect ${provider.label}`;
   if (provider.authorization?.available) methods.push({ id: "oauth", label: oauthLabel });
   methods.push({
     id: "token",
-    label: gitLabSetup ? copy.gitlab.useToken : "API token",
+    label: gitSetup ? copy.gitlab.useToken : "API token",
   });
   if (provider.authorization?.hostCli) methods.push({ id: "host-cli", label: copy.gitlab.useCli });
   const [method, setMethod] = useState<"oauth" | "token" | "host-cli">(
@@ -78,7 +78,7 @@ export function CredentialForm({
   const formRef = useRef<HTMLFormElement>(null);
   const previousMethod = useRef(method);
   useEffect(() => {
-    if (gitLabSetup && method !== previousMethod.current) {
+    if (gitSetup && method !== previousMethod.current) {
       // Switching removes the focused alternative from the footer.
       const form = formRef.current;
       const target =
@@ -88,7 +88,7 @@ export function CredentialForm({
       (target ?? form)?.focus();
     }
     previousMethod.current = method;
-  }, [gitLabSetup, method]);
+  }, [gitSetup, method]);
   const busyChange = useRef(onBusyChange);
   busyChange.current = onBusyChange;
   useEffect(
@@ -163,25 +163,25 @@ export function CredentialForm({
       id={`${id}-name`}
       variant="filled"
       value={nameInput}
-      required={!gitLabSetup}
+      required={!gitSetup}
       disabled={saving}
       onChange={(event) => setName(event.target.value)}
-      placeholder={gitLabSetup ? provider.label : copy.namePlaceholder}
-      aria-label={gitLabSetup ? copy.gitlab.connectionName : undefined}
+      placeholder={gitSetup ? provider.label : copy.namePlaceholder}
+      aria-label={gitSetup ? copy.gitlab.connectionName : undefined}
     />
   );
   const submitButton = (
     <Button
       type="submit"
       form={id}
-      disabled={saving || (gitLabSetup && method === "token" && !values.apiToken?.trim())}
+      disabled={saving || (gitSetup && method === "token" && !values.apiToken?.trim())}
     >
       {saving && <Icon name="spinner" className="size-4 animate-spin" />}
-      {!saving && gitLabSetup && method === "oauth" && <Icon name="gitlab" aria-hidden="true" />}
+      {!saving && gitSetup && method === "oauth" && <Icon name="gitlab" aria-hidden="true" />}
       {method === "oauth"
         ? oauthLabel
         : (submitLabel ??
-          (existing ? copy.save : gitLabSetup ? t.library.connect.token.connect : copy.connect))}
+          (existing ? copy.save : gitSetup ? t.library.connect.token.connect : copy.connect))}
     </Button>
   );
   const actions = (
@@ -214,7 +214,7 @@ export function CredentialForm({
     <form
       ref={formRef}
       id={id}
-      tabIndex={gitLabSetup ? -1 : undefined}
+      tabIndex={gitSetup ? -1 : undefined}
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
@@ -222,7 +222,7 @@ export function CredentialForm({
       }}
       aria-busy={saving}
     >
-      {!existing && !gitLabSetup && methods.length > 1 && (
+      {!existing && !gitSetup && methods.length > 1 && (
         <div className="flex gap-1 rounded-xl bg-muted/40 p-1">
           {methods.map(({ id: value, label }) => (
             <button
@@ -238,7 +238,7 @@ export function CredentialForm({
           ))}
         </div>
       )}
-      {!gitLabSetup && (
+      {!gitSetup && (
         <div>
           <label
             htmlFor={`${id}-name`}
@@ -250,7 +250,7 @@ export function CredentialForm({
         </div>
       )}
 
-      {provider.selector && (
+      {provider.selector && method === "token" && !linked && (
         <div>
           <label
             htmlFor={`${id}-selector`}
@@ -288,7 +288,10 @@ export function CredentialForm({
         provider.fields.map((field) => {
           const fieldLoc = pLoc?.fields?.[field.key];
           const fieldLabel = fieldLoc?.label ?? field.label;
-          const gitLabToken = provider.id === "gitlab" && field.key === "apiToken";
+          const tokenProvider =
+            (provider.id === "gitlab" || provider.id === "gitea") && field.key === "apiToken"
+              ? provider.id
+              : null;
           const fieldHelp = fieldLoc?.help ?? field.help;
           const inputType = field.inputType ?? (field.type === "secret" ? "password" : "text");
           return (
@@ -300,8 +303,16 @@ export function CredentialForm({
                 >
                   {fieldLabel}
                 </label>
-                {gitLabToken && (
-                  <CreateGitTokenLink provider="gitlab" label={copy.gitlab.createToken} />
+                {tokenProvider && (
+                  <CreateGitTokenLink
+                    provider={tokenProvider}
+                    instanceUrl={selector}
+                    label={
+                      tokenProvider === "gitlab"
+                        ? copy.gitlab.createToken
+                        : copy.providers.gitea.createToken
+                    }
+                  />
                 )}
               </div>
               {field.type === "select" ? (
@@ -350,7 +361,7 @@ export function CredentialForm({
           );
         })}
 
-      {gitLabSetup ? (
+      {gitSetup ? (
         <>
           {method === "oauth" && (
             <p className="text-sm text-muted-foreground">{copy.gitlab.oauthHelp}</p>
@@ -378,7 +389,7 @@ export function CredentialForm({
           {error}
         </p>
       )}
-      {gitLabSetup ? (
+      {gitSetup ? (
         <footer className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/40 pt-4">
           {methods.length > 1 && (
             <div className="flex flex-wrap items-center gap-2">

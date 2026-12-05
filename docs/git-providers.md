@@ -1,12 +1,12 @@
 # Git provider boundary
 
-OpenShip supports GitHub and GitLab.com as repository sources. Each uses the same
+OpenShip supports GitHub, GitLab and Gitea as repository sources. Each uses the same
 repository picker, deployment engine and workspace grant policy.
 
 ## Connect GitLab
 
 Open **New Project → Repositories → GitLab → Connect GitLab**, or add a GitLab
-connection in **Settings → Git → GitLab**. Both use the workspace credential store. Choose **Continue with GitLab** for browser authorization. For a personal token, **Create token on GitLab** opens GitLab with the name and read scopes prefilled.
+connection in **Settings → Git → GitLab**. Both use the workspace credential store. Choose **Continue with GitLab** for browser authorization. For a self-managed instance, choose **Use an access token** and enter its HTTPS origin in **GitLab URL**. Leave it blank for GitLab.com. **Create token on GitLab** opens the selected instance with the name and read scopes prefilled.
 
 | Method | Setup |
 | --- | --- |
@@ -40,7 +40,17 @@ The account or token needs permission to manage project webhooks.
 
 GitLab implements browsing, stack detection, cloning and push deployments. GitHub
 App installation, check runs, pull-request previews, source edits and Actions remain
-GitHub capabilities. Self-managed GitLab origins are outside this adapter.
+GitHub capabilities. Self-managed GitLab needs version 19.1 or later for signed push deployments. Earlier versions support browsing, stack detection and manual builds.
+
+## Connect Gitea
+
+In **Settings → Git → Gitea** or **New Project → Repositories → Gitea**, enter the instance URL and an access token. Use `read:user` and `read:repository` for browsing and private clones. To enable Auto Deploy, the token needs `write:repository`, the account needs repository administrator access, and Gitea must be able to reach the OpenShip webhook URL. Gitea signs push deliveries with HMAC-SHA256. A branch push triggers a full build because its comparison API does not return a complete file diff.
+
+## Repository identity on self-hosted instances
+
+Use an HTTPS origin such as `https://git.example.com:8443`. The controller and build worker must trust the instance certificate. Self-hosted controllers can connect to private network addresses. OpenShip Cloud requires a publicly reachable instance. Instances served under a URL subpath are unsupported.
+
+For a custom origin, the repository catalog returns an instance-qualified owner, for example `@git.example.com:8443/team/platform`. API and SDK callers should pass that owner back unchanged. The same identity is used for grants, projects, builds and signed pushes. Existing GitLab.com connections retain their original owner values and webhook keys.
 
 
 ## Shared source workflows
@@ -116,3 +126,6 @@ With a signed-in GitHub CLI or a `GH_TOKEN` with public repository read access, 
 `bun run --cwd apps/api test:live-source test/live/git-provider-read.live.test.ts`.
 The test starts a loopback API with a disposable database, saves an encrypted test connection,
 and reads both the OpenShip GitHub badge demo and GitLab’s Helm chart repository through the SDK in self-hosted and Cloud modes. It also checks out the chart from its nested GitLab namespace using the deployment clone transport.
+
+
+To exercise Gitea locally, set `OPENSHIP_TEST_GITEA_URL` and `OPENSHIP_TEST_GITEA_TOKEN` for a disposable HTTPS instance on loopback. Allow loopback webhook callbacks, trust its CA for Node and Git, and give the test token permission to create and delete its private test repository. Run `bun run --cwd apps/api test:live-source test/live/gitea.live.test.ts`. The test clones the repository, pushes a commit, receives Gitea’s signed callback and checks stack detection.

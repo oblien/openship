@@ -1611,7 +1611,24 @@
       "verifyFailed": "Le fournisseur a refusé l'identifiant"
     },
     "providers": {
+      "gitea": {
+        "summary": "Déployez des dépôts depuis une instance Gitea.",
+        "createToken": "Créer un jeton sur Gitea",
+        "selector": {
+          "label": "URL de Gitea"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Jeton d’accès",
+            "help": "Utilisez read:user et read:repository. Les déploiements par push nécessitent aussi write:repository et les droits d’administration du dépôt."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "URL de GitLab",
+          "help": "Laissez ce champ vide pour GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "Jeton d’accès",

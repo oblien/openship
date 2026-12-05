@@ -423,6 +423,7 @@ export async function resolveCredentialSecrets(opts: {
  * completely different fix.
  */
 export interface ProviderCredential {
+  selector: string | null;
   id: string;
   createdAt: Date;
   publicFields: Record<string, string>;
@@ -434,13 +435,15 @@ export interface ProviderCredential {
 export async function listProviderCredentials(
   organizationId: string,
   provider: string,
+  selector?: string | null,
 ): Promise<ProviderCredential[]> {
-  const rows = await repos.credential.listActiveByProvider(organizationId, provider);
+  const rows = await repos.credential.listActiveByProvider(organizationId, provider, selector);
   return rows.map((row) => {
     const secrets = readCredentialSecrets(row);
     const readable = Object.keys(secrets).length > 0;
     return {
       id: row.id,
+      selector: row.selector,
       createdAt: row.createdAt,
       publicFields: row.publicFields ?? {},
       secrets,

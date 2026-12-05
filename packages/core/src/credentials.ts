@@ -28,6 +28,7 @@
  * the settings page.
  */
 
+import { normalizeGitInstanceUrl, gitProviderDefinition } from "./git-providers";
 import { normalizeRegistryHost } from "./image-ref";
 
 /** What a credential is FOR. Consumers ask by capability, never by provider id. */
@@ -108,12 +109,40 @@ export const CREDENTIAL_PROVIDERS = [
     label: "GitLab",
     capability: "git",
     icon: "gitlab",
-    summary: "Deploy repositories from GitLab.com, including projects in subgroups.",
-    selector: null,
-    fields: [{
-      key: "apiToken", label: "Access token", type: "secret", required: true, placeholder: "glpat-…",
-      help: "Use read_api and read_repository for browsing and cloning. Automatic deployments require api scope and permission to manage project webhooks.",
-    }],
+    summary: "Deploy repositories from GitLab, including projects in subgroups.",
+    selector: {
+      label: "GitLab URL",
+      placeholder: "https://gitlab.com",
+      help: "Leave blank for GitLab.com.",
+      required: false,
+    },
+    fields: [
+      {
+        key: "apiToken",
+        label: "Access token",
+        type: "secret",
+        required: true,
+        placeholder: "glpat-…",
+        help: "Use read_api and read_repository for browsing and cloning. Automatic deployments require api scope and permission to manage project webhooks.",
+      },
+    ],
+  },
+  {
+    id: "gitea",
+    label: "Gitea",
+    capability: "git",
+    icon: "gitea",
+    summary: "Deploy repositories from a Gitea instance.",
+    selector: { label: "Gitea URL", placeholder: "https://git.example.com", required: true },
+    fields: [
+      {
+        key: "apiToken",
+        label: "Access token",
+        type: "secret",
+        required: true,
+        help: "Use read:user and read:repository. Managing push webhooks requires write:repository and repository administrator access.",
+      },
+    ],
   },
   {
     id: "railway",
@@ -341,5 +370,13 @@ export function normalizeCredentialSelector(
   if (!provider.selector) return null;
   const trimmed = (raw ?? "").trim();
   if (!trimmed) return null;
+  if (provider.capability === "git") {
+    const origin = normalizeGitInstanceUrl(trimmed);
+    // Keep malformed input distinct from the default host. Verification rejects it.
+    if (!origin) return trimmed;
+    return !provider.selector.required && origin === gitProviderDefinition(provider.id)?.webBaseUrl
+      ? null
+      : origin;
+  }
   return provider.id === "docker-registry" ? normalizeRegistryHost(trimmed) : trimmed.toLowerCase();
 }

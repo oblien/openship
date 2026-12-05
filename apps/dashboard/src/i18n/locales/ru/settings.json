@@ -1697,7 +1697,24 @@
       "verifyFailed": "Провайдер отклонил эти учетные данные"
     },
     "providers": {
+      "gitea": {
+        "summary": "Развёртывайте репозитории из своего экземпляра Gitea.",
+        "createToken": "Создать токен в Gitea",
+        "selector": {
+          "label": "URL Gitea"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Токен доступа",
+            "help": "Выберите read:user и read:repository. Для развёртывания при push также нужны write:repository и права администратора репозитория."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "URL GitLab",
+          "help": "Оставьте поле пустым для GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "Токен доступа",

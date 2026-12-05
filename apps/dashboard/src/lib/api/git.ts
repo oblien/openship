@@ -29,28 +29,22 @@ export function gitApi(provider = DEFAULT_GIT_PROVIDER) {
 }
 
 /** Provider-owned connection transport, also usable on public consent screens. */
-const connections: Record<string, { namespaces(): Promise<string[]> }> = {
-  gitlab: {
-    async namespaces() {
-      try {
-        const { data } = await gitApi("gitlab").getUserRepos();
-        return [...new Set(data.map((row) => row.owner))];
-      } catch (error) {
-        if (getApiErrorCode(error) === "GIT_CONNECTION_REQUIRED") return [];
-        throw error;
-      }
-    },
-  },
-  github: {
-    async namespaces() {
-      const { githubApi } = await import("./github");
-      const home: { accounts?: Array<{ login?: unknown }> } | null = await githubApi.getUserHome();
-      return (home?.accounts ?? [])
-        .map((account) => account.login)
-        .filter((login): login is string => typeof login === "string" && login.length > 0);
-    },
-  },
-};
+async function namespacesFor(provider: string) {
+  if (provider === DEFAULT_GIT_PROVIDER) {
+    const { githubApi } = await import("./github");
+    const home: { accounts?: Array<{ login?: unknown }> } | null = await githubApi.getUserHome();
+    return (home?.accounts ?? [])
+      .map((account) => account.login)
+      .filter((login): login is string => typeof login === "string" && login.length > 0);
+  }
+  try {
+    const { data } = await gitApi(provider).getUserRepos();
+    return [...new Set(data.map((row) => row.owner))];
+  } catch (error) {
+    if (getApiErrorCode(error) === "GIT_CONNECTION_REQUIRED") return [];
+    throw error;
+  }
+}
 
 export async function authorizedGitNamespaces(): Promise<
   Array<{ provider: string; namespace: string }>
@@ -58,9 +52,7 @@ export async function authorizedGitNamespaces(): Promise<
   return (
     await Promise.all(
       GIT_PROVIDERS.map(async (definition) => {
-        const connection = connections[definition.id];
-        if (!connection) throw new Error(`Unsupported Git connection: ${definition.id}`);
-        return (await connection.namespaces()).map((namespace) => ({
+        return (await namespacesFor(definition.id)).map((namespace) => ({
           provider: definition.id,
           namespace,
         }));

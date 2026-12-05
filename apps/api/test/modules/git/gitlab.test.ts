@@ -499,3 +499,123 @@ it("uses the host CLI only after operator consent, binds its account and never c
     env.CLOUD_MODE = previous;
   }
 });
+
+it("isolates tokens, private clones and signed subgroup pushes across two GitLab instances", async () => {
+  const { organizationId, userId } = await seedOrg();
+  const ctx = buildBackgroundContext({ organizationId, userId, label: "instances" });
+  vi.stubGlobal("fetch", () => {
+    throw new Error("A custom GitLab connection contacted the default transport");
+  });
+  const transport = await import("@repo/platform/engine/lib/safe-fetch");
+  const connections = new Map([
+    ["https://one.example:8443", randomUUID()],
+    ["https://two.example", randomUUID()],
+  ]);
+  const signingKeys = new Map<string, string>();
+  let version = "18.6.0";
+  vi.spyOn(transport, "safeFetch").mockImplementation(async (input, options) => {
+    const { origin, pathname } = new URL(input);
+    expect(options?.headers?.Authorization).toBe("Bearer " + connections.get(origin));
+    let result: unknown;
+    if (pathname.endsWith("/hooks") && options?.method === "POST") {
+      signingKeys.set(origin, JSON.parse(options.body!).signing_token.slice(6));
+      result = { id: 12 };
+    } else if (pathname.endsWith("/hooks")) result = [];
+    else if (pathname.endsWith("/version")) result = { version };
+    else if (pathname.endsWith("/projects")) result = [repo];
+    else if (pathname.endsWith("/repository/branches"))
+      result = [{ name: "main", commit: { id: "abc" } }];
+    else if (pathname.endsWith(encodeURIComponent(repo.path_with_namespace))) result = repo;
+    else throw new Error("Unexpected GitLab path: " + pathname);
+    return {
+      ok: true,
+      status: 200,
+      headers: {},
+      json: async () => result,
+      text: async () => JSON.stringify(result),
+      bytes: async () => Buffer.from(JSON.stringify(result)),
+    };
+  });
+  for (const [origin, apiToken] of connections)
+    await createCredential(organizationId, {
+      provider: ref.provider,
+      name: "Team",
+      selector: origin,
+      values: { apiToken },
+    });
+  const listed = await adapter.listRepositories(ctx);
+  expect(listed?.map((row) => row.owner).sort()).toEqual([
+    "@one.example:8443/acme/platform",
+    "@two.example/acme/platform",
+  ]);
+  const projects = [];
+  for (const { owner, html_url } of listed!) {
+    const origin = new URL(html_url).origin;
+    const binding = { ...ref, namespace: owner };
+    const project = await seedProject(organizationId, {
+      gitProvider: ref.provider,
+      gitOwner: owner,
+      gitRepo: ref.name,
+      gitBranch: "main",
+      gitUrl: html_url + ".git",
+      autoDeploy: true,
+    });
+    const repository = adapter.repository(ctx, binding);
+    expect(await repository.info({ withBranches: true })).toMatchObject({
+      html_url,
+      branches: [{ name: "main" }],
+    });
+    const clone = {
+      ctx,
+      projectId: project.id,
+      owner,
+      repo: ref.name,
+      buildStrategy: "local" as const,
+    };
+    expect(await adapter.resolveCloneCredentials({ ...clone, repoUrl: html_url })).toMatchObject({
+      token: connections.get(origin),
+    });
+    await expect(
+      adapter.resolveCloneCredentials({ ...clone, repoUrl: repo.web_url }),
+    ).rejects.toMatchObject({ code: "GIT_CLONE_ORIGIN_INVALID" });
+    const options = { projectId: project.id, url: "https://ship.example/api/webhooks/gitlab" };
+    if (!projects.length) {
+      vi.spyOn(adapter.connections, "strategy").mockResolvedValue("repo");
+      await expect(createProjectGitOperations(vi.fn()).setAutoDeploy(ctx, project.id, { enabled: true })).rejects.toMatchObject({
+        code: "GIT_CAPABILITY_UNAVAILABLE", message: expect.stringContaining("GitLab 19.1"),
+      });
+      version = "19.1.0-ee";
+    }
+    await repository.webhooks!.register(options);
+    projects.push({ project, origin, html_url });
+  }
+  const [first, second] = projects;
+  expect(signingKeys.get(first.origin)).not.toBe(signingKeys.get(second.origin));
+  const stamp = String(Math.floor(Date.now() / 1000));
+  const id = randomUUID();
+  const push = (web_url: string) => ({
+    object_kind: "push",
+    project: { path_with_namespace: repo.path_with_namespace, web_url },
+    ref: "refs/heads/main",
+    after: "a".repeat(40),
+  });
+  const sign = (body: string) => ({
+    "webhook-id": id,
+    "webhook-timestamp": stamp,
+    "webhook-signature":
+      "v1," +
+      createHmac("sha256", Buffer.from(signingKeys.get(first.origin)!, "base64"))
+        .update(id + "." + stamp + "." + body)
+        .digest("base64"),
+  });
+  const wrong = JSON.stringify(push(second.html_url));
+  expect((await gitlabWebhookProvider.verify(wrong, sign(wrong))).valid).toBe(false);
+  const payload = push(first.html_url);
+  const body = JSON.stringify(payload);
+  const verified = await gitlabWebhookProvider.verify(body, sign(body));
+  expect(verified.valid).toBe(true);
+  deploy.mockReset().mockResolvedValue({ skipped: true });
+  await gitlabWebhookProvider.handle(payload, sign(body), verified);
+  expect(deploy).toHaveBeenCalledTimes(1);
+  expect(deploy.mock.calls[0][1].projectId).toBe(first.project.id);
+});

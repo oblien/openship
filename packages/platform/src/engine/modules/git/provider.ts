@@ -10,10 +10,21 @@
  * connection and verified event ingress, then reuse these operations and the
  * existing deployment pipeline. This registry never falls back across providers.
  */
-import { DEFAULT_GIT_PROVIDER, GITHUB_PROVIDER, GITLAB_PROVIDER, type RegisteredGitProvider, AppError, gitProviderForGrant, hasProjectRepository, type ProjectGitSource } from "@repo/core";
+import {
+  DEFAULT_GIT_PROVIDER,
+  GITHUB_PROVIDER,
+  GITEA_PROVIDER,
+  GITLAB_PROVIDER,
+  type RegisteredGitProvider,
+  AppError,
+  gitProviderForGrant,
+  hasProjectRepository,
+  type ProjectGitSource,
+} from "@repo/core";
 export { hasProjectRepository, type ProjectGitSource } from "@repo/core";
 import type { ExecutionContext } from "../../../context";
 import type { DatabaseTransaction } from "@repo/db";
+import { giteaProvider } from "./providers/gitea";
 import { gitlabProvider } from "./providers/gitlab";
 import { githubProvider } from "./providers/github";
 import type { GitProvider, GitReadOptions, GitRepositoryRef } from "./types";
@@ -21,6 +32,7 @@ import type { GitProvider, GitReadOptions, GitRepositoryRef } from "./types";
 // Adding public provider metadata requires registering its engine adapter here.
 const adapters = {
   [GITHUB_PROVIDER.id]: githubProvider,
+  [GITEA_PROVIDER.id]: giteaProvider,
   [GITLAB_PROVIDER.id]: gitlabProvider,
 } satisfies Record<RegisteredGitProvider["id"], GitProvider>;
 const providers: readonly GitProvider[] = Object.freeze(Object.values(adapters));

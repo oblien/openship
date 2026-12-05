@@ -18,7 +18,13 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { safeErrorMessage, DOCKER_HUB_REGISTRY, type CredentialProvider } from "@repo/core";
+import {
+  safeErrorMessage,
+  normalizeGitInstanceUrl,
+  GITEA_PROVIDER,
+  DOCKER_HUB_REGISTRY,
+  type CredentialProvider,
+} from "@repo/core";
 import { env } from "../../config/env";
 import { DigitalOceanApiError, digitaloceanRequest } from "../../lib/digitalocean-api";
 import { safeFetch, type SafeFetchOptions, type SafeFetchResponse } from "../../lib/safe-fetch";
@@ -244,7 +250,7 @@ const verifyDigitalOcean: Verifier = async ({ secrets }) => {
 };
 
 const VERIFIERS: Record<string, Verifier> = {
-  gitlab: async ({ secrets, publicFields }) => {
+  gitlab: async ({ secrets, publicFields, selector }) => {
     if (publicFields.authorization === "host-cli") {
       const { resolveGlabToken } = await import("../gitlab/cli");
       await resolveGlabToken(secrets.glabUserId);
@@ -253,11 +259,34 @@ const VERIFIERS: Record<string, Verifier> = {
     if (!secrets.apiToken) return { ok: false, reason: "A GitLab access token is required." };
     try {
       const { verifyGitLabToken } = await import("../gitlab/client");
-      await verifyGitLabToken(secrets.apiToken);
+      await verifyGitLabToken(secrets.apiToken, selector ?? undefined);
       return { ok: true };
     } catch {
       // diagnostics-ignore: verification reports a sanitized error to the operator.
-      return { ok: false, reason: "GitLab could not verify this token. Check its expiry and API access." };
+      return {
+        ok: false,
+        reason: "GitLab could not verify this token. Check its expiry and API access.",
+      };
+    }
+  },
+  gitea: async ({ secrets, selector }) => {
+    if (!selector || !secrets.apiToken)
+      return { ok: false, reason: "A Gitea URL and access token are required." };
+    try {
+      const { instanceRequest } = await import("../git/instance-client");
+      const request = instanceRequest(GITEA_PROVIDER, {
+        origin: selector,
+        token: secrets.apiToken,
+        source: "token",
+      });
+      await request("user/repos", { limit: "1" });
+      return { ok: true };
+    } catch {
+      // diagnostics-ignore: verification never exposes upstream response bodies.
+      return {
+        ok: false,
+        reason: "Gitea could not verify this token. Check the instance URL and repository access.",
+      };
     }
   },
   "docker-registry": verifyDockerRegistry,
@@ -295,6 +324,11 @@ export async function verifyCredentialValues(
     secrets: CredentialSecrets;
   },
 ): Promise<VerifyResult> {
+  if (provider.capability === "git" && args.selector && !normalizeGitInstanceUrl(args.selector))
+    return {
+      ok: false,
+      reason: "Enter an HTTPS instance URL without a path, credentials, query or fragment.",
+    };
   const verifier = VERIFIERS[provider.id];
   if (!verifier) {
     return { ok: false, reason: `Openship cannot verify ${provider.label} credentials yet.` };
