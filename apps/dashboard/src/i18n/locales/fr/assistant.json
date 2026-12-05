@@ -1,0 +1,47 @@
+{
+  "introduction": {
+    "title": "Mettez vos agents au travail.",
+    "description": "Connectez un agent et échangez sur vos applications, dépôts ou serveurs.",
+    "setupTitle": "Développez avec votre agent",
+    "setupDescription": "Utilisez Codex ou Claude Code dans OpenShip, ou Grok via une API personnalisée.",
+    "mcpBefore": "Connectez Antigravity et d'autres outils depuis la",
+    "mcpLink": "configuration MCP",
+    "mcpAfter": "."
+  },
+  "preview": {
+    "explore": "Découvrir un exemple",
+    "tabsLabel": "Ce que les agents peuvent faire",
+    "actionsLabel": "Étapes de l'exemple",
+    "deploy": {
+      "label": "Déployer",
+      "title": "Du dépôt à l'application en ligne",
+      "prompt": "Déploie mon API depuis GitHub et connecte son domaine.",
+      "stepInspect": "Examiner le dépôt",
+      "stepBuild": "Compiler et déployer l'application",
+      "stepConnect": "Connecter le domaine et vérifier son état",
+      "result": "Votre API est en ligne.",
+      "detail": "Compilation réussie, domaine connecté et vérifications de santé validées."
+    },
+    "investigate": {
+      "label": "Analyser",
+      "title": "Trouvez la cause. Examinez la correction.",
+      "prompt": "Le dernier déploiement a échoué. Trouve la cause et corrige-la.",
+      "stepLogs": "Lire les journaux de compilation",
+      "stepTrace": "Remonter à la modification de code en cause",
+      "stepFix": "Préparer une correction dans une pull request",
+      "result": "Correction prête à être examinée.",
+      "detail": "Un import manquant a fait échouer la compilation. Le correctif se trouve dans une nouvelle branche."
+    },
+    "automate": {
+      "label": "Automatiser",
+      "title": "Déclenchez les tâches répétitives",
+      "prompt": "Si mon application tombe en panne, analyse le problème et envoie-moi un rapport.",
+      "stepTrigger": "Un service défaillant déclenche une analyse",
+      "stepCheck": "L'agent vérifie les journaux et les modifications récentes",
+      "stepReport": "Les résultats arrivent dans votre chat",
+      "result": "Vous recevez un rapport d'incident.",
+      "detail": "Définissez le périmètre, choisissez un déclencheur et activez l'automatisation.",
+      "caption": "Les automatisations fonctionnent tant qu'OpenShip et l'hôte de votre agent sont en ligne."
+    }
+  }
+}

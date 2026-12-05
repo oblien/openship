@@ -1,0 +1,47 @@
+{
+  "introduction": {
+    "title": "让智能体开始工作。",
+    "description": "连接智能体，聊聊你的应用、代码仓库或服务器。",
+    "setupTitle": "与智能体一起构建",
+    "setupDescription": "在 OpenShip 中使用 Codex 或 Claude Code，也可以通过自定义 API 使用 Grok。",
+    "mcpBefore": "要连接 Antigravity 等工具，请前往",
+    "mcpLink": "MCP 设置",
+    "mcpAfter": "。"
+  },
+  "preview": {
+    "explore": "查看示例",
+    "tabsLabel": "智能体能做什么",
+    "actionsLabel": "示例步骤",
+    "deploy": {
+      "label": "部署",
+      "title": "从代码仓库到运行中的应用",
+      "prompt": "从 GitHub 部署我的 API，并连接它的域名。",
+      "stepInspect": "检查代码仓库",
+      "stepBuild": "构建并部署应用",
+      "stepConnect": "连接域名并检查运行状态",
+      "result": "你的 API 已上线。",
+      "detail": "构建成功、域名已连接，健康检查全部通过。"
+    },
+    "investigate": {
+      "label": "排查",
+      "title": "找到原因，审核修复。",
+      "prompt": "最近一次部署失败了。找出原因并修复。",
+      "stepLogs": "读取构建日志",
+      "stepTrace": "追踪导致失败的代码变更",
+      "stepFix": "在拉取请求中准备修复",
+      "result": "修复已准备好审核。",
+      "detail": "缺少导入导致构建失败。补丁已放在新分支中。"
+    },
+    "automate": {
+      "label": "自动化",
+      "title": "为日常任务设置触发条件",
+      "prompt": "如果我的应用停止运行，请排查原因并向我发送报告。",
+      "stepTrigger": "服务异常时启动排查",
+      "stepCheck": "智能体检查日志和最近的变更",
+      "stepReport": "调查结果发送到你的聊天中",
+      "result": "你会收到事件报告。",
+      "detail": "设定范围、选择触发条件并启用自动化。",
+      "caption": "OpenShip 和智能体主机在线时，自动化会持续运行。"
+    }
+  }
+}

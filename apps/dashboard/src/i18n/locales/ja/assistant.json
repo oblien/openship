@@ -1,0 +1,47 @@
+{
+  "introduction": {
+    "title": "エージェントに仕事を任せましょう。",
+    "description": "エージェントを接続して、アプリ、リポジトリ、サーバーについて会話を始めましょう。",
+    "setupTitle": "エージェントと開発する",
+    "setupDescription": "OpenShip で Codex または Claude Code を、カスタム API 経由で Grok を利用できます。",
+    "mcpBefore": "Antigravity などのツールは",
+    "mcpLink": "MCP 設定",
+    "mcpAfter": "から接続できます。"
+  },
+  "preview": {
+    "explore": "例を見る",
+    "tabsLabel": "エージェントにできること",
+    "actionsLabel": "操作例",
+    "deploy": {
+      "label": "デプロイ",
+      "title": "リポジトリから稼働中のアプリへ",
+      "prompt": "GitHub から API をデプロイし、ドメインを接続して。",
+      "stepInspect": "リポジトリを調べる",
+      "stepBuild": "アプリをビルドしてデプロイする",
+      "stepConnect": "ドメインを接続し、正常稼働を確認する",
+      "result": "API が公開されました。",
+      "detail": "ビルド成功、ドメイン接続済み、ヘルスチェックも正常です。"
+    },
+    "investigate": {
+      "label": "調査",
+      "title": "原因を見つけ、修正を確認する",
+      "prompt": "直近のデプロイが失敗した。原因を調べて修正して。",
+      "stepLogs": "ビルドログを読む",
+      "stepTrace": "失敗の原因となったコード変更を特定する",
+      "stepFix": "プルリクエストで修正を用意する",
+      "result": "修正を確認できます。",
+      "detail": "不足していた import がビルド失敗の原因でした。修正は新しいブランチにあります。"
+    },
+    "automate": {
+      "label": "自動化",
+      "title": "定型作業にトリガーを設定する",
+      "prompt": "アプリが停止したら原因を調べ、レポートを送って。",
+      "stepTrigger": "サービスの異常を検知すると調査を開始",
+      "stepCheck": "エージェントがログと最近の変更を確認",
+      "stepReport": "調査結果がチャットに届く",
+      "result": "インシデントレポートが届きます。",
+      "detail": "対象範囲とトリガーを選び、自動化を有効にします。",
+      "caption": "自動化は OpenShip とエージェントのホストがオンラインの間に動作します。"
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "introduction": {
+    "title": "Coloque seus agentes para trabalhar.",
+    "description": "Conecte um agente e comece a conversar sobre seus aplicativos, repositórios ou servidores.",
+    "setupTitle": "Desenvolva com seu agente",
+    "setupDescription": "Use Codex ou Claude Code no OpenShip, ou Grok por uma API personalizada.",
+    "mcpBefore": "Conecte Antigravity e outras ferramentas pela",
+    "mcpLink": "configuração do MCP",
+    "mcpAfter": "."
+  },
+  "preview": {
+    "explore": "Explore um exemplo",
+    "tabsLabel": "O que os agentes podem fazer",
+    "actionsLabel": "Etapas do exemplo",
+    "deploy": {
+      "label": "Implantar",
+      "title": "Do repositório ao aplicativo no ar",
+      "prompt": "Implante minha API do GitHub e conecte o domínio dela.",
+      "stepInspect": "Examinar o repositório",
+      "stepBuild": "Compilar e implantar o aplicativo",
+      "stepConnect": "Conectar o domínio e verificar a integridade",
+      "result": "Sua API está no ar.",
+      "detail": "Compilação concluída, domínio conectado e verificações de integridade aprovadas."
+    },
+    "investigate": {
+      "label": "Investigar",
+      "title": "Encontre a causa. Revise a correção.",
+      "prompt": "A última implantação falhou. Encontre a causa e corrija.",
+      "stepLogs": "Ler os logs da compilação",
+      "stepTrace": "Rastrear a falha até uma alteração no código",
+      "stepFix": "Preparar uma correção em um pull request",
+      "result": "Correção pronta para revisão.",
+      "detail": "Um import ausente quebrou a compilação. O patch está em uma nova branch."
+    },
+    "automate": {
+      "label": "Automatizar",
+      "title": "Acione tarefas rotineiras automaticamente",
+      "prompt": "Quando meu aplicativo ficar fora do ar, investigue e me envie um relatório.",
+      "stepTrigger": "Um serviço com problemas inicia uma investigação",
+      "stepCheck": "O agente verifica os logs e as alterações recentes",
+      "stepReport": "As conclusões chegam ao seu chat",
+      "result": "Você recebe um relatório do incidente.",
+      "detail": "Defina o escopo, escolha um gatilho e ative a automação.",
+      "caption": "As automações funcionam enquanto o OpenShip e o host do seu agente estiverem online."
+    }
+  }
+}
