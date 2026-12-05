@@ -142,7 +142,7 @@ export const MigrationRequestSchemas = {
     targetServerId: ResourceIdSchema,
     intent: Type.Optional(Type.Union([Type.Literal("move"), Type.Literal("copy")])),
     newName: Type.Optional(Type.String()),
-    serviceNames: Type.Optional(Type.Array(Type.String())),
+    serviceNames: Type.Optional(Type.Array(Type.String({ pattern: "\\S" }), { minItems: 1 })),
     ...UpdateTransferPrefsBody.properties,
     conflictResolution,
     customPaths,

@@ -1385,11 +1385,11 @@ Duplicate as a separate project with independent data,
 not synchronized replication. CPU, memory, swap and moving the environment belong in a collapsed
 Advanced section. Use short scope hints and the shared swap switch; retain resource
 validation, pending-change review and destination capability checks.
-Duplicate opens a readable 1040px dialog: service selection on the left, destination
+Duplicate opens an 880px dialog with service selection on the left, destination
 and copy name on the right, one action after both. Stack these on narrow screens.
 Allow the source server for copies and clear it when switching to Move. Do not
 enable submission until services have loaded; retain empty selections and provide
-retry on load failure. Explain the data-copy pause, independent storage, missing
+retry on load failure. Offer one action to include all required services, including transitive dependencies. Explain the data-copy pause, independent storage, missing
 dependencies and absence of domains before confirmation. Progress and recovery stay
 in the shared migration session.
 Application replica changes show the observed and requested counts in a review

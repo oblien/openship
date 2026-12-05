@@ -19,3 +19,17 @@ export function validMigrationServiceScope(
   if (scope === null) return true;
   return allNames !== null && scope.size > 0 && [...scope].every((name) => allNames.includes(name));
 }
+
+/** Include transitive dependencies once, including unresolved names so the form can block them. */
+export function missingMigrationDependencies(
+  scope: MigrationServiceScope,
+  services: readonly { name: string; dependencies: readonly string[] }[],
+): string[] {
+  const dependencies = new Map(services.map((service) => [service.name, service.dependencies]));
+  const selected = scope ?? new Set(dependencies.keys());
+  const required = new Set(selected);
+  for (const name of required) {
+    for (const dependency of dependencies.get(name) ?? []) required.add(dependency);
+  }
+  return [...required].filter((name) => !selected.has(name));
+}

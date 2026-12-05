@@ -108,7 +108,7 @@ describe("ProjectMigrationCard duplicate branch renders", () => {
             sourceServerId="srv_a"
             sourceServerName="Server 1"
             onStarted={() => {}}
-            initialIntent="copy"
+            fixedIntent="copy"
           />
         </ModalProvider>
       </I18nProvider>,
@@ -116,7 +116,7 @@ describe("ProjectMigrationCard duplicate branch renders", () => {
     const out = text(html);
     expect(out).toContain("What to duplicate");
     // The duplicate hint replaces the move hint, and the action verb changes with it.
-    expect(out).toContain("A second project is created");
+    expect(out).toContain("Creates a separate project");
     expect(out).toContain("Duplicate");
     expect(out).not.toContain("removed from the old server");
   });
@@ -135,7 +135,7 @@ describe("ProjectMigrationCard move vs duplicate", () => {
     const out = text(render());
     expect(out).toContain("removed from the old server");
     // The duplicate hint belongs to the other choice, so it must not be showing yet.
-    expect(out).not.toContain("A second project is created");
+    expect(out).not.toContain("Creates a separate project");
   });
 
   it("labels the action button for the default intent", () => {

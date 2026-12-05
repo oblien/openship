@@ -325,7 +325,8 @@ export function planProjectMove(input: {
   if (scope.length > 0) {
     const want = new Set(scope);
     const scoped = chosen.filter((s) => want.has(s.name));
-    const missing = scope.filter((n) => !chosen.some((s) => s.name === n));
+    const runningNames = new Set(scoped.map((service) => service.name));
+    const missing = scope.filter((name) => !runningNames.has(name));
     if (missing.length > 0) {
       // Named a service that isn't running (or isn't this project's). Say which, rather
       // than silently copying the subset that did match — that would hand back a
