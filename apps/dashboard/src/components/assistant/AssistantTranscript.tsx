@@ -24,6 +24,7 @@ import { assistantTools, visibleAssistantParts } from "./assistant-client-tools"
 import { assistantMarkdownComponents } from "./AssistantMarkdown";
 import { copyText } from "@/lib/clipboard";
 import markdownStyles from "./assistant-markdown.module.css";
+import { useI18n } from "@/components/i18n-provider";
 type AccessReview = {
   clientId: string;
   reviewingAccess?: boolean;
@@ -56,6 +57,7 @@ export function AssistantTranscript({
   onEarlier(): Promise<void>;
   automated?: boolean;
 } & AccessReview) {
+  const { t } = useI18n();
   const [earlier, setEarlier] = useState(false);
   const rows = useMemo(
     () =>
@@ -120,7 +122,7 @@ export function AssistantTranscript({
       "openship.instructions": (props: unknown) => (
         <details className="rounded-xl bg-card px-4 py-3 text-xs text-muted-foreground">
           <DisclosureSummary className="cursor-pointer select-none">
-            Investigation instructions
+            {t.assistant.transcript.instructions}
           </DisclosureSummary>
           <p className="mt-4 whitespace-pre-wrap break-words leading-6">
             {(props as { message: ChatMessage }).message.text}
@@ -128,7 +130,16 @@ export function AssistantTranscript({
         </details>
       ),
     }),
-    [reviewingAccess, accessChanged, onReviewAccess, actionDisabled, active, pending, onContinue],
+    [
+      reviewingAccess,
+      accessChanged,
+      onReviewAccess,
+      actionDisabled,
+      active,
+      pending,
+      onContinue,
+      t,
+    ],
   );
   return (
     <div
@@ -172,7 +183,13 @@ export function AssistantTranscript({
                   </p>
                 )}
                 {(pending || (active && !thinking)) && (
-                  <AssistantLiveIndicator label={pending ?? "Working"} />
+                  <AssistantLiveIndicator
+                    label={
+                      pending === "Sending"
+                        ? t.assistant.transcript.sending
+                        : t.assistant.transcript.working
+                    }
+                  />
                 )}
               </div>
             }

@@ -5,6 +5,7 @@ import { Icon } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { assistantApi } from "@/lib/api/assistant";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 /** Native and custom connections share the host's existing Mindwire setup job. */
 export function AgentSetup({
@@ -14,6 +15,8 @@ export function AgentSetup({
   info: AssistantProviderInfo;
   onRefresh(): void;
 }) {
+  const { t } = useI18n();
+  const c = t.assistant.agentSetup;
   const action = useScopedMutation();
   if (info.available) return null;
   const busy = action.busy || info.setup?.state === "installing";
@@ -22,8 +25,8 @@ export function AgentSetup({
       <p className="text-sm leading-6 text-muted-foreground">
         {info.issue ||
           (info.setup
-            ? `Set up ${ASSISTANT_PROVIDER_LABELS[info.id]} on your assistant host to connect.`
-            : `Install ${ASSISTANT_PROVIDER_LABELS[info.id]} on your assistant host, then refresh this connection.`)}
+            ? interpolate(c.setupOnHost, { name: ASSISTANT_PROVIDER_LABELS[info.id] })
+            : interpolate(c.installOnHost, { name: ASSISTANT_PROVIDER_LABELS[info.id] }))}
       </p>
       {info.setup && (
         <Button
@@ -36,12 +39,12 @@ export function AgentSetup({
           {busy ? (
             <>
               <Icon name="spinner" className="size-4 animate-spin motion-reduce:animate-none" />
-              Setting up…
+              {c.settingUp}
             </>
           ) : info.setup.state === "failed" ? (
-            "Retry setup"
+            c.retrySetup
           ) : (
-            `Set up ${ASSISTANT_PROVIDER_LABELS[info.id]}`
+            interpolate(c.setup, { name: ASSISTANT_PROVIDER_LABELS[info.id] })
           )}
         </Button>
       )}
