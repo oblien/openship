@@ -13,10 +13,10 @@ export function workloadGatewayConfig(
     const [, port, protocol] = match ?? [];
     if (!match || Number(port) < 1 || Number(port) > 65535) throw new Error("Invalid gateway port");
     const upstream = `replicas_${port}_${protocol}`;
-    return `upstream ${upstream} { ${targets.map((name) => `server ${name}:${port} max_fails=1 fail_timeout=5s;`).join(" ")} }
+    return `upstream ${upstream} { zone ${upstream} 128k; ${targets.map((name) => `server ${name}:${port} resolve max_fails=1 fail_timeout=5s;`).join(" ")} }
 server { listen ${port}${protocol === "udp" ? " udp reuseport" : ""}; proxy_pass ${upstream}; proxy_connect_timeout 5s; proxy_timeout 1h; proxy_next_upstream on; }`;
   });
-  return `worker_processes 1; error_log /dev/stderr warn; pid /tmp/nginx.pid; events { worker_connections 4096; } stream { ${streams.join("\n")} }`;
+  return `worker_processes 1; error_log /dev/stderr warn; pid /tmp/nginx.pid; events { worker_connections 4096; } stream { resolver 127.0.0.11 valid=1s ipv6=off; ${streams.join("\n")} }`;
 }
 
 /** Shared container confinement for private Swarm and single-host replica gateways. */

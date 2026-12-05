@@ -5,6 +5,7 @@ import {
   AppError,
   assertWorkloadReplicas,
   parseVolumeMount,
+  replicaGatewayPorts,
   validateWorkloadReplicas,
   type ClusterWorkloadStatus,
 } from "@repo/core";
@@ -95,7 +96,7 @@ export class DockerReplicas {
       throw new AppError("Invalid replica workload reference.", 422, "WORKLOAD_REFERENCE_INVALID");
     return group;
   }
-  private async anchor(ref: string) {
+  async anchor(ref: string) {
     const group = this.group(ref);
     const data = await this.runtime.docker.getContainer(replicaContainerName(group, 0)).inspect();
     const labels = data.Config.Labels ?? {};
@@ -200,7 +201,7 @@ export class DockerReplicas {
         422,
         "WORKLOAD_REPLICAS_UNSUPPORTED",
       );
-    const internalPorts = [
+    const internalPorts = replicaGatewayPorts([
       ...Object.keys(image.Config?.ExposedPorts ?? {}),
       ...(service
         ? (config.advanced?.expose ?? [])
@@ -210,12 +211,8 @@ export class DockerReplicas {
               config.port,
               ...(config.publicEndpoints ?? []).map((endpoint) => endpoint.port ?? config.port),
             ].map((port) => `${port}/tcp`)),
-    ];
-    const ports = service ? config.ports : [];
-    workloadGatewayConfig(
-      ["validation"],
-      [...Object.keys(parsePortBindings(ports).exposedPorts), ...internalPorts],
-    );
+      ...Object.keys(parsePortBindings(service ? config.ports : []).exposedPorts),
+    ]);
     await this.runtime.pullImage(resolveEdgeImage(), { signal: this.signal });
     this.signal?.throwIfAborted();
     this.prepared.set(config, { internalPorts, imageRef: image.Id ?? imageRef });
@@ -417,9 +414,8 @@ export class DockerReplicas {
           await this.runtime.start(id);
       },
     );
-    if ((await this.runtime.getContainerInfo(anchor.Id)).status === "running")
-      await this.runtime.restart(anchor.Id);
-    else await this.runtime.start(anchor.Id);
+    if ((await this.runtime.getContainerInfo(anchor.Id)).status !== "running")
+      await this.runtime.start(anchor.Id);
   }
   async restart(ref: string) {
     const { anchor, members } = await this.members(ref);

@@ -21,7 +21,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { GithubReleasePayload, ReleaseSource } from "@repo/core";
-import { renderAssetName } from "@repo/core";
+import { releaseArtifactKind, renderAssetName, validateReleaseRepository } from "@repo/core";
+import type { ExecutionContext } from "../../context";
 import { APP_VERSION } from "./app-version";
 import { fetchAndExtractRelease } from "./release-download";
 import { safeFetch } from "./safe-fetch";
@@ -211,10 +212,10 @@ export class ReleaseVersionUnavailableError extends Error {
           ? `GitHub repository ${source.repo}`
           : "the configured GitHub repository"
         : "the configured version URL";
-    super(
-      `Could not resolve a release version from ${target}. ` +
-        "Set pinnedVersion or make the upstream version source available.",
-    );
+    const guidance = source.mode === "github" && releaseArtifactKind(source) === "image"
+      ? "Check that the repository has a published release and that your GitHub connection can read it. You can also set pinnedVersion to an existing release tag."
+      : "Set pinnedVersion or make the upstream version source available.";
+    super(`Could not resolve a release version from ${target}. ${guidance}`);
     this.name = "ReleaseVersionUnavailableError";
   }
 }
@@ -250,6 +251,33 @@ export async function resolveLatestGitHubReleaseVersion(
   return resolvedVersion(release?.tag_name);
 }
 
+/** A private tag belongs to the requesting actor. Never publish it in the shared update cache. */
+export async function resolvePrivateGitHubImageRelease(
+  source: ReleaseSource,
+  ctx: ExecutionContext,
+): Promise<ResolvedReleaseVersion | null> {
+  const repo = source.repo;
+  if (source.mode !== "github" || releaseArtifactKind(source) !== "image" || !repo || validateReleaseRepository(repo))
+    return null;
+  const [owner, name] = repo.split("/") as [string, string];
+  try {
+    const { canUseGitHubRepo } = await import("../modules/github/github-access");
+    if (!(await canUseGitHubRepo(ctx, { owner, repo: name }, "read"))) return null;
+    const { githubFetch } = await import("../modules/github/github.auth");
+    const result = await githubFetch<GithubReleasePayload>({
+      ctx,
+      owner,
+      repo: name,
+      url: `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/releases/latest`,
+      signal: AbortSignal.timeout(8_000),
+    });
+    return resolvedVersion(result.tag_name);
+  } catch (error) {
+    observeCaughtError(error, "platform/engine/lib/release-resolver");
+    return null;
+  }
+}
+
 /** Latest release tag (leading "v" stripped), or null. Compatibility wrapper. */
 export async function resolveLatestReleaseTag(repo: string): Promise<string | null> {
   return (await resolveLatestGitHubReleaseVersion(repo))?.version ?? null;
@@ -280,12 +308,13 @@ export async function resolveLatestReleaseVersion(
  */
 export async function resolveReleaseVersion(
   source: ReleaseSource,
-  opts?: { version?: string },
+  opts?: { version?: string; ctx?: ExecutionContext },
 ): Promise<ResolvedReleaseVersion> {
   const resolved =
     resolvedVersion(opts?.version) ??
     resolvedVersion(source.pinnedVersion) ??
-    (await resolveLatestReleaseVersion(source));
+    (await resolveLatestReleaseVersion(source)) ??
+    (opts?.ctx ? await resolvePrivateGitHubImageRelease(source, opts.ctx) : null);
   if (!resolved) throw new ReleaseVersionUnavailableError(source);
   return resolved;
 }

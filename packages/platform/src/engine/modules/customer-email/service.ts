@@ -16,10 +16,18 @@ export const customerEmailId = (key: string) => createHash("sha256").update(key)
 export function customerBillingPath(
   payment: CustomerPaymentEmail | CustomerCancellationEmail,
   organizationId: string,
+  tab: "payment" | "overview" = "payment",
 ) {
+  if (payment.scope === "mail") {
+    const query = new URLSearchParams({ product: "email" });
+    if (payment.serviceId) query.set("serviceId", payment.serviceId);
+    query.set("organizationId", organizationId);
+    if (tab === "payment") query.set("tab", tab);
+    return `/resources?${query}`;
+  }
   const query = new URLSearchParams({ organizationId });
   if (payment.workspaceId) query.set("workspaceId", payment.workspaceId);
-  return `${payment.scope === "management" ? "/billing/manage" : "/billing/payment"}?${query}`;
+  return `/billing/${payment.scope === "management" ? "manage" : tab}?${query}`;
 }
 
 export class CustomerEmailService {
@@ -57,13 +65,13 @@ export class CustomerEmailService {
       return null;
     const base = {
       to: recipient.email,
-      preferSource: "auto" as const,
+      cloudOnly: true as const,
       messageId: `<customer-${customerEmailId(row.id)}@openship.io>`,
     };
     if (row.kind === "signup")
       return {
         ...base,
-        customerSender: "support",
+        sender: "support",
         replyTo: SUPPORT_EMAIL,
         ...signupWelcome(
           recipient.name,
@@ -82,7 +90,6 @@ export class CustomerEmailService {
       if (!current || current.canceledAt !== row.cancellation.canceledAt) return null;
       return {
         ...base,
-        customerSender: "support",
         replyTo: SUPPORT_EMAIL,
         ...cancellationEmail(
           recipient.name,
@@ -93,21 +100,22 @@ export class CustomerEmailService {
       };
     }
     if (!row.payment) throw new Error("Payment email is missing its receipt");
-    const billingUrl = this.url(customerBillingPath(row.payment, row.organizationId));
+    const billingUrl = this.url(
+      customerBillingPath(
+        row.payment,
+        row.organizationId,
+        row.kind === "purchase" ? "overview" : "payment",
+      ),
+    );
     return row.kind === "purchase"
       ? {
           ...base,
-          customerSender: "support",
+          sender: "support",
           replyTo: SUPPORT_EMAIL,
-          ...purchaseWelcome(
-            recipient.name,
-            row.payment,
-            billingUrl.replace("/billing/payment?", "/billing/overview?"),
-          ),
+          ...purchaseWelcome(recipient.name, row.payment, billingUrl),
         }
       : {
           ...base,
-          customerSender: "billing",
           ...invoiceEmail(recipient.name, row.payment, billingUrl),
         };
   }
@@ -138,12 +146,12 @@ export class CustomerEmailService {
           result.canceled++;
           continue;
         }
-        if (!(await this.options.send(mail))) throw new Error("SMTP is unavailable");
+        if (!(await this.options.send(mail))) throw new Error("Cloud email is unavailable");
         await this.options.repo.finish(row.id, leaseId, "sent", this.now());
         result.sent++;
       } catch {
         // diagnostics-ignore: only normalized delivery state is persisted, never
-        // SMTP credentials, payment links, addresses or provider error bodies.
+        // credentials, payment links, addresses or provider error bodies.
         const next =
           row.attempts >= 12
             ? null

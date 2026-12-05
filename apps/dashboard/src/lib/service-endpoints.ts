@@ -85,6 +85,15 @@ export function servicePortTargets(service: Service, baseDomain: string): Servic
   return [...targets.values()];
 }
 
+/** Use the declared primary port, or infer the target if there is only one TCP port. */
+export function defaultServiceRoutePort(service: Service | undefined): number | undefined {
+  if (!service) return;
+  const primary = validPort(service.exposedPort);
+  if (primary) return primary;
+  const tcp = servicePortTargets(service, "").filter(target => target.protocol === "tcp" && target.port !== null);
+  if (tcp.length === 1) return tcp[0].port ?? undefined;
+}
+
 /** A private container port is reachable over SSH without a published host port.
  * Never reinterpret a container-only port as a listener on the server itself.
  * A null port asks the user which TCP port their container listens on. */

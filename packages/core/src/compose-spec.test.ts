@@ -2,11 +2,12 @@ import { describe, it, expect } from "vitest";
 import { composeBuildIssues, composeMountToSpec, composePortToSpec } from "./compose-spec";
 
 describe("composeBuildIssues", () => {
-  it("accepts the modeled context/dockerfile/args forms", () => {
+  it("accepts the modeled context, Dockerfile, target, and args", () => {
     expect(
       composeBuildIssues({
         context: "../..",
         dockerfile: "services/shared/Dockerfile",
+        target: "API-v1.2_final",
         args: { APP_PACKAGE: "@myorg/api", FROM_ENV: null, FLAG: true },
         "x-note": { owner: "platform" },
       }),
@@ -17,7 +18,6 @@ describe("composeBuildIssues", () => {
   });
 
   it.each([
-    "target",
     "dockerfile_inline",
     "additional_contexts",
     "ssh",

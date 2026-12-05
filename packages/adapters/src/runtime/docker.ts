@@ -42,20 +42,21 @@ import * as tarFs from "tar-fs";
 import { randomUUID } from "node:crypto";
 import { projectBuildKitWorker, removeProjectBuildKitWorker } from "./docker-buildkit-worker";
 import { readSoftwareCache } from "./docker-software-cache";
-import { pinDockerfileBaseImages } from "./docker-base-images";
+import { pinDockerfileBaseImages, shouldPinDockerfileBaseImages } from "./docker-base-images";
 import type { BaseImageReceipt } from "@repo/core";
 import {
-  DEFAULT_BUILD_CACHE_KEEP_BYTES, DOCKER_BUILD_STORAGE_COMMAND, parseBuildStorage,
+  DEFAULT_BUILD_CACHE_KEEP_BYTES, buildCacheFilesystem, parseBuildStorage,
   assertBuildStorage, buildKitCacheConfig, BUILD_STORAGE_GC_FREE_FRACTION,
   ensureProjectBuildCache, pruneManagedBuildCaches, touchProjectBuildCache,
-  type BuildStorage,
+  type BuildCacheFilesystem, type BuildStorage,
 } from "./docker-build-cache";
-import { AppError, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
+import { AppError, canonicalRegistryDigest, assertLocalHostExecutionAllowed, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
 import { readServerStats } from "../system/server-stats";
 import { CUTOVER_SHARED_VOLUMES_ENV, decideCutover, newcomerName, parseSharedVolumeOptIn } from "./cutover";
 import { dockerServiceCutover, type DockerServiceCutover } from "./docker-service-cutover";
 import { generatedBuildIgnore } from "./docker-recipes/cache";
 import { createGzip } from "node:zlib";
+import { recordComponentImage } from "../system/component-image-retention";
 import { prepareProtectedBuildKitImage, requireProtectedBuildHost, PROTECTED_BUILDKIT_DRIVER_OPTIONS } from "./docker-buildkit-image";
 import { protectedBuildCacheHostExecutor } from "./docker-build-cache-executor";
 import { StringDecoder } from "node:string_decoder";
@@ -79,7 +80,7 @@ import type {
   ProvisionLock,
 } from "../types";
 import type { PortProbeExecutor } from "../system/port-listen";
-import { PassThrough, Writable, type Readable } from "node:stream";
+import { addAbortSignal, PassThrough, Writable, type Readable } from "node:stream";
 import { relative, sep } from "node:path";
 import { resolveDockerBuildArgs } from "./docker-build-args";
 import { imageStartCommand, nodeOutputOptions } from "./node-output";
@@ -133,6 +134,20 @@ export function ownsBuiltImage(imageRef: string): boolean {
   return /^openship\/[a-z0-9][a-z0-9._-]*:bld_[A-Za-z0-9_-]+$/.test(imageRef);
 }
 
+/**
+ * Is this reference pinned to one immutable registry digest (`repo@sha256:…`)?
+ *
+ * A release can re-pull this exact content. The caller checks retention and
+ * collectUnusedRegistryDigest checks daemon aliases and containers before removal.
+ *
+ * A bare image id (`sha256:…`) deliberately does not qualify: it is not
+ * re-pullable and may be an operator's locally built image that no registry
+ * can restore.
+ */
+export function isPinnedImageDigest(imageRef: string): boolean {
+  return canonicalRegistryDigest(imageRef) !== undefined;
+}
+
 /** Clamp a terminal window dimension to a sane min/max with default. */
 function clampShellWindow(
   value: number | undefined,
@@ -159,6 +174,7 @@ import type {
   MultiServiceGroupHandle,
   MultiServiceDeployConfig,
   MultiServiceDeployResult,
+  MultiServiceRuntimeAdapter,
   DeploymentRef,
   DockerContainerSummary,
   DockerContainerDetail,
@@ -1222,7 +1238,9 @@ export class DockerRuntime implements RuntimeAdapter {
   ): Promise<string | null> {
     let info: Dockerode.ContainerInspectInfo;
     try {
-      info = await this.docker.getContainer(reference).inspect();
+      info = isDockerReplicaRef(reference)
+        ? await this.replicas.anchor(reference)
+        : await this.docker.getContainer(reference).inspect();
     } catch (error) {
       if (isDockerNotFoundError(error)) return null;
       throw error;
@@ -1239,7 +1257,9 @@ export class DockerRuntime implements RuntimeAdapter {
     }
     if (labels[REPLICA_GROUP_LABEL] && labels[REPLICA_INDEX_LABEL] === "0") {
       const ref = dockerReplicaRef(labels[REPLICA_GROUP_LABEL]);
-      await this.replicas.members(ref, true);
+      // A journal can name the group, its anchor name, or its physical ID.
+      if (!isDockerReplicaRef(reference) && (await this.replicas.anchor(ref)).Id !== info.Id)
+        throw new Error("The recorded replica gateway does not belong to this workload");
       return ref;
     }
     return info.Id;
@@ -1796,9 +1816,9 @@ export class DockerRuntime implements RuntimeAdapter {
     return executor;
   }
 
-  private buildCacheHostExecutor(executor: CommandExecutor): Promise<CommandExecutor> {
+  private buildCacheHostExecutor(executor: CommandExecutor): Promise<BuildCacheFilesystem> {
     return this.connectionOptions?.transport === "ssh" || this.transport?.kind === "ssh"
-      ? protectedBuildCacheHostExecutor(executor) : Promise.resolve(executor);
+      ? protectedBuildCacheHostExecutor(executor) : Promise.resolve(buildCacheFilesystem(executor));
   }
 
   /** Project teardown already owns admission and has removed its workloads.
@@ -1842,11 +1862,11 @@ export class DockerRuntime implements RuntimeAdapter {
    * Called under the same host lock as worker creation and cache collection. */
   private async checkManagedBuildStorage(executor: CommandExecutor, log?: BuildLogger): Promise<BuildStorage> {
     const host = await this.buildCacheHostExecutor(executor);
-    let storage = parseBuildStorage(await host.exec(DOCKER_BUILD_STORAGE_COMMAND));
+    let storage = parseBuildStorage(await host.readStorage());
     if (storage.freeBytes < Math.ceil(storage.totalBytes * BUILD_STORAGE_GC_FREE_FRACTION) || storage.freeInodes === 0) {
       const cleaned = await this.pruneManagedBuildState(executor);
       if (cleaned.spaceReclaimed) log?.log(`Build cache cleanup reclaimed ${cleaned.spaceReclaimed} bytes.\n`);
-      storage = parseBuildStorage(await host.exec(DOCKER_BUILD_STORAGE_COMMAND));
+      storage = parseBuildStorage(await host.readStorage());
     }
     assertBuildStorage(storage);
     return storage;
@@ -1991,6 +2011,7 @@ export class DockerRuntime implements RuntimeAdapter {
           throw Object.assign(new AppError("The protected build worker could not start. Check rootful Linux Docker and IPv4/IPv6 packet-filter support; no repository build commands ran.",
             503, "BUILD_METADATA_PROTECTION_UNAVAILABLE"), { cause });
         }
+        if (this.transport.kind !== "cloud") await recordComponentImage(executor, "buildkit", buildWorker.containerName);
         await touchProjectBuildCache(cacheHost, config.projectId);
         log.log("Build metadata protection is active inside the project worker.\n");
         log.log(reused ? "Persistent build cache restored.\n" : "Starting a new persistent build cache.\n");
@@ -2029,7 +2050,9 @@ export class DockerRuntime implements RuntimeAdapter {
     const unknown = { restore: async () => {} };
     // An advisory receipt must not turn an ordinary cached build into a registry
     // update, or eagerly pull bases from stages the builder would never execute.
-    if (!config.refreshBaseImages) return unknown;
+    // The receipt scanner covers the whole Dockerfile. With a named target,
+    // only Docker knows which stages contributed to this particular image.
+    if (!shouldPinDockerfileBaseImages(config)) return unknown;
     const path = `${contextDir}/${dockerfileName}`;
     let selected: { original: string; pinned: Awaited<ReturnType<typeof pinDockerfileBaseImages>> } | undefined;
     try {
@@ -2131,6 +2154,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       .join(" ");
     const dockerfileFlag =
       dockerfileName && dockerfileName !== "Dockerfile" ? ` -f ${sq(dockerfileName)}` : "";
+    const targetFlag = config.buildTarget ? ` --target ${sq(config.buildTarget)}` : "";
     const pullFlag = config.refreshBaseImages ? " --pull" : "";
 
     if (!await this.remoteBuildKitAvailable())
@@ -2163,7 +2187,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       // Cache substitutions above are independently validated against the registry.
       // The exporter loads into Docker on this same host. Favor gzip speed over
       // archive size without changing image compatibility or recompressing bases.
-      `docker buildx build --builder ${sq(native ? "default" : worker.builderName)}${pullFlag}${native ? "" : " --output type=docker,compression=gzip,compression-level=1"} --progress=plain${software.args} -t ${sq(tag)}${dockerfileFlag} ${labelArgs} ${buildArgs} ${secretFlags} .`,
+      `docker buildx build --builder ${sq(native ? "default" : worker.builderName)}${pullFlag}${native ? "" : " --output type=docker,compression=gzip,compression-level=1"} --progress=plain${software.args} -t ${sq(tag)}${dockerfileFlag}${targetFlag} ${labelArgs} ${buildArgs} ${secretFlags} .`,
     ].join("\n");
     log.log(native
       ? "Builder: native Docker BuildKit (trusted host; image stays in the deployment engine)."
@@ -2633,15 +2657,21 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     log: BuildLogger,
     requiresSecrets = false,
   ): { options: { version?: "2" }; trace?: BuildKitTraceDecoder } {
-    if (!requiresBuildKit) return { options: {} };
+    const capped = Object.keys(dockerBuildResourceLimits(config.resources)).length > 0;
+    if (!requiresBuildKit && (!config.buildTarget || capped)) {
+      if (config.buildTarget) {
+        log.log("Using the classic builder to enforce CPU/memory limits. Docker may process earlier stages before the selected target.\n");
+      }
+      return { options: {} };
+    }
 
-    log.log(
-      "Dockerfile uses BuildKit-only syntax (RUN --mount, a syntax directive or a heredoc) — building with BuildKit.",
-    );
-    if (Object.keys(dockerBuildResourceLimits(config.resources)).length > 0) {
-      if (requiresSecrets) throw new AppError(
-        "Secure generated Docker builds require BuildKit, but the Docker Engine API cannot enforce this build's CPU/memory limits. Build on an SSH server with the protected Openship BuildKit worker to retain those limits.",
-        422, "BUILD_SECRET_RESOURCE_LIMITS_UNSUPPORTED",
+    log.log(requiresBuildKit
+      ? "Dockerfile uses BuildKit-only syntax (RUN --mount, a syntax directive or a heredoc) — building with BuildKit."
+      : "Building the selected Dockerfile stage and its dependencies with BuildKit.");
+    if (capped) {
+      if (requiresSecrets || config.buildTarget) throw new AppError(
+        `${requiresSecrets ? "Secure generated Docker builds require" : "This Dockerfile requires"} BuildKit, but the Docker Engine API cannot enforce this build's CPU/memory limits. Build on an SSH server with the protected Openship BuildKit worker to retain those limits.`,
+        422, requiresSecrets ? "BUILD_SECRET_RESOURCE_LIMITS_UNSUPPORTED" : "BUILD_TARGET_RESOURCE_LIMITS_UNSUPPORTED",
       );
       log.log(
         "Build CPU/memory limits are not enforced under BuildKit — this build runs uncapped.",
@@ -2729,6 +2759,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
         t: tag,
         pull: config.refreshBaseImages === true,
         dockerfile: buildContext.dockerfileName,
+        target: config.buildTarget,
         labels: this.labels({ projectId: config.projectId, sessionId: config.sessionId }),
         buildargs: resolveDockerBuildArgs(config, buildContext.usesRepositoryDockerfile),
         // Omitted entirely unless the project set a build cap — a self-hosted
@@ -3266,6 +3297,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       if (sshExecutor) {
         await this.extractDocRootOverSsh(sshExecutor, tag, docRoot, hostOutDir);
       } else {
+        assertLocalHostExecutionAllowed();
         // A local daemon shares our disk, so let it copy in place. It reports back
         // false when it can't — VM-backed daemon, or a builder image with no shell —
         // and that's also the remote-daemon case, where the archive has to come over
@@ -3705,6 +3737,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       onResult?: (result: BuildResult) => void;
     }>,
     prepareLogger: BuildLogger,
+    options?: Parameters<NonNullable<MultiServiceRuntimeAdapter["buildImages"]>>[2],
   ): Promise<Array<{ serviceName: string; result: BuildResult }>> {
     if (specs.length === 0) return [];
     for (const spec of specs) spec.logger.protectBuild(spec.config);
@@ -3768,6 +3801,14 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     let tree: Awaited<ReturnType<typeof prepareSourceTree>> | null = null;
     let sharedWorker = false;
     let protectedBatch = false;
+    let imagePreparation: Promise<PromiseSettledResult<void>[]> | undefined;
+    const prepareImages = () => {
+      if (options?.prepareImages && !imagePreparation && !allCancelled()) {
+        imagePreparation = Promise.allSettled([
+          Promise.resolve().then(() => options.prepareImages!(sourceAbort.signal)),
+        ]);
+      }
+    };
     try {
       // Cancelled while these controllers were being registered. Bail BEFORE the
       // clone: it is the most expensive thing this method does on the host, and a
@@ -3901,7 +3942,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
         JSON.stringify(dockerBuildResourceLimits(spec.config.resources)) ===
           JSON.stringify(dockerBuildResourceLimits(source.resources)));
       const concurrency = isSsh && sameBudget ? await this.batchBuildConcurrency(source, specs.length) : 1;
-      const refreshedDockerfiles = new Set(resolvedList.filter(item => item.spec.config.refreshBaseImages)
+      const refreshedDockerfiles = new Set(resolvedList.filter(item => shouldPinDockerfileBaseImages(item.spec.config))
         .map(item => `${item.remoteBuildDir}/${item.dockerfileName}`));
       if (isSsh && sameBudget && !allCancelled() && resolvedList.some(item => !item.error && item.dockerfileName)) {
         sharedWorker = true;
@@ -3909,6 +3950,10 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
         if (protectedBatch) await this.startProtectedBuildWorker(source, prepareLogger, sourceAbort.signal);
       }
       prepareLogger.log(`Building ${specs.length} images with up to ${concurrency} concurrent builds; startup dependencies apply after images are ready.\n`);
+      // Cloud worker setup checks for unsettled host commands. Start pulls only
+      // after setup, and drain them before cleanup makes the same safety check.
+      // Separate per-service workers (different budgets) keep their serial setup.
+      if (sharedWorker || !isSsh) prepareImages();
       const results = await mapConcurrent(resolvedList, concurrency, async ({
 
         spec,
@@ -4053,11 +4098,16 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
           return { serviceName: spec.serviceName, result };
         }
       });
+      prepareImages();
+      const preparation = (await imagePreparation)?.[0];
+      if (preparation?.status === "rejected") throw preparation.reason;
       return results;
     } catch (error) {
+      sourceAbort.abort();
       if (allCancelled()) return cancelledBatch();
       throw error;
     } finally {
+      await imagePreparation;
       try {
         if (sharedWorker) {
           if (protectedBatch) await this.cleanupProtectedBuildWorker(source.projectId);
@@ -4851,6 +4901,26 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     return result;
   }
 
+  /** An old database receipt is only authority for the exact, still untagged
+   * registry artifact. Docker can untag a digest with another local alias. */
+  async collectUnusedRegistryDigest(ref: string): Promise<boolean> {
+    if (!isPinnedImageDigest(ref)) throw new Error("Registry cleanup requires an exact digest");
+    try {
+      const image = await this.inspectDeploymentImage(ref);
+      if (!matchingRegistryDigest(ref, image.RepoDigests) ||
+          image.RepoTags?.some(tag => tag !== "<none>:<none>" && canonicalRegistryDigest(tag) !== canonicalRegistryDigest(ref))) return false;
+      const containers = await this.docker.listContainers({ all: true, filters: { ancestor: [image.Id] } });
+      if (containers.length) return false;
+      await this.removeImage(ref);
+      return true;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (isDockerNotFoundError(error)) return true;
+      if ((error as { statusCode?: number }).statusCode === 409) return false;
+      throw error;
+    }
+  }
+
   async removeImage(imageRef: string): Promise<void> {
     // A path is not an image. Guarding at the verb — not only at the callers that
     // classify — is what makes issue #640 unrepeatable: dockerode would happily
@@ -5123,8 +5193,16 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     if (deployment.containerId) {
       await this.destroy(deployment.containerId).catch((err: unknown) => { observeCaughtError(err, "adapters/runtime/docker"); return failures.push(err); });
     }
-    if (deployment.imageRef && ownsBuiltImage(deployment.imageRef)) {
-      await this.removeImage(deployment.imageRef).catch((err: unknown) => { observeCaughtError(err, "adapters/runtime/docker"); return failures.push(err); });
+    if (deployment.imageRef) {
+      try {
+        if (ownsBuiltImage(deployment.imageRef)) await this.removeImage(deployment.imageRef);
+        else if (isPinnedImageDigest(deployment.imageRef) && !await this.collectUnusedRegistryDigest(deployment.imageRef)) {
+          throw new AppError("A local tag or container still uses this registry image.", 409, "REGISTRY_IMAGE_STILL_REFERENCED");
+        }
+      } catch (error) {
+        observeCaughtError(error, "adapters/runtime/docker");
+        failures.push(error);
+      }
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {
@@ -5368,11 +5446,21 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
         return;
       }
       const pull = async (anonymous: boolean) => {
-        opts?.signal?.throwIfAborted();
-        const stream = await this.docker.pull(ref, !anonymous && authconfig ? { authconfig } : {});
-        await new Promise<void>((resolve, reject) => {
-          this.docker.modem.followProgress(stream, (err) => (err ? reject(err) : resolve()));
+        const signal = opts?.signal;
+        signal?.throwIfAborted();
+        const stream = await this.docker.pull(ref, {
+          ...(!anonymous && authconfig ? { authconfig } : {}),
+          ...(signal ? { abortSignal: signal } : {}),
         });
+        // Dockerode passes the signal to the request. Its streaming response
+        // also needs to be destroyed when a pull is cancelled after headers.
+        await new Promise<void>((resolve, reject) => {
+          this.docker.modem.followProgress(
+            signal ? addAbortSignal(signal, stream as Readable) : stream,
+            (err) => (err ? reject(err) : resolve()),
+          );
+        });
+        signal?.throwIfAborted();
       };
       if (authconfig) await pullWithAnonymousFallback(pull,
         () => opts?.logger?.log("Registry login was rejected; retrying public image access without credentials.\n", "warn"), opts?.signal);

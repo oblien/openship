@@ -1,6 +1,8 @@
 {
   "shared": {
     "dnsRecords": {
+      "copyAll": "Tümünü kopyala",
+      "priorityLabel": "Öncelik",
       "priority": "öncelik {n}",
       "recommended": "önerilen",
       "name": "Ad",

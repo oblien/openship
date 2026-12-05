@@ -39,6 +39,8 @@
     "portHint": "Der Port, den dein Container freigibt (aus EXPOSE oder CMD)"
   },
   "buildSettings": {
+    "runtimeInstallCommandLabel": "Installationsbefehl für das Laufzeit-Image",
+    "runtimeInstallCommandDesc": "Installiert Systemwerkzeuge beim Build im fertigen Image, bevor die Anwendungsdateien kopiert werden.",
     "installCommandLabel": "Installationsbefehl",
     "installCommandDesc": "Befehl zum Installieren der Abhängigkeiten",
     "buildCommandLabel": "Build-Befehl",

@@ -20,7 +20,7 @@ export function normalizeComposeServices(
 }
 import {
   commandToArgv,
-  composeBuildIssues,
+  readComposeBuildOptions,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
@@ -160,9 +160,10 @@ export function mapComposeService(
   // `docker compose config` has already normalized local contexts to absolute
   // paths, so those are safe here (and are relativized back below). Everything
   // else follows the same fail-closed build policy as the API YAML importer:
-  // syncing must not silently discard a target, secret/SSH contract, malformed
+  // syncing must not silently discard a secret/SSH contract, malformed
   // arg, or another build option that can change the produced image.
-  for (const issue of composeBuildIssues(build, { allowAbsoluteContext: true })) {
+  const buildOptions = readComposeBuildOptions(build, { allowAbsoluteContext: true });
+  for (const issue of buildOptions.issues) {
     if (issue.blocking) errors.push(`  ${name}: ${issue.reason}`);
   }
   if (typeof build === "string") {
@@ -201,6 +202,7 @@ export function mapComposeService(
   const { advanced, errors: namespaceErrors } = mapNamespaces(name, d);
   const exposedPorts = readComposeExposedPorts(d.expose);
   if (exposedPorts.length) advanced.expose = exposedPorts;
+  Object.assign(advanced, buildOptions.config);
   errors.push(...namespaceErrors);
   const gpu = readComposeGpuConfig(d);
   Object.assign(advanced, gpu.config);

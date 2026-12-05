@@ -75,7 +75,7 @@ services:
 
 `scale: 3` is equivalent. If both fields are present, they must agree. Remove `container_name`
 before using more than one instance. Internal `expose` ports remain private; a published service
-port is bound once. A private gateway balances connections between the instances while existing
+port is bound once. The replica gateway supports up to 128 distinct ports and balances connections while existing
 domains and Edge policies continue to apply. One instance uses the ordinary container path.
 
 Instances share the server's CPU, memory and availability. Resource limits apply **per instance**.
@@ -113,7 +113,16 @@ Two consequences worth knowing:
 
 - A service whose `build:` directory has no Dockerfile fails with a clear error. It does not fall back
   to a Dockerfile elsewhere in the repo — that would build a different image under this service's name.
-- Compose `build.args` are preserved for each service. `build.target` is not supported.
+- Set `build.target` to select a named Dockerfile stage. For example, an API and a migration job can
+  share a build context and Dockerfile while each builds its own stage. Omit the target to build
+  the final stage. A target such as `${APP_STAGE:-production}` uses the Compose environment for
+  that deployment. An unresolved target stops the affected service before it builds.
+  Use `build.args` for per-service build arguments.
+
+For a named target, BuildKit skips unrelated stages. On a Docker socket or TCP connection with
+CPU or memory limits, OpenShip uses the classic builder when the Dockerfile permits it. That
+builder can execute earlier stages. If the Dockerfile also requires BuildKit, use an SSH server
+or OpenShip Cloud to enforce the limits on the build worker.
 
 #### BuildKit
 

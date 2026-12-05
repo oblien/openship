@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { gitRepositoryLink } from "./git-providers";
 import {
   deployInstallCommand,
   deployLinkHref,
@@ -22,6 +23,14 @@ describe("public deployment intent", () => {
       expect(parseDeployDestination(params.destination)).toBe("server");
       expect(url.pathname).toBe("/deploy");
     }
+  });
+
+  it.each([{ app: "n8n" }, { repo: "https://github.com/owner/repo", branch: "main" }])("carries referral codes from shared buttons to Cloud setup: %j", (input) => {
+    const source = parseDeploySource(input);
+    const link = new URL(deployLinkHref(source, undefined, "AF-COMMUNITY"), "https://openship.io");
+    const setup = new URL(deploySetupHref(parseDeploySource(Object.fromEntries(link.searchParams)), "cloud", link.searchParams.get("ref")!), "https://app.openship.io");
+    expect(setup.searchParams.get("ref")).toBe("AF-COMMUNITY");
+    expect(setup.searchParams.get("destination")).toBe("cloud");
   });
 
   it("shares the dashboard's base64url repository slug while accepting pasted URLs", () => {
@@ -149,5 +158,15 @@ describe("public deployment intent", () => {
     expect(isRepositoryDeployPath(`//evil.test/deploy/${encodeRepoSlug("owner", "repo")}`)).toBe(
       false,
     );
+  });
+});
+
+
+describe("provider UI links", () => {
+  it("keeps legacy links and encodes revisions without falling back for an unknown provider", () => {
+    expect(gitRepositoryLink(undefined, "acme", "app")).toBe("https://github.com/acme/app");
+    expect(gitRepositoryLink("github", "acme", "app", "feature/x")).toBe("https://github.com/acme/app/commit/feature%2Fx");
+    expect(gitRepositoryLink("unsupported", "acme", "app")).toBeUndefined();
+    expect(gitRepositoryLink("local", "local", "app")).toBeUndefined();
   });
 });

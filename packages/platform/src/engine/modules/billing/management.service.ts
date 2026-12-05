@@ -1,3 +1,4 @@
+import { paidComputeCoverage } from "./compute-coverage";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AppError, PRICING } from "@repo/core";
@@ -29,6 +30,7 @@ import {
 const ACCESS_REFRESH_MS = 60_000;
 const lock = <T>(org: string, work: () => Promise<T>) =>
   createProvisionLock(`management-billing:${org}`).run(work);
+const managementRefreshes = new Map<string, ReturnType<typeof refresh>>();
 export const managementNamespace = (org: string) =>
   `os-manage-${createHash("sha256").update(org).digest("hex").slice(0, 32)}`;
 const key = (org: string, value: string) =>
@@ -50,39 +52,7 @@ function assertCloud() {
     );
 }
 
-/** Provider-backed Cloud coverage, including legacy paid subscriptions. A paid
- * sibling is sufficient; an unavailable provider is never treated as cancellation. */
-async function cloudCoverage(org: string): Promise<Date | null> {
-  if (!PRICING.management.includedWithCloud) return null;
-  const [organization, workspaces] = await Promise.all([
-    repos.organization.findById(org),
-    repos.cloudWorkspace.listByOrganization(org),
-  ]);
-  const namespaces = new Set(
-    [
-      organization?.oblienNamespace,
-      ...workspaces
-        .filter((row) => !row.remote && !row.deletionInProgress)
-        .map((row) => row.namespace),
-    ].filter((value): value is string => !!value),
-  );
-  const results = await Promise.allSettled(
-    [...namespaces].map((namespace) => getOblienBillingApi().getEntitlement(namespace)),
-  );
-  let end = 0;
-  for (const result of results)
-    if (
-      result.status === "fulfilled" &&
-      result.value.tierId !== "free" &&
-      result.value.billingMode !== "service" &&
-      result.value.status === "active"
-    )
-      end = Math.max(end, Date.parse(result.value.periodEnd ?? "") || 0);
-  if (end > Date.now()) return new Date(end);
-  const failure = results.find((result) => result.status === "rejected");
-  if (failure?.status === "rejected") throw failure.reason;
-  return null;
-}
+const cloudCoverage = (org: string) => PRICING.management.includedWithCloud ? paidComputeCoverage(org) : Promise.resolve(null);
 
 async function account(org: string) {
   assertCloud();
@@ -177,9 +147,9 @@ async function refresh(org: string) {
   return { row: { ...row, verified: paid, cloudCoveredUntil, checkedAt }, subscription, paid };
 }
 
-async function state(org: string): Promise<ManagementState> {
+async function state(org: string, refreshed = refresh(org)): Promise<ManagementState> {
   const [{ row, subscription }, servers, catalog] = await Promise.all([
-    refresh(org),
+    refreshed,
     connected(org),
     getOblienBillingApi().getCatalog(),
   ]);
@@ -207,7 +177,15 @@ async function state(org: string): Promise<ManagementState> {
 
 export async function getManagement(ctx: ExecutionContext) {
   assertCloud();
-  return lock(ctx.organizationId, () => state(ctx.organizationId));
+  const org = ctx.organizationId;
+  // Several views can request the plan at once. Share the provider refresh
+  // and keep the catalog and inventory reads outside the mutation lock.
+  let pending = managementRefreshes.get(org);
+  if (!pending) {
+    pending = lock(org, () => refresh(org)).finally(() => managementRefreshes.delete(org));
+    managementRefreshes.set(org, pending);
+  }
+  return state(org, pending);
 }
 
 async function assertSales() {

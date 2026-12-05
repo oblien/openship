@@ -46,6 +46,7 @@ export type {
 // The one clone-command assembler (token / relay / ssh / ambient) + its shell
 // quoting, shared with the API so a probe and the clone it predicts can't drift.
 export { projectBuildKitWorker, removeProjectBuildKitWorker } from "./runtime/docker-buildkit-worker";
+export { recordComponentImage, collectComponentImages } from "./system/component-image-retention";
 export { setDefaultBuildKitImage, resolveBuildKitImage } from "./runtime/docker-buildkit-image";
 export {
   sq,
@@ -87,11 +88,13 @@ export {
   DockerRuntime,
   buildNetworkAliases,
   ownsBuiltImage,
+  isPinnedImageDigest,
   toStopConfig,
   type BuildCachePruneOptions,
   type BuildCachePruneResult,
   type DockerConnectionOptions,
 } from "./runtime/docker";
+export { isDockerReplicaRef } from "./runtime/docker-replicas";
 export { containerInfoFromDockerSummary } from "./runtime/docker-container-info";
 export { DEFAULT_BUILD_CACHE_KEEP_BYTES, BUILD_STORAGE_GC_FREE_FRACTION } from "./runtime/docker-build-cache";
 // The pull-auth shape, so the API can type the credential resolver it injects (#581).
@@ -362,7 +365,7 @@ export {
   foreignProxyOnEdge,
   ensureEdge,
 } from "./system/proxy";
-export { unreachableStaticRoots } from "./system/proxy/import";
+export { scanRunningOpenshipEdge, unreachableStaticRoots } from "./system/proxy/import";
 export type { UnreachableStaticRoot } from "./system/proxy/import";
 // The reverse-proxy READ api: sites, by-port index, per-host vhost + cert.
 export {
@@ -651,6 +654,7 @@ export {
 } from "./runtime/cloud/server-connection";
 
 export { resolveSshAuthSock } from "./system/ssh-support";
+export { readLocalGlabToken } from "./system/local-gitlab";
 export { probeLocalGitHubToken } from "./system/local-github";
 export {
   ActionsWorker,

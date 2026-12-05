@@ -4,11 +4,11 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import { useState, useCallback, useEffect, useRef } from "react";
 import type { EnvironmentVariable, FrameworkId } from "@/components/import-project/types";
 import { deployApi, projectsApi, servicesApi, serviceKind } from "@/lib/api";
+import { hasComposeSource } from "@/lib/project-application";
 import { folderApi } from "@/lib/api/folder";
 import type {
   PrepareProjectResponse,
   PrepareProjectSource,
-  PrepareComposeService,
   PrepareMonorepoApp,
 } from "@/lib/api/deploy";
 import type { Service } from "@/lib/api/services";
@@ -17,6 +17,7 @@ import { settingsApi } from "@/lib/api/settings";
 import { systemApi } from "@/lib/api";
 import type { BuildMode } from "@/lib/api/settings";
 import {
+  DEFAULT_GIT_PROVIDER,
   STACKS,
   runtimeNeedsInstall,
   getBuildImage,
@@ -32,6 +33,7 @@ import {
 } from "@repo/core";
 import type {
   BuildStrategy,
+  ComposeServiceInfo,
   DeploymentConfig,
   DeploymentModeSnapshot,
   MonorepoAppConfig,
@@ -52,10 +54,12 @@ import { normalizeSubdomain } from "@/utils/subdomain";
 import { useDefaultDomainType } from "@/context/CloudContext";
 
 import { monorepoAppFromScan, reconcileMonorepoApps, normalizeAppRoot } from "./monorepo-config";
+import { snapshotComposeServices } from "./compose-service-payload";
 
 type PersistedProject = Record<string, any> | null;
 
 interface PreparedConfigArgs {
+  provider?: string;
   response: PrepareProjectResponse;
   project: PersistedProject;
   repoName: string;
@@ -291,6 +295,7 @@ function buildPreparedOptions(response: PrepareProjectResponse): DeploymentConfi
   return {
     buildCommand: response.buildCommand ?? "",
     installCommand: response.installCommand ?? "",
+    runtimeInstallCommand: response.runtimeInstallCommand ?? "",
     outputDirectory: response.outputDirectory ?? "",
     productionPaths: response.productionPaths.join(", "),
     startCommand: response.startCommand ?? "",
@@ -347,7 +352,7 @@ function buildComposeDefaults(
 function buildSavedProjectResponse(
   project: NonNullable<PersistedProject>,
   services: Service[],
-): PrepareProjectResponse {
+): PrepareProjectResponse & { services: ComposeServiceInfo[] } {
   // Derive the shape from the ACTUAL saved service rows (monorepo wins, then
   // compose), not the getInfo-provided `projectType` field — a compose project
   // whose rows exist must hydrate as "services" even if that derived field is
@@ -358,7 +363,7 @@ function buildSavedProjectResponse(
   const composeRows = services.filter((s) => serviceKind(s) === "compose");
   const projectType: PrepareProjectResponse["projectType"] = monorepoRows.length
     ? "monorepo"
-    : composeRows.length
+    : composeRows.length || hasComposeSource(project)
       ? "services"
       : (project.projectType as PrepareProjectResponse["projectType"]) || "app";
   const opts = project.options ?? {};
@@ -371,7 +376,7 @@ function buildSavedProjectResponse(
           .filter(Boolean)
       : [];
 
-  const composeServices: PrepareComposeService[] = composeRows.map(normalizeComposeService);
+  const composeServices = composeRows.map(normalizeComposeService);
 
   const monorepoApps: PrepareMonorepoApp[] = monorepoRows.map((s) => ({
     id: s.id,
@@ -397,6 +402,7 @@ function buildSavedProjectResponse(
     packageManager: s.packageManager ?? project.packageManager ?? "npm",
     buildCommand: s.buildCommand ?? "",
     installCommand: s.installCommand ?? "",
+    runtimeInstallCommand: s.runtimeInstallCommand ?? "",
     startCommand: s.startCommand ?? "",
     buildImage: s.buildImage ?? "",
     outputDirectory: s.outputDirectory ?? "",
@@ -413,6 +419,7 @@ function buildSavedProjectResponse(
     packageManager: project.packageManager || "npm",
     buildCommand: opts.buildCommand ?? "",
     installCommand: opts.installCommand ?? "",
+    runtimeInstallCommand: opts.runtimeInstallCommand ?? "",
     startCommand: opts.startCommand ?? "",
     buildImage: project.buildImage || "node:22",
     runtimeVersion: project.runtimeVersion ?? null,
@@ -568,6 +575,7 @@ function resolvePreparedRuntimeConfig(
     options: {
       buildCommand: project?.buildCommand ?? response.buildCommand ?? "",
       installCommand: project?.installCommand ?? response.installCommand ?? "",
+      runtimeInstallCommand: project?.runtimeInstallCommand ?? response.runtimeInstallCommand ?? "",
       outputDirectory: project?.outputDirectory ?? response.outputDirectory ?? "",
       productionPaths: project?.productionPaths ?? response.productionPaths.join(", "),
       startCommand: project?.startCommand ?? response.startCommand ?? "",
@@ -805,6 +813,7 @@ export function useDeploymentConfig() {
           projectId,
           repo: repoName,
           owner,
+          gitProvider: args.provider ?? project?.gitProvider,
           localPath,
           uploadSessionId,
           projectName: project?.name || repoName,
@@ -941,6 +950,7 @@ export function useDeploymentConfig() {
       repo: string,
       force?: string,
       context?: {
+        provider?: string;
         branch?: string;
         serverId?: string;
         projectId?: string;
@@ -961,12 +971,13 @@ export function useDeploymentConfig() {
       // attempted source is recorded even when prepare fails (#1666). Never
       // clobber an identity the operator has since moved to — a scan that
       // resolves after navigation to another project must not rewrite it.
-      let attemptedSource: { owner: string; repo: string; branch?: string } | null = null;
+      let attemptedSource: { provider: string; owner: string; repo: string; branch?: string } | null = null;
       const seedAttemptedSource = () => {
         if (!attemptedSource) return;
         const source = attemptedSource;
         setConfig((prev) => {
           if (
+            (prev.gitProvider && prev.gitProvider !== source.provider) ||
             (prev.owner && prev.owner !== source.owner) ||
             (prev.repo && prev.repo !== source.repo)
           )
@@ -979,6 +990,7 @@ export function useDeploymentConfig() {
             return prev;
           return {
             ...prev,
+            gitProvider: source.provider,
             owner: source.owner,
             repo: source.repo,
             branch: source.branch ?? prev.branch,
@@ -1004,14 +1016,17 @@ export function useDeploymentConfig() {
           }
         }
 
+        const sourceProvider = project?.gitProvider ?? context?.provider ?? DEFAULT_GIT_PROVIDER;
         const sourceOwner = project?.gitOwner || owner;
         const sourceRepo = project?.gitRepo || repo;
         const projectBranch = typeof project?.gitBranch === "string" ? project.gitBranch : "";
         const requestedBranch = context?.branch?.trim() || projectBranch.trim() || undefined;
         const changesSavedBranch = !!project && requestedBranch !== projectBranch;
-        attemptedSource = { owner: sourceOwner, repo: sourceRepo, branch: requestedBranch };
+        attemptedSource = { provider: sourceProvider, owner: sourceOwner, repo: sourceRepo, branch: requestedBranch };
 
         const preparedSource: PrepareProjectSource = {
+          source: "git",
+          provider: sourceProvider,
           owner: sourceOwner,
           repo: sourceRepo,
           branch: requestedBranch,
@@ -1087,6 +1102,7 @@ export function useDeploymentConfig() {
                 : project,
               repoName,
               owner: response.repository.owner?.login || sourceOwner,
+              provider: sourceProvider,
               branch: selectedBranch,
               branches: branchOptions,
               branchPage: 1,
@@ -1135,6 +1151,7 @@ export function useDeploymentConfig() {
       try {
         const response = await deployApi.prepare({
           projectId: config.projectId,
+          provider: config.gitProvider,
           owner: config.owner,
           repo: config.repo,
           serverId: config.serverId,
@@ -1148,6 +1165,7 @@ export function useDeploymentConfig() {
           // The provider can survive navigation to another project's build page.
           if (
             prev.projectId !== config.projectId ||
+            prev.gitProvider !== config.gitProvider ||
             prev.owner !== config.owner ||
             prev.repo !== config.repo ||
             prev.branch !== config.branch ||
@@ -1159,7 +1177,8 @@ export function useDeploymentConfig() {
             response,
             project: null,
             repoName: config.repo,
-            owner: config.owner,
+            provider: config.gitProvider,
+          owner: config.owner,
             branch: requestedBranch,
             branches: Array.from(
               new Set([
@@ -1324,6 +1343,7 @@ export function useDeploymentConfig() {
           };
         }
         const result = await initializeFromRepo(config.owner, config.repo, undefined, {
+          provider: config.gitProvider,
           branch: config.branch,
           serverId: config.serverId,
           projectId: config.projectId,
@@ -1339,6 +1359,7 @@ export function useDeploymentConfig() {
     },
     [
       config.localPath,
+      config.gitProvider,
       config.owner,
       config.repo,
       config.branch,
@@ -1510,19 +1531,22 @@ export function useDeploymentConfig() {
         // derives the shape from them). Fetching for a plain app is a cheap empty
         // list and removes any dependency on the getInfo-derived projectType.
         const svcRes = await servicesApi.list(projectId);
-        const serviceRows: Service[] = svcRes?.services ?? [];
+        if (!Array.isArray(svcRes?.services) || svcRes.success === false) throw new Error("Failed to load project services");
+        const serviceRows = svcRes.services;
 
         // The shared loader makes this a data-loss-sensitive boundary: a failed
         // env read fails initialization rather than masquerading as an empty env.
         const envState = loaded.envState!;
 
-        let response = buildSavedProjectResponse(project, serviceRows);
+        const savedResponse = buildSavedProjectResponse(project, serviceRows);
+        const savedComposeServices = snapshotComposeServices(projectId, savedResponse.services, serviceRows);
+        let response: PrepareProjectResponse = savedResponse;
         const repoName = project.gitRepo || project.name || "project";
         const branch = context?.branch || (typeof project.gitBranch === "string" ? project.gitBranch : "");
         if (context?.reviewCompose) {
           const source: PrepareProjectSource = project.localPath
             ? { source: "local", path: project.localPath }
-            : { source: "github", owner: project.gitOwner, repo: project.gitRepo, branch,
+            : { source: "git", provider: project.gitProvider ?? DEFAULT_GIT_PROVIDER, owner: project.gitOwner, repo: project.gitRepo, branch,
                 serverId: project.serverId ?? undefined };
           response = await deployApi.prepare({
             ...source,
@@ -1582,6 +1606,10 @@ export function useDeploymentConfig() {
               // stale rows here would turn a later save into unintended upserts.
               envVars: envState.rows,
               projectEnvBaseline: envState.baseline,
+              // A build snapshot can render the editor while service rows lag.
+              // Never recreate previously persisted rows from a masked draft.
+              savedComposeServices: prev.services.some(service => service.serviceId) || prev.savedComposeServices?.services.size
+                ? undefined : savedComposeServices,
               ...savedPlacement,
             };
           }
@@ -1593,6 +1621,7 @@ export function useDeploymentConfig() {
               repoName,
               // Non-empty owner keeps the page's `!config.owner` guard satisfied;
               // local-sourced projects use the "local" sentinel (matches initializeFromLocal).
+              provider: project.gitProvider,
               owner: project.gitOwner || (project.localPath ? "local" : repoName),
               branch,
               branches: branch ? [branch] : [],
@@ -1605,6 +1634,7 @@ export function useDeploymentConfig() {
             // env — overlay the saved values we fetched above.
             envVars: envState.rows,
             projectEnvBaseline: envState.baseline,
+            savedComposeServices,
             // Repo-less catalog app: deploys from its saved service rows with no
             // git source (the deploy guards treat this like local/upload).
             isApp: Boolean((project as { isApp?: boolean }).isApp),

@@ -488,6 +488,9 @@
       "composeOther": "{count} خدمات compose",
       "both": "{subApps} و{composeServices}"
     },
+    "composeConfiguration": {
+      "description": "عدّل ملف Compose وإعدادات بناء المشروع. تسري التغييرات عند النشر التالي."
+    },
     "runtime": {
       "title": "إعداد وقت التشغيل",
       "description": "احفظ الإعدادات هنا. تسري التغييرات عند النشر التالي.",
@@ -610,14 +613,14 @@
   },
   "git": {
     "connectFirst": {
-      "title": "اربط GitHub أولًا",
-      "description": "اربط حساب GitHub الخاص بك لربط مستودع بهذا المشروع.",
+      "title": "اربط {provider} أولًا",
+      "description": "اربط حساب {provider} الخاص بك لربط مستودع بهذا المشروع.",
       "connecting": "جارٍ الربط…",
-      "connect": "ربط GitHub"
+      "connect": "ربط {provider}"
     },
     "link": {
       "title": "ربط مستودع",
-      "description": "اربط مستودع GitHub لتفعيل عمليات النشر المُشغّلة عبر webhook.",
+      "description": "اربط مستودع {provider} لتفعيل عمليات النشر المُشغّلة عبر webhook.",
       "select": "اختيار مستودع"
     },
     "picker": {
@@ -1078,6 +1081,7 @@
       "publishFailed": "تم حفظ النطاق، ولكن لم يبدأ النشر — أعد النشر لتطبيقه."
     },
     "edge": {
+      "staleUpstream": "يحتاج توجيه الحافة إلى تحديث",
       "setUp": "إعداد الحافة",
       "ready": "الحافة جاهزة",
       "checking": "جارٍ فحص الحافة…",

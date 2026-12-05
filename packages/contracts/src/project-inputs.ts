@@ -8,6 +8,7 @@ import { ProjectEdgePagesSchema } from "./edge-pages";
 import { Type, type Static, type TLiteral } from "@sinclair/typebox";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
+  DEFAULT_GIT_PROVIDER,
   STACK_IDS,
   MAX_IMAGE_URL_LENGTH,
   RUNTIME_VERSION_PATTERN,
@@ -21,6 +22,8 @@ import {
 } from "@repo/core";
 
 // ─── Shared enums (derived from registry) ────────────────────────────────────
+
+const RuntimeInstallCommandSchema = Type.String({ maxLength: 1000 });
 
 export const RuntimeVersionSchema = Type.String({
   pattern: RUNTIME_VERSION_PATTERN,
@@ -92,6 +95,7 @@ export const MonorepoSubAppFieldsSchema = {
     Type.String({ minLength: 1, maxLength: 200, pattern: NO_TRAVERSAL_PATTERN }),
   ),
   installCommand: Type.Optional(Type.String({ maxLength: 1000 })),
+  runtimeInstallCommand: Type.Optional(RuntimeInstallCommandSchema),
   buildCommand: Type.Optional(Type.String({ maxLength: 1000 })),
   startCommand: Type.Optional(Type.String({ maxLength: 1000 })),
   // `*` not `+`: an empty string is the pipeline's own "serve from root / unset"
@@ -405,7 +409,7 @@ export const CreateProjectBody = Type.Object({
   // Local source
   localPath: Type.Optional(Type.String({ maxLength: 1000 })),
   // Git source
-  gitProvider: Type.Optional(Type.String({ default: "github" })),
+  gitProvider: Type.Optional(Type.String({ default: DEFAULT_GIT_PROVIDER })),
   gitOwner: Type.Optional(Type.String({ maxLength: 100 })),
   gitRepo: Type.Optional(Type.String({ maxLength: 100 })),
   gitBranch: Type.Optional(Type.String({ default: "main" })),
@@ -416,6 +420,7 @@ export const CreateProjectBody = Type.Object({
   framework: Type.Optional(FrameworkEnum),
   packageManager: Type.Optional(PackageManagerEnum),
   installCommand: Type.Optional(Type.String({ maxLength: 500 })),
+  runtimeInstallCommand: Type.Optional(Type.Union([RuntimeInstallCommandSchema, Type.Null()])),
   buildCommand: Type.Optional(Type.String({ maxLength: 500 })),
   // `*` not `+`: an empty string is the pipeline's own "serve from root / unset"
   // value (build-config default, `!outputDirectory` checks), so `""` must be a
@@ -684,6 +689,7 @@ export const UpdateResourcesBody = Type.Object({
 
 /** POST /:id/git/link — link a git repository to the project. */
 export const LinkRepoBody = Type.Object({
+  provider: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   owner: Type.String({ minLength: 1, description: "GitHub repo owner." }),
   repo: Type.String({ minLength: 1, description: "GitHub repo name." }),
   branch: Type.Optional(
@@ -727,6 +733,7 @@ export const SetOptionsBody = Type.Object(
     gitBranch: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     buildCommand: Type.Optional(Type.String()),
     installCommand: Type.Optional(Type.String()),
+    runtimeInstallCommand: CreateProjectBody.properties.runtimeInstallCommand,
     outputDirectory: Type.Optional(Type.String()),
     productionPaths: Type.Optional(Type.String()),
     /** Persistent mounts; `null` restores the stack's defaults. */

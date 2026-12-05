@@ -1,3 +1,5 @@
+import { createRemoteGitOperations } from "./git-client";
+import type { GitOperations } from "@repo/contracts";
 import { createRemoteActionOperations } from "./action-client";
 import type { ActionOperations } from "@repo/contracts";
 import { isCreateDeploymentResult, isAcceptedDeploymentResult, parseCreateDeploymentInput, parseInput, isRecord, PrepareDeployBody, BuildAccessBody, ResourceIdSchema, type PreparedProject, type DeploymentOperations } from "@repo/contracts";
@@ -49,8 +51,7 @@ import type { BackupOperations } from "@repo/contracts";
 import type { BackupDestinationOperations } from "@repo/contracts";
 import { deploySourceWorkflow } from "./source-workflow";
 import { createRemoteTerminalOperations, type TerminalOperations } from "./terminal-client";
-import { createRemoteMailOperations } from "./mail-client";
-import type { MailOperations } from "@repo/contracts";
+import { createRemoteMailOperations, type RemoteMailOperations } from "./mail-client";
 import { createRemoteMigrationOperations } from "./migration-client";
 import type { MigrationOperations } from "@repo/contracts";
 import { createRemoteInstanceOperations } from "./instance-client";
@@ -75,8 +76,8 @@ export interface OpenshipClientOptions extends Omit<HttpClientOptions, "internal
 export class OpenshipClient {
   /** Interactive terminals use authenticated HTTP tickets and WebSockets. */
   readonly terminal: TerminalOperations;
-  /** Self-hosted mail administration through the authenticated remote controller. */
-  readonly mail: MailOperations;
+  /** Cloud email sending and mail server administration. */
+  readonly mail: RemoteMailOperations;
   readonly migrations: MigrationOperations;
   readonly instance: InstanceOperations;
   readonly deployments: DeploymentOperations;
@@ -96,6 +97,7 @@ export class OpenshipClient {
   /** @deprecated Use referralProgram. */
   readonly affiliates: ReferralOperations;
   readonly notices: NoticeOperations;
+  readonly git: GitOperations;
   readonly github: GitHubOperations;
   readonly permissions: PermissionOperations;
   readonly tokens: TokenOperations;
@@ -133,6 +135,7 @@ export class OpenshipClient {
     this.referralProgram = createRemoteReferralOperations(http);
     this.affiliates = this.referralProgram;
     this.notices = createRemoteNoticeOperations(http);
+    this.git = createRemoteGitOperations(http);
     this.github = createRemoteGitHubOperations(http);
     this.permissions = createRemotePermissionOperations(http);
     this.tokens = createRemoteTokenOperations(http);

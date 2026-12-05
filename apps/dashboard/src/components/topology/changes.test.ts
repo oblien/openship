@@ -122,6 +122,10 @@ describe("topology review and apply", () => {
     ).toBe(true);
     expect(canRefreshServicePatch(api, { image: "acme/api:2" })).toBe(false);
     expect(canRefreshServicePatch(api, { build: "./api" })).toBe(false);
+    const targeted = { ...api, advanced: { buildTarget: "worker" } };
+    expect(canRefreshServicePatch(targeted, { advanced: { buildTarget: "worker" } })).toBe(true);
+    expect(canRefreshServicePatch(targeted, { advanced: { buildTarget: "api" } })).toBe(false);
+    expect(canRefreshServicePatch(targeted, { advanced: { buildTarget: null } })).toBe(false);
   });
   it("applies a service edit and redeploys only that service from its retained release", async () => {
     const io = ports();

@@ -39,6 +39,8 @@
     "portHint": "容器暴露的端口（来自 EXPOSE 或 CMD）"
   },
   "buildSettings": {
+    "runtimeInstallCommandLabel": "运行镜像安装命令",
+    "runtimeInstallCommandDesc": "构建时，在复制应用文件之前将系统工具安装到最终镜像中。",
     "installCommandLabel": "安装命令",
     "installCommandDesc": "用于安装依赖的命令",
     "buildCommandLabel": "构建命令",

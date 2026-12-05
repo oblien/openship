@@ -39,6 +39,8 @@
     "portHint": "El puerto que expone tu contenedor (desde EXPOSE o CMD)"
   },
   "buildSettings": {
+    "runtimeInstallCommandLabel": "Comando de instalación en la imagen final",
+    "runtimeInstallCommandDesc": "Instala herramientas del sistema en la imagen final durante la compilación, antes de copiar los archivos de la aplicación.",
     "installCommandLabel": "Comando de instalación",
     "installCommandDesc": "Comando para instalar dependencias",
     "buildCommandLabel": "Comando de compilación",

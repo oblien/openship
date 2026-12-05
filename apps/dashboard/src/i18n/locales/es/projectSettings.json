@@ -488,6 +488,9 @@
       "composeOther": "{count} servicios de compose",
       "both": "{subApps} y {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Edita el archivo Compose y la configuración de compilación del proyecto. Los cambios se aplicarán en el próximo despliegue."
+    },
     "runtime": {
       "title": "Configuración de tiempo de ejecución",
       "description": "Guarda la configuración aquí. Los cambios se aplicarán en el próximo despliegue.",
@@ -610,14 +613,14 @@
   },
   "git": {
     "connectFirst": {
-      "title": "Conecta primero GitHub",
-      "description": "Vincula tu cuenta de GitHub para conectar un repositorio a este proyecto.",
+      "title": "Conecta primero {provider}",
+      "description": "Vincula tu cuenta de {provider} para conectar un repositorio a este proyecto.",
       "connecting": "Conectando…",
-      "connect": "Conectar GitHub"
+      "connect": "Conectar {provider}"
     },
     "link": {
       "title": "Vincular un repositorio",
-      "description": "Conecta un repositorio de GitHub para habilitar despliegues activados por webhook.",
+      "description": "Conecta un repositorio de {provider} para habilitar despliegues activados por webhook.",
       "select": "Seleccionar repositorio"
     },
     "picker": {
@@ -1078,6 +1081,7 @@
       "publishFailed": "Dominio guardado, pero el despliegue no comenzó — redespliega para publicarlo."
     },
     "edge": {
+      "staleUpstream": "El enrutamiento del edge necesita una actualización",
       "setUp": "Configurar edge",
       "ready": "Edge listo",
       "checking": "Comprobando edge…",

@@ -488,6 +488,9 @@
       "composeOther": "{count} services compose",
       "both": "{subApps} et {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Modifiez le fichier Compose et les paramètres de build du projet. Les modifications prendront effet au prochain déploiement."
+    },
     "runtime": {
       "title": "Configuration d'exécution",
       "description": "Enregistrez la configuration ici. Les modifications prendront effet au prochain déploiement.",
@@ -610,14 +613,14 @@
   },
   "git": {
     "connectFirst": {
-      "title": "Connectez d'abord GitHub",
-      "description": "Liez votre compte GitHub pour connecter un dépôt à ce projet.",
+      "title": "Connectez d'abord {provider}",
+      "description": "Liez votre compte {provider} pour connecter un dépôt à ce projet.",
       "connecting": "Connexion…",
-      "connect": "Connecter GitHub"
+      "connect": "Connecter {provider}"
     },
     "link": {
       "title": "Lier un dépôt",
-      "description": "Connectez un dépôt GitHub pour activer les déploiements déclenchés par webhook.",
+      "description": "Connectez un dépôt {provider} pour activer les déploiements déclenchés par webhook.",
       "select": "Sélectionner un dépôt"
     },
     "picker": {
@@ -1111,6 +1114,7 @@
       "close": "Annuler"
     },
     "edge": {
+      "staleUpstream": "Le routage du proxy doit être mis à jour",
       "setUp": "Configurer l'edge",
       "ready": "Edge prêt",
       "checking": "Vérification de l'edge…",

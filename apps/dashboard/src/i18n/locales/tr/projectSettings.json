@@ -538,6 +538,9 @@
       "composeOther": "{count} compose servisi",
       "both": "{subApps} ve {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Compose dosyasını ve proje derleme ayarlarını düzenleyin. Değişiklikler bir sonraki dağıtımda uygulanır."
+    },
     "runtime": {
       "title": "Çalışma zamanı yapılandırması",
       "description": "Yapılandırmayı buradan kaydedin. Değişiklikler bir sonraki dağıtımda uygulanır.",
@@ -660,14 +663,14 @@
   },
   "git": {
     "connectFirst": {
-      "title": "Önce GitHub'a bağlanın",
-      "description": "Bu projeye bir depo bağlamak için GitHub hesabınızı bağlayın.",
+      "title": "Önce {provider}'a bağlanın",
+      "description": "Bu projeye bir depo bağlamak için {provider} hesabınızı bağlayın.",
       "connecting": "Bağlanılıyor…",
-      "connect": "GitHub'a Bağlan"
+      "connect": "{provider}'a Bağlan"
     },
     "link": {
       "title": "Bir Depo Bağlayın",
-      "description": "Webhook tetiklemeli dağıtımları etkinleştirmek için bir GitHub deposu bağlayın.",
+      "description": "Webhook tetiklemeli dağıtımları etkinleştirmek için bir {provider} deposu bağlayın.",
       "select": "Depo Seç"
     },
     "picker": {
@@ -1161,6 +1164,7 @@
       "enterSubdomain": "Bir alt alan adı girin."
     },
     "edge": {
+      "staleUpstream": "Uç yönlendirmenin güncellenmesi gerekiyor",
       "setUp": "Kenarı kur",
       "ready": "Kenar hazır",
       "checking": "Kenar denetleniyor…",

@@ -1,10 +1,14 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "../schema";
+import { createDeploymentRepo } from "./deployment.repo";
+import { createEncryption } from "../encryption";
 import { createServiceDeploymentRepo } from "./service-deployment.repo";
 
 const MIGRATIONS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../drizzle");
@@ -46,6 +50,7 @@ async function seedRow(opts: {
   deploymentId: string;
   service: string;
   imageRef?: string | null;
+  imageDigest?: string;
   status?: string;
   minutesAgo: number;
 }) {
@@ -56,6 +61,7 @@ async function seedRow(opts: {
     serviceName: opts.service,
     status: opts.status ?? "success",
     imageRef: opts.imageRef ?? null,
+    imageDigest: opts.imageDigest,
     createdAt: new Date(Date.now() - opts.minutesAgo * 60_000),
   });
 }
@@ -69,7 +75,7 @@ describe("effectiveImagesAsOf", () => {
   it("resolves the newest image at-or-before the given moment, per service", async () => {
     // d1 built everything; d2 rebuilt only `web`.
     await seedRow({ deploymentId: "d1", service: "web", imageRef: "web:1", minutesAgo: 30 });
-    await seedRow({ deploymentId: "d1", service: "api", imageRef: "api:1", minutesAgo: 30 });
+    await seedRow({ deploymentId: "d1", service: "api", imageRef: "api:1", imageDigest: "api@sha256:abc", minutesAgo: 30 });
     await seedRow({ deploymentId: "d1", service: "db", imageRef: "postgres:16", minutesAgo: 30 });
     await seedRow({ deploymentId: "d2", service: "web", imageRef: "web:2", minutesAgo: 10 });
     // `api` was skipped in d2 and recorded no image at all.
@@ -78,8 +84,35 @@ describe("effectiveImagesAsOf", () => {
     const asOfD2 = await ctx.repo.effectiveImagesAsOf(PROJECT, new Date(Date.now() - 5 * 60_000));
     expect(asOfD2.get("svc_web")?.imageRef).toBe("web:2");
     // …but it was still RUNNING api:1 — the image d1 built, still on the host.
-    expect(asOfD2.get("svc_api")?.imageRef).toBe("api:1");
+    expect(asOfD2.get("svc_api")).toMatchObject({ imageRef: "api:1", imageDigest: "api@sha256:abc" });
     expect(asOfD2.get("svc_db")?.imageRef).toBe("postgres:16");
+  });
+
+  it("finds other projects by historical digest even after a newer release carries the service forward", async () => {
+    const digest = "example.com/api@sha256:" + "a".repeat(64);
+    const repo = createDeploymentRepo(ctx.db, createEncryption("retention-test"));
+    await ctx.db.insert(schema.project).values({
+      id: PROJECT, organizationId: "org1", groupId: "group1", name: "App", slug: "app", activeDeploymentId: "newer",
+    });
+    for (const id of ["older", "newer"]) {
+      await ctx.db.insert(schema.deployment).values({ id, projectId: PROJECT, organizationId: "org1", branch: "main", status: "ready" });
+    }
+    await seedRow({ deploymentId: "older", service: "api", imageRef: "api:v1", imageDigest: digest, minutesAgo: 5 });
+    await seedRow({ deploymentId: "newer", service: "api", status: "skipped", minutesAgo: 1 });
+    expect(await repo.otherProjectsReferencingImage("different-project", digest)).toMatchObject([{ id: PROJECT }]);
+    expect(await repo.otherProjectsReferencingImage("different-project", digest.replace("@", ":prod@"))).toMatchObject([{ id: PROJECT }]);
+    const backfill = readFileSync(resolve(MIGRATIONS_DIR, "0245_expired_registry_images.sql"), "utf8").split("--> statement-breakpoint").at(-1)!;
+    await ctx.db.execute(sql.raw(backfill));
+    expect((await repo.pendingRegistryCleanup(PROJECT)).map(row => row.id)).toEqual(["older"]);
+    await repo.settleRegistryCleanup("older", true);
+    expect(await repo.pendingRegistryCleanup(PROJECT)).toEqual([]);
+    await repo.settleRegistryCleanup("older", false);
+    expect(await ctx.db.select().from(schema.deploymentRegistryCleanup)).toEqual([]);
+    expect(await repo.hasRecordedComponentImage(["other:tag"], [digest.replace("example.com/api", "registry.example/alias")])).toBe(true);
+    expect(await repo.hasRecordedComponentImage(["api:v1"], [])).toBe(true);
+    expect(await repo.hasRecordedComponentImage(["other:tag"], [])).toBe(false);
+    expect(await repo.otherProjectsReferencingImage(PROJECT, digest)).toEqual([]);
+    expect(await repo.otherProjectsReferencingImage("different-project", "unrelated")).toEqual([]);
   });
 
   it("does not look FORWARD past the target release", async () => {

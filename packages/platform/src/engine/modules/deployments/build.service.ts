@@ -18,7 +18,7 @@ import { assertProjectEdgePagesTarget } from "../projects/project-routing-capabi
  * pipeline owns the deploy↔rollback cycle (a deliberate dynamic import).
  */
 
-import { assertRuntimeVersionTarget, getRuntimeVersionPolicy, resolveRuntimeImages } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, assertRuntimeVersionTarget, getRuntimeVersionPolicy, resolveRuntimeImages } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { assertNotControlPlane } from "@repo/platform/engine/lib/resource-access";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
@@ -30,6 +30,7 @@ import {
   type Project,
   type Service,
   type DeploymentResourceChanges,
+  type DeploymentReplicaChanges,
   type AutomaticBuildCancellation,
 } from "@repo/db";
 import {
@@ -70,8 +71,7 @@ import { resolveDeploymentEnvironment } from "./deployment-environment";
 import type { TBuildAccessBody } from "@repo/contracts";
 import { platform } from "../../lib/platform-config";
 import { decryptEnvMap, encrypt } from "../../lib/encryption";
-import { getCommitByRef, getLatestCommit, getRepository } from "../github/github.service";
-import { assertGitHubRepoAccess } from "../github/github-access";
+import { projectRepository, hasProjectRepository, assertProjectRepositoryAccess } from "../git/provider";
 import { resolveSmartRoute } from "./smart-route";
 import type { SecurityUpdateApproval } from "../updates/security-refresh-guard";
 import { snapshotNeedsGitSource, snapshotNeedsProjectSource, withoutPinnedArtifacts, strictRefreshImages } from "./pinned-artifacts";
@@ -193,6 +193,7 @@ export async function runDeploymentPreflight(
     /** Git owner of the source repo. Cloud preflight uses it to verify the
      *  GitHub App is installed for this owner before the build pipeline
      *  spends resources cloning a repo it can't access. */
+    gitProvider?: string | null;
     gitOwner?: string | null;
     /** Project id — passed to the remote-clone-token preflight check so
      *  project-scoped clone tokens are considered. */
@@ -212,6 +213,7 @@ export async function runDeploymentPreflight(
     publicEndpoints: routeState.publicEndpoints,
     ...(opts.composeServices ? { composeServices: opts.composeServices } : {}),
     ...(opts.multiService !== undefined ? { multiService: opts.multiService } : {}),
+    ...(opts.gitProvider !== undefined ? { gitProvider: opts.gitProvider } : {}),
     ...(opts.gitOwner !== undefined ? { gitOwner: opts.gitOwner } : {}),
     ...(opts.projectId !== undefined ? { projectId: opts.projectId } : {}),
     ...(opts.appTemplateId !== undefined ? { appTemplateId: opts.appTemplateId } : {}),
@@ -225,6 +227,10 @@ export async function runDeploymentPreflight(
 /** Config snapshot stored in deployment.meta - self-contained build+deploy config. */
 export interface DeploymentConfigSnapshot {
   replicas?: number;
+  /** Frozen source identity for history and provider-specific links. */
+  gitProvider?: string;
+  gitOwner?: string;
+  gitRepo?: string;
   /** Consent and expected state for an automatic trigger; never environment overrides. */
   securityApproval?: SecurityUpdateApproval;
   /** Worker-authored completed-image receipt and one-shot retry provenance. */
@@ -249,6 +255,7 @@ export interface DeploymentConfigSnapshot {
   runtimeImage: string;
   packageManager: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   buildCommand: string;
   outputDirectory: string;
   productionPaths: string[];
@@ -506,6 +513,9 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
     // source, where every snapshot consumer can rely on it.
     organizationId: project.organizationId,
     repoUrl: project.gitUrl ?? "",
+    ...(hasProjectRepository(project) ? {
+      gitProvider: project.gitProvider ?? DEFAULT_GIT_PROVIDER, gitOwner: project.gitOwner!, gitRepo: project.gitRepo!,
+    } : {}),
     branch: branch || project.gitBranch || (project.localPath ? "main" : ""),
     framework: project.framework!,
     buildImage: project.buildImage!,
@@ -514,6 +524,7 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
     ...(runtime && { runtimeVersion: runtime.runtimeVersion, buildImage: runtime.buildImage, runtimeImage: runtime.runtimeImage }),
     packageManager: project.packageManager!,
     installCommand: project.installCommand!,
+    ...(project.runtimeInstallCommand && { runtimeInstallCommand: project.runtimeInstallCommand }),
     buildCommand: project.buildCommand!,
     outputDirectory: project.outputDirectory!,
     productionPaths: parseProductionPaths(project.productionPaths, project.framework),
@@ -570,7 +581,7 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
 export async function applyReleaseSourceToSnapshot(
   project: Project,
   snapshot: DeploymentConfigSnapshot,
-  opts?: { version?: string },
+  opts?: { version?: string; ctx?: RequestContext },
 ): Promise<string> {
   const source = (project.releaseSource as ReleaseSource | null) ?? null;
   if (!source) {
@@ -583,7 +594,9 @@ export async function applyReleaseSourceToSnapshot(
 
   let release: Awaited<ReturnType<typeof resolveReleaseVersion>>;
   try {
-    release = await resolveReleaseVersion(source, { version: opts?.version });
+    release = await resolveReleaseVersion(source, opts?.ctx?.organizationId === project.organizationId
+      ? opts
+      : { version: opts?.version });
   } catch (err) {
     if (err instanceof ReleaseVersionUnavailableError) {
       throw new AppError(err.message, 424, "RELEASE_VERSION_UNAVAILABLE");
@@ -642,11 +655,11 @@ export async function applyReleaseSourceToSnapshot(
 }
 
 async function resolveLatestCommitInfo(ctx: RequestContext, project: Project, branch: string) {
-  if (!project.gitOwner || !project.gitRepo) {
+  if (!hasProjectRepository(project)) {
     return {};
   }
 
-  const head = await getLatestCommit(ctx, project.gitOwner, project.gitRepo, branch);
+  const head = await projectRepository(ctx, project).latestCommit(branch);
   if (head?.sha && branch === projectBranch(project)) {
     try {
       await repos.updateStatus.upsert({
@@ -693,8 +706,8 @@ async function canonicalizeCommitRef(
   const trimmed = ref?.trim();
   if (!trimmed) return trimmed;
   if (isFullCommitSha(trimmed)) return trimmed.toLowerCase();
-  if (!project.gitOwner || !project.gitRepo) return trimmed;
-  const found = await getCommitByRef(ctx, project.gitOwner, project.gitRepo, trimmed).catch(
+  if (!hasProjectRepository(project)) return trimmed;
+  const found = await projectRepository(ctx, project).commit(trimmed).catch(
     (diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build.service"); return null; },
   );
   return found?.sha ?? trimmed;
@@ -704,8 +717,8 @@ async function resolveProjectBranch(ctx: RequestContext, project: Project, branc
   const configuredBranch = branch?.trim() || project.gitBranch?.trim();
   if (configuredBranch) return configuredBranch;
 
-  if (project.gitOwner && project.gitRepo) {
-    const repository = await getRepository(ctx, project.gitOwner, project.gitRepo);
+  if (hasProjectRepository(project)) {
+    const repository = await projectRepository(ctx, project).info();
     return repository.default_branch;
   }
 
@@ -715,12 +728,14 @@ async function resolveProjectBranch(ctx: RequestContext, project: Project, branc
 // Values and provenance travel together. This definition is shared by source
 // copying and change detection so a newly modeled field cannot be lost in one.
 const COMPOSE_SOURCE_FIELDS = {
-  image: { columns: ["image"], provenance: "imageTemplate" },
-  command: { columns: ["command", "commandArgv"], provenance: "commandTemplate" },
-  buildArgs: { columns: ["buildArgs"], provenance: "buildArgTemplateKeys" },
+  image: { columns: ["image"], advancedKey: "imageTemplate" },
+  command: { columns: ["command", "commandArgv"], advancedKey: "commandTemplate" },
+  buildArgs: { columns: ["buildArgs"], advancedKey: "buildArgTemplateKeys" },
+  buildTarget: { columns: [], advancedKey: "buildTarget" },
+  buildTargetTemplate: { columns: [], advancedKey: "buildTargetTemplate" },
 } as const;
 type ComposeSourceField = keyof typeof COMPOSE_SOURCE_FIELDS;
-type ComposeSource = Pick<DeployableService, "image" | "command" | "commandArgv" | "buildArgs" | "advanced">;
+type ComposeSource = Pick<DeployableService, "build" | "image" | "command" | "commandArgv" | "buildArgs" | "advanced">;
 
 /** Copy only the fields owned by this source, retaining other operator settings. */
 function withComposeSourceFields(
@@ -731,17 +746,16 @@ function withComposeSourceFields(
   const advanced = { ...(service.advanced ?? {}) };
   const merged: DeployableService = { ...service, advanced };
   for (const field of fields) {
-    const { columns, provenance } = COMPOSE_SOURCE_FIELDS[field];
+    const { columns, advancedKey } = COMPOSE_SOURCE_FIELDS[field];
     for (const column of columns) {
       const value = column === "buildArgs" ? source.buildArgs ?? undefined : source[column];
       Object.assign(merged, { [column]: structuredClone(value) });
     }
-    const marker = source.advanced?.[provenance];
-    // An explicit empty build-arg marker is authoritative too.
-    if (marker || (field === "buildArgs" && Object.hasOwn(source.advanced ?? {}, provenance))) {
-      Object.assign(advanced, { [provenance]: structuredClone(marker ?? []) });
+    const value = source.advanced?.[advancedKey];
+    if (value !== undefined) {
+      Object.assign(advanced, { [advancedKey]: structuredClone(value) });
     } else {
-      delete advanced[provenance];
+      delete advanced[advancedKey];
     }
   }
   if (!Object.keys(advanced).length) merged.advanced = undefined;
@@ -757,7 +771,13 @@ function sameComposeSourceValues(a: ComposeSource, b: ComposeSource, field: Comp
 }
 
 function withComposeBuildSource(service: DeployableService, source: ComposeSource): DeployableService {
-  return withComposeSourceFields(service, source, ["image", "buildArgs"]);
+  // The trusted source owns the stage, including a return to the final stage.
+  return withComposeSourceFields(service, {
+    ...source,
+    advanced: source.build || service.build || service.advanced?.buildTarget
+      ? { ...source.advanced, buildTarget: source.advanced?.buildTarget ?? null }
+      : source.advanced,
+  }, ["image", "buildArgs", "buildTarget", "buildTargetTemplate"]);
 }
 
 /**
@@ -844,9 +864,9 @@ function sameComposeSource(a: DeployableService[], b: DeployableService[]): bool
     const other = b[index];
     return other?.name === service.name &&
       (Object.keys(COMPOSE_SOURCE_FIELDS) as ComposeSourceField[]).every((field) => {
-        const { provenance } = COMPOSE_SOURCE_FIELDS[field];
+        const { advancedKey } = COMPOSE_SOURCE_FIELDS[field];
         return sameComposeSourceValues(service, other, field) &&
-          composeValuesEqual(service.advanced?.[provenance] ?? null, other.advanced?.[provenance] ?? null);
+          composeValuesEqual(service.advanced?.[advancedKey] ?? null, other.advanced?.[advancedKey] ?? null);
       });
   });
 }
@@ -930,9 +950,11 @@ async function reconcileComposeSource(
     // Re-read those sources even for code-only webhooks. Current templated rows
     // need the same refresh when project env changes; literal image-only rows
     // pay a conservative source read in exchange for never guessing about an
-    // artifact. Source-built rows keep the changed-path fast path.
-    const needsImageSourceRefresh = composeRows.some(
-      (service) => serviceKind(service) === "compose" && !service.build,
+    // artifact. A templated stage also needs the current project and .env
+    // values even on a code-only push. Literal source builds keep the fast path.
+    const needsSourceRefresh = composeRows.some((service) =>
+      serviceKind(service) === "compose" &&
+      (!service.build || service.importedSpec?.advanced?.buildTargetTemplate || service.advanced?.buildTargetTemplate),
     );
     bootstrapping = !hasComposeRows && isMultiServiceProject(project);
     if (!hasComposeRows && !bootstrapping) return; // not a compose project
@@ -947,7 +969,7 @@ async function reconcileComposeSource(
       !isLocalSource &&
       options.changedPaths &&
       options.changedPaths.length > 0 &&
-      !needsImageSourceRefresh &&
+      !needsSourceRefresh &&
       !composeCouldHaveChanged(project, options.changedPaths)
     ) {
       return; // this push didn't touch the compose file → no drift possible
@@ -975,7 +997,8 @@ async function reconcileComposeSource(
           ...expectCompose,
         })
       : await resolveProjectInfo({
-          source: "github",
+          source: "git",
+          provider: project.gitProvider ?? DEFAULT_GIT_PROVIDER,
           serverId: project.serverId ?? undefined,
           owner: project.gitOwner!,
           repo: project.gitRepo!,
@@ -1069,7 +1092,8 @@ async function resolveLifecycleSourceEnv(
         )
       : await resolveProjectSourceEnv(
           {
-            source: "github",
+            source: "git",
+            provider: project.gitProvider ?? DEFAULT_GIT_PROVIDER,
             serverId: project.serverId ?? undefined,
             owner: project.gitOwner!,
             repo: project.gitRepo!,
@@ -1448,6 +1472,7 @@ async function createQueuedDeploymentUnlocked(opts: {
   previewAdmission?: { id: string; token: string };
   /** Internal, reviewed resource edit committed with deployment admission. */
   roleChanges?: import("@repo/db").DeploymentRoleChanges;
+  replicaChanges?: DeploymentReplicaChanges;
   resourceChanges?: DeploymentResourceChanges;
   projectId: string;
   /** Org that owns this deployment. Pass project.organizationId — the
@@ -1616,7 +1641,8 @@ async function createQueuedDeploymentUnlocked(opts: {
     }];
     if (opts.resourceChanges || opts.actionLeaseOwner) admission[1] = opts.resourceChanges;
     if (opts.actionLeaseOwner) admission[2] = opts.actionLeaseOwner;
-    if (opts.roleChanges) admission[3] = opts.roleChanges;
+    const configurationChanges = opts.roleChanges ?? opts.replicaChanges;
+    if (configurationChanges) admission[3] = configurationChanges;
     if (opts.previewAdmission) admission[4] = opts.previewAdmission;
     return repos.deployment.create(...admission);
   };
@@ -1631,7 +1657,7 @@ async function createQueuedDeploymentUnlocked(opts: {
   }
 
   try {
-    if (!opts.resourceChanges && !opts.roleChanges && !opts.previewAdmission) await repos.deployment.createBuildSession({
+    if (!opts.resourceChanges && !opts.roleChanges && !opts.replicaChanges && !opts.previewAdmission) await repos.deployment.createBuildSession({
       deploymentId: dep.id,
       projectId: opts.projectId,
       status: "queued",
@@ -1757,10 +1783,7 @@ export async function requestBuildAccess(
   // a member can deploy a GitHub-backed project only when granted this
   // repo. Hard-stop here so they can't fall through to their personal
   // token on a local build (owner-control bypass) or fail mid-build.
-  await assertGitHubRepoAccess(ctx, {
-    owner: project.gitOwner,
-    repo: project.gitRepo,
-  });
+  await assertProjectRepositoryAccess(ctx, project);
 
   await checkNoActiveBuild(project.id);
 
@@ -1849,7 +1872,7 @@ export async function requestBuildAccess(
       ? withComposeSourceFields(service, {
           image: service.image, command: service.command, commandArgv: service.commandArgv,
           advanced: undefined,
-        }, ["image", "command"])
+        }, ["image", "command", "buildTargetTemplate"])
       : service,
   );
   if (
@@ -2061,7 +2084,7 @@ export async function requestBuildAccess(
   // (no build). Runs here, not in the sync buildConfigSnapshot, because the
   // cache-miss path downloads. Everything downstream sees a plain localPath deploy.
   if (isReleaseProvider(project.gitProvider)) {
-    await applyReleaseSourceToSnapshot(project, snapshot);
+    await applyReleaseSourceToSnapshot(project, snapshot, { ctx });
   }
 
   // Caller-supplied endpoints win. If the caller omitted them (an MCP/API deploy)
@@ -2266,6 +2289,7 @@ export async function requestBuildAccess(
     ctx,
     composeServices: servicePreflightServices,
     multiService: useServicePipeline,
+    gitProvider: project.gitProvider,
     gitOwner: project.gitOwner,
     projectId: project.id,
     // Catalog apps receive an advisory host-capacity check.
@@ -2509,10 +2533,7 @@ export async function redeployBuildSession(
   }
   // GitHub access gate (default-deny): a member can redeploy a
   // GitHub-backed project only when granted this repo.
-  await assertGitHubRepoAccess(ctx, {
-    owner: project.gitOwner,
-    repo: project.gitRepo,
-  });
+  await assertProjectRepositoryAccess(ctx, project);
   const resolvedBranch = await resolveProjectBranch(ctx, project, oldDep.branch ?? undefined);
 
   // Prefer the old deployment's snapshot; fall back to a fresh one from the project
@@ -2566,6 +2587,7 @@ export async function redeployBuildSession(
     const canReplayFrozenImage = opts?.useExistingCommit && Boolean(frozenMeta?.releaseImageRef);
     if (!canReplayFrozenImage) {
       await applyReleaseSourceToSnapshot(project, meta, {
+        ctx,
         version: opts?.useExistingCommit
           ? (frozenMeta?.releaseTag ?? frozenMeta?.releaseVersion)
           : undefined,
@@ -2822,6 +2844,7 @@ export interface DeploymentTriggerInput {
     refresh?: boolean;
     /** Internal reviewed resource edit, never accepted from an HTTP deployment body. */
     resourceChanges?: DeploymentResourceChanges;
+    replicaChanges?: DeploymentReplicaChanges;
     /** Internal consent-bound instruction; never accepted from public deployment inputs. */
     securityApproval?: SecurityUpdateApproval;
     /**
@@ -2856,7 +2879,7 @@ export async function triggerDeployment(ctx: RequestContext, data: DeploymentTri
       !project.autoDeploy
     )
       throw error;
-    const { queueBlockedPush } = await import("../github/queued-pushes");
+    const { queueBlockedPush } = await import("../git/queued-pushes");
     const branch = await resolveProjectBranch(ctx, project, data.branch);
     const commitSha = await canonicalizeCommitRef(ctx, project, data.commitSha);
     const request = await queueBlockedPush(
@@ -2942,10 +2965,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   const needsGitRepositoryAccess =
     !data.reuseSnapshot || snapshotNeedsGitSource(data.reuseSnapshot.meta);
   if (needsGitRepositoryAccess) {
-    await assertGitHubRepoAccess(ctx, {
-      owner: project.gitOwner,
-      repo: project.gitRepo,
-    });
+    await assertProjectRepositoryAccess(ctx, project);
   }
 
   const branch = await resolveProjectBranch(ctx, project, data.branch);
@@ -3077,7 +3097,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // → prebuilt dist dir → snapshot.localPath, no build. A reused (rollback)
   // snapshot already froze its localPath + releaseVersion, so leave it untouched.
   if (!reuse && isReleaseProvider(project.gitProvider)) {
-    await applyReleaseSourceToSnapshot(project, snapshot, { version: data.releaseVersion });
+    await applyReleaseSourceToSnapshot(project, snapshot, { version: data.releaseVersion, ctx });
   }
 
   {
@@ -3100,11 +3120,21 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     );
   }
 
-  const serviceMode = await resolveServicePipelineMode(
-    project,
-    snapshot,
-  );
+  // An exact service refresh and an application refresh can use different pipelines.
+  const scaling = data.replicaChanges;
+  if (scaling && data.serviceIds?.length) snapshot.targetServiceIds = data.serviceIds;
+  const serviceMode = await resolveServicePipelineMode(project, snapshot);
   const { useServicePipeline, servicePreflightServices } = serviceMode;
+  if (scaling) {
+    if (scaling.service) {
+      const { name } = scaling.service;
+      const target = servicePreflightServices.find(service => service.name === name);
+      if (!target) throw new AppError("The selected service changed. Review its instance count again.", 409, "WORKLOAD_SCALING_CONFLICT");
+      target.replicas = scaling.replicas;
+    } else {
+      snapshot.replicas = scaling.replicas;
+    }
+  }
   freezeResolvedServicePipeline(snapshot, serviceMode);
   if (data.securityApproval) {
     const service = await repos.service.findById(data.securityApproval.serviceId);
@@ -3156,6 +3186,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     ctx,
     composeServices: servicePreflightServices,
     multiService: useServicePipeline,
+    gitProvider: project.gitProvider,
     gitOwner: project.gitOwner,
     projectId: project.id,
     // Catalog apps receive an advisory host-capacity check.
@@ -3242,7 +3273,10 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     // → forceAll (explicit environment refresh) → env-changed services
     // (surgical, leaves a running DB alone) → all enabled.
     let target: string[];
-    if (data.serviceIds && data.serviceIds.length > 0) {
+    if (scaling && !useServicePipeline && !scaling.service) {
+      // A primary app can have independent infrastructure. Keep it on the app pipeline.
+      target = [];
+    } else if (data.serviceIds && data.serviceIds.length > 0) {
       target = data.serviceIds.filter((id) => enabledIds.includes(id));
     } else if (data.forceAll) {
       // An explicit environment-wide refresh also reapplies non-env settings
@@ -3307,6 +3341,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     refreshServiceIds,
     strictServiceScope: data.strictServiceScope,
     resourceChanges: data.resourceChanges,
+    replicaChanges: data.replicaChanges,
     changedPaths: resolvedChangedPaths ?? null,
   });
 

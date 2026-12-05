@@ -91,6 +91,24 @@ describe("mail public-port reachability", () => {
     expect(mailReachabilityFailureMessage(result)).toMatch(/provider firewall|security group/i);
   });
 
+  it.each([false, true])("distinguishes a missing worker IPv6 interface from a failed public route (IPv6 %s)", async (hasIPv6) => {
+    const result = await checkMailPortReachability(executor, "mail.example.com", {
+      dependencies: {
+        scan: async () => scan(allListeners),
+        resolvePublicAddress: async () => "2001:db8::10",
+        interfaces: () => ({ eth0: hasIPv6 ? [{
+          family: "IPv6", address: "2001:db8::1", scopeid: 0, internal: false,
+          netmask: "ffff:ffff:ffff:ffff::", cidr: "2001:db8::1/64", mac: "02:00:00:00:00:01",
+        }] : [] }),
+        probe: async (_host, ports) => ports.map(port => ({
+          port, result: { ok: false, reason: "no_route", code: "ENETUNREACH" },
+        })),
+      },
+    });
+    expect(result.status).toBe(hasIPv6 ? "fail" : "unknown");
+    expect(result.ports.map(p => p.reachable)).toEqual(Array(4).fill(hasIPv6 ? false : null));
+  });
+
   it("keeps inbound TCP 25 unverified when only its control-plane probe times out", async () => {
     const result = await checkMailPortReachability(executor, "mail.example.com", {
       dependencies: {

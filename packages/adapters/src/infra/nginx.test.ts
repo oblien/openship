@@ -18,7 +18,7 @@ import {
   type ProxyDirectiveSpec,
   type ProxySettings,
 } from "@repo/core";
-import { scanOpenshipEdge } from "../system/proxy/import/nginx";
+import { scanOpenshipEdge, scanRunningOpenshipEdge } from "../system/proxy/import/nginx";
 import { makeTestCert, makeTestRenewalConf } from "../system/proxy/test-certs";
 import { compileVercelRouting } from "./vercel-routing";
 import {
@@ -1021,6 +1021,7 @@ describe("NginxProvider config generation", () => {
     );
     expect(certbot).toBeDefined();
     expect(certbot).toContain("--standalone");
+    expect(certbot).toContain("'--http-01-address' '127.0.0.1'");
     expect(certbot).toContain("--http-01-port");
     expect(certbot).toContain(String(ACME_HTTP01_PORT));
     expect(certbot).toContain("--cert-name");
@@ -1924,6 +1925,18 @@ describe("render → parse round-trip (the renderer and the read-back agree)", (
     const result = await scanOpenshipEdge({ exec } as unknown as CommandExecutor);
     return result.sites.find((s) => s.serverNames.includes("app.example.com"))!;
   }
+
+  test.each([false, true])("reads the workload upstream alongside managed challenge and webhook locations (TLS: %s)", async (tls) => {
+    const { nginx, conf } = setup({ certDomains: tls ? [PROXY.domain] : [] });
+    const targetUrl = "http://172.19.0.8:8080";
+    await nginx.registerRoute({ ...PROXY, tls, targetUrl, webhookProxy: "http://127.0.0.1:4000" });
+    const config = conf("app-example-com")!;
+    expect(config).toContain("location ^~ /.well-known/acme-challenge/");
+    expect(config).toContain("location ^~ /_openship/hooks/");
+    const exec = async () => config;
+    const { sites } = await scanRunningOpenshipEdge({ exec }, "openship-edge");
+    expect(sites).toMatchObject([{ serverNames: [PROXY.domain], target: { kind: "proxy", url: targetUrl } }]);
+  });
 
   test("every value we wrote comes back out of the generated config", async () => {
     // This is the test that keeps drift detection honest: the UI compares a live

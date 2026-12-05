@@ -37,6 +37,7 @@ import {
   managedImagesAreFromSource,
   swapManagedImage,
 } from "../managed-image";
+import { recordComponentImage } from "../component-image-retention";
 import { containerCommand, edgeContainerExecutor } from "../edge-container-executor";
 import { waitForPortListening } from "../port-listen";
 import { rootChecked, rootOrDegrade, type RootChecked } from "../privilege";
@@ -116,7 +117,7 @@ export interface ContainerEdgeResult {
  */
 export type EdgeProviderOptions = Omit<
   NginxProviderOptions,
-  "executor" | "hostExecutor" | "paths" | "pinPaths" | "containerEdge" | "challengeDir"
+  "executor" | "hostExecutor" | "paths" | "pinPaths" | "containerEdge" | "challengeDir" | "writeAcmeFile"
 >;
 
 /**
@@ -161,13 +162,29 @@ export async function containerEdgeProvider(
   opts?: EdgeProviderOptions,
 ): Promise<NginxProvider> {
   const { NginxProvider: Provider } = await import("../../infra/nginx");
+  const host = await edgeHostExecutor(executor);
   return new Provider({
     ...opts,
     // Vhosts go to the BIND-MOUNTED HOST dir (so every host-side reader — the
     // migrate proxy scan, cert reuse, the mail cert symlinks — keeps working),
     // while reload/certbot run inside the container.
     paths: EDGE_HOST_PATHS,
-    executor: edgeContainerExecutor(await edgeHostExecutor(executor), container),
+    executor: edgeContainerExecutor(host, container),
+    // Container root cannot chmod or read private root-owned Mac files on an
+    // OrbStack bind mount. Send credentials over stdin, not in command argv.
+    writeAcmeFile: async (path, content, mode) => {
+      const dir = await host.exec("mktemp -d /tmp/.openship-acme-transfer.XXXXXXXXXX");
+      const source = `${dir}/payload`;
+      try {
+        await host.writeFile(source, content, { mode: 0o600 });
+        const write = `umask 077 && cat > ${sq(path)} && chmod ${sq(mode.toString(8))} ${sq(path)}`;
+        await host.exec(`${containerCommand(container, write, { stdin: true })} < ${sq(source)}`);
+      } finally {
+        await host.rm(dir).catch(() => {
+          errorDiagnostics.error("adapters/system/proxy/ensure-container-edge", "Failed to remove private ACME transfer directory");
+        });
+      }
+    },
     hostExecutor: executor,
     // Challenge tokens go to the HOST side of the ACME mount, for the same reason
     // vhosts do. This is the ONE mount whose two sides differ
@@ -488,6 +505,7 @@ export async function ensureContainerEdge(
         }
         const predecessor = await containerIdentity(executor, existing);
         if (!predecessor) throw new Error("The edge changed during inspection; retry the deployment.");
+        if (stale) await recordComponentImage(executor, "edge", existing);
         const swap = await swapManagedImage(executor, {
           kind: "edge",
           from: current,
@@ -499,6 +517,7 @@ export async function ensureContainerEdge(
             verifyTimeoutMs: opts.verifyTimeoutMs,
           }),
         });
+        if (swap.swapped && stale) await recordComponentImage(executor, "edge", existing);
         return {
           container: existing,
           image,
@@ -629,6 +648,7 @@ export async function ensureContainerEdge(
       .exec(containerCommand(container, "openresty -v 2>&1"))
       .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/proxy/ensure-container-edge"); return ""; });
     onLog(log(`Edge container running${version.trim() ? ` (${version.trim()})` : ""}`));
+    await recordComponentImage(executor, "edge", container);
     return { container, image, converted: clear.tookOver };
   } catch (err) {
     observeCaughtError(err, "adapters/system/proxy/ensure-container-edge");

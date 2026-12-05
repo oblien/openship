@@ -488,6 +488,9 @@
       "composeOther": "{count} 个 compose 服务",
       "both": "{subApps} 和 {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "编辑 Compose 文件和项目构建设置。更改将在下次部署时生效。"
+    },
     "runtime": {
       "title": "运行时配置",
       "description": "在此保存配置。更改将在下次部署时生效。",
@@ -610,14 +613,14 @@
   },
   "git": {
     "connectFirst": {
-      "title": "请先连接 GitHub",
-      "description": "关联你的 GitHub 账户，以便将仓库连接到此项目。",
+      "title": "请先连接 {provider}",
+      "description": "关联你的 {provider} 账户，以便将仓库连接到此项目。",
       "connecting": "连接中…",
-      "connect": "连接 GitHub"
+      "connect": "连接 {provider}"
     },
     "link": {
       "title": "关联仓库",
-      "description": "连接一个 GitHub 仓库，以启用由 webhook 触发的部署。",
+      "description": "连接一个 {provider} 仓库，以启用由 webhook 触发的部署。",
       "select": "选择仓库"
     },
     "picker": {
@@ -1078,6 +1081,7 @@
       "publishFailed": "域名已保存，但部署未启动 — 请重新部署以进行发布。"
     },
     "edge": {
+      "staleUpstream": "边缘路由需要更新",
       "setUp": "设置边缘",
       "ready": "边缘就绪",
       "checking": "正在检查边缘…",

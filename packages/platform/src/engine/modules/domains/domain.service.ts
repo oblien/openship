@@ -24,6 +24,7 @@ import {
   ValidationError,
   safeErrorMessage,
   normalizeCustomHostname,
+  ipAddressVersion,
   isValidCustomHostname,
   isWildcardHostname,
   wwwSiblingHostname,
@@ -31,6 +32,8 @@ import {
   DOMAIN_VERIFY_GRACE_MS,
 } from "@repo/core";
 import { assertResourceInOrg } from "../../lib/resource-access";
+import { authorization } from "../../lib/authorization";
+import { requireOrganizationAdmin } from "../../lib/organization-authorization";
 import { platform } from "../../lib/platform-config";
 import { buildBackgroundContext } from "../../lib/background-context";
 import { trackBackgroundWork } from "../../lib/background-work";
@@ -45,7 +48,12 @@ import {
 } from "../../lib/domain-ssl";
 import { getRoutingBaseDomain, resolveServiceRouteEndpoints } from "../../lib/routing-domains";
 import { resolveRecords } from "../../lib/dns-resolver";
+import { checkCloudDomainDns } from "../../lib/cloud-domain-dns";
+import { cloudBillingOwner, requireCloudWorkspace, workspaceForServer } from "../../lib/cloud-workspace-scope";
+import { getNamespaceClient } from "../../lib/openship-cloud";
+import type { DeploymentMeta } from "../../lib/deployment-runtime";
 import {
+  assertServerWorkspaceMatchesDeployment,
   resolveProjectServerHost,
   resolveLocalServerHost,
   resolveInstancePublicIp,
@@ -53,13 +61,14 @@ import {
   isLoopbackHost,
 } from "../../lib/server-target";
 import { reconcileProjectRoutes } from "../../lib/route-apply.service";
-import { releaseManagedHostnames } from "../../lib/managed-edge-proxy";
+import { isManagedEdgeWarningForHostname, releaseManagedHostnames } from "../../lib/managed-edge-proxy";
 import { generateToken } from "../../lib/domain-token";
+import { isPrivateIp } from "../../lib/ssrf-guard";
 import { routableWithoutOwnership } from "../../lib/domain-claims";
 import { untrackedSiteFor } from "../../lib/edge-orphans.service";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import type { UntrackedEdgeSite } from "@repo/core";
-import { publicEndpointHostname, resolveServicePublicEndpoints } from "../../lib/public-endpoints";
+import { isCloudManagedHostname, publicEndpointHostname, resolveServicePublicEndpoints } from "../../lib/public-endpoints";
 import { sshManager } from "../../lib/ssh-manager";
 import {
   resolveServerIdForProject,
@@ -83,6 +92,8 @@ import {
   type DnsProvisionResult,
 } from "../dns/dns-credential.service";
 import type { DnsRecordInput } from "../dns/types";
+import { normalizeName, zoneCandidates } from "../dns/names";
+import { assertServerExecutionTarget } from "../system/server-access";
 import { withDomainDiagnostics } from "./domain-diagnostics";
 
 // ─── List ────────────────────────────────────────────────────────────────────
@@ -259,15 +270,7 @@ export async function addDomain(
       ...patch,
       ...(data.isPrimary ? { isPrimary: true } : {}),
     };
-    const token = domain.verificationToken ?? generateToken(hostname);
-    const records = await buildRecords(
-      hostname,
-      token,
-      project,
-      domain.externalIngress,
-      ctx.organizationId,
-      !!data.includeWww,
-    );
+    const records = await recordsAfterDomainSave(domain, project, ctx.organizationId, !!data.includeWww);
     return { domain, records, ...resaveWww };
   }
 
@@ -326,18 +329,7 @@ export async function addDomain(
   // it — the apex stays, and the operator can add www by hand.
   const www = data.includeWww ? await addWwwSibling(ctx, data, hostname) : null;
 
-  // `includeWww` reaches buildRecords so the returned panel lists the SIBLING's
-  // record too. It didn't before, which is why "Include www" so often ended in a
-  // www that never resolved: the row and the route existed, but the operator was
-  // never told to add its DNS record, so its certificate could never be issued.
-  const records = await buildRecords(
-    domain.hostname,
-    token,
-    project,
-    domain.externalIngress,
-    ctx.organizationId,
-    !!data.includeWww,
-  );
+  const records = await recordsAfterDomainSave(domain, project, ctx.organizationId, !!data.includeWww);
 
   // DNS is not written here. Auto-configuration is on-demand (planDomainDns /
   // applyDomainDns): the operator sees what would change and presses to apply,
@@ -559,8 +551,9 @@ export async function getDomainRecords(
  * the apply and the "records to paste" can never diverge. Empty-value records
  * (target not yet resolved) are dropped — plan/provision treat "" as nothing to
  * write, so they would only pad the plan with un-actionable rows. Names are
- * restricted to this hostname's own route + challenge names via `dnsRecordHosts`:
- * a per-domain panel provisions its own row, never a sibling's.
+ * restricted to this hostname's route and ownership proof. The managed Cloud
+ * verifier can request a parent TXT, which DNS apply only adds within the
+ * authorized zone.
  */
 async function desiredDnsInputs(
   ctx: RequestContext,
@@ -581,8 +574,13 @@ async function desiredDnsInputs(
   const { routeName, txtName } = dnsRecordHosts(domain.hostname);
   const own = new Set([routeName.toLowerCase(), txtName.toLowerCase()]);
   const inputs = built.records
-    .filter((r) => r.value && own.has(r.name.toLowerCase()))
-    .map<DnsRecordInput>((r) => ({ type: r.type, name: r.name, content: r.value }));
+    .filter((record) => record.value && (own.has(record.name.toLowerCase()) || (record.type === "TXT" && record.append)))
+    .map<DnsRecordInput>((record) => ({
+      type: record.type,
+      name: record.name,
+      content: record.value,
+      ...(record.type === "TXT" && record.append ? { append: true } : {}),
+    }));
   return { hostname: domain.hostname, inputs };
 }
 
@@ -611,6 +609,14 @@ export async function applyDomainDns(
   targetServerId?: string,
 ): Promise<DnsProvisionResult> {
   const { hostname, inputs } = await desiredDnsInputs(ctx, domainId, targetServerId);
+  if (inputs.some((record) => record.append)) {
+    // Multiple proofs can share a TXT name. Require DNS administration when
+    // writing these records through the organization's connected credentials.
+    await authorization.authorize({ ...ctx, scopeMode: "fixed" }, {
+      resourceType: "settings", resourceId: "*", action: "admin",
+    });
+    await requireOrganizationAdmin(ctx);
+  }
   return provisionRecords(ctx.organizationId, hostname, inputs);
 }
 
@@ -929,36 +935,40 @@ async function checkDomain(
     };
   }
 
-  const { target } = platform();
   const external = domain.externalIngress;
-
-  // ── Self-hosted: ACME-driven verification ─────────────────────────────────
-  // The operator owns the box, so there's no ownership challenge to prove, and
-  // we must NOT dig DNS: a CDN/Cloudflare in front resolves the hostname to the
-  // proxy — not this server — so an A-record check would always "fail". Instead
-  // we prove control the one way that survives a proxy: obtain the TLS cert.
-  // certbot's HTTP-01 challenge is forwarded to origin by the CDN over :80, so a
-  // successful issuance means the hostname really points here and :80/:443 are
-  // reachable. That single check replaces the old A-record + TXT-challenge dig.
-  if (target !== "cloud") {
-    // externalIngress: TLS terminates at the operator's OWN edge (they may have
-    // firewalled origin :80 to CDN IPs, or run Cloudflare "Flexible"), so ACME
-    // can't run here. Accept ownership by fiat — self-hosted, operator-owned box
-    // — and let their edge serve TLS.
-    if (external) {
-      log("External ingress — TLS handled upstream; marking verified without issuing a cert.");
-      await markDomainVerifiedActive(domain, domainId, { sslStatus: "external" });
-      return {
-        verified: true,
-        recordVerified: true,
-        cnameVerified: true,
-        txtVerified: true,
-        message:
-          "Domain verified — TLS is handled by your external ingress; no certificate is issued here.",
-        sslStatus: "external",
-      };
+  const { target } = platform();
+  // SaaS can also manage customer-owned servers. Their certificates are issued
+  // through the serving edge after the organization proves hostname ownership.
+  const destination = target === "cloud" && !external
+    ? await resolveCloudDnsDestination(ctx.organizationId, project)
+    : undefined;
+  if (target === "cloud" && (external || destination?.kind === "connected")) {
+    const proof = organizationDomainProof(domain.hostname, ctx.organizationId);
+    const records = await resolveRecords(proof.name, "TXT");
+    if (!records.includes(proof.value)) {
+      const message = `Add the TXT record shown in DNS records for ${proof.name} to verify domain ownership.`;
+      const attempts = await repos.domain.recordVerifyFailure(domainId, message);
+      return { verified: false, cnameVerified: false, txtVerified: false, attempts, message };
     }
+  }
 
+  if (external) {
+    log("External ingress — TLS handled upstream; marking verified without issuing a cert.");
+    await markDomainVerifiedActive(domain, domainId, { sslStatus: "external" });
+    return {
+      verified: true,
+      recordVerified: true,
+      cnameVerified: true,
+      txtVerified: true,
+      message: "Domain verified — TLS is handled by your external ingress; no certificate is issued here.",
+      sslStatus: "external",
+    };
+  }
+
+  // ACME checks the serving hostname even behind a proxy whose addresses
+  // differ from the connected server's SSH address.
+  if (destination?.kind !== "managed") {
+    const txtVerified = destination?.kind === "connected";
     // A containerized API with no host channel can't drive certbot on the bare
     // host edge — running it would fail confusingly against the container's own
     // /etc/letsencrypt. Surface the actionable reason instead.
@@ -969,7 +979,7 @@ async function checkDomain(
         verified: false,
         recordVerified: false,
         cnameVerified: false,
-        txtVerified: false,
+        txtVerified,
         attempts,
         message: HOST_CHANNEL_HINT,
       };
@@ -978,7 +988,7 @@ async function checkDomain(
     // Fast-fail a dead/slow REMOTE server (~2.5s TCP probe) with a clear message
     // + immediate "connecting" feedback, instead of hanging on the full SSH
     // connect timeout while the modal sits on a blank "Connecting…".
-    const serverId = await resolveServerIdForProject(project);
+    const serverId = destination?.serverId ?? await resolveServerIdForProject(project);
     if (serverId) {
       const server = await repos.server
         .getInOrganization(serverId, ctx.organizationId)
@@ -994,7 +1004,7 @@ async function checkDomain(
             verified: false,
             recordVerified: false,
             cnameVerified: false,
-            txtVerified: false,
+            txtVerified,
             attempts,
             message,
           };
@@ -1078,7 +1088,7 @@ async function checkDomain(
         verified: false,
         recordVerified: false,
         cnameVerified: false,
-        txtVerified: false,
+        txtVerified,
         attempts,
         message,
       };
@@ -1092,7 +1102,7 @@ async function checkDomain(
         verified: false,
         recordVerified: false,
         cnameVerified: false,
-        txtVerified: false,
+        txtVerified,
         attempts,
         message,
       };
@@ -1100,26 +1110,12 @@ async function checkDomain(
   }
 
   // ── Cloud (Oblien-managed): CNAME via Oblien + ownership TXT ───────────────
-  const token = domain.verificationToken ?? generateToken(domain.hostname);
-  const routeOk = external ? true : await verifyCname(domain.hostname);
-  const txtOk = await verifyTxt(domain.hostname, token);
-
-  if (routeOk && txtOk) {
+  const { client } = await getNamespaceClient(ctx.organizationId, destination.workspaceId);
+  const cloudDns = await checkCloudDomainDns(client, domain.hostname);
+  if (cloudDns.verified) {
     await markDomainVerifiedActive(domain, domainId, {
-      sslStatus: external ? "external" : domain.sslStatus === "active" ? "active" : "provisioning",
+      sslStatus: domain.sslStatus === "active" ? "active" : "provisioning",
     });
-
-    // Externally-managed ingress: TLS terminates upstream, so no certbot here.
-    if (external) {
-      return {
-        verified: true,
-        cnameVerified: true,
-        txtVerified: true,
-        message:
-          "Domain verified — TLS is handled by your external ingress; no certificate is issued here.",
-        sslStatus: "external",
-      };
-    }
 
     // The automatic sweep already owns the project lock and completes TLS in
     // phase 2. Do not start detached work that inherits this lock's async context
@@ -1178,14 +1174,14 @@ async function checkDomain(
   // Persist the failed attempt so the UI can distinguish never-tried /
   // propagating / persistently-failing, and so the auto-verify cron records
   // progress instead of leaving the row an eternal "pending".
-  const message = verifyMessage(domain.hostname, token, routeOk, txtOk, target);
+  const message = cloudDns.message ?? `DNS is not configured for ${domain.hostname}.`;
   const attempts = await repos.domain.recordVerifyFailure(domainId, message);
 
   return {
     verified: false,
-    recordVerified: routeOk,
-    cnameVerified: routeOk, // TEMP alias — dashboard reads this until the Phase 4 UI unify
-    txtVerified: txtOk,
+    recordVerified: cloudDns.cname,
+    cnameVerified: cloudDns.cname, // TEMP alias — dashboard reads this until the Phase 4 UI unify
+    txtVerified: cloudDns.ownership === true,
     attempts,
     message,
   };
@@ -1208,15 +1204,16 @@ export async function removeDomain(ctx: RequestContext, domainId: string) {
 
 /** The complete domain + edge mutation, held under the project's runtime lock. */
 async function removeLiveDomain(ctx: RequestContext, domain: Domain, project: Project) {
+  const deployment = await findActiveDeployment(project).catch((error) => {
+    observeCaughtError(error, "platform/engine/modules/domains/domain.service");
+    return undefined;
+  });
   try {
     // Tear the route down on the RIGHT host (remote server / cloud), not the
     // local orchestrator's OpenResty — reconcileProjectRoutes resolves the
     // deployment's own runtime and handles the cloud case.
-    const deployment = project.activeDeploymentId
-      ? await findActiveDeployment(project).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; })
-      : null;
     await reconcileProjectRoutes(project, {
-      deployment,
+      deployment: deployment ?? null,
       removes: [{ hostname: domain.hostname, isCustomDomain: domain.domainType === "custom" }],
     });
   } catch (err) {
@@ -1227,9 +1224,7 @@ async function removeLiveDomain(ctx: RequestContext, domain: Domain, project: Pr
   }
 
   // ── Take back the DNS records we wrote, and only those ───────────────────────
-  // Above the service-scoped branch below on purpose: that branch returns early,
-  // so cleanup placed after it never runs for a per-service domain and leaves the
-  // records pointing at this box forever.
+  // Apply DNS cleanup to both project and service domains.
   //
   // `releaseRecords` deletes only records carrying our ownership marker. Matching
   // on the name alone is what makes this dangerous: for an apex custom domain
@@ -1293,10 +1288,31 @@ async function removeLiveDomain(ctx: RequestContext, domain: Domain, project: Pr
       serviceId: domain.serviceId,
       routing: serviceRouting,
     });
-    return;
+  } else {
+    await repos.domain.remove(domain.id);
   }
 
-  await repos.domain.remove(domain.id);
+  const meta = deployment?.meta as { edgeUnsynced?: boolean; deployWarning?: string } | null | undefined;
+  const warning = meta?.deployWarning;
+  if (
+    deployment &&
+    !project.workspaceId &&
+    isCloudManagedHostname(domain.hostname) &&
+    meta?.edgeUnsynced === true &&
+    typeof warning === "string" &&
+    isManagedEdgeWarningForHostname(warning, domain.hostname)
+  ) {
+    // The hostname is already removed. Keep deletion successful even if the
+    // advisory cleanup fails, and leave other managed routes for Retry routing.
+    try {
+      const remaining = await repos.domain.listByProject(project.id);
+      if (!remaining.some((row) => isCloudManagedHostname(row.hostname))) {
+        await repos.deployment.clearRoutingWarning(deployment.id, warning);
+      }
+    } catch (error) {
+      observeCaughtError(error, "platform/engine/modules/domains/domain.service");
+    }
+  }
 }
 
 /**
@@ -1650,38 +1666,11 @@ async function getDomainWithAuth(
   return { domain, project: project as Project };
 }
 
-// ── DNS resolution (Google DNS-over-HTTPS → node:dns fallback) ───────────────
-
-// DNS resolution is shared with preflight via apps/api/src/lib/dns-resolver.ts —
-// see the imported `resolveRecords` at the top of this file.
-
-// ── DNS checks ───────────────────────────────────────────────────────────────
-
-/** Cloud: ask Oblien if the CNAME is pointing correctly. */
-async function verifyCname(hostname: string): Promise<boolean> {
-  const { runtime } = platform();
-  try {
-    const cloud = platform().routing as CloudInfraProvider;
-    const result = await cloud.verifyDomain(hostname);
-    return result.cname;
-  } catch (diagnosticFailure) {
-    observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service");
-    return false;
-  }
-}
-
-/** Check _openship-challenge.{hostname} TXT record for verification token. */
-async function verifyTxt(hostname: string, token: string): Promise<boolean> {
-  const records = await resolveRecords(`_openship-challenge.${hostname}`, "TXT");
-  return records.some((v) => v === token);
-}
-
 // ── Record generation ────────────────────────────────────────────────────────
 
 /**
  * A DNS record the user must add.
- *  - `name`: the FULLY-QUALIFIED record name — the authoritative field, and
- *    EXACTLY what `verify*` resolves. Always correct.
+ *  - `name`: the fully qualified record name used for DNS lookups.
  *  - `host`: the name relative to the zone apex, for providers whose UI wants
  *    the sub-label (`@` for apex, `app` for a subdomain). Best-effort via a
  *    2-label registrable-domain heuristic (matches the cookie-domain logic in
@@ -1691,7 +1680,7 @@ async function verifyTxt(hostname: string, token: string): Promise<boolean> {
 type DnsRecord =
   | { type: "CNAME"; host: string; name: string; value: string }
   | { type: "A"; host: string; name: string; value: string }
-  | { type: "TXT"; host: string; name: string; value: string };
+  | { type: "TXT"; host: string; name: string; value: string; append?: true };
 
 /**
  * The sub-label of a hostname relative to its registrable domain, or null for
@@ -1706,10 +1695,7 @@ export function relativeSubdomain(hostname: string): string | null {
 
 /**
  * The route record (A/CNAME) + TXT ownership record host+name for a hostname.
- * `name` is the FQDN — EXACTLY what verifyARecord/verifyCname/verifyTxt resolve
- * (`hostname` and `_openship-challenge.${hostname}`), so "add the shown records
- * → verify passes" holds by construction. `host` is the zone-relative form.
- * Pure — the unit-test seam for the per-hostname record fix.
+ * `name` is the FQDN and `host` is the zone-relative form.
  */
 export function dnsRecordHosts(hostname: string): {
   routeHost: string;
@@ -1724,6 +1710,112 @@ export function dnsRecordHosts(hostname: string): {
     txtHost: sub ? `_openship-challenge.${sub}` : "_openship-challenge",
     txtName: `_openship-challenge.${hostname}`,
   };
+}
+
+function organizationDomainProof(hostname: string, organizationId: string): Extract<DnsRecord, { type: "TXT" }> {
+  // DNS cannot publish a wildcard label inside the challenge name. The apex and
+  // wildcard can coexist at the same TXT name with separate scoped values.
+  const { txtHost, txtName } = dnsRecordHosts(isWildcardHostname(hostname) ? hostname.slice(2) : hostname);
+  return {
+    type: "TXT", host: txtHost, name: txtName,
+    value: generateToken(hostname, organizationId), append: true,
+  };
+}
+
+type CloudDnsDestination =
+  | { kind: "managed"; workspaceId: string }
+  | { kind: "connected"; serverId: string };
+
+async function resolveCloudDnsDestination(
+  organizationId: string,
+  project?: Project,
+  serverId?: string,
+): Promise<CloudDnsDestination> {
+  async function serverDestination(id: string, snapshot: DeploymentMeta = {}): Promise<CloudDnsDestination> {
+    const { server, workspace } = await workspaceForServer(organizationId, id);
+    assertServerWorkspaceMatchesDeployment(workspace?.id ?? null, snapshot);
+    if (workspace) return { kind: "managed", workspaceId: workspace.id };
+    await assertServerExecutionTarget(server);
+    return { kind: "connected", serverId: id };
+  }
+
+  if (serverId) {
+    return serverDestination(serverId, { managedWorkspaceId: project?.workspaceId ?? undefined });
+  }
+
+  if (project) {
+    const release = await findActiveDeployment(project);
+    if (project.activeDeploymentId && !release)
+      throw new AppError("The active deployment could not be resolved for this project's DNS.", 409, "CLOUD_DOMAIN_SERVER_REQUIRED");
+    const target = release?.meta as DeploymentMeta | null;
+    if (target?.serverId) {
+      return serverDestination(target.serverId, target);
+    }
+    if (target?.managedWorkspaceId) {
+      const workspace = await requireCloudWorkspace(organizationId, target.managedWorkspaceId);
+      assertServerWorkspaceMatchesDeployment(workspace.id, target);
+      return { kind: "managed", workspaceId: workspace.id };
+    }
+    if (project.workspaceId) return { kind: "managed", workspaceId: project.workspaceId };
+    if (project.serverId && target?.deployTarget !== "cloud") return serverDestination(project.serverId);
+  } else {
+    const owner = await cloudBillingOwner(organizationId);
+    if (owner.workspaceId) return { kind: "managed", workspaceId: owner.workspaceId };
+  }
+  throw new AppError("Choose a managed server before setting up this domain's DNS.", 409, "CLOUD_DOMAIN_SERVER_REQUIRED");
+}
+
+async function managedDnsRecords(organizationId: string, workspaceId: string, hostnames: string[]) {
+  const { client } = await getNamespaceClient(organizationId, workspaceId);
+  const checks = await Promise.all(hostnames.map(async (hostname): Promise<DnsRecord[]> => {
+    const check = await checkCloudDomainDns(client, hostname);
+    const { cname, txt } = check.requiredRecords;
+    const records: DnsRecord[] = [];
+    if (cname?.target) {
+      const { routeHost, routeName } = dnsRecordHosts(hostname);
+      records.push({ type: "CNAME", host: routeHost, name: routeName, value: cname.target });
+    }
+    if (txt?.value) {
+      const name = normalizeName(txt.host);
+      const separator = name.indexOf(".");
+      const label = name.slice(0, separator);
+      const parent = name.slice(separator + 1);
+      // A provider can request an apex proof for a child. Accept only a DNS
+      // challenge at this hostname or a parent. Apply also checks the zone.
+      if (/^_[a-z0-9_-]+$/.test(label) && zoneCandidates(hostname).includes(parent)) {
+        const relative = relativeSubdomain(parent);
+        records.push({ type: "TXT", host: relative ? `${label}.${relative}` : label, name, value: txt.value, append: true });
+      }
+    }
+    if (!check.verified && records.length === 0)
+      throw new AppError(`Couldn't confirm the DNS records for ${hostname}. Please retry.`, 502, "CLOUD_DOMAIN_DNS_UNAVAILABLE");
+    return records;
+  }));
+  const seen = new Set<string>();
+  return checks.flat().filter((record) => {
+    const key = JSON.stringify([record.type, record.name, record.value]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+async function recordsAfterDomainSave(domain: Domain, project: Project, organizationId: string, includeWww: boolean) {
+  try {
+    return await buildRecords(
+      domain.hostname,
+      domain.verificationToken ?? generateToken(domain.hostname),
+      project,
+      domain.externalIngress,
+      organizationId,
+      includeWww,
+    );
+  } catch (error) {
+    if (platform().target !== "cloud") throw error;
+    observeCaughtError(error, "platform/engine/modules/domains/domain.service");
+    // The domain is already saved. A dedicated records read can be retried.
+    return { mode: "cloud" as const, records: [] };
+  }
 }
 
 /**
@@ -1749,16 +1841,28 @@ async function buildRecords(
   targetServerId?: string,
 ): Promise<{ mode: "cloud" | "selfhosted" | "external"; records: DnsRecord[] }> {
   const wwwHostname = includeWww ? wwwSiblingHostname(hostname) : null;
-  const { target, runtime } = platform();
+  const { target } = platform();
 
   const { routeHost, routeName, txtHost, txtName } = dnsRecordHosts(hostname);
+  const destination = target === "cloud" && organizationId && !externalIngress
+    ? await resolveCloudDnsDestination(organizationId, project, targetServerId)
+    : undefined;
 
-  if (target === "cloud") {
-    // Cloud (Oblien-managed): CNAME to the edge + an ownership TXT, since a
-    // shared multi-tenant edge genuinely needs to prove who owns the hostname.
+  if (target === "cloud" && destination?.kind !== "connected") {
     const txt: DnsRecord = { type: "TXT", host: txtHost, name: txtName, value: token };
+    const hostnames = wwwHostname ? [hostname, wwwHostname] : [hostname];
     if (externalIngress) {
-      return { mode: "external", records: [txt] };
+      return { mode: "external", records: organizationId
+        ? hostnames.map(host => organizationDomainProof(host, organizationId))
+        : [txt] };
+    }
+    if (organizationId && destination?.kind === "managed") {
+      try {
+        return { mode: "cloud", records: await managedDnsRecords(organizationId, destination.workspaceId, hostnames) };
+      } catch (error) {
+        observeCaughtError(error, "platform/engine/modules/domains/domain.service");
+        throw new AppError(`Couldn't check the DNS records for ${hostname}. Please retry.`, 502, "CLOUD_DOMAIN_DNS_UNAVAILABLE");
+      }
     }
     let cnameTarget: string | null = null;
     try {
@@ -1795,8 +1899,7 @@ async function buildRecords(
   }
 
   // ── Self-hosted ──
-  // No ownership TXT: the operator owns the box, and verification is ACME-driven
-  // (issuing the cert IS the proof), not a DNS dig.
+  // The serving box handles TLS. On SaaS, verify hostname ownership separately.
   if (externalIngress) {
     // DNS points at the operator's own edge (Cloudflare/LB), not this box —
     // there's nothing for us to hand them.
@@ -1806,53 +1909,39 @@ async function buildRecords(
   // front would answer with its own IP — so it's a hint, not a gate. Read the
   // box's public address (resolved once at ensure-server): the deployed project's
   // server, else this org's "This Server" row for the pre-deploy preview.
+  const connected = destination?.kind === "connected";
+  const serverId = connected ? destination.serverId : targetServerId;
   let serverIp =
-    targetServerId && organizationId
-      ? await resolveServerHost(organizationId, targetServerId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; })
+    serverId && organizationId
+      ? await resolveServerHost(organizationId, serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; })
       : ((await resolveProjectServerHost(project)) ??
         (organizationId ? await resolveLocalServerHost(organizationId) : null));
   // A loopback is the local row's display host when no public IP was known at
   // registration — useless as "point your domain here". Re-detect live for this
   // (user-initiated, off-hot-path) preview; leave EMPTY so the UI shows a
   // placeholder rather than a dead `127.0.0.1` the operator would copy verbatim.
-  if ((!serverIp || isLoopbackHost(serverIp)) && !targetServerId) {
+  if ((!serverIp || isLoopbackHost(serverIp)) && !serverId) {
     const detected = await resolveInstancePublicIp().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; });
     serverIp = detected && !isLoopbackHost(detected) ? detected : null;
   }
+  // A connected server's SSH address may be a private IP or a tunnel hostname.
+  // Only suggest an A record when that address is a public IPv4 literal.
+  if (connected && serverIp && (ipAddressVersion(serverIp) !== 4 || isPrivateIp(serverIp)))
+    serverIp = null;
   if (isLoopbackHost(serverIp)) serverIp = null;
   const records: DnsRecord[] = [
     { type: "A", host: routeHost, name: routeName, value: serverIp ?? "" },
   ];
+  // On SaaS an SSH connection is not proof of ownership of a public hostname.
+  if (connected && organizationId) records.push(organizationDomainProof(hostname, organizationId));
   if (wwwHostname) {
     // Same box, so the same A value — a CNAME to the apex would also work, but an
     // A keeps both rows identical and independent of apex-CNAME restrictions.
     const www = dnsRecordHosts(wwwHostname);
     records.push({ type: "A", host: www.routeHost, name: www.routeName, value: serverIp ?? "" });
+    if (connected && organizationId) {
+      records.push(organizationDomainProof(wwwHostname, organizationId));
+    }
   }
   return { mode: "selfhosted", records };
-}
-
-/** Build a human-readable verification failure message. */
-function verifyMessage(
-  hostname: string,
-  token: string,
-  routeOk: boolean,
-  txtOk: boolean,
-  target: string,
-): string {
-  const parts: string[] = [];
-
-  if (!routeOk) {
-    parts.push(
-      target === "cloud"
-        ? `CNAME record not found for ${hostname}`
-        : `A record not pointing to server for ${hostname}`,
-    );
-  }
-
-  if (!txtOk) {
-    parts.push(`TXT record _openship-challenge.${hostname} must equal "${token}"`);
-  }
-
-  return parts.join(". ");
 }

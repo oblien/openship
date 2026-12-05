@@ -13,7 +13,10 @@ import type { ResourceServices } from "../../../resource-operations";
 import type { ProjectDependencies } from "../../../projects";
 import type { ExecutionContext } from "../../../context";
 import { assertResourceInOrg } from "../../lib/resource-access";
-import { withDeploymentRuntime, type DeploymentMeta } from "../../lib/deployment-runtime";
+import { withDeploymentRuntime } from "../../lib/deployment-runtime";
+import type { DeploymentConfigSnapshot } from "../deployments/build.service";
+import { usableRef, COMPOSE_SENTINEL } from "../../lib/container-ref";
+import { containerIdForService } from "../services/service-container";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { findActiveDeployment } from "../../lib/active-deployment";
 import { projectToClass } from "../deployments/deployment-class";
@@ -32,8 +35,7 @@ export function createWorkloadScalingOperations(
     const materializedApp = selected && isMaterializedAppRow(project, selected);
     const service = selected && !materializedApp ? selected : undefined;
     const active = await findActiveDeployment(project);
-    const meta = active?.meta as
-      (DeploymentMeta & { composeServices?: Array<{ name: string; replicas?: number }> }) | null;
+    const meta = active?.meta as DeploymentConfigSnapshot | null;
     const configuration = service
       ? {
           workload: isStaticService(resolveSubAppRecipe(service, project)) ? "static" : undefined,
@@ -41,6 +43,7 @@ export function createWorkloadScalingOperations(
           framework: service.framework,
           volumes: service.volumes,
           advanced: service.advanced,
+          controlPlane: project.appTemplateId === "openship",
         }
       : {
           workload: projectToClass(project).workload,
@@ -49,8 +52,12 @@ export function createWorkloadScalingOperations(
           volumes: resolveProjectVolumes(project.volumes, project.framework),
           controlPlane: project.appTemplateId === "openship",
         };
-    const rows = active && selected ? await repos.service.listByDeployment(active.id) : [];
-    const row = rows.find((item) => item.serviceId === selected?.id);
+    const serviceRelease =
+      active?.containerId === COMPOSE_SENTINEL ||
+      (meta?.serviceDeploymentMode === "services" && !meta.primaryAppServiceName);
+    const target =
+      service ??
+      (serviceRelease ? services.find((item) => isMaterializedAppRow(project, item)) : undefined);
     const namespaceDependent = services.find((item) =>
       composeNamespaceDependencies(item.advanced).includes(service?.name ?? project.slug),
     );
@@ -67,9 +74,7 @@ export function createWorkloadScalingOperations(
       serviceId: service?.id ?? null,
       unavailableReason: project.clusterId
         ? "Use this cluster's instance settings."
-        : !selected &&
-            services.some((item) => !isMaterializedAppRow(project, item)) &&
-            active?.containerId === "compose"
+        : !selected && !target && serviceRelease && services.length > 0
           ? "Select an application or service to change its instance count."
           : namespaceDependent
             ? `Service "${namespaceDependent.name}" shares this workload's network or process namespace. Remove that dependency before adding instances.`
@@ -77,12 +82,14 @@ export function createWorkloadScalingOperations(
       status: null,
       error: null,
     };
-    const containerId = service
-      ? row?.containerId
-      : materializedApp && active?.containerId === "compose"
-        ? row?.containerId
-        : active?.containerId;
-    if (!view.unavailableReason && active && containerId && containerId !== "compose") {
+    const containerId = usableRef(
+      active && target
+        ? await containerIdForService(active, target)
+        : serviceRelease
+          ? null
+          : active?.containerId,
+    );
+    if (!view.unavailableReason && active && containerId) {
       try {
         await withDeploymentRuntime(active, async (runtime) => {
           if (!runtime.supports("replicas") || !runtime.status) {
@@ -105,7 +112,7 @@ export function createWorkloadScalingOperations(
       }
     } else if (!view.unavailableReason && !containerId)
       view.unavailableReason = "Deploy this workload before changing its instance count.";
-    return { project, service, active, configuration, view };
+    return { project, service, target, active, configuration, view };
   }
   return {
     async getWorkloadScaling(ctx, id, input) {
@@ -114,7 +121,7 @@ export function createWorkloadScalingOperations(
     async scaleWorkload(ctx, id, input) {
       const result = await withLiveProjectRuntimeMutation(id, async (locked) => {
         assertResourceInOrg(locked, "Project", ctx.organizationId, id);
-        const { project, service, active, configuration, view } = await load(
+        const { project, service, target, active, configuration, view } = await load(
           ctx,
           id,
           input.serviceId,
@@ -139,19 +146,28 @@ export function createWorkloadScalingOperations(
         const { checkNoActiveBuild, triggerDeployment } =
           await import("../deployments/build.service");
         await checkNoActiveBuild(id);
-        const saved = await repos.project.updateWorkloadReplicas(id, {
-          replicas: input.replicas,
-          serviceId: service?.id,
-          expectedProjectUpdatedAt: project.updatedAt,
-          expectedServiceUpdatedAt: service?.updatedAt,
-          expectedActiveDeploymentId: project.activeDeploymentId,
+        const result = await triggerDeployment(ctx, {
+          projectId: project.id,
+          refresh: true,
+          trigger: "configuration",
+          ...(target ? { serviceIds: [target.id], strictServiceScope: true } : {}),
+          replicaChanges: {
+            expectedActiveDeploymentId: active.id,
+            expectedProjectUpdatedAt: project.updatedAt,
+            replicas: input.replicas,
+            ...(service
+              ? {
+                  service: {
+                    id: service.id,
+                    name: service.name,
+                    expectedUpdatedAt: service.updatedAt,
+                  },
+                }
+              : {}),
+          },
         });
-        if (!saved)
-          throw new AppError(
-            "The workload changed. Reload and review its instance count again.",
-            409,
-            "WORKLOAD_SCALING_CONFLICT",
-          );
+        if (!result.deployment)
+          throw new AppError("Deployment was not queued.", 409, "ACTIONS_CHECKS_PENDING");
         recordAudit(ctx, {
           eventType: "project.updated",
           resourceType: "project",
@@ -162,16 +178,6 @@ export function createWorkloadScalingOperations(
             replicas: input.replicas,
           },
         });
-        // Configuration releases reuse the image and the existing admission, history, cancellation and recovery path.
-        const result = await triggerDeployment(ctx, {
-          projectId: project.id,
-          refresh: true,
-          ...(service
-            ? { serviceIds: [service.id], refreshServiceIds: [service.id] }
-            : { forceAll: true }),
-        });
-        if (!result.deployment)
-          throw new AppError("Deployment was not queued.", 409, "ACTIONS_CHECKS_PENDING");
         return { deploymentId: result.deployment.id };
       });
       if (!result) throw new AppError("Project is being removed.", 409, "PROJECT_UNAVAILABLE");

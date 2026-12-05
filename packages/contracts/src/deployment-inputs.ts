@@ -2,12 +2,13 @@
  * Deployment validation schemas - Shared TypeBox operation contracts.
  */
 
+import { DOCKER_BUILD_STAGE_NAME } from "@repo/core";
 import { ComposeRevisionSchema } from "./compose-review";
 
 import { Type, type Static } from "@sinclair/typebox";
 import { OwnerRepoParams } from "./github-inputs";
 import { CreateDeploymentSchema } from "./deployments";
-import { CloudResourceTierEnum, NO_TRAVERSAL_PATTERN } from "./project-inputs";
+import { CloudResourceTierEnum, MonorepoSubAppFieldsSchema, NO_TRAVERSAL_PATTERN } from "./project-inputs";
 import { SourceScanOptionsSchema } from "./env-reveal";
 import { ListDeploymentsSchema } from "./deployment-resources";
 import { WorkloadReplicaCountSchema } from "./workload-scaling";
@@ -43,6 +44,11 @@ export const PublicEndpointInput = Type.Object({
   ),
 });
 
+export const ComposeBuildTargetSchema = Type.Union([
+  Type.String({ pattern: DOCKER_BUILD_STAGE_NAME.source }),
+  Type.Null(),
+]);
+
 /**
  * A service in a compose / multi-service deploy, as sent on the wire. This is a
  * subset of the pipeline's `DeployableService` (its extra compose-parser and
@@ -76,6 +82,7 @@ export const BuildServiceInput = Type.Object({
   advanced: Type.Optional(
     Type.Object(
       {
+        buildTarget: Type.Optional(ComposeBuildTargetSchema),
         buildArgTemplateKeys: Type.Optional(
           Type.Array(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })),
         ),
@@ -96,6 +103,7 @@ export const BuildServiceInput = Type.Object({
   enabled: Type.Optional(Type.Boolean()),
   rootDirectory: Type.Optional(Type.String({ pattern: NO_TRAVERSAL_PATTERN })),
   installCommand: Type.Optional(Type.String()),
+  runtimeInstallCommand: MonorepoSubAppFieldsSchema.runtimeInstallCommand,
   buildCommand: Type.Optional(Type.String()),
   startCommand: Type.Optional(Type.String()),
   outputDirectory: Type.Optional(Type.String()),
@@ -205,13 +213,14 @@ export const PrepareDeployBody = Type.Object({
   ),
   ...SourceScanOptionsSchema.properties,
   source: Type.Optional(
-    Type.Union([Type.Literal("github"), Type.Literal("local")], {
+    Type.Union([Type.Literal("git"), Type.Literal("github"), Type.Literal("local")], {
       description: "Source kind; inferred from owner/repo vs path when omitted.",
     }),
   ),
-  owner: Type.Optional(Type.String({ ...OwnerRepoParams.properties.owner, description: "GitHub repo owner (github source)." })),
-  repo: Type.Optional(Type.String({ ...OwnerRepoParams.properties.repo, description: "GitHub repo name (github source)." })),
-  branch: Type.Optional(Type.String({ description: "Git branch (github source)." })),
+  provider: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+  owner: Type.Optional(Type.String({ minLength: 1, maxLength: 512, description: "Repository namespace, including nested groups." })),
+  repo: Type.Optional(Type.String({ ...OwnerRepoParams.properties.repo, description: "Repository name." })),
+  branch: Type.Optional(Type.String({ description: "Git branch." })),
   path: Type.Optional(
     Type.String({ description: "Local filesystem path (local source; self-hosted only)." }),
   ),

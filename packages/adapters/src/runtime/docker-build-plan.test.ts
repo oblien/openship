@@ -73,6 +73,21 @@ describe("explicit Bun runtime selection", () => {
 });
 
 describe("generateDockerfile — PHP branch", () => {
+  it("runs custom PHP image setup as root and keeps the runtime unprivileged", () => {
+    const custom = generateDockerfile(
+      phpConfig({
+        buildImage: "example/php-builder:8.4",
+        runtimeImage: "example/php-frankenphp:8.4",
+        runtimeImageOverride: true,
+      }),
+    );
+    expect(custom).toContain("FROM example/php-builder:8.4 AS builder\nUSER root\n");
+    expect(custom).toContain("FROM example/php-frankenphp:8.4 AS runtime\nUSER root\n");
+    expect(custom).not.toContain("zz-openship.ini");
+    // Docker uses the last USER directive for the running container.
+    expect(custom.match(/^USER .+$/gm)?.at(-1)).toBe("USER www-data");
+  });
+
   it("checks both selected stages and the actual Composer platform", () => {
     const selected = generateDockerfile(phpConfig({ runtimeVersion: "8.3", buildImage: "php:8.3-cli-bookworm", runtimeImage: "dunglas/frankenphp:1-php8.3-bookworm" }));
     expect(selected.match(/RUN php -r/g)).toHaveLength(2);
@@ -125,6 +140,19 @@ describe("generateDockerfile — PHP branch", () => {
     expect(df).toContain("COPY --from=builder --chown=www-data:www-data /workspace /app");
     expect(df).toContain("chown -R www-data:www-data /data/caddy /config/caddy");
     expect(df).toContain("USER www-data");
+  });
+
+  it("sets PHP upload defaults before the project configures its runtime", () => {
+    const dockerfile = generateDockerfile(phpConfig({ runtimeInstallCommand: "echo project-setup" }));
+    const [builder, runtime] = dockerfile.split(" AS runtime\n");
+    expect(builder).not.toContain("zz-openship.ini");
+    const lines = runtime!.split("\n");
+    const ini = lines.findIndex(line => line.includes("zz-openship.ini"));
+    expect(lines[ini]).toContain("'upload_max_filesize = 50M' 'post_max_size = 50M'");
+    expect(lines[ini]).toContain('"$PHP_INI_DIR/conf.d/zz-openship.ini"');
+    expect(ini).toBeGreaterThan(lines.indexOf("USER root"));
+    expect(lines.indexOf('RUN ["/bin/sh","-c","echo project-setup"]')).toBeGreaterThan(ini);
+    expect(lines.findIndex(line => line.startsWith("COPY --from=builder --chown="))).toBeGreaterThan(ini);
   });
 
   it("serves the project's output directory as the docroot", () => {
@@ -542,5 +570,25 @@ describe("stack-selected recipes and custom runtime bases", () => {
     expect(() =>
       generateDockerfile(config({ runtimeImageOverride: true, isStatic: true })),
     ).toThrow(/static sites/);
+  });
+});
+
+describe("installing tools in generated runtime images", () => {
+  const command = "printf '%s\\n' 'COPY . /workspace'\nprintf 'done'";
+  const instruction = `RUN ${JSON.stringify(["/bin/sh", "-c", command])}`;
+  it.each([
+    ["PHP", phpConfig(), "www-data"],
+    ["Ruby", config({ stack: "rails", packageManager: "bundler", buildImage: "ruby:3.3", runtimeImage: "ruby:3.3-slim" }), "rails"],
+    ["generic multi-stage", config({ runtimeImage: "node:22-alpine" }), undefined],
+    ["generic single-stage", config({}), undefined],
+  ] as const)("bakes one isolated command into the %s runtime before copying sources", (_name, base, user) => {
+    const generated = generateDockerfile({ ...base, runtimeInstallCommand: command, envVars: { TEST_VALUE: "private" } });
+    const stages = generated.split(/^FROM /m).slice(1);
+    const final = stages.at(-1)!;
+    expect(generated.split("\n").filter(line => line === instruction)).toHaveLength(1);
+    expect(final).toContain(instruction);
+    expect(final.indexOf(instruction)).toBeLessThan(final.search(/^COPY .*\/workspace(?: |$)/m));
+    if (user) expect(final.indexOf(`USER ${user}`)).toBeGreaterThan(final.indexOf(instruction));
+    expect(generateDockerfile({ ...base, runtimeInstallCommand: "  " })).toBe(generateDockerfile(base));
   });
 });

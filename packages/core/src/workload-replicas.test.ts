@@ -3,6 +3,7 @@ import {
   assertWorkloadReplicas,
   assertWorkloadReplicaTopology,
   readComposeExposedPorts,
+  replicaGatewayPorts,
   readComposeReplicas,
 } from "./workload-replicas";
 
@@ -59,14 +60,19 @@ describe("workload replica admission", () => {
   it("normalizes bounded private ports without accepting bindings or configuration injection", () => {
     expect(readComposeExposedPorts([8080, "9000-9002/udp", "8080/tcp"])).toEqual([
       "8080/tcp",
+      "9000-9002/udp",
+    ]);
+    expect(readComposeExposedPorts(["1-65535"])).toEqual(["1-65535/tcp"]);
+    expect(replicaGatewayPorts(["9000-9002/udp", "9001/udp"])).toEqual([
       "9000/udp",
       "9001/udp",
       "9002/udp",
     ]);
+    expect(() => replicaGatewayPorts(["1-65535/tcp"])).toThrow(/128/);
     for (const invalid of [
       [0],
       [65536],
-      ["1-65535"],
+      ["100-20"],
       ["80; proxy_pass attacker"],
       ["0.0.0.0:80:80"],
       ["80/sctp"],

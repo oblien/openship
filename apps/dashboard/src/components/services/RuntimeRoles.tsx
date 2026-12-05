@@ -5,7 +5,7 @@ import { Icon } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { ServiceStatusBadge, ServiceStatusIndicator } from "./ServiceStatusBadge";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { useRuntimeRoles } from "@/hooks/useRuntimeRoles";
+import type { useRuntimeRoles } from "@/hooks/useRuntimeRoles";
 import { roleLogsHref, runtimeRoleState, type RuntimeRole } from "@/lib/runtime-roles";
 
 export function RuntimeRoleReplicas({
@@ -78,48 +78,20 @@ export function RuntimeRoleReplicas({
 
 export function RuntimeRolesCard({
   projectId,
-  deploymentId,
+  runtime,
 }: {
   projectId: string;
-  deploymentId?: string | null;
+  runtime: ReturnType<typeof useRuntimeRoles>;
 }) {
-  const runtime = useRuntimeRoles(projectId, deploymentId);
   const { t } = useI18n();
   const c = t.projectDetail.runtimeRoles;
-  if (!runtime.roles.length && !runtime.error && !runtime.loading) return null;
+  if (!runtime.roles.length && !runtime.error) return null;
   return (
-    <section aria-label={c.title} className="space-y-4 rounded-2xl bg-card p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium text-foreground">{c.title}</h2>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8"
-          onClick={() => void runtime.refresh()}
-          disabled={runtime.loading}
-          aria-label={c.retry}
-        >
-          <Icon name="refresh" className={runtime.loading ? "animate-spin" : undefined} />
-        </Button>
-      </div>
+    <section aria-label={c.title} className="space-y-3">
       {runtime.error && (
-        <div role="alert" className="rounded-xl bg-warning-bg p-3 text-xs text-warning">
-          <p>{runtime.error}</p>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void runtime.refresh()}
-            disabled={runtime.loading}
-          >
-            {c.retry}
-          </Button>
-        </div>
+        <p role="alert" className="text-xs text-warning">{runtime.error}</p>
       )}
-      {runtime.loading && !runtime.roles.length && (
-        <p role="status" className="text-xs text-muted-foreground">
-          {c.checking}
-        </p>
-      )}
+      {runtime.roles.length > 0 && <h2 className="text-sm font-medium text-foreground">{c.title}</h2>}
       {runtime.roles.map((role) => (
         <div key={role.name} className="rounded-xl bg-card px-4 pt-3">
           <div className="flex items-center gap-3 pb-1">

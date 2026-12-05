@@ -6,7 +6,6 @@ const h = vi.hoisted(() => ({
   services: vi.fn(),
   rows: vi.fn(),
   active: vi.fn(),
-  save: vi.fn(),
   runtime: vi.fn(),
   builds: vi.fn(),
   trigger: vi.fn(),
@@ -14,7 +13,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@repo/db", () => ({
   repos: {
-    project: { findById: h.find, updateWorkloadReplicas: h.save },
+    project: { findById: h.find },
     service: { listByProject: h.services, listByDeployment: h.rows },
   },
 }));
@@ -78,7 +77,6 @@ beforeEach(() => {
   });
   runtime.status.mockResolvedValue(status);
   h.runtime.mockImplementation(async (_dep, work) => work(runtime));
-  h.save.mockResolvedValue(true);
   h.trigger.mockResolvedValue({ deployment: { id: "configuration-release" } });
 });
 describe("single-server replica operations", () => {
@@ -91,22 +89,19 @@ describe("single-server replica operations", () => {
       unavailableReason: null,
     });
   });
-  it("uses the existing configuration release and atomically saves the reviewed version", async () => {
+  it("passes the reviewed version to the configuration release transaction", async () => {
     expect(await operations.scaleWorkload(ctx, "project", input())).toEqual({
       deploymentId: "configuration-release",
     });
-    expect(h.save).toHaveBeenCalledWith(
-      "project",
-      expect.objectContaining({
-        replicas: 3,
-        expectedProjectUpdatedAt: updatedAt,
-        expectedActiveDeploymentId: "active",
-      }),
-    );
     expect(h.trigger).toHaveBeenCalledWith(ctx, {
       projectId: "project",
       refresh: true,
-      forceAll: true,
+      trigger: "configuration",
+      replicaChanges: {
+        replicas: 3,
+        expectedActiveDeploymentId: "active",
+        expectedProjectUpdatedAt: updatedAt,
+      },
     });
   });
   it("changes only the selected service, while omitted service counts remain one", async () => {
@@ -117,20 +112,17 @@ describe("single-server replica operations", () => {
       replicas: 4,
       expectedUpdatedAt: `${updatedAt.toISOString()}/${updatedAt.toISOString()}`,
     });
-    expect(h.save).toHaveBeenCalledWith(
-      "project",
+    expect(h.trigger).toHaveBeenCalledWith(
+      ctx,
       expect.objectContaining({
-        serviceId: "api",
-        replicas: 4,
-        expectedServiceUpdatedAt: updatedAt,
+        strictServiceScope: true,
+        serviceIds: ["api"],
+        replicaChanges: expect.objectContaining({
+          replicas: 4,
+          service: { id: "api", name: "api", expectedUpdatedAt: updatedAt },
+        }),
       }),
     );
-    expect(h.trigger).toHaveBeenCalledWith(ctx, {
-      projectId: "project",
-      refresh: true,
-      serviceIds: ["api"],
-      refreshServiceIds: ["api"],
-    });
     h.services.mockResolvedValue([{ ...service(), replicas: null }]);
     expect(await operations.getWorkloadScaling(ctx, "project", { serviceId: "api" })).toMatchObject(
       { replicas: 1 },
@@ -152,10 +144,44 @@ describe("single-server replica operations", () => {
       { replicas: 2, serviceId: null },
     );
     await operations.scaleWorkload(ctx, "project", { ...input(), serviceId: "app" });
-    expect(h.save).toHaveBeenCalledWith(
-      "project",
-      expect.objectContaining({ serviceId: undefined }),
+    expect(h.trigger.mock.calls[0]![1].replicaChanges.service).toBeUndefined();
+  });
+  it("requires a real service target and checks its runtime before changing a Compose release", async () => {
+    h.active.mockResolvedValue({
+      id: "active",
+      containerId: "compose",
+      meta: { serverId: "server" },
+    });
+    await expect(operations.scaleWorkload(ctx, "project", input())).rejects.toMatchObject({
+      code: "WORKLOAD_REPLICAS_UNAVAILABLE",
+    });
+    expect(h.trigger).not.toHaveBeenCalled();
+    h.services.mockResolvedValue([
+      {
+        ...service(),
+        id: "app",
+        name: "app",
+        image: null,
+        kind: "monorepo",
+        sortOrder: -1,
+        replicas: null,
+      },
+    ]);
+    h.rows.mockResolvedValue([{ serviceId: "app", containerId: "app-member" }]);
+    await operations.scaleWorkload(ctx, "project", input());
+    expect(runtime.status).toHaveBeenCalledWith("app-member");
+    expect(h.trigger).toHaveBeenCalledWith(
+      ctx,
+      expect.objectContaining({ serviceIds: ["app"], strictServiceScope: true }),
     );
+  });
+
+  it("leaves the audit untouched when deployment admission refuses the change", async () => {
+    h.trigger.mockRejectedValue(new Error("Admission denied"));
+    await expect(operations.scaleWorkload(ctx, "project", input())).rejects.toThrow(
+      "Admission denied",
+    );
+    expect(h.audit).not.toHaveBeenCalled();
   });
   it("refuses foreign projects and services before resolving any runtime", async () => {
     await expect(
@@ -166,21 +192,16 @@ describe("single-server replica operations", () => {
       code: "NOT_FOUND",
     });
     expect(h.runtime).not.toHaveBeenCalled();
-    expect(h.save).not.toHaveBeenCalled();
   });
-  it.each(["version", "deployment", "concurrent edit"])(
-    "refuses stale %s without queuing work",
-    async (reason) => {
-      const request = input();
-      if (reason === "version") request.expectedUpdatedAt = "old";
-      if (reason === "deployment") request.expectedDeploymentId = "old";
-      if (reason === "concurrent edit") h.save.mockResolvedValue(false);
-      await expect(operations.scaleWorkload(ctx, "project", request)).rejects.toMatchObject({
-        code: "WORKLOAD_SCALING_CONFLICT",
-      });
-      expect(h.trigger).not.toHaveBeenCalled();
-    },
-  );
+  it.each(["version", "deployment"])("refuses stale %s without queuing work", async (reason) => {
+    const request = input();
+    if (reason === "version") request.expectedUpdatedAt = "old";
+    if (reason === "deployment") request.expectedDeploymentId = "old";
+    await expect(operations.scaleWorkload(ctx, "project", request)).rejects.toMatchObject({
+      code: "WORKLOAD_SCALING_CONFLICT",
+    });
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
   it.each(["unsupported", "unreachable", "destination changed", "writable storage", "database"])(
     "refuses %s before changing intent",
     async (reason) => {
@@ -195,7 +216,6 @@ describe("single-server replica operations", () => {
       await expect(operations.scaleWorkload(ctx, "project", input())).rejects.toMatchObject({
         code: "WORKLOAD_REPLICAS_UNAVAILABLE",
       });
-      expect(h.save).not.toHaveBeenCalled();
       expect(h.trigger).not.toHaveBeenCalled();
     },
   );
@@ -204,7 +224,6 @@ describe("single-server replica operations", () => {
     await expect(operations.scaleWorkload(ctx, "project", input())).rejects.toThrow(
       /already running/,
     );
-    expect(h.save).not.toHaveBeenCalled();
   });
   it("uses the shared static-service classification, including inherited commands", async () => {
     h.services.mockResolvedValue([{ ...service(), kind: "monorepo", framework: "vite" }]);

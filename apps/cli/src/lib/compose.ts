@@ -31,6 +31,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import {
   LocalExecutor,
+  recordComponentImage,
   DEFAULT_DOCKER_SOCKET_PATH,
   EDGE_CONTAINER_MOUNTS,
   EDGE_HOST_STATE_DIR,
@@ -626,10 +627,10 @@ ${edgeVolumeYaml("      ")}
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
-      interval: 5s
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/login',{redirect:'manual'}).then(async r=>{await r.arrayBuffer();process.exit(r.status===200?0:1)}).catch(()=>process.exit(1))"]
+      interval: 15s
       timeout: 5s
-      retries: 24
+      retries: 8
       start_period: 20s
 
   edge:
@@ -3187,8 +3188,7 @@ function writeEnvFile(rendered: string, before: string): void {
   renameSync(ENV_TMP_FILE, ENV_FILE);
 }
 
-/** `.env` keys whose VALUE must never be printed. Suffix-matched so a key added
- *  to renderEnv later is masked by default rather than leaked by omission. */
+/** Managed `.env` secret keys. Operator-set values are always hidden in the preview. */
 const SECRET_ENV_KEY = /(PASSWORD|SECRET|TOKEN|HMAC_KEY)$/;
 
 /**
@@ -3208,7 +3208,7 @@ export interface ComposePlan {
   buildFile?: string;
   /** The compose file that would be written, verbatim. */
   yaml: string;
-  /** The `.env` that would be written, with secret values masked. */
+  /** The `.env` that would be written, with managed secrets and operator-set values masked. */
   settings: Array<{ key: string; value: string }>;
   /** Secret keys this run would GENERATE (absent from the current `.env`). */
   newSecrets: string[];
@@ -3241,13 +3241,18 @@ export function composePlan(opts: ComposeUpOpts): ComposePlan {
   const settings: Array<{ key: string; value: string }> = [];
   const newSecrets: string[] = [];
   const pgData = resolvePgData(prev);
-  const rendered = renderEnvAndCarried(
+  const { text: rendered, carried } = renderEnvAndCarried(
     opts, hostChannel, cfg, prev, pgData.path ?? "<unresolved>",
-  ).text;
+  );
+  const operatorKeys = new Set(carried);
   for (const line of rendered.split("\n")) {
     const at = line.indexOf("=");
     if (at < 1 || line.startsWith("#")) continue;
     const key = line.slice(0, at);
+    if (operatorKeys.has(key)) {
+      settings.push({ key, value: "<preserved>" });
+      continue;
+    }
     const value = line.slice(at + 1);
     if (!SECRET_ENV_KEY.test(key)) {
       settings.push({ key, value });
@@ -3693,8 +3698,24 @@ export async function composeUpdate(
   version?: string,
 ): Promise<{ applied: boolean; refused: boolean }> {
   if (!existsSync(COMPOSE_FILE)) return { applied: false, refused: false };
+  const project = readEnvFile().COMPOSE_PROJECT_NAME || "openship";
+  await recordComposeComponentImages(project);
   const r = await composeUp({ forceRecreate: true, ...(version ? { version } : {}) });
+  if (r.ok) await recordComposeComponentImages(project);
   return { applied: r.ok, refused: !!r.refused };
+}
+
+/** Only the release components in this Compose project can create retirement receipts. */
+async function recordComposeComponentImages(project: string): Promise<void> {
+  const result = spawnSync("docker", ["ps", "--filter", `label=com.docker.compose.project=${project}`,
+    "--format", '{{.ID}} {{.Label "com.docker.compose.service"}}'], { encoding: "utf8", timeout: 5_000 });
+  if (result.status !== 0 || !result.stdout) return;
+  const executor = new LocalExecutor();
+  for (const line of result.stdout.trim().split("\n")) {
+    const [id, service] = line.split(" ");
+    if (id && /^[a-f0-9]{12,64}$/.test(id) && (service === "api" || service === "dashboard" || service === "edge"))
+      await recordComponentImage(executor, service, id);
+  }
 }
 
 export function composePs(): number {

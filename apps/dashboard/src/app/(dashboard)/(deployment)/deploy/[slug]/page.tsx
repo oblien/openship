@@ -34,7 +34,7 @@ import { usesServiceDeployment, workloadOf } from "@/context/deployment/types";
 import { usePlatform } from "@/context/PlatformContext";
 import SkeletonLoader from "./components/SkeletonLoader";
 import ErrorState from "@/components/shared/ErrorState";
-import { ServerSelectionPrompt, ServerSelectorView, useServerSelection } from "@/components/shared/ServerSelector";
+import { ServerSelectorView, useServerSelection } from "@/components/shared/ServerSelector";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -258,6 +258,7 @@ const DeployRepository: React.FC = () => {
                 });
             } else {
                 result = await initializeFromRepo(decoded.owner, decoded.repo, force, {
+                    provider: decoded.provider,
                     branch: branch ?? decoded.branch,
                     projectId: projectId ?? decoded.projectId,
                     serverId: config.serverId,
@@ -372,6 +373,7 @@ const DeployRepository: React.FC = () => {
                         <div className="mt-5 space-y-5">
                             <div>
                                 <RepositoryBranchSelect
+                                    provider={config.gitProvider}
                                     owner={config.owner}
                                     repo={config.repo}
                                     serverId={config.serverId}
@@ -469,9 +471,14 @@ const DeployRepository: React.FC = () => {
         </>
     );
 
+    const firstDeployment = !config.projectId || (decodedForTarget?.kind === "project" && savedTargetState === "none");
+    const reviewDestination = firstDeployment && !isConfigEdit && config.deployTarget !== "cluster" &&
+        !serverSelection.readOnly
+        ? serverSelection
+        : undefined;
+
     return (
         <PageContainer>
-                <ServerSelectionPrompt selection={serverSelection} />
                 {/* Destination settings share the page's normal content/sidebar layout. */}
                 {step === "target" && (
                     <DeployTargetStep
@@ -512,6 +519,7 @@ const DeployRepository: React.FC = () => {
                                         : t.widgets.shared.serverSelector.selectServer
                                 )}
                                 onEdit={() => setStep("target")}
+                                editLabel={reviewDestination ? t.billing.workspaces.choose : undefined}
                             />
                             {serverSelection.error && <p role="alert" className="text-sm text-danger">{serverSelection.error}</p>}
 
@@ -522,7 +530,10 @@ const DeployRepository: React.FC = () => {
                             <ConfigDiagnostics />
                             {deploymentSections}
                         </div>
-                        <Sidebar destinationReady={(config.deployTarget === "cluster" && !!config.projectId) || serverSelection.ready} />
+                        <Sidebar
+                            destinationReady={(config.deployTarget === "cluster" && !!config.projectId) || serverSelection.ready}
+                            reviewDestination={reviewDestination}
+                        />
                     </div>
                 )}
         </PageContainer>

@@ -53,6 +53,13 @@ const row = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("service runtime replica configuration", () => {
+  it("replays the frozen service count even after the saved configuration changes", () => {
+    const config = (service: object) => createServiceRuntimeConfig({ project: project as never,
+      dep: { id: "restore", meta: { composeServices: [{ name: "api", ...service }] } } as never,
+      service: row({ name: "api", replicas: 5 }) as never, image: "app:stable", environment: {} });
+    expect(config({ replicas: 2 }).replicas).toBe(2);
+    expect(config({}).replicas).toBeUndefined();
+  });
   it("passes explicit counts and leaves legacy Swarm services inheriting their cluster count", () => {
     const config = (replicas?: number) => createServiceRuntimeConfig({ project: project as never, dep: { id: "deploy" } as never,
       service: row({ replicas }) as never, image: "app:stable", environment: {} });

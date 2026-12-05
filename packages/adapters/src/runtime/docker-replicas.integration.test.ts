@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DockerRuntime } from "./docker";
@@ -27,7 +28,7 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
       (row) => row.Labels[REPLICA_INDEX_LABEL] && row.Labels[REPLICA_INDEX_LABEL] !== "0",
     );
   async function request(count = 1, hostname = "api") {
-    const id = (await instances())[0]?.Id;
+    const id = (await instances()).find((member) => member.State === "running")?.Id;
     if (!id) throw new Error("No test application instance");
     const exec = await runtime.docker.getContainer(id).exec({
       Cmd: [
@@ -57,15 +58,21 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
   beforeAll(async () => {
     runtime = await DockerRuntime.create({ dockerSocketPath: socket });
     // Same OpenResty version as the production Edge; no custom app entrypoint.
-    setDefaultEdgeImage("openresty/openresty:1.27.1.1-alpine");
-    await runtime.pullImage("node:24-bookworm");
+    const edgeDockerfile = readFileSync(
+      new URL("../../../../apps/edge/Dockerfile", import.meta.url),
+      "utf8",
+    );
+    const baseImage = /^FROM (openresty\/openresty:\S+)/m.exec(edgeDockerfile)?.[1];
+    if (!baseImage) throw new Error("Expected the pinned OpenResty base in the edge Dockerfile");
+    setDefaultEdgeImage(baseImage);
+    await runtime.pullImage("node:24-bookworm-slim");
     group = await runtime.ensureServiceGroup({ projectId, deploymentId: "first", slug: projectId });
     config = {
       projectId,
       deploymentId: "first",
       slug: projectId,
       serviceName: "api",
-      image: "node:24-bookworm",
+      image: "node:24-bookworm-slim",
       replicas: 3,
       ports: [],
       advanced: { expose: ["8080/tcp"] },
@@ -104,7 +111,7 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
       expect.objectContaining({ containerId: ref, status: "running", serviceName: "api" }),
     ]);
     expect((await runtime.listAllContainers()).find((row) => row.id === ref)?.image).toBe(
-      "node:24-bookworm",
+      "node:24-bookworm-slim",
     );
     expect(await runtime.readinessTargets(ref)).toHaveLength(3);
   });
@@ -112,11 +119,46 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
     const rows = await instances();
     await runtime.docker.getContainer(rows[1]!.Id).stop();
     expect(await runtime.status(ref)).toMatchObject({ desired: 3, ready: 2 });
-    expect(new Set((await request(9)).map((row) => row.id)).size).toBe(2);
+    await expect
+      .poll(async () => new Set((await request(9)).map((row) => row.id)).size, { timeout: 10_000 })
+      .toBe(2);
     await runtime.start(ref);
     expect(await runtime.status(ref)).toMatchObject({ ready: 3 });
-    expect(new Set((await request(12)).map((row) => row.id)).size).toBe(3);
+    await expect
+      .poll(async () => new Set((await request(12)).map((row) => row.id)).size, { timeout: 10_000 })
+      .toBe(3);
   }, 30_000);
+  it("follows a member whose network address changes without restarting the gateway", async () => {
+    const member = (await instances())[1]!;
+    const network = runtime.docker.getNetwork(group.id);
+    const address = async () =>
+      Object.values(
+        (await runtime.docker.getContainer(member.Id).inspect()).NetworkSettings.Networks,
+      )[0]?.IPAddress;
+    const before = await address();
+    // Keep an endpoint on the bridge so reconnecting the member can receive a new address.
+    const holder = await runtime.docker.createContainer({
+      Image: config.image,
+      Cmd: ["sleep", "60"],
+      Labels: { "openship.project": projectId },
+      HostConfig: { NetworkMode: "bridge" },
+    });
+    try {
+      await holder.start();
+      await network.disconnect({ Container: member.Id });
+      await network.connect({ Container: holder.id });
+      await network.connect({ Container: member.Id });
+      expect(await address()).not.toBe(before);
+      await expect
+        .poll(async () => new Set((await request(12)).map((row) => row.id)).size, {
+          timeout: 15_000,
+        })
+        .toBe(3);
+    } finally {
+      await holder.remove({ force: true });
+    }
+  }, 30_000);
+
   it("applies environment changes to every instance while keeping the workload identity", async () => {
     const callbacks: string[] = [];
     await runtime.applyEnvironment(
@@ -222,6 +264,13 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
     }
   });
   it("rechecks ownership, refuses unsupported runtimes and cancels before creation", async () => {
+    const owner = { projectId, deploymentId: "first" };
+    expect(await runtime.findOwnedDeploymentContainer(ref, owner)).toBe(ref);
+    const anchor = (await inventory()).find((row) => row.Labels[REPLICA_INDEX_LABEL] === "0")!;
+    expect(await runtime.findOwnedDeploymentContainer(anchor.Id, owner)).toBe(ref);
+    await expect(
+      runtime.findOwnedDeploymentContainer(ref, { ...owner, projectId: "other" }),
+    ).rejects.toThrow(/different workload/);
     const denied = new DockerReplicas({ supports: () => false } as unknown as DockerRuntime);
     await expect(denied.members(ref)).rejects.toMatchObject({
       code: "WORKLOAD_REPLICAS_UNSUPPORTED",

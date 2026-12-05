@@ -77,6 +77,7 @@ export const ServiceSchema = Type.Object({
   ]),
   rootDirectory: nullableString,
   installCommand: nullableString,
+  runtimeInstallCommand: Type.Optional(nullableString),
   buildCommand: nullableString,
   startCommand: nullableString,
   outputDirectory: nullableString,

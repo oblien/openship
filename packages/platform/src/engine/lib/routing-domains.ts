@@ -494,9 +494,8 @@ export function resolveServiceRouteEndpoints(opts: {
   return endpoints;
 }
 
-export function buildServiceRouteDomains(opts: {
+interface ServiceRouteContext {
   project: Project;
-  service: Service;
   runtimeName: string;
   /** Cloud certificates belong to the provider, independently of the runtime. */
   certificateManagement?: SslProvider["certificateManagement"];
@@ -508,7 +507,15 @@ export function buildServiceRouteDomains(opts: {
    *  the edit/delete reconcile path, which registers routes but provisions no
    *  SSL — the SSL step runs on the deploy path, which always supplies it. */
   domainByHostname?: Map<string, Domain>;
-}): PlannedRouteDomain[] {
+}
+
+export function planEnabledServiceRoutes(services: readonly Service[], context: ServiceRouteContext) {
+  return services.filter((service) => service.enabled).flatMap((service) =>
+    buildServiceRouteDomains({ ...context, service }).map((route) => ({ service, route })),
+  );
+}
+
+export function buildServiceRouteDomains(opts: ServiceRouteContext & { service: Service }): PlannedRouteDomain[] {
   const { project, service, runtimeName, usesManagedRouting } = opts;
   if (!service.exposed) return [];
 
@@ -663,15 +670,7 @@ export function serviceDomainRowsToEnsure(service: Service): Array<{
  * null). Callers that only touch the primary domain keep using this; the deploy
  * loop and edit reconcile use buildServiceRouteDomains for the full set.
  */
-export function buildServiceRouteDomain(opts: {
-  project: Project;
-  service: Service;
-  runtimeName: string;
-  /** Cloud certificates belong to the provider, independently of the runtime. */
-  certificateManagement?: SslProvider["certificateManagement"];
-  usesManagedRouting: boolean;
-  domainByHostname?: Map<string, Domain>;
-}): PlannedRouteDomain | null {
+export function buildServiceRouteDomain(opts: ServiceRouteContext & { service: Service }): PlannedRouteDomain | null {
   return buildServiceRouteDomains(opts)[0] ?? null;
 }
 

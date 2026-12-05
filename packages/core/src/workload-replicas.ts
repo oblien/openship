@@ -54,10 +54,23 @@ export function readComposeReplicas(
   return count;
 }
 
-/** Normalize private ports once for both Compose import paths. */
+function exposedPortRange(entry: string) {
+  const match = /^(\d+)(?:-(\d+))?(?:\/(tcp|udp))?$/.exec(entry);
+  const first = Number(match?.[1]);
+  const last = Number(match?.[2] ?? match?.[1]);
+  if (!match || first < 1 || last > 65535 || last < first)
+    throw new AppError(
+      "Compose expose requires a valid TCP or UDP port or range.",
+      422,
+      "COMPOSE_PORT_INVALID",
+    );
+  return { first, last, protocol: match[3] ?? "tcp" };
+}
+
+/** Keep ranges compact in the Compose review and persisted service configuration. */
 export function readComposeExposedPorts(
   value: unknown,
-  interpolate = (value: string) => value,
+  interpolate = (entry: string) => entry,
 ): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value))
@@ -66,20 +79,27 @@ export function readComposeExposedPorts(
       422,
       "COMPOSE_PORT_INVALID",
     );
+  const ports = value.map((entry) => {
+    const { first, last, protocol } = exposedPortRange(interpolate(String(entry)));
+    return first === last ? `${first}/${protocol}` : `${first}-${last}/${protocol}`;
+  });
+  return [...new Set(ports)];
+}
+
+/** Only a replicated workload needs a proxy listener for every distinct port. */
+export function replicaGatewayPorts(entries: readonly string[]): string[] {
   const ports = new Set<string>();
-  for (const entry of value) {
-    const match = /^(\d+)(?:-(\d+))?(?:\/(tcp|udp))?$/.exec(interpolate(String(entry)));
-    const first = Number(match?.[1]),
-      last = Number(match?.[2] ?? match?.[1]);
-    if (!match || first < 1 || last > 65535 || last < first || last - first >= 128)
-      throw new AppError(
-        "Compose expose requires valid TCP or UDP ports (at most 128).",
-        422,
-        "COMPOSE_PORT_INVALID",
-      );
-    for (let port = first; port <= last; port++) ports.add(`${port}/${match[3] ?? "tcp"}`);
-    if (ports.size > 128)
-      throw new AppError("At most 128 internal ports are supported.", 422, "COMPOSE_PORT_INVALID");
+  for (const entry of entries) {
+    const { first, last, protocol } = exposedPortRange(entry);
+    for (let port = first; port <= last; port++) {
+      ports.add(`${port}/${protocol}`);
+      if (ports.size > 128)
+        throw new AppError(
+          "A replica gateway supports at most 128 distinct ports.",
+          422,
+          "WORKLOAD_REPLICAS_UNSUPPORTED",
+        );
+    }
   }
   return [...ports];
 }

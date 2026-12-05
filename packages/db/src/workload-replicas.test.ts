@@ -15,7 +15,7 @@ describe("replica configuration persistence", () => {
         "CREATE TABLE project (id text PRIMARY KEY); CREATE TABLE service (id text PRIMARY KEY); INSERT INTO project VALUES ('old'); INSERT INTO service VALUES ('old');",
       );
       await db.exec(
-        await readFile(new URL("../drizzle/0233_workload_replicas.sql", import.meta.url), "utf8"),
+        await readFile(new URL("../drizzle/0247_workload_replicas.sql", import.meta.url), "utf8"),
       );
       expect((await db.query("SELECT replicas FROM project")).rows).toEqual([{ replicas: 1 }]);
       expect((await db.query("SELECT replicas FROM service")).rows).toEqual([{ replicas: null }]);
@@ -72,39 +72,42 @@ describe("replica configuration persistence", () => {
         name: "api",
         image: "app:stable",
       });
+      const deploy = {
+        projectId: project.id,
+        organizationId: "org",
+        branch: "main",
+        trigger: "configuration",
+        status: "queued",
+      };
+      const active = await repos.deployment.create({ ...deploy, status: "ready" });
+      await repos.project.update(project.id, { activeDeploymentId: active!.id });
+      const live = await repos.project.findById(project.id);
       const request = {
         replicas: 3,
-        expectedProjectUpdatedAt: project.updatedAt,
-        expectedActiveDeploymentId: null,
+        expectedProjectUpdatedAt: live!.updatedAt,
+        expectedActiveDeploymentId: active!.id,
       };
-      expect(
-        await repos.project.updateWorkloadReplicas(project.id, {
-          ...request,
-          serviceId: foreign.id,
-          expectedServiceUpdatedAt: foreign.updatedAt,
-        }),
-      ).toBe(false);
-      expect(
-        await repos.project.updateWorkloadReplicas(project.id, {
-          ...request,
-          serviceId: service.id,
-          expectedServiceUpdatedAt: new Date(0),
-        }),
-      ).toBe(false);
-      expect(
-        await repos.project.updateWorkloadReplicas(project.id, {
-          ...request,
-          serviceId: service.id,
-          expectedServiceUpdatedAt: service.updatedAt,
-        }),
-      ).toBe(true);
+      const admit = (target?: { id: string; name: string; expectedUpdatedAt: Date }) =>
+        repos.deployment.create(deploy, undefined, undefined, { ...request, service: target });
+      await expect(
+        admit({ ...foreign, expectedUpdatedAt: foreign.updatedAt }),
+      ).rejects.toMatchObject({ code: "WORKLOAD_SCALING_CONFLICT" });
+      await expect(admit({ ...service, expectedUpdatedAt: new Date(0) })).rejects.toMatchObject({
+        code: "WORKLOAD_SCALING_CONFLICT",
+      });
+      expect((await repos.service.findById(service.id))?.replicas).toBeNull();
+      const accepted = await admit({ ...service, expectedUpdatedAt: service.updatedAt });
+      expect(await repos.deployment.findBuildSessionByDeploymentId(accepted!.id)).toMatchObject({
+        status: "queued",
+      });
       expect((await repos.service.findById(service.id))?.replicas).toBe(3);
       expect((await repos.service.findById(foreign.id))?.replicas).toBeNull();
-      expect(await repos.project.updateWorkloadReplicas(project.id, request)).toBe(true);
+      // An overlapping application scale cannot persist its count without winning admission.
+      expect(await admit()).toBeUndefined();
+      expect((await repos.project.findById(project.id))?.replicas).toBe(1);
+      await repos.deployment.updateStatus(accepted!.id, "ready");
+      expect(await admit()).toBeDefined();
       expect((await repos.project.findById(project.id))?.replicas).toBe(3);
-      expect(
-        await repos.project.updateWorkloadReplicas(project.id, { ...request, replicas: 4 }),
-      ).toBe(false);
     } finally {
       await connection.close();
       encryption.close();

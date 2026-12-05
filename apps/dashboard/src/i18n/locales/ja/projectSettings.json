@@ -488,6 +488,9 @@
       "composeOther": "{count} compose サービス",
       "both": "{subApps} と {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Compose ファイルとプロジェクトのビルド設定を編集します。変更は次回のデプロイ時に反映されます。"
+    },
     "runtime": {
       "title": "ランタイム設定",
       "description": "ここで設定を保存します。変更は次回のデプロイ時に反映されます。",
@@ -610,14 +613,14 @@
   },
   "git": {
     "connectFirst": {
-      "title": "先に GitHub を接続してください",
-      "description": "GitHub アカウントを連携して、リポジトリをこのプロジェクトに接続します。",
+      "title": "先に {provider} を接続してください",
+      "description": "{provider} アカウントを連携して、リポジトリをこのプロジェクトに接続します。",
       "connecting": "接続中…",
-      "connect": "GitHub を接続"
+      "connect": "{provider} を接続"
     },
     "link": {
       "title": "リポジトリをリンク",
-      "description": "GitHub リポジトリを接続して、webhook でトリガーされるデプロイを有効にします。",
+      "description": "{provider} リポジトリを接続して、webhook でトリガーされるデプロイを有効にします。",
       "select": "リポジトリを選択"
     },
     "picker": {
@@ -1078,6 +1081,7 @@
       "publishFailed": "ドメインは保存されましたが、デプロイが開始されませんでした — 再デプロイして公開してください。"
     },
     "edge": {
+      "staleUpstream": "エッジルーティングの更新が必要です",
       "setUp": "エッジを設定",
       "ready": "エッジ準備完了",
       "checking": "エッジを確認中…",

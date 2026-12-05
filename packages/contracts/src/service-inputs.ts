@@ -15,7 +15,7 @@
  */
 
 import { Type, type Static } from "@sinclair/typebox";
-import { PublicEndpointInput } from "./deployment-inputs";
+import { ComposeBuildTargetSchema, PublicEndpointInput } from "./deployment-inputs";
 import { EnvironmentScopeSchema } from "./environment-scope";
 import { WorkloadReplicaCountSchema } from "./workload-scaling";
 import {
@@ -89,7 +89,7 @@ const GpuRequestSchema = Type.Object(
  */
 const AdvancedSchema = Type.Object(
   {
-    expose: Type.Optional(Type.Union([Type.Array(Type.String({ pattern: "^[0-9]{1,5}/(tcp|udp)$" }), { maxItems: 128 }), Type.Null()])),
+    expose: Type.Optional(Type.Union([Type.Array(Type.String({ pattern: "^[0-9]{1,5}(-[0-9]{1,5})?/(tcp|udp)$" })), Type.Null()])),
     // Each key is nullable because `advanced` is MERGED on update, not replaced
     // (see mergeAdvanced in service.service.ts): omitting a key means "leave it
     // alone" so a partial caller can't wipe the rest of the blob, which makes an
@@ -185,6 +185,7 @@ const AdvancedSchema = Type.Object(
      *  project network. Free-form here (normalized + collision-checked by
      *  validateServiceAlias); `null`/`""` clears it. */
     alias: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])),
+    buildTarget: Type.Optional(ComposeBuildTargetSchema),
     /**
      * Shared network / PID namespace (compose `network_mode` / `pid`) — the
      * compose file owns these, so they are here to be ROUND-TRIPPED, not authored:
@@ -360,7 +361,10 @@ export const UpdateServiceBody = Type.Object(
  *
  * `services: []` is left to the handler, which rejects it with its own message.
  */
-export const SyncServicesBody = Type.Object({
+const ComposeSourceSyncBody = Type.Object({
+  changed: Type.Optional(Type.Never()),
+  removed: Type.Optional(Type.Never()),
+  expected: Type.Optional(Type.Never()),
   services: Type.Array(
     Type.Object(
       {
@@ -414,7 +418,7 @@ export const SyncServicesBody = Type.Object({
         ),
         advanced: Type.Optional(
           Type.Object(
-            {},
+            { buildTarget: Type.Optional(ComposeBuildTargetSchema) },
             {
               additionalProperties: true,
               description: "Extended compose block stored as-is (healthcheck, files, ...).",
@@ -459,6 +463,18 @@ export const SyncServicesBody = Type.Object({
   ),
 });
 
+export const ComposeSettingsChangesBody = Type.Object({
+  changed: Type.Array(ComposeSourceSyncBody.properties.services.items),
+  removed: Type.Array(Type.String({ minLength: 1 }), { uniqueItems: true }),
+  expected: Type.Record(Type.String(), Type.String({ minLength: 1 }), {
+    description: "Updated-at timestamps keyed by service ID for every existing service being edited or retired. New services have no entry.",
+  }),
+}, { additionalProperties: false });
+
+// Require a distinct payload so older servers cannot treat a partial settings
+// save as a complete source inventory and archive the omitted services.
+export const SyncServicesBody = Type.Union([ComposeSourceSyncBody, ComposeSettingsChangesBody]);
+
 export const SetServiceEnvVarsBody = Type.Object(
   {
     environment: EnvironmentScopeSchema,
@@ -480,5 +496,6 @@ export const SetServiceEnvVarsBody = Type.Object(
 
 export type TCreateServiceBody = Static<typeof CreateServiceBody>;
 export type TUpdateServiceBody = Static<typeof UpdateServiceBody>;
-export type TSyncServicesBody = Static<typeof SyncServicesBody>;
+export type TSyncServicesBody = Static<typeof ComposeSourceSyncBody>;
+export type TComposeSettingsChangesBody = Static<typeof ComposeSettingsChangesBody>;
 export type TSetServiceEnvVarsBody = Static<typeof SetServiceEnvVarsBody>;
