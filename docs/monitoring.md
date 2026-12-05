@@ -310,10 +310,10 @@ and optionally `OPENSHIP_EDGE_REAL_IP_HEADER`. Settings are read on the next rou
 Only IP literals and CIDRs with valid addresses and prefix lengths are accepted; malformed
 entries are dropped instead of making nginx reject every routing update.
 
-On the containerized edge, the trusted proxies are written to
-`sites-enabled/_openship-real-ip.conf`, because the image's `nginx.conf` is baked. There,
-`OPENSHIP_EDGE_REAL_IP_HEADER` is not applied: the baked config already sets
-`real_ip_header`, and nginx allows only one per scope. A tunnel connector on the same host
+On the containerized edge, the complete real-IP configuration is written to
+`sites-enabled/_openship-real-ip.conf`, because the image's `nginx.conf` is baked. This
+lets `OPENSHIP_EDGE_REAL_IP_HEADER` and the trusted proxy list take effect at the next
+routing change without rebuilding the edge image. A tunnel connector on the same host
 that forwards Cloudflare traffic still sends `CF-Connecting-IP`, so trusting its address is
 enough.
 
