@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "Service",
+    "serviceDescription": "Deploy an app, worker or service on this project's server.",
+    "database": "Database",
+    "databaseDescription": "PostgreSQL or Redis on a cluster, with replication and backups.",
+    "sharedFiles": "Shared files",
+    "sharedFilesDescription": "A shared folder for every application instance.",
+    "addResource": "Add resource",
+    "closeAddResource": "Close add resource",
+    "chooseResource": "Choose what to add to this project."
+  },
+  "placement": {
+    "loadingMigration": "Loading migration…",
+    "duplicateService": "Duplicate {name}",
+    "duplicateEnvironment": "Duplicate environment",
+    "moveEnvironment": "Move environment",
+    "production": "Production"
+  },
+  "scalingSetup": {
+    "unavailable": "Scaling is unavailable on this instance.",
+    "readinessChanged": "Scaling readiness changed. Refresh setup before continuing."
+  }
+}
