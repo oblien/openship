@@ -83,9 +83,8 @@ import {
   type EdgePages,
 } from "@repo/core";
 import {
-  EDGE_CONTAINER_REAL_IP_CONF_NAME,
   cloudEdgeRealIpConf,
-  edgeContainerRealIpConf,
+  edgeContainerRealIpFiles,
   isCloudFrontedHost,
 } from "./edge-real-ip";
 import { EDGE_UPSTREAM_DOWN_HANDLER, EDGE_UPSTREAM_DOWN_LOCATION_NAME } from "./edge-upstream-down";
@@ -3526,24 +3525,28 @@ ${serveLocation}
       // Stage operator trust with the candidate config, but retain the previous
       // include if publishing, validation or reload fails. Recovery callers use
       // reloadConfig directly so they never regenerate the rejected candidate.
-      const path = join(this.sitesDir, EDGE_CONTAINER_REAL_IP_CONF_NAME);
-      const previous = await this._captureFile(path);
-      const content = edgeContainerRealIpConf();
-      const changed = previous.content !== content;
+      const published: { path: string; previous: FileSnapshot }[] = [];
       try {
-        if (changed) await this._writeFile(path, content);
+        for (const [name, content] of edgeContainerRealIpFiles()) {
+          const path = join(this.sitesDir, name);
+          const previous = await this._captureFile(path);
+          if ((previous.content ?? "") === content) continue;
+          published.push({ path, previous });
+          await this._writeFile(path, content);
+        }
         await this.reloadConfig(opts);
       } catch (error) {
-        if (changed) {
+        const failures: string[] = [];
+        for (const { path, previous } of published.reverse()) {
           try {
             await this._restoreFile(path, previous);
           } catch (restoreError) {
             observeCaughtError(restoreError, "adapters/infra/nginx");
-            throw new ConfigRollbackError(
-              `${safeErrorMessage(error)}; rollback failed: ${safeErrorMessage(restoreError)}`,
-              { cause: error },
-            );
+            failures.push(safeErrorMessage(restoreError));
           }
+        }
+        if (failures.length) {
+          throw new ConfigRollbackError(`${safeErrorMessage(error)}; rollback failed: ${failures.join("; ")}`, { cause: error });
         }
         throw error;
       }

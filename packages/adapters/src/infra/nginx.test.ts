@@ -3814,7 +3814,9 @@ describe("isAcmePortBindFailure", () => {
  */
 describe("operator-trusted proxies on a container edge", () => {
   const INCLUDE = `${SITES}/_openship-real-ip.conf`;
+  const POLICY = `${SITES}/_openship-real-ip.inc`;
   afterEach(() => {
+    delete process.env.OPENSHIP_EDGE_REAL_IP_HEADER;
     delete process.env.OPENSHIP_EDGE_TRUSTED_PROXIES;
   });
 
@@ -3838,6 +3840,28 @@ describe("operator-trusted proxies on a container edge", () => {
     delete process.env.OPENSHIP_EDGE_TRUSTED_PROXIES;
     await nginx.registerRoute({ ...PROXY, domain: "other.example.com" });
     expect(files.get(INCLUDE)).not.toContain("set_real_ip_from");
+    expect(files.get(POLICY)).toContain("real_ip_header CF-Connecting-IP;");
+  });
+
+  test("restores the proxy list and header when changing the header and trust list fails validation", async () => {
+    const opts: FakeOpts = { provider: { containerEdge: true } };
+    const { nginx, files } = setup(opts);
+    await nginx.registerRoute(PROXY);
+    const proxies = `${SITES}/_openship-real-ip.proxies`;
+    const previous = [files.get(INCLUDE), files.get(POLICY), files.get(proxies)];
+
+    process.env.OPENSHIP_EDGE_REAL_IP_HEADER = "X-Forwarded-For";
+    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "192.0.2.1";
+    opts.failReload = true;
+    await expect(nginx.registerRoute({ ...PROXY, domain: "other.example.com" })).rejects.toThrow();
+    expect([files.get(INCLUDE), files.get(POLICY), files.get(proxies)]).toEqual(previous);
+
+    opts.failReload = false;
+    await nginx.registerRoute(PROXY);
+    expect(files.get(proxies)).toContain("set_real_ip_from 192.0.2.1;");
+    expect(files.get(INCLUDE)).not.toContain("set_real_ip_from");
+    expect(files.get(POLICY)).toContain("real_ip_header X-Forwarded-For;");
+    expect(files.get(POLICY)).not.toContain("set_real_ip_from 192.0.2.1;");
   });
 
   test("are left to the bare edge's own include there", async () => {

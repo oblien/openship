@@ -65,6 +65,8 @@ import { SYSTEM } from "@repo/core";
 import { isIP } from "node:net";
 import { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from "./cloudflare-ips.generated";
 
+export const DEFAULT_EDGE_REAL_IP_HEADER = "CF-Connecting-IP";
+
 /** Filename of the generated real-ip include, inside the OpenResty conf dir. */
 export const EDGE_REAL_IP_CONF_NAME = "openship-real-ip.conf";
 
@@ -83,7 +85,7 @@ export function edgeRealIpHeader(): string {
   // an env var is a lower bar than a socket, but it is still not a place to concatenate
   // unvalidated text into nginx config.
   if (raw && /^[A-Za-z0-9-]{1,64}$/.test(raw)) return raw;
-  return "CF-Connecting-IP";
+  return DEFAULT_EDGE_REAL_IP_HEADER;
 }
 
 /**
@@ -116,13 +118,10 @@ export function edgeTrustedProxies(): string[] {
 /**
  * The complete real-ip config block.
  *
- * Same text on the containerized edge (inlined into the baked `http {}`) and on a
- * bare/remote box (written to the include file), because a box that recovers client
- * addresses on one install path and not the other has two different rate limiters.
+ * The container publishes operator proxies separately for compatibility with older images.
  */
-export function edgeRealIpConf(): string {
-  const header = edgeRealIpHeader();
-  const extra = edgeTrustedProxies();
+export function edgeRealIpConf(header = edgeRealIpHeader(), extra = edgeTrustedProxies()): string {
+  const cloudflareHeader = header.toLowerCase() === DEFAULT_EDGE_REAL_IP_HEADER.toLowerCase();
 
   const lines: string[] = [
     "# Openship — recover the real client address from a trusted front proxy.",
@@ -142,7 +141,7 @@ export function edgeRealIpConf(): string {
     `# socket, which a client cannot forge.`,
     "#",
     `# The header is ${header}.`,
-    ...(header.toLowerCase() === "cf-connecting-ip"
+    ...(cloudflareHeader
       ? [
           "# Cloudflare OVERWRITES CF-Connecting-IP, so its value holds nothing the client",
           "# supplied. It deliberately is NOT X-Forwarded-For: Cloudflare APPENDS to that",
@@ -164,49 +163,44 @@ export function edgeRealIpConf(): string {
     "# the left-hand entries are whatever the client sent.",
     "real_ip_recursive on;",
     "",
-    `# Cloudflare's published edge ranges (${CLOUDFLARE_IPV4.length} v4 + ${CLOUDFLARE_IPV6.length} v6).`,
-    "# Trusted unconditionally, which is safe by construction: on a box that is not behind",
-    "# Cloudflare no peer ever matches, so every line here is inert. Refresh with",
-    "# `bun run update:cloudflare-ips`.",
-    ...CLOUDFLARE_IPV4.map((c) => `set_real_ip_from ${c};`),
-    ...CLOUDFLARE_IPV6.map((c) => `set_real_ip_from ${c};`),
+    // Only grant implicit Cloudflare trust for the header Cloudflare overwrites.
+    // An operator selecting another header must declare the proxies that supply it.
+    ...(cloudflareHeader ? [
+      `# Cloudflare's published edge ranges (${CLOUDFLARE_IPV4.length} v4 + ${CLOUDFLARE_IPV6.length} v6).`,
+      ...[...CLOUDFLARE_IPV4, ...CLOUDFLARE_IPV6].map((cidr) => `set_real_ip_from ${cidr};`),
+    ] : []),
   ];
 
-  if (extra.length > 0) {
-    lines.push(
-      "",
-      "# Operator-declared proxies (OPENSHIP_EDGE_TRUSTED_PROXIES). Each of these can set",
-      "# the header above and be believed, so keep the list to hosts you control.",
-      ...extra.map((c) => `set_real_ip_from ${c};`),
-    );
-  }
-
+  if (extra.length) lines.push(operatorProxyDirectives(extra));
   return lines.join("\n") + "\n";
 }
 
-/**
- * Filename of the operator real-ip include on the CONTAINERIZED edge.
- *
- * That edge's `nginx.conf` is baked into the image, where {@link edgeRealIpConf} was
- * rendered at build time with no operator env, so `OPENSHIP_EDGE_TRUSTED_PROXIES`
- * never reached it. The only directory the api can write is the bind-mounted
- * sites-enabled, which the baked `http {}` already includes. The leading `_` keeps the
- * file out of the route namespace, like `_default.conf` and `_management.conf`.
- */
-export const EDGE_CONTAINER_REAL_IP_CONF_NAME = "_openship-real-ip.conf";
+function operatorProxyDirectives(proxies: string[]): string {
+  return [
+    "# Operator-declared front proxies (OPENSHIP_EDGE_TRUSTED_PROXIES).",
+    ...proxies.map((cidr) => `set_real_ip_from ${cidr};`),
+  ].join("\n");
+}
 
-/**
- * The runtime real-ip block for the containerized edge.
- *
- * The baked image loads this file from its `sites-enabled/*.conf` glob. Keeping the
- * whole block here lets the API apply the operator's header and trusted-proxy settings
- * at runtime; nginx's realip directives are set once, in this include.
- *
- * Written on every apply, so removing an env var updates the effective config instead
- * of leaving the previous header or trust list behind.
- */
-export function edgeContainerRealIpConf(): string {
-  return edgeRealIpConf();
+// All image versions read *.conf. A legacy image always uses CF-Connecting-IP.
+export const EDGE_CONTAINER_REAL_IP_CONF_NAME = "_openship-real-ip.conf";
+export const EDGE_CONTAINER_REAL_IP_PROXIES_NAME = "_openship-real-ip.proxies";
+export const EDGE_CONTAINER_REAL_IP_POLICY_NAME = "_openship-real-ip.inc";
+// Exact-name glob, so read-only preflight can validate a legacy mount before first boot.
+export const EDGE_CONTAINER_REAL_IP_POLICY_GLOB = EDGE_CONTAINER_REAL_IP_POLICY_NAME.replace("_", "[_]");
+
+export function edgeContainerRealIpFiles() {
+  const header = edgeRealIpHeader();
+  const customHeader = header.toLowerCase() !== DEFAULT_EDGE_REAL_IP_HEADER.toLowerCase();
+  const proxies = operatorProxyDirectives(edgeTrustedProxies()) + "\n";
+  // Only new images have this alias into sites-enabled. An old image must never
+  // trust a proxy for CF-Connecting-IP when it only vouches for a different header.
+  const customProxies = `include openship-real-ip/${EDGE_CONTAINER_REAL_IP_PROXIES_NAME.replace("_", "[_]")};\n`;
+  return [
+    [EDGE_CONTAINER_REAL_IP_PROXIES_NAME, customHeader ? proxies : ""],
+    [EDGE_CONTAINER_REAL_IP_POLICY_NAME, edgeRealIpConf(header, [])],
+    [EDGE_CONTAINER_REAL_IP_CONF_NAME, customHeader ? customProxies : proxies],
+  ] as const;
 }
 
 /**

@@ -310,15 +310,17 @@ and optionally `OPENSHIP_EDGE_REAL_IP_HEADER`. Settings are read on the next rou
 Only IP literals and CIDRs with valid addresses and prefix lengths are accepted; malformed
 entries are dropped instead of making nginx reject every routing update.
 
-On the containerized edge, the complete real-IP configuration is written to
-`sites-enabled/_openship-real-ip.conf`, because the image's `nginx.conf` is baked. This
-lets `OPENSHIP_EDGE_REAL_IP_HEADER` and the trusted proxy list take effect at the next
-routing change without rebuilding the edge image. A tunnel connector on the same host
-that forwards Cloudflare traffic still sends `CF-Connecting-IP`, so trusting its address is
-enough.
+On the containerized edge, the API publishes the proxy list and header policy in
+`sites-enabled`. Older images keep their baked header and ignore proxy grants meant
+for a different header.
+A fresh edge starts with `CF-Connecting-IP` and Cloudflare's published ranges. For a
+custom header, explicitly list the proxies that supply it. A custom header and its
+trust list take effect when routing is reapplied. Restarting the edge preserves the
+last applied policy. To restore the default before downgrading the API, unset the
+override and reapply routing.
 
-The containerized edge updates this shared include under the routing configuration lock.
-If publication or reload fails, it restores the previous include before recovering the route;
+The containerized edge updates the shared files under the routing configuration lock.
+If publication or reload fails, it restores the previous files before recovering the route;
 recovery does not reapply the rejected settings. If restoration itself fails, the operation
 reports the rollback failure and does not reload a partially restored configuration.
 
