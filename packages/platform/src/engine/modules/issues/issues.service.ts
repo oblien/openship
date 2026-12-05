@@ -1,5 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { SYSTEM, currentMailCertificateHealth, mailHostname } from "@repo/core";
+import { SYSTEM, currentMailCertificateHealth, mailHostname, withTimeout } from "@repo/core";
 /**
  * @module issues
  *
@@ -425,6 +425,9 @@ async function canSeeInfra(ctx: RequestContext): Promise<boolean> {
   });
 }
 
+/** Upper bound for building the open issues feed (sources + permission checks). */
+const OPEN_ISSUES_DEADLINE_MS = 12_000;
+
 /**
  * Every open issue in the caller's organization, worst first.
  *
@@ -439,9 +442,18 @@ export async function listOrganizationIssues(
 ): Promise<{ issues: SystemIssue[]; counts: IssueCounts }> {
   const organizationId = ctx.organizationId;
   const status = opts.status ?? "open";
-  const infra = await canSeeInfra(ctx);
+  // One deadline covers the open feed's source reads and per-row permission checks:
+  // a source that never settles must not hold /issues (and its summary) open forever.
+  // Timed-out sources are reported and left out; permission checks fail closed.
+  const deadline = Date.now() + OPEN_ISSUES_DEADLINE_MS;
+  const bounded = async <T>(work: Promise<T>, fallback: T, label: string): Promise<T> => {
+    try { return await withTimeout(work, Math.max(1, deadline - Date.now()), label); }
+    catch (diagnosticFailure) { observeCaughtError(diagnosticFailure, "platform/engine/modules/issues/issues.service"); return fallback; }
+  };
+  const infra = status === "open" ? await bounded(canSeeInfra(ctx), false, "Issue server permission timed out") : await canSeeInfra(ctx);
   const restricted = !!ctx.tokenScope || ctx.role === "restricted";
-  const visible = (resourceType: "project" | "server" | "mail_server", resourceId: string) => !restricted || checkPermissionOnResource({ ...ctx, scopeMode: "fixed" }, { resourceType, resourceId, action: "read" });
+  const check = (resourceType: "project" | "server" | "mail_server", resourceId: string) => checkPermissionOnResource({ ...ctx, scopeMode: "fixed" }, { resourceType, resourceId, action: "read" });
+  const visible = (resourceType: "project" | "server" | "mail_server", resourceId: string) => !restricted || (status === "resolved" ? check(resourceType, resourceId) : Date.now() < deadline && bounded(check(resourceType, resourceId), false, "Issue resource permission timed out"));
   const visibleIncident = (row: ServiceIncident) => row.projectId ? visible("project", row.projectId) : row.serverId ? visible("server", row.serverId) : !restricted;
 
   if (status === "resolved") {
@@ -455,22 +467,22 @@ export async function listOrganizationIssues(
     return { issues, counts: countIssues(issues) };
   }
 
-  const mailVisible = !env.CLOUD_MODE && await checkPermissionOnResource(ctx, {
+  const mailVisible = !env.CLOUD_MODE && await bounded(checkPermissionOnResource(ctx, {
     resourceType: "mail_server", resourceId: "*", action: "read", scope: "list",
-  });
+  }), false, "Issue mail permission timed out");
   const [incidents, components, behind, pending, updates, names, mailServers, renewalJob] = await Promise.all([
     infra
-      ? repos.serviceIncident.listByOrg(organizationId, { status: "open" }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/issues/issues.service"); return []; })
+      ? bounded(repos.serviceIncident.listByOrg(organizationId, { status: "open" }), [], "Issue incidents timed out")
       : Promise.resolve([]),
-    infra ? loadOrgContainerIssues(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/issues/issues.service"); return null; }) : Promise.resolve(null),
+    infra ? bounded(loadOrgContainerIssues(organizationId), null, "Issue components timed out") : Promise.resolve(null),
     infra
-      ? repos.serverContainerStatus.listBehindByOrg(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/issues/issues.service"); return []; })
+      ? bounded(repos.serverContainerStatus.listBehindByOrg(organizationId), [], "Issue component updates timed out")
       : Promise.resolve([]),
-    getOrgPendingActions(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/issues/issues.service"); return new Map<string, PendingAction[]>(); }),
-    listOrganizationUpdates(ctx, { behindOnly: true }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/issues/issues.service"); return []; }),
-    loadNames(organizationId),
-    mailVisible ? repos.mailServer.listByOrganization(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/issues/issues.service"); return []; }) : Promise.resolve([]),
-    mailVisible ? repos.job.findByKey("ssl:renew").catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/issues/issues.service"); return null; }) : Promise.resolve(null),
+    bounded(getOrgPendingActions(organizationId), new Map<string, PendingAction[]>(), "Issue pending actions timed out"),
+    bounded(listOrganizationUpdates(ctx, { behindOnly: true }), [], "Issue updates timed out"),
+    bounded(loadNames(organizationId), { project: new Map<string, string>(), server: new Map<string, string>() }, "Issue names timed out"),
+    mailVisible ? bounded(repos.mailServer.listByOrganization(organizationId), [], "Issue mail servers timed out") : Promise.resolve([]),
+    mailVisible ? bounded(repos.job.findByKey("ssl:renew"), null, "Issue renewal job timed out") : Promise.resolve(null),
   ]);
 
   const issues: SystemIssue[] = [];
