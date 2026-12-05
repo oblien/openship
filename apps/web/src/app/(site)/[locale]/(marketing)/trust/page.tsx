@@ -13,7 +13,7 @@ import {
 } from "@/components/marketing/illustrated-link";
 
 const pageMetadata = {
-  title: "Trust & Security – OpenShip",
+  title: "Trust & Security",
   description:
     "How OpenShip handles your data, permissions, and the boundary between self-hosted instances and OpenShip Cloud.",
   alternates: { canonical: "/trust" },
@@ -131,8 +131,8 @@ export async function generateMetadata(_: unknown, parent: ResolvingMetadata) {
     await inheritSocialImages(
       {
         ...pageMetadata,
-        openGraph: { title, description, type: "website", siteName: "OpenShip" },
-        twitter: { card: "summary_large_image", title, description },
+        openGraph: { title: `${title} - OpenShip`, description, type: "website", siteName: "OpenShip" },
+        twitter: { card: "summary_large_image", title: `${title} - OpenShip`, description },
       },
       parent,
     ),
