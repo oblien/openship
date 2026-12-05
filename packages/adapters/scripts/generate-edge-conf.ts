@@ -1,5 +1,5 @@
 /**
- * Write apps/edge/nginx.conf from `bakedEdgeNginxConf()`.
+ * Regenerate the edge image config and its first-boot client-IP policy.
  *
  * The conf is COPYed into the edge image and so can't read a TS constant at
  * runtime; this is how the shared values (dict sizes, the ACME loopback port, the
@@ -10,24 +10,19 @@
  *   bun run edge:conf        # from packages/adapters
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bakedEdgeNginxConf } from "../src/infra/edge-baked-conf";
+import { DEFAULT_EDGE_REAL_IP_HEADER, edgeRealIpConf } from "../src/infra/edge-real-ip";
 
-const target = join(dirname(fileURLToPath(import.meta.url)), "../../../apps/edge/nginx.conf");
-const next = bakedEdgeNginxConf();
-const current = (() => {
-  try {
-    return readFileSync(target, "utf-8");
-  } catch {
-    return null;
-  }
-})();
-
-if (current === next) {
-  console.log(`edge conf already up to date: ${target}`);
-} else {
-  writeFileSync(target, next, "utf-8");
-  console.log(`${current === null ? "created" : "updated"} ${target}`);
+const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../apps/edge");
+for (const [name, content] of [
+  ["nginx.conf", bakedEdgeNginxConf()],
+  ["real-ip-default.inc", edgeRealIpConf(DEFAULT_EDGE_REAL_IP_HEADER, [])],
+] as const) {
+  const target = join(dir, name);
+  if (existsSync(target) && readFileSync(target, "utf8") === content) continue;
+  writeFileSync(target, content);
+  console.log(`updated ${target}`);
 }
