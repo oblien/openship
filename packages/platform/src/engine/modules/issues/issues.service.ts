@@ -1,5 +1,6 @@
+import type { IssueCounts } from "@repo/contracts";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { SYSTEM, currentMailCertificateHealth, mailHostname, withTimeout } from "@repo/core";
+import { SYSTEM, currentMailCertificateHealth, mailHostname, mapConcurrent, withTimeout } from "@repo/core";
 /**
  * @module issues
  *
@@ -131,12 +132,7 @@ export interface SystemIssue {
   infraFix?: InfraFix;
 }
 
-export interface IssueCounts {
-  outage: number;
-  actionRequired: number;
-  advisory: number;
-  total: number;
-}
+export type { IssueCounts } from "@repo/contracts";
 
 /**
  * The ONE severity ordering. `bySeverity` (pending-actions) and `incidentSeverity`
@@ -426,7 +422,7 @@ async function canSeeInfra(ctx: RequestContext): Promise<boolean> {
 }
 
 /** Upper bound for building the open issues feed (sources + permission checks). */
-const OPEN_ISSUES_DEADLINE_MS = 12_000;
+export const OPEN_ISSUES_DEADLINE_MS = 12_000;
 
 /**
  * Every open issue in the caller's organization, worst first.
@@ -442,53 +438,82 @@ export async function listOrganizationIssues(
 ): Promise<{ issues: SystemIssue[]; counts: IssueCounts }> {
   const organizationId = ctx.organizationId;
   const status = opts.status ?? "open";
-  // One deadline covers the open feed's source reads and per-row permission checks:
-  // a source that never settles must not hold /issues (and its summary) open forever.
-  // Timed-out sources are reported and left out; permission checks fail closed.
-  const deadline = Date.now() + OPEN_ISSUES_DEADLINE_MS;
-  const bounded = async <T>(work: Promise<T>, fallback: T, label: string): Promise<T> => {
-    try { return await withTimeout(work, Math.max(1, deadline - Date.now()), label); }
-    catch (diagnosticFailure) { observeCaughtError(diagnosticFailure, "platform/engine/modules/issues/issues.service"); return fallback; }
-  };
-  const infra = status === "open" ? await bounded(canSeeInfra(ctx), false, "Issue server permission timed out") : await canSeeInfra(ctx);
   const restricted = !!ctx.tokenScope || ctx.role === "restricted";
-  const check = (resourceType: "project" | "server" | "mail_server", resourceId: string) => checkPermissionOnResource({ ...ctx, scopeMode: "fixed" }, { resourceType, resourceId, action: "read" });
-  const visible = (resourceType: "project" | "server" | "mail_server", resourceId: string) => !restricted || (status === "resolved" ? check(resourceType, resourceId) : Date.now() < deadline && bounded(check(resourceType, resourceId), false, "Issue resource permission timed out"));
+  const deadline = Date.now() + OPEN_ISSUES_DEADLINE_MS;
+  let partial = false;
+  const read = async <T>(label: string, work: () => Promise<T>, fallback: T): Promise<T> => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      partial = true;
+      return fallback;
+    }
+    try {
+      return await withTimeout(work(), remaining, `Issue feed timed out: ${label}`);
+    } catch (error) {
+      observeCaughtError(error, "platform/engine/modules/issues/issues.service");
+      partial = true;
+      return fallback;
+    }
+  };
+
+  type Resource = "project" | "server" | "mail_server";
+  const permissions = new Map<string, Promise<boolean>>();
+  const visible = (resourceType: Resource, resourceId: string) => {
+    if (!restricted) return true;
+    const key = `${resourceType}:${resourceId}`;
+    let result = permissions.get(key);
+    if (!result) {
+      const check = () => checkPermissionOnResource({ ...ctx, scopeMode: "fixed" }, { resourceType, resourceId, action: "read" });
+      result = status === "resolved" ? check() : read("resource permission", check, false);
+      permissions.set(key, result);
+    }
+    return result;
+  };
   const visibleIncident = (row: ServiceIncident) => row.projectId ? visible("project", row.projectId) : row.serverId ? visible("server", row.serverId) : !restricted;
+  const authorizedRows = async <T>(rows: T[], canRead: (row: T) => boolean | Promise<boolean>) => {
+    if (!restricted) return rows;
+    const allowed = await mapConcurrent(rows, 4, async row => canRead(row));
+    return rows.filter((_, index) => allowed[index]);
+  };
 
   if (status === "resolved") {
-    if (!infra) return { issues: [], counts: countIssues([]) };
+    if (!await canSeeInfra(ctx)) return { issues: [], counts: countIssues([]) };
     const [rows, names] = await Promise.all([
       repos.serviceIncident.listByOrg(organizationId, { status: "resolved" }),
       loadNames(organizationId),
     ]);
-    const issues = [];
-    for (const row of rows) if (await visibleIncident(row)) issues.push(incidentIssue(row, names));
+    const issues = (await authorizedRows(rows, visibleIncident)).map(row => incidentIssue(row, names));
     return { issues, counts: countIssues(issues) };
   }
 
-  const mailVisible = !env.CLOUD_MODE && await bounded(checkPermissionOnResource(ctx, {
+  // Start independent readers immediately. Authorize each source as it returns,
+  // so one stalled source cannot consume the permission budget of healthy rows.
+  const canReadInfra = read("server permission", () => canSeeInfra(ctx), false);
+  const canReadMail = !env.CLOUD_MODE && read("mail permission", () => checkPermissionOnResource(ctx, {
     resourceType: "mail_server", resourceId: "*", action: "read", scope: "list",
-  }), false, "Issue mail permission timed out");
-  const [incidents, components, behind, pending, updates, names, mailServers, renewalJob] = await Promise.all([
-    infra
-      ? bounded(repos.serviceIncident.listByOrg(organizationId, { status: "open" }), [], "Issue incidents timed out")
-      : Promise.resolve([]),
-    infra ? bounded(loadOrgContainerIssues(organizationId), null, "Issue components timed out") : Promise.resolve(null),
-    infra
-      ? bounded(repos.serverContainerStatus.listBehindByOrg(organizationId), [], "Issue component updates timed out")
-      : Promise.resolve([]),
-    bounded(getOrgPendingActions(organizationId), new Map<string, PendingAction[]>(), "Issue pending actions timed out"),
-    bounded(listOrganizationUpdates(ctx, { behindOnly: true }), [], "Issue updates timed out"),
-    bounded(loadNames(organizationId), { project: new Map<string, string>(), server: new Map<string, string>() }, "Issue names timed out"),
-    mailVisible ? bounded(repos.mailServer.listByOrganization(organizationId), [], "Issue mail servers timed out") : Promise.resolve([]),
-    mailVisible ? bounded(repos.job.findByKey("ssl:renew"), null, "Issue renewal job timed out") : Promise.resolve(null),
+  }), false);
+  const gated = async <T>(gate: boolean | Promise<boolean>, label: string, work: () => Promise<T>, fallback: T) =>
+    await gate ? read(label, work, fallback) : fallback;
+
+  const [infra, visibleIncidents, components, behind, pending, updates, names, mailServers, renewalJob] = await Promise.all([
+    canReadInfra,
+    gated(canReadInfra, "incidents", () => repos.serviceIncident.listByOrg(organizationId, { status: "open" }), [])
+      .then(rows => authorizedRows(rows, visibleIncident)),
+    gated(canReadInfra, "components", () => loadOrgContainerIssues(organizationId), null)
+      .then(result => authorizedRows(result?.servers ?? [], row => visible("server", row.server.id))),
+    gated(canReadInfra, "component updates", () => repos.serverContainerStatus.listBehindByOrg(organizationId), [])
+      .then(rows => authorizedRows(rows, row => visible("server", row.serverId))),
+    read("pending actions", () => getOrgPendingActions(organizationId), new Map<string, PendingAction[]>())
+      .then(result => authorizedRows([...result], ([id]) => visible("project", id))),
+    read("updates", () => listOrganizationUpdates(ctx, { behindOnly: true }), [])
+      .then(rows => authorizedRows(rows, row => visible("project", row.projectId))),
+    read("names", () => loadNames(organizationId), { project: new Map<string, string>(), server: new Map<string, string>() }),
+    gated(canReadMail, "mail servers", () => repos.mailServer.listByOrganization(organizationId), [])
+      .then(rows => authorizedRows(rows.filter(row => row.installedAt), row => visible("mail_server", row.serverId))),
+    gated(canReadMail, "renewal job", () => repos.job.findByKey("ssl:renew"), undefined),
   ]);
 
   const issues: SystemIssue[] = [];
-
-  const visibleIncidents: ServiceIncident[] = [];
-  for (const row of incidents) if (await visibleIncident(row)) visibleIncidents.push(row);
   // The transport's explicit network failure is a gap in observation across
   // these targets, not evidence of one outage per server. Reuse the persisted
   // incidents so this survives reloads and clears only after successful reads.
@@ -532,21 +557,19 @@ export async function listOrganizationIssues(
   // "server unreachable" is two rows for one cause, and the box is the actionable
   // one, so its components are suppressed while it's unreachable.
   const unreachable = new Set(
-    incidents.filter((r) => r.kind === "server_unreachable" && r.serverId).map((r) => r.serverId!),
+    visibleIncidents.filter((r) => r.kind === "server_unreachable" && r.serverId).map((r) => r.serverId!),
   );
   const broken = new Set<string>();
-  for (const issue of components?.servers ?? []) {
-    if (!(await visible("server", issue.server.id))) continue;
+  for (const issue of components) {
     if (unreachable.has(issue.server.id)) continue;
     broken.add(`${issue.server.id}:${issue.component}`);
     issues.push(componentIssue(issue));
   }
 
   for (const mail of mailServers) {
-    if (!mail.installedAt || !(await visible("mail_server", mail.serverId))) continue;
     if (unreachable.has(mail.serverId) || broken.has(`${mail.serverId}:mail`)) continue;
     const health = currentMailCertificateHealth(mail.certificateHealth, SYSTEM.DOMAINS.SSL_RENEW_BEFORE_DAYS);
-    const schedulerOff = mail.certificateAutoRenew && (!nativeJobsEnabled() || !renewalJob?.enabled || !renewalJob.cronExpression || renewalJob.scheduleType !== "recurring");
+    const schedulerOff = mail.certificateAutoRenew && (!nativeJobsEnabled() || (renewalJob !== undefined && (!renewalJob?.enabled || !renewalJob.cronExpression || renewalJob.scheduleType !== "recurring")));
     const message = health && health.status !== "ok"
       ? health.detail
       : mail.certificateRenewalError || (schedulerOff ? "Automatic mail certificate renewal is paused because the SSL renewal job is disabled." : !health ? "The mail certificate has not been checked yet." : null);
@@ -568,20 +591,17 @@ export async function listOrganizationIssues(
   // operator — "an update is available" for a container that isn't running is noise
   // under the row that says it isn't running.
   for (const row of behind) {
-    if (!(await visible("server", row.serverId))) continue;
     if (unreachable.has(row.serverId)) continue;
     if (broken.has(`${row.serverId}:${row.component}`)) continue;
     issues.push(componentBehindIssue(row, names));
   }
 
   for (const [projectId, actions] of pending) {
-    if (!(await visible("project", projectId))) continue;
     const name = names.project.get(projectId) ?? projectId;
     for (const action of actions) issues.push(pendingIssue(action, { id: projectId, name }));
   }
 
   for (const row of updates) {
-    if (!(await visible("project", row.projectId))) continue;
     // Keep the row while its update finishes, including after cutover clears
     // drift. Every surface can show progress instead of offering another update.
     if (!row.behind && !row.latestInProgress) continue;
@@ -589,7 +609,9 @@ export async function listOrganizationIssues(
   }
 
   issues.sort(bySeverity);
-  return { issues, counts: countIssues(issues) };
+  const counts = countIssues(issues);
+  if (partial) counts.partial = true;
+  return { issues, counts };
 }
 
 /**

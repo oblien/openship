@@ -52,13 +52,51 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-it("returns healthy source results when one issue reader never settles", async () => {
-  const ctx = { organizationId: "org-a", role: "owner" } as ExecutionContext;
+it.each([
+  { role: "owner" },
+  { role: "restricted" },
+  { role: "owner", tokenScope: { tokenId: "test-read-token" } },
+])("preserves authorized rows ahead of a stalled source for %j", async (auth) => {
+  const ctx = { organizationId: "org-a", ...auth } as ExecutionContext;
   const request = listOrganizationIssues(ctx);
   await vi.advanceTimersByTimeAsync(12_001);
   const result = await Promise.race([request, Promise.resolve(null)]);
 
   expect(result).not.toBeNull();
   expect(result?.issues.map((issue) => issue.id)).toEqual(["component:server-a:edge"]);
-  expect(result?.counts.outage).toBe(1);
+  expect(result?.counts).toMatchObject({ outage: 1, partial: true });
+});
+
+it("omits denied and unconfirmed rows while counting the confirmed outage once", async () => {
+  h.pending.mockResolvedValue(new Map());
+  const sources = ["allowed", "denied", "unknown"];
+  h.components.mockResolvedValue({ servers: sources.map(id => ({
+    server: { id, name: id }, component: "edge", issue: "down", containerMissing: false,
+  })) });
+  h.permission.mockImplementation(async (_ctx, { resourceId }) =>
+    resourceId === "unknown" ? new Promise(() => {}) : resourceId !== "denied");
+  const result = listOrganizationIssues({ organizationId: "org-a", role: "restricted" } as ExecutionContext);
+  await vi.advanceTimersByTimeAsync(12_001);
+  expect((await result).issues.map(issue => issue.id)).toEqual(["component:allowed:edge"]);
+  expect((await result).counts).toEqual({ total: 1, outage: 1, actionRequired: 0, advisory: 0, partial: true });
+});
+
+it("distinguishes a stalled reader from a complete empty feed", async () => {
+  h.components.mockResolvedValue({ servers: [] });
+  const ctx = { organizationId: "org-a", role: "owner" } as ExecutionContext;
+  const incomplete = listOrganizationIssues(ctx);
+  await vi.advanceTimersByTimeAsync(12_001);
+  expect((await incomplete).counts).toMatchObject({ total: 0, partial: true });
+
+  h.pending.mockResolvedValue(new Map());
+  expect((await listOrganizationIssues(ctx)).counts).toEqual({ total: 0, outage: 0, actionRequired: 0, advisory: 0 });
+});
+
+it("does not start server readers when the permission check times out", async () => {
+  h.pending.mockResolvedValue(new Map());
+  h.permission.mockImplementation(() => new Promise(() => {}));
+  const result = listOrganizationIssues({ organizationId: "org-a", role: "restricted" } as ExecutionContext);
+  await vi.advanceTimersByTimeAsync(12_001);
+  expect((await result).counts).toMatchObject({ total: 0, partial: true });
+  expect(h.components).not.toHaveBeenCalled();
 });

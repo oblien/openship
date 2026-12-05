@@ -2,7 +2,7 @@ import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostic
 import { randomUUID } from "node:crypto";
 import { getPlatform } from "@repo/adapters";
 import { repos } from "@repo/db";
-import { AppError, safeErrorMessage } from "@repo/core";
+import { AppError, safeErrorMessage, withTimeout } from "@repo/core";
 import type { IssueRescan } from "@repo/contracts";
 import type { IssueDependencies } from "../../../issues";
 import type { ExecutionContext } from "../../../context";
@@ -15,7 +15,7 @@ import { assertSelfHosted } from "../system/server-access";
 import { runJobNow, systemJobAvailability } from "../jobs/job.service";
 import { getCurrentHealthScan, listWorkloadHealthSnapshots, runCurrentHealthScan } from "../monitoring/health-watch";
 import { continuousHealthAvailable, containerHealthEventsAvailable, HEALTH_WATCH_JOB, healthWatchActive } from "../monitoring/health-watch-policy";
-import { listOrganizationIssues } from "./issues.service";
+import { listOrganizationIssues, OPEN_ISSUES_DEADLINE_MS } from "./issues.service";
 import { env } from "../../config/env";
 
 const RESCAN_JOBS = [HEALTH_WATCH_JOB, "infra:scan", "domains:verify-pending", "updates:scan"] as const;
@@ -37,7 +37,16 @@ async function canClearHistory(ctx: ExecutionContext) {
 
 export const issuesDependencies: IssueDependencies = {
   collection: {
-    async list(ctx, input = {}) { const status = input.status ?? "open"; return { ...await listOrganizationIssues(ctx, { status }), status, canClearHistory: await canClearHistory(ctx) }; },
+    async list(ctx, input = {}) {
+      const status = input.status ?? "open";
+      const capability = canClearHistory(ctx);
+      const [feed, canClear] = await Promise.all([
+        listOrganizationIssues(ctx, { status }),
+        status === "resolved" ? capability : withTimeout(capability, OPEN_ISSUES_DEADLINE_MS, "Issue history permission timed out")
+          .catch(error => { observeCaughtError(error, "platform/engine/modules/issues/issues.operations"); return false; }),
+      ]);
+      return { ...feed, status, canClearHistory: canClear };
+    },
     async clearHistory(ctx) {
       assertSelfHosted();
       if (!await canClearHistory(ctx)) throw new AppError(
