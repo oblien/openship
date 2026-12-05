@@ -46,7 +46,7 @@
     "killOriginals": "Stop & remove old containers once the new deployment is verified",
     "transfer": {
       "label": "Transfer",
-      "default": "Direct server-to-server (fastest)",
+      "default": "Use migration default",
       "auto": "Auto",
       "stream": "Relay via control host (fallback)",
       "direct": "Direct",

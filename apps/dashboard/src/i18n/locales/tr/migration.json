@@ -43,7 +43,7 @@
     "killOriginals": "Yeni dağıtım doğrulandıktan sonra eski konteynerleri durdur ve kaldır",
     "transfer": {
       "label": "Aktarım",
-      "default": "Doğrudan sunucudan sunucuya (en hızlı)",
+      "default": "Varsayılan taşıma ayarını kullan",
       "auto": "Otomatik",
       "stream": "Kontrol ana bilgisayarı üzerinden aktarım (yedek)",
       "direct": "Doğrudan",

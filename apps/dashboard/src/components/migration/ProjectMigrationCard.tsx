@@ -7,6 +7,7 @@ import { useToast } from "@/context/ToastContext";
 import { useModal } from "@/context/ModalContext";
 import { SlidingToggle } from "@/components/ui/SlidingToggle";
 import ServerSelector, { type ServerOption } from "@/components/shared/ServerSelector";
+import { MigrationTransferSelect, type MigrationTransferChoice } from "./MigrationTransferSelect";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,6 +52,9 @@ function MigrationForm({
   const [target, setTarget] = useState<ServerOption | null>(null);
   const [chosenIntent, setIntent] = useState<"move" | "copy">("move");
   const intent = fixedIntent ?? chosenIntent;
+  const [transferChoice, setTransferChoice] = useState<MigrationTransferChoice>("");
+  const crossServer = !!target && target.id !== sourceServerId;
+  const transferMode = crossServer ? transferChoice : "";
   const [copyName, setCopyName] = useState(`${projectName}-copy`);
   const [services, setServices] = useState<Array<{
     name: string;
@@ -137,6 +141,7 @@ function MigrationForm({
         targetServerId: target.id,
         intent,
         serviceNames: scopeForRequest,
+        ...(transferMode && { transferMode }),
         ...(intent === "copy" && { newName: copyName.trim() }),
       });
       if (!res.migrationId) throw new Error(mg.startFailed);
@@ -147,7 +152,18 @@ function MigrationForm({
       submitting.current = false;
       if (mounted.current) setStarting(false);
     }
-  }, [target, valid, projectId, intent, scopeForRequest, copyName, mg, onStarted, showToast]);
+  }, [
+    target,
+    valid,
+    projectId,
+    intent,
+    scopeForRequest,
+    transferMode,
+    copyName,
+    mg,
+    onStarted,
+    showToast,
+  ]);
 
   const confirm = useCallback(() => {
     if (!target || !valid || submitting.current) return;
@@ -357,6 +373,13 @@ function MigrationForm({
                 <p className="text-sm leading-relaxed text-muted-foreground">{mg.sameServerHint}</p>
               )}
             </>
+          )}
+          {crossServer && (
+            <MigrationTransferSelect
+              value={transferChoice}
+              onChange={setTransferChoice}
+              disabled={busy}
+            />
           )}
           {intent === "move" && <p className="text-sm text-muted-foreground">{mg.downtimeNote}</p>}
         </section>

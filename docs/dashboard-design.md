@@ -1390,8 +1390,9 @@ and copy name on the right, one action after both. Stack these on narrow screens
 Allow the source server for copies and clear it when switching to Move. Do not
 enable submission until services have loaded; retain empty selections and provide
 retry on load failure. Offer one action to include all required services, including transitive dependencies. Explain the data-copy pause, independent storage, missing
-dependencies and absence of domains before confirmation. Progress and recovery stay
-in the shared migration session.
+dependencies and absence of domains before confirmation. For a different server, reuse
+the migration wizard’s transfer selector so operators can choose a control-host relay.
+Progress and recovery stay in the shared migration session.
 Application replica changes show the observed and requested counts in a review
 before calling the existing configuration release API. Preserve stale-release
 preconditions and action locks. Unsupported Kubernetes Compose workloads, storage,

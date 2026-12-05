@@ -149,6 +149,26 @@ describe("duplicate selection, review, submission and recovery", () => {
       expect.objectContaining({ serviceNames: ["api", "db", "cache"] }),
     );
   });
+  it("applies the relay only to a copy between servers", async () => {
+    await render();
+    await click(button("other"));
+    await click(host.querySelector<HTMLButtonElement>('button[aria-label="Transfer"]')!);
+    const relay = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+      option.textContent?.includes("Relay via control host"),
+    )!;
+    await click(relay);
+    await click(duplicate());
+    await act(async () => review().buttons[1].onClick());
+    expect(h.start.mock.calls[0][0]).toMatchObject({
+      targetServerId: "other",
+      transferMode: "stream",
+    });
+    await click(button("source"));
+    expect(host.querySelector('button[aria-label="Transfer"]')).toBeNull();
+    await click(duplicate());
+    await act(async () => review().buttons[1].onClick());
+    expect(h.start.mock.calls[1][0]).not.toHaveProperty("transferMode");
+  });
   it("clears a same-server destination when switching to Move", async () => {
     await render({ fixedIntent: undefined });
     await click(button("Duplicate"));

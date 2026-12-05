@@ -108,7 +108,12 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
     return { containerId, serverId: server.id };
   }
 
-  function requestCopy(serviceNames: string[], newName: string, targetServerId = serverId) {
+  function requestCopy(
+    serviceNames: string[],
+    newName: string,
+    targetServerId = serverId,
+    transferMode?: "stream",
+  ) {
     return http.request("/api/migration/project", {
       method: "POST",
       headers: { authorization: `Bearer ${ownerToken}`, "content-type": "application/json" },
@@ -116,14 +121,20 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
         projectId: adoptedProjectId,
         targetServerId,
         intent: "copy",
+        transferMode,
         serviceNames,
         newName,
       }),
     });
   }
 
-  async function copyService(name: string, newName: string, targetServerId = serverId) {
-    const response = await requestCopy([name], newName, targetServerId);
+  async function copyService(
+    name: string,
+    newName: string,
+    targetServerId = serverId,
+    transferMode?: "stream",
+  ) {
+    const response = await requestCopy([name], newName, targetServerId, transferMode);
     const result = (await response.json()) as { migrationId?: string; error?: string };
     expect(response.status, JSON.stringify(result)).toBe(200);
     return finished(result.migrationId!);
@@ -626,7 +637,9 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
     const target = await createHost("Isolated copy destination");
     await run("docker", ["cp", join(temp, "edge.tar"), `${target.containerId}:/tmp/edge.tar`]);
     await run("docker", ["exec", target.containerId, "docker", "load", "-i", "/tmp/edge.tar"]);
-    const result = await copyService("frontend", "Remote frontend copy", target.serverId);
+    // Both isolated hosts register loopback SSH endpoints with the control plane.
+    // They cannot SSH into each other; exercise the same explicit relay choice as the dialog.
+    const result = await copyService("frontend", "Remote frontend copy", target.serverId, "stream");
     expect(result.status, `${result.errorMessage}\n${result.logs}`).toBe("succeeded");
     const copy = await repos.project.findById(result.projectId!);
     expect(copy?.serverId).toBe(target.serverId);

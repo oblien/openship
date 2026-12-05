@@ -89,7 +89,7 @@
     "killOriginals": "新部署验证通过后停止并删除旧容器",
     "transfer": {
       "label": "传输方式",
-      "default": "服务器直连（最快）",
+      "default": "使用默认迁移设置",
       "auto": "自动",
       "stream": "通过控制主机中继（备用）",
       "direct": "直连",
