@@ -9,7 +9,6 @@ import {
   type GitProviderDefinition,
   type GitRepositoryRef,
 } from "@repo/core";
-import { env } from "../../config/env";
 import { safeFetch } from "../../lib/safe-fetch";
 import { readBoundedResponseText } from "../../lib/bounded-response";
 
@@ -41,6 +40,7 @@ export function instanceRequest(provider: GitProviderDefinition, connection: Ins
       ...(options.body ? { "Content-Type": "application/json" } : {}),
     };
     options.signal?.throwIfAborted();
+    const { env } = await import("../../config/env");
     const response =
       origin === GITLAB_PROVIDER.webBaseUrl && gitlab
         ? await fetch(url, {
