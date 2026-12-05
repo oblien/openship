@@ -117,7 +117,7 @@ export function CredentialForm({
 
     const fields = {
       name,
-      selector: provider.selector ? selector : null,
+      selector: normalizeCredentialSelector(provider, selector),
       values: Object.fromEntries(Object.entries(values).filter(([, value]) => value !== "")),
     };
     if (existing)
