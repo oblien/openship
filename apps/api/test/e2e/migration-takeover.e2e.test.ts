@@ -15,6 +15,7 @@ import type { ExecutionContext } from "@repo/platform";
 import { DockerRuntime, initPlatform, type CommandExecutor } from "@repo/adapters";
 import { describeDockerE2E, requireDocker } from "../helpers/docker-e2e";
 import { seedOrg } from "../helpers/seed";
+import { buildTestEdgeImage } from "../helpers/build-test-edge-image";
 import { availablePort, sshReady } from "../helpers/migration-host";
 import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
 import { discoverServerStack } from "@repo/platform/engine/modules/migration/docker-inspect.service";
@@ -104,27 +105,7 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
             throw error;
           },
         );
-      const stream = await runtime.docker.buildImage(
-        {
-          context: join(fixture, "../../../../.."),
-          src: [
-            "apps/edge/Dockerfile",
-            "apps/edge/nginx.conf",
-            "packages/adapters/src/infra/lua",
-            "apps/api/assets/geoip/GeoLite2-Country.mmdb",
-          ],
-        },
-        { dockerfile: "apps/edge/Dockerfile", t: edgeImage },
-      );
-      await new Promise<void>((resolve, reject) =>
-        runtime.docker.modem.followProgress(
-          stream,
-          (error) => (error ? reject(error) : resolve()),
-          (event: { stream?: string }) => {
-            if (event.stream?.trim()) console.log(`[migration-test:edge] ${event.stream.trim()}`);
-          },
-        ),
-      );
+      await buildTestEdgeImage(runtime.docker, edgeImage);
       if (!existed) builtEdgeImage = edgeImage;
       const archive = join(temp, "edge.tar");
       await run("docker", ["save", "-o", archive, edgeImage], { timeout: 120_000 });
