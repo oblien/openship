@@ -20,7 +20,10 @@ profiles do not import an operator's native agent credentials.
 
 1. Open **AI Agents** in the sidebar. Preview deployment, investigation and
    automation examples, then select **Enable Agents**. On Cloud, your paid instance
-   appears automatically. Choose a destination if you have several.
+   appears automatically. Choose a destination if you have several. Self-hosted
+   OpenShip uses **This OpenShip host** by default; once you connect a server, choose
+   it under **Run agents on** instead. See [Install an agent on a self-hosted
+   instance](#install-an-agent-on-a-self-hosted-instance) before you pick.
 2. Review the permissions dialog without leaving Assistant. It reuses the same
    resource picker, permission templates and consent flow as [MCP authorization](/docs/mcp).
    Choose the resources and operations the assistant may use. Start with
@@ -41,6 +44,60 @@ profiles do not import an operator's native agent credentials.
 **Custom API** also uses Codex to run the agent. On managed Cloud instances, its
 form offers the same **Set up Codex** action and preserves your inputs during
 installation. Connect with your API key afterward; a ChatGPT sign-in is not required.
+
+## Install an agent on a self-hosted instance
+
+Self-hosted OpenShip does not install Claude Code or Codex for you. Install the CLI
+on the host that will run your agents, then connect it from OpenShip.
+
+### Choose the host
+
+- **A connected server (recommended for Docker installs).** Add the server under
+  **Servers**, then choose it under **Run agents on** when you enable the assistant.
+  Agents run as that server's SSH user, in a private profile under
+  `~/.openship/assistants`. Remote hosts need an HTTPS OpenShip API
+  (`OPENSHIP_PUBLIC_URL` with `https://`), because agents call `/api/mcp` back over it.
+- **This OpenShip host.** OpenShip looks for the CLI on the API process's `PATH`.
+  In the Docker install (`docker/docker-compose.yml`) that is the `api` container.
+
+<Callout type="warn">
+  In the Docker install, the `api` container runs as root and mounts the host Docker
+  socket, plus the host SSH key when host operations are configured. An agent installed
+  there can control every container on the host. Use a connected server for agents instead. If you
+  still run agents in the container, build them into a derived image and persist
+  `OPENSHIP_DATA_DIR` (or `~/.openship`); otherwise recreating the container removes
+  the CLI and every agent sign-in.
+</Callout>
+
+### Install the CLI
+
+Run these as the user that will run the agents (the SSH user for a connected
+server). Both CLIs install with npm, so install Node.js 22 or later first:
+
+```bash
+npm install -g @anthropic-ai/claude-code   # Claude Code
+npm install -g @openai/codex               # Codex
+```
+
+The command must resolve in a login shell for that user: OpenShip runs
+`bash -lc 'type -P claude'` on a connected server. If you install somewhere else,
+such as `~/.local/bin`, add that directory to the user's profile.
+
+OpenShip checks each CLI before it shows the connection as available:
+
+- **Claude Code** must support `--tools`, `--strict-mcp-config`, `--setting-sources`,
+  `--disable-slash-commands` and `--no-chrome`. Update an older installation if it
+  reports that scoped tools are unsupported.
+- **Codex** needs Node.js on the same host, and `codex mcp list` must be empty.
+  OpenShip refuses a Codex profile that adds its own MCP servers.
+- The host must run Linux or macOS on ARM64 or x64. Windows hosts are not supported.
+
+### Connect and check
+
+Do not sign in with `claude` or `codex login` on the host for OpenShip. Self-hosted
+profiles never import a host sign-in. Open **⋯ → Connections**, select **Refresh**
+after installing, then connect your account there. The sign-in is stored only in
+that member's private profile on the selected host.
 
 Enabling the feature grants access only after you complete MCP consent. It does
 not install access to a workspace you did not authorize. **Assistant settings → Review permissions**
@@ -418,7 +475,8 @@ Automatic repair is optional; leave it off until you have reviewed those results
 
 - If **AI connections** says an agent is unavailable, install or update its native CLI
   on the selected host, then select **Refresh** in that dialog. OpenShip checks the
-  required tool restrictions before making it available.
+  required tool restrictions before making it available. On self-hosted OpenShip, see
+  [Install an agent on a self-hosted instance](#install-an-agent-on-a-self-hosted-instance).
 - Reconnect in **AI connections** if the provider rejects a saved sign-in.
 - If the local API or agent restarts mid-turn, OpenShip checks the prior run and
   settles it before accepting another message. It does not automatically replay
@@ -437,6 +495,6 @@ Automatic repair is optional; leave it off until you have reviewed those results
   the assistant host for the scoped protocol guard. Windows support is not enabled.
   [External MCP clients](/docs/mcp) remain available.
 - Local profiles use `OPENSHIP_DATA_DIR/assistants`, falling back to
-  `~/.openship/assistants`. For a containerized self-hosted API, persist that
-  directory and install the agent CLI in the API environment. Remote profiles
-  live under `~/.openship/assistants` on the selected server.
+  `~/.openship/assistants`. A containerized self-hosted API loses that directory
+  when the container is recreated unless it is persisted; prefer a connected server
+  for agents. Remote profiles live under `~/.openship/assistants` on the selected server.
