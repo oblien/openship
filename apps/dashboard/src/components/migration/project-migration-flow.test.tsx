@@ -62,9 +62,8 @@ async function render(extra: Record<string, unknown> = {}) {
         projectName="Shop"
         sourceServerId="source"
         sourceServerName="Source"
-        initialIntent="copy"
+        fixedIntent="copy"
         initialServiceNames={["api"]}
-        copyOnly
         onStarted={h.started}
         {...extra}
       />,
@@ -77,7 +76,7 @@ const button = (label: string) =>
   )!;
 const duplicate = () =>
   [...host.querySelectorAll<HTMLButtonElement>("button")]
-    .filter((node) => node.textContent?.trim() === "Duplicate")
+    .filter((node) => node.textContent?.trim() === "Review copy")
     .at(-1)!;
 const checkbox = (name: string) =>
   [...host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((node) =>
@@ -128,17 +127,51 @@ describe("duplicate selection, review, submission and recovery", () => {
     await click(button("Retry"));
     expect(duplicate().disabled).toBe(false);
   });
-  it("requires the selected service's dependencies", async () => {
-    h.list.mockResolvedValue({ services: [{ ...services[0], dependsOn: ["db"] }, services[1]] });
+  it("adds transitive dependencies on request and submits the exact selection", async () => {
+    h.list.mockResolvedValue({
+      services: [
+        { ...services[0], dependsOn: ["db"] },
+        { ...services[1], dependsOn: ["cache"] },
+        { name: "cache", dependsOn: ["db"] },
+        { name: "unrelated" },
+      ],
+    });
     await render();
     await click(button("source"));
     expect(duplicate().disabled).toBe(true);
     expect(host.textContent).toContain("Include these dependencies in the copy: db");
-    await click(checkbox("db"));
+    await click(button("Include dependencies"));
+    expect(checkbox("unrelated").getAttribute("aria-checked")).toBe("false");
     expect(duplicate().disabled).toBe(false);
+    await click(duplicate());
+    await act(async () => review().buttons[1].onClick());
+    expect(h.start).toHaveBeenCalledWith(
+      expect.objectContaining({ serviceNames: ["api", "db", "cache"] }),
+    );
+  });
+  it("applies the relay only to a copy between servers", async () => {
+    await render();
+    await click(button("other"));
+    await click(host.querySelector<HTMLButtonElement>('button[aria-label="Transfer"]')!);
+    const relay = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+      option.textContent?.includes("Relay via control host"),
+    )!;
+    await click(relay);
+    await click(duplicate());
+    await act(async () => review().buttons[1].onClick());
+    expect(h.start.mock.calls[0][0]).toMatchObject({
+      targetServerId: "other",
+      transferMode: "stream",
+    });
+    await click(button("source"));
+    expect(host.querySelector('button[aria-label="Transfer"]')).toBeNull();
+    await click(duplicate());
+    await act(async () => review().buttons[1].onClick());
+    expect(h.start.mock.calls[1][0]).not.toHaveProperty("transferMode");
   });
   it("clears a same-server destination when switching to Move", async () => {
-    await render({ copyOnly: false });
+    await render({ fixedIntent: undefined });
+    await click(button("Duplicate"));
     await click(button("source"));
     await click(button("Move"));
     expect(host.querySelector("[data-target]")?.textContent).toBe("No target");

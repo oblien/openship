@@ -1,5 +1,6 @@
 "use client";
 
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -307,9 +308,9 @@ function PatternInput({
 
   return (
     <details>
-      <summary className="cursor-pointer list-none text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground">
+      <DisclosureSummary className="text-[13px] font-medium text-muted-foreground">
         {copy.advancedPattern}
-      </summary>
+      </DisclosureSummary>
       <div className="mt-2 flex gap-1.5">
         <input
           value={draft}

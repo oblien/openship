@@ -89,7 +89,7 @@
     "killOriginals": "Alte Container stoppen & entfernen, sobald das neue Deployment verifiziert ist",
     "transfer": {
       "label": "Übertragung",
-      "default": "Direkt von Server zu Server (am schnellsten)",
+      "default": "Migrationseinstellung verwenden",
       "auto": "Automatisch",
       "stream": "Relay über Kontroll-Host (Fallback)",
       "direct": "Direkt",

@@ -1373,20 +1373,26 @@ button. Show status once beside the resource name. Put lifecycle and deployment
 actions first in Overview; keep IDs, ports and addresses in a collapsed Runtime
 details section at the bottom. Use quiet filled action buttons, not a bordered
 card for a single status word.
-Keep replica controls directly accessible. Label environment-wide instance counts
-explicitly when opened from a service. Explain the fixed count, replacement of failed
-instances, and the limits of placing every instance on one server. For ordinary
-Docker services, identify Duplicate as a separate project with independent data,
+Keep the server name, editable count and review action together. Show readiness totals
+in a disclosure, with instance rows inside and runtime warnings visible when collapsed.
+Refresh status from the section header. Single-server Docker applications and
+services use the same count input and deployment review as cluster scaling. The
+count belongs to the selected workload; label environment-wide cluster defaults
+explicitly when opened from a service. Explain the fixed count, Docker restart
+policy and the limits of placing every instance on one server. Review copy must
+describe the possible interruption during single-server replacement. Identify
+Duplicate as a separate project with independent data,
 not synchronized replication. CPU, memory, swap and moving the environment belong in a collapsed
 Advanced section. Use short scope hints and the shared swap switch; retain resource
 validation, pending-change review and destination capability checks.
-Duplicate opens a readable 1040px dialog: service selection on the left, destination
+Duplicate opens an 880px dialog with service selection on the left, destination
 and copy name on the right, one action after both. Stack these on narrow screens.
 Allow the source server for copies and clear it when switching to Move. Do not
 enable submission until services have loaded; retain empty selections and provide
-retry on load failure. Explain the data-copy pause, independent storage, missing
-dependencies and absence of domains before confirmation. Progress and recovery stay
-in the shared migration session.
+retry on load failure. Offer one action to include all required services, including transitive dependencies. Explain the data-copy pause, independent storage, missing
+dependencies and absence of domains before confirmation. For a different server, reuse
+the migration wizard’s transfer selector so operators can choose a control-host relay.
+Progress and recovery stay in the shared migration session.
 Application replica changes show the observed and requested counts in a review
 before calling the existing configuration release API. Preserve stale-release
 preconditions and action locks. Unsupported Kubernetes Compose workloads, storage,

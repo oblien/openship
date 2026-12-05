@@ -89,7 +89,7 @@
     "killOriginals": "Parar e remover contêineres antigos após a nova implantação ser verificada",
     "transfer": {
       "label": "Transferência",
-      "default": "Direto de servidor para servidor (mais rápido)",
+      "default": "Usar a predefinição da migração",
       "auto": "Automático",
       "stream": "Retransmitir via host de controle (alternativa)",
       "direct": "Direto",

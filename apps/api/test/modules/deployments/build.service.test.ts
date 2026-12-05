@@ -359,6 +359,13 @@ function releaseSnapshot(
 }
 
 describe("buildConfigSnapshot", () => {
+  it("freezes the primary application's count independently from future edits", () => {
+    const project = baseProject({ replicas: 3 });
+    const snapshot = buildConfigSnapshot(project);
+    project.replicas = 5;
+    expect(snapshot.replicas).toBe(3);
+    expect(buildConfigSnapshot(baseProject()).replicas).toBe(1);
+  });
   it("defaults new static snapshots to Pages and freezes an explicit managed-server choice", () => {
     const project = baseProject({ workloadType: "static", hasServer: false });
     const pages = buildConfigSnapshot(project);
@@ -2199,6 +2206,33 @@ describe("triggerDeployment", () => {
     const meta = repos.deployment.create.mock.calls.at(-1)?.[0]?.meta;
     expect(meta.targetServiceIds).toBeUndefined();
     expect(meta.refreshServiceIds).toBeUndefined();
+  });
+
+  it.each([true, false])("freezes a replica adjustment and queues only its intended workload (service: %s)", async selected => {
+    const row = { id: "svc-api", name: "api", enabled: true, image: "acme/api:1", replicas: 1 };
+    const sibling = { id: "svc-db", name: "db", enabled: true, image: "postgres:16" };
+    repos.project.findById.mockResolvedValue(baseProject({ activeDeploymentId: "dep-live" }));
+    repos.deployment.findById.mockResolvedValue({
+      id: "dep-live", projectId: "project-1", organizationId: "org-1", imageRef: "app:live",
+      commitSha: "live", createdAt: new Date(),
+    });
+    repos.service.listByProject.mockResolvedValue([row, sibling]);
+    resolveServicePipelineMode.mockResolvedValue({
+      useSingleAppPipeline: !selected, useServicePipeline: selected, servicePreflightServices: [row, sibling],
+    });
+    const stamp = new Date();
+    const change = { replicas: 4, expectedActiveDeploymentId: "dep-live", expectedProjectUpdatedAt: stamp,
+      ...(selected ? { service: { id: row.id, name: row.name, expectedUpdatedAt: stamp } } : {}) };
+    await triggerDeployment(ctx, { projectId: "project-1", refresh: true, trigger: "configuration", replicaChanges: change,
+      ...(selected ? { serviceIds: [row.id], strictServiceScope: true } : {}) });
+    expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({
+      trigger: "configuration", meta: expect.objectContaining(selected ? {
+        targetServiceIds: [row.id], refreshServiceIds: [row.id], strictServiceScope: true,
+        composeServices: [expect.objectContaining({ name: "api", replicas: 4 }), sibling],
+      } : { replicas: 4, refreshAppDeploymentId: "dep-live" }),
+    }), undefined, undefined, change);
+    if (!selected) expect(repos.deployment.create.mock.calls.at(-1)![0].meta.targetServiceIds).toBeUndefined();
+    expect(repos.deployment.createBuildSession).not.toHaveBeenCalled();
   });
 
   it.each([

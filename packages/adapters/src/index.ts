@@ -94,6 +94,7 @@ export {
   type BuildCachePruneResult,
   type DockerConnectionOptions,
 } from "./runtime/docker";
+export { isDockerReplicaRef } from "./runtime/docker-replicas";
 export { containerInfoFromDockerSummary } from "./runtime/docker-container-info";
 export { DEFAULT_BUILD_CACHE_KEEP_BYTES, BUILD_STORAGE_GC_FREE_FRACTION } from "./runtime/docker-build-cache";
 // The pull-auth shape, so the API can type the credential resolver it injects (#581).

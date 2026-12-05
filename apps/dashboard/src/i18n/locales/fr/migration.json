@@ -46,7 +46,7 @@
     "killOriginals": "Arrêter et supprimer les anciens conteneurs une fois le nouveau déploiement vérifié",
     "transfer": {
       "label": "Transfert",
-      "default": "Direct serveur à serveur (le plus rapide)",
+      "default": "Utiliser le réglage de migration par défaut",
       "auto": "Auto",
       "stream": "Relais via l'hôte de contrôle (repli)",
       "direct": "Direct",

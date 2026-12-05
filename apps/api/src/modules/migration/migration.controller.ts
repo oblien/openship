@@ -580,17 +580,6 @@ export async function startMigration(c: Context) {
   }
 }
 
-/** Service-name scope for a project copy: real non-empty strings, trimmed, bounded.
- *  Shared by preview and start so the plan and the run can't resolve different sets. */
-function sanitizeServiceScope(raw: unknown): string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const out = raw
-    .filter((n): n is string => typeof n === "string" && n.trim().length > 0)
-    .map((n) => n.trim())
-    .slice(0, 100);
-  return out.length > 0 ? out : undefined;
-}
-
 /**
  * Resolve + authorize a project move: the project must be writable, and BOTH the server it
  * runs on and the one it is going to must be writable too.
@@ -670,7 +659,7 @@ export async function startProjectMove(c: Context) {
     intent?: unknown;
     newName?: string;
     /** COPY only: duplicate just these services. */
-    serviceNames?: unknown;
+    serviceNames?: string[];
     transferMode?: unknown;
     transferCompression?: unknown;
     conflictResolution?: Record<string, unknown>;
@@ -682,9 +671,8 @@ export async function startProjectMove(c: Context) {
   // Default to "move": the value an OLD or malformed client sends must be the one that
   // matches the endpoint's name, not the one that silently creates a second project.
   const intent: ProjectMoveIntent = body.intent === "copy" ? "copy" : "move";
-  // Sanitized here, not trusted: names reach a shell-free comparison but they also name
-  // the adopted rows, so bound the count and drop anything that isn't a real string.
-  const scopedServices = sanitizeServiceScope(body.serviceNames);
+  // Only omission means the entire project. The shared route schema validates explicit lists.
+  const scopedServices = body.serviceNames?.map((name) => name.trim());
   const guard = await assertProjectMoveAllowed(c, body.projectId, body.targetServerId);
   if (guard instanceof Response) return guard;
 

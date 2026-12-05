@@ -7,6 +7,7 @@ import { useToast } from "@/context/ToastContext";
 import { useModal } from "@/context/ModalContext";
 import { SlidingToggle } from "@/components/ui/SlidingToggle";
 import ServerSelector, { type ServerOption } from "@/components/shared/ServerSelector";
+import { MigrationTransferSelect, type MigrationTransferChoice } from "./MigrationTransferSelect";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,7 @@ import { getApiErrorMessage } from "@/lib/api/client";
 import { servicesApi } from "@/lib/api/services";
 import { dockerMigrationApi } from "@/lib/api/server-migration";
 import {
+  missingMigrationDependencies,
   toggleMigrationService,
   validMigrationServiceScope,
   type MigrationServiceScope,
@@ -25,9 +27,8 @@ type Props = {
   sourceServerId: string;
   sourceServerName?: string | null;
   onStarted: (runId: string) => void;
-  initialIntent?: "move" | "copy";
+  fixedIntent?: "move" | "copy";
   initialServiceNames?: string[];
-  copyOnly?: boolean;
 };
 
 /** Selection and review only. Progress/recovery use the shared migration session. */
@@ -41,16 +42,19 @@ function MigrationForm({
   sourceServerId,
   sourceServerName,
   onStarted,
-  initialIntent = "move",
+  fixedIntent,
   initialServiceNames,
-  copyOnly = false,
 }: Props) {
   const { t } = useI18n();
   const mg = t.projectSettings.advanced.migration;
   const { showToast } = useToast();
   const { showModal, hideModal } = useModal();
   const [target, setTarget] = useState<ServerOption | null>(null);
-  const [intent, setIntent] = useState<"move" | "copy">(copyOnly ? "copy" : initialIntent);
+  const [chosenIntent, setIntent] = useState<"move" | "copy">("move");
+  const intent = fixedIntent ?? chosenIntent;
+  const [transferChoice, setTransferChoice] = useState<MigrationTransferChoice>("");
+  const crossServer = !!target && target.id !== sourceServerId;
+  const transferMode = crossServer ? transferChoice : "";
   const [copyName, setCopyName] = useState(`${projectName}-copy`);
   const [services, setServices] = useState<Array<{
     name: string;
@@ -112,28 +116,13 @@ function MigrationForm({
     () => (intent === "copy" && scoped !== null ? [...scoped] : undefined),
     [intent, scoped],
   );
+  const serviceNames = useMemo(() => services?.map((service) => service.name) ?? null, [services]);
   const missingDependencies = useMemo(
-    () => [
-      ...new Set(
-        (services ?? [])
-          .filter((service) => scoped === null || scoped.has(service.name))
-          .flatMap((service) => service.dependencies)
-          .filter((name) =>
-            scoped !== null
-              ? !scoped.has(name)
-              : !services?.some((service) => service.name === name),
-          ),
-      ),
-    ],
+    () => missingMigrationDependencies(scoped, services ?? []),
     [services, scoped],
   );
-  const scopeValid =
-    services !== null &&
-    validMigrationServiceScope(
-      scoped,
-      services.map((service) => service.name),
-    ) &&
-    !missingDependencies.length;
+  const selectionValid = validMigrationServiceScope(scoped, serviceNames);
+  const scopeValid = services !== null && selectionValid && !missingDependencies.length;
   const valid =
     !!target &&
     (intent === "copy"
@@ -152,6 +141,7 @@ function MigrationForm({
         targetServerId: target.id,
         intent,
         serviceNames: scopeForRequest,
+        ...(transferMode && { transferMode }),
         ...(intent === "copy" && { newName: copyName.trim() }),
       });
       if (!res.migrationId) throw new Error(mg.startFailed);
@@ -162,24 +152,33 @@ function MigrationForm({
       submitting.current = false;
       if (mounted.current) setStarting(false);
     }
-  }, [target, valid, projectId, intent, scopeForRequest, copyName, mg, onStarted, showToast]);
+  }, [
+    target,
+    valid,
+    projectId,
+    intent,
+    scopeForRequest,
+    transferMode,
+    copyName,
+    mg,
+    onStarted,
+    showToast,
+  ]);
 
   const confirm = useCallback(() => {
     if (!target || !valid || submitting.current) return;
     const id = showModal({
       title: interpolate(intent === "move" ? mg.confirmTitle : mg.confirmTitleCopy, {
-        project: projectName,
+        project: intent === "copy" ? copyName.trim() : projectName,
         server: target.name,
       }),
-      message: [
-        ...(intent === "copy"
-          ? [copyName.trim(), ...(scopeForRequest ? [scopeForRequest.join(", ")] : [])]
-          : []),
-        mg.confirmSubtitle,
-        intent === "move" ? mg.downtimeNote : mg.downtimeNoteCopy,
-        intent === "move" ? mg.dnsNote : mg.copyNoDomainsNote,
-      ].join(" · "),
-      icon: "warning",
+      message:
+        intent === "copy"
+          ? [scopeForRequest?.join(", "), mg.downtimeNoteCopy, mg.copyNoDomainsNote]
+              .filter(Boolean)
+              .join(" · ")
+          : [mg.confirmSubtitle, mg.downtimeNote, mg.dnsNote].join(" "),
+      icon: intent === "copy" ? "copy" : "warning",
       maxWidth: "560px",
       onClose: () => requestAnimationFrame(() => action.current?.focus()),
       buttons: [
@@ -205,8 +204,8 @@ function MigrationForm({
   ]);
 
   return (
-    <div className="@container/migration space-y-6">
-      {!copyOnly && (
+    <div className="@container/migration space-y-4">
+      {!fixedIntent && (
         <SlidingToggle
           value={intent}
           onChange={(value) => {
@@ -226,27 +225,31 @@ function MigrationForm({
       <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
         {intent === "move" ? mg.intentMoveHint : mg.intentCopyHint}
       </p>
-      <div className="grid gap-6 @3xl/migration:grid-cols-[1.15fr_1fr]">
-        <section className="space-y-4 rounded-2xl bg-muted/25 p-5 sm:p-6">
+      <div className="grid items-start gap-5 @2xl/migration:grid-cols-2">
+        <section className="min-w-0 space-y-3 rounded-2xl bg-muted/35 p-4">
           <div className="flex items-center gap-3">
             <UiIcon name="server" className="size-5 shrink-0 text-muted-foreground" />
-            <div className="min-w-0">
-              <p className="text-xs text-muted-foreground">{mg.fromLabel}</p>
-              <p className="truncate text-base font-medium">
-                {sourceServerName || mg.currentServer}
-              </p>
-            </div>
-            {services && (
-              <span className="ms-auto text-sm tabular-nums text-muted-foreground">
-                {interpolate(mg.sourceServices, { count: services.length })}
-              </span>
-            )}
+            <p className="min-w-0 truncate text-sm font-medium">
+              <span className="me-2 text-muted-foreground">{mg.fromLabel}</span>
+              {sourceServerName || mg.currentServer}
+            </p>
           </div>
           {intent === "copy" && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                <h3 className="text-sm font-medium">{mg.scopeLabel}</h3>
-                {scoped !== null && (
+                <h3 className="flex items-baseline gap-2 text-sm font-medium">
+                  {mg.scopeLabel}
+                  {!!services?.length && (
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {
+                        services.filter((service) => scoped === null || scoped.has(service.name))
+                          .length
+                      }{" "}
+                      / {services.length}
+                    </span>
+                  )}
+                </h3>
+                {scoped !== null && services?.some((service) => !scoped.has(service.name)) && (
                   <Button variant="ghost" size="sm" disabled={busy} onClick={() => setScoped(null)}>
                     {mg.scopeAll}
                   </Button>
@@ -272,7 +275,7 @@ function MigrationForm({
                   {mg.loadingServices}
                 </div>
               ) : services.length ? (
-                <div className="grid gap-2 @lg/migration:grid-cols-2">
+                <div className="max-h-64 space-y-1 overflow-y-auto p-1">
                   {services.map((service) => {
                     const checked = scoped === null || scoped.has(service.name);
                     return (
@@ -284,14 +287,10 @@ function MigrationForm({
                         disabled={busy}
                         onClick={() =>
                           setScoped((previous) =>
-                            toggleMigrationService(
-                              previous,
-                              service.name,
-                              services.map((item) => item.name),
-                            ),
+                            toggleMigrationService(previous, service.name, serviceNames!),
                           )
                         }
-                        className={`flex min-h-14 items-center gap-3 rounded-xl px-4 py-3 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 ${checked ? "bg-background" : "hover:bg-background/60"}`}
+                        className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-3 py-2 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 ${checked ? "bg-background" : "hover:bg-background/60"}`}
                       >
                         <Checkbox checked={checked} asButton={false} />
                         <span className="min-w-0 flex-1 break-words text-sm font-medium">
@@ -299,7 +298,7 @@ function MigrationForm({
                         </span>
                         {service.volumes > 0 && (
                           <span className="shrink-0 text-xs text-muted-foreground">
-                            {interpolate(mg.svcVolumes, { count: service.volumes })}
+                            {t.migration.discover.volumes} · {service.volumes}
                           </span>
                         )}
                       </button>
@@ -309,37 +308,44 @@ function MigrationForm({
               ) : (
                 <p className="text-sm text-muted-foreground">{mg.singleApplication}</p>
               )}
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                {scoped === null
-                  ? mg.scopeHintAll
-                  : interpolate(mg.scopeHintSome, { count: scoped.size })}
-              </p>
               {missingDependencies.length > 0 && (
-                <p role="alert" className="text-sm text-warning">
-                  {interpolate(mg.dependenciesRequired, {
-                    services: missingDependencies.join(", "),
-                  })}
+                <div className="space-y-1 px-1 text-sm">
+                  <p role="status" className="text-warning">
+                    {interpolate(mg.dependenciesRequired, {
+                      services: missingDependencies.join(", "),
+                    })}
+                  </p>
+                  {missingDependencies.every((name) => serviceNames?.includes(name)) && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() =>
+                        setScoped(new Set([...(scoped ?? []), ...missingDependencies]))
+                      }
+                    >
+                      <UiIcon name="plus" className="size-4" />
+                      {mg.addDependencies}
+                    </Button>
+                  )}
+                </div>
+              )}
+              {!selectionValid && services !== null && (
+                <p role="alert" className="text-sm text-danger">
+                  {mg.selectService}
                 </p>
               )}
-              {scoped !== null &&
-                !validMigrationServiceScope(
-                  scoped,
-                  services?.map((service) => service.name) ?? null,
-                ) &&
-                services !== null && (
-                  <p role="alert" className="text-sm text-danger">
-                    {mg.selectService}
-                  </p>
-                )}
             </>
           )}
           {intent === "move" && (
             <p className="text-sm leading-relaxed text-muted-foreground">{mg.scopeHintAll}</p>
           )}
         </section>
-        <section className="min-w-0 space-y-5 py-1">
+        <section className="min-w-0 space-y-4 rounded-2xl bg-muted/20 p-4">
           <div className="space-y-2">
-            <h3 className="text-sm font-medium">{mg.toLabel}</h3>
+            <h3 className="text-sm font-medium">
+              {intent === "copy" ? t.migration.review.destination : mg.toLabel}
+            </h3>
             <ServerSelector
               compact
               forDeployment
@@ -366,19 +372,27 @@ function MigrationForm({
               {target?.id === sourceServerId && (
                 <p className="text-sm leading-relaxed text-muted-foreground">{mg.sameServerHint}</p>
               )}
-              <div className="flex items-start gap-3 rounded-2xl bg-muted/25 p-4 text-sm leading-relaxed text-muted-foreground">
-                <UiIcon name="copy" className="mt-0.5 size-4 shrink-0" />
-                <p>{mg.copyNoDomainsNote}</p>
-              </div>
             </>
           )}
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {intent === "copy" ? mg.downtimeNoteCopy : mg.downtimeNote}
-          </p>
+          {crossServer && (
+            <MigrationTransferSelect
+              value={transferChoice}
+              onChange={setTransferChoice}
+              disabled={busy}
+            />
+          )}
+          {intent === "move" && <p className="text-sm text-muted-foreground">{mg.downtimeNote}</p>}
         </section>
       </div>
-      <div className="flex flex-col gap-4 pt-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">{mg.cloudLater}</p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {intent === "copy" ? (
+          <p className="flex max-w-md items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+            <UiIcon name="info" className="mt-0.5 size-4 shrink-0" />
+            {mg.copyImpact}
+          </p>
+        ) : (
+          <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">{mg.cloudLater}</p>
+        )}
         <Button
           ref={action}
           className="shrink-0 gap-2"
@@ -387,7 +401,7 @@ function MigrationForm({
           onClick={confirm}
         >
           {busy && <UiIcon name="spinner" className="size-4 animate-spin" />}
-          {intent === "move" ? mg.migrate : mg.duplicate}
+          {intent === "move" ? mg.migrate : mg.reviewCopy}
           {!busy && <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />}
         </Button>
       </div>

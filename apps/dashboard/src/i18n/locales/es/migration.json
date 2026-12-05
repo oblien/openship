@@ -89,7 +89,7 @@
     "killOriginals": "Detener y eliminar contenedores antiguos una vez verificado el nuevo despliegue",
     "transfer": {
       "label": "Transferencia",
-      "default": "Directa servidor a servidor (más rápido)",
+      "default": "Usar el valor predeterminado de migración",
       "auto": "Automático",
       "stream": "Retransmitir mediante host de control (alternativa)",
       "direct": "Directo",

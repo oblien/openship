@@ -1,3 +1,5 @@
+@import "@repo/ui/disclosure.css";
+
 /* Fumadocs provides behavior; the landing theme provides colors and controls. */
 :root {
   --color-fd-background: var(--th-bg-page);

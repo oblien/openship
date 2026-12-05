@@ -1730,6 +1730,13 @@
       "when": 1795223448982,
       "tag": "0246_runtime_install_command",
       "breakpoints": true
+    },
+    {
+      "idx": 247,
+      "version": "7",
+      "when": 1795223449982,
+      "tag": "0247_workload_replicas",
+      "breakpoints": true
     }
   ]
 }

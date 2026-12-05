@@ -6,11 +6,16 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import ssh2 from "ssh2";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Hono } from "hono";
 import { repos } from "@repo/db";
+import { mintPatToken } from "@repo/platform/engine/lib/pat";
+import { migrationRoutes } from "../../src/modules/migration/migration.routes";
+import { handleApiError } from "../../src/middleware/error-handler";
 import type { ExecutionContext } from "@repo/platform";
 import { DockerRuntime, initPlatform, type CommandExecutor } from "@repo/adapters";
 import { describeDockerE2E, requireDocker } from "../helpers/docker-e2e";
@@ -61,33 +66,106 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
   let targetId: string;
   let input: StartMigrationInput;
   let adoptedProjectId: string;
+  const http = new Hono().onError(handleApiError).route("/api/migration", migrationRoutes);
+  let ownerToken: string;
+  const identity = ssh2.utils.generateKeyPairSync("ed25519");
+  const hosts: { containerId: string; serverId?: string }[] = [];
   const image = `openship-migration-test-target:${process.pid}`;
   let builtEdgeImage: string | undefined;
 
-  beforeAll(async () => {
-    await requireDocker();
-    temp = await mkdtemp(join(tmpdir(), "openship-migration-test-"));
-    await initPlatform({ target: "desktop", bare: { workDir: join(temp, "workloads") } });
-    const identity = join(temp, "identity");
-    await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", identity]);
-    await run("docker", ["build", "-q", "-t", image, fixture], {
-      timeout: 300_000,
-      maxBuffer: 8 * 1024 * 1024,
-    });
+  async function createHost(name: string) {
     const port = await availablePort();
-    targetId = (
+    const containerId = (
       await run("docker", ["create", "--privileged", "-p", `127.0.0.1:${port}:22`, image])
     ).stdout.trim();
-    await run("docker", ["cp", `${identity}.pub`, `${targetId}:/root/.ssh/authorized_keys`]);
-    await run("docker", ["start", targetId]);
+    const host: (typeof hosts)[number] = { containerId };
+    hosts.push(host);
+    await run("docker", [
+      "cp",
+      join(temp, "identity.pub"),
+      `${containerId}:/root/.ssh/authorized_keys`,
+    ]);
+    await run("docker", ["start", containerId]);
     await waitFor(async () =>
       (
-        await run("docker", ["exec", targetId, "cat", "/var/run/sshd.pid"], {
+        await run("docker", ["exec", containerId, "cat", "/var/run/sshd.pid"], {
           timeout: 10_000,
         }).catch(() => null)
       )?.stdout.trim(),
     );
     await waitFor(async () => ((await sshReady(port)) ? true : null), 60_000);
+    const server = await repos.server.create({
+      organizationId: ctx.organizationId,
+      name,
+      isLocal: false,
+      sshHost: "127.0.0.1",
+      sshPort: port,
+      sshUser: "root",
+      sshAuthMethod: "key",
+      sshPrivateKey: identity.private,
+    });
+    host.serverId = server.id;
+    return { containerId, serverId: server.id };
+  }
+
+  function requestCopy(
+    serviceNames: string[],
+    newName: string,
+    targetServerId = serverId,
+    transferMode?: "stream",
+  ) {
+    return http.request("/api/migration/project", {
+      method: "POST",
+      headers: { authorization: `Bearer ${ownerToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        projectId: adoptedProjectId,
+        targetServerId,
+        intent: "copy",
+        transferMode,
+        serviceNames,
+        newName,
+      }),
+    });
+  }
+
+  async function copyService(
+    name: string,
+    newName: string,
+    targetServerId = serverId,
+    transferMode?: "stream",
+  ) {
+    const response = await requestCopy([name], newName, targetServerId, transferMode);
+    const result = (await response.json()) as { migrationId?: string; error?: string };
+    expect(response.status, JSON.stringify(result)).toBe(200);
+    return finished(result.migrationId!);
+  }
+
+  beforeAll(async () => {
+    await requireDocker();
+    temp = await mkdtemp(join(tmpdir(), "openship-migration-test-"));
+    await initPlatform({ target: "desktop", bare: { workDir: join(temp, "workloads") } });
+    await writeFile(join(temp, "identity.pub"), identity.public + "\n");
+    await run("docker", ["build", "-q", "-t", image, fixture], {
+      timeout: 300_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    ctx = (await seedOrg()) as ExecutionContext;
+    const pat = mintPatToken();
+    await repos.personalAccessToken.create({
+      userId: ctx.userId,
+      organizationId: ctx.organizationId,
+      name: "Migration fixture",
+      tokenPrefix: pat.tokenPrefix,
+      tokenHash: pat.tokenHash,
+      readOnly: false,
+      scoped: false,
+      expiresAt: null,
+    });
+    ownerToken = pat.token;
+    const source = await createHost("Isolated migration source");
+    targetId = source.containerId;
+    serverId = source.serverId;
+    executor = await sshManager.acquire(serverId);
     // Build the real edge once on the fixture daemon and load it into its
     // nested daemon. This preserves the runtime test while reusing Docker's
     // layer cache across runs instead of downloading certbot on every retry.
@@ -136,23 +214,6 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
     } finally {
       await runtime.dispose();
     }
-    ctx = (await seedOrg()) as ExecutionContext;
-    const server = await repos.server.create({
-      organizationId: ctx.organizationId,
-      name: "Isolated migration target",
-      isLocal: false,
-      sshHost: "127.0.0.1",
-      sshPort: port,
-      sshUser: "root",
-      sshAuthMethod: "key",
-      sshPrivateKey: await readFile(identity, "utf8"),
-    });
-    serverId = server.id;
-    executor = await sshManager.acquire(serverId).catch(async (error) => {
-      const logs = await run("docker", ["logs", "--tail", "25", targetId]);
-      console.error(logs.stdout + logs.stderr);
-      throw error;
-    });
     console.log("[migration-test] SSH target ready; creating the source Compose stack");
     await executor.mkdir("/opt/migration-fixture");
     await executor.exec(
@@ -473,6 +534,25 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
     expect(await ask(names[3])).toContain("unselected-outside");
   });
 
+  it("rejects an explicit empty or blank service list before starting a copy", async () => {
+    for (const names of [[], [" "], ["frontend", ""]]) {
+      expect((await requestCopy(names, "Invalid scope")).status).toBe(400);
+    }
+  });
+
+  it("checks the entire explicit scope before copying any services", async () => {
+    const response = await requestCopy(
+      [...Array<string>(100).fill("frontend"), "missing-service"],
+      "Invalid scope",
+    );
+    const body = (await response.json()) as { migrationId: string };
+    expect(response.status).toBe(200);
+    const result = await finished(body.migrationId);
+    expect(result.errorMessage).toContain("missing-service");
+    expect(result.recovery?.createdProjectId).toBeFalsy();
+    expect(await ask(names[2])).toContain("original-backend");
+  });
+
   it("refuses an external storage writer before creating a copy or stopping the original", async () => {
     const originalId = input.serviceContainerIds![input.serviceNames.indexOf("web")]!;
     const before = await executor.exec(
@@ -482,17 +562,7 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
       "docker run -d --name copy-external-writer -v migration-source_fixture-data:/data alpine:3.21 sleep 300",
     );
     try {
-      const { migrationId } = await migrationOrchestrator.begin(ctx, {
-        sourceServerId: serverId,
-        targetServerId: serverId,
-        projectName: "Refused shared data copy",
-        organizationId: ctx.organizationId,
-        killOriginals: false,
-        serviceNames: ["frontend"],
-        volumeStrategies: {},
-        projectMove: { projectId: adoptedProjectId, intent: "copy", serviceNames: ["frontend"] },
-      });
-      const result = await finished(migrationId);
+      const result = await copyService("frontend", "Refused shared data copy");
       expect(result.status).toBe("rolled_back");
       expect(result.errorMessage).toContain("outside this project");
       expect(result.recovery?.createdProjectId).toBeFalsy();
@@ -510,17 +580,7 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
       .map((domain) => domain.hostname)
       .sort();
     const originalProject = await repos.project.findById(adoptedProjectId);
-    const { migrationId } = await migrationOrchestrator.begin(ctx, {
-      sourceServerId: serverId,
-      targetServerId: serverId,
-      projectName: "Independent frontend copy",
-      organizationId: ctx.organizationId,
-      killOriginals: false,
-      serviceNames: ["frontend"],
-      volumeStrategies: {},
-      projectMove: { projectId: adoptedProjectId, intent: "copy", serviceNames: ["frontend"] },
-    });
-    const result = await finished(migrationId);
+    const result = await copyService("frontend", "Independent frontend copy");
     expect(result.status, `${result.errorMessage}\n${result.logs}`).toBe("succeeded");
     expect(result.projectId).not.toBe(adoptedProjectId);
     const rows = await repos.service.listByProject(result.projectId!);
@@ -562,17 +622,7 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
     const before = await executor.exec(
       `docker inspect --format '{{.State.StartedAt}}' ${containerId}`,
     );
-    const { migrationId } = await migrationOrchestrator.begin(ctx, {
-      sourceServerId: serverId,
-      targetServerId: serverId,
-      projectName: "Independent API copy",
-      organizationId: ctx.organizationId,
-      killOriginals: false,
-      serviceNames: [backend.name],
-      volumeStrategies: {},
-      projectMove: { projectId: adoptedProjectId, intent: "copy", serviceNames: [backend.name] },
-    });
-    const result = await finished(migrationId);
+    const result = await copyService(backend.name, "Independent API copy");
     expect(result.status, `${result.errorMessage}\n${result.logs}`).toBe("succeeded");
     expect(
       await executor.exec(`docker inspect --format '{{.State.StartedAt}}' ${containerId}`),
@@ -583,13 +633,52 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
     ]);
   });
 
+  it("copies a stateful service to another server and serves requests from the copy", async () => {
+    const target = await createHost("Isolated copy destination");
+    await run("docker", ["cp", join(temp, "edge.tar"), `${target.containerId}:/tmp/edge.tar`]);
+    await run("docker", ["exec", target.containerId, "docker", "load", "-i", "/tmp/edge.tar"]);
+    // Both isolated hosts register loopback SSH endpoints with the control plane.
+    // They cannot SSH into each other; exercise the same explicit relay choice as the dialog.
+    const result = await copyService("frontend", "Remote frontend copy", target.serverId, "stream");
+    expect(result.status, `${result.errorMessage}\n${result.logs}`).toBe("succeeded");
+    const copy = await repos.project.findById(result.projectId!);
+    expect(copy?.serverId).toBe(target.serverId);
+    expect(copy?.id).not.toBe(adoptedProjectId);
+    expect(await repos.domain.listByProject(copy!.id)).toEqual([]);
+    const services = await repos.service.listByProject(copy!.id);
+    expect(services.map((service) => service.name)).toEqual(["frontend"]);
+    const targets = await repos.serviceDeployment.listByDeployment(copy!.activeDeploymentId!);
+    const container = targets.find((row) => row.serviceId === services[0]!.id)?.containerId;
+    expect(container).toMatch(/^[a-f0-9]+$/);
+    const remote = await sshManager.acquire(target.serverId);
+    expect(
+      await remote.exec(
+        `docker run --rm --network container:${container} alpine:3.21 wget -qO- http://127.0.0.1:3000`,
+      ),
+    ).toContain("Hostname:");
+    const volume = services[0]!.volumes![0]!.split(":")[0]!;
+    expect(volume).toMatch(/^[a-zA-Z0-9_.-]+$/);
+    expect(
+      await remote.exec(
+        `docker run --rm -v ${volume}:/data alpine:3.21 sh -c 'cat /data/sentinel && echo remote-change > /data/sentinel'`,
+      ),
+    ).toContain("source-data");
+    expect(
+      await executor.exec(
+        "docker run --rm -v migration-source_fixture-data:/data alpine:3.21 cat /data/sentinel",
+      ),
+    ).toContain("source-data");
+    expect(await ask(names[2])).toContain("original-backend");
+  }, 420_000);
+
   afterAll(async () => {
-    if (serverId) await sshManager.invalidate(serverId);
+    for (const host of hosts) if (host.serverId) await sshManager.invalidate(host.serverId);
     if (targetId) {
       const logs = await run("docker", ["logs", "--tail", "12", targetId]).catch(() => null);
       if (logs) console.log(`[migration-test] SSH target log:\n${logs.stdout}${logs.stderr}`);
     }
-    if (targetId) await run("docker", ["rm", "-f", "-v", targetId]).catch(() => {});
+    for (const host of hosts)
+      await run("docker", ["rm", "-f", "-v", host.containerId]).catch(() => {});
     await run("docker", ["image", "rm", image]).catch(() => {});
     if (builtEdgeImage) await run("docker", ["image", "rm", builtEdgeImage]).catch(() => {});
     if (temp) await rm(temp, { recursive: true, force: true });

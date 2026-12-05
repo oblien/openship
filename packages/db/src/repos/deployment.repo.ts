@@ -40,6 +40,13 @@ export interface DeploymentRoleChanges {
   roles: import("@repo/core").StackRole[];
 }
 
+export interface DeploymentReplicaChanges {
+  expectedActiveDeploymentId: string;
+  expectedProjectUpdatedAt: Date;
+  replicas: number;
+  service?: { id: string; name: string; expectedUpdatedAt: Date };
+}
+
 export interface DeploymentResourceChanges {
   expectedActiveDeploymentId: string;
   expectedProjectUpdatedAt: Date;
@@ -684,7 +691,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       data: Omit<NewDeployment, "id"> & { id?: string },
       resourceChanges?: DeploymentResourceChanges,
       actionLeaseOwner?: string,
-      roleChanges?: DeploymentRoleChanges,
+      configurationChanges?: DeploymentRoleChanges | DeploymentReplicaChanges,
       previewAdmission?: { id: string; token: string },
     ): Promise<Deployment | undefined> {
       // `id` is normally generated; re-import (live re-attach) passes the ORIGINAL
@@ -778,13 +785,28 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           await settleAutomaticDeploymentDeliveries(tx, inserted.organizationId, inserted.projectId,
             retired.map(row => row.id), "skipped", inserted.id);
         }
-        if (inserted && roleChanges) {
+        if (inserted && configurationChanges) {
+          const change = configurationChanges;
           const [owner] = await tx.select().from(project).where(eq(project.id, rest.projectId));
-          if (owner?.activeDeploymentId !== roleChanges.expectedActiveDeploymentId ||
-              owner.updatedAt.getTime() !== roleChanges.expectedProjectUpdatedAt.getTime()) {
-            throw new AppError("The active release or project changed. Reload the role settings.", 409, "ROLE_CONFIGURATION_CHANGED");
+          if (!owner || owner.activeDeploymentId !== change.expectedActiveDeploymentId ||
+              owner.updatedAt.getTime() !== change.expectedProjectUpdatedAt.getTime()) {
+            if ("roles" in change)
+              throw new AppError("The active release or project changed. Reload the role settings.", 409, "ROLE_CONFIGURATION_CHANGED");
+            throw new AppError("The workload changed. Review its instance count again.", 409, "WORKLOAD_SCALING_CONFLICT");
           }
-          await tx.update(project).set({ roles: roleChanges.roles, updatedAt: new Date() }).where(eq(project.id, rest.projectId));
+          if ("service" in change && change.service) {
+            // Lock and compare in JS: database timestamps may have submillisecond precision.
+            const target = change.service;
+            const [row] = await tx.select().from(service).where(and(
+              eq(service.id, target.id), eq(service.projectId, owner.id),
+            )).for("update");
+            if (!row?.enabled || row.name !== target.name || row.updatedAt.getTime() !== target.expectedUpdatedAt.getTime())
+              throw new AppError("The service changed. Review its instance count again.", 409, "WORKLOAD_SCALING_CONFLICT");
+            await tx.update(service).set({ replicas: change.replicas, updatedAt: new Date() }).where(eq(service.id, row.id));
+          } else {
+            const fields = "roles" in change ? { roles: change.roles } : { replicas: change.replicas };
+            await tx.update(project).set({ ...fields, updatedAt: new Date() }).where(eq(project.id, owner.id));
+          }
           await tx.insert(buildSession).values({ id: generateId("bld"), deploymentId: id,
             projectId: rest.projectId, status: "queued" });
         }
