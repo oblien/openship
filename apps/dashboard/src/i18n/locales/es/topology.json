@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "Servicio",
+    "serviceDescription": "Despliega una aplicación, un worker o un servicio en el servidor de este proyecto.",
+    "database": "Base de datos",
+    "databaseDescription": "PostgreSQL o Redis en un clúster, con replicación y copias de seguridad.",
+    "sharedFiles": "Archivos compartidos",
+    "sharedFilesDescription": "Una carpeta compartida para cada instancia de la aplicación.",
+    "addResource": "Añadir recurso",
+    "closeAddResource": "Cerrar Añadir recurso",
+    "chooseResource": "Elige qué quieres añadir a este proyecto."
+  },
+  "placement": {
+    "loadingMigration": "Cargando migración…",
+    "duplicateService": "Duplicar {name}",
+    "duplicateEnvironment": "Duplicar entorno",
+    "moveEnvironment": "Mover entorno",
+    "production": "Producción"
+  },
+  "scalingSetup": {
+    "unavailable": "El escalado no está disponible en esta instancia.",
+    "readinessChanged": "La disponibilidad del escalado ha cambiado. Actualiza la configuración antes de continuar."
+  }
+}
