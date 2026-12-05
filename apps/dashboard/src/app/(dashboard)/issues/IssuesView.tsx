@@ -41,6 +41,7 @@ import { useBrowserOnline } from "@/hooks/useBrowserOnline";
 import { monitoringScanIncomplete, useMonitoringScan } from "@/hooks/useMonitoringScan";
 import { getActiveOrganizationId, subscribeActiveOrganization } from "@/lib/api/client";
 import { NotificationSettings } from "@/components/notifications/NotificationSettings";
+import { AdvisoryBanner } from "@/components/updates/AdvisoryBanner";
 import { useUpdates } from "@/components/updates/useUpdates";
 import { SecurityOverviewPanel } from "@/components/updates/SecurityOverviewPanel";
 import { InvestigationLink } from "@/components/assistant/InvestigationLink";
@@ -66,9 +67,7 @@ export function IssuesView() {
   const { t } = useI18n();
   const c = t.issues;
   const security = useUpdates();
-  const securityCount = security.securityOverview.projects.filter(
-    (project) => project.findings.length,
-  ).length + (security.securityOverview.servers ?? []).filter(s => s.findings.length).length;
+  const securityCount = security.affectedResourceCount;
   const securityCopy = t.projectSettings.securityAdvisories;
   const { selfHosted, deployMode } = usePlatform();
   const online = useBrowserOnline();
@@ -492,15 +491,12 @@ export function IssuesView() {
       >
         {scan && tab === "open" && <ScanProgress session={scan} />}
         {tab === "open" && securityCount > 0 && (
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-warning-bg p-4">
-            <p className="flex items-center gap-2 text-sm font-medium">
-              <UiIcon name="shield" className="size-4 text-warning" />
-              {securityCopy.title}
-            </p>
-            <Button size="sm" variant="secondary" onClick={() => setTab("security")}>
+          <AdvisoryBanner updates={security} onViewSecurity={() => setTab("security")}>
+            <Button className="mb-5" size="sm" variant="secondary" onClick={() => setTab("security")}>
+              <UiIcon name="shield" aria-hidden="true" />
               {interpolate(t.projectSettings.hostSecurity.reviewResources, { count: securityCount })}
             </Button>
-          </div>
+          </AdvisoryBanner>
         )}
 
         {/* The Resolved tab is honest about its coverage: only incidents have a lifecycle,

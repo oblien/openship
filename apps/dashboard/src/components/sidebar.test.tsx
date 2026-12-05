@@ -296,6 +296,18 @@ describe("Monitoring sidebar count", () => {
     expect(monitoring().textContent).toContain(baseDictionary.dashboard.nav.issues);
     await act(async () => sidebarToggle().click());
     expect(monitoring().getAttribute("aria-label")).toBe("Monitoring: 3 issues");
+    expect(badge()?.textContent).toBe("3");
+  });
+
+  it("adds affected resources to the red Monitoring count and clears it after resolution", async () => {
+    await render({ securityCount: 2 });
+    expect(badge()?.textContent).toBe("5");
+    mocks.summary.mockResolvedValue({ data: { outage: 0, actionRequired: 0, advisory: 4, total: 4 } });
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await act(async () => sidebarToggle().click());
+    expect(badge()?.classList.contains("text-danger")).toBe(true);
+    expect(monitoring().getAttribute("aria-label")).toBe("Monitoring: 2 issues");
+    await render({ securityCount: 0 });
     expect(badge()).toBeNull();
   });
 

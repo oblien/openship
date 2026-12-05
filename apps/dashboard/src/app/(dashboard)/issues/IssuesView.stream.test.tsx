@@ -15,11 +15,12 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 vi.mock("@/components/updates/useUpdates", () => ({
-  useUpdates: () => ({ securityOverview: { projects: [], pendingProjects: 0, unknownProjects: 0 }, securityAvailable: true, refresh: vi.fn() }),
+  useUpdates: () => mocks.updates(),
 }));
 
 const navigationListeners = new Set<() => void>();
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(useSyncExternalStore(
     listener => { navigationListeners.add(listener); return () => { navigationListeners.delete(listener); }; },
     () => window.location.search,
@@ -34,6 +35,7 @@ vi.mock("@/components/notifications/NotificationSettings", () => ({
 }));
 
 const mocks = vi.hoisted(() => ({
+  updates: vi.fn(),
   list: vi.fn(),
   apiBaseUrl: "http://localhost/api/",
   clearHistory: vi.fn(),
@@ -147,6 +149,10 @@ beforeEach(() => {
     for (const listener of navigationListeners) listener();
   });
   vi.clearAllMocks();
+  mocks.updates.mockReturnValue({
+    affectedResourceCount: 0, securityOverview: { projects: [], pendingProjects: 0, unknownProjects: 0 },
+    runtimeAdvisories: [], securityAvailable: true, refresh: vi.fn(),
+  });
   fetcher.mockReset();
   mocks.serverIds = ["one", "two"];
   mocks.apiBaseUrl = "http://localhost/api/";
@@ -708,6 +714,26 @@ describe("Issues page operation logs (#660)", () => {
   });
 });
 
+
+it("shows the runtime notice in Monitoring's open feed and opens the full Security tab", async () => {
+  const projects = ["api", "website"].map((name) => ({
+    projectId: name, name, findings: [{ severity: "high", evidence: ["bun 1.4.2"] }],
+  }));
+  const notice = { id: "runtime:bun", title: "Update Bun", severity: "critical", projects };
+  mocks.updates.mockReturnValue({
+    ...mocks.updates(), state: { advisories: [notice] }, runtimeAdvisories: [notice], affectedResourceCount: 2,
+  });
+  await render();
+  const openPanel = container.querySelector("#monitoring-panel-open")!;
+  expect(openPanel.textContent).toContain("Update Bun");
+  expect(openPanel.textContent).toContain("Review affected apps (2)");
+  const review = [...container.querySelectorAll<HTMLButtonElement>("#monitoring-panel-open button")]
+    .find(button => button.textContent === "Security");
+  expect(review).toBeDefined();
+  await act(async () => review!.click());
+  expect(container.querySelector("#monitoring-panel-security")).not.toBeNull();
+  expect(window.location.search).toContain("tab=security");
+});
 
 it("opens the persistent security review without polling the hidden incident feed", async () => {
   mocks.serverIds = [];

@@ -177,8 +177,8 @@ from GitHub connection failures. Link the latter to the existing Git settings in
 preserve the draft, with **Check access again** on return. Keep publication disabled while access
 is missing. If GitHub refuses the PR after creating the branch, link to the existing branch instead
 of submitting the same publication again.
-Security advisories use the existing deployment pipeline and root UpdateCenter
-banner. **Review affected apps** opens a shared dialog; do not repeat notices in
+Runtime security advisories appear in **Monitoring → Open**. The red Monitoring navigation
+count includes actionable issues and each affected app or server once, including in the collapsed sidebar. **Review affected apps** opens a shared dialog; do not repeat notices in
 project Deployments or service panels. Group evidence and actions by affected app
 inside the dialog. The compact banner names only the apps and services affected by its
 advisory, with observed runtime versions. Confirmed findings display the signed
@@ -199,15 +199,14 @@ The banner settings menu can hide runtime security banners, including critical o
 for the current browser/account/workspace. Settings → Notifications restores them.
 Keep this visibility choice separate from security checks, notification delivery and
 per-project automatic-refresh consent. Operator maintenance notices stay independent.
-Managed Cloud's global update banner shows only verified workload-security notices.
-It skips installation releases, upgrade prompts and the operator-announcements feed;
-Desktop and self-hosted instances retain those feeds.
+Monitoring shows verified workload-security notices in all deployment modes. Desktop and
+self-hosted instances show installation updates and operator announcements in the dashboard header.
 When the signed advisory has no patched release in the observed runtime's major,
 show the required version-change guidance and open the existing saved deployment
 configuration. Do not offer another image refresh as a fix or silently upgrade a major.
 Keep detailed guidance and automatic-update settings in disclosures; show unknown/stale
 coverage and inspection time without claiming a complete vulnerability scan.
-Reading the root banner aggregates current observations without container exec;
+Reading the Monitoring notice aggregates current observations without container exec;
 new/changed rules are inspected by the bounded background job.
 Automatic security refresh is an explicit, off-by-default project switch with
 its limited scope explained beside it. Keep per-channel security alert controls
