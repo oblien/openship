@@ -43,5 +43,136 @@
       "detail": "حدد النطاق، واختر مشغّلاً، وفعّل الأتمتة.",
       "caption": "تعمل الأتمتة ما دام OpenShip ومضيف وكيلك متصلين."
     }
+  },
+  "copyButton": {
+    "copied": "تم النسخ",
+    "failed": "تعذّر النسخ"
+  },
+  "fields": {
+    "optional": "(اختياري)",
+    "advancedOptions": "خيارات متقدمة"
+  },
+  "accessRequest": {
+    "previousRequest": "طلب الوصول السابق",
+    "requested": "تم طلب الوصول",
+    "changed": "تغيّر الوصول",
+    "previousPermissions": "ينتمي هذا الطلب إلى الأذونات السابقة. تابع أدناه باستخدام صلاحيات وصولك الحالية.",
+    "reviewPermissions": "مراجعة الأذونات",
+    "saveNotice": "لن يتغير شيء حتى تحفظ."
+  },
+  "composer": {
+    "composerLabel": "محرر الرسائل",
+    "dropImages": "أفلت الصور هنا",
+    "attachedImages": "الصور المرفقة",
+    "removeImage": "إزالة {name}",
+    "messageLabel": "راسل مساعدك",
+    "placeholder": "اسأل عن تطبيقاتك أو صِف ما تريد فعله…",
+    "uploadImages": "تحميل الصور",
+    "attachImages": "إرفاق الصور",
+    "attachImageTypes": "إرفاق الصور · PNG, JPEG, WebP",
+    "imagesUnavailable": "الصور غير متاحة لهذا الوكيل",
+    "stopResponse": "إيقاف الرد",
+    "sendMessage": "إرسال الرسالة"
+  },
+  "questions": {
+    "agentQuestions": "أسئلة الوكيل",
+    "hideQuestions": "إخفاء أسئلة الوكيل",
+    "showQuestions": "إظهار أسئلة الوكيل",
+    "waiting": "بانتظار إجابتك",
+    "requestsNeedAnswer": "هناك {count} طلبات تنتظر إجابتك",
+    "hide": "إخفاء",
+    "answer": "إجابة",
+    "answerQuestions": "الإجابة عن أسئلة الوكيل",
+    "questionNumber": "السؤال {number}",
+    "questionForYou": "سؤال لك",
+    "optional": " (اختياري)",
+    "answerTitle": "الإجابة: {title}",
+    "answerPlaceholder": "إجابتك أو مزيد من التفاصيل",
+    "sending": "جارٍ الإرسال…",
+    "sendAnswer": "إرسال الإجابة"
+  },
+  "agentAvatar": {
+    "chooseAvatar": "اختيار صورة البوت",
+    "chooseCharacter": "اختر شخصية",
+    "avatars": "صور البوت"
+  },
+  "conversationHistory": {
+    "today": "اليوم",
+    "yesterday": "أمس",
+    "earlier": "سابقًا",
+    "tryAgain": "أعد المحاولة",
+    "loading": "جارٍ تحميل المحادثات",
+    "emptyTitle": "مساحة لفكرتك التالية",
+    "emptyDescription": "ستظهر محادثاتك هنا لتتابع من حيث توقفت.",
+    "search": "البحث في المحادثات",
+    "searchPlaceholder": "البحث في المحادثات…",
+    "clearSearch": "مسح البحث",
+    "noMatches": "لا توجد محادثات مطابقة.",
+    "running": "قيد التشغيل",
+    "deleteChat": "حذف {title}"
+  },
+  "skeletons": {
+    "loadingAgents": "جارٍ تحميل الوكلاء",
+    "loadingConversation": "جارٍ تحميل المحادثة",
+    "loadingAiAgents": "جارٍ تحميل وكلاء الذكاء الاصطناعي",
+    "loadingNavigation": "جارٍ تحميل التنقل",
+    "loadingAgentSettings": "جارٍ تحميل إعدادات الوكيل",
+    "loadingAgentAccess": "جارٍ تحميل وصول الوكيل"
+  },
+  "markdown": {
+    "image": "صورة",
+    "copyCode": "نسخ الرمز"
+  },
+  "toolResult": {
+    "failed": "تعذّر إكمال العملية",
+    "waiting": "بانتظار OpenShip…",
+    "noResult": "لم يتم استلام نتيجة قبل انتهاء هذه الخطوة.",
+    "resultFrom": "نتيجة من OpenShip",
+    "request": "الطلب",
+    "copyRequest": "نسخ الطلب",
+    "resultData": "بيانات النتيجة",
+    "copyResultData": "نسخ بيانات النتيجة",
+    "yes": "نعم",
+    "no": "لا",
+    "noItems": "لم يتم إرجاع أي عناصر.",
+    "truncated": "يُعرض 20 عنصرًا من أصل {count}. افتح النتيجة الأولية للاطلاع على الرد الكامل."
+  },
+  "toolResources": {
+    "fromTool": "{title} من الأداة",
+    "details": "التفاصيل",
+    "viewAll": "عرض جميع العناصر المُعادة وعددها {count}",
+    "returnedCount": "أعادت هذه المكالمة {shown} من أصل {total} عنصرًا."
+  },
+  "drawer": {
+    "closeAutomation": "إغلاق الأتمتة",
+    "closeAgents": "إغلاق الوكلاء",
+    "editAutomation": "تعديل الأتمتة",
+    "createAutomation": "إنشاء أتمتة",
+    "editAgent": "تعديل الوكيل",
+    "createAgent": "إنشاء وكيل",
+    "agents": "الوكلاء"
+  },
+  "transcript": {
+    "instructions": "تعليمات التحقيق",
+    "sending": "جارٍ الإرسال",
+    "working": "جارٍ العمل"
+  },
+  "agentSetup": {
+    "setupOnHost": "أعِدّ {name} على مضيف مساعدك للاتصال.",
+    "installOnHost": "ثبّت {name} على مضيف مساعدك، ثم حدّث هذا الاتصال.",
+    "settingUp": "جارٍ الإعداد…",
+    "retrySetup": "إعادة محاولة الإعداد",
+    "setup": "إعداد {name}"
+  },
+  "chatIdentity": {
+    "opening": "جارٍ فتح المحادثة",
+    "agent": "الوكيل",
+    "openshipAssistant": "مساعد OpenShip",
+    "automation": "الأتمتة",
+    "general": "عام",
+    "newChat": "محادثة جديدة"
+  },
+  "dialog": {
+    "close": "إغلاق {label}"
   }
 }

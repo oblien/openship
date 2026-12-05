@@ -119,6 +119,7 @@
   "projectsLogs": "Projects & logs",
   "deployments": "Deployments",
   "accountHelp": "Account & help",
+  "commandCategories": "Command categories",
   "commandReference": "Command reference",
   "fullGuide": "Full guide",
   "copyIsUnavailableInThisBrowserSelectTheCommandTextToCopyIt": "Copy is unavailable in this browser. Select the command text to copy it.",

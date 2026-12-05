@@ -2,18 +2,22 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch } from "react";
+import { useI18n } from "@/components/i18n-provider";
 import { parseDraft, type DraftAction, type ScaleDraft } from "./topology";
+
+type StorageNotice = "savedLayoutIncompatible" | "localStorageUnavailable" | "checkConfiguration" | "saveFailed";
 
 export function useTopologyStorage(
   storageKey: string,
   draft: ScaleDraft,
   dispatch: Dispatch<DraftAction>,
 ) {
+  const { t } = useI18n();
   const serialized = useMemo(() => JSON.stringify(draft), [draft]);
   const initialSnapshot = useRef(serialized);
   const [ready, setReady] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState(initialSnapshot.current);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<StorageNotice | null>(null);
   const [blocked, setBlocked] = useState(false);
   const dirty = ready && serialized !== savedSnapshot;
 
@@ -27,12 +31,12 @@ export function useTopologyStorage(
           setSavedSnapshot(JSON.stringify(restored));
         } else {
           setBlocked(true);
-          setNotice("The saved layout is incompatible. It has not been replaced.");
+          setNotice("savedLayoutIncompatible");
         }
       }
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "dashboard/components/scale/useTopologyStorage");
-      setNotice("Local storage is unavailable. Changes stay in this session.");
+      setNotice("localStorageUnavailable");
     }
     setReady(true);
   }, [storageKey, dispatch]);
@@ -41,18 +45,18 @@ export function useTopologyStorage(
     (replace = false) => {
       if (blocked && !replace) return false;
       if (!parseDraft(serialized)) {
-        setNotice("Check the node configuration before saving this layout locally.");
+        setNotice("checkConfiguration");
         return false;
       }
       try {
         localStorage.setItem(storageKey, serialized);
         setSavedSnapshot(serialized);
-        setNotice("");
+        setNotice(null);
         setBlocked(false);
         return true;
       } catch (diagnosticFailure) {
         observeCaughtError(diagnosticFailure, "dashboard/components/scale/useTopologyStorage");
-        setNotice("Changes could not be saved locally. Retry or export the topology.");
+        setNotice("saveFailed");
         return false;
       }
     },
@@ -89,5 +93,5 @@ export function useTopologyStorage(
     };
   }, []);
 
-  return { ready, notice, blocked, retry: () => persist(blocked) };
+  return { ready, notice: notice ? t.scale[notice] : "", blocked, retry: () => persist(blocked) };
 }

@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { PlatformMigrationPlan } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { AppLogo } from "@/components/AppLogo";
 import { ServiceIcon } from "@/components/services/ServiceIcon";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,8 @@ export function PlatformImportReview({
   onEdit: () => void;
   onStart: () => void;
 }) {
+  const { t } = useI18n();
+  const copy = t.migration.platform.review;
   const imports = plan.services.filter((s) => choices[s.id]?.data !== "external");
   const projectCount = plan.projects?.length ?? 1;
   return (
@@ -60,7 +63,7 @@ export function PlatformImportReview({
               <Icon name="server" className="size-6 shrink-0" />
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">
-                  {targetName || "Selected destination"}
+                  {targetName || copy.selectedDestination}
                 </p>
                 <p className="text-xs text-muted-foreground">OpenShip</p>
               </div>
@@ -85,11 +88,11 @@ export function PlatformImportReview({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{choice.name}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {importDataLabel(service, choice)}
+                      {importDataLabel(service, choice, t.migration.platform.data)}
                     </p>
                     {projectCount > 1 && (
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Project:{" "}
+                        {copy.projectLabel}{" "}
                         {
                           plan.projects?.find((project) => project.serviceIds.includes(service.id))
                             ?.name
@@ -102,7 +105,12 @@ export function PlatformImportReview({
                       ? service.commit.slice(0, 7)
                       : service.external
                         ? "PostgreSQL"
-                        : `${service.variables.length} ${service.variables.length === 1 ? "variable" : "variables"}`}
+                        : interpolate(
+                            service.variables.length === 1
+                              ? copy.variableCount
+                              : copy.variablesCount,
+                            { n: service.variables.length },
+                          )}
                   </span>
                 </div>
               );
@@ -118,11 +126,9 @@ export function PlatformImportReview({
         {(plan.requiresWritePause || plan.requiresWorkerPause) && (
           <section className="space-y-4 rounded-2xl bg-card p-5 sm:p-6">
             <div>
-              <h3 className="font-semibold">Before you start</h3>
+              <h3 className="font-semibold">{copy.beforeStart}</h3>
               <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                {plan.sourceControl === "railway-project"
-                  ? "OpenShip will stop the Railway project, copy its persistent volumes, and verify the destination. Source workloads stay stopped until cutover. Keep other deployments paused during the move."
-                  : "Pause the source workloads that write data or process jobs. Keep them paused until you finish cutover."}
+                {plan.sourceControl === "railway-project" ? copy.railwayWarning : copy.pauseWarning}
               </p>
             </div>
             {plan.requiresWritePause && (
@@ -135,8 +141,8 @@ export function PlatformImportReview({
                 />
                 <span>
                   {plan.sourceControl === "railway-project"
-                    ? "Allow downtime for this project. I have paused other deployments and external jobs that write to it."
-                    : "Source writes are paused, including scheduled jobs that change this data."}
+                    ? copy.railwayConfirm
+                    : copy.writesConfirm}
                 </span>
               </label>
             )}
@@ -148,7 +154,7 @@ export function PlatformImportReview({
                   onCheckedChange={onWorkersPaused}
                   disabled={busy}
                 />
-                <span>Source workers are paused so jobs won’t be processed twice.</span>
+                <span>{copy.workersConfirm}</span>
               </label>
             )}
           </section>
@@ -169,23 +175,20 @@ export function PlatformImportReview({
         {sidebarHeader}
         <section className="space-y-5">
           <div>
-            <h3 className="font-semibold">Review complete</h3>
+            <h3 className="font-semibold">{copy.complete}</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              {projectCount} {projectCount === 1 ? "project" : "projects"} · {imports.length}{" "}
-              {imports.length === 1 ? "service" : "services"}
+              {projectCount} {projectCount === 1 ? copy.projectSingular : copy.projectPlural} ·{" "}
+              {imports.length} {imports.length === 1 ? copy.serviceSingular : copy.servicePlural}
             </p>
             {projectCount > 1 && (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Separate projects keep each service’s repository and revision. Dependencies use
-                private connections on the destination server.
-              </p>
+              <p className="mt-2 text-sm text-muted-foreground">{copy.separateProjects}</p>
             )}
           </div>
           <InstallStepper
             steps={[
-              { id: "source", label: "Source project discovered", status: "done" },
-              { id: "config", label: "Configuration checked", status: "done" },
-              { id: "links", label: "Dependency links reviewed", status: "done" },
+              { id: "source", label: copy.sourceDiscovered, status: "done" },
+              { id: "config", label: copy.configChecked, status: "done" },
+              { id: "links", label: copy.linksReviewed, status: "done" },
             ]}
           />
           <Button
@@ -202,16 +205,13 @@ export function PlatformImportReview({
               name={busy ? "spinner" : "arrow-right"}
               className={`size-4 ${busy ? "animate-spin" : ""}`}
             />
-            {busy ? "Starting import…" : "Import project"}
+            {busy ? copy.starting : copy.importProject}
           </Button>
           <Button variant="ghost" className="w-full" disabled={busy} onClick={onEdit}>
-            Edit selection
+            {copy.editSelection}
           </Button>
         </section>
-        <p className="px-1 text-xs leading-relaxed text-muted-foreground">
-          The import creates projects and transfers the selected data. Verify them with a test
-          domain before moving production traffic. Source resources stay in place.
-        </p>
+        <p className="px-1 text-xs leading-relaxed text-muted-foreground">{copy.safety}</p>
       </aside>
     </div>
   );

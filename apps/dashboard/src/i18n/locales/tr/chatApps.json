@@ -119,6 +119,7 @@
   "projectsLogs": "Projeler ve günlükler",
   "deployments": "Dağıtımlar",
   "accountHelp": "Hesap ve yardım",
+  "commandCategories": "Komut kategorileri",
   "commandReference": "Komut referansı",
   "fullGuide": "Kapsamlı kılavuz",
   "copyIsUnavailableInThisBrowserSelectTheCommandTextToCopyIt": "Bu tarayıcıda kopyalama yapılamaz. Kopyalamak için komut metnini seçin.",

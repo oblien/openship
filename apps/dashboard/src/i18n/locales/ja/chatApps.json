@@ -119,6 +119,7 @@
   "projectsLogs": "プロジェクトとログ",
   "deployments": "デプロイメント",
   "accountHelp": "アカウントとヘルプ",
+  "commandCategories": "コマンドのカテゴリ",
   "commandReference": "コマンドリファレンス",
   "fullGuide": "完全ガイド",
   "copyIsUnavailableInThisBrowserSelectTheCommandTextToCopyIt": "このブラウザではコピーできません。コマンドテキストを選択してコピーします。",

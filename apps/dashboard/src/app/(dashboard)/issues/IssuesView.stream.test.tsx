@@ -557,6 +557,18 @@ describe("monitoring connection recovery", () => {
     expect(mocks.rescan).not.toHaveBeenCalled();
   });
 
+  it("shows partial coverage until a complete refresh confirms the empty feed", async () => {
+    mocks.list.mockResolvedValueOnce({ ...emptyFeed, counts: { ...emptyFeed.counts, partial: true } });
+    await render();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Some health checks are unavailable");
+    expect(container.textContent).not.toContain("Nothing needs attention");
+
+    mocks.list.mockResolvedValue(emptyFeed);
+    await click("Retry status");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).toContain("Nothing needs attention");
+  });
+
   it("does not claim nothing needs attention when the feed could not be read", async () => {
     mocks.list.mockRejectedValueOnce(new Error("Connection lost"));
     await render();

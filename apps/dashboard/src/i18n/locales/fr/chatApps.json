@@ -119,6 +119,7 @@
   "projectsLogs": "Projets et journaux",
   "deployments": "Déploiements",
   "accountHelp": "Compte et aide",
+  "commandCategories": "Catégories de commandes",
   "commandReference": "Référence des commandes",
   "fullGuide": "Guide complet",
   "copyIsUnavailableInThisBrowserSelectTheCommandTextToCopyIt": "La fonction Copier n'est pas disponible dans ce navigateur. Sélectionnez le texte de la commande pour le copier.",

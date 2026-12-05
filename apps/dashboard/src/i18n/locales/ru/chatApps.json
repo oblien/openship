@@ -119,6 +119,7 @@
   "projectsLogs": "Проекты и журналы",
   "deployments": "Развертывания",
   "accountHelp": "Аккаунт и справка",
+  "commandCategories": "Категории команд",
   "commandReference": "Справочник команд",
   "fullGuide": "Полное руководство",
   "copyIsUnavailableInThisBrowserSelectTheCommandTextToCopyIt": "Функция копирования недоступна в этом браузере. Выберите текст команды, чтобы скопировать его.",

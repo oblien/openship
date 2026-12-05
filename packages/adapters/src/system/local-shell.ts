@@ -32,6 +32,13 @@ const LOCAL_BUILD_ENV_KEYS = [
  *  this package read `sq(...)`; there is one implementation, in core. */
 export const sq = shellQuote;
 
+/** Apply a mode at creation, before any private files are written inside. */
+export function mkdirCommand(path: string, mode?: number): string {
+  if (mode === undefined) return `mkdir -p ${sq(path)}`;
+  if (!Number.isInteger(mode) || mode < 0 || mode > 0o7777) throw new Error("Invalid directory mode");
+  return `mkdir -p -m ${mode.toString(8)} ${sq(path)}`;
+}
+
 export function logEntry(
   message: string,
   level: LogEntry["level"] = "info",

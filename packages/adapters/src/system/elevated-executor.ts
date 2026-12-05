@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 
 import type { CommandExecutor, LogEntry } from "../types";
 import { resolveEnvironment } from "./environment";
-import { sq } from "./local-shell";
+import { mkdirCommand, sq } from "./local-shell";
 import { framedCatCommand, unframeFileRead } from "./exact-file-read";
 
 // apt/dpkg non-interactive env, re-set INSIDE the sudo'd root shell. sudo
@@ -162,8 +162,8 @@ export function elevatedExecutor(inner: CommandExecutor): CommandExecutor {
     rename: async (from: string, to: string) => {
       await inner.exec(elevateCommand(`mv -f ${sq(from)} ${sq(to)}`));
     },
-    mkdir: async (path: string) => {
-      await inner.exec(elevateCommand(`mkdir -p ${sq(path)}`));
+    mkdir: async (path: string, opts?: { mode?: number }) => {
+      await inner.exec(elevateCommand(mkdirCommand(path, opts?.mode)));
     },
     rm: async (path: string) => {
       await inner.exec(elevateCommand(`rm -rf ${sq(path)}`));

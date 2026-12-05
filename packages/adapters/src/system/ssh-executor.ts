@@ -18,7 +18,7 @@ import { fileStatOf } from "./file-stat";
 
 /** SSH_FX_NO_SUCH_FILE (draft-ietf-secsh-filexfer). */
 const SFTP_NO_SUCH_FILE = 2;
-import { logEntry, sq } from "./local-shell";
+import { logEntry, mkdirCommand, sq } from "./local-shell";
 import {
   canUseRemoteRsync,
   extractRemoteArchive,
@@ -905,8 +905,8 @@ export class SshExecutor implements CommandExecutor {
     });
   }
 
-  async mkdir(path: string): Promise<void> {
-    await this.exec(`mkdir -p ${sq(path)}`);
+  async mkdir(path: string, opts?: { mode?: number }): Promise<void> {
+    await this.exec(mkdirCommand(path, opts?.mode));
   }
 
   async rm(path: string): Promise<void> {

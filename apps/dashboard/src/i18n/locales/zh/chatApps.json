@@ -119,6 +119,7 @@
   "projectsLogs": "项目和日志",
   "deployments": "部署",
   "accountHelp": "账户和帮助",
+  "commandCategories": "命令类别",
   "commandReference": "命令参考",
   "fullGuide": "完整指南",
   "copyIsUnavailableInThisBrowserSelectTheCommandTextToCopyIt": "在此浏览器中无法使用“复制”功能。选择命令文本以复制。",

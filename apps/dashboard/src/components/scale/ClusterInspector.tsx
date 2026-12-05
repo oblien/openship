@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 import { memo } from "react";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,6 @@ import { ResourceIcon } from "./ResourceIcon";
 import {
   DATABASE_CATALOG,
   REGIONS,
-  REPLICATION_MODES,
   type ClusterResource,
   type ReplicationMode,
   type ScaleSelection,
@@ -45,6 +45,7 @@ function ReplicationSettings({
   member: ClusterMember;
   onChange: ClusterInspectorProps["onChange"];
 }) {
+  const { t } = useI18n();
   const topology = getClusterTopology(cluster);
   const incoming = topology.edges.find((edge) => edge.target === member.id);
   const source = topology.nodes.find((node) => node.id === incoming?.source);
@@ -58,18 +59,18 @@ function ReplicationSettings({
   );
   return (
     <Section
-      title="Replication"
+      title={t.scale.replication}
       description={
         cluster.kind === "postgres"
-          ? "Choose the primary or another replica as the upstream source."
-          : "Each replica follows its shard’s primary."
+          ? t.scale.postgresSourceDescription
+          : t.scale.redisSourceDescription
       }
     >
       <SelectField
-        label="Replication source"
+        label={t.scale.replicationSource}
         value={incoming?.source ?? ""}
         options={[
-          { value: "", label: "Not connected" },
+          { value: "", label: t.scale.notConnected },
           ...sources.map((node) => ({ value: node.id, label: node.name })),
         ]}
         onChange={(source) =>
@@ -78,9 +79,12 @@ function ReplicationSettings({
       />
       {incoming && modes.length > 1 && (
         <SelectField
-          label="Replication mode"
+          label={t.scale.replicationMode}
           value={incoming.mode}
-          options={modes.map((mode) => ({ value: mode, label: REPLICATION_MODES[mode] }))}
+          options={modes.map((mode) => ({
+            value: mode,
+            label: mode === "sync" ? t.scale.synchronous : t.scale.asynchronous,
+          }))}
           onChange={(mode) =>
             onChange((current) => setReplicationMode(current, member.id, mode as ReplicationMode))
           }
@@ -89,9 +93,7 @@ function ReplicationSettings({
       {incoming && (
         <>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {incoming.mode === "sync"
-              ? "The upstream waits for this replica to acknowledge writes."
-              : "The upstream can acknowledge writes before they reach this replica."}
+            {incoming.mode === "sync" ? t.scale.syncDescription : t.scale.asyncDescription}
           </p>
           <Button
             variant="outline"
@@ -99,20 +101,19 @@ function ReplicationSettings({
             onClick={() => onChange((current) => setReplicationSource(current, member.id, ""))}
           >
             <UiIcon name="unplug" />
-            Disconnect replication
+            {t.scale.disconnectReplication}
           </Button>
         </>
       )}
       {!incoming && (
-        <p className="text-xs leading-relaxed text-warning">
-          Choose a source or drag a connection to this replica on the canvas.
-        </p>
+        <p className="text-xs leading-relaxed text-warning">{t.scale.chooseSourceHint}</p>
       )}
     </Section>
   );
 }
 
 export default memo(function ClusterInspector(props: ClusterInspectorProps) {
+  const { t } = useI18n();
   const { cluster, selection, onChange, onSelect } = props;
   const topology = getClusterTopology(cluster);
   const member =
@@ -146,7 +147,9 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
     <aside
       className="scale-resource-tone flex h-full min-h-0 min-w-0 flex-col overflow-hidden"
       data-kind={cluster.kind}
-      aria-label={member ? "Cluster member configuration" : "Replication connection configuration"}
+      aria-label={
+        member ? t.scale.clusterMemberConfiguration : t.scale.replicationConnectionConfiguration
+      }
     >
       <div className="flex shrink-0 items-center gap-3 border-b border-border/50 p-5">
         <div className="scale-resource-icon flex size-10 shrink-0 items-center justify-center rounded-xl">
@@ -158,12 +161,18 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
         </div>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-medium text-foreground">
-            {member?.name ?? "Replication connection"}
+            {member?.name ?? t.scale.replicationConnection}
           </h2>
           <p className="mt-1 truncate text-xs text-muted-foreground">
             {cluster.name} ·{" "}
             {member
-              ? DATABASE_CATALOG[cluster.kind].deployments.cluster.roles[member.role].label
+              ? member.role === "primary"
+                ? cluster.kind === "redis"
+                  ? t.scale.shardPrimary
+                  : t.scale.primary
+                : cluster.kind === "postgres"
+                  ? t.scale.readReplica
+                  : t.scale.replicas
               : replica?.name}
           </p>
         </div>
@@ -173,8 +182,8 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
               variant="ghost"
               size="icon"
               onClick={props.onMinimize}
-              aria-label="Minimize inspector"
-              title="Minimize panel (Esc)"
+              aria-label={t.scale.minimizeInspector}
+              title={t.scale.minimizePanel}
             >
               <UiIcon name="chevron-up" />
             </Button>
@@ -183,8 +192,8 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
             variant="ghost"
             size="icon"
             onClick={props.onClose}
-            aria-label="Close inspector"
-            title="Close panel"
+            aria-label={t.scale.closeInspector}
+            title={t.scale.closePanel}
           >
             <UiIcon name="close" />
           </Button>
@@ -193,30 +202,38 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-5">
         {member && (
           <>
-            <Section title="Member">
+            <Section title={t.scale.member}>
               <TextField
-                label="Member name"
+                label={t.scale.memberName}
                 value={member.name}
                 onChange={(name) => updateMember({ name })}
               />
               <SelectField
-                label="Region"
+                label={t.scale.region}
                 value={member.region}
-                options={REGIONS.map((region) => ({ value: region.id, label: region.name }))}
+                options={REGIONS.map((region) => ({
+                  value: region.id,
+                  label: {
+                    "us-east-1": t.scale.virginiaUs,
+                    "us-west-2": t.scale.oregonUs,
+                    "eu-west-1": t.scale.dublinIreland,
+                    "ap-southeast-1": t.scale.singapore,
+                  }[region.id],
+                }))}
                 onChange={(region) => updateMember({ region })}
               />
               <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Access</span>
+                <span className="text-muted-foreground">{t.scale.access}</span>
                 <span className="text-foreground/80">
                   {DATABASE_CATALOG[cluster.kind].deployments.cluster.roles[member.role].access ===
                   "read-write"
-                    ? "Read / write"
-                    : "Read only"}
+                    ? t.scale.readWrite
+                    : t.scale.readOnly}
                 </span>
               </div>
               {slots && (
                 <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Hash slots</span>
+                  <span className="text-muted-foreground">{t.scale.hashSlots}</span>
                   <span className="tabular-nums text-foreground/80">
                     {slots.start}–{slots.end}
                   </span>
@@ -227,7 +244,7 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
               <ReplicationSettings cluster={cluster} member={member} onChange={onChange} />
             )}
             {(member.role === "primary" || downstream.length > 0) && (
-              <Section title="Downstream replicas">
+              <Section title={t.scale.downstreamReplicas}>
                 {downstream.length ? (
                   <div className="divide-y divide-border/50">
                     {downstream.map((edge) => {
@@ -241,13 +258,15 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
                           >
                             <p className="truncate text-sm text-foreground/80">{target.name}</p>
                             <p className="mt-1 text-xs text-muted-foreground">
-                              {edge.mode === "sync" ? "Synchronous" : "Asynchronous"}
+                              {edge.mode === "sync" ? t.scale.synchronous : t.scale.asynchronous}
                             </p>
                           </button>
                           <Button
                             variant="ghost"
                             size="icon"
-                            aria-label={`Configure replication to ${target.name}`}
+                            aria-label={interpolate(t.scale.configureReplicationTo, {
+                              name: target.name,
+                            })}
                             onClick={() => onSelect({ type: "edge", id: edge.id })}
                           >
                             <UiIcon name="arrow-up-right" />
@@ -258,7 +277,7 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
                   </div>
                 ) : (
                   <p className="text-xs leading-relaxed text-muted-foreground">
-                    No downstream replicas connected.
+                    {t.scale.noDownstreamReplicas}
                   </p>
                 )}
               </Section>
@@ -269,7 +288,7 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
         <div className="space-y-2 border-t border-border/50 pt-5">
           <Button variant="ghost" className="w-full justify-start" onClick={props.onConfigure}>
             <UiIcon name="sliders" />
-            Cluster settings
+            {t.scale.clusterSettings}
           </Button>
           {member && canRemoveClusterMember(cluster, member) && (
             <Button
@@ -278,7 +297,7 @@ export default memo(function ClusterInspector(props: ClusterInspectorProps) {
               onClick={() => props.onRemoveNodes([member.id])}
             >
               <UiIcon name="trash" />
-              {cluster.kind === "redis" ? "Remove shard and its replicas" : "Remove replica"}
+              {cluster.kind === "redis" ? t.scale.removeShard : t.scale.removeReplica}
             </Button>
           )}
         </div>

@@ -119,6 +119,7 @@
   "projectsLogs": "Projekte und Protokolle",
   "deployments": "Bereitstellungen",
   "accountHelp": "Konto & Hilfe",
+  "commandCategories": "Befehlskategorien",
   "commandReference": "Befehlsreferenz",
   "fullGuide": "Vollständige Anleitung",
   "copyIsUnavailableInThisBrowserSelectTheCommandTextToCopyIt": "Die Funktion „Kopieren“ ist in diesem Browser nicht verfügbar. Wählen Sie den Befehlstext aus, um ihn zu kopieren.",

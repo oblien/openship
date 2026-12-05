@@ -50,7 +50,7 @@ export function ChatCommandReference() {
         onChange={setGroup}
         size="sm"
         idPrefix="chat-commands"
-        ariaLabel="Command categories"
+        ariaLabel={t.chatApps.commandCategories}
       />
       {groups.map(({ key }) => (
         <div
