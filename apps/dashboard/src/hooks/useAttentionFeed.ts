@@ -26,17 +26,21 @@ import { hide as hideCard, isHidden, type AttentionCardKey } from "@/lib/attenti
  */
 export function useAttentionFeed() {
   const { selfHosted } = usePlatform();
+  const [complete, setComplete] = useState(false);
   const [issues, setIssues] = useState<SystemIssue[] | null>(null);
 
   const load = useCallback(async () => {
     const organizationId = getActiveOrganizationId();
     try {
       const res = await issuesApi.list();
-      if (organizationId === getActiveOrganizationId()) setIssues(res?.data ?? []);
+      if (organizationId === getActiveOrganizationId()) {
+        setComplete(!res?.counts?.partial);
+        setIssues(res?.data ?? []);
+      }
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "dashboard/hooks/useAttentionFeed");
       // A failed refresh must not hide a deployment that is still updating.
-      if (organizationId === getActiveOrganizationId()) setIssues((previous) => previous ?? []);
+      if (organizationId === getActiveOrganizationId()) setComplete(false);
     }
   }, []);
 
@@ -103,7 +107,7 @@ export function useAttentionFeed() {
     behind,
     /** False until `/issues` has answered — a caller that states a status needs to
      *  know the difference between "nothing is wrong" and "nothing read yet". */
-    loaded: issues !== null,
+    loaded: complete || broken.length > 0,
     showBroken,
     showBehind,
     /**

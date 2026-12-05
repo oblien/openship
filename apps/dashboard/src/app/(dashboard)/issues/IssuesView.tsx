@@ -194,7 +194,7 @@ export function IssuesView() {
           if (!current()) return;
           setIssues(res?.data ?? []);
           setCounts(res?.counts ?? null);
-          setFeedError(null);
+          setFeedError(res?.counts?.partial ? c.home.connectionSubtitle : null);
           setCanClearHistory(res?.canClearHistory === true);
           feedScope.current = organizationId;
           feedBase.current = baseUrl;
@@ -210,7 +210,7 @@ export function IssuesView() {
       });
       return promise;
     },
-    [tab, organizationId, apiBaseUrl, c.loadFailed, c.toast.title, toast],
+    [tab, organizationId, apiBaseUrl, c.loadFailed, c.home.connectionSubtitle, c.toast.title, toast],
   );
 
   const reloadAfterChange = useCallback(() => load({ silent: true, fresh: true }), [load]);
