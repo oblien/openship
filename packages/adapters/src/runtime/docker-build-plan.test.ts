@@ -83,6 +83,7 @@ describe("generateDockerfile — PHP branch", () => {
     );
     expect(custom).toContain("FROM example/php-builder:8.4 AS builder\nUSER root\n");
     expect(custom).toContain("FROM example/php-frankenphp:8.4 AS runtime\nUSER root\n");
+    expect(custom).not.toContain("zz-openship.ini");
     // Docker uses the last USER directive for the running container.
     expect(custom.match(/^USER .+$/gm)?.at(-1)).toBe("USER www-data");
   });
@@ -139,6 +140,19 @@ describe("generateDockerfile — PHP branch", () => {
     expect(df).toContain("COPY --from=builder --chown=www-data:www-data /workspace /app");
     expect(df).toContain("chown -R www-data:www-data /data/caddy /config/caddy");
     expect(df).toContain("USER www-data");
+  });
+
+  it("sets PHP upload defaults before the project configures its runtime", () => {
+    const dockerfile = generateDockerfile(phpConfig({ runtimeInstallCommand: "echo project-setup" }));
+    const [builder, runtime] = dockerfile.split(" AS runtime\n");
+    expect(builder).not.toContain("zz-openship.ini");
+    const lines = runtime!.split("\n");
+    const ini = lines.findIndex(line => line.includes("zz-openship.ini"));
+    expect(lines[ini]).toContain("'upload_max_filesize = 50M' 'post_max_size = 50M'");
+    expect(lines[ini]).toContain('"$PHP_INI_DIR/conf.d/zz-openship.ini"');
+    expect(ini).toBeGreaterThan(lines.indexOf("USER root"));
+    expect(lines.indexOf('RUN ["/bin/sh","-c","echo project-setup"]')).toBeGreaterThan(ini);
+    expect(lines.findIndex(line => line.startsWith("COPY --from=builder --chown="))).toBeGreaterThan(ini);
   });
 
   it("serves the project's output directory as the docroot", () => {

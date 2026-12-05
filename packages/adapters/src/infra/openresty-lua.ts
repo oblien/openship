@@ -31,7 +31,7 @@
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { answered, refused, safeErrorMessage } from "@repo/core";
+import { answered, EDGE_CLIENT_MAX_BODY_SIZE, refused, safeErrorMessage } from "@repo/core";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -97,7 +97,7 @@ export const EDGE_SERVER_NAMES_HASH_BUCKET_SIZE = 128;
  * is what stops a single unbounded request from filling the disk of a box whose whole job
  * is proxying. A project that needs more sets its own.
  */
-export const EDGE_CLIENT_MAX_BODY_SIZE = "50m";
+export { EDGE_CLIENT_MAX_BODY_SIZE };
 
 /**
  * Shared-memory zones the openship Lua depends on, and the ONE definition of
