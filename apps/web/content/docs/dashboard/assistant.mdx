@@ -57,6 +57,7 @@ on the host that will run your agents, then connect it from OpenShip.
   Agents run as that server's SSH user, in a private profile under
   `~/.openship/assistants`. Remote hosts need an HTTPS OpenShip API
   (`OPENSHIP_PUBLIC_URL` with `https://`), because agents call `/api/mcp` back over it.
+  The server must resolve and reach that hostname itself, not only your browser.
 - **This OpenShip host.** OpenShip looks for the CLI on the API process's `PATH`.
   In the Docker install (`docker/docker-compose.yml`) that is the `api` container.
 
