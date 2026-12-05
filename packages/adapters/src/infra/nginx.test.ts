@@ -413,10 +413,26 @@ describe("NginxProvider real-ip for a Cloud-fronted free host", () => {
     // Server scope, not location scope: realip has to run for the rules guard, the
     // logger and `location /` alike.
     expect(c.indexOf("real_ip_header")).toBeLessThan(c.indexOf("location / {"));
-    // Vhost-anchored rather than peer-anchored: the Cloud edge's egress address is not
-    // knowable from this box, and a peer list that misses it ignores the header silently.
-    // Bounded by the server_name — see cloudEdgeRealIpConf.
-    expect(c).toContain("set_real_ip_from 0.0.0.0/0;");
+    expect(c).toContain("set_real_ip_from unix:;");
+    expect(c).not.toContain("set_real_ip_from 0.0.0.0/0;");
+    expect(c).not.toContain("set_real_ip_from ::/0;");
+  });
+
+  test.each([true, false])("revokes origin-local Cloud trust on the next routing apply (container=%s)", async (containerEdge) => {
+    const { nginx, conf, files } = setup({ provider: { containerEdge } });
+    const source = `${SITES}/_openship-cloud-proxies.txt`;
+    const policy = `${SITES}/_openship-cloud-real-ip.inc`;
+    files.set(source, "198.51.100.12 0.0.0.0/0 ::/0");
+    await nginx.registerRoute(FREE);
+    expect(files.get(policy)).toBe("set_real_ip_from 198.51.100.12;\n");
+    const original = conf("myapp-opsh-io");
+    expect(original).toContain("include sites-enabled/[_]openship-cloud-real-ip.inc;");
+    expect(original).not.toContain("198.51.100.12");
+
+    files.delete(source);
+    await nginx.registerRoute(PROXY);
+    expect(files.get(policy)).toBe("");
+    expect(conf("myapp-opsh-io")).toBe(original);
   });
 
   test("a custom domain does NOT get the blanket trust", async () => {
@@ -524,6 +540,23 @@ describe("NginxProvider.reapplyStoredRoutes", () => {
     expect(result.failed).toEqual([]);
     expect(readVhostGeneration(conf("myapp-opsh-io")!)).toBe(VHOST_GENERATION);
     expect(conf("myapp-opsh-io")).toContain("proxy_pass_header X-Accel-Buffering;");
+  });
+
+  test("replaces the generation-6 free-domain trust policy and preserves its upstream", async () => {
+    const { nginx, files, conf } = setup();
+    await nginx.registerRoute(FREE_ROUTE);
+    const path = `${SITES}/myapp-opsh-io.conf`;
+    files.set(path, conf("myapp-opsh-io")!
+      .replace(/^# openship-vhost-gen: \d+$/m, "# openship-vhost-gen: 6")
+      .replace(/    set_real_ip_from unix:;\n    include [^;]+;/, "    set_real_ip_from 0.0.0.0/0;\n    set_real_ip_from ::/0;"));
+    expect(files.get(path)).toContain("set_real_ip_from ::/0;");
+
+    expect((await nginx.reapplyStoredRoutes()).repaired).toEqual([FREE_ROUTE.domain]);
+    const updated = conf("myapp-opsh-io")!;
+    expect(updated).toContain("set_real_ip_from unix:;");
+    expect(updated).not.toMatch(/set_real_ip_from [^;]+\/0;/);
+    expect(updated).toContain(`proxy_pass ${FREE_ROUTE.targetUrl}`);
+    expect((await nginx.reapplyStoredRoutes()).repaired).toEqual([]);
   });
 
   test.each([undefined, false])("repairs generation-3 static routes without changing saved policy: %s", async (spaFallback) => {
@@ -3847,21 +3880,19 @@ describe("operator-trusted proxies on a container edge", () => {
     const opts: FakeOpts = { provider: { containerEdge: true } };
     const { nginx, files } = setup(opts);
     await nginx.registerRoute(PROXY);
-    const proxies = `${SITES}/_openship-real-ip.proxies`;
-    const previous = [files.get(INCLUDE), files.get(POLICY), files.get(proxies)];
+    const previous = [files.get(INCLUDE), files.get(POLICY)];
 
     process.env.OPENSHIP_EDGE_REAL_IP_HEADER = "X-Forwarded-For";
     process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "192.0.2.1";
     opts.failReload = true;
     await expect(nginx.registerRoute({ ...PROXY, domain: "other.example.com" })).rejects.toThrow();
-    expect([files.get(INCLUDE), files.get(POLICY), files.get(proxies)]).toEqual(previous);
+    expect([files.get(INCLUDE), files.get(POLICY)]).toEqual(previous);
 
     opts.failReload = false;
     await nginx.registerRoute(PROXY);
-    expect(files.get(proxies)).toContain("set_real_ip_from 192.0.2.1;");
     expect(files.get(INCLUDE)).not.toContain("set_real_ip_from");
     expect(files.get(POLICY)).toContain("real_ip_header X-Forwarded-For;");
-    expect(files.get(POLICY)).not.toContain("set_real_ip_from 192.0.2.1;");
+    expect(files.get(POLICY)).toContain("set_real_ip_from 192.0.2.1;");
   });
 
   test("are left to the bare edge's own include there", async () => {

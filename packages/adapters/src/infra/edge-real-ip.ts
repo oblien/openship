@@ -84,8 +84,9 @@ export function edgeRealIpHeader(): string {
   // whitespace, a semicolon or a brace could close the directive and inject another —
   // an env var is a lower bar than a socket, but it is still not a place to concatenate
   // unvalidated text into nginx config.
-  if (raw && /^[A-Za-z0-9-]{1,64}$/.test(raw)) return raw;
-  return DEFAULT_EDGE_REAL_IP_HEADER;
+  if (!raw) return DEFAULT_EDGE_REAL_IP_HEADER;
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(raw)) throw new Error("OPENSHIP_EDGE_REAL_IP_HEADER must be an HTTP header name.");
+  return raw;
 }
 
 /**
@@ -97,7 +98,10 @@ export function edgeRealIpHeader(): string {
  * box. Being silently ignored is the better failure for a value that only widens trust.
  */
 export function edgeTrustedProxies(): string[] {
-  const raw = process.env.OPENSHIP_EDGE_TRUSTED_PROXIES?.trim();
+  return parseTrustedProxies(process.env.OPENSHIP_EDGE_TRUSTED_PROXIES);
+}
+
+function parseTrustedProxies(raw?: string): string[] {
   if (!raw) return [];
   return raw
     .split(/[,\s]+/)
@@ -110,7 +114,7 @@ export function edgeTrustedProxies(): string[] {
       if (!family || address.includes("%") || extra.length) return false;
       return (
         prefix === undefined ||
-        (/^(?:0|[1-9]\d{0,2})$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128))
+        (/^[1-9]\d{0,2}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128))
       );
     });
 }
@@ -184,23 +188,30 @@ function operatorProxyDirectives(proxies: string[]): string {
 
 // All image versions read *.conf. A legacy image always uses CF-Connecting-IP.
 export const EDGE_CONTAINER_REAL_IP_CONF_NAME = "_openship-real-ip.conf";
-export const EDGE_CONTAINER_REAL_IP_PROXIES_NAME = "_openship-real-ip.proxies";
 export const EDGE_CONTAINER_REAL_IP_POLICY_NAME = "_openship-real-ip.inc";
 // Exact-name glob, so read-only preflight can validate a legacy mount before first boot.
 export const EDGE_CONTAINER_REAL_IP_POLICY_GLOB = EDGE_CONTAINER_REAL_IP_POLICY_NAME.replace("_", "[_]");
 
-export function edgeContainerRealIpFiles() {
+export function edgeContainerRealIpFiles(): ReadonlyArray<readonly [string, string]> {
   const header = edgeRealIpHeader();
-  const customHeader = header.toLowerCase() !== DEFAULT_EDGE_REAL_IP_HEADER.toLowerCase();
-  const proxies = operatorProxyDirectives(edgeTrustedProxies()) + "\n";
-  // Only new images have this alias into sites-enabled. An old image must never
-  // trust a proxy for CF-Connecting-IP when it only vouches for a different header.
-  const customProxies = `include openship-real-ip/${EDGE_CONTAINER_REAL_IP_PROXIES_NAME.replace("_", "[_]")};\n`;
+  const proxies = edgeTrustedProxies();
+  if (header.toLowerCase() === DEFAULT_EDGE_REAL_IP_HEADER.toLowerCase()) {
+    // Drop any custom header before publishing grants for the default one.
+    return [
+      [EDGE_CONTAINER_REAL_IP_POLICY_NAME, edgeRealIpConf(DEFAULT_EDGE_REAL_IP_HEADER, [])],
+      [EDGE_CONTAINER_REAL_IP_CONF_NAME, operatorProxyDirectives(proxies) + "\n"],
+    ];
+  }
+
+  // An old API writes bare set_real_ip_from directives for CF-Connecting-IP.
+  // A custom policy must never load alongside those grants, even on an
+  // out-of-band reload. nginx resolves map inputs during config validation.
+  // Both maps are lazy; neither is evaluated on the request path.
+  const marker = "$openship_custom_real_ip_enabled";
   return [
-    [EDGE_CONTAINER_REAL_IP_PROXIES_NAME, customHeader ? proxies : ""],
-    [EDGE_CONTAINER_REAL_IP_POLICY_NAME, edgeRealIpConf(header, [])],
-    [EDGE_CONTAINER_REAL_IP_CONF_NAME, customHeader ? customProxies : proxies],
-  ] as const;
+    [EDGE_CONTAINER_REAL_IP_CONF_NAME, `map $remote_addr ${marker} { default 1; }\n`],
+    [EDGE_CONTAINER_REAL_IP_POLICY_NAME, `map ${marker} $openship_custom_real_ip_policy { default 1; }\n${edgeRealIpConf(header, proxies)}`],
+  ];
 }
 
 /**
@@ -232,50 +243,22 @@ export function isCloudFrontedHost(hostname: string): boolean {
   return host.length > suffix.length && host.endsWith(suffix);
 }
 
-/**
- * The realip block that belongs INSIDE a Cloud-fronted vhost, at server scope.
- *
- * Without it such a host falls through to the http-scope block, which reads
- * CF-Connecting-IP — a header the Cloud edge does not send. `remote_addr` then stays
- * the edge for every visitor, and the four things that read it break in the way
- * {@link edgeRealIpConf} describes: country resolves to the edge, distinct visitors
- * collapse to one, every visitor shares a single rate-limit bucket, and an IP ban bans
- * the edge or nobody. It is also the value `proxy_set_header X-Real-IP` forwards, so
- * the app behind the route sees the edge too — including this API's own login limiter
- * when the instance is served on its free URL.
- *
- * Trust here is anchored to the VHOST, not to a peer address — see the emitted comment for
- * why a peer list cannot work for this front and what that costs.
- *
- * `indent` is applied to every line so the caller can drop the result straight into a
- * generated `server { }` body.
- */
-export function cloudEdgeRealIpConf(indent = "    "): string {
-  const lines: string[] = [
-    "# Openship Cloud's edge fronts this free host, so the peer is the edge and the",
-    "# visitor is named in X-Real-IP (which that front OVERWRITES). The http-scope block",
-    "# reads CF-Connecting-IP for Cloudflare-fronted custom domains, and there is one",
-    "# real_ip_header per scope — hence this override.",
-    "#",
-    "# Trust is scoped to this VHOST instead of to a peer list, deliberately. The Cloud",
-    "# edge reaches origins from its own address, which this box has no way to know and",
-    "# which Cloudflare's ranges (the visitor→edge leg) do not contain — so a peer list",
-    "# here silently ignores the header and every free-domain visitor stays the edge.",
-    "#",
-    "# What bounds it is the server_name: this block exists only inside a <slug>.opsh.io",
-    "# vhost, a hostname whose only legitimate path is that edge. Someone who reaches this",
-    "# box directly on :80 with a forged Host AND a forged X-Real-IP can choose their own",
-    "# apparent address for THIS vhost — accepted, because the alternative is the address",
-    "# being wrong for every visitor all the time. Custom domains keep the peer-anchored",
-    "# http-scope block; do not widen this to them.",
-    `real_ip_header ${CLOUD_EDGE_REAL_IP_HEADER};`,
-    // OFF, unlike the http-scope block: the Cloud edge OVERWRITES X-Real-IP with a single
-    // address, so there is no list to walk, and "skip trusted addresses from the right"
-    // has no meaning once every address is trusted.
-    "real_ip_recursive off;",
-    "set_real_ip_from 0.0.0.0/0;",
-    "set_real_ip_from ::/0;",
-  ];
+export const CLOUD_EDGE_PEERS_FILE = "_openship-cloud-proxies.txt";
+export const CLOUD_EDGE_TRUST_FILE = "_openship-cloud-real-ip.inc";
 
-  return lines.map((l) => `${indent}${l}`).join("\n") + "\n";
+export function cloudEdgeTrustedProxyConf(localPeers?: string): string {
+  const peers = parseTrustedProxies(localPeers?.replace(/#[^\r\n]*/g, ""));
+  return peers.map(peer => `set_real_ip_from ${peer};\n`).join("");
+}
+
+/** The relative include resolves from the main nginx.conf on bare and container edges. */
+export function cloudEdgeRealIpConf(indent = "    "): string {
+  return [
+    `real_ip_header ${CLOUD_EDGE_REAL_IP_HEADER};`,
+    "real_ip_recursive off;",
+    // These vhosts listen exclusively on TCP. This explicit server-scope
+    // list suppresses inheritance of http-scope trust when the file is empty.
+    "set_real_ip_from unix:;",
+    `include sites-enabled/${CLOUD_EDGE_TRUST_FILE.replace("_", "[_]")};`,
+  ].map(line => indent + line).join("\n") + "\n";
 }

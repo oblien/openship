@@ -71,7 +71,14 @@ of a self-hosted edge, configure which proxy addresses it trusts:
 
 Update both the API and the containerized edge to use a custom header. Either
 upgrade order works. Older edge images keep their baked header. Reapply routing
-after editing the API environment to publish the new settings.
+after editing the API environment to publish the new settings. Before rolling
+back the API alone, restore the default header and reapply routing.
+
+Free `*.opsh.io` domains accept the visitor address only from Cloud proxies
+configured on that origin. An administrator can place verified proxy IPs or
+CIDRs in `sites-enabled/_openship-cloud-proxies.txt` and reapply routing.
+Without that configuration, visitors behind the same proxy share its IP rate
+limit. Removing the file and reapplying routing revokes access.
 
 ### Visitor country
 

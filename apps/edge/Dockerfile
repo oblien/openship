@@ -57,8 +57,7 @@ COPY apps/edge/entrypoint.sh /usr/local/bin/openship-edge-entrypoint
 
 # Create the shared-volume mount points so a first boot (before the api writes
 # anything) still validates + starts.
-RUN mkdir -p /usr/local/openresty/nginx/conf/sites-enabled /var/www/acme /etc/letsencrypt && \
-    ln -s sites-enabled /usr/local/openresty/nginx/conf/openship-real-ip
+RUN mkdir -p /usr/local/openresty/nginx/conf/sites-enabled /var/www/acme /etc/letsencrypt
 
 # The placeholder certificate the :443 catch-all presents for hostnames this box
 # does NOT route, so the handshake completes and the visitor gets the branded
