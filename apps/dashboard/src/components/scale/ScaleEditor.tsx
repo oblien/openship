@@ -2,6 +2,7 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { useI18n } from "@/components/i18n-provider";
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -55,12 +56,13 @@ import {
 import "./scale.css";
 
 function InspectorLoading() {
+  const { t } = useI18n();
   return (
     <aside
       className="flex h-full items-center justify-center text-sm text-muted-foreground"
       role="status"
     >
-      Loading configuration…
+      {t.scale.loadingConfiguration}
     </aside>
   );
 }
@@ -82,17 +84,19 @@ function ConnectionPreview({
   source: Pick<ScaleResource, "name" | "kind">;
   target: Pick<ScaleResource, "name" | "kind">;
 }) {
+  const { t } = useI18n();
   return (
     <div className="mx-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 rounded-xl border border-border/50 bg-muted/30 px-3 py-2.5">
       {[
-        { label: "From", node: source },
-        { label: "To", node: target },
+        { label: t.scale.from, node: source },
+        { label: t.scale.to, node: target },
       ].map(({ label, node }, index) => (
         <div key={label} className="contents">
           {index > 0 && (
-            <UiIcon name="arrow-right"
+            <UiIcon
+              name="arrow-right"
               className="size-3.5 text-muted-foreground rtl:rotate-180"
-              aria-label="connects to"
+              aria-label={t.scale.connectsTo}
             />
           )}
           <div className="scale-resource-tone min-w-0" data-kind={node.kind}>
@@ -113,6 +117,7 @@ function ConnectionPreview({
 }
 
 export default function ScaleEditor({ storageKey }: { storageKey: string }) {
+  const { t } = useI18n();
   const [history, dispatch] = useReducer(draftReducer, undefined, () => ({
     present: createExampleDraft(),
     past: [],
@@ -168,10 +173,10 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
       ? activeCluster.name
       : selectedClusterElement && "name" in selectedClusterElement
         ? selectedClusterElement.name
-        : "Replication connection"
+        : t.scale.replicationConnection
     : selectedConnection
-      ? selectedConnection.label || "Connection"
-      : (selectedNode?.name ?? "Resource");
+      ? selectedConnection.label || t.scale.connection
+      : (selectedNode?.name ?? t.scale.resource);
   const hasInspectorTarget = !!(activeCluster
     ? clusterSettings || selectedClusterElement
     : selectedNode || (selectedConnection && connectionSource && connectionTarget));
@@ -248,10 +253,10 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
         return next;
       } catch (error) {
         observeCaughtError(error, "dashboard/components/scale/ScaleEditor");
-        toast("error", error instanceof Error ? error.message : "Could not update this cluster.");
+        toast("error", t.scale.updateClusterFailed);
       }
     },
-    [activeCluster, change, toast],
+    [activeCluster, change, toast, t.scale],
   );
   const updateResource = useCallback(
     (resource: ScaleResource) => {
@@ -272,10 +277,10 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
           setFitRequest((current) => ({ revision: current.revision + 1 }));
       } catch (error) {
         observeCaughtError(error, "dashboard/components/scale/ScaleEditor");
-        toast("error", error instanceof Error ? error.message : "Could not update this resource.");
+        toast("error", t.scale.updateResourceFailed);
       }
     },
-    [change, draft.nodes, activeClusterId, toast],
+    [change, draft.nodes, activeClusterId, toast, t.scale],
   );
   const updateService = useCallback(
     (service: ScaleService, count?: number) => {
@@ -288,13 +293,10 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
           setFitRequest((current) => ({ revision: current.revision + 1 }));
       } catch (error) {
         observeCaughtError(error, "dashboard/components/scale/ScaleEditor");
-        toast(
-          "error",
-          error instanceof Error ? error.message : "Could not update the application.",
-        );
+        toast("error", t.scale.updateApplicationFailed);
       }
     },
-    [draft, selection, select, toast],
+    [draft, selection, select, toast, t.scale],
   );
   const moveResources = useCallback(
     (positions: { id: string; position: { x: number; y: number } }[]) => {
@@ -335,13 +337,10 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
         dispatch({ type: "change", draft: connectResources(draft, source, target) });
       } catch (error) {
         observeCaughtError(error, "dashboard/components/scale/ScaleEditor");
-        toast(
-          "error",
-          error instanceof Error ? error.message : "Could not connect these resources.",
-        );
+        toast("error", t.scale.connectResourcesFailed);
       }
     },
-    [draft, toast],
+    [draft, toast, t.scale],
   );
   const updateConnection = useCallback(
     (id: string, options: ConnectionOptions) => {
@@ -349,13 +348,10 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
         dispatch({ type: "change", draft: configureConnection(draft, id, options) });
       } catch (error) {
         observeCaughtError(error, "dashboard/components/scale/ScaleEditor");
-        toast(
-          "error",
-          error instanceof Error ? error.message : "Could not update this connection.",
-        );
+        toast("error", t.scale.updateConnectionFailed);
       }
     },
-    [draft, toast],
+    [draft, toast, t.scale],
   );
   const moveMembers = useCallback(
     (positions: { id: string; position: { x: number; y: number } }[]) => {
@@ -455,10 +451,10 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
         setFitRequest((current) => ({ revision: current.revision + 1 }));
       } catch (error) {
         observeCaughtError(error, "dashboard/components/scale/ScaleEditor");
-        toast("error", error instanceof Error ? error.message : "Could not add this resource.");
+        toast("error", t.scale.addResourceFailed);
       }
     },
-    [draft, change, select, toast],
+    [draft, change, select, toast, t.scale],
   );
   const autoLayout = useCallback(() => {
     if (activeCluster) editCluster(layoutCluster);
@@ -476,17 +472,12 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [draft]);
   const resetExample = useCallback(() => {
-    if (
-      !window.confirm(
-        "Reset the local topology to the example? You can undo this change. No infrastructure is changed.",
-      )
-    )
-      return;
+    if (!window.confirm(t.scale.resetConfirmation)) return;
     dispatch({ type: "change", draft: createExampleDraft() });
     viewports.current.clear();
     backToOverview();
     setFitRequest((current) => ({ revision: current.revision + 1 }));
-  }, [backToOverview]);
+  }, [backToOverview, t.scale]);
 
   useEffect(() => {
     if (activeClusterId && !activeCluster) backToOverview();
@@ -500,13 +491,13 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
     if (previousScope.current === scopeKey) return;
     previousScope.current = scopeKey;
     const frame = requestAnimationFrame(() => {
-      const label = scopeKey === "overview" ? "Canvas options" : "Back to overview";
+      const label = scopeKey === "overview" ? t.scale.canvasOptions : t.scale.backToOverview;
       workspaceRef.current
         ?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
         ?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [scopeKey]);
+  }, [scopeKey, t.scale]);
 
   useEffect(() => {
     if (!storage.ready) return;
@@ -533,12 +524,12 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
       <section
         ref={workspaceRef}
         className="scale-workspace relative isolate h-full min-h-0 min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background"
-        aria-label="Scaling workspace"
+        aria-label={t.scale.scalingWorkspace}
         data-scope={activeCluster ? "cluster" : "overview"}
         data-inspector={hasInspectorTarget ? (inspectorOpen ? "expanded" : "minimized") : undefined}
         data-inspector-target={connection ? "connection" : "node"}
       >
-        <div className="absolute inset-0" aria-label="Scaling topology">
+        <div className="absolute inset-0" aria-label={t.scale.scalingTopology}>
           <ScaleCanvas
             key={scopeKey}
             inert={inspectorExpanded}
@@ -590,10 +581,10 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
             </div>
             <div className="mt-2 flex gap-2">
               <Button variant="outline" size="sm" onClick={storage.retry}>
-                {storage.blocked ? "Replace saved layout" : "Retry"}
+                {storage.blocked ? t.scale.replaceSavedLayout : t.scale.retry}
               </Button>
               <Button variant="ghost" size="sm" onClick={exportDraft}>
-                Export topology
+                {t.scale.exportTopology}
               </Button>
             </div>
           </div>
@@ -604,7 +595,7 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
           data-open={inspectorExpanded}
           disabled={!inspectorExpanded}
           aria-hidden={!inspectorExpanded}
-          aria-label="Minimize settings"
+          aria-label={t.scale.minimizeSettings}
           tabIndex={-1}
           onClick={minimizeInspector}
         />
@@ -636,9 +627,11 @@ export default function ScaleEditor({ storageKey }: { storageKey: string }) {
                       />
                     ),
                     description: selectedClusterConnection
-                      ? `${selectedClusterConnection.mode === "sync" ? "Sync" : "Async"} replication`
+                      ? selectedClusterConnection.mode === "sync"
+                        ? t.scale.syncReplication
+                        : t.scale.asyncReplication
                       : connectionSettings
-                        ? `${connectionSettings.enabled ? "" : "Disabled · "}${CONNECTION_PROTOCOLS[connectionSettings.protocol]} · ${connectionSettings.port}`
+                        ? `${connectionSettings.enabled ? "" : t.scale.disabledSuffix}${CONNECTION_PROTOCOLS[connectionSettings.protocol]} · ${connectionSettings.port}`
                         : "",
                     onRemove: () =>
                       activeCluster

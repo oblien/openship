@@ -1,17 +1,15 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 import { memo } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { ResourceIcon } from "./ResourceIcon";
 import { getClusterTopology } from "./clusterTopology";
 import {
-  ALGORITHMS,
-  APPLICATION_TYPES,
   DATABASE_ENGINES,
   REGIONS,
-  RESOURCE_META,
   isDatabaseKind,
   isDatabaseResource,
   isClusterResource,
@@ -33,6 +31,7 @@ export const ResourceNode = memo(function ResourceNode({
   selected,
   isConnectable,
 }: NodeProps<ScaleFlowNode>) {
+  const { t } = useI18n();
   const { resource, service, onOpenCluster } = data;
   const cluster = isClusterResource(resource);
   const topology = cluster ? getClusterTopology(resource) : null;
@@ -43,7 +42,14 @@ export const ResourceNode = memo(function ResourceNode({
     topology ? topology.nodes.map((member) => member.region) : [resource.region],
   );
   const regionLabel =
-    regions.size > 1 ? "Multi-region" : REGIONS.find((region) => regions.has(region.id))?.short;
+    regions.size > 1
+      ? t.scale.multiRegion
+      : {
+          "us-east-1": t.scale.usEast,
+          "us-west-2": t.scale.usWest,
+          "eu-west-1": t.scale.euWest,
+          "ap-southeast-1": t.scale.asiaPacific,
+        }[REGIONS.find((region) => regions.has(region.id))?.id ?? "us-east-1"];
   return (
     <div
       className="scale-resource-tone scale-resource-node relative w-[260px] rounded-2xl border p-4 text-start"
@@ -62,17 +68,35 @@ export const ResourceNode = memo(function ResourceNode({
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {resource.kind === "service" && service
-              ? `${APPLICATION_TYPES[service.applicationType]} · Instance ${resource.ordinal}`
+              ? interpolate(t.scale.applicationInstanceNumber, {
+                  type:
+                    service.applicationType === "website"
+                      ? t.scale.website
+                      : service.applicationType === "service"
+                        ? t.scale.httpService
+                        : "API",
+                  number: String(resource.ordinal),
+                })
               : isDatabaseKind(resource.kind)
-                ? `${DATABASE_ENGINES[resource.kind]}${cluster ? " cluster" : ""}`
-                : RESOURCE_META[resource.kind].title}
+                ? cluster
+                  ? interpolate(t.scale.clusterKind, { name: DATABASE_ENGINES[resource.kind] })
+                  : DATABASE_ENGINES[resource.kind]
+                : resource.kind === "edge"
+                  ? "OpenShip Edge"
+                  : t.scale.application}
           </p>
         </div>
       </div>
       {resource.kind === "edge" && (
         <div className="mt-3 flex items-center justify-between text-xs">
-          <span className="text-muted-foreground">Load balancing</span>
-          <span className="text-foreground/80">{ALGORITHMS[resource.algorithm]}</span>
+          <span className="text-muted-foreground">{t.scale.loadBalancing}</span>
+          <span className="text-foreground/80">
+            {resource.algorithm === "round-robin"
+              ? t.scale.roundRobin
+              : resource.algorithm === "least-connections"
+                ? t.scale.leastConnections
+                : t.scale.ipHash}
+          </span>
         </div>
       )}
       {resource.kind === "service" && service && (
@@ -86,14 +110,14 @@ export const ResourceNode = memo(function ResourceNode({
       {isDatabaseResource(resource) && resource.mode === "standalone" && (
         <div className="mt-3 space-y-2 text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-muted-foreground">Standalone</span>
+            <span className="text-muted-foreground">{t.scale.standalone}</span>
             <span className="text-foreground/80">
               {resource.cpu} vCPU · {resource.memory / 1024} GB
             </span>
           </div>
           {resource.kind === "postgres" && (
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Storage</span>
+              <span className="text-muted-foreground">{t.scale.storage}</span>
               <span className="text-foreground/80">{resource.storage} GB</span>
             </div>
           )}
@@ -103,8 +127,14 @@ export const ResourceNode = memo(function ResourceNode({
         <div className="scale-cluster-composition mt-3 overflow-hidden rounded-xl border">
           <dl className="grid grid-cols-2 gap-2 p-2">
             {[
-              { label: resource.kind === "redis" ? "Primary shards" : "Primary", count: primaries },
-              { label: resource.kind === "redis" ? "Replicas" : "Read replicas", count: replicas },
+              {
+                label: resource.kind === "redis" ? t.scale.primaryShards : t.scale.primary,
+                count: primaries,
+              },
+              {
+                label: resource.kind === "redis" ? t.scale.replicas : t.scale.readReplicas,
+                count: replicas,
+              },
             ].map(({ label, count }) => (
               <div key={label} className="flex flex-col rounded-lg bg-background/70 px-2.5 py-2">
                 <dt className="mt-0.5 text-[11px] text-muted-foreground">{label}</dt>
@@ -117,10 +147,17 @@ export const ResourceNode = memo(function ResourceNode({
           <div className="flex items-center gap-1.5 border-t border-border/50 px-3 py-2 text-[11px] text-muted-foreground">
             <UiIcon name="git-branch" className="size-3 shrink-0" />
             <span>
-              {topology.edges.length} replication {topology.edges.length === 1 ? "link" : "links"}
+              {interpolate(
+                topology.edges.length === 1
+                  ? t.scale.replicationLinkWithCount
+                  : t.scale.replicationLinksWithCount,
+                { count: String(topology.edges.length) },
+              )}
             </span>
             {unconnected > 0 && (
-              <span className="ms-auto text-warning">{unconnected} unconnected</span>
+              <span className="ms-auto text-warning">
+                {interpolate(t.scale.unconnectedCount, { count: String(unconnected) })}
+              </span>
             )}
           </div>
         </div>
@@ -131,14 +168,14 @@ export const ResourceNode = memo(function ResourceNode({
         {resource.kind === "edge" && (
           <span className="ms-auto inline-flex items-center gap-1">
             <UiIcon name="shield-check" className="size-3" />
-            {resource.tls ? "HTTPS" : "External TLS"}
+            {resource.tls ? "HTTPS" : t.scale.externalTls}
           </span>
         )}
-        {resource.kind === "service" && <span className="ms-auto">Stateless</span>}
+        {resource.kind === "service" && <span className="ms-auto">{t.scale.stateless}</span>}
         {topology && (
           <span className="ms-auto inline-flex items-center gap-1 tabular-nums">
             <UiIcon name="layers" className="size-3" />
-            {topology.nodes.length} members
+            {interpolate(t.scale.resourceMembers, { count: String(topology.nodes.length) })}
           </span>
         )}
       </div>
@@ -146,14 +183,14 @@ export const ResourceNode = memo(function ResourceNode({
         <button
           type="button"
           className="scale-open-cluster nodrag nopan mt-3 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors"
-          aria-label={`Open ${resource.name} cluster`}
+          aria-label={interpolate(t.scale.openNamedCluster, { name: resource.name })}
           onClick={(event) => {
             event.stopPropagation();
             onOpenCluster(resource.id);
           }}
           onDoubleClick={(event) => event.stopPropagation()}
         >
-          Open cluster
+          {t.scale.openCluster}
           <UiIcon name="arrow-up-right" className="size-3.5" />
         </button>
       )}

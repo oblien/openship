@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -42,10 +43,13 @@ export function ScaleDetailsPanel({
   fitContent = false,
   children,
 }: ScaleDetailsPanelProps) {
+  const { t } = useI18n();
   const id = useId();
   const [hasOpened, setHasOpened] = useState(open);
   // Capture before opening makes the diagram inert and moves browser focus.
-  const [trigger] = useState(() => typeof document === "undefined" ? null : document.activeElement);
+  const [trigger] = useState(() =>
+    typeof document === "undefined" ? null : document.activeElement,
+  );
   const panelRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
@@ -53,7 +57,10 @@ export function ScaleDetailsPanel({
 
   useEffect(() => {
     return () => {
-      if ((trigger instanceof HTMLElement || trigger instanceof SVGElement) && trigger.isConnected) {
+      if (
+        (trigger instanceof HTMLElement || trigger instanceof SVGElement) &&
+        trigger.isConnected
+      ) {
         trigger.focus({ preventScroll: true });
       }
     };
@@ -122,7 +129,7 @@ export function ScaleDetailsPanel({
                 ref={launcherRef}
                 type="button"
                 className="group flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-start focus-visible:outline-2 focus-visible:outline-ring"
-                aria-label={`Expand settings for ${title}`}
+                aria-label={interpolate(t.scale.expandSettingsFor, { name: title })}
                 aria-expanded={false}
                 aria-controls={id}
                 onClick={onOpen}
@@ -140,7 +147,7 @@ export function ScaleDetailsPanel({
                     {title}
                   </span>
                   <span className="mt-1 block truncate text-xs text-muted-foreground">
-                    {summary ?? "Expand settings"}
+                    {summary ?? t.scale.expandSettings}
                   </span>
                 </span>
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors group-hover:bg-muted/60 group-hover:text-foreground">
@@ -153,8 +160,8 @@ export function ScaleDetailsPanel({
               size="icon"
               className="shrink-0"
               onClick={onClose}
-              aria-label="Clear selection"
-              title="Clear selection"
+              aria-label={t.scale.clearSelection}
+              title={t.scale.clearSelection}
             >
               <UiIcon name="close" />
             </Button>
@@ -168,24 +175,26 @@ export function ScaleDetailsPanel({
                   variant="outline"
                   size="sm"
                   className="flex-1 bg-muted/50 text-foreground"
-                  aria-label={`Expand settings for ${title}`}
+                  aria-label={interpolate(t.scale.expandSettingsFor, { name: title })}
                   aria-expanded={false}
                   aria-controls={id}
                   onClick={onOpen}
                 >
                   <UiIcon name="settings" />
-                  Settings
+                  {t.scale.settings}
                 </Button>
-                {connectionPreview.onRemove && <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:text-danger"
-                  aria-label="Remove connection"
-                  onClick={connectionPreview.onRemove}
-                >
-                  <UiIcon name="unplug" />
-                  Remove
-                </Button>}
+                {connectionPreview.onRemove && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground hover:text-danger"
+                    aria-label={t.scale.removeConnection}
+                    onClick={connectionPreview.onRemove}
+                  >
+                    <UiIcon name="unplug" />
+                    {t.scale.remove}
+                  </Button>
+                )}
               </div>
             </>
           )}
@@ -196,7 +205,7 @@ export function ScaleDetailsPanel({
         id={id}
         hidden={!open}
         role="region"
-        aria-label={`${title} settings`}
+        aria-label={interpolate(t.scale.settingsFor, { name: title })}
         tabIndex={-1}
         data-fit-content={fitContent || undefined}
         className="scale-inspector-overlay scale-floating-surface overflow-hidden rounded-2xl border border-border/60 outline-none"
@@ -223,7 +232,7 @@ export function ScaleDetailsPanel({
                   onClick={onBack}
                 >
                   <UiIcon name="arrow-left" className="rtl:rotate-180" />
-                  Back to overview
+                  {t.scale.backToOverview}
                 </Button>
               </div>
             )}

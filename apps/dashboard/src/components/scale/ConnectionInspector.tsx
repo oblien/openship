@@ -1,15 +1,17 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { useI18n } from "@/components/i18n-provider";
 
 import { memo } from "react";
 import { Button } from "@/components/ui/button";
 import { NumberField, Section, SelectField, TextField, ToggleField } from "./InspectorFields";
 import {
   CONNECTION_PROTOCOLS,
-  connectionLabel,
+  DATABASE_ENGINES,
   connectionProtocols,
   getConnectionSettings,
+  isDatabaseResource,
   type ConnectionOptions,
   type ConnectionProtocol,
   type ScaleConnection,
@@ -33,6 +35,7 @@ export default memo(function ConnectionInspector({
   onClose,
   onMinimize,
 }: ConnectionInspectorProps) {
+  const { t } = useI18n();
   const source = draft.nodes.find((node) => node.id === connection.source);
   const target = draft.nodes.find((node) => node.id === connection.target);
   if (!source || !target) return null;
@@ -41,7 +44,7 @@ export default memo(function ConnectionInspector({
   return (
     <aside
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden"
-      aria-label="Connection configuration"
+      aria-label={t.scale.connectionConfiguration}
     >
       <div className="flex shrink-0 items-center gap-3 border-b border-border/50 p-5">
         <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground">
@@ -49,10 +52,14 @@ export default memo(function ConnectionInspector({
         </div>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-medium text-foreground">
-            {settings.label || "Connection"}
+            {settings.label || t.scale.connection}
           </h2>
           <p className="mt-1 truncate text-xs text-muted-foreground">
-            {connectionLabel(draft, target, connection)}
+            {settings.enabled ? "" : t.scale.disabledPrefix}
+            {isDatabaseResource(target)
+              ? `${DATABASE_ENGINES[target.kind]}${settings.protocol === "tls" ? " (TLS)" : ""}`
+              : CONNECTION_PROTOCOLS[settings.protocol]}{" "}
+            · {settings.port}
           </p>
         </div>
         <div className="flex shrink-0 items-center">
@@ -60,8 +67,8 @@ export default memo(function ConnectionInspector({
             variant="ghost"
             size="icon"
             onClick={onMinimize}
-            aria-label="Minimize inspector"
-            title="Minimize panel (Esc)"
+            aria-label={t.scale.minimizeInspector}
+            title={t.scale.minimizePanel}
           >
             <UiIcon name="chevron-up" />
           </Button>
@@ -69,19 +76,19 @@ export default memo(function ConnectionInspector({
             variant="ghost"
             size="icon"
             onClick={onClose}
-            aria-label="Close inspector"
-            title="Close panel"
+            aria-label={t.scale.closeInspector}
+            title={t.scale.closePanel}
           >
             <UiIcon name="close" />
           </Button>
         </div>
       </div>
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-5">
-        <Section title="Connected nodes">
+        <Section title={t.scale.connectedNodes}>
           <dl className="space-y-3 text-sm">
             {[
-              ["Source", source.name],
-              ["Destination", target.name],
+              [t.scale.source, source.name],
+              [t.scale.destination, target.name],
             ].map(([label, name]) => (
               <div key={label} className="flex items-start justify-between gap-4">
                 <dt className="shrink-0 text-muted-foreground">{label}</dt>
@@ -90,16 +97,16 @@ export default memo(function ConnectionInspector({
             ))}
           </dl>
         </Section>
-        <Section title="Connection settings">
+        <Section title={t.scale.connectionSettings}>
           <TextField
-            label="Connection name"
+            label={t.scale.connectionName}
             value={settings.label}
             required={false}
-            placeholder="Optional label"
+            placeholder={t.scale.optionalLabel}
             onChange={(label) => update({ label })}
           />
           <SelectField
-            label="Protocol"
+            label={t.scale.protocol}
             value={settings.protocol}
             options={connectionProtocols(target).map((value) => ({
               value,
@@ -108,15 +115,15 @@ export default memo(function ConnectionInspector({
             onChange={(protocol) => update({ protocol: protocol as ConnectionProtocol })}
           />
           <NumberField
-            label="Destination port"
+            label={t.scale.destinationPort}
             value={settings.port}
             min={1}
             max={65535}
             onChange={(port) => update({ port })}
           />
           <ToggleField
-            label="Enable connection"
-            description="Use this connection to route traffic between these nodes."
+            label={t.scale.enableConnection}
+            description={t.scale.enableConnectionDescription}
             checked={settings.enabled}
             onChange={(enabled) => update({ enabled })}
           />
@@ -128,7 +135,7 @@ export default memo(function ConnectionInspector({
             onClick={() => onRemove([connection.id])}
           >
             <UiIcon name="unplug" />
-            Remove connection
+            {t.scale.removeConnection}
           </Button>
         </div>
       </div>
