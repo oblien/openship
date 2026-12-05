@@ -1834,8 +1834,12 @@ export class NginxProvider implements RoutingProvider, SslProvider {
   private async createAcmeScratchDir(kind: "dns" | "eab"): Promise<string> {
     const dir = join(this.writeAcmeFile ? "/tmp" : dirname(this.certDir), `.openship-${kind}-${randomBytes(12).toString("hex")}`);
     if (this.writeAcmeFile && this.executor) await this.executor.exec(`mkdir -m 700 ${sq(dir)}`);
-    else if (this.executor) await this.executor.mkdir(dir);
-    else await fsMkdir(dir, { recursive: true, mode: 0o700 });
+    else {
+      // Certbot executes the files we publish here. Both channels must see this path.
+      this._assertOneNamespace(dir, `stage ACME ${kind} files in ${dir}`);
+      if (this.executor) await this.executor.mkdir(dir, { mode: 0o700 });
+      else await fsMkdir(dir, { recursive: true, mode: 0o700 });
+    }
     return dir;
   }
 
@@ -1863,11 +1867,6 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     const dir = await this.createAcmeScratchDir("eab");
     const path = join(dir, "eab.ini");
     try {
-      // Remote: mkdir is a FILE op with no mode, so the tightening is its own step —
-      // and it has to be INSIDE this try, or a chmod the edge refuses (a path its
-      // shell can't see, a read-only mount) leaks the directory. provisionCert's
-      // `finally` cannot clean it up: it only ever sees a RETURNED path.
-      if (!this.writeAcmeFile) await this._chmod(dir, 0o700);
       await this.writeAcmeScratchFile(
         path,
         `eab-kid = ${this.acmeEabKid}\neab-hmac-key = ${this.acmeEabHmacKey}\n`,
@@ -1891,7 +1890,6 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     const cleanupPath = join(dir, "cleanup.sh");
     const recordPath = join(dir, "record-id.txt");
     try {
-      if (!this.writeAcmeFile) await this._chmod(dir, 0o700);
       await this.writeAcmeScratchFile(authPath, opts.dnsAuthHookScript, 0o700);
       if (opts.dnsCleanupHookScript) {
         await this.writeAcmeScratchFile(cleanupPath, opts.dnsCleanupHookScript, 0o700);
