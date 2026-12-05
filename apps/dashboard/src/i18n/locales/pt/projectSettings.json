@@ -488,6 +488,9 @@
       "composeOther": "{count} serviços compose",
       "both": "{subApps} e {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Edite o arquivo Compose e as configurações de build do projeto. As alterações entram em vigor na próxima implantação."
+    },
     "runtime": {
       "title": "Configuração de runtime",
       "description": "Salve a configuração aqui. As alterações entram em vigor na próxima implantação.",
@@ -1078,6 +1081,7 @@
       "publishFailed": "Domínio salvo, mas o deploy não foi iniciado — faça redeploy para publicar."
     },
     "edge": {
+      "staleUpstream": "O roteamento do edge precisa ser atualizado",
       "setUp": "Configurar edge",
       "ready": "Edge pronto",
       "checking": "Verificando edge…",

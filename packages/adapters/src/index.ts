@@ -46,6 +46,7 @@ export type {
 // The one clone-command assembler (token / relay / ssh / ambient) + its shell
 // quoting, shared with the API so a probe and the clone it predicts can't drift.
 export { projectBuildKitWorker, removeProjectBuildKitWorker } from "./runtime/docker-buildkit-worker";
+export { recordComponentImage, collectComponentImages } from "./system/component-image-retention";
 export { setDefaultBuildKitImage, resolveBuildKitImage } from "./runtime/docker-buildkit-image";
 export {
   sq,
@@ -87,6 +88,7 @@ export {
   DockerRuntime,
   buildNetworkAliases,
   ownsBuiltImage,
+  isPinnedImageDigest,
   toStopConfig,
   type BuildCachePruneOptions,
   type BuildCachePruneResult,
@@ -362,7 +364,7 @@ export {
   foreignProxyOnEdge,
   ensureEdge,
 } from "./system/proxy";
-export { unreachableStaticRoots } from "./system/proxy/import";
+export { scanRunningOpenshipEdge, unreachableStaticRoots } from "./system/proxy/import";
 export type { UnreachableStaticRoot } from "./system/proxy/import";
 // The reverse-proxy READ api: sites, by-port index, per-host vhost + cert.
 export {

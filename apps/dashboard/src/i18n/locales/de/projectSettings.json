@@ -488,6 +488,9 @@
       "composeOther": "{count} Compose-Dienste",
       "both": "{subApps} und {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Compose-Datei und Build-Einstellungen des Projekts bearbeiten. Änderungen werden bei der nächsten Bereitstellung wirksam."
+    },
     "runtime": {
       "title": "Laufzeitkonfiguration",
       "description": "Konfiguration hier speichern. Änderungen werden bei der nächsten Bereitstellung wirksam.",
@@ -1078,6 +1081,7 @@
       "publishFailed": "Domain gespeichert, aber Deployment wurde nicht gestartet — erneut deployen, um sie zu veröffentlichen."
     },
     "edge": {
+      "staleUpstream": "Edge-Routing muss aktualisiert werden",
       "setUp": "Edge einrichten",
       "ready": "Edge bereit",
       "checking": "Edge wird geprüft…",

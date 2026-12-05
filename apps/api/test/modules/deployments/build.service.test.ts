@@ -8,6 +8,8 @@ import { join } from "node:path";
 
 const {
   assertGitHubRepoAccess,
+  canUseGitHubRepo,
+  githubFetch,
   getCommitByRef,
   getForwardGitToServer,
   getLatestCommit,
@@ -27,6 +29,8 @@ const {
   syncProjectRouteState,
 } = vi.hoisted(() => ({
   assertGitHubRepoAccess: vi.fn(),
+  canUseGitHubRepo: vi.fn(),
+  githubFetch: vi.fn(),
   getCommitByRef: vi.fn(),
   getForwardGitToServer: vi.fn(),
   getLatestCommit: vi.fn(),
@@ -130,6 +134,12 @@ vi.mock("@repo/platform/engine/modules/domains/project-route.service", () => ({
 
 vi.mock("@repo/platform/engine/modules/github/github-access", () => ({
   assertGitHubRepoAccess,
+  canUseGitHubRepo,
+}));
+
+vi.mock("@repo/platform/engine/modules/github/github.auth", async (original) => ({
+  ...await original<typeof import("@repo/platform/engine/modules/github/github.auth")>(),
+  githubFetch,
 }));
 
 vi.mock("@repo/platform/engine/modules/github/github.service", () => ({
@@ -657,6 +667,44 @@ describe("buildConfigSnapshot: roles", () => {
 });
 
 describe("triggerDeployment", () => {
+  it.each(["wizard", "deploy", "redeploy"] as const)("resolves an unpinned private prebuilt release for %s", async (entry) => {
+    const releaseSource: ReleaseSource = {
+      mode: "github", artifactKind: "image", repo: "acme/app", imageTemplate: "ghcr.io/acme/app:{tag}",
+    };
+    repos.project.findById.mockResolvedValue(baseProject({
+      gitProvider: "release", releaseSource, localPath: null, framework: "node",
+    }));
+    resolveServicePipelineMode.mockResolvedValue({
+      useServicePipeline: false, servicePreflightServices: [], useSingleAppPipeline: true,
+    });
+    syncProjectRouteState.mockResolvedValueOnce({ publicEndpoints: [] });
+    canUseGitHubRepo.mockResolvedValueOnce(true);
+    githubFetch.mockResolvedValueOnce({ tag_name: "v1.2.3" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
+    try {
+      if (entry === "wizard") await requestBuildAccess(ctx, { projectId: "project-1" });
+      if (entry === "deploy") await triggerDeployment(ctx, { projectId: "project-1" });
+      if (entry === "redeploy") {
+        repos.deployment.findById.mockResolvedValueOnce({
+          id: "dep-old", projectId: "project-1", organizationId: "org-1", branch: "main",
+          environment: "production", meta: releaseSnapshot({ releaseImageRef: "ghcr.io/acme/app:v1.0.0" }),
+        });
+        await redeployBuildSession(ctx, "dep-old");
+      }
+      expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({
+        meta: expect.objectContaining({
+          releaseImageRef: "ghcr.io/acme/app:v1.2.3", releaseTag: "v1.2.3",
+          source: "image", build: "prebuilt", hasBuild: false,
+        }),
+      }));
+      expect(githubFetch).toHaveBeenCalledOnce();
+      expect(githubFetch).toHaveBeenCalledWith(expect.objectContaining({ ctx, owner: "acme", repo: "app" }));
+      expect(getCommitByRef).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reviews a source edit then deploys only the exact revision accepted in the modal", async () => {
     repos.project.findById.mockResolvedValue(baseProject({
       composePath: "compose.yml", localPath: null,
@@ -1298,6 +1346,18 @@ describe("triggerDeployment", () => {
     expect(resolveProjectInfo).toHaveBeenCalledOnce();
   });
 
+  it("re-reads a templated stage on a code-only push without demanding review for an env change", async () => {
+    repos.project.findById.mockResolvedValue(baseProject({ gitUrl: "https://github.com/acme/app.git", gitProvider: "github", gitOwner: "acme", gitRepo: "app", localPath: null }));
+    const template = { expression: "${STAGE}" };
+    const service = { name: "api", build: ".", advanced: { buildTarget: "dev", buildTargetTemplate: template } };
+    const row = { ...criticalApiService(), ...service, image: null, importedSpec: toComposeSpec(service) };
+    repos.service.listByProject.mockResolvedValue([row]);
+    const next = { ...service, advanced: { ...service.advanced, buildTarget: "release" } };
+    resolveProjectInfo.mockResolvedValue({ services: [next] });
+    await triggerDeployment(ctx, { projectId: "project-1", trigger: "webhook", changedPaths: ["src/main.ts"] });
+    expect(repos.service.reconcileFromCompose).toHaveBeenCalledWith("project-1", [next]);
+  });
+
   it("reconciles a legacy image-only row before its first provenance-aware deploy", async () => {
     repos.project.findById.mockResolvedValue(
       baseProject({
@@ -1764,7 +1824,7 @@ describe("triggerDeployment", () => {
     ]);
     resolveProjectInfo.mockRejectedValueOnce(
       new ComposeConfigurationError(
-        "The Docker Compose file declares options Openship can't deploy faithfully: build.target",
+        "The Docker Compose file declares options Openship can't deploy faithfully: build.ssh",
       ),
     );
 
@@ -1778,7 +1838,7 @@ describe("triggerDeployment", () => {
       }),
     ).rejects.toMatchObject({
       statusCode: 400,
-      message: expect.stringContaining("build.target"),
+      message: expect.stringContaining("build.ssh"),
     });
 
     expect(repos.service.reconcileFromCompose).not.toHaveBeenCalled();
@@ -2565,6 +2625,16 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     scanFolderSession.mockResolvedValueOnce({ services: [refreshed] });
     await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId });
     expect(repos.service.syncFromCompose).not.toHaveBeenCalled();
+  });
+
+  it.each(["release", null])("refreshes an uploaded Compose target to %s", async (target) => {
+    const initial = { ...scannedServices[0], build: ".", advanced: { buildTarget: "dev" } };
+    const refreshed = { ...initial, advanced: target ? { buildTarget: target } : {} };
+    const uploadSessionId = seedSession({ services: [initial] });
+    repos.service.listByProject.mockResolvedValue([{ ...initial, id: "svc-api", projectId: "project-1", kind: "compose", enabled: true }]);
+    scanFolderSession.mockResolvedValueOnce({ services: [refreshed] });
+    await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId });
+    expect(repos.service.syncFromCompose.mock.calls.at(-1)?.[1]?.[0]?.advanced?.buildTarget).toBe(target);
   });
 
   it("refreshes command-only changes without a services payload", async () => {

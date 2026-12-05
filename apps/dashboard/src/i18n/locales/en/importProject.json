@@ -39,6 +39,8 @@
     "portHint": "The port your container exposes (from EXPOSE or CMD)"
   },
   "buildSettings": {
+    "runtimeInstallCommandLabel": "Runtime install command",
+    "runtimeInstallCommandDesc": "Install system tools in the final image before the application files are copied. Runs at build time.",
     "installCommandLabel": "Install Command",
     "installCommandDesc": "Command to install dependencies",
     "buildCommandLabel": "Build Command",

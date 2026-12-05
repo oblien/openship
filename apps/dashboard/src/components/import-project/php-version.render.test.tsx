@@ -200,6 +200,24 @@ it("keeps the builder in Runtime when Advanced opens, without a duplicate editor
   expect(builders[0].closest("section")).not.toBeNull();
 });
 
+it("offers runtime installs on the generated monorepo app that owns the image", async () => {
+  h.config.projectType = "monorepo";
+  const label = baseDictionary.importProject.buildSettings.runtimeInstallCommandLabel;
+  await act(async () => root.render(<BuildSettings />));
+  const advanced = Array.from(host.querySelectorAll("button")).find(button =>
+    button.textContent === baseDictionary.importProject.buildSettings.advanced,
+  )!;
+  await act(async () => advanced.click());
+  expect(host.textContent).not.toContain(label);
+
+  await act(async () => root.render(<BuildSettings monorepoApp buildConfig={{ ...h.config }} />));
+  expect(host.textContent).toContain(label);
+
+  h.config.framework = "docker";
+  await act(async () => root.render(<BuildSettings monorepoApp buildConfig={{ ...h.config }} />));
+  expect(host.textContent).not.toContain(label);
+});
+
 it("shows an incompatible builder image beside the visible runtime settings", async () => {
   Object.assign(h.config, { runtimeVersion: "8.3", buildImage: "php:8.4-cli-bookworm" });
   await act(async () => root.render(<BuildSettings />));

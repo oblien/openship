@@ -39,6 +39,8 @@
     "portHint": "المنفذ الذي تكشفه حاويتك (من EXPOSE أو CMD)"
   },
   "buildSettings": {
+    "runtimeInstallCommandLabel": "أمر التثبيت في صورة التشغيل",
+    "runtimeInstallCommandDesc": "يثبّت أدوات النظام في الصورة النهائية أثناء البناء وقبل نسخ ملفات التطبيق.",
     "installCommandLabel": "أمر التثبيت",
     "installCommandDesc": "أمر تثبيت التبعيات",
     "buildCommandLabel": "أمر البناء",

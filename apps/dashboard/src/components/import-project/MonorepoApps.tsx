@@ -216,7 +216,7 @@ const AppCard: React.FC<{ app: MonorepoAppConfig; index: number }> = ({ app, ind
           </div>
           <MonorepoAppProvider index={index}>
             <ProjectSettings />
-            <BuildSettings allowWorker={false} />
+            <BuildSettings monorepoApp allowWorker={false} />
             <EnvironmentVariables />
           </MonorepoAppProvider>
         </div>

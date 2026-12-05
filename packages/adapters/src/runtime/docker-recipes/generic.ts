@@ -10,6 +10,7 @@ import {
   workspacePrepareRunLine,
   installBuildRunLine,
   runtimeCopyDirectives,
+  runtimeInstallLines,
 } from "./shared";
 
 export function generateGenericDockerfile(config: BuildConfig): string {
@@ -28,6 +29,7 @@ export function generateGenericDockerfile(config: BuildConfig): string {
   // node_modules is right there — so one line covers build AND start.
   const buildBinPath = nodeBinPathEnvLine(config.packageManager, [sourceDir, "/workspace"]);
   if (buildBinPath) lines.push(buildBinPath);
+  if (!multiStage) lines.push(...runtimeInstallLines(config));
 
   lines.push(`WORKDIR /workspace`, `COPY . /workspace`);
 
@@ -55,6 +57,7 @@ export function generateGenericDockerfile(config: BuildConfig): string {
     lines.push(...builderCompatibilityLines(config));
     lines.push(`FROM ${config.runtimeImage} AS runtime`);
     lines.push(...runtimeCompatibilityLines(config));
+    lines.push(...runtimeInstallLines(config));
     lines.push(...runtimeCopyDirectives(config, sourceDir));
     if (prepareOutput && config.productionPaths?.length) lines.push(`COPY --from=builder ${sourceDir}/.openship-start.sh /app/.openship-start.sh`);
     lines.push(`WORKDIR /app`);

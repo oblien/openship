@@ -53,6 +53,7 @@ export const ProjectSchema = Type.Object({
   source: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("cloud")])),
   buildCommand: Type.Optional(nullableString()),
   installCommand: Type.Optional(nullableString()),
+  runtimeInstallCommand: Type.Optional(nullableString()),
   startCommand: Type.Optional(nullableString()),
   releaseCommands: EnsureProjectBody.properties.releaseCommands,
   roles: EnsureProjectBody.properties.roles,

@@ -55,8 +55,10 @@ import {
   luaSourceAvailable,
   buildReloadCommand,
   detectOpenRestyPaths,
+  ACME_HTTP01_ADDRESS,
   ACME_HTTP01_PORT,
   ACME_CHALLENGE_LOCATION,
+  WEBHOOK_LOCATION_PREFIX,
   EDGE_CHALLENGE_DIR,
   EDGE_CHALLENGE_LOCATION,
   EDGE_CHALLENGE_URL_PREFIX,
@@ -86,7 +88,7 @@ import {
   edgeContainerRealIpConf,
   isCloudFrontedHost,
 } from "./edge-real-ip";
-import { EDGE_UPSTREAM_DOWN_HANDLER } from "./edge-upstream-down";
+import { EDGE_UPSTREAM_DOWN_HANDLER, EDGE_UPSTREAM_DOWN_LOCATION_NAME } from "./edge-upstream-down";
 import { sq } from "../system/local-shell";
 import { lstatFile } from "../system/file-stat";
 import type { RootChecked } from "../system/privilege";
@@ -168,7 +170,7 @@ const PROXY_HEADERS = `proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $openship_fwd_proto;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection $openship_connection;
         proxy_pass_header X-Accel-Buffering;`;
 
 /**
@@ -200,7 +202,11 @@ const PROXY_HEADERS = `proxy_set_header Host $host;
  * was https) — it can't affect anyone else's traffic, and it could simply have
  * used https to begin with.
  */
-const FORWARD_VARS = `    set $openship_fwd_proto $scheme;
+const FORWARD_VARS = `    set $openship_connection close;
+    if ($http_upgrade != "") {
+        set $openship_connection upgrade;
+    }
+    set $openship_fwd_proto $scheme;
     set $openship_redirect_https 1;
     if ($http_x_forwarded_proto = "https") {
         set $openship_fwd_proto https;
@@ -227,8 +233,9 @@ const FORWARD_VARS = `    set $openship_fwd_proto $scheme;
  *     edge, is a page branded for a third party on the operator's own domain (#556).
  * 4 — explicit static SPA fallback with isolated custom 404 handling.
  * 5 — neutral default error pages and optional per-route maintenance/pages.
+ * 6 — only request an upstream protocol upgrade when the client asks for one.
  */
-export const VHOST_GENERATION = 5;
+export const VHOST_GENERATION = 6;
 
 /** Marker line carrying {@link VHOST_GENERATION}, matched by {@link readVhostGeneration}. */
 const GENERATION_MARKER = `# openship-vhost-gen: ${VHOST_GENERATION}`;
@@ -269,12 +276,6 @@ const HTTPS_UPGRADE = `if ($openship_redirect_https) {
         }
 
         `;
-
-/**
- * Our own webhook-delivery location. Named so {@link renderProxyLocations} can claim it
- * and a generated location can never collide with it.
- */
-const WEBHOOK_LOCATION_PREFIX = "/_openship/hooks/";
 
 /**
  * Render extra path-prefix proxy locations (composite single-domain routing, and
@@ -1269,6 +1270,10 @@ class ConfigRollbackError extends Error {}
 
 // ─── Implementation ──────────────────────────────────────────────────────────
 
+const standaloneChallengeArgs = [
+  "--standalone", "--http-01-address", ACME_HTTP01_ADDRESS, "--http-01-port", String(ACME_HTTP01_PORT),
+];
+
 export class NginxProvider implements RoutingProvider, SslProvider {
   async dnsChallengeProvider() {
     const { createAcmeDnsProvider } = await import("./acme-dns");
@@ -2172,6 +2177,27 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // its own, so the upstream/root is validated above (the destination is kept so
     // dropping the redirect restores a serving route) but never emitted.
     const hostRedirect = renderHostRedirect(route);
+    // A second connection can recover a reset before response headers. Only the
+    // adopted panel's root proxy opts in. Preserve the literal primary proxy_pass
+    // so route recovery and the host-port ownership inventory still see it.
+    const dashboard = !hostRedirect && "controlPlaneDashboard" in route && route.controlPlaneDashboard
+      ? new URL(route.targetUrl) : null;
+    const retryPanel = dashboard && isLoopbackHost(dashboard.hostname) &&
+      dashboard.pathname === "/" && !dashboard.search && !dashboard.hash;
+    const retryErrors = retryPanel ? `
+        recursive_error_pages on;
+        error_page 502 = @osh_retry_dashboard;
+        error_page 504 ${EDGE_UPSTREAM_DOWN_LOCATION_NAME};` : "";
+    const retryLocation = retryPanel ? `
+
+    location @osh_retry_dashboard {
+        # API callbacks, WebSockets and writes must never be replayed.
+        if ($request_method !~ ^(GET|HEAD)$) { return 502; }
+        if ($uri ~ ^/api(?:/|$)) { return 502; }
+        if ($http_upgrade != "") { return 502; }
+        proxy_pass ${dashboard.origin};
+        ${PROXY_HEADERS}
+    }` : "";
     const locationBody = hostRedirect
       ? hostRedirect
       : route.notFound
@@ -2181,7 +2207,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
         index index.html;
         ${renderStaticTryFiles(route)}`
           : `proxy_pass ${(route as { targetUrl: string }).targetUrl};
-        ${PROXY_HEADERS}`;
+        ${PROXY_HEADERS}${retryErrors}`;
 
     // `cleanUrls` / `trailingSlash` redirects. They live INSIDE `location /` so they
     // never see an internal rewrite or an ACME challenge — see renderUrlShape.
@@ -2285,7 +2311,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // `location /` for a block that serves the app.
     const serveLocation = `    location / {
         ${redirectRules}${urlShape}${locationBody}
-    }${staticFallback}${upstreamDown}`;
+    }${staticFallback}${upstreamDown}${retryLocation}`;
 
     // `location /` for the :80 block of a route that has a real cert: send the
     // visitor to https — unless a CDN already terminated TLS and reached us on
@@ -2301,7 +2327,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
       ? serveLocation
       : `    location / {
         ${HTTPS_UPGRADE}${redirectRules}${urlShape}${locationBody}
-    }${staticFallback}${upstreamDown}`;
+    }${staticFallback}${upstreamDown}${retryLocation}`;
 
     // Everything both server blocks share, after the per-block preamble.
     const maintenance = renderMaintenanceGuard(route.edgePages);
@@ -2938,7 +2964,7 @@ ${serveLocation}
                 ]
               : []),
           ]
-        : ["certonly", "--standalone", "--http-01-port", String(ACME_HTTP01_PORT)];
+        : ["certonly", ...standaloneChallengeArgs];
       certonlyOut = await this._execCertbot(
         [
           ...(eabConfig ? ["--config", eabConfig] : []),
@@ -3173,7 +3199,7 @@ ${serveLocation}
     // No `--server` here: the matched lineage's conf already records it, and the
     // mismatch case above never reaches this call.
     await this._execCertbot(
-      ["renew", "--cert-name", lineage, "--standalone", "--http-01-port", String(ACME_HTTP01_PORT), ...acmeKeyArgs(this.acmeKeyType), "--non-interactive", "--no-random-sleep-on-renew"],
+      ["renew", "--cert-name", lineage, ...standaloneChallengeArgs, ...acmeKeyArgs(this.acmeKeyType), "--non-interactive", "--no-random-sleep-on-renew"],
       opts?.onLog,
     );
     if (lineage !== domain) await this.useCertbotLineage(domain, join(this.certDir, lineage));

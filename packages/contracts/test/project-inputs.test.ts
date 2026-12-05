@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CreateProjectBody, parseInput, UpdateProjectBody } from "../src";
+import { CreateProjectBody, parseInput, SetOptionsBody, UpdateProjectBody } from "../src";
 
 // Regression test for https://github.com/oblien/openship/issues/1018:
 // projects advertise "unlimited domains" but the project input schemas capped
@@ -37,5 +37,13 @@ describe.each([CreateProjectBody, UpdateProjectBody])("static fallback input", (
   });
   it.each(["false", 0, null])("rejects a non-boolean setting: %s", (spaFallback) => {
     expect(() => parseInput(schema, { name: "site", routingConfig: { spaFallback } })).toThrow();
+  });
+});
+
+describe.each([CreateProjectBody, UpdateProjectBody, SetOptionsBody])("runtime install input", schema => {
+  it("accepts a bounded command or an explicit clear", () => {
+    for (const value of ["apk add curl", "", null])
+      expect(parseInput(schema, { name: "app", runtimeInstallCommand: value })).toMatchObject({ runtimeInstallCommand: value });
+    expect(() => parseInput(schema, { name: "app", runtimeInstallCommand: "x".repeat(1001) })).toThrow();
   });
 });

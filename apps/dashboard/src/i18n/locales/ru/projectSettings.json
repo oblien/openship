@@ -538,6 +538,9 @@
       "composeOther": "{count} compose-сервисов",
       "both": "{subApps} и {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Измените файл Compose и настройки сборки проекта. Изменения вступят в силу при следующем развёртывании."
+    },
     "runtime": {
       "title": "Конфигурация среды выполнения",
       "description": "Сохраните настройки здесь. Изменения вступят в силу при следующем развёртывании.",
@@ -1161,6 +1164,7 @@
       "enterSubdomain": "Введите поддомен."
     },
     "edge": {
+      "staleUpstream": "Необходимо обновить маршрутизацию на прокси",
       "setUp": "Настроить edge",
       "ready": "Edge готов",
       "checking": "Проверка edge…",

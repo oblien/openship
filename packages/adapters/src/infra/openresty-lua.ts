@@ -31,7 +31,7 @@
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { answered, refused, safeErrorMessage } from "@repo/core";
+import { answered, EDGE_CLIENT_MAX_BODY_SIZE, refused, safeErrorMessage } from "@repo/core";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -97,7 +97,7 @@ export const EDGE_SERVER_NAMES_HASH_BUCKET_SIZE = 128;
  * is what stops a single unbounded request from filling the disk of a box whose whole job
  * is proxying. A project that needs more sets its own.
  */
-export const EDGE_CLIENT_MAX_BODY_SIZE = "50m";
+export { EDGE_CLIENT_MAX_BODY_SIZE };
 
 /**
  * Shared-memory zones the openship Lua depends on, and the ONE definition of
@@ -674,6 +674,9 @@ ${EDGE_MGMT_SERVER_BLOCK}
  * netns), since certbot runs on the same executor/netns as the edge.
  */
 export const ACME_HTTP01_PORT = 49180;
+export const ACME_HTTP01_ADDRESS = "127.0.0.1";
+export const ACME_CHALLENGE_URL_PREFIX = "/.well-known/acme-challenge/";
+export const WEBHOOK_LOCATION_PREFIX = "/_openship/hooks/";
 
 /**
  * The `/.well-known/acme-challenge/` location block — proxies the HTTP-01
@@ -687,8 +690,8 @@ export const ACME_HTTP01_PORT = 49180;
  * prefix and never try the regexes.
  */
 export const ACME_CHALLENGE_LOCATION = `\
-    location ^~ /.well-known/acme-challenge/ {
-        proxy_pass http://127.0.0.1:${ACME_HTTP01_PORT};
+    location ^~ ${ACME_CHALLENGE_URL_PREFIX} {
+        proxy_pass http://${ACME_HTTP01_ADDRESS}:${ACME_HTTP01_PORT};
         proxy_set_header Host $host;
     }`;
 

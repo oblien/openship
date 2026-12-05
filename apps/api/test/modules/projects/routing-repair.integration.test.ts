@@ -26,7 +26,9 @@ const h = vi.hoisted(() => ({
   files: new Map<string, string>(),
   resolutionError: null as Error | null,
   target: "local" as "local" | "cloud",
+  expectedServerId: "remote-server",
   cloudVerify: vi.fn(),
+  namespaceClient: vi.fn(),
   resolveRecords: vi.fn(),
 }));
 vi.mock("@repo/db", async (original) => ({
@@ -42,6 +44,10 @@ vi.mock("@repo/platform/engine/lib/platform-config", () => ({
 }));
 vi.mock("@repo/platform/engine/lib/dns-resolver", () => ({
   resolveRecords: h.resolveRecords,
+}));
+vi.mock("@repo/platform/engine/lib/openship-cloud", async (original) => ({
+  ...(await original<typeof import("@repo/platform/engine/lib/openship-cloud")>()),
+  getNamespaceClient: h.namespaceClient,
 }));
 vi.mock("@repo/platform/engine/lib/authorization", () => ({
   authorization: { authorize: async (ctx: ExecutionContext) => ctx, checkPermissionOnResource: async () => true },
@@ -70,7 +76,7 @@ vi.mock("@repo/platform/engine/lib/deployment-runtime", async (original) => ({
   ...(await original<typeof import("@repo/platform/engine/lib/deployment-runtime")>()),
   disposePlatform: () => {},
   resolveDeploymentPlatform: async (meta: { serverId?: string }) => {
-    if (meta.serverId !== "remote-server")
+    if (meta.serverId !== h.expectedServerId)
       throw new Error("Certificate/route work reached the wrong server");
     if (h.resolutionError) throw h.resolutionError;
     return h.resolved;
@@ -470,6 +476,13 @@ it.each([false, true])(
 
 it("completes cloud ownership before the SSL phase without launching a duplicate background attempt", async () => {
   await retryProjectRoutingOperation(context, "project");
+  const db = drizzle(client, { schema });
+  const originalRelease = (await h.repos.deployment.findById("deployment"))!;
+  const workspace = await h.repos.cloudWorkspace.create({ organizationId: "org", name: "Managed Cloud" });
+  const server = (await h.repos.server.findByWorkspace(workspace.id, "org"))!;
+  await db.update(schema.deployment).set({
+    meta: { ...originalRelease.meta, deployTarget: "cloud", managedWorkspaceId: workspace.id, serverId: server.id },
+  }).where(eq(schema.deployment.id, originalRelease.id));
   const row = (await h.repos.domain.findByHostname(routes[0]!.hostname))!;
   await h.repos.domain.update(row.id, {
     verified: false,
@@ -483,8 +496,9 @@ it("completes cloud ownership before the SSL phase without launching a duplicate
     verificationToken: "cloud-ownership-token",
   });
   h.target = "cloud";
-  h.cloudVerify.mockResolvedValue({ cname: true });
-  h.resolveRecords.mockResolvedValue(["cloud-ownership-token"]);
+  h.expectedServerId = server.id;
+  h.namespaceClient.mockResolvedValue({ client: { domain: { verify: h.cloudVerify } } });
+  h.cloudVerify.mockResolvedValue({ verified: true, cname: true, ownership: true });
   h.resolutionError = new Error("Cannot reach the deployment server over SSH");
   try {
     expect(await verifyPendingDomains()).toMatchObject({
@@ -500,10 +514,16 @@ it("completes cloud ownership before the SSL phase without launching a duplicate
       lastVerifyError: h.resolutionError.message,
     });
     expect(await verifyPendingDomains()).toMatchObject({ total: 0, sslRetrying: 0 });
+    expect(h.namespaceClient).toHaveBeenCalledWith("org", workspace.id);
     expect(issues).not.toHaveBeenCalled();
   } finally {
     h.target = "local";
+    h.expectedServerId = "remote-server";
     h.resolutionError = null;
+    await db.update(schema.deployment).set({ meta: originalRelease.meta })
+      .where(eq(schema.deployment.id, originalRelease.id));
+    await db.delete(schema.servers).where(eq(schema.servers.id, server.id));
+    await db.delete(schema.cloudWorkspace).where(eq(schema.cloudWorkspace.id, workspace.id));
   }
 });
 

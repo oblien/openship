@@ -173,7 +173,7 @@ export function createServiceDeploymentRepo(db: Database) {
     async effectiveImagesAsOf(
       projectId: string,
       createdAtOrBefore: Date,
-    ): Promise<Map<string, { imageRef: string; serviceName: string | null }>> {
+    ): Promise<Map<string, { imageRef: string; imageDigest: string | null; serviceName: string | null }>> {
       const rows = await db
         .select({ sd: serviceDeployment })
         .from(serviceDeployment)
@@ -187,10 +187,10 @@ export function createServiceDeploymentRepo(db: Database) {
         )
         .orderBy(desc(serviceDeployment.createdAt));
 
-      const out = new Map<string, { imageRef: string; serviceName: string | null }>();
+      const out = new Map<string, { imageRef: string; imageDigest: string | null; serviceName: string | null }>();
       for (const { sd } of rows) {
         if (out.has(sd.serviceId) || !sd.imageRef) continue;
-        out.set(sd.serviceId, { imageRef: sd.imageRef, serviceName: sd.serviceName });
+        out.set(sd.serviceId, { imageRef: sd.imageRef, imageDigest: sd.imageDigest, serviceName: sd.serviceName });
       }
       return out;
     },
