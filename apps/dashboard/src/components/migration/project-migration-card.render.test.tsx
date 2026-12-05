@@ -92,8 +92,7 @@ describe("ProjectMigrationCard first paint", () => {
  * `services` and `toggleService` are read — was never executed by a test at all. Pressing
  * Duplicate in the browser was the first thing to run it.
  *
- * `intent` is internal state with no prop, so it is driven the way a user does: find the
- * Duplicate pill's onClick in the rendered tree and call it, then re-render.
+ * Render the same fixed copy intent as the topology dialog.
  */
 describe("ProjectMigrationCard duplicate branch renders", () => {
   it("renders the service scope without throwing", () => {
@@ -117,7 +116,7 @@ describe("ProjectMigrationCard duplicate branch renders", () => {
     expect(out).toContain("What to duplicate");
     // The duplicate hint replaces the move hint, and the action verb changes with it.
     expect(out).toContain("Creates a separate project");
-    expect(out).toContain("Duplicate");
+    expect(out).toContain("Review copy");
     expect(out).not.toContain("removed from the old server");
   });
 });
