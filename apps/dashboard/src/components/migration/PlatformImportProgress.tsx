@@ -7,7 +7,7 @@ import { Icon } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { DeploymentTerminal } from "@/components/import-project/DeploymentTerminal";
 import { InstallStepper, type StepStatus } from "@/components/deploy/InstallStepper";
-import { useI18n } from "@/components/i18n-provider";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { formatBytes } from "@/lib/formatBytes";
 import { statusTone } from "./MigrationRunList";
 import { PlatformImportDomains, type ImportDomainService } from "./PlatformImportDomains";
@@ -35,11 +35,12 @@ export function PlatformImportProgress({
   onRetryStatus: () => void;
 }) {
   const { t } = useI18n();
+  const copy = t.migration.platform.progress;
   if (!run)
     return (
       <div role="status" className="flex items-center gap-3 rounded-2xl bg-card p-6">
         <Icon name="spinner" className="size-5 animate-spin" />
-        Loading import progress…
+        {copy.loading}
       </div>
     );
   const tone = statusTone(run.status);
@@ -57,7 +58,7 @@ export function PlatformImportProgress({
   const steps: Array<{ id: string; label: string; status: StepStatus }> = [
     {
       id: "import",
-      label: stopped ? "Import stopped" : "Import services and data",
+      label: stopped ? copy.importStopped : copy.importServices,
       status: stopped
         ? "pending"
         : ready
@@ -68,12 +69,12 @@ export function PlatformImportProgress({
     },
     {
       id: "verify",
-      label: "Verify apps and move traffic",
+      label: copy.verify,
       status: run.status === "succeeded" ? "done" : ready ? "active" : "pending",
     },
     {
       id: "complete",
-      label: "Complete migration",
+      label: copy.complete,
       status: run.status === "succeeded" ? "done" : "pending",
     },
   ];
@@ -83,7 +84,7 @@ export function PlatformImportProgress({
         <section className="rounded-2xl bg-card p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-semibold">
-              {projects.length > 1 ? "Imported projects" : "Imported project"}
+              {projects.length > 1 ? copy.importedProjects : copy.importedProject}
             </h3>
             <span
               className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs ${tone.bg} ${tone.text}`}
@@ -92,7 +93,11 @@ export function PlatformImportProgress({
                 name={stopPending ? "spinner" : tone.Icon}
                 className={`size-3.5 ${tone.spin || stopPending ? "animate-spin" : ""}`}
               />
-              {stopped ? "Stopped" : stopPending ? "Stopping…" : t.migration.tab.status[run.status]}
+              {stopped
+                ? copy.stopped
+                : stopPending
+                  ? copy.stopping
+                  : t.migration.tab.status[run.status]}
             </span>
           </div>
           {run.errorMessage && !stopped && (
@@ -102,12 +107,15 @@ export function PlatformImportProgress({
           )}
           {stopPending && (
             <p role="status" className="mt-4 text-sm text-muted-foreground">
-              Stop requested. Waiting for active transfers and deployment cleanup to finish.
+              {copy.stopRequested}
             </p>
           )}
           {progress && !stopPending && (
             <p role="status" className="mt-4 text-sm text-muted-foreground">
-              {progress.task} · {formatBytes(progress.movedBytes)} copied
+              {interpolate(copy.copied, {
+                task: progress.task,
+                size: formatBytes(progress.movedBytes),
+              })}
             </p>
           )}
           <div className="mt-4 space-y-2">
@@ -121,9 +129,10 @@ export function PlatformImportProgress({
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">
                     {projects.length === 1
                       ? run.projectName
-                      : (services.find((s) => s.id === source)?.name ?? `Project ${index + 1}`)}
+                      : (services.find((s) => s.id === source)?.name ??
+                        interpolate(copy.projectFallback, { n: index + 1 }))}
                   </span>
-                  <span className="text-xs text-muted-foreground">Open project</span>
+                  <span className="text-xs text-muted-foreground">{copy.openProject}</span>
                   <Icon name="arrow-up-right" className="size-4" />
                 </Link>
                 {run.status === "awaiting_cutover" && (
@@ -137,28 +146,16 @@ export function PlatformImportProgress({
               </div>
             ))}
             {!projects.length && (
-              <p className="py-4 text-sm text-muted-foreground">
-                The imported project will appear here as the import progresses.
-              </p>
+              <p className="py-4 text-sm text-muted-foreground">{copy.projectPending}</p>
             )}
           </div>
           {run.status === "succeeded" && (
-            <p className="mt-5 text-sm text-muted-foreground">
-              Migration complete. Your source resources remain at the provider until you retire
-              them.
-            </p>
+            <p className="mt-5 text-sm text-muted-foreground">{copy.success}</p>
           )}
           {run.status === "failed" && (
-            <p className="mt-5 text-sm text-muted-foreground">
-              Source data was retained. Review the created projects and copied data before starting
-              another import.
-            </p>
+            <p className="mt-5 text-sm text-muted-foreground">{copy.failure}</p>
           )}
-          {stopped && (
-            <p className="mt-5 text-sm text-muted-foreground">
-              Import stopped. Copied data and saved projects were retained.
-            </p>
-          )}
+          {stopped && <p className="mt-5 text-sm text-muted-foreground">{copy.stoppedHint}</p>}
         </section>
         {run.status === "awaiting_cutover" && (
           <>
@@ -167,12 +164,9 @@ export function PlatformImportProgress({
               cutover
             />
             <div className="space-y-4 px-1">
-              <p className="text-sm text-muted-foreground">
-                Keep source writers paused until cutover. Retire the old services at the provider
-                after verifying the destination.
-              </p>
+              <p className="text-sm text-muted-foreground">{copy.cutoverHint}</p>
               <Button disabled={busy || !canConfirm} onClick={onConfirm}>
-                Confirm cutover complete
+                {copy.confirmCutover}
                 <Icon name="check" className="size-4" />
               </Button>
             </div>
@@ -187,7 +181,9 @@ export function PlatformImportProgress({
         )}
         {run.logs && (
           <details className="rounded-2xl bg-card p-5">
-            <DisclosureSummary className="cursor-pointer text-sm font-medium">Import log</DisclosureSummary>
+            <DisclosureSummary className="cursor-pointer text-sm font-medium">
+              {copy.importLog}
+            </DisclosureSummary>
             <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs text-muted-foreground">
               {run.logs}
             </pre>
@@ -195,19 +191,17 @@ export function PlatformImportProgress({
         )}
       </div>
       <aside className="space-y-5 rounded-2xl bg-card p-5 lg:sticky lg:top-6">
-        <h3 className="font-semibold">Migration progress</h3>
+        <h3 className="font-semibold">{copy.migrationProgress}</h3>
         <InstallStepper steps={steps} />
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          You can leave this page and return to this saved import.
-        </p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{copy.returnHint}</p>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="ghost" disabled={busy} onClick={onRetryStatus}>
             <Icon name="refresh" className="size-4" />
-            Refresh status
+            {copy.refresh}
           </Button>
           {(canStop || stopPending) && (
             <Button size="sm" variant="secondary" disabled={busy || stopPending} onClick={onStop}>
-              {stopPending ? "Stopping…" : "Stop import"}
+              {stopPending ? copy.stopping : copy.stopImport}
             </Button>
           )}
         </div>

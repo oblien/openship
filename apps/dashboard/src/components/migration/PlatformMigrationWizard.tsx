@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Icon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { CredentialProvider } from "@repo/core";
 import type {
   PlatformDiscovery,
@@ -25,11 +26,6 @@ import { PlatformImportReview } from "./PlatformImportReview";
 import { PlatformImportProgress, importFinished } from "./PlatformImportProgress";
 import { PLATFORM_IMPORT_HELP, type ImportChoice, type ImportStep } from "./platform-import-model";
 
-const steps = [
-  { id: "connect", label: "Connect" },
-  { id: "services", label: "Select services" },
-  { id: "review", label: "Review & import" },
-] as const;
 type ReadState = "loading" | "ready" | "error" | "idle";
 
 /** All entry points use the same connection form, provider APIs, destination
@@ -45,6 +41,13 @@ export function PlatformMigrationWizard({
   initialRunId?: string;
   initialTargetId?: string;
 }) {
+  const { t } = useI18n();
+  const copy = t.migration.platform.wizard;
+  const steps = [
+    { id: "connect", label: copy.connect },
+    { id: "services", label: copy.selectServices },
+    { id: "review", label: copy.reviewImport },
+  ] as const;
   const router = useRouter();
   const help = PLATFORM_IMPORT_HELP[provider];
   const [step, setStep] = useState<ImportStep>("connect");
@@ -101,13 +104,7 @@ export function PlatformMigrationWizard({
     try {
       await work();
     } catch (cause) {
-      if (alive.current)
-        setError(
-          getApiErrorMessage(
-            cause,
-            "This step could not complete. Try again; your source is unchanged.",
-          ),
-        );
+      if (alive.current) setError(getApiErrorMessage(cause, copy.stepError));
     } finally {
       working.current = false;
       if (alive.current) setBusyLabel("");
@@ -145,7 +142,7 @@ export function PlatformMigrationWizard({
       .catch((cause) => {
         if (!cancelled) {
           setConnectionState("error");
-          setError(getApiErrorMessage(cause, "Connections could not be loaded."));
+          setError(getApiErrorMessage(cause, copy.connectionsError));
         }
       });
     return () => {
@@ -175,12 +172,7 @@ export function PlatformMigrationWizard({
       .catch((cause) => {
         if (!cancelled) {
           setAccessState("error");
-          setAccessError(
-            getApiErrorMessage(
-              cause,
-              "Project access could not be checked. Check the connection’s account and permissions.",
-            ),
-          );
+          setAccessError(getApiErrorMessage(cause, copy.accessError));
         }
       });
     return () => {
@@ -212,12 +204,7 @@ export function PlatformMigrationWizard({
         if (!importFinished(result.run.status)) timer = setTimeout(poll, 2500);
       } catch (cause) {
         if (!cancelled) {
-          setStatusError(
-            getApiErrorMessage(
-              cause,
-              "Status is unavailable. The import may still be running. Reconnecting…",
-            ),
-          );
+          setStatusError(getApiErrorMessage(cause, copy.statusError));
           timer = setTimeout(poll, 5000);
         }
       }
@@ -230,33 +217,24 @@ export function PlatformMigrationWizard({
   }, [runId, statusRetry]);
 
   const testConnection = () =>
-    action("Testing connection…", async () => {
+    action(copy.testing, async () => {
       setAccessState("loading");
       setAccessError("");
       try {
         const { data } = await credentialsApi.verify(connectionId);
         if (!alive.current) return;
         setConnections((current) => current.map((row) => (row.id === data.id ? data : row)));
-        if (data.status !== "active")
-          throw new Error(
-            data.lastError ||
-              "The provider did not accept this connection. Update its token and try again.",
-          );
+        if (data.status !== "active") throw new Error(data.lastError || copy.providerRejected);
         setAccessRetry((value) => value + 1);
       } catch (cause) {
         if (alive.current) {
           setAccessState("error");
-          setAccessError(
-            getApiErrorMessage(
-              cause,
-              "Connection test failed. Update its token or permissions and try again.",
-            ),
-          );
+          setAccessError(getApiErrorMessage(cause, copy.testFailed));
         }
       }
     });
   const discover = () =>
-    action("Discovering services…", async () => {
+    action(copy.discovering, async () => {
       if (discovery) {
         setStep("services");
         return;
@@ -287,7 +265,7 @@ export function PlatformMigrationWizard({
       setStep("services");
     });
   const review = () =>
-    action("Checking import…", async () => {
+    action(copy.checking, async () => {
       const result = await platformMigrationApi.review({
         draftId: discovery!.draftId,
         targetServerId: targetId,
@@ -326,7 +304,7 @@ export function PlatformMigrationWizard({
       if (result.ready) setStep("review");
     });
   const start = () =>
-    action("Starting import…", async () => {
+    action(copy.starting, async () => {
       const result = await platformMigrationApi.start({
         planId: plan!.planId,
         writesPaused,
@@ -353,12 +331,10 @@ export function PlatformMigrationWizard({
         <AppLogo slug={provider} className={runId ? "size-8 shrink-0" : "size-10 shrink-0"} />
         <div className="min-w-0">
           <h2 className={runId ? "truncate text-xl font-semibold" : "text-lg font-semibold"}>
-            {run ? run.projectName : `Import from ${help.name}`}
+            {run ? run.projectName : interpolate(copy.importFrom, { name: help.name })}
           </h2>
           {runId && (
-            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-              Track your import and finish the move.
-            </p>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{copy.track}</p>
           )}
         </div>
       </div>
@@ -370,7 +346,7 @@ export function PlatformMigrationWizard({
         onClick={onBack}
       >
         <Icon name="arrow-left" className="size-4" />
-        {runId ? "Back" : "Change source"}
+        {runId ? copy.back : copy.changeSource}
       </Button>
     </div>
   );
@@ -379,7 +355,7 @@ export function PlatformMigrationWizard({
     <div className="w-full space-y-6 py-2">
       {runId && header}
       {!runId && (
-        <nav aria-label="Import steps" className="border-b border-border/50 pb-4">
+        <nav aria-label={copy.stepsLabel} className="border-b border-border/50 pb-4">
           <ol className="flex flex-wrap items-center gap-x-5 gap-y-2 sm:gap-x-8">
             {steps.map((item, index) => (
               <li key={item.id}>
@@ -418,12 +394,12 @@ export function PlatformMigrationWizard({
               size="sm"
               onClick={() => setConnectionRetry((value) => value + 1)}
             >
-              Retry
+              {copy.retry}
             </Button>
           )}
           {statusError && (
             <Button variant="ghost" size="sm" onClick={() => setStatusRetry((value) => value + 1)}>
-              Retry status
+              {copy.retryStatus}
             </Button>
           )}
         </div>
@@ -436,13 +412,13 @@ export function PlatformMigrationWizard({
           stopping={stoppingRunId === runId}
           canConfirm={!!confirmation}
           onConfirm={() =>
-            void action("Finishing import…", async () => {
+            void action(copy.finishing, async () => {
               await dockerMigrationApi.confirmCutover(runId, confirmation, false, false);
               if (alive.current) setStatusRetry((value) => value + 1);
             })
           }
           onStop={() =>
-            void action("Stopping import…", async () => {
+            void action(copy.stopping, async () => {
               setStoppingRunId(runId);
               try {
                 await dockerMigrationApi.cancel(runId);
@@ -502,26 +478,26 @@ export function PlatformMigrationWizard({
           <section className="space-y-6 rounded-2xl bg-card p-5 sm:p-6">
             <div>
               <h3 className="font-semibold">
-                {form ? `Connect ${help.name}` : "Select your source project"}
+                {form
+                  ? interpolate(copy.connectNamed, { name: help.name })
+                  : copy.selectSourceProject}
               </h3>
               <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                {form
-                  ? "Save a connection to discover the projects you can access."
-                  : "Choose a saved connection, then the project and environment to import."}
+                {form ? copy.saveConnection : copy.chooseConnectionHint}
               </p>
             </div>
             {connectionState === "loading" ? (
               <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Icon name="spinner" className="size-4 animate-spin" />
-                Loading connections…
+                {copy.loadingConnections}
               </p>
             ) : form && catalog ? (
               <CredentialForm
                 key={typeof form === "string" ? "new" : form.id}
                 provider={catalog}
                 existing={typeof form === "string" ? undefined : form}
-                initialName={`${help.name} connection`}
-                submitLabel={typeof form === "string" ? "Test & connect" : "Test & save changes"}
+                initialName={interpolate(copy.connectionName, { name: help.name })}
+                submitLabel={typeof form === "string" ? copy.testConnect : copy.testSave}
                 onBusyChange={setCredentialBusy}
                 actionsContainer={connectionActions}
                 onCancel={() => setForm(null)}
@@ -546,7 +522,7 @@ export function PlatformMigrationWizard({
                 <div>
                   <div className="mb-2 flex items-center justify-between gap-3">
                     <label className="text-xs font-medium" htmlFor="import-connection">
-                      Connection
+                      {copy.connection}
                     </label>
                     <Button
                       variant="ghost"
@@ -555,7 +531,7 @@ export function PlatformMigrationWizard({
                       onClick={() => setForm("add")}
                     >
                       <Icon name="plus" className="size-3.5" />
-                      Add connection
+                      {copy.addConnection}
                     </Button>
                   </div>
                   <CustomSelect
@@ -564,16 +540,16 @@ export function PlatformMigrationWizard({
                     triggerClassName="bg-muted/60 hover:bg-muted"
                     value={connectionId}
                     disabled={busy}
-                    placeholder="Choose a connection"
+                    placeholder={copy.chooseConnection}
                     options={connections.map((row) => ({
                       value: row.id,
                       label: row.name,
                       description:
                         row.status === "active"
                           ? row.publicFields?.authorization === "oauth"
-                            ? "Connected account"
-                            : "API token"
-                          : "Needs attention",
+                            ? copy.connectedAccount
+                            : copy.apiToken
+                          : copy.needsAttention,
                       icon: <AppLogo slug={provider} className="size-4" />,
                     }))}
                     onChange={(value) => {
@@ -603,17 +579,22 @@ export function PlatformMigrationWizard({
                       <div className="min-w-0 flex-1">
                         <p role="status" className="text-sm font-medium">
                           {accessState === "loading"
-                            ? busyLabel || "Checking project access…"
+                            ? busyLabel || copy.checkingAccess
                             : accessState === "ready"
-                              ? "Project access verified"
-                              : "Connection needs attention"}
+                              ? copy.accessVerified
+                              : copy.connectionAttention}
                         </p>
                         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                           {accessState === "error"
                             ? accessError
                             : accessState === "ready"
-                              ? `${projects.length} ${projects.length === 1 ? "project" : "projects"} available to this connection.`
-                              : "Reading the provider’s current project list."}
+                              ? interpolate(
+                                  projects.length === 1
+                                    ? copy.projectAvailable
+                                    : copy.projectsAvailable,
+                                  { n: projects.length },
+                                )
+                              : copy.readingProjects}
                         </p>
                       </div>
                     </div>
@@ -629,8 +610,8 @@ export function PlatformMigrationWizard({
                           }}
                         >
                           {active.publicFields?.authorization === "oauth"
-                            ? "Connect another account"
-                            : "Edit connection"}
+                            ? copy.connectAnother
+                            : copy.editConnection}
                         </Button>
                       )}
                     </div>
@@ -640,7 +621,7 @@ export function PlatformMigrationWizard({
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
                       <label className="mb-2 block text-xs font-medium" htmlFor="import-project">
-                        Project
+                        {copy.project}
                       </label>
                       <CustomSelect
                         id="import-project"
@@ -648,7 +629,7 @@ export function PlatformMigrationWizard({
                         triggerClassName="bg-muted/60 hover:bg-muted"
                         value={projectId}
                         disabled={busy}
-                        placeholder="Choose a project"
+                        placeholder={copy.chooseProject}
                         searchable
                         options={projects.map((project) => ({
                           value: project.id,
@@ -667,7 +648,7 @@ export function PlatformMigrationWizard({
                         className="mb-2 block text-xs font-medium"
                         htmlFor="import-environment"
                       >
-                        Environment
+                        {copy.environment}
                       </label>
                       <CustomSelect
                         id="import-environment"
@@ -675,7 +656,7 @@ export function PlatformMigrationWizard({
                         triggerClassName="bg-muted/60 hover:bg-muted"
                         value={environmentId}
                         disabled={busy || !projectId}
-                        placeholder="Choose an environment"
+                        placeholder={copy.chooseEnvironment}
                         options={(
                           projects.find((project) => project.id === projectId)?.environments ?? []
                         ).map((environment) => ({
@@ -691,16 +672,13 @@ export function PlatformMigrationWizard({
                   </div>
                 )}
                 {accessState === "ready" && !projects.length && (
-                  <p className="text-sm leading-relaxed text-muted-foreground">
-                    No projects were returned. Check the token’s workspace or team scope, or connect
-                    another account.
-                  </p>
+                  <p className="text-sm leading-relaxed text-muted-foreground">{copy.noProjects}</p>
                 )}
               </>
             )}
             {connectionState === "ready" && !catalog && (
               <p role="alert" className="text-sm text-warning">
-                This instance does not offer {help.name} connections.
+                {interpolate(copy.providerUnavailable, { name: help.name })}
               </p>
             )}
           </section>
@@ -724,7 +702,7 @@ export function PlatformMigrationWizard({
                     ) : (
                       <Icon name="arrow-right" className="size-4" />
                     )}
-                    Choose services
+                    {copy.chooseServices}
                   </Button>
                   {connectionId && (
                     <Button
@@ -737,20 +715,20 @@ export function PlatformMigrationWizard({
                         name={busy && reading ? "spinner" : "refresh"}
                         className={busy && reading ? "size-4 animate-spin" : "size-4"}
                       />
-                      {busy && reading ? busyLabel : "Test connection"}
+                      {busy && reading ? busyLabel : copy.testConnection}
                     </Button>
                   )}
                 </div>
               ))}
             <Button asChild variant="secondary" size="sm" className="w-full justify-between">
               <a href={help.tokenUrl} target="_blank" rel="noopener noreferrer">
-                Create an API token
+                {copy.createToken}
                 <Icon name="external-link" className="size-3.5" />
               </a>
             </Button>
             <details className="group">
               <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-                Import details
+                {copy.importDetails}
                 <Icon
                   name="chevron-down"
                   className="size-3.5 transition-transform group-open:rotate-180"
@@ -758,15 +736,15 @@ export function PlatformMigrationWizard({
               </summary>
               <div className="mt-4 space-y-4">
                 <div>
-                  <h3 className="text-xs font-medium">Connection access</h3>
+                  <h3 className="text-xs font-medium">{copy.connectionAccess}</h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                    {help.access}
+                    {provider === "railway" ? copy.railwayAccess : copy.vercelAccess}
                   </p>
                 </div>
                 <div>
-                  <h3 className="text-xs font-medium">Moving data</h3>
+                  <h3 className="text-xs font-medium">{copy.movingData}</h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                    {help.data}
+                    {provider === "railway" ? copy.railwayData : copy.vercelData}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground">
@@ -775,7 +753,7 @@ export function PlatformMigrationWizard({
                     target="_blank"
                     className="inline-flex items-center gap-1.5 hover:text-foreground"
                   >
-                    Manage connections
+                    {copy.manageConnections}
                     <Icon name="external-link" className="size-3.5" />
                   </Link>
                   <a
@@ -784,7 +762,7 @@ export function PlatformMigrationWizard({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 hover:text-foreground"
                   >
-                    Provider guide
+                    {copy.providerGuide}
                     <Icon name="external-link" className="size-3.5" />
                   </a>
                 </div>
