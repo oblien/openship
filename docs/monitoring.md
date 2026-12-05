@@ -319,6 +319,11 @@ trust list take effect when routing is reapplied. Restarting the edge preserves 
 last applied policy. To restore the default before downgrading the API, unset the
 override and reapply routing.
 
+The standard Compose install mounts `sites-enabled` read-write. If you mount that
+directory read-only in the edge, initialize `_openship-real-ip.inc` from the
+image's `/usr/local/openresty/nginx/conf/real-ip-default.inc` before its first
+start, or let the updated API publish the policy first.
+
 The containerized edge updates the shared files under the routing configuration lock.
 If publication or reload fails, it restores the previous files before recovering the route;
 recovery does not reapply the rejected settings. If restoration itself fails, the operation
