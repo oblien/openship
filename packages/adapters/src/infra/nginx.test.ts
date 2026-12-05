@@ -95,6 +95,7 @@ function makeExecutor(
   calls: string[],
   removed: string[] = [],
   writes: Array<{ path: string; content: string; mode?: number }> = [],
+  mkdirs: Array<{ path: string; mode?: number }> = [],
 ): RootChecked {
   let masterGenerationCaptured = false;
   const exec = async (command: string): Promise<string> => {
@@ -273,7 +274,9 @@ function makeExecutor(
       (opts.certDomains ?? []).some(
         (d) => p === `/etc/letsencrypt/live/${d}` || p.startsWith(`/etc/letsencrypt/live/${d}/`),
       ),
-    mkdir: async () => {},
+    mkdir: async (p: string, mode?: { mode?: number }) => {
+      mkdirs.push({ path: p, mode: mode?.mode });
+    },
     rm: async (p: string) => {
       removed.push(p);
       files.delete(p);
@@ -286,10 +289,11 @@ function setup(opts: FakeOpts = {}) {
   const calls: string[] = [];
   const removed: string[] = [];
   const writes: Array<{ path: string; content: string; mode?: number }> = [];
+  const mkdirs: Array<{ path: string; mode?: number }> = [];
   const nginx = new NginxProvider({
     ...opts.provider,
     paths: opts.paths ?? PATHS,
-    executor: makeExecutor(files, opts, calls, removed, writes),
+    executor: makeExecutor(files, opts, calls, removed, writes, mkdirs),
   });
   return {
     nginx,
@@ -297,6 +301,7 @@ function setup(opts: FakeOpts = {}) {
     calls,
     removed,
     writes,
+    mkdirs,
     conf: (slug: string) => files.get(`${SITES}/${slug}.conf`),
   };
 }
@@ -1053,7 +1058,7 @@ describe("NginxProvider config generation", () => {
   });
 
   test("generated DNS hooks are written on the executor target and removed", async () => {
-    const { nginx, calls, writes, removed } = setup();
+    const { nginx, calls, writes, removed, mkdirs } = setup();
     await nginx.registerRoute(PROXY);
     await expect(
       nginx.provisionCert("app.example.com", {
@@ -1068,6 +1073,11 @@ describe("NginxProvider config generation", () => {
     expect(authWrite?.path).toMatch(/^\/etc\/letsencrypt\/\.openship-dns-/);
     expect(authWrite?.content).toContain("echo auth");
     expect(cleanupWrite?.content).toContain("echo cleanup");
+    expect(authWrite?.mode).toBe(0o700);
+    expect(cleanupWrite?.mode).toBe(0o700);
+    const hookDir = authWrite!.path.replace(/\/auth\.sh\.tmp-.+$/, "");
+    expect(mkdirs).toContainEqual({ path: hookDir, mode: 0o700 });
+    expect(calls.some((call) => call.startsWith("chmod ") && call.includes(hookDir))).toBe(false);
     const certbot = calls.find((call) => call.includes("certonly"));
     const authPath = authWrite!.path.replace(/\.tmp-.+$/, "");
     expect(certbot).toContain(authPath);

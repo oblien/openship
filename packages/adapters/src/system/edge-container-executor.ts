@@ -251,9 +251,9 @@ export function edgeContainerExecutor<E extends CommandExecutor>(
       },
       // mkdir/rm are idempotent and rare (route register/deregister), so both homes
       // get them unconditionally rather than paying a probe to decide.
-      mkdir: async (path: string) => {
-        await inner.mkdir(path);
-        await inner.exec(inContainer(`mkdir -p ${sq(path)}`)).catch((diagnosticFailure) => {
+      mkdir: async (path: string, mkdirOpts?: { mode?: number }) => {
+        await inner.mkdir(path, mkdirOpts);
+        await inner.exec(inContainer(`mkdir -p ${mkdirOpts?.mode === undefined ? "" : `-m ${mkdirOpts.mode.toString(8)} `}${sq(path)}`)).catch((diagnosticFailure) => {
           observeCaughtError(diagnosticFailure, "adapters/system/edge-container-executor");
         });
       },

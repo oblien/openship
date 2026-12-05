@@ -162,8 +162,8 @@ export function elevatedExecutor(inner: CommandExecutor): CommandExecutor {
     rename: async (from: string, to: string) => {
       await inner.exec(elevateCommand(`mv -f ${sq(from)} ${sq(to)}`));
     },
-    mkdir: async (path: string) => {
-      await inner.exec(elevateCommand(`mkdir -p ${sq(path)}`));
+    mkdir: async (path: string, opts?: { mode?: number }) => {
+      await inner.exec(elevateCommand(`mkdir -p ${opts?.mode === undefined ? "" : `-m ${opts.mode.toString(8)} `}${sq(path)}`));
     },
     rm: async (path: string) => {
       await inner.exec(elevateCommand(`rm -rf ${sq(path)}`));

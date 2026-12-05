@@ -262,9 +262,9 @@ export class DockerEdgeExecutor implements CommandExecutor {
     return code === 0;
   }
 
-  async mkdir(path: string): Promise<void> {
-    if (this.fileMode === "mounted") return this.files.mkdir(path);
-    await this.exec(`mkdir -p ${sq(path)}`);
+  async mkdir(path: string, opts?: { mode?: number }): Promise<void> {
+    if (this.fileMode === "mounted") return this.files.mkdir(path, opts);
+    await this.exec(`mkdir -p ${opts?.mode === undefined ? "" : `-m ${opts.mode.toString(8)} `}${sq(path)}`);
   }
 
   async rm(path: string): Promise<void> {

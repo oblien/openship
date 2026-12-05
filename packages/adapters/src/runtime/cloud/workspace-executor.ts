@@ -259,7 +259,7 @@ export class CloudWorkspaceExecutor implements CommandExecutor {
   async exists(path: string): Promise<boolean> {
     return (await this.exec(`if [ -e ${sq(path)} ]; then printf yes; else printf no; fi`)).trim() === "yes";
   }
-  async mkdir(path: string): Promise<void> { await this.exec(`mkdir -p ${sq(path)}`); }
+  async mkdir(path: string, opts?: { mode?: number }): Promise<void> { await this.exec(`mkdir -p ${opts?.mode === undefined ? "" : `-m ${opts.mode.toString(8)} `}${sq(path)}`); }
   async rm(path: string): Promise<void> {
     if (!path.startsWith("/") || posix.normalize(path) === "/" || path.split("/").includes("..")) throw new Error("Invalid workspace removal path");
     await this.exec(`rm -rf -- ${sq(path)}`);

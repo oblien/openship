@@ -1831,7 +1831,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
   private async createAcmeScratchDir(kind: "dns" | "eab"): Promise<string> {
     const dir = join(this.writeAcmeFile ? "/tmp" : dirname(this.certDir), `.openship-${kind}-${randomBytes(12).toString("hex")}`);
     if (this.writeAcmeFile && this.executor) await this.executor.exec(`mkdir -m 700 ${sq(dir)}`);
-    else if (this.executor) await this.executor.mkdir(dir);
+    else if (this.executor) await this.executor.mkdir(dir, kind === "dns" ? { mode: 0o700 } : undefined);
     else await fsMkdir(dir, { recursive: true, mode: 0o700 });
     return dir;
   }
@@ -1888,7 +1888,6 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     const cleanupPath = join(dir, "cleanup.sh");
     const recordPath = join(dir, "record-id.txt");
     try {
-      if (!this.writeAcmeFile) await this._chmod(dir, 0o700);
       await this.writeAcmeScratchFile(authPath, opts.dnsAuthHookScript, 0o700);
       if (opts.dnsCleanupHookScript) {
         await this.writeAcmeScratchFile(cleanupPath, opts.dnsCleanupHookScript, 0o700);

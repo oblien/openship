@@ -430,8 +430,8 @@ export class SystemSshExecutor implements CommandExecutor {
     return res.code === 0;
   }
 
-  async mkdir(path: string): Promise<void> {
-    await this.exec(`mkdir -p ${sq(path)}`);
+  async mkdir(path: string, opts?: { mode?: number }): Promise<void> {
+    await this.exec(`mkdir -p ${opts?.mode === undefined ? "" : `-m ${opts.mode.toString(8)} `}${sq(path)}`);
   }
 
   async rm(path: string): Promise<void> {
