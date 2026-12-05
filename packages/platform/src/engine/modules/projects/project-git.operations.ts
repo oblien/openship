@@ -5,7 +5,7 @@ import type { ResourceServices } from "../../../resource-operations";
 import type { ProjectDependencies } from "../../../projects";
 
 import { repos, type Project } from "@repo/db";
-import { type GitRepositoryRef, DEFAULT_GIT_PROVIDER, safeErrorMessage } from "@repo/core";
+import { AppError, type GitRepositoryRef, DEFAULT_GIT_PROVIDER, safeErrorMessage } from "@repo/core";
 import { OperationError } from "@repo/contracts";
 import type { ExecutionContext as RequestContext } from "../../../context";
 import type { RuntimeAdapter } from "@repo/adapters";
@@ -420,6 +420,8 @@ export function createProjectGitOperations(
           }
         } catch (err) {
           if (err instanceof OperationError) throw err;
+          if (err instanceof AppError && err.code === "GIT_CAPABILITY_UNAVAILABLE")
+            return failOperation({ success: false, error: err.message, code: err.code }, err.statusCode);
           const msg = safeErrorMessage(err);
           errorDiagnostics.error("platform/engine/modules/projects/project-git.operations", `[setAutoDeploy] strategy=${strategy} enabled=${enabled}:`, msg, err);
           const status = await projectGitProvider(project).errors.status(err);

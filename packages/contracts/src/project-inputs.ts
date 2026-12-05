@@ -410,7 +410,7 @@ export const CreateProjectBody = Type.Object({
   localPath: Type.Optional(Type.String({ maxLength: 1000 })),
   // Git source
   gitProvider: Type.Optional(Type.String({ default: DEFAULT_GIT_PROVIDER })),
-  gitOwner: Type.Optional(Type.String({ maxLength: 100 })),
+  gitOwner: Type.Optional(Type.String({ maxLength: 512 })),
   gitRepo: Type.Optional(Type.String({ maxLength: 100 })),
   gitBranch: Type.Optional(Type.String({ default: "main" })),
   installationId: Type.Optional(Type.Number()),

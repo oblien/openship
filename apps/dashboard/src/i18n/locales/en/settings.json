@@ -1697,7 +1697,24 @@
       "verifyFailed": "The provider rejected this credential"
     },
     "providers": {
+      "gitea": {
+        "summary": "Deploy repositories from a Gitea instance.",
+        "createToken": "Create token on Gitea",
+        "selector": {
+          "label": "Gitea URL"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Access token",
+            "help": "Use read:user and read:repository. Push deployments also require write:repository and repository administrator access."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab URL",
+          "help": "Leave blank for GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "Access token",

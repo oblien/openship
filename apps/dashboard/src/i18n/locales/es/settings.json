@@ -1611,7 +1611,24 @@
       "verifyFailed": "El proveedor rechazó la credencial"
     },
     "providers": {
+      "gitea": {
+        "summary": "Despliega repositorios desde una instancia de Gitea.",
+        "createToken": "Crear token en Gitea",
+        "selector": {
+          "label": "URL de Gitea"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Token de acceso",
+            "help": "Usa read:user y read:repository. Los despliegues por push requieren además write:repository y permisos de administración del repositorio."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "URL de GitLab",
+          "help": "Déjala en blanco para usar GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "Token de acceso",

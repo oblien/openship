@@ -135,8 +135,12 @@ it("opens existing GitHub controls at the original Git URL and links directly to
 
 it("keeps a GitLab verification failure visible while its management controls are collapsed", async () => {
   await render({
-    provider: "gitlab", name: "Team bot", status: "invalid",
-    publicFields: { authorization: "host-cli", username: "team-bot" }, lastError: "Sign in again",
+    provider: "gitlab",
+    name: "Team bot",
+    status: "invalid",
+    selector: null,
+    publicFields: { authorization: "host-cli", username: "team-bot" },
+    lastError: "Sign in again",
   });
   h.search.set("provider", "gitlab");
   await act(async () => root.render(<GitProviderSettings />));

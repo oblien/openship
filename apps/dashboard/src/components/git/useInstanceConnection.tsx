@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { GITLAB_PROVIDER, gitProviderSettingsHref } from "@repo/core";
+import { type GITLAB_PROVIDER, type GITEA_PROVIDER, gitProviderSettingsHref } from "@repo/core";
 import type { GitRepositorySummary } from "@repo/contracts";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { credentialsApi } from "@/lib/api/credentials";
@@ -19,10 +19,18 @@ import { repositorySummary } from "@/lib/git-types";
 import { Modal } from "@/components/ui/Modal";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 
-function GitLabConnectionForm({ onClose }: { onClose(): void }) {
+type InstanceProvider = typeof GITLAB_PROVIDER | typeof GITEA_PROVIDER;
+
+function ConnectionForm({
+  definition,
+  onClose,
+}: {
+  definition: InstanceProvider;
+  onClose(): void;
+}) {
   const { t } = useI18n();
   const { data, error, refresh } = useScopedResource(credentialsApi.providers);
-  const provider = data?.data.find((item) => item.id === GITLAB_PROVIDER.id);
+  const provider = data?.data.find((item) => item.id === definition.id);
   if (!provider) {
     if (!error && !data) return <p role="status">{t.settings.common.loading}</p>;
     return (
@@ -46,7 +54,15 @@ function GitLabConnectionForm({ onClose }: { onClose(): void }) {
   );
 }
 
-function GitLabConnectionDialog({ title, onClose }: { title: string; onClose(): void }) {
+function ConnectionDialog({
+  definition,
+  title,
+  onClose,
+}: {
+  definition: InstanceProvider;
+  title: string;
+  onClose(): void;
+}) {
   const { t } = useI18n();
   const titleId = useId();
   const { dialog, onKeyDown } = useDialogFocus(onClose);
@@ -66,7 +82,7 @@ function GitLabConnectionDialog({ title, onClose }: { title: string; onClose(): 
             aria-hidden="true"
             className="grid size-10 shrink-0 place-items-center rounded-xl bg-card"
           >
-            <AppLogo appId={GITLAB_PROVIDER.id} icon={GITLAB_PROVIDER.icon} className="size-6" />
+            <AppLogo appId={definition.id} icon={definition.icon} className="size-6" />
           </span>
           <h2 id={titleId} className="flex-1 text-lg font-semibold text-foreground">
             {title}
@@ -81,16 +97,16 @@ function GitLabConnectionDialog({ title, onClose }: { title: string; onClose(): 
             <Icon name="close" aria-hidden="true" />
           </Button>
         </header>
-        <GitLabConnectionForm onClose={onClose} />
+        <ConnectionForm definition={definition} onClose={onClose} />
       </div>
     </Modal>
   );
 }
 
-export function useGitLabConnection(): GitConnection {
+export function useInstanceConnection(definition: InstanceProvider): GitConnection {
   const { t } = useI18n();
   const connectLabel = () =>
-    interpolate(t.projectSettings.git.connectFirst.connect, { provider: GITLAB_PROVIDER.name });
+    interpolate(t.projectSettings.git.connectFirst.connect, { provider: definition.name });
   const [showConnect, setShowConnect] = useState(false);
   const resource = useResourceScope();
   const ready = useCloudResourceReady();
@@ -110,7 +126,7 @@ export function useGitLabConnection(): GitConnection {
     const version = ++request.current;
     setLoading(true);
     try {
-      const { data } = await gitApi(GITLAB_PROVIDER.id).getUserRepos(undefined, undefined, true);
+      const { data } = await gitApi(definition.id).getUserRepos(undefined, undefined, true);
       if (version === request.current) setState({ resource, rows: data, connected: true });
     } catch (error) {
       if (version === request.current)
@@ -126,16 +142,16 @@ export function useGitLabConnection(): GitConnection {
     } finally {
       if (version === request.current) setLoading(false);
     }
-  }, [enabled, resource, ready]);
+  }, [enabled, resource, ready, definition.id]);
   useEffect(() => {
     void refresh();
-    const event = gitSourcesChangedEvent(GITLAB_PROVIDER.id);
+    const event = gitSourcesChangedEvent(definition.id);
     window.addEventListener(event, refresh);
     return () => {
       ++request.current;
       window.removeEventListener(event, refresh);
     };
-  }, [refresh]);
+  }, [refresh, definition.id]);
   const current = ready && state?.resource === resource ? state : undefined;
   const rows = current?.rows;
   const accounts = useMemo(
@@ -151,11 +167,11 @@ export function useGitLabConnection(): GitConnection {
   );
   const open = () => setShowConnect(true);
   const connectionDialog = (onClose: () => void) => (
-    <GitLabConnectionDialog title={connectLabel()} onClose={onClose} />
+    <ConnectionDialog definition={definition} title={connectLabel()} onClose={onClose} />
   );
   return {
-    definition: GITLAB_PROVIDER,
-    icon: GITLAB_PROVIDER.icon,
+    definition,
+    icon: definition.icon,
     activate,
     dialog: showConnect ? connectionDialog(() => setShowConnect(false)) : null,
     connected: current?.connected ?? false,
@@ -180,7 +196,7 @@ export function useGitLabConnection(): GitConnection {
     renderConsent: () => null,
     renderConnect: ({ header, onBrowseApps }) => (
       <RepositoryConnectState
-        provider={GITLAB_PROVIDER.name}
+        provider={definition.name}
         header={header}
         onBrowseApps={onBrowseApps}
         description={
@@ -197,13 +213,13 @@ export function useGitLabConnection(): GitConnection {
           </Button>
         ) : (
           <Button type="button" onClick={open} className="h-11 px-6">
-            <Icon name={GITLAB_PROVIDER.icon} className="size-4" aria-hidden="true" />
+            <AppLogo appId={definition.id} icon={definition.icon} className="size-4" />
             {connectLabel()}
           </Button>
         )}
       </RepositoryConnectState>
     ),
     renderManageConnection: ({ onClose }) => connectionDialog(onClose),
-    settingsHref: gitProviderSettingsHref(GITLAB_PROVIDER.id),
+    settingsHref: gitProviderSettingsHref(definition.id),
   };
 }
