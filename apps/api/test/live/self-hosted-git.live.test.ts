@@ -166,7 +166,9 @@ for (const [id, isPrivate] of [
         allowApiHostFallback: true,
         projectId: project.id,
       });
-      expect(grant).toEqual({ token, tokenRepositories: [name] });
+      expect(grant.token === token).toBe(true);
+      expect(grant.tokenRepositories).toEqual([name]);
+      expect(grant.apiHostFallback).toBeUndefined();
       const clone = assembleGitClone({
         repoUrl,
         gitToken: grant.token,
