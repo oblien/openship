@@ -1611,7 +1611,24 @@
       "verifyFailed": "提供方拒绝了该凭据"
     },
     "providers": {
+      "gitea": {
+        "summary": "从 Gitea 实例部署仓库。",
+        "createToken": "在 Gitea 上创建令牌",
+        "selector": {
+          "label": "Gitea 地址"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "访问令牌",
+            "help": "请选择 read:user 和 read:repository。推送时部署还需要 write:repository 和仓库管理员权限。"
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab 地址",
+          "help": "使用 GitLab.com 时请留空。"
+        },
         "fields": {
           "apiToken": {
             "label": "访问令牌",

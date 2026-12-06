@@ -1611,7 +1611,24 @@
       "verifyFailed": "O fornecedor rejeitou a credencial"
     },
     "providers": {
+      "gitea": {
+        "summary": "Implante repositórios de uma instância do Gitea.",
+        "createToken": "Criar token no Gitea",
+        "selector": {
+          "label": "URL do Gitea"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Token de acesso",
+            "help": "Use read:user e read:repository. Implantações por push também exigem write:repository e acesso de administrador ao repositório."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "URL do GitLab",
+          "help": "Deixe em branco para usar o GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "Token de acesso",

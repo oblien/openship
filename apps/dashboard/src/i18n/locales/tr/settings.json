@@ -1650,7 +1650,24 @@
       "verifyFailed": "Sağlayıcı kimlik bilgisini reddetti"
     },
     "providers": {
+      "gitea": {
+        "summary": "Bir Gitea sunucusundan depoları dağıtın.",
+        "createToken": "Gitea üzerinde belirteç oluştur",
+        "selector": {
+          "label": "Gitea URL’si"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Erişim jetonu",
+            "help": "read:user ve read:repository seçin. Push ile dağıtım için ayrıca write:repository ve depo yöneticisi izinleri gerekir."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab URL’si",
+          "help": "GitLab.com için boş bırakın."
+        },
         "fields": {
           "apiToken": {
             "label": "Erişim jetonu",

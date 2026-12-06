@@ -1611,7 +1611,24 @@
       "verifyFailed": "رفض المزوّد بيانات الاعتماد"
     },
     "providers": {
+      "gitea": {
+        "summary": "انشر المستودعات من خادم Gitea.",
+        "createToken": "إنشاء رمز وصول على Gitea",
+        "selector": {
+          "label": "رابط Gitea"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "رمز الوصول",
+            "help": "اختر read:user وread:repository. يتطلب النشر عند الدفع أيضًا write:repository وصلاحيات مسؤول المستودع."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "رابط GitLab",
+          "help": "اترك الحقل فارغًا لاستخدام GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "رمز الوصول",

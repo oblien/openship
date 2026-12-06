@@ -1611,7 +1611,24 @@
       "verifyFailed": "Der Anbieter hat die Zugangsdaten abgelehnt"
     },
     "providers": {
+      "gitea": {
+        "summary": "Repositorys von einer Gitea-Instanz deployen.",
+        "createToken": "Token auf Gitea erstellen",
+        "selector": {
+          "label": "Gitea-URL"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Zugriffstoken",
+            "help": "Verwende read:user und read:repository. Deployments nach einem Push erfordern außerdem write:repository und Administratorrechte für das Repository."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab-URL",
+          "help": "Für GitLab.com leer lassen."
+        },
         "fields": {
           "apiToken": {
             "label": "Zugriffstoken",

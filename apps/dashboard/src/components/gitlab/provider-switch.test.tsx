@@ -145,9 +145,10 @@ it("keeps all registered providers directly accessible in the sidebar switch", a
     expect(buttons.map((button) => button.textContent)).toEqual([
       "GitHub",
       "GitLab",
+      "Gitea",
       "Self-hosted Git",
     ]);
-    await act(async () => buttons[2].click());
+    await act(async () => buttons[3].click());
     expect(onSelect).toHaveBeenCalledExactlyOnceWith("self-hosted");
   } finally {
     await act(async () => root.unmount());

@@ -1,26 +1,37 @@
 "use client";
 
+import { GITLAB_PROVIDER, normalizeGitInstanceUrl } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { cn } from "@/lib/utils";
 
-// Both providers support prefilling the token name and requested scopes.
-const tokenUrls = {
-  github: "https://github.com/settings/tokens/new?scopes=repo,read:org&description=OpenShip",
-  gitlab:
-    "https://gitlab.com/-/user_settings/personal_access_tokens?name=OpenShip&scopes=read_api,read_repository",
+const tokenPaths = {
+  github: "/settings/tokens/new?scopes=repo,read:org&description=OpenShip",
+  gitlab: "/-/user_settings/personal_access_tokens?name=OpenShip&scopes=read_api,read_repository",
+  gitea: "/user/settings/applications",
 };
 export function CreateGitTokenLink({
   provider,
+  instanceUrl,
   label,
   className,
 }: {
-  provider: keyof typeof tokenUrls;
+  provider: keyof typeof tokenPaths;
+  instanceUrl?: string;
   label: string;
   className?: string;
 }) {
+  const origin =
+    provider === "github"
+      ? "https://github.com"
+      : instanceUrl?.trim()
+        ? normalizeGitInstanceUrl(instanceUrl)
+        : provider === "gitlab"
+          ? GITLAB_PROVIDER.webBaseUrl
+          : null;
+  if (!origin) return null;
   return (
     <a
-      href={tokenUrls[provider]}
+      href={origin + tokenPaths[provider]}
       target="_blank"
       rel="noopener noreferrer"
       className={cn(

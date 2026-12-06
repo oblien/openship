@@ -1,18 +1,12 @@
-import { AppError, GITLAB_PROVIDER, gitRepositoryLink, normalizeRepoPath } from "@repo/core";
-import type { ExecutionContext } from "../../../context";
-import { createGitAccess, filterTreeEntries } from "../git/access";
-import type { GitRepository, GitRepositoryRef } from "../git/types";
+import { GITLAB_PROVIDER, type GitRepositoryRef } from "@repo/core";
 import {
   allPages,
-  gitlabRequest,
-  isGitLabStatus,
-  projectConnection,
-  projectPath,
-  segment,
-} from "./client";
-import { projectHooks } from "./webhooks";
-
-export const gitlabAccess = createGitAccess(GITLAB_PROVIDER.grantTypes);
+  instanceProject,
+  isInstanceStatus,
+  type InstanceRequest,
+} from "../git/instance-client";
+import type { InstanceRepositoryReader } from "../git/instance-repository";
+import { segment } from "./client";
 
 interface TreeEntry {
   id: string;
@@ -33,26 +27,14 @@ interface Branch {
   commit: Commit;
 }
 
-export function gitlabRepository(ctx: ExecutionContext, ref: GitRepositoryRef): GitRepository {
-  const path = projectPath(ref);
+export function gitlabReader(
+  api: InstanceRequest,
+  ref: GitRepositoryRef,
+): InstanceRepositoryReader {
+  const { path, web } = instanceProject(GITLAB_PROVIDER, ref);
   const base = "projects/" + segment(path);
-  const target = { owner: ref.namespace, repo: ref.name };
-  const web = gitRepositoryLink(ref.provider, ref.namespace, ref.name)!;
-  async function assertAccess(operation: "list" | "read" | "write" = "read") {
-    if (!ctx.organizationId || !(await gitlabAccess.canUse(ctx, target, operation)))
-      throw new AppError(
-        "You do not have access to this GitLab project.",
-        403,
-        "GIT_ACCESS_DENIED",
-      );
-  }
-  let connection: ReturnType<typeof projectConnection> | undefined;
-  async function connect() {
-    await assertAccess();
-    return (connection ??= projectConnection(ctx.organizationId, ref));
-  }
-  async function request<T>(suffix: string, params?: Record<string, string>, signal?: AbortSignal) {
-    return gitlabRequest<T>(base + suffix, (await connect()).token, params, { signal });
+  function request<T>(suffix: string, params?: Record<string, string>, signal?: AbortSignal) {
+    return api<T>(base + suffix, params, { signal });
   }
   async function entries(path: string, branch?: string, recursive = false, signal?: AbortSignal) {
     return (
@@ -77,13 +59,6 @@ export function gitlabRepository(ctx: ExecutionContext, ref: GitRepositoryRef): 
       download_url: null,
       type: row.type === "tree" ? ("dir" as const) : ("file" as const),
     }));
-  }
-  async function authorized(raw: string, tier: "content" | "content-tree") {
-    const path = normalizeRepoPath(raw);
-    if (path === null) throw new AppError("Invalid repository path", 400);
-    const { ok, readPaths } = await gitlabAccess.checkSource(ctx, target, tier, path);
-    if (!ok) throw new AppError("File not found", 404);
-    return { path, readPaths };
   }
   async function file(path: string, branch?: string, signal?: AbortSignal) {
     const row = await request<{ blob_id: string; size: number; content: string }>(
@@ -120,44 +95,20 @@ export function gitlabRepository(ctx: ExecutionContext, ref: GitRepositoryRef): 
       const row = await getCommit(revision);
       return { sha: row.id, message: row.message };
     } catch (error) {
-      if (isGitLabStatus(error, 404)) return null;
+      if (isInstanceStatus(error, 404)) return null;
       throw error;
     }
   }
   return {
-    ref,
-    assertAccess,
     file,
     branches,
     commit,
-    latestCommit: commit,
-    async info(options) {
-      const { project } = await connect();
-      const page = options?.withBranches ? await branches() : undefined;
-      return {
-        id: project.id,
-        name: project.path,
-        full_name: project.path_with_namespace,
-        private: project.visibility !== "public",
-        owner: project.namespace.full_path,
-        default_branch: project.default_branch ?? "",
-        clone_url: web + ".git",
-        html_url: web,
-        ssh_url: "git@gitlab.com:" + path + ".git",
-        ...(page
-          ? {
-              branches: page.branches.map(({ name }) => ({ name })),
-              branches_has_more: page.hasMore,
-            }
-          : {}),
-      };
-    },
     async branch(name) {
       try {
         const row = await request<Branch>("/repository/branches/" + segment(name));
         return { name: row.name, protected: row.protected, sha: row.commit.id };
       } catch (error) {
-        if (isGitLabStatus(error, 404)) return null;
+        if (isInstanceStatus(error, 404)) return null;
         throw error;
       }
     },
@@ -179,7 +130,7 @@ export function gitlabRepository(ctx: ExecutionContext, ref: GitRepositoryRef): 
         author: row.author_name,
         authorAvatar: "",
         date: row.committed_date,
-        url: row.web_url,
+        url: web + "/-/commit/" + segment(row.id),
       }));
     },
     async compare(base, head) {
@@ -203,32 +154,14 @@ export function gitlabRepository(ctx: ExecutionContext, ref: GitRepositoryRef): 
       } catch (error) {
         // GitLab can discard the previous revision after a force push. The
         // shared deployment pipeline falls back to a full rebuild in that case.
-        if (isGitLabStatus(error, 404)) return null;
+        if (isInstanceStatus(error, 404)) return null;
         throw error;
       }
     },
     files: (path, branch, signal) => entries(path, branch, false, signal),
     tree: (branch, options) => entries("", branch, true, options?.signal),
-    async readFile(raw, branch) {
-      return file((await authorized(raw, "content")).path, branch);
-    },
-    async browseFiles(raw = "", branch) {
-      const { path, readPaths } = await authorized(raw, "content-tree");
-      return filterTreeEntries(await entries(path, branch), readPaths, (e) => ({
-        path: e.path,
-        isDirectory: e.type === "dir",
-      }));
-    },
-    async browseTree(branch) {
-      const { readPaths } = await authorized("", "content-tree");
-      return filterTreeEntries(await entries("", branch, true), readPaths, (e) => ({
-        path: e.path,
-        isDirectory: e.type === "dir",
-      }));
-    },
     async fileUrl(path, branch) {
       return web + "/-/blob/" + segment(branch) + "/" + path.split("/").map(segment).join("/");
     },
-    webhooks: projectHooks(ctx.organizationId, ref, () => assertAccess("write")),
   };
 }

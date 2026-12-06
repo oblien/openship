@@ -1611,7 +1611,24 @@
       "verifyFailed": "プロバイダーが認証情報を拒否しました"
     },
     "providers": {
+      "gitea": {
+        "summary": "Gitea インスタンスのリポジトリをデプロイします。",
+        "createToken": "Gitea でトークンを作成",
+        "selector": {
+          "label": "Gitea の URL"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "アクセストークン",
+            "help": "read:user と read:repository を選択してください。プッシュ時のデプロイには write:repository とリポジトリの管理者権限も必要です。"
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab の URL",
+          "help": "GitLab.com を使う場合は空欄にします。"
+        },
         "fields": {
           "apiToken": {
             "label": "アクセストークン",
