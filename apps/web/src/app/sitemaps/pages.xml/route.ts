@@ -74,13 +74,17 @@ export async function GET() {
       priority: 0.75,
     })),
   );
+  // Page metadata renders the home URL without a trailing slash; match it here.
+  const absolute = (href: string) => href.replace(/^(https:\/\/[^/]+)\/$/, "$1");
   const localized = entries.flatMap((entry) => {
     const pathname = new URL(entry.loc).pathname;
     if (!isLocalizedPath(pathname)) return [entry];
     return APP_LOCALES.map((locale) => ({
       ...entry,
-      loc: SITE_URL + localizedHref(pathname, locale),
-      alternates: languageAlternates(pathname),
+      loc: absolute(SITE_URL + localizedHref(pathname, locale)),
+      alternates: Object.fromEntries(
+        Object.entries(languageAlternates(pathname)).map(([lang, href]) => [lang, absolute(href)]),
+      ),
     }));
   });
   return xmlResponse(buildUrlset(localized));

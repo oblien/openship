@@ -32,7 +32,7 @@ export async function generateMetadata(
 ): Promise<Metadata> {
   const { slug } = await params;
   const f = getFeature(slug);
-  if (!f) return localizedMetadata(await { title: "Feature — OpenShip" });
+  if (!f) return localizedMetadata(await { title: "Feature" });
   const title = `${f.title} — Features`;
   const metadata: Metadata = {
     title,
