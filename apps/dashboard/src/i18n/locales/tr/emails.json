@@ -1,5 +1,7 @@
 {
   "cloudClient": {
+    "addMoreSendingDomains": "Daha fazla gönderim alan adı ekleyin",
+    "sendingDomainsFull": "Bu e-posta planındaki gönderim alan adı sınırına ulaştınız.",
     "enableApiRelay": "API aktarımını etkinleştir",
     "disableApiRelay": "API aktarımını kapat",
     "apiRelayHint": "Posta uygulamalarından OpenShip API üzerinden metin ve HTML gönderin. Ekler için ayrı bir SMTP aktarımı gerekir.",

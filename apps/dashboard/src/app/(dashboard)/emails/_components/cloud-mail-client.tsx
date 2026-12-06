@@ -344,7 +344,7 @@ function CloudMailService({ organizationId, instanceHref }: {
   }} />);
   const sendingServiceId = service?.id ?? (dedicatedSetup && pendingReservedPlan ? "reservation" : undefined);
   return (
-    <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId}>
+    <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId} summary={data}>
     <PageContainer>
       {backHref && (
         <Link

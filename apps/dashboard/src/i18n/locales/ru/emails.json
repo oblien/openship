@@ -1,5 +1,7 @@
 {
   "cloudClient": {
+    "addMoreSendingDomains": "Добавить домены отправки",
+    "sendingDomainsFull": "Все домены отправки, доступные по этому почтовому тарифу, уже используются.",
     "enableApiRelay": "Включить ретрансляцию через API",
     "disableApiRelay": "Отключить ретрансляцию через API",
     "apiRelayHint": "Отправляйте текст и HTML из почтовых приложений через API OpenShip. Для вложений нужен отдельный SMTP-транспорт.",

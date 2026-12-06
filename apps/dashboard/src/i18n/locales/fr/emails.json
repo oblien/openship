@@ -1,5 +1,7 @@
 {
   "cloudClient": {
+    "addMoreSendingDomains": "Ajouter des domaines d’envoi",
+    "sendingDomainsFull": "Vous utilisez déjà tous les domaines d’envoi inclus dans cette offre de messagerie.",
     "enableApiRelay": "Activer le relais API",
     "disableApiRelay": "Désactiver le relais API",
     "apiRelayHint": "Envoyez du texte et du HTML depuis votre messagerie via l’API OpenShip. Les pièces jointes nécessitent un transport SMTP distinct.",

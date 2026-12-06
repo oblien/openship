@@ -1,5 +1,7 @@
 {
   "cloudClient": {
+    "addMoreSendingDomains": "إضافة المزيد من نطاقات الإرسال",
+    "sendingDomainsFull": "بلغت الحد الأقصى لنطاقات الإرسال في خطة البريد هذه.",
     "enableApiRelay": "تفعيل الترحيل عبر API",
     "disableApiRelay": "تعطيل الترحيل عبر API",
     "apiRelayHint": "أرسل الرسائل النصية ورسائل HTML من تطبيقات البريد عبر واجهة OpenShip. تتطلب المرفقات نقلًا منفصلًا عبر SMTP.",

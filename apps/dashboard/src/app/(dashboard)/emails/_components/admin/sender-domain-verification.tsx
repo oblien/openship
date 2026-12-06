@@ -138,7 +138,7 @@ export function senderRecordRows(sender: SendingDomainStatus, labels: Record<key
   }));
 }
 
-export function senderDnsProvider(sender: SendingDomainStatus, sendingApi: typeof managedMailApi) {
+export function senderDnsProvider(sender: SendingDomainStatus, sendingApi: Pick<typeof managedMailApi, "senderDnsPlan" | "senderDnsApply">) {
   return {
     reloadKey: sender.id,
     refreshKey: Date.parse(sender.checkedAt) || 0,

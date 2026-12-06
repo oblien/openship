@@ -457,6 +457,96 @@ it("keeps the inbox preview through activation and opens the first mailbox domai
   expect(h.replace).toHaveBeenCalledWith("?tab=dns&serviceId=" + id + "&domain=team.test", { scroll: false });
 });
 
+it("opens paid mailbox plans at the included sending-domain limit and keeps the domain on dismissal", async () => {
+  const id = "managed-mail-shared";
+  mockMailPlans();
+  h.summary.mockResolvedValue({ plan: "included", product: "mailboxes", sendingDomainLimit: 1,
+    service: { id, placement: "standard", hostname: "mx.pool.test" } });
+  h.connectDomain.mockRejectedValueOnce(new ApiError(409, "Conflict", { code: "MAIL_SENDING_DOMAIN_LIMIT" }));
+  h.mailboxDomains.mockResolvedValue({ domains: [] });
+  await renderView("tab=mailboxes&serviceId=" + id);
+  await enterDomainSetup("Add domain");
+  const input = domainSetup().querySelector<HTMLInputElement>('input[name="domain"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "second.test");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await submitDomainStep();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("Add more sending domains");
+  expect(domainSetup().querySelector('[role="alert"]')).toBeNull();
+  expect(h.checkout).not.toHaveBeenCalled();
+  expect(h.addMailboxDomain).not.toHaveBeenCalled();
+  await act(async () => [...dialog.querySelectorAll("button")].find(button => button.textContent === "Choose Team")!.click());
+  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "mailboxes");
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(input.value).toBe("second.test");
+  h.connectDomain.mockResolvedValue({ id: "new", domain: "second.test", state: "pending_dns", records: [] });
+  await submitDomainStep();
+  expect(domainSetup().textContent).toContain("Verify");
+});
+
+it.each(["more domains", "at maximum", "ownership conflict"])("handles a paid sender registration with %s", async scenario => {
+  const limit = scenario === "at maximum" ? 50 : 10;
+  mockMailPlans();
+  h.summary.mockResolvedValue({ plan: "solo", product: "sending", mailboxPlan: null, sendingDomainLimit: limit,
+    subscriptionTarget: "account", subscriptionPlan: { product: "sending", plan: "solo" }, service: null });
+  h.changeStatus.mockResolvedValue({ change: null, pending: false });
+  h.connectDomain.mockRejectedValueOnce(new ApiError(409, "Conflict", scenario === "ownership conflict"
+    ? { code: "MAIL_DOMAIN_UNAVAILABLE", error: "Domain already in use" } : { code: "MAIL_SENDING_DOMAIN_LIMIT" }));
+  h.sendingDomains.mockResolvedValue({ data: [] });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  await renderView("tab=sending&mailProduct=sending");
+  const input = container.querySelector<HTMLInputElement>('input[name="domain"]')!;
+  expect(input, container.textContent ?? "").not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "another.test");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (scenario === "ownership conflict") {
+    expect(dialog).toBeNull();
+    expect(container.textContent).toContain("Domain already in use");
+  } else if (scenario === "at maximum") {
+    expect(dialog?.querySelector('a[href*="support"]')).not.toBeNull();
+    expect(dialog?.textContent).not.toContain("Choose Team");
+  } else {
+    h.previewChange.mockRejectedValueOnce(new Error("Preview unavailable"));
+    await act(async () => [...dialog!.querySelectorAll("button")].find(button => button.textContent === "Choose Team")!.click());
+    expect(h.previewChange).toHaveBeenCalledWith("account", expect.objectContaining({ plan: "team" }));
+  }
+  expect(h.checkout).not.toHaveBeenCalled();
+});
+
+it("reviews a dedicated domain upgrade on the existing mail server subscription", async () => {
+  mockMailPlans();
+  const id = "managed-mail-business";
+  const service = { id, placement: "dedicated", hostname: "mx.test", plan: "solo", storageGB: 100 };
+  h.summary.mockImplementation(async (selected?: string) => selected
+    ? { service, plan: "solo", product: "dedicated", subscriptionTarget: id, sendingDomainLimit: 10 }
+    : { services: [service], plan: "included", product: "mailboxes" });
+  h.mailboxDomains.mockResolvedValue({ domains: [] });
+  h.changeStatus.mockResolvedValue({ change: null, pending: false });
+  h.connectDomain.mockRejectedValueOnce(new ApiError(409, "Conflict", { code: "MAIL_SENDING_DOMAIN_LIMIT" }));
+  await renderView("tab=mailboxes&serviceId=" + id);
+  await enterDomainSetup("Add domain");
+  const input = domainSetup().querySelector<HTMLInputElement>('input[name="domain"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "second.test");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await submitDomainStep();
+  const picker = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  await act(async () => [...picker.querySelectorAll("button")].find(button => button.textContent === "Choose Team")!.click());
+  const review = document.querySelector<HTMLInputElement>('input[type="radio"][value="100"]')?.closest('[role="dialog"]');
+  expect(review?.textContent).toContain("Dedicated mail server");
+  expect(h.changeStatus).toHaveBeenCalledWith(id);
+  expect(h.checkout).not.toHaveBeenCalled();
+  expect(h.previewChange).not.toHaveBeenCalled();
+});
+
 it.each([true, false])("sets up a mailbox and sender from one hostname, sender available: %s", async (available) => {
   const serviceId = "managed-mail-shared";
   h.summary.mockResolvedValue({ plan: "included", service: { id: serviceId, placement: "standard", hostname: "mx.pool.test" } });

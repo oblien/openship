@@ -1,5 +1,7 @@
 {
   "cloudClient": {
+    "addMoreSendingDomains": "送信ドメインを追加",
+    "sendingDomainsFull": "このメールプランの送信ドメイン数が上限に達しました。",
     "enableApiRelay": "API リレーを有効にする",
     "disableApiRelay": "API リレーを無効にする",
     "apiRelayHint": "メールアプリから OpenShip API 経由でテキストや HTML を送信します。添付ファイルには別の SMTP 経路が必要です。",

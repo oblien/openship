@@ -157,10 +157,8 @@ function LinkedSending({
           query.delete("senderView");
           router.push(path + "?" + query, { scroll: false });
         }} />}
-      {selected && <MailPlanScope key={selected.value} serviceId={planId}>
-        <LinkedPlanSending serverId={serverId} primaryDomain={primaryDomain} webmailReady={webmailReady}
-          planId={planId} inventory={account.data} refresh={account.refresh} />
-      </MailPlanScope>}
+      {selected && <LinkedPlanSending key={selected.value} serverId={serverId} primaryDomain={primaryDomain} webmailReady={webmailReady}
+        planId={planId} inventory={account.data} refresh={account.refresh} />}
     </div>
   );
 }
@@ -181,7 +179,9 @@ function LinkedPlanSending({ planId, inventory, refresh, ...server }: ServerProp
   if (dedicated && !service.data) return <ConnectionSkeleton />;
   const summary = service.data ?? inventory;
   const reservation = planId === "reservation";
-  return <ManagedSending serviceId={server.serverId} initialDomain={server.primaryDomain} webmailReady={server.webmailReady}
-    allowance={reservation ? inventory.reservedGrant?.limits?.recipients : summary.sendingAllowance ?? summary.limits?.recipients}
-    configured={reservation ? false : summary.sendingConfigured} onConfigured={dedicated ? service.refresh : refresh} />;
+  return <MailPlanScope serviceId={planId} summary={summary}>
+    <ManagedSending serviceId={server.serverId} initialDomain={server.primaryDomain} webmailReady={server.webmailReady}
+      allowance={reservation ? inventory.reservedGrant?.limits?.recipients : summary.sendingAllowance ?? summary.limits?.recipients}
+      configured={reservation ? false : summary.sendingConfigured} onConfigured={dedicated ? service.refresh : refresh} />
+  </MailPlanScope>;
 }

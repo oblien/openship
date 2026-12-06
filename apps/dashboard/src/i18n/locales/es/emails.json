@@ -1,5 +1,7 @@
 {
   "cloudClient": {
+    "addMoreSendingDomains": "Añadir más dominios de envío",
+    "sendingDomainsFull": "Ya usas todos los dominios de envío que incluye este plan de correo.",
     "enableApiRelay": "Activar el relé de API",
     "disableApiRelay": "Desactivar el relé de API",
     "apiRelayHint": "Envía texto y HTML desde aplicaciones de correo con la API de OpenShip. Los adjuntos requieren un transporte SMTP independiente.",

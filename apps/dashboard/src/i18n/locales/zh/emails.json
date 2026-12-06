@@ -1,5 +1,7 @@
 {
   "cloudClient": {
+    "addMoreSendingDomains": "添加更多发信域名",
+    "sendingDomainsFull": "此邮件套餐的发信域名名额已全部用完。",
     "enableApiRelay": "启用 API 中继",
     "disableApiRelay": "停用 API 中继",
     "apiRelayHint": "通过 OpenShip API 从邮件应用发送文本和 HTML。附件需要单独的 SMTP 传输。",

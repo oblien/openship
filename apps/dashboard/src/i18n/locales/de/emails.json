@@ -1,5 +1,7 @@
 {
   "cloudClient": {
+    "addMoreSendingDomains": "Weitere Versanddomains hinzufügen",
+    "sendingDomainsFull": "Alle Versanddomains dieses E-Mail-Tarifs sind bereits belegt.",
     "enableApiRelay": "API-Relay aktivieren",
     "disableApiRelay": "API-Relay deaktivieren",
     "apiRelayHint": "Text und HTML aus Mail-Apps über die OpenShip API senden. Anhänge benötigen einen separaten SMTP-Transport.",
