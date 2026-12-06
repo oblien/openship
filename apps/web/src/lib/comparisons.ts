@@ -197,6 +197,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "dokku",
     name: "Dokku",
     group: "self-hosted",
+    logo: "dokku",
     summary: "Give your Git-push workflow a complete operations workspace.",
     strength:
       "Dokku offers Git-push deployments on your server, with buildpacks, Dockerfile builds and plugins for backing services. It fits teams comfortable operating through the command line.",
@@ -218,6 +219,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "caprover",
     name: "CapRover",
     group: "self-hosted",
+    logo: "caprover",
     summary: "Move beyond individual app deployments to a connected project workflow.",
     strength:
       "CapRover runs on your server and offers application deployment, one-click apps, domains and cluster management. It fits teams already using its server and application model.",
@@ -236,6 +238,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "render",
     name: "Render",
     group: "cloud",
+    logo: "render",
     summary: "Keep managed convenience, with a route to infrastructure ownership.",
     strength:
       "Render offers web and private services, static sites, background workers, cron jobs and managed data services. It suits teams that prefer Render to operate the platform.",
@@ -254,6 +257,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "fly-io",
     name: "Fly.io",
     group: "cloud",
+    logo: "fly-io",
     summary: "Put your application stack, data and operations in one workspace.",
     strength:
       "Fly.io provides Machines: virtual machines with controls for lifecycle, resources and region placement. It suits applications designed around Fly's regional infrastructure and APIs.",
@@ -272,6 +276,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "heroku",
     name: "Heroku",
     group: "cloud",
+    logo: "heroku",
     summary: "Bring your processes and data together, with ownership built in.",
     strength:
       "Heroku runs applications in managed dynos, with web, worker and one-off process types. It fits teams that value its established application and add-on ecosystem.",
@@ -290,6 +295,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "netlify",
     name: "Netlify",
     group: "cloud",
+    logo: "netlify",
     summary: "Give your site and its supporting services the same home.",
     strength:
       "Netlify combines web deployments with functions and platform services. It fits teams whose sites and workflows rely on Netlify's deployment and integration model.",
@@ -310,6 +316,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "digitalocean-app-platform",
     name: "DigitalOcean App Platform",
     group: "cloud",
+    logo: "digitalocean-app-platform",
     summary: "Choose your hosting provider without giving up a deployment platform.",
     strength:
       "DigitalOcean App Platform builds, deploys and scales components from Git repositories or container images. It suits teams that want a PaaS integrated with DigitalOcean.",
