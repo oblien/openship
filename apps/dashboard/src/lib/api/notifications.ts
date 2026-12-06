@@ -30,7 +30,8 @@ export type ChannelKind =
   | "slack"
   | "discord"
   | "msteams"
-  | "telegram";
+  | "telegram"
+  | "x";
 export type DeliveryStatus = "queued" | "sending" | "sent" | "failed" | "seen";
 
 /* ── Channel ─────────────────────────────────────────────────────── */
@@ -47,7 +48,8 @@ export interface NotificationChannel {
    *    slack   → { webhookUrlConfigured, channelName | null }
    *    discord → { webhookUrlConfigured }
    *    msteams → { webhookUrlConfigured }
-   *    telegram → { botTokenConfigured, botId | null, chatId, messageThreadId | null } */
+   *    telegram → { botTokenConfigured, botId | null, chatId, messageThreadId | null }
+   *    x        → { connected, username | null, accountId | null, authorizationPending, oauthConfigured } */
   config: Record<string, unknown>;
   verified: boolean;
   enabled: boolean;
@@ -134,6 +136,11 @@ export const notificationsApi = {
   // with the provider's error message on failure.
   testChannel: (id: string) =>
     api.post<{ ok: boolean; verified: boolean }>(endpoints.notifications.channelTest(id), {}),
+
+  // Starts "Connect X": returns the X consent URL to send the browser to. X
+  // redirects back to the API callback, which lands on Settings → Notifications.
+  authorizeXChannel: (id: string) =>
+    api.post<{ authorizeUrl: string }>(endpoints.notifications.channelXAuthorize(id), {}),
 
   // ── Subscriptions
   listSubscriptions: () =>

@@ -25,6 +25,7 @@ const DEFAULT_KIND_CHOICES: ChannelKind[] = [
   "discord",
   "msteams",
   "telegram",
+  "x",
 ];
 
 /** Shared by Settings and inline workflow setup; credentials never leave this form. */
@@ -138,6 +139,21 @@ export function NotificationChannelForm({
         : await notificationsApi.createChannel({ kind, label: label.trim(), config });
       if (!active.current) return;
       saved.current = result.channel;
+      // A new X channel is useless until an account is connected: go straight
+      // to X's consent screen. The callback lands back on this settings page.
+      if (!channel && result.channel.kind === "x") {
+        try {
+          const { authorizeUrl } = await notificationsApi.authorizeXChannel(result.channel.id);
+          window.location.assign(authorizeUrl);
+        } catch (err) {
+          // The channel exists; close the form so a retry uses "Connect X" on it
+          // instead of creating a duplicate.
+          if (active.current)
+            showToast(getApiErrorMessage(err), "error", t.settings.common.toast.notifications);
+          await onSaved(result.channel);
+        }
+        return;
+      }
       onCreated?.(result.channel);
       showToast(
         channel
@@ -342,6 +358,10 @@ export function NotificationChannelForm({
             {t.settings.notifications.form.telegramHint}
           </p>
         </>
+      )}
+
+      {kind === "x" && (
+        <p className="text-xs text-muted-foreground">{t.settings.notifications.form.xHint}</p>
       )}
 
       {error && (

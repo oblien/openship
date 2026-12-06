@@ -542,6 +542,7 @@ export const endpoints = {
     channels: "notifications/channels",
     channel: (id: string) => `notifications/channels/${id}`,
     channelTest: (id: string) => `notifications/channels/${id}/test`,
+    channelXAuthorize: (id: string) => `notifications/channels/${id}/x/authorize`,
     subscriptions: "notifications/subscriptions",
     subscription: (id: string) => `notifications/subscriptions/${id}`,
     defaults: "notifications/defaults",

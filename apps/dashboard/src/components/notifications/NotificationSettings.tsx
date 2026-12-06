@@ -23,6 +23,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import DropdownMenu from "@/components/ui/DropdownMenu";
@@ -424,7 +425,43 @@ function ChannelsCard({
   const [editing, setEditing] = useState<NotificationChannel | undefined>();
   const [testing, setTesting] = useState<string | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState<string | null>(null);
   const active = useActiveView();
+  // Null outside the app router (embedded uses and tests).
+  const xResult = useSearchParams()?.get("x") ?? null;
+
+  // Landing back from X's consent screen: the API callback appends ?x=<result>.
+  useEffect(() => {
+    if (!xResult) return;
+    const n = t.settings.notifications.channels;
+    const outcome: Record<string, [string, "success" | "error"]> = {
+      connected: [n.xConnected, "success"],
+      cancelled: [n.xCancelled, "error"],
+      expired: [n.xExpired, "error"],
+      failed: [n.xFailed, "error"],
+    };
+    const [message, kind] = outcome[xResult] ?? outcome.failed!;
+    showToast(message, kind, t.settings.common.toast.notifications);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("x");
+    window.history.replaceState({}, "", url.toString());
+    void onChange();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [xResult]);
+
+  const connectX = async (id: string) => {
+    setConnecting(id);
+    try {
+      const { authorizeUrl } = await notificationsApi.authorizeXChannel(id);
+      window.location.assign(authorizeUrl);
+    } catch (err) {
+      if (active.current) {
+        showToast(getApiErrorMessage(err), "error", t.settings.common.toast.notifications);
+        setConnecting(null);
+      }
+    }
+  };
+
   const toggleEnabled = async (channel: NotificationChannel, enabled: boolean) => {
     setUpdating(channel.id);
     try {
@@ -574,9 +611,24 @@ function ChannelsCard({
                     {t.settings.notifications.channels.unverified}
                   </span>
                 ) : null}
+                {ch.kind === "x" && (
+                  <Button
+                    type="button"
+                    onClick={() => void connectX(ch.id)}
+                    disabled={connecting === ch.id}
+                    variant={ch.config.connected ? "ghost" : "secondary"}
+                    className={ch.config.connected ? undefined : "ms-auto"}
+                  >
+                    {connecting === ch.id && <UiIcon name="spinner" className="size-3.5 animate-spin" />}
+                    {ch.config.connected
+                      ? t.settings.notifications.channels.reconnectX
+                      : t.settings.notifications.channels.connectX}
+                  </Button>
+                )}
                 {/* In-app has nothing to prove; everything else can send a test to
-                    verify reachability (and flip the Unverified badge). */}
-                {ch.kind !== "in_app" && (
+                    verify reachability (and flip the Unverified badge). An X
+                    channel has nothing to test until an account is connected. */}
+                {ch.kind !== "in_app" && (ch.kind !== "x" || !!ch.config.connected) && (
                   <Button
                     type="button"
                     onClick={() => handleTest(ch.id)}
@@ -603,7 +655,13 @@ function ChannelsCard({
 
 function describeChannel(
   ch: NotificationChannel,
-  labels: { slackWebhook: string; discordWebhook: string; msteamsWebhook: string; inApp: string },
+  labels: {
+    slackWebhook: string;
+    discordWebhook: string;
+    msteamsWebhook: string;
+    inApp: string;
+    xNotConnected: string;
+  },
 ): string {
   switch (ch.kind) {
     case "email":
@@ -625,6 +683,10 @@ function describeChannel(
       return cfg.messageThreadId
         ? `${cfg.chatId ?? ""} · #${cfg.messageThreadId}`
         : String(cfg.chatId ?? "");
+    }
+    case "x": {
+      const cfg = ch.config as { connected?: boolean; username?: string | null };
+      return cfg.connected && cfg.username ? `@${cfg.username}` : labels.xNotConnected;
     }
     case "in_app":
       return labels.inApp;

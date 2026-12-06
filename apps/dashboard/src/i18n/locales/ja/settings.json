@@ -816,13 +816,20 @@
       "enabled": "有効",
       "disabled": "無効",
       "edit": "編集",
-      "updated": "チャネルを更新しました"
+      "updated": "チャネルを更新しました",
+      "connectX": "X を接続",
+      "reconnectX": "X を再接続",
+      "xConnected": "X アカウントを接続しました。テストを送信して配信を確認してください。",
+      "xCancelled": "X の接続をキャンセルしました",
+      "xExpired": "X の接続の有効期限が切れました。もう一度お試しください。",
+      "xFailed": "X の接続に失敗しました。もう一度お試しください。"
     },
     "describe": {
       "slackWebhook": "Slack Webhook",
       "discordWebhook": "Discord Webhook",
       "msteamsWebhook": "Microsoft Teams Webhook",
-      "inApp": "ダッシュボードのベルアイコン"
+      "inApp": "ダッシュボードのベルアイコン",
+      "xNotConnected": "X アカウント未接続"
     },
     "kinds": {
       "email": "メール",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "アプリ内"
+      "in_app": "アプリ内",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "ラベル（例: オンコール用メール）",
@@ -860,7 +868,8 @@
       "secretHint": "Webhookの署名を検証するため、このシークレットを今コピーしてください。表示されるのは一度だけです。",
       "noEmailTransport": "このインスタンスにはメールサーバーが設定されていないため、メール通知は送信されません。",
       "setUpSmtp": "SMTP を設定 →",
-      "otherAddress": "その他のアドレス…"
+      "otherAddress": "その他のアドレス…",
+      "xHint": "X への投稿は公開されます。チャネルを保存してから X アカウントを接続してください。投稿されるのは見出し、プロジェクト名、リンクのみで、エラーの詳細やログは投稿されません。"
     },
     "subscriptions": {
       "title": "通知を受け取る対象",

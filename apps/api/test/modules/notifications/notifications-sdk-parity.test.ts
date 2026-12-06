@@ -7,6 +7,8 @@ import { OpenshipClient } from "@repo/sdk/client";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { flushAudit } from "@repo/platform/engine/lib/audit-emitter";
 import { decrypt } from "@repo/platform/engine/lib/encryption";
+import { env } from "@repo/platform/engine/config/env";
+import { finishXAuthorization } from "@repo/platform/engine/modules/notifications/notifications.service";
 import { notification } from "@repo/platform/engine/lib/notification-dispatcher";
 import { processQueuedNotifications, stopNotificationRunner } from "@repo/platform/engine/lib/notification-workers";
 import { notificationsRoutes } from "../../../src/modules/notifications/notifications.routes";
@@ -107,6 +109,46 @@ describe("notifications shared SDK/HTTP operations", () => {
     expect(changed.channel).toMatchObject({ verified: false, config: { botTokenConfigured: true, chatId: "-100123456" } });
     expect(decrypt(((await repos.notificationChannel.findById(channel.id))!.config as { botToken: string }).botToken)).toBe(token);
     expect(JSON.stringify(changed)).not.toContain(token);
+  });
+
+  it("connects X through single-use PKCE state without ever returning or accepting tokens", async () => {
+    const owner = await seedOwner(), other = await seedOwner(), c = await clients(owner), o = await clients(other);
+    const previous = env.X_CLIENT_ID;
+    env.X_CLIENT_ID = "x-client";
+    try {
+      const { channel } = await c.native.createChannel({ kind: "x", label: "X", config: { accessToken: "client-supplied" } as never });
+      expect(channel.config).toMatchObject({ connected: false, username: null, oauthConfigured: true });
+      await expect(o.remote.authorizeX(channel.id)).rejects.toThrow();
+
+      const state = (url: string) => new URL(url).searchParams.get("state")!;
+      const first = state((await c.remote.authorizeX(channel.id)).authorizeUrl);
+      h.fetch.mockImplementation(async (url: string) =>
+        url.endsWith("/oauth2/token")
+          ? new Response(JSON.stringify({ access_token: "at-1", refresh_token: "rt-1", expires_in: 7200 }))
+          : new Response(JSON.stringify({ data: { id: "42", username: "shipbot" } })));
+      expect(await finishXAuthorization(first, "code-1")).toMatch(/[?&]x=connected$/);
+      // The state is consumed: a replayed callback cannot bind another grant.
+      expect(await finishXAuthorization(first, "code-2")).toMatch(/[?&]x=expired$/);
+      expect(await finishXAuthorization("garbage", "code-3")).toMatch(/[?&]x=expired$/);
+
+      const stored = () => repos.notificationChannel.findById(channel.id).then(row => row!.config as Record<string, string>);
+      expect(decrypt((await stored()).accessToken!)).toBe("at-1");
+      expect((await stored()).pendingAuth).toBeUndefined();
+      const listed = (await c.remote.listChannels()).find(ch => ch.id === channel.id)!;
+      expect(listed).toMatchObject({ verified: false, config: { connected: true, username: "shipbot", accountId: "42" } });
+      expect(JSON.stringify(listed)).not.toMatch(/at-1|rt-1/);
+
+      // Edits cannot inject tokens and keep the connected account.
+      await c.remote.updateChannel(channel.id, { label: "Renamed", config: { accessToken: "injected" } as never });
+      expect(decrypt((await stored()).accessToken!)).toBe("at-1");
+
+      // A cancelled reconnect leaves the working account in place.
+      const second = state((await c.remote.authorizeX(channel.id)).authorizeUrl);
+      expect(await finishXAuthorization(second, undefined, "access_denied")).toMatch(/[?&]x=cancelled$/);
+      expect(decrypt((await stored()).accessToken!)).toBe("at-1");
+    } finally {
+      env.X_CLIENT_ID = previous;
+    }
   });
 
   it("keeps per-user channels and per-org subscriptions isolated, including idempotent deletes", async () => {

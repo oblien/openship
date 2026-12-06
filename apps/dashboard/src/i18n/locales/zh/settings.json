@@ -816,13 +816,20 @@
       "enabled": "已启用",
       "disabled": "已禁用",
       "edit": "编辑",
-      "updated": "渠道已更新"
+      "updated": "渠道已更新",
+      "connectX": "连接 X",
+      "reconnectX": "重新连接 X",
+      "xConnected": "X 账号已连接。发送测试以验证投递。",
+      "xCancelled": "已取消连接 X",
+      "xExpired": "X 连接已过期，请重试。",
+      "xFailed": "X 连接失败，请重试。"
     },
     "describe": {
       "slackWebhook": "Slack webhook",
       "discordWebhook": "Discord webhook",
       "msteamsWebhook": "Microsoft Teams webhook",
-      "inApp": "仪表盘铃铛图标"
+      "inApp": "仪表盘铃铛图标",
+      "xNotConnected": "X 账号未连接"
     },
     "kinds": {
       "email": "电子邮件",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "应用内"
+      "in_app": "应用内",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "标签（例如 值班邮箱）",
@@ -860,7 +868,8 @@
       "secretHint": "请立即复制此密钥以验证 Webhook 签名。密钥仅显示一次。",
       "noEmailTransport": "此实例上未配置邮件服务器，因此邮件通知将无法送达。",
       "setUpSmtp": "配置 SMTP →",
-      "otherAddress": "其他地址…"
+      "otherAddress": "其他地址…",
+      "xHint": "X 上的帖子是公开的。先保存渠道，再连接你的 X 账号。只会发布标题、项目名称和链接，绝不会发布错误详情或日志。"
     },
     "subscriptions": {
       "title": "要接收哪些通知",

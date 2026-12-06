@@ -816,13 +816,20 @@
       "enabled": "مفعّل",
       "disabled": "معطّل",
       "edit": "تعديل",
-      "updated": "تم تحديث القناة"
+      "updated": "تم تحديث القناة",
+      "connectX": "ربط X",
+      "reconnectX": "إعادة ربط X",
+      "xConnected": "تم ربط حساب X. أرسل اختبارًا للتحقق من التسليم.",
+      "xCancelled": "تم إلغاء ربط X",
+      "xExpired": "انتهت صلاحية ربط X. حاول مرة أخرى.",
+      "xFailed": "فشل ربط X. حاول مرة أخرى."
     },
     "describe": {
       "slackWebhook": "‏Webhook الخاص بـ Slack",
       "discordWebhook": "خطاف ويب Discord",
       "msteamsWebhook": "‏Webhook الخاص بـ Microsoft Teams",
-      "inApp": "أيقونة الجرس في لوحة التحكم"
+      "inApp": "أيقونة الجرس في لوحة التحكم",
+      "xNotConnected": "حساب X غير مرتبط"
     },
     "kinds": {
       "email": "البريد الإلكتروني",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "داخل التطبيق"
+      "in_app": "داخل التطبيق",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "التسمية (مثل بريد المناوبة)",
@@ -860,7 +868,8 @@
       "secretHint": "انسخ هذا السر الآن للتحقق من توقيعات Webhook. يُعرض مرة واحدة فقط.",
       "noEmailTransport": "لم يتم إعداد خادم بريد إلكتروني على هذا المثيل، لذا لن يتم تسليم إشعارات البريد الإلكتروني.",
       "setUpSmtp": "إعداد SMTP ←",
-      "otherAddress": "عنوان آخر…"
+      "otherAddress": "عنوان آخر…",
+      "xHint": "المنشورات على X عامة. احفظ القناة، ثم اربط حسابك على X. تُنشر العناوين وأسماء المشاريع والروابط فقط، ولا تُنشر تفاصيل الأخطاء أو السجلات أبدًا."
     },
     "subscriptions": {
       "title": "ما الذي تريد أن تُشعَر به",

@@ -285,6 +285,15 @@ const envSchema = z.object({
   /** Login button label. Defaults to "SSO" when the provider is registered. */
   OIDC_DISPLAY_NAME: z.string().optional(),
 
+  /**
+   * X (Twitter) OAuth 2.0 app for the X notification channel. The client id is
+   * required to offer "Connect X"; the secret is only set for a confidential
+   * client (X "Web App" type) and is sent as HTTP Basic on token requests. The
+   * app's callback URL must be `<API public URL>/api/notifications/x/callback`.
+   */
+  X_CLIENT_ID: z.string().optional(),
+  X_CLIENT_SECRET: z.string().optional(),
+
   /* ---------- GitHub Auth Strategy ---------- */
   /**
    * Controls how the API authenticates with GitHub:
