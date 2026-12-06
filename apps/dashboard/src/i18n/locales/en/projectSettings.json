@@ -912,6 +912,8 @@
     "delete": "Delete Project"
   },
   "deletion": {
+    "expiredCloudPlan": "Your Cloud plan ended and the server is stopped. Renew the plan to finish deleting this environment. Review the price and renewal terms before paying. Deleting the environment leaves the subscription active.",
+    "reviewCloudPlan": "Review Cloud plan",
     "title": "Delete project",
     "cannotUndo": "This action cannot be undone.",
     "aboutToPrefix": "You are about to delete ",

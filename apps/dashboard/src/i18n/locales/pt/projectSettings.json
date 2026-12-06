@@ -862,6 +862,8 @@
     "delete": "Eliminar projeto"
   },
   "deletion": {
+    "expiredCloudPlan": "Seu plano Cloud expirou e o servidor está parado. Renove o plano para concluir a exclusão deste ambiente. Confira o preço e as condições de renovação antes de pagar. A assinatura permanece ativa após a exclusão do ambiente.",
+    "reviewCloudPlan": "Revisar plano Cloud",
     "title": "Eliminar projeto",
     "cannotUndo": "Esta ação não pode ser anulada.",
     "aboutToPrefix": "Está prestes a eliminar ",

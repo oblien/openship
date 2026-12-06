@@ -862,6 +862,8 @@
     "delete": "Eliminar proyecto"
   },
   "deletion": {
+    "expiredCloudPlan": "Tu plan Cloud ha finalizado y el servidor está detenido. Renueva el plan para terminar de eliminar este entorno. Revisa el precio y las condiciones de renovación antes de pagar. La suscripción seguirá activa tras eliminar el entorno.",
+    "reviewCloudPlan": "Revisar el plan Cloud",
     "title": "Eliminar proyecto",
     "cannotUndo": "Esta acción no se puede deshacer.",
     "aboutToPrefix": "Estás a punto de eliminar ",
