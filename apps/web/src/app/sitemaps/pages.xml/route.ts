@@ -83,7 +83,7 @@ export async function GET() {
       ...entry,
       loc: absolute(SITE_URL + localizedHref(pathname, locale)),
       alternates: Object.fromEntries(
-        Object.entries(languageAlternates(pathname)).map(([lang, href]) => [lang, absolute(href)]),
+        Object.entries<string>(languageAlternates(pathname)).map(([lang, href]) => [lang, absolute(href)]),
       ),
     }));
   });
