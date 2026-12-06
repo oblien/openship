@@ -34,7 +34,7 @@ describe("dashboard home data boundary", () => {
     async (deployment) => {
       mocks.deployment.mockResolvedValue(deployment);
       const page = await DashboardHome();
-      expect(page.props).toEqual({ initialData: { projects: [] } });
+      expect(page.props).toEqual({ initialData: { projects: [] }, initialHour: expect.any(Number) });
       expect(mocks.home).toHaveBeenCalledWith("projects/home", { cache: "no-store" });
       expect(mocks.billing).not.toHaveBeenCalled();
     },

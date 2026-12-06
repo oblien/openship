@@ -62,7 +62,9 @@ const ProjectCard: React.FC<Props> = ({ project, updateAvailable, onChanged }) =
   const { showToast } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
   const status = getProjectStatus(project);
-  const fw = getFrameworkConfig(project.framework);
+  const stackLabel = project.framework === "unknown" && Number(project.serviceCount) > 0
+    ? t.projects.card.services
+    : getFrameworkConfig(project.framework).name;
 
   const isLocal = !!project.localPath;
   const hasRepo = !!(project.gitOwner && project.gitRepo);
@@ -143,8 +145,8 @@ const ProjectCard: React.FC<Props> = ({ project, updateAvailable, onChanged }) =
             has room, including when the Projects sidebar narrows a desktop list. */}
         <div className="hidden min-w-0 flex-1 items-center gap-3 whitespace-nowrap @xl/project-row:flex">
           {/* Stack */}
-          <span className="inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1.5 px-2 py-0.5 rounded-md bg-secondary text-xs th-text-body" title={fw.name}>
-            <span className="truncate">{fw.name}</span>
+          <span className="inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1.5 px-2 py-0.5 rounded-md bg-secondary text-xs th-text-body" title={stackLabel}>
+            <span className="truncate">{stackLabel}</span>
           </span>
 
           {/* App marker — catalog-installed (Convex, webmail, …) */}
