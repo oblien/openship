@@ -178,7 +178,9 @@ export function AppLogo({
   // Anything else that looks like an address is not a slug either: show the fallback
   // rather than asking simpleicons for a path it cannot serve.
   const slugImage = logoImageSource(slug);
-  const resolvedSlug = slug && /[:/]/.test(slug) ? undefined : (slug ?? cfg?.slug);
+  // A brand entry can alias a catalog slug to the mark simpleicons actually serves
+  // (alertmanager -> prometheus), so look the alias up before using the slug as-is.
+  const resolvedSlug = slug && /[:/]/.test(slug) ? undefined : slug ? (BRAND_LOGO[slug]?.slug ?? slug) : cfg?.slug;
   const url =
     src ??
     slugImage ??
