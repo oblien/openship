@@ -1,3 +1,4 @@
+import { observedAllSettled } from "@repo/core/diagnostics";
 import { GIT_PROVIDERS, DEFAULT_GIT_PROVIDER, gitProviderDefinition } from "@repo/core";
 import type { GitRepositorySummary } from "@repo/contracts";
 import { api, getApiErrorCode } from "./client";
@@ -49,14 +50,12 @@ async function namespacesFor(provider: string) {
 export async function authorizedGitNamespaces(): Promise<
   Array<{ provider: string; namespace: string }>
 > {
-  return (
-    await Promise.all(
-      GIT_PROVIDERS.map(async (definition) => {
-        return (await namespacesFor(definition.id)).map((namespace) => ({
-          provider: definition.id,
-          namespace,
-        }));
-      }),
-    )
-  ).flat();
+  const results = await observedAllSettled(
+    GIT_PROVIDERS.map(async ({ id }) => {
+      const namespaces = await namespacesFor(id);
+      return namespaces.map((namespace) => ({ provider: id, namespace }));
+    }),
+    "dashboard/lib/api/git",
+  );
+  return results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
 }

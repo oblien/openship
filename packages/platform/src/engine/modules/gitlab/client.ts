@@ -14,6 +14,7 @@ export interface GitLabProject {
   namespace: { full_path: string };
   description: string | null;
   default_branch: string | null;
+  marked_for_deletion_on?: string | null;
   visibility: string;
   web_url: string;
   ssh_url_to_repo?: string;

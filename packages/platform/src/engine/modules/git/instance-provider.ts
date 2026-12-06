@@ -116,13 +116,14 @@ export function createInstanceProvider(protocol: InstanceProtocol): GitProvider 
         );
       throw error;
     }
-    const { info, token } = connection;
-    if (!info.private) return { anonymous: true };
+    const { info, token, source } = connection;
+    // Self-managed instances can require sign-in for public repositories too.
+    if (!info.private && (!token || origin === definition.webBaseUrl)) return { anonymous: true };
     if (!token) throw connectionError();
     return {
       token,
       tokenRepositories: [ref.name],
-      ...(allowApiHostFallback ? { apiHostFallback: true } : {}),
+      ...(allowApiHostFallback && source === "cli" ? { apiHostFallback: true } : {}),
     };
   }
 

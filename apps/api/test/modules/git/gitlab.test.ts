@@ -46,7 +46,12 @@ it("verifies and encrypts a GitLab connection and uses it only for its workspace
     expect(init.redirect).toBe("error");
     const authenticated = new Headers(init.headers).get("Authorization") === `Bearer ${token}`;
     if (!authenticated) return Response.json({}, { status: 404 });
-    if (input.pathname === "/api/v4/projects") return Response.json([repo]);
+    if (input.pathname === "/api/v4/projects") {
+      return Response.json([repo, {
+        ...repo, id: 2, path: "retired", path_with_namespace: "acme/platform/retired",
+        marked_for_deletion_on: "2026-12-01",
+      }]);
+    }
     if (input.pathname === "/api/v4/projects/acme%2Fplatform%2Fwidgets") return Response.json(repo);
     throw new Error("Unexpected GitLab request");
   });
@@ -500,7 +505,7 @@ it("uses the host CLI only after operator consent, binds its account and never c
   }
 });
 
-it("isolates tokens, private clones and signed subgroup pushes across two GitLab instances", async () => {
+it("isolates tokens, protected clone access and signed subgroup pushes across two GitLab instances", async () => {
   const { organizationId, userId } = await seedOrg();
   const ctx = buildBackgroundContext({ organizationId, userId, label: "instances" });
   vi.stubGlobal("fetch", () => {
@@ -516,16 +521,18 @@ it("isolates tokens, private clones and signed subgroup pushes across two GitLab
   vi.spyOn(transport, "safeFetch").mockImplementation(async (input, options) => {
     const { origin, pathname } = new URL(input);
     expect(options?.headers?.Authorization).toBe("Bearer " + connections.get(origin));
+    // A self-managed instance may require sign-in for a public repository.
+    const instanceRepo = origin === "https://two.example" ? { ...repo, visibility: "public" } : repo;
     let result: unknown;
     if (pathname.endsWith("/hooks") && options?.method === "POST") {
       signingKeys.set(origin, JSON.parse(options.body!).signing_token.slice(6));
       result = { id: 12 };
     } else if (pathname.endsWith("/hooks")) result = [];
     else if (pathname.endsWith("/version")) result = { version };
-    else if (pathname.endsWith("/projects")) result = [repo];
+    else if (pathname.endsWith("/projects")) result = [instanceRepo];
     else if (pathname.endsWith("/repository/branches"))
       result = [{ name: "main", commit: { id: "abc" } }];
-    else if (pathname.endsWith(encodeURIComponent(repo.path_with_namespace))) result = repo;
+    else if (pathname.endsWith(encodeURIComponent(repo.path_with_namespace))) result = instanceRepo;
     else throw new Error("Unexpected GitLab path: " + pathname);
     return {
       ok: true,
@@ -575,6 +582,9 @@ it("isolates tokens, private clones and signed subgroup pushes across two GitLab
     expect(await adapter.resolveCloneCredentials({ ...clone, repoUrl: html_url })).toMatchObject({
       token: connections.get(origin),
     });
+    expect(await adapter.resolveCloneCredentials({
+      ...clone, buildStrategy: "server", allowApiHostFallback: true,
+    })).toEqual({ token: connections.get(origin), tokenRepositories: [ref.name] });
     await expect(
       adapter.resolveCloneCredentials({ ...clone, repoUrl: repo.web_url }),
     ).rejects.toMatchObject({ code: "GIT_CLONE_ORIGIN_INVALID" });

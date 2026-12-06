@@ -9,7 +9,9 @@ export const gitlabProvider = createInstanceProvider({
   definition: GITLAB_PROVIDER,
   async list(request, connection) {
     const rows = await allPages((page) => listGitLabProjects(request, page));
-    return rows.map((row) => summary(row, connection.source, connection.origin));
+    return rows
+      .filter((row) => !row.marked_for_deletion_on)
+      .map((row) => summary(row, connection.source, connection.origin));
   },
   async info(request, ref) {
     const row = await getGitLabProject(request, ref);

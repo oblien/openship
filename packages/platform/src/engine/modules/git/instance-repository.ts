@@ -59,6 +59,7 @@ export function connectRepository(
       info: await protocol.info(request, ref),
       request,
       token: connection.token,
+      source: connection.source,
     }),
     { anonymous: true, allowHostCli },
   );

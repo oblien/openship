@@ -127,5 +127,10 @@ With a signed-in GitHub CLI or a `GH_TOKEN` with public repository read access, 
 The test starts a loopback API with a disposable database, saves an encrypted test connection,
 and reads both the OpenShip GitHub badge demo and GitLab’s Helm chart repository through the SDK in self-hosted and Cloud modes. It also checks out the chart from its nested GitLab namespace using the deployment clone transport.
 
+### Self-managed push-to-deployment tests
 
-To exercise Gitea locally, set `OPENSHIP_TEST_GITEA_URL` and `OPENSHIP_TEST_GITEA_TOKEN` for a disposable HTTPS instance on loopback. Allow loopback webhook callbacks, trust its CA for Node and Git, and give the test token permission to create and delete its private test repository. Run `bun run --cwd apps/api test:live-source test/live/gitea.live.test.ts`. The test clones the repository, pushes a commit, receives Gitea’s signed callback and checks stack detection.
+Use disposable HTTPS instances on loopback and a local Docker deployment target with OpenShip Edge running. Set `OPENSHIP_TEST_GITEA_URL` and `OPENSHIP_TEST_GITEA_TOKEN`, or the corresponding `OPENSHIP_TEST_GITLAB_URL` and `OPENSHIP_TEST_GITLAB_TOKEN`. The test account must be able to create repositories, push commits, manage webhooks and delete its test repositories. Trust the fixture CA in both Node and Git.
+
+Enable local webhook callbacks on the test instances. For Gitea, enable `REQUIRE_SIGNIN_VIEW` to exercise public repositories that still require authentication. For a containerized GitLab, set `OPENSHIP_TEST_GITLAB_CALLBACK_HOST` to the address it uses to reach the host running the tests.
+
+Run `bun run --cwd apps/api test:live-source test/live/self-hosted-git.live.test.ts`. Each enabled case pushes a unique page, waits for the signed delivery to deploy that commit, and reads the page from the running container.
