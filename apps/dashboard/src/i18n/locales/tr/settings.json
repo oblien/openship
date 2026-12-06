@@ -855,13 +855,20 @@
       "edit": "Düzenle",
       "updated": "Kanal güncellendi",
       "sendTest": "Test gönder",
-      "testSent": "Test gönderildi"
+      "testSent": "Test gönderildi",
+      "connectX": "X'i bağla",
+      "reconnectX": "X'i yeniden bağla",
+      "xConnected": "X hesabı bağlandı. Teslimatı doğrulamak için test gönderin.",
+      "xCancelled": "X bağlantısı iptal edildi",
+      "xExpired": "X bağlantısının süresi doldu. Tekrar deneyin.",
+      "xFailed": "X bağlantısı başarısız oldu. Tekrar deneyin."
     },
     "describe": {
       "slackWebhook": "Slack webhook'u",
       "inApp": "Panel bildirim simgesi",
       "discordWebhook": "Discord web kancası",
-      "msteamsWebhook": "Microsoft Teams web kancası"
+      "msteamsWebhook": "Microsoft Teams web kancası",
+      "xNotConnected": "X hesabı bağlı değil"
     },
     "kinds": {
       "email": "E-posta",
@@ -870,7 +877,8 @@
       "telegram": "Telegram",
       "in_app": "Uygulama içi",
       "discord": "Discord",
-      "msteams": "Microsoft Teams"
+      "msteams": "Microsoft Teams",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Etiket (örn. Nöbetçi e-postası)",
@@ -899,7 +907,8 @@
       "signingSecret": "İmzalama sırrı",
       "secretHint": "Webhook imzalarını doğrulamak için bu sırrı şimdi kopyalayın. Yalnızca bir kez gösterilir.",
       "discordPlaceholder": "https://discord.com/api/webhooks/...",
-      "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/..."
+      "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
+      "xHint": "X gönderileri herkese açıktır. Kanalı kaydedin, ardından X hesabınızı bağlayın. Yalnızca başlıklar, proje adları ve bağlantılar paylaşılır; hata ayrıntıları veya günlükler asla paylaşılmaz."
     },
     "subscriptions": {
       "title": "Neler hakkında bildirim alınacak",

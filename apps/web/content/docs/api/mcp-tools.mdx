@@ -5,7 +5,7 @@ description: Generated tool descriptions, API mappings, availability, and intent
 
 This catalog is generated from the route metadata used by MCP discovery. Run `tools/list` against your instance for its current input schemas and the tools available to your credential. See [MCP setup](/docs/mcp), [protocol and arguments](/docs/api/mcp), and the [cluster/scaling workflow](/docs/guides/mcp-clusters-and-scaling).
 
-The current API has **580 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
+The current API has **581 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
 
 ## Tools
 
@@ -436,6 +436,7 @@ The current API has **580 unique tools**. Permission tags below describe the rou
 | `patch_notifications_channels_by_id`<br />`PATCH /api/notifications/channels/:id` | Update a notification channel. | `notifications:write` |
 | `post_notifications_channels`<br />`POST /api/notifications/channels` | Create a notification channel. | `notifications:write` |
 | `post_notifications_channels_by_id_test`<br />`POST /api/notifications/channels/:id/test` | Send a test delivery to a channel; marks it verified on success. | `notifications:write` |
+| `post_notifications_channels_by_id_x_authorize`<br />`POST /api/notifications/channels/:id/x/authorize` | Start connecting an X account to an X notification channel; returns the X consent URL for the user to open. | `notifications:write` |
 | `post_notifications_deliveries_by_id_seen`<br />`POST /api/notifications/deliveries/:id/seen` | Mark a notification delivery as seen. | `notifications:write` |
 | `put_notifications_defaults`<br />`PUT /api/notifications/defaults` | Set a workspace default notification destination and enabled state for an event category. Existing subscriptions and delivery policy still apply. | `notifications:admin` |
 | `put_notifications_subscriptions`<br />`PUT /api/notifications/subscriptions` | Create or update a notification subscription. | `notifications:write` |
@@ -1050,6 +1051,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/notices` | Operator status-notice push — internalAuth shared token |
 | `DELETE /api/notices/:id` | Operator status-notice deactivate — internalAuth shared token |
 | `GET /api/notices/all` | Operator notice listing (incl. inactive) — internalAuth shared token |
+| `GET /api/notifications/x/callback` | X OAuth client callback; single-use, expiring state bound to the channel row and PKCE are checked before tokens are stored |
 | `POST /api/permissions/create-team-org` | Membership, invitations and grants change account authority. Manage these in Settings → Team; MCP may inspect access but cannot mint or widen its own permissions. |
 | `POST /api/permissions/grants` | Membership, invitations and grants change account authority. Manage these in Settings → Team; MCP may inspect access but cannot mint or widen its own permissions. |
 | `PUT /api/permissions/grants` | Membership, invitations and grants change account authority. Manage these in Settings → Team; MCP may inspect access but cannot mint or widen its own permissions. |

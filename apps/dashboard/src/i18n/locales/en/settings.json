@@ -876,13 +876,20 @@
       "enabled": "Enabled",
       "disabled": "Disabled",
       "edit": "Edit",
-      "updated": "Channel updated"
+      "updated": "Channel updated",
+      "connectX": "Connect X",
+      "reconnectX": "Reconnect X",
+      "xConnected": "X account connected. Send a test to verify delivery.",
+      "xCancelled": "X connection cancelled",
+      "xExpired": "The X connection expired. Try again.",
+      "xFailed": "X connection failed. Try again."
     },
     "describe": {
       "slackWebhook": "Slack webhook",
       "discordWebhook": "Discord webhook",
       "msteamsWebhook": "Microsoft Teams webhook",
-      "inApp": "Dashboard bell icon"
+      "inApp": "Dashboard bell icon",
+      "xNotConnected": "X account not connected"
     },
     "kinds": {
       "email": "Email",
@@ -891,7 +898,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "In-app"
+      "in_app": "In-app",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Label (e.g. On-call email)",
@@ -920,7 +928,8 @@
       "saving": "Saving…",
       "editHint": "Leave credential fields blank to keep stored secrets. Destination changes require a new test to verify delivery.",
       "signingSecret": "Signing secret",
-      "secretHint": "Copy this secret now to verify webhook signatures. It is shown only once."
+      "secretHint": "Copy this secret now to verify webhook signatures. It is shown only once.",
+      "xHint": "Posts on X are public. Save the channel, then connect your X account. Only headlines, project names and links are posted, never error details or logs."
     },
     "subscriptions": {
       "title": "What to be notified about",

@@ -2694,6 +2694,12 @@
       "description": "Test the channel’s delivery configuration.",
       "route": "POST /api/notifications/channels/:id/test"
     },
+    "notifications.authorizeX": {
+      "page": "notifications",
+      "section": "Operations",
+      "description": "Start connecting an X account to an X channel; returns the X consent URL.",
+      "route": "POST /api/notifications/channels/:id/x/authorize"
+    },
     "notifications.removeChannel": {
       "page": "notifications",
       "section": "Operations",
@@ -4987,6 +4993,11 @@
       "page": "assistant",
       "availability": "Desktop, self-hosted, Cloud",
       "description": "Complete consent after validating PKCE, state, account and workspace."
+    },
+    "GET /api/notifications/x/callback": {
+      "page": "notifications",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Complete X account consent after validating single-use state and PKCE."
     },
     "POST /api/assistant/disable": {
       "page": "assistant",

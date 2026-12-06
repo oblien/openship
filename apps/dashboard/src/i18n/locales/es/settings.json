@@ -816,13 +816,20 @@
       "enabled": "Activado",
       "disabled": "Desactivado",
       "edit": "Editar",
-      "updated": "Canal actualizado"
+      "updated": "Canal actualizado",
+      "connectX": "Conectar X",
+      "reconnectX": "Reconectar X",
+      "xConnected": "Cuenta de X conectada. Envía una prueba para verificar la entrega.",
+      "xCancelled": "Conexión con X cancelada",
+      "xExpired": "La conexión con X caducó. Inténtalo de nuevo.",
+      "xFailed": "La conexión con X falló. Inténtalo de nuevo."
     },
     "describe": {
       "slackWebhook": "Webhook de Slack",
       "discordWebhook": "Webhook de Discord",
       "msteamsWebhook": "Webhook de Microsoft Teams",
-      "inApp": "Icono de campana del panel"
+      "inApp": "Icono de campana del panel",
+      "xNotConnected": "Cuenta de X no conectada"
     },
     "kinds": {
       "email": "Correo electrónico",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "En la app"
+      "in_app": "En la app",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Etiqueta (p. ej. Correo de guardia)",
@@ -860,7 +868,8 @@
       "secretHint": "Copia este secreto ahora para verificar las firmas del webhook. Solo se muestra una vez.",
       "noEmailTransport": "No hay ningún servidor de correo configurado en esta instancia, por lo que las notificaciones por correo no se entregarán.",
       "setUpSmtp": "Configurar SMTP →",
-      "otherAddress": "Otra dirección…"
+      "otherAddress": "Otra dirección…",
+      "xHint": "Las publicaciones en X son públicas. Guarda el canal y luego conecta tu cuenta de X. Solo se publican titulares, nombres de proyecto y enlaces, nunca detalles de errores ni logs."
     },
     "subscriptions": {
       "title": "Sobre qué recibir notificaciones",

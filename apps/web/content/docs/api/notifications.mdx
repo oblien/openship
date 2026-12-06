@@ -81,7 +81,7 @@ curl -X POST "$OPENSHIP_URL/api/notifications/channels" \
 <TypeTable
   type={{
     kind: {
-      type: '"email" | "webhook" | "in_app" | "slack" | "discord" | "msteams" | "telegram"',
+      type: '"email" | "webhook" | "in_app" | "slack" | "discord" | "msteams" | "telegram" | "x"',
       description: "The channel type. Any other value is rejected.",
       required: true,
     },
@@ -156,6 +156,21 @@ The `config` shape depends on `kind`:
   started it, so send the bot a message (or add it to your group) first. For the chat id, call
   `https://api.telegram.org/bot<token>/getUpdates` and read `result[].message.chat.id` — group ids
   are negative. Editing a Telegram channel without resending `botToken` keeps the stored one.
+</Callout>
+
+<Callout title="Connecting an X account" type="info">
+  An `x` channel is created with an empty `config`; tokens never come from the request. Call
+  `ship.notifications.authorizeX(channelId)` (`POST /api/notifications/channels/:id/x/authorize`)
+  and open the returned `authorizeUrl`. After the user approves, X redirects to
+  `/api/notifications/x/callback`, which checks the single-use, ten-minute state and the PKCE
+  verifier, stores the tokens encrypted and returns to Settings → Notifications. Responses report
+  `connected`, `username` and `accountId` only. Send a test to verify the channel.
+
+  The operator registers an X app with OAuth 2.0 enabled, read and write permission, and the
+  callback URL `<public API URL>/api/notifications/x/callback`, then sets `X_CLIENT_ID` (and
+  `X_CLIENT_SECRET` for a confidential "Web App" client). Posts are **public**: an X post carries
+  the headline, a short message, the project/service and its link, never error text, log
+  excerpts, commit SHAs or resource ids. X is never an organization default destination.
 </Callout>
 
 New channels start `enabled: true`. An `in_app` channel is `verified` immediately; every other kind starts
@@ -257,7 +272,7 @@ PUT /api/notifications/defaults
       required: true,
     },
     defaultChannelKind: {
-      type: '"email" | "webhook" | "in_app" | "slack" | "discord" | "msteams" | "telegram"',
+      type: '"email" | "webhook" | "in_app" | "slack" | "discord" | "msteams" | "telegram" | "x"',
       description: "Which channel kind the default routes to.",
       default: '"email"',
     },
@@ -320,7 +335,7 @@ means there are no older visible deliveries, or the cursor was removed by retent
 ## Errors
 
 <Callout title="400 — invalid channel or missing fields" type="warn">
-  The `kind` isn't one of `email`/`webhook`/`in_app`/`slack`/`discord`/`msteams`/`telegram`, `label`
+  The `kind` isn't one of `email`/`webhook`/`in_app`/`slack`/`discord`/`msteams`/`telegram`/`x`, `label`
   is missing, or the `config` failed its per-kind check (a malformed email, a non-`http(s)` webhook
   URL, a Slack URL that isn't `https://hooks.slack.com/...`, a Discord URL that isn't
   `https://discord.com/api/webhooks/...`, a Teams URL that isn't an https Workflow or
@@ -338,6 +353,8 @@ means there are no older visible deliveries, or the cursor was removed by retent
 
 {/* api-operations:start */}
 
+### Resource methods
+
 | Operation | SDK | REST API |
 | --- | --- | --- |
 | List supported notification categories and events. | `notifications.categories()` | `GET /api/notifications/categories`<br />`notifications:read` |
@@ -351,8 +368,15 @@ means there are no older visible deliveries, or the cursor was removed by retent
 | Count notifications the user has not seen. | `notifications.unseenCount()` | `GET /api/notifications/deliveries/unseen-count`<br />`notifications:read` |
 | Update channel configuration or rotate credentials. | `notifications.updateChannel(id, input)` | `PATCH /api/notifications/channels/:id`<br />`notifications:write` |
 | Test the channel’s delivery configuration. | `notifications.testChannel(id)` | `POST /api/notifications/channels/:id/test`<br />`notifications:write` |
+| Start connecting an X account to an X channel; returns the X consent URL. | `notifications.authorizeX(id)` | `POST /api/notifications/channels/:id/x/authorize`<br />`notifications:write` |
 | Remove a delivery channel. | `notifications.removeChannel(id)` | `DELETE /api/notifications/channels/:id`<br />`notifications:write` |
 | Remove a subscription. | `notifications.removeSubscription(id)` | `DELETE /api/notifications/subscriptions/:id`<br />`notifications:write` |
 | Mark the selected notifications seen. | `notifications.markSeen(id)` | `POST /api/notifications/deliveries/:id/seen`<br />`notifications:write` |
+
+### HTTP endpoints
+
+| Operation | SDK | REST API |
+| --- | --- | --- |
+| Complete X account consent after validating single-use state and PKCE. | HTTP only | `GET /api/notifications/x/callback`<br />`Handler authentication` · Desktop, self-hosted, Cloud |
 
 {/* api-operations:end */}

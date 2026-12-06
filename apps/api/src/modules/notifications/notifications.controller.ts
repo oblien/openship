@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { operationContext, operationData } from "../../lib/operation-context";
 import { param } from "../../lib/controller-helpers";
+import { finishXAuthorization } from "@repo/platform/engine/modules/notifications/notifications.service";
 const notifications = () => getPlatformKernel().notifications;
 export async function listCategories(c: Context) { return c.json(await operationData(c, notifications().categories(operationContext(c)))); }
 export async function listChannels(c: Context) { return c.json({ channels: await operationData(c, notifications().listChannels(operationContext(c))) }); }
@@ -16,6 +17,12 @@ export async function listDefaults(c: Context) { return c.json({ defaults: await
 export async function upsertDefault(c: Context) { return c.json({ default: await operationData(c, notifications().upsertDefault(operationContext(c), await c.req.json())) }); }
 export async function unseenCount(c: Context) { return c.json({ count: await operationData(c, notifications().unseenCount(operationContext(c))) }); }
 export async function markSeen(c: Context) { return c.json(await operationData(c, notifications().markSeen(operationContext(c), param(c, "id")))); }
+export async function authorizeXChannel(c: Context) { return c.json(await operationData(c, notifications().authorizeX(operationContext(c), param(c, "id")))); }
+export async function xCallback(c: Context) {
+  c.header("Cache-Control", "no-store");
+  c.header("Referrer-Policy", "no-referrer");
+  return c.redirect(await finishXAuthorization(c.req.query("state") ?? "", c.req.query("code"), c.req.query("error")), 302);
+}
 export async function testChannel(c: Context) {
   const result = await operationData(c, notifications().testChannel(operationContext(c), param(c, "id")));
   return c.json(result, result.ok ? 200 : 400);
