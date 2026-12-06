@@ -1,4 +1,5 @@
 "use client";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useState } from "react";
 import Link from "next/link";
 import {
@@ -24,6 +25,7 @@ export function ChatAssistantSettings({
   onChanged(): void;
   onConfigure?(): void;
 }) {
+  const { t } = useI18n();
   const mutation = useScopedMutation();
   const [editing, setEditing] = useState(false);
   async function disable() {
@@ -44,26 +46,29 @@ export function ChatAssistantSettings({
   const allowed = c.purpose !== "commands" && c.assistantAllowed;
   const canConnect = allowed && c.linked && c.enabled;
   return (
-    <section className="border-t border-border/40 pt-4" aria-label={`Assistant in ${c.name}`}>
+    <section
+      className="border-t border-border/40 pt-4"
+      aria-label={interpolate(t.chatApps.assistantInNamed, { name: c.name })}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Icon name="assistant" className="size-5 shrink-0 text-info" />
           <div>
-            <h4 className="text-sm font-medium">Your assistant</h4>
+            <h4 className="text-sm font-medium">{t.chatApps.yourAssistant}</h4>
             <p className="mt-1 text-xs text-muted-foreground">
               {!allowed
-                ? "Assistant is off in this bot’s settings."
+                ? t.chatApps.assistantIsOffInThisBotSSettings
                 : !c.linked
-                  ? "Link your account first, then connect your agent."
+                  ? t.chatApps.linkYourAccountFirstThenConnectYourAgent
                   : c.assistant
-                    ? `${ASSISTANT_PROVIDER_LABELS[c.assistant.provider]} · ${c.enabled ? "Connected" : "Bot paused"}`
-                    : "Optional · Use your own agent and approved Assistant access."}
+                    ? `${ASSISTANT_PROVIDER_LABELS[c.assistant.provider]} · ${c.enabled ? t.chatApps.connected : t.chatApps.botPaused}`
+                    : t.chatApps.optionalUseYourOwnAgentAndApprovedAssistantAccess}
             </p>
           </div>
         </div>
         {!allowed && canManage && onConfigure ? (
           <Button variant="secondary" size="sm" onClick={onConfigure}>
-            Bot settings
+            {t.chatApps.botSettings}
           </Button>
         ) : canConnect && !editing ? (
           <Button
@@ -72,7 +77,7 @@ export function ChatAssistantSettings({
             onClick={() => setEditing(true)}
             disabled={mutation.busy}
           >
-            {c.assistant ? "Change agent" : "Connect my assistant"}
+            {c.assistant ? t.chatApps.changeAgent : t.chatApps.connectMyAssistant}
             <Icon name="arrow-right" className="size-4" />
           </Button>
         ) : null}
@@ -103,7 +108,7 @@ export function ChatAssistantSettings({
           disabled={mutation.busy}
           onClick={disable}
         >
-          Disconnect my assistant
+          {t.chatApps.disconnectMyAssistant}
         </Button>
       )}
     </section>
@@ -119,10 +124,11 @@ function AgentChoice({
   onCancel(): void;
   onSaved(): void;
 }) {
+  const { t } = useI18n();
   const status = useScopedResource(assistantApi.status);
   return status.loading ? (
     <p role="status" className="text-sm text-muted-foreground">
-      Checking your assistant…
+      {t.chatApps.checkingYourAssistant}
     </p>
   ) : status.error ? (
     <div>
@@ -130,17 +136,18 @@ function AgentChoice({
         {status.error}
       </p>
       <Button variant="ghost" size="sm" onClick={status.refresh}>
-        Retry
+        {t.chatApps.retry}
       </Button>
     </div>
   ) : !status.data?.enabled ? (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-muted-foreground">
-        Enable your assistant and connect Claude Code or Codex first.
+        {t.chatApps.enableYourAssistantAndConnectClaudeCodeOrCodexFirst}
       </p>
       <Button asChild variant="secondary" size="sm">
         <Link href="/assistant">
-          Set up assistant <Icon name="arrow-up-right" />
+          {t.chatApps.setUpAssistant}
+          <Icon name="arrow-up-right" />
         </Link>
       </Button>
     </div>
@@ -158,6 +165,7 @@ function ConnectedAgentChoice({
   onCancel(): void;
   onSaved(): void;
 }) {
+  const { t } = useI18n();
   const providers = useScopedResource(assistantApi.providers);
   const mutation = useScopedMutation();
   const [selected, setSelected] = useState<AssistantProvider>(c.assistant?.provider ?? "codex");
@@ -181,7 +189,7 @@ function ConnectedAgentChoice({
     <div className="space-y-4">
       {providers.loading ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading your agents…
+          {t.chatApps.loadingYourAgents}
         </p>
       ) : providers.error ? (
         <div>
@@ -189,23 +197,23 @@ function ConnectedAgentChoice({
             {providers.error}
           </p>
           <Button variant="ghost" size="sm" onClick={providers.refresh}>
-            Retry
+            {t.chatApps.retry}
           </Button>
         </div>
       ) : !ready.length ? (
         <p className="text-sm text-muted-foreground">
-          Connect an agent in{" "}
+          {t.chatApps.connectAnAgentIn}{" "}
           <Link className="text-foreground underline underline-offset-4" href="/assistant">
-            Assistant → Your agents
+            {t.chatApps.assistantYourAgents}
           </Link>
-          , then return here.
+          {t.chatApps.thenReturnHere}
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
           <div
             className="inline-flex gap-1 rounded-xl bg-muted/50 p-1"
             role="group"
-            aria-label="Choose your agent"
+            aria-label={t.chatApps.chooseYourAgent}
           >
             {ready.map((p) => (
               <button
@@ -229,7 +237,7 @@ function ConnectedAgentChoice({
               value={model}
               onChange={setModel}
               options={[
-                { value: "", label: "Default model" },
+                { value: "", label: t.chatApps.defaultModel },
                 ...provider.models.map((m) => ({ value: m.id, label: m.label })),
               ]}
               variant="filled"
@@ -240,11 +248,11 @@ function ConnectedAgentChoice({
         </div>
       )}
       <p className="max-w-2xl text-xs leading-5 text-muted-foreground">
-        Uses your connected agent and the permissions you approved for Assistant. Deployment
-        commands keep their separate chat permissions.{" "}
+        {t.chatApps.assistantPermissionsDescription}{" "}
         {c.provider === "teams" || c.provider === "telegram"
-          ? "Replies are visible to others in this chat; use a private bot conversation for private app information."
-          : "Replies are private to you."}
+          ? t.chatApps
+              .repliesAreVisibleToOthersInThisChatUseAPrivateBotConversationForPrivateAppInform
+          : t.chatApps.repliesArePrivateToYou}
       </p>
       {mutation.error && (
         <p role="alert" className="text-sm text-danger">
@@ -259,17 +267,17 @@ function ConnectedAgentChoice({
           }
           onClick={save}
         >
-          Connect my assistant
+          {t.chatApps.connectMyAssistant}
           <Icon name="arrow-right" />
         </Button>
         <Button size="sm" variant="ghost" disabled={mutation.busy} onClick={onCancel}>
-          Cancel
+          {t.chatApps.cancel}
         </Button>
         <Link
           href="/settings?tab=assistant"
           className="ms-auto text-xs text-muted-foreground hover:text-foreground"
         >
-          Review assistant access ↗
+          {t.chatApps.reviewAssistantAccess}
         </Link>
       </div>
     </div>
