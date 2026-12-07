@@ -33,7 +33,13 @@ afterEach(() => {
 });
 
 function render(value: ApiPlan) {
-  act(() => root.render(<I18nProvider><PlanResources plan={value} /></I18nProvider>));
+  act(() =>
+    root.render(
+      <I18nProvider>
+        <PlanResources plan={value} />
+      </I18nProvider>,
+    ),
+  );
   return container.textContent ?? "";
 }
 
