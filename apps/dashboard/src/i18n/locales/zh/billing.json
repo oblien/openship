@@ -346,6 +346,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "免费邮箱",
+    "recipientsPerMonth": "每月 {count} 位收件人",
+    "mailboxOne": "{count} 个邮箱",
+    "mailboxesMany": "{count} 个邮箱",
+    "mailDomainOne": "{count} 个邮件域名",
+    "mailDomainsMany": "{count} 个邮件域名",
     "concurrentBuilds": "并发构建",
     "title": "了解 Cloud 用量",
     "credits": "Cloud 积分",

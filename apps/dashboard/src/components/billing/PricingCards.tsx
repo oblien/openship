@@ -58,6 +58,8 @@ export interface ApiPlan {
   annualCredits?: number | null;
   /** Namespace edge traffic allowance, supplied by the Cloud plan catalog. */
   edge?: { bandwidthGb: number | null };
+  /** Hosted mail included with the plan; the public pricing page shows the same block. */
+  includedMail?: { recipients: number; mailboxes: number; domains: number };
   /**
    * The tier's ceilings in CUSTOMER-FACING units, straight off the pricing
    * catalog — typed as the catalog's own `PlanLimits` so a limit added or

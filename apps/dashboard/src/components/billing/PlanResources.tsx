@@ -20,6 +20,35 @@ export function PlanCapacity({ plan, workspaceScoped = false, compact = false }:
   );
 }
 
+/** The mail a plan includes, laid out like the public pricing page's card. */
+export function PlanIncludedMail({ plan }: { plan: ApiPlan }) {
+  const { t, locale } = useI18n();
+  const copy = t.billing.resourcesGuide;
+  const mail = plan.includedMail;
+  if (!mail) return null;
+  return (
+    <div className="space-y-0.5 rounded-xl bg-success-bg px-3 py-2.5 text-sm text-success">
+      <p className="flex flex-wrap items-center gap-x-1.5 font-medium">
+        <Icon name="mail" className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>{copy.freeEmail}</span>
+        <span aria-hidden="true">·</span>
+        <span className="tabular-nums">
+          {interpolate(copy.recipientsPerMonth, { count: formatBillingNumber(mail.recipients, locale) })}
+        </span>
+      </p>
+      <p className="tabular-nums">
+        {interpolate(mail.mailboxes === 1 ? copy.mailboxOne : copy.mailboxesMany, {
+          count: formatBillingNumber(mail.mailboxes, locale),
+        })}
+        {" · "}
+        {interpolate(mail.domains === 1 ? copy.mailDomainOne : copy.mailDomainsMany, {
+          count: formatBillingNumber(mail.domains, locale),
+        })}
+      </p>
+    </div>
+  );
+}
+
 /** Compare concrete resources. Metering is explained once after the plans. */
 export function PlanResources({ plan, compact = false, workspaceScoped = false }: { plan: ApiPlan; compact?: boolean; workspaceScoped?: boolean }) {
   const { t, locale } = useI18n();
@@ -53,6 +82,7 @@ export function PlanResources({ plan, compact = false, workspaceScoped = false }
   return (
     <div className="space-y-4 py-4">
       <PlanCapacity plan={plan} workspaceScoped={workspaceScoped} />
+      <PlanIncludedMail plan={plan} />
       {facts.length > 0 && <dl className="space-y-2.5">
         {facts.map(({ label, value }) => (
           <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3">

@@ -346,6 +346,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "Correo gratis",
+    "recipientsPerMonth": "{count} destinatarios/mes",
+    "mailboxOne": "{count} buzón",
+    "mailboxesMany": "{count} buzones",
+    "mailDomainOne": "{count} dominio de correo",
+    "mailDomainsMany": "{count} dominios de correo",
     "concurrentBuilds": "Compilaciones simultáneas",
     "title": "Cómo funciona el uso de Cloud",
     "credits": "Créditos Cloud",

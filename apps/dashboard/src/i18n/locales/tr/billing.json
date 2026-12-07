@@ -346,6 +346,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "Ücretsiz e-posta",
+    "recipientsPerMonth": "Ayda {count} alıcı",
+    "mailboxOne": "{count} posta kutusu",
+    "mailboxesMany": "{count} posta kutusu",
+    "mailDomainOne": "{count} e-posta alan adı",
+    "mailDomainsMany": "{count} e-posta alan adı",
     "concurrentBuilds": "Eşzamanlı derlemeler",
     "title": "Cloud kullanımı nasıl hesaplanır?",
     "credits": "Cloud kredileri",
