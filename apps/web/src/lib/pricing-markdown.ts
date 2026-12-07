@@ -1,0 +1,68 @@
+import type { Copy } from "@/i18n/copy";
+import { faq } from "@/app/(site)/[locale]/(marketing)/pricing/_data";
+import { money, type CloudPricing } from "./pricing";
+import { SITE_URL } from "./sitemap-builder";
+
+/** Plain-text pricing for /pricing.md. Prices come only from the live Cloud catalog;
+ * when it is unavailable the file names no price and points to the pricing page. */
+export function pricingMarkdown(pricing: CloudPricing, copy: Copy): string {
+  const sections = [
+    `# OpenShip pricing\n\nURL: ${SITE_URL}/pricing`,
+    "OpenShip (openship.io) is the open-source deployment platform under Apache 2.0. It is not related to Openship (openship.org), an e-commerce order-routing app.",
+    "## Self-hosted\n\nFree. Run the full platform on your own servers under Apache 2.0, with no OpenShip subscription or per-seat fees. You pay your infrastructure provider directly.",
+  ];
+
+  if (pricing.available) {
+    const rows = pricing.tiers.map((plan) => {
+      const annual =
+        pricing.annual.enabled && plan.price.annual ? `${money(plan.price.annual)}/year` : "-";
+      return `| ${plan.name} | ${money(plan.price.monthly)}/month | ${annual} |`;
+    });
+    sections.push(
+      [
+        "## OpenShip Cloud",
+        "",
+        "Each subscription is one Cloud Space: CPU, RAM and storage shared by your projects and builds.",
+        "",
+        "| Plan | Monthly | Yearly |",
+        "| --- | --- | --- |",
+        ...rows,
+        "",
+        pricing.freeTier ? `A ${pricing.freeTier.name} tier is also available.` : null,
+        pricing.customTiers.length > 0
+          ? "Enterprise limits and pricing are agreed with sales."
+          : null,
+      ]
+        .filter((line): line is string => line !== null)
+        .join("\n"),
+    );
+  } else {
+    sections.push(`## OpenShip Cloud\n\nCurrent Cloud prices are listed at ${SITE_URL}/pricing.`);
+  }
+
+  if (pricing.management) {
+    const management = pricing.management;
+    sections.push(
+      [
+        "## Server management (your own servers, managed from OpenShip Cloud)",
+        "",
+        `- ${money(management.monthlyCents)}/month per workspace, including ${management.includedServers} servers.`,
+        `- ${money(management.extraServerMonthlyCents)}/month for each additional server.`,
+        management.includedWithCloud
+          ? `- Paid Cloud Spaces include basic management for ${management.includedServers} of your own servers.`
+          : null,
+      ]
+        .filter((line): line is string => line !== null)
+        .join("\n"),
+    );
+  }
+
+  sections.push(
+    "## Common questions\n\n" +
+      faq(pricing, copy)
+        .map(({ q, a }) => `### ${q}\n\n${a}`)
+        .join("\n\n"),
+  );
+
+  return `${sections.join("\n\n")}\n`;
+}
