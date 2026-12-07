@@ -11,11 +11,37 @@ export function isExpiredCheckout(error: unknown): boolean {
   return error instanceof OperationError && error.details?.checkoutExpired === true;
 }
 
+export function isSettledWorkspaceCheckout(checkout: { status: string; fulfilled: boolean }): boolean {
+  return checkout.status === "expired" || (checkout.status === "complete" && checkout.fulfilled);
+}
+
 export function workspaceCheckoutRequest(owner: CloudWorkspace, intent: CloudWorkspace["pendingCheckouts"][number]) {
   const request = oblienCheckoutInputSchema.parse(intent.request);
   if (!owner.namespace || request.namespace !== owner.namespace)
     throw new Error("Checkout namespace does not match its workspace");
   return request;
+}
+
+/** Called under the organization purchase lock. Read other spaces' receipts
+ * without changing or replaying them. An unconfirmed payment still owns its purchase. */
+export async function assertNoOtherSubscriptionCheckout(organizationId: string, workspaceId?: string | null) {
+  const billing = getOblienBillingApi();
+  for (const owner of await repos.cloudWorkspace.listByOrganization(organizationId)) {
+    if (owner.id === workspaceId) continue;
+    for (const intent of owner.pendingCheckouts) {
+      if (intent.request.kind !== "subscription") continue;
+      const request = workspaceCheckoutRequest(owner, intent);
+      if (intent.checkoutId) {
+        const { checkout } = await billing.getCheckout(request.namespace, intent.checkoutId);
+        if (isSettledWorkspaceCheckout(checkout)) continue;
+      }
+      throw new AppError(
+        "There is already an unfinished Cloud payment. Open Billing to review it before starting another purchase.",
+        409,
+        "CLOUD_ORGANIZATION_CHECKOUT_PENDING",
+      );
+    }
+  }
 }
 
 /** Call only under the billing lock. A lost create response is recovered with
@@ -37,7 +63,7 @@ export async function reconcileWorkspaceCheckouts(owner: CloudWorkspace) {
       }
     }
     const { checkout } = await billing.getCheckout(owner.namespace!, checkoutId);
-    if (checkout.status !== "expired" && !(checkout.status === "complete" && checkout.fulfilled)) {
+    if (!isSettledWorkspaceCheckout(checkout)) {
       pending.push({ ...intent, request, checkoutId });
     }
   }

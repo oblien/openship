@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   support: vi.fn(),
   monthlySupport: vi.fn(),
   checkout: vi.fn(),
+  checkoutStatus: vi.fn(),
   portal: vi.fn(),
   subscription: vi.fn(),
   cancel: vi.fn(),
@@ -14,22 +15,24 @@ const h = vi.hoisted(() => ({
   sync: vi.fn(),
   quota: vi.fn(),
   pending: new Map<string, unknown[]>(),
+  secondWorkspace: new Set<string>(),
   members: vi.fn(),
   env: { CLOUD_MODE: true, BILLING_ENABLED: true, BILLING_TOPUPS_ENABLED: true, REFERRALS_ENABLED: false, REFERRAL_NAMESPACE: "openship" },
 }));
 vi.mock("@repo/platform/engine/config/env", () => ({ env: h.env, runtimeTarget: { dashboard: "https://app.openship.io" } }));
 vi.mock("@repo/db", () => {
-  const workspace = (organizationId: string) => ({
-    id: `workspace-${organizationId}`, organizationId, namespace: `ns-${organizationId}`,
-    pendingCheckouts: h.pending.get(organizationId) ?? [],
+  const workspace = (organizationId: string, suffix = "") => ({
+    id: `workspace-${organizationId}${suffix}`, organizationId, namespace: `ns-${organizationId}${suffix}`,
+    pendingCheckouts: h.pending.get(organizationId + suffix) ?? [],
   });
-  return { repos: {
+  const workspaces = (org: string) => [workspace(org), ...(h.secondWorkspace.has(org) ? [workspace(org, "-other")] : [])];
+  return { withAdvisoryLock: async (_key: string, work: () => Promise<unknown>) => work(), repos: {
     organization: { findById: async (id: string) => ({ id }) },
     member: { listByOrganization: h.members },
     cloudWorkspace: {
-      listByOrganization: async (org: string) => [workspace(org)],
-      findByIdInOrganization: async (id: string, org: string) => id === workspace(org).id ? workspace(org) : undefined,
-      setPendingCheckouts: async (_id: string, org: string, value: unknown[]) => { h.pending.set(org, value); },
+      listByOrganization: async (org: string) => workspaces(org),
+      findByIdInOrganization: async (id: string, org: string) => workspaces(org).find(row => row.id === id),
+      setPendingCheckouts: async (id: string, _org: string, value: unknown[]) => { h.pending.set(id.slice("workspace-".length), value); },
     },
   } };
 });
@@ -44,7 +47,7 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
     cancelSubscription: h.cancel,
     resumeSubscription: h.resume,
     getSubscription: h.subscription,
-    getCheckout: async () => ({ checkout: { status: "open", fulfilled: false } }),
+    getCheckout: h.checkoutStatus,
     assertResellerSupport: h.support,
     assertMonthlyCapacitySupport: h.monthlySupport,
   }),
@@ -69,11 +72,13 @@ const subscription = {
 beforeEach(() => {
   vi.resetAllMocks();
   h.pending.clear();
+  h.secondWorkspace.clear();
   h.env.BILLING_ENABLED = true;
   h.env.BILLING_TOPUPS_ENABLED = true;
   h.env.REFERRALS_ENABLED = false;
   h.members.mockResolvedValue([{ userId: "owner" }, { userId: "buyer" }]);
-  h.namespace.mockImplementation(async (org) => `ns-${org}`);
+  h.namespace.mockImplementation(async (org, id) => `ns-${id?.slice("workspace-".length) ?? org}`);
+  h.checkoutStatus.mockResolvedValue({ checkout: { status: "open", fulfilled: false } });
   h.sync.mockImplementation(async (orgId) => {
     const namespace = `ns-${orgId}`;
     const { subscription: current } = await h.subscription(namespace);
@@ -93,6 +98,40 @@ beforeEach(() => {
   h.resume.mockImplementation(async (namespace) => ({ success: true, namespace, subscription: { ...subscription } }));
 });
 describe("Cloud customer checkout", () => {
+  it("admits only one concurrent checkout across two spaces in the same organization", async () => {
+    h.secondWorkspace.add("org-a");
+    const outcomes = await Promise.allSettled([
+      createCheckoutSession(ctx(), "starter", "monthly", "attempt-starter-001", "workspace-org-a"),
+      createCheckoutSession(ctx(), "starter", "monthly", "attempt-starter-002", "workspace-org-a-other"),
+    ]);
+    expect(outcomes.map(result => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(outcomes.find(result => result.status === "rejected")).toMatchObject({
+      reason: { code: "CLOUD_ORGANIZATION_CHECKOUT_PENDING" },
+    });
+    expect(h.checkout).toHaveBeenCalledOnce();
+    expect(h.namespace).toHaveBeenCalledOnce();
+  });
+
+  it("permits another space after provider-confirmed expiration without rewriting the old receipt", async () => {
+    h.secondWorkspace.add("org-a");
+    await createCheckoutSession(ctx(), "starter", "monthly", "attempt-starter-001", "workspace-org-a");
+    const first = h.pending.get("org-a");
+    h.checkoutStatus.mockResolvedValueOnce({ checkout: { status: "expired", fulfilled: false } });
+    await expect(createCheckoutSession(ctx(), "starter", "monthly", "attempt-starter-002", "workspace-org-a-other"))
+      .resolves.toHaveProperty("checkoutUrl");
+    expect(h.pending.get("org-a")).toEqual(first);
+  });
+
+  it("blocks a second purchase when the earlier payment status is unavailable", async () => {
+    h.secondWorkspace.add("org-a");
+    await createCheckoutSession(ctx(), "starter", "monthly", "attempt-starter-001", "workspace-org-a");
+    h.checkoutStatus.mockRejectedValueOnce(new Error("Provider unavailable"));
+    await expect(createCheckoutSession(ctx(), "starter", "monthly", "attempt-starter-002", "workspace-org-a-other"))
+      .rejects.toThrow("Provider unavailable");
+    expect(h.checkout).toHaveBeenCalledOnce();
+    expect(h.pending.get("org-a")).toHaveLength(1);
+  });
+
   it.each(["monthly", "annual"] as const)("binds verified buyer and workspace members to the normal %s referral checkout", async interval => {
     h.env.REFERRALS_ENABLED = true;
     await createCheckoutSession({ organizationId: "org-a", userId: "buyer" } as never, "starter", interval,

@@ -255,6 +255,16 @@ it("adds payment attention to the existing plan card without duplicating it", as
   expect(host.querySelectorAll('a[href^="/resources?pool=production"]')).toHaveLength(1);
   expect(host.querySelector('a[href="/resources?pool=production&tab=payment"]')).not.toBeNull();
 });
+it("does not show a charge or a pending-payment badge when the provider could not confirm payment status", async () => {
+  h.checkouts.mockResolvedValue({
+    items: [{ ...pendingPayment(), state: "unavailable", canResume: false, canCancel: false }],
+  });
+  await render();
+  const card = host.querySelector('a[href="/resources?pool=draft&tab=payment"]')!;
+  expect(card.textContent).toContain(baseDictionary.billing.pendingPayments.states.unavailable);
+  expect(card.textContent).not.toContain(baseDictionary.billing.hub.paymentPending);
+  expect(card.textContent).not.toContain("$47.00");
+});
 it("waits for unfinished-payment inventory before deciding an account is empty", async () => {
   let finish!: (value: { items: BillingPendingCheckout[] }) => void;
   h.checkouts.mockReturnValue(

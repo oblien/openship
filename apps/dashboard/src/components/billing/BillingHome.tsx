@@ -156,6 +156,7 @@ export function BillingPlanCards({
         const paymentRequired = Boolean(
           payment || subscriptionNeedsPayment(space.subscriptionStatus),
         );
+        const statusUnavailable = payment?.state === "unavailable";
         return (
           <PlanCard
             key={server.id}
@@ -170,7 +171,9 @@ export function BillingPlanCards({
             status={
               paymentRequired ? (
                 <span className="rounded-full bg-danger/10 px-2 py-1 text-xs text-danger">
-                  {t.billing.hub.paymentPending}
+                  {statusUnavailable
+                    ? t.billing.pendingPayments.states.unavailable
+                    : t.billing.hub.paymentPending}
                 </span>
               ) : (
                 <ManagedServerStatus workspace={space} />
@@ -184,7 +187,7 @@ export function BillingPlanCards({
                   })
             }
           >
-            {paymentRequired && (
+            {paymentRequired && !statusUnavailable && (
               <div className="space-y-1 rounded-xl bg-danger/10 p-3 text-sm text-danger">
                 <p className="font-medium">{t.billing.hub.paymentRequired}</p>
                 {payment && (
