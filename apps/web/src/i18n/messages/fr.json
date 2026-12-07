@@ -2944,7 +2944,10 @@
     "m1cnf92t": "Utiliser une VM existante",
     "m7xi513": "Choisir un nouveau forfait Cloud",
     "m1qf703d": "API e-mail incluse",
-    "mzhhs8b": "Utiliser une VM Cloud"
+    "mzhhs8b": "Utiliser une VM Cloud",
+    "m1dpwl1o": "Économisez {percent} %",
+    "m7h4316": "Économisez jusqu'à {percent} %",
+    "m63h1lr": "{price}/mois, facturé annuellement"
   },
   "ReleaseNotes": {
     "m1005a3f": "- l'assistant utilisé pour inventer un nom d'hôte à partir du nom du projet chaque fois qu'une étape n'avait pas choisi d'itinéraire, étiquetant les champs de port, prévisualisant les hôtes de sous-application monorepo et même câblant le bouton \"Visiter le site\" à un hôte qui n'existerait jamais. Il affiche désormais uniquement les hôtes que votre configuration nomme réellement et masque entièrement « Visiter le site » lorsque le déploiement n'a pas de domaine public.",

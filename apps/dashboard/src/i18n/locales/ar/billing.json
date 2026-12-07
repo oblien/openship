@@ -136,6 +136,9 @@
     "monthly": "شهري",
     "annual": "سنوي",
     "billedAnnually": "تُدفع سنوياً",
+    "saveAnnual": "وفّر {percent}%",
+    "saveAnnualUpTo": "وفّر حتى {percent}%",
+    "perMonthBilledYearly": "{price} شهريًا، تُدفع سنويًا",
     "comingSoon": "قريبًا",
     "annualTotal": "يتم تحصيل {price} سنوياً، يمكنك إلغاء التجديد في أي وقت"
   },

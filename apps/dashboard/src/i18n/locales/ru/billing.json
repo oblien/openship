@@ -137,6 +137,9 @@
     "monthly": "Ежемесячно",
     "annual": "Ежегодно",
     "billedAnnually": "Оплата за год",
+    "saveAnnual": "Экономия {percent}%",
+    "saveAnnualUpTo": "Экономия до {percent}%",
+    "perMonthBilledYearly": "{price}/мес., оплата за год",
     "annualTotal": "{price} в год, продление можно отменить в любое время"
   },
   "topups": {

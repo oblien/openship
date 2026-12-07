@@ -137,6 +137,9 @@
     "monthly": "按月",
     "annual": "按年",
     "billedAnnually": "按年计费",
+    "saveAnnual": "省 {percent}%",
+    "saveAnnualUpTo": "最多省 {percent}%",
+    "perMonthBilledYearly": "每月 {price}，按年付费",
     "annualTotal": "每年一次性收取 {price}，可随时取消续订"
   },
   "topups": {

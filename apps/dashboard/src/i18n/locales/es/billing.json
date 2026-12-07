@@ -137,6 +137,9 @@
     "monthly": "Mensual",
     "annual": "Anual",
     "billedAnnually": "Facturación anual",
+    "saveAnnual": "Ahorra un {percent} %",
+    "saveAnnualUpTo": "Ahorra hasta un {percent} %",
+    "perMonthBilledYearly": "{price}/mes, facturado anualmente",
     "annualTotal": "{price} facturados al año; cancela la renovación cuando quieras"
   },
   "topups": {

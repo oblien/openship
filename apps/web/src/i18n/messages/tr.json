@@ -2944,7 +2944,10 @@
     "m1cnf92t": "Mevcut sanal makineyi kullan",
     "m7xi513": "Yeni bir Cloud planı seç",
     "m1qf703d": "E-posta API’si dahil",
-    "mzhhs8b": "Cloud sanal makinesi kullan"
+    "mzhhs8b": "Cloud sanal makinesi kullan",
+    "m1dpwl1o": "%{percent} tasarruf",
+    "m7h4316": "%{percent}'e varan tasarruf",
+    "m63h1lr": "Aylık {price}, yıllık faturalandırılır"
   },
   "ReleaseNotes": {
     "m1005a3f": "- Sihirbaz, bir adımda herhangi bir rota seçilmediğinde proje adından bir ana bilgisayar adı icat etmek, bağlantı noktası alanlarını etiketlemek, monorepo alt uygulama ana bilgisayarlarının ön izlemesini yapmak ve hatta \"Siteyi Ziyaret Et\" düğmesini hiçbir zaman var olmayacak bir ana bilgisayara bağlamak için kullanılır. Artık yalnızca yapılandırmanızın gerçek adlarını gösteren ana bilgisayarları gösterir ve dağıtımın genel bir etki alanı olmadığında \"Siteyi Ziyaret Et\" seçeneğini tamamen gizler.",

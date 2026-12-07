@@ -13,13 +13,14 @@ export function CloudBilling({
   showHeadline,
   monthly,
   annual,
-  monthsFree,
+  annualBadge,
   children,
 }: {
   showHeadline: boolean;
   monthly: BillingView;
   annual?: BillingView;
-  monthsFree: number;
+  /** Finished "Save N%" text for the Yearly button, or null for no badge. */
+  annualBadge: string | null;
   children: ReactNode;
 }) {
   const copy = useCopy();
@@ -68,9 +69,7 @@ export function CloudBilling({
                     onClick={() => setInterval(value)}
                   >
                     {value === "monthly" ? copy("Monthly") : copy("Yearly")}
-                    {value === "annual" && monthsFree > 0 && (
-                      <span>{copy("{months} months free", { months: monthsFree })}</span>
-                    )}
+                    {value === "annual" && annualBadge && <span>{annualBadge}</span>}
                   </button>
                 ))}
               </div>

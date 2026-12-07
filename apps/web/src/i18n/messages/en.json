@@ -2944,7 +2944,10 @@
     "m1cnf92t": "Use an existing VM",
     "m7xi513": "Choose a new Cloud plan",
     "m1qf703d": "Email API included",
-    "mzhhs8b": "Use a Cloud VM"
+    "mzhhs8b": "Use a Cloud VM",
+    "m1dpwl1o": "Save {percent}%",
+    "m7h4316": "Save up to {percent}%",
+    "m63h1lr": "{price}/mo, billed yearly"
   },
   "ReleaseNotes": {
     "m1005a3f": "— the wizard used to invent a hostname from the project name whenever a step had no route chosen, labelling port fields, previewing monorepo sub-app hosts, and even wiring the \"Visit Site\" button to a host that would never exist. It now shows only hosts your config actually names, and hides \"Visit Site\" entirely when the deployment has no public domain.",
