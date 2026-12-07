@@ -1,5 +1,5 @@
 import { repos, type Deployment, type Project } from "@repo/db";
-import { deploymentBelongsToProject } from "@repo/core";
+import { canonicalRegistryDigest, deploymentBelongsToProject } from "@repo/core";
 import { activeDeploymentForProject } from "../../lib/active-deployment";
 import { isArtifactRef, usableRef } from "../../lib/container-ref";
 import { resolveRollbackWindow, type RollbackWindowProject } from "./release-retention";
@@ -8,6 +8,8 @@ import { artifactReferences, deploymentArtifacts, hasRetryableBuild } from "./de
 type RetentionProject = Pick<Project, "id" | "organizationId" | "activeDeploymentId"> & RollbackWindowProject;
 type ServiceArtifact = {
   imageRef: string | null;
+  /** Exact `repo@sha256:…` the service ran, when it was pulled from a registry. */
+  imageDigest?: string | null;
   containerId?: string | null;
   serviceId?: string;
   serviceName?: string | null;
@@ -30,6 +32,7 @@ export async function effectiveServiceArtifacts(
       ...row,
       serviceName: row.serviceName ?? previous?.serviceName ?? null,
       imageRef: row.imageRef ?? previous?.imageRef ?? null,
+      imageDigest: row.imageDigest ?? (!row.imageRef ? previous?.imageDigest : null),
     };
   });
 }
@@ -108,6 +111,17 @@ export async function retainedArtifactReferences(
       if (container) containers.add(container);
       if (isArtifactRef(container)) images.add(container!);
     }
+    // A pulled service records a mutable tag as its imageRef and the exact
+    // digest it ran separately. Retention reclaims by digest, so the digest
+    // needs the same protection as any other retained image reference.
+    for (const row of serviceRows) {
+      const digest = usableRef(row.imageDigest);
+      if (digest) images.add(digest);
+    }
+  }
+  for (const image of images) {
+    const canonical = canonicalRegistryDigest(image);
+    if (canonical) images.add(canonical);
   }
   return { images, containers, services };
 }

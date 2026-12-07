@@ -1,0 +1,7 @@
+{
+  "name": "@openship/webmail-native-assistant",
+  "private": true,
+  "dependencies": {
+    "mindwire": "file:./mindwire.tgz"
+  }
+}

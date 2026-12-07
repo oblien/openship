@@ -137,6 +137,9 @@
     "monthly": "按月",
     "annual": "按年",
     "billedAnnually": "按年计费",
+    "saveAnnual": "省 {percent}%",
+    "saveAnnualUpTo": "最多省 {percent}%",
+    "perMonthBilledYearly": "每月 {price}，按年付费",
     "annualTotal": "每年一次性收取 {price}，可随时取消续订"
   },
   "topups": {
@@ -346,6 +349,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "免费邮箱",
+    "recipientsPerMonth": "每月 {count} 位收件人",
+    "mailboxOne": "{count} 个邮箱",
+    "mailboxesMany": "{count} 个邮箱",
+    "mailDomainOne": "{count} 个邮件域名",
+    "mailDomainsMany": "{count} 个邮件域名",
     "concurrentBuilds": "并发构建",
     "title": "了解 Cloud 用量",
     "credits": "Cloud 积分",

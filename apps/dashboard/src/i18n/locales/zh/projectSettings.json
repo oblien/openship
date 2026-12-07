@@ -488,6 +488,9 @@
       "composeOther": "{count} 个 compose 服务",
       "both": "{subApps} 和 {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "编辑 Compose 文件和项目构建设置。更改将在下次部署时生效。"
+    },
     "runtime": {
       "title": "运行时配置",
       "description": "在此保存配置。更改将在下次部署时生效。",
@@ -1078,6 +1081,7 @@
       "publishFailed": "域名已保存，但部署未启动 — 请重新部署以进行发布。"
     },
     "edge": {
+      "staleUpstream": "边缘路由需要更新",
       "setUp": "设置边缘",
       "ready": "边缘就绪",
       "checking": "正在检查边缘…",
@@ -1294,7 +1298,7 @@
     "bannerSettings": "安全横幅设置",
     "hideBanners": "隐藏安全横幅",
     "showBanners": "显示安全横幅",
-    "bannerDescription": "在此浏览器和工作区的仪表板顶部显示应用和服务器的安全通知。检查与通知渠道单独控制。",
+    "bannerDescription": "在此浏览器和工作区的监控页面显示应用和服务器的安全通知。检查与通知渠道单独控制。",
     "manualReviewRequired": "需要审查",
     "manualReviewDescription": "阅读指导以判断此公告是否适用。仅在符合其条件时进行更改。",
     "manualReviewUnverified": "尚未验证是否适用。需要检查配置或应用，才能确认此应用是否受影响。",

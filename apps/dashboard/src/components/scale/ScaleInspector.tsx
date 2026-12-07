@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 import { memo, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -13,10 +14,8 @@ import {
   APPLICATION_TYPES,
   DATABASE_CATALOG,
   DATABASE_ENGINES,
-  DATABASE_MODES,
   MAX_INSTANCES,
   REGIONS,
-  RESOURCE_META,
   RESOURCE_CATALOG,
   connectionError,
   isClusterResource,
@@ -48,22 +47,28 @@ function ApplicationSettings({
   draft,
   onUpdateService,
 }: { service: ScaleService } & Pick<InspectorProps, "draft" | "onUpdateService">) {
+  const { t } = useI18n();
   const count = serviceInstances(draft, service.id).length;
   return (
     <>
-      <Section
-        title="Application"
-        description="Shared configuration for every instance. No runtime-specific behavior."
-      >
+      <Section title={t.scale.application} description={t.scale.applicationDescription}>
         <TextField
-          label="Application name"
+          label={t.scale.applicationName}
           value={service.name}
           onChange={(name) => onUpdateService({ ...service, name })}
         />
         <SelectField
-          label="Application type"
+          label={t.scale.applicationType}
           value={service.applicationType}
-          options={Object.entries(APPLICATION_TYPES).map(([value, label]) => ({ value, label }))}
+          options={Object.keys(APPLICATION_TYPES).map((value) => ({
+            value,
+            label:
+              value === "website"
+                ? t.scale.website
+                : value === "service"
+                  ? t.scale.httpService
+                  : "API",
+          }))}
           onChange={(applicationType) =>
             onUpdateService({
               ...service,
@@ -72,20 +77,17 @@ function ApplicationSettings({
           }
         />
       </Section>
-      <Section
-        title="Horizontal scaling"
-        description="Each instance is a separate node on the canvas. OpenShip Edge balances traffic directly across them."
-      >
+      <Section title={t.scale.horizontalScaling} description={t.scale.horizontalScalingDescription}>
         <NumberField
-          label={service.autoscale ? "Initial instances" : "Instances"}
+          label={service.autoscale ? t.scale.initialInstances : t.scale.instances}
           value={count}
           min={service.autoscale ? service.minReplicas : 1}
           max={service.autoscale ? service.maxReplicas : MAX_INSTANCES}
           onChange={(replicas) => onUpdateService(service, replicas)}
         />
         <ToggleField
-          label="Autoscaling policy"
-          description="Plan capacity based on CPU utilization."
+          label={t.scale.autoscalingPolicy}
+          description={t.scale.autoscalingDescription}
           checked={service.autoscale}
           onChange={(autoscale) =>
             onUpdateService(
@@ -99,7 +101,7 @@ function ApplicationSettings({
         {service.autoscale && (
           <>
             <NumberField
-              label="Minimum instances"
+              label={t.scale.minimumInstances}
               value={service.minReplicas}
               min={1}
               max={service.maxReplicas}
@@ -108,7 +110,7 @@ function ApplicationSettings({
               }
             />
             <NumberField
-              label="Maximum instances"
+              label={t.scale.maximumInstances}
               value={service.maxReplicas}
               min={service.minReplicas}
               max={MAX_INSTANCES}
@@ -117,22 +119,21 @@ function ApplicationSettings({
               }
             />
             <NumberField
-              label="Target CPU (%)"
+              label={t.scale.targetCpu}
               value={service.targetCpu}
               min={RESOURCE_CATALOG.service.limits.targetCpu.min}
               max={RESOURCE_CATALOG.service.limits.targetCpu.max}
               step={5}
               onChange={(targetCpu) => onUpdateService({ ...service, targetCpu })}
             />
-            <Note>Policy preview only. No autoscaler is running.</Note>
+            <Note>{t.scale.policyPreview}</Note>
           </>
         )}
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Connect each new instance to its gateways and databases. Keep application state outside
-          these instances.
+          {t.scale.connectInstancesHint}
         </p>
       </Section>
-      <Section title="Per-instance resources">
+      <Section title={t.scale.perInstanceResources}>
         <div className="grid grid-cols-2 gap-3">
           <SelectField
             label="vCPU"
@@ -144,7 +145,7 @@ function ApplicationSettings({
             onChange={(cpu) => onUpdateService({ ...service, cpu: Number(cpu) })}
           />
           <SelectField
-            label="Memory"
+            label={t.scale.memory}
             value={String(service.memory)}
             options={RESOURCE_CATALOG.service.limits.memory.map((memory) => ({
               value: String(memory),
@@ -154,7 +155,7 @@ function ApplicationSettings({
           />
         </div>
         <NumberField
-          label="Application port"
+          label={t.scale.applicationPort}
           value={service.port}
           min={1}
           max={65535}
@@ -171,6 +172,7 @@ function Configuration({
   onUpdate,
   onUpdateService,
 }: { resource: ScaleResource } & Pick<InspectorProps, "draft" | "onUpdate" | "onUpdateService">) {
+  const { t } = useI18n();
   const [showSlots, setShowSlots] = useState(false);
   const service =
     resource.kind === "service"
@@ -186,42 +188,54 @@ function Configuration({
       <Section
         title={
           resource.kind === "service"
-            ? "Instance placement"
+            ? t.scale.instancePlacement
             : database
               ? cluster
-                ? "Cluster"
-                : "Database"
-              : "General"
+                ? t.scale.cluster
+                : t.scale.database
+              : t.scale.general
         }
       >
         {database && (
           <>
             <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">Engine</span>
+              <span className="text-muted-foreground">{t.scale.engine}</span>
               <span className="text-foreground/80">{DATABASE_ENGINES[resource.kind]}</span>
             </div>
             <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">Deployment</span>
-              <span className="text-foreground/80">{DATABASE_MODES[resource.mode]}</span>
+              <span className="text-muted-foreground">{t.scale.deployment}</span>
+              <span className="text-foreground/80">
+                {resource.mode === "cluster" ? t.scale.cluster : t.scale.standalone}
+              </span>
             </div>
           </>
         )}
         {resource.kind !== "service" && (
           <TextField
-            label={cluster ? "Cluster name" : database ? "Database name" : "Resource name"}
+            label={
+              cluster ? t.scale.clusterName : database ? t.scale.databaseName : t.scale.resourceName
+            }
             value={resource.name}
             onChange={(name) => onUpdate({ ...resource, name })}
           />
         )}
         <SelectField
-          label={cluster ? "Default region" : "Region"}
+          label={cluster ? t.scale.defaultRegion : t.scale.region}
           value={resource.region}
-          options={REGIONS.map((region) => ({ value: region.id, label: region.name }))}
+          options={REGIONS.map((region) => ({
+            value: region.id,
+            label: {
+              "us-east-1": t.scale.virginiaUs,
+              "us-west-2": t.scale.oregonUs,
+              "eu-west-1": t.scale.dublinIreland,
+              "ap-southeast-1": t.scale.singapore,
+            }[region.id],
+          }))}
           onChange={(region) => onUpdate({ ...resource, region })}
         />
       </Section>
       {database && resource.mode === "standalone" && (
-        <Section title="Instance resources">
+        <Section title={t.scale.instanceResources}>
           <div className="grid grid-cols-2 gap-3">
             <SelectField
               label="vCPU"
@@ -232,7 +246,7 @@ function Configuration({
               onChange={(cpu) => onUpdate({ ...resource, cpu: Number(cpu) })}
             />
             <SelectField
-              label="Memory"
+              label={t.scale.memory}
               value={String(resource.memory)}
               options={DATABASE_CATALOG[resource.kind].deployments.standalone.limits.memory.map(
                 (memory) => ({
@@ -245,7 +259,7 @@ function Configuration({
           </div>
           {resource.kind === "postgres" && (
             <NumberField
-              label="Storage (GB)"
+              label={t.scale.storageGb}
               value={resource.storage}
               min={DATABASE_CATALOG.postgres.deployments.standalone.limits.storage.min}
               max={DATABASE_CATALOG.postgres.deployments.standalone.limits.storage.max}
@@ -256,55 +270,54 @@ function Configuration({
         </Section>
       )}
       {resource.kind === "edge" && (
-        <Section
-          title="OpenShip Edge"
-          description="Ingress, TLS, API routing, and load balancing for your applications."
-        >
+        <Section title="OpenShip Edge" description={t.scale.edgeDescription}>
           <ToggleField
-            label="TLS termination"
-            description="Terminate HTTPS at this gateway."
+            label={t.scale.tlsTermination}
+            description={t.scale.tlsTerminationDescription}
             checked={resource.tls}
             onChange={(tls) => onUpdate({ ...resource, tls })}
           />
           <SelectField
-            label="Balancing algorithm"
+            label={t.scale.balancingAlgorithm}
             value={resource.algorithm}
-            options={Object.entries(ALGORITHMS).map(([value, label]) => ({ value, label }))}
+            options={Object.keys(ALGORITHMS).map((value) => ({
+              value,
+              label:
+                value === "round-robin"
+                  ? t.scale.roundRobin
+                  : value === "least-connections"
+                    ? t.scale.leastConnections
+                    : t.scale.ipHash,
+            }))}
             onChange={(algorithm) =>
               onUpdate({ ...resource, algorithm: algorithm as keyof typeof ALGORITHMS })
             }
           />
           <TextField
-            label="Health check path"
+            label={t.scale.healthCheckPath}
             value={resource.healthPath}
             path
             onChange={(healthPath) => onUpdate({ ...resource, healthPath })}
           />
           <NumberField
-            label="Health check interval (seconds)"
+            label={t.scale.healthCheckInterval}
             value={resource.healthInterval}
             min={RESOURCE_CATALOG.edge.limits.healthInterval.min}
             max={RESOURCE_CATALOG.edge.limits.healthInterval.max}
             step={5}
             onChange={(healthInterval) => onUpdate({ ...resource, healthInterval })}
           />
-          <Note>
-            Connect this gateway directly to application instances or another OpenShip Edge. There
-            is no separate load balancer to provision.
-          </Note>
+          <Note>{t.scale.edgeConnectionHint}</Note>
         </Section>
       )}
       {cluster && resource.kind === "postgres" && (
-        <Section
-          title="Replication"
-          description="One writable primary with read replicas, not multi-primary or write sharding."
-        >
+        <Section title={t.scale.replication} description={t.scale.postgresReplicationDescription}>
           <div className="flex justify-between rounded-xl bg-muted/40 p-3 text-sm">
-            <span className="text-muted-foreground">Primary</span>
-            <span className="text-foreground/80">1 read / write</span>
+            <span className="text-muted-foreground">{t.scale.primary}</span>
+            <span className="text-foreground/80">{t.scale.oneReadWrite}</span>
           </div>
           <NumberField
-            label="Read replicas"
+            label={t.scale.readReplicas}
             value={resource.replicas}
             min={DATABASE_CATALOG.postgres.deployments.cluster.limits.replicas.min}
             max={DATABASE_CATALOG.postgres.deployments.cluster.limits.replicas.max}
@@ -313,36 +326,26 @@ function Configuration({
             }
           />
           <ToggleField
-            label="Plan automatic failover"
-            description={
-              resource.replicas
-                ? "Promote a replica if the primary fails."
-                : "Add a read replica to plan failover."
-            }
+            label={t.scale.planFailover}
+            description={resource.replicas ? t.scale.promoteReplica : t.scale.addReplicaForFailover}
             checked={resource.failover}
             disabled={!resource.replicas}
             onChange={(failover) => onUpdate({ ...resource, failover })}
           />
-          <Note>
-            Replication, read/write endpoints, and failover coordination require backend
-            orchestration.
-          </Note>
+          <Note>{t.scale.replicationOrchestrationHint}</Note>
         </Section>
       )}
       {cluster && resource.kind === "redis" && (
-        <Section
-          title="Shards & replicas"
-          description="Replicas are planned for every primary shard."
-        >
+        <Section title={t.scale.shardsAndReplicas} description={t.scale.replicasPlanned}>
           <NumberField
-            label="Primary shards"
+            label={t.scale.primaryShards}
             value={resource.shards}
             min={DATABASE_CATALOG.redis.deployments.cluster.limits.shards.min}
             max={DATABASE_CATALOG.redis.deployments.cluster.limits.shards.max}
             onChange={(shards) => onUpdate({ ...resource, shards })}
           />
           <SelectField
-            label="Replicas per shard"
+            label={t.scale.replicasPerShard}
             value={String(resource.replicasPerShard)}
             options={Array.from(
               {
@@ -356,7 +359,9 @@ function Configuration({
                   DATABASE_CATALOG.redis.deployments.cluster.limits.replicasPerShard.min + index;
                 return {
                   value: String(count),
-                  label: `${count} ${count === 1 ? "replica" : "replicas"}`,
+                  label: interpolate(count === 1 ? t.scale.replicaCount : t.scale.replicasCount, {
+                    count: String(count),
+                  }),
                 };
               },
             )}
@@ -364,23 +369,23 @@ function Configuration({
           />
           <div className="rounded-xl bg-muted/40 p-3">
             <p className="text-sm font-medium text-foreground/80">
-              {instanceCount(resource)} Redis nodes
+              {interpolate(t.scale.redisNodes, { count: String(instanceCount(resource)) })}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {resource.shards} primaries + {resource.shards * resource.replicasPerShard} replicas
+              {interpolate(t.scale.shardComposition, {
+                primaries: String(resource.shards),
+                replicas: String(resource.shards * resource.replicasPerShard),
+              })}
             </p>
           </div>
-          <Note>
-            At least 3 primary shards. A cluster-aware Redis client is required. The plan splits all
-            16,384 hash slots.
-          </Note>
+          <Note>{t.scale.redisClusterHint}</Note>
           <Button
             variant="ghost"
             className="w-full justify-between px-0"
             aria-expanded={showSlots}
             onClick={() => setShowSlots(!showSlots)}
           >
-            Slot allocation
+            {t.scale.slotAllocation}
             <UiIcon name="chevron-down" className={showSlots ? "rotate-180" : ""} />
           </Button>
           {showSlots && (
@@ -389,7 +394,9 @@ function Configuration({
                 .nodes.filter((node) => node.role === "primary")
                 .map((member) => (
                   <div key={member.id} className="flex justify-between py-2 text-xs">
-                    <span className="text-muted-foreground">Shard {member.shard}</span>
+                    <span className="text-muted-foreground">
+                      {interpolate(t.scale.shardNumber, { number: String(member.shard) })}
+                    </span>
                     <code className="text-foreground/70">
                       {clusterSlotRange(resource, member)?.start}–
                       {clusterSlotRange(resource, member)?.end}
@@ -414,6 +421,7 @@ function Connections({
   InspectorProps,
   "draft" | "onConnect" | "onSelect" | "onRemoveEdges"
 >) {
+  const { t } = useI18n();
   const [targetId, setTargetId] = useState("");
   const connections = draft.edges.filter(
     (edge) => edge.source === resource.id || edge.target === resource.id,
@@ -422,10 +430,7 @@ function Connections({
   const validTarget = targets.some((target) => target.id === targetId);
   return (
     <>
-      <Section
-        title="Connections"
-        description="Each connection belongs to these two nodes. Select one to edit its settings."
-      >
+      <Section title={t.scale.connections} description={t.scale.connectionsDescription}>
         {connections.length ? (
           <div className="divide-y divide-border/50">
             {connections.map((edge) => {
@@ -437,27 +442,36 @@ function Connections({
               return (
                 <div className="flex items-center gap-2 py-3" key={edge.id}>
                   {incoming ? (
-                    <UiIcon name="arrow-down-left" className="size-4 shrink-0 text-muted-foreground" />
+                    <UiIcon
+                      name="arrow-down-left"
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
                   ) : (
-                    <UiIcon name="arrow-up-right" className="size-4 shrink-0 text-muted-foreground" />
+                    <UiIcon
+                      name="arrow-up-right"
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
                   )}
                   <button
                     type="button"
                     className="min-w-0 flex-1 rounded text-start focus-visible:outline-2 focus-visible:outline-ring"
-                    aria-label={`Edit connection ${incoming ? "from" : "to"} ${other.name}`}
+                    aria-label={interpolate(
+                      incoming ? t.scale.editConnectionFrom : t.scale.editConnectionTo,
+                      { name: other.name },
+                    )}
                     onClick={() => onSelect({ type: "edge", id: edge.id })}
                   >
                     <p className="truncate text-sm text-foreground/80">{other.name}</p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      {incoming ? "Incoming" : "Outgoing"}
-                      {edge.enabled === false ? " · Disabled" : ""}
+                      {incoming ? t.scale.incoming : t.scale.outgoing}
+                      {edge.enabled === false ? t.scale.disabledSuffix : ""}
                     </p>
                   </button>
                   <Button
                     variant="ghost"
                     size="icon"
-                    title="Remove connection"
-                    aria-label={`Disconnect ${other.name}`}
+                    title={t.scale.removeConnection}
+                    aria-label={interpolate(t.scale.disconnectName, { name: other.name })}
                     onClick={() => onRemoveEdges([edge.id])}
                   >
                     <UiIcon name="unplug" />
@@ -467,13 +481,13 @@ function Connections({
             })}
           </div>
         ) : (
-          <p className="py-4 text-sm text-muted-foreground">No connections yet.</p>
+          <p className="py-4 text-sm text-muted-foreground">{t.scale.noConnections}</p>
         )}
       </Section>
       {resource.kind !== "postgres" && resource.kind !== "redis" && (
-        <Section title="Add a connection">
+        <Section title={t.scale.addConnection}>
           <SelectField
-            label="Destination"
+            label={t.scale.destination}
             value={validTarget ? targetId : ""}
             options={targets.map((target) => ({
               value: target.id,
@@ -491,11 +505,11 @@ function Connections({
             }}
           >
             <UiIcon name="plus" />
-            Connect
+            {t.scale.connect}
           </Button>
           {!targets.length && (
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Add a compatible destination to the canvas first.
+              {t.scale.addDestinationHint}
             </p>
           )}
         </Section>
@@ -505,6 +519,7 @@ function Connections({
 }
 
 function ResourceInspector({ resource, ...props }: InspectorProps & { resource: ScaleResource }) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<"configuration" | "connections">("configuration");
   const connections = props.draft.edges.filter(
     (edge) => edge.source === resource.id || edge.target === resource.id,
@@ -515,8 +530,8 @@ function ResourceInspector({ resource, ...props }: InspectorProps & { resource: 
     <>
       <Tabs
         tabs={[
-          { key: "configuration", label: "Configuration" },
-          { key: "connections", label: "Connections", count: connections },
+          { key: "configuration", label: t.scale.configuration },
+          { key: "connections", label: t.scale.connections, count: connections },
         ]}
         value={tab}
         onChange={setTab}
@@ -529,7 +544,7 @@ function ResourceInspector({ resource, ...props }: InspectorProps & { resource: 
             className="w-full justify-between"
             onClick={() => props.onOpenCluster?.(resource.id)}
           >
-            Open cluster
+            {t.scale.openCluster}
             <UiIcon name="arrow-up-right" />
           </Button>
         )}
@@ -545,7 +560,7 @@ function ResourceInspector({ resource, ...props }: InspectorProps & { resource: 
             onClick={() => props.onRemoveNodes([resource.id])}
           >
             <UiIcon name="trash" />
-            {resource.kind === "service" ? "Remove this instance" : "Remove resource"}
+            {resource.kind === "service" ? t.scale.removeInstance : t.scale.removeResource}
           </Button>
           {siblings.length > 1 && (
             <Button
@@ -554,7 +569,7 @@ function ResourceInspector({ resource, ...props }: InspectorProps & { resource: 
               onClick={() => props.onRemoveNodes(siblings.map((node) => node.id))}
             >
               <UiIcon name="trash" />
-              Remove application
+              {t.scale.removeApplication}
             </Button>
           )}
         </div>
@@ -564,6 +579,7 @@ function ResourceInspector({ resource, ...props }: InspectorProps & { resource: 
 }
 
 export default memo(function ScaleInspector(props: InspectorProps) {
+  const { t } = useI18n();
   const resource =
     props.selection?.type === "node"
       ? props.draft.nodes.find((node) => node.id === props.selection?.id)
@@ -573,7 +589,7 @@ export default memo(function ScaleInspector(props: InspectorProps) {
     <aside
       className="scale-resource-tone flex h-full min-h-0 min-w-0 flex-col overflow-hidden"
       data-kind={resource.kind}
-      aria-label="Resource configuration"
+      aria-label={t.scale.resourceConfiguration}
     >
       <div className="flex shrink-0 items-center gap-3 p-5">
         <div className="scale-resource-icon flex size-10 shrink-0 items-center justify-center rounded-xl">
@@ -583,10 +599,14 @@ export default memo(function ScaleInspector(props: InspectorProps) {
           <h2 className="truncate text-sm font-medium text-foreground">{resource.name}</h2>
           <p className="mt-1 text-xs text-muted-foreground">
             {resource.kind === "service"
-              ? "Application instance"
+              ? t.scale.applicationInstance
               : isClusterResource(resource)
-                ? `${DATABASE_ENGINES[resource.kind]} cluster`
-                : RESOURCE_META[resource.kind].title}
+                ? interpolate(t.scale.clusterKind, { name: DATABASE_ENGINES[resource.kind] })
+                : resource.kind === "edge"
+                  ? "OpenShip Edge"
+                  : resource.kind === "postgres"
+                    ? t.scale.postgresDatabase
+                    : t.scale.redisDatabase}
           </p>
         </div>
         <div className="flex shrink-0 items-center">
@@ -595,8 +615,8 @@ export default memo(function ScaleInspector(props: InspectorProps) {
               variant="ghost"
               size="icon"
               onClick={props.onMinimize}
-              aria-label="Minimize inspector"
-              title="Minimize panel (Esc)"
+              aria-label={t.scale.minimizeInspector}
+              title={t.scale.minimizePanel}
             >
               <UiIcon name="chevron-up" />
             </Button>
@@ -605,8 +625,8 @@ export default memo(function ScaleInspector(props: InspectorProps) {
             variant="ghost"
             size="icon"
             onClick={props.onClose}
-            aria-label="Close inspector"
-            title="Close panel"
+            aria-label={t.scale.closeInspector}
+            title={t.scale.closePanel}
           >
             <UiIcon name="close" />
           </Button>

@@ -8,6 +8,7 @@ import {
 } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/components/i18n-provider";
 import { parseToolOutput } from "./tool-output";
 import { assistantToolName } from "./tool-presentation";
 
@@ -47,21 +48,21 @@ export function AssistantAccessRequest({
   accessChanged?: boolean;
   onReview(request: PermissionAccessRequest): void;
 }) {
+  const { t } = useI18n();
+  const c = t.assistant.accessRequest;
   return (
     <div
       className="rounded-2xl bg-card p-5"
       role="group"
-      aria-label={accessChanged ? "Previous access request" : "Access requested"}
+      aria-label={accessChanged ? c.previousRequest : c.requested}
     >
       <div className="mb-3 flex items-center gap-2 text-sm font-medium">
         <Icon name="shield" className="size-4 text-muted-foreground" />
-        {accessChanged ? "Access has changed" : "Access requested"}
+        {accessChanged ? c.changed : c.requested}
       </div>
       <AccessRequestSummary request={request} />
       {accessChanged ? (
-        <p className="mt-4 text-sm text-muted-foreground">
-          This request belongs to the previous permissions. Continue below with your current access.
-        </p>
+        <p className="mt-4 text-sm text-muted-foreground">{c.previousPermissions}</p>
       ) : (
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button
@@ -70,10 +71,10 @@ export function AssistantAccessRequest({
             disabled={disabled}
             onClick={() => onReview(request)}
           >
-            Review permissions
+            {c.reviewPermissions}
             <Icon name="arrow-right" />
           </Button>
-          <span className="text-xs text-muted-foreground">Nothing changes until you save.</span>
+          <span className="text-xs text-muted-foreground">{c.saveNotice}</span>
         </div>
       )}
     </div>

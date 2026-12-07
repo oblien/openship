@@ -24,9 +24,16 @@
 import type { Database } from 'bun:sqlite';
 
 const STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS sending_domain (
+    domain TEXT PRIMARY KEY, namespace TEXT NOT NULL, key_id TEXT NOT NULL, secret BLOB NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS mail_assistant_connection (
     mailbox_id TEXT PRIMARY KEY, agent TEXT NOT NULL, name TEXT NOT NULL,
     model TEXT, custom_provider TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS mail_assistant_provider (
+    mailbox_id TEXT PRIMARY KEY REFERENCES mail_assistant_connection(mailbox_id) ON DELETE CASCADE,
+    secret BLOB NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS mail_instance (id TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS mail_grant (

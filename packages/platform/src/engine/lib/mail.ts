@@ -2,16 +2,18 @@ import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostic
 import { createHash, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import nodemailer, { type Transporter } from "nodemailer";
+import { z } from "zod";
 import { env } from "../config/env";
 import { isSaasDeployment } from "../config/saas-deployment";
-import { safeErrorMessage, withTimeout } from "@repo/core";
+import { safeErrorMessage, SUPPORT_EMAIL, withTimeout } from "@repo/core";
+import { MAIL_SEND_PATH, type MailSendRequest } from "@repo/contracts/managed-mail";
 import { repos } from "@repo/db";
 import { cloudClient } from "./cloud/client";
 import { decrypt } from "./encryption";
 import { isSmtpAuthFailure } from "../modules/mail/smtp-auth-error";
 
 /**
- * Configured Cloud deployments send system mail through the Oblien SDK.
+ * Cloud system mail uses the configured mail plan or the platform's Oblien registration.
  * SMTP deployments try these sources in order for "auto":
  *
  *   1. Operator-configured instance SMTP (`instance_settings.smtp*`, set in
@@ -32,6 +34,8 @@ export type SendMailOptions = {
   subject: string;
   html: string;
   text?: string;
+  /** Cloud customer welcomes use the Support mailbox as their From address. */
+  sender?: "support";
   /** Validated by the caller; never used as the SMTP envelope sender. */
   replyTo?: string;
   /** Stable identity for durable deliveries retried after a process restart. */
@@ -75,6 +79,10 @@ const envTransport: Transporter | null = envSmtpConfigured
   : null;
 
 const cloudMailConfigured = !!(env.CLOUD_MODE && env.OBLIEN_CLIENT_ID && env.OBLIEN_CLIENT_SECRET);
+const submittedReceipt = z.object({
+  id: z.string().min(1),
+  state: z.enum(["queued", "dispatching", "accepted", "delayed", "delivered"]),
+});
 
 // ─── Platform transport (cached briefly per serverId) ────────────────────────
 
@@ -401,32 +409,42 @@ async function sendCloudSystemMail(opts: SendMailOptions): Promise<boolean> {
   if (!cloudMailConfigured) {
     errorDiagnostics.warn(
       "platform/engine/lib/mail",
-      "[mail] Cloud email requires CLOUD_MODE and the existing Oblien owner credentials",
+      "[mail] Cloud email requires Cloud mode and configured Oblien provider credentials",
     );
     return false;
   }
-  const { getOblienClient } = await import("./oblien-client");
   // A lost response can follow acceptance. Outbox retries must use the same
   // provider key and must never fall through to another transport.
   const idempotencyKey = opts.messageId
     ? createHash("sha256").update(opts.messageId).digest("hex")
     : randomUUID();
-  const receipt = await getOblienClient().mail.messages.send(
-    "openship",
-    {
-      from: "noreply@openship.io",
-      to: [opts.to],
-      subject: opts.subject,
-      ...(opts.html ? { html: opts.html } : {}),
-      ...(opts.text ? { text: opts.text } : {}),
-      ...(opts.replyTo ? { replyTo: [opts.replyTo] } : {}),
-    },
-    { idempotencyKey },
-  );
-  if (
-    !receipt?.id ||
-    !["queued", "dispatching", "accepted", "delayed", "delivered"].includes(receipt.state)
-  ) {
+  const message = {
+    from: opts.sender === "support" ? SUPPORT_EMAIL : "noreply@openship.io",
+    to: [opts.to],
+    subject: opts.subject,
+    ...(opts.html ? { html: opts.html } : {}),
+    ...(opts.text ? { text: opts.text } : {}),
+    ...(opts.replyTo ? { replyTo: [opts.replyTo] } : {}),
+  } satisfies Omit<MailSendRequest, "idempotencyKey">;
+  let receipt: unknown;
+  if (env.OPENSHIP_SYSTEM_MAIL_API_KEY) {
+    const response = await fetch(`http://127.0.0.1:${env.PORT}/api${MAIL_SEND_PATH}`, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+      headers: {
+        authorization: `Bearer ${env.OPENSHIP_SYSTEM_MAIL_API_KEY}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ ...message, idempotencyKey }),
+    });
+    if (response.status !== 202) throw new Error(`Cloud email submission returned HTTP ${response.status}`);
+    receipt = await response.json();
+  } else {
+    const { getOblienClient } = await import("./oblien-client");
+    receipt = await getOblienClient().mail.messages.send("openship", message, { idempotencyKey });
+  }
+  if (!submittedReceipt.safeParse(receipt).success) {
     throw new Error("Cloud email submission could not be confirmed");
   }
   return true;

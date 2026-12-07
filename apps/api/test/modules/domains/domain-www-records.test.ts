@@ -63,7 +63,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   platformTarget = "local";
   managed.workspace.mockResolvedValue({ workspaceId: null });
-  managed.selected.mockResolvedValue({ workspace: null });
+  managed.selected.mockResolvedValue({ workspace: null, server: { purpose: "deployment" } });
   cloudVerifyDomain.mockResolvedValue({
     requiredRecords: { cname: { target: "edge.opsh.io" } },
   });
@@ -118,14 +118,14 @@ describe("previewRecords — self-hosted", () => {
 describe("previewRecords — cloud", () => {
   it("returns the apex CNAME + ownership TXT when www is off", async () => {
     platformTarget = "cloud";
-    const { mode, records } = await previewRecords("freshs.hekai.org", "org_1", false, "ssh-server");
+    const { mode, records } = await previewRecords("freshs.hekai.org");
     expect(mode).toBe("cloud");
     expect(records.map((r) => r.type)).toEqual(["CNAME", "TXT"]);
   });
 
   it("adds a CNAME AND its own TXT for www (the shared edge verifies each name)", async () => {
     platformTarget = "cloud";
-    const { records } = await previewRecords("freshs.hekai.org", "org_1", true, "ssh-server");
+    const { records } = await previewRecords("freshs.hekai.org", undefined, true);
     expect(records.map((r) => r.type)).toEqual(["CNAME", "TXT", "CNAME", "TXT"]);
     expect(records[2]).toMatchObject({ name: "www.freshs.hekai.org", value: "edge.opsh.io" });
     expect(records[3]).toMatchObject({
@@ -153,6 +153,20 @@ describe("previewRecords — cloud", () => {
     expect(result.records.map(({ type, name }) => [type, name])).toEqual([
       ["CNAME", "hekai.org"], ["TXT", "_opsh.hekai.org"], ["CNAME", "www.hekai.org"],
     ]);
+  });
+
+  it("shows the selected connected server and each hostname's own proof in Cloud", async () => {
+    platformTarget = "cloud";
+    resolveSelectedServerHost.mockResolvedValue("93.184.216.34");
+    const result = await previewRecords("hekai.org", "org_1", true, "ssh-server");
+    expect(result.mode).toBe("selfhosted");
+    expect(result.records.map(({ type, name }) => [type, name])).toEqual([
+      ["A", "hekai.org"], ["TXT", "_openship-challenge.hekai.org"],
+      ["A", "www.hekai.org"], ["TXT", "_openship-challenge.www.hekai.org"],
+    ]);
+    expect(result.records[1]!.value).not.toBe(result.records[3]!.value);
+    expect(managed.verify).not.toHaveBeenCalled();
+    expect(cloudVerifyDomain).not.toHaveBeenCalled();
   });
 });
 

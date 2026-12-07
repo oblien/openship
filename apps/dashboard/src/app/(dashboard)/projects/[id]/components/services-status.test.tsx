@@ -11,6 +11,7 @@ import { ServicesTab } from "./ServicesTab";
 const mocks = vi.hoisted(() => ({
   containers: vi.fn(),
   refresh: vi.fn(),
+  loadRuntimeRoles: vi.fn(),
   push: vi.fn(),
   toast: vi.fn(),
   terminalMount: vi.fn(),
@@ -57,6 +58,7 @@ vi.mock("@/components/terminal/ServiceTerminal", () => ({
 vi.mock("./services/AddServiceModal", () => ({ AddServiceModal: () => null }));
 vi.mock("./services/ProjectApplicationPanel", () => ({ ProjectApplicationPanel: () => <div>Application environment</div> }));
 vi.mock("@/components/services/RuntimeRoles", () => ({ RuntimeRolesCard: () => null }));
+vi.mock("@/lib/api/project-runtime", () => ({ loadRuntimeRoles: mocks.loadRuntimeRoles }));
 vi.mock("./services/LinkedAppsCard", () => ({ LinkedAppsCard: () => null }));
 vi.mock("./services/ServiceSettingsForm", () => ({ ServiceSettingsForm: () => null }));
 vi.mock("./UseInProjectModal", () => ({ UseInProjectModal: () => null }));
@@ -146,6 +148,7 @@ beforeEach(() => {
   mocks.context.projectData.framework = "nextjs";
   mocks.context.servicesData.services = [service];
   mocks.refresh.mockResolvedValue(undefined);
+  mocks.loadRuntimeRoles.mockResolvedValue({ data: { deploymentId: "deployment-a", roles: [], error: null } });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -172,7 +175,7 @@ async function render(view: "list" | "detail" | "application" = "list", tab = "o
 }
 function button(label: string) {
   return [...host.querySelectorAll("button")].find(
-    (element) => element.textContent?.trim() === label,
+    (element) => (element.getAttribute("aria-label") ?? element.textContent?.trim()) === label,
   );
 }
 async function click(label: string) {
@@ -251,6 +254,7 @@ describe("service runtime status", () => {
     const next = deferred();
     mocks.containers.mockReturnValueOnce(next.promise);
     await click(labels.refresh);
+    expect(mocks.loadRuntimeRoles).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain("Running");
     expect(host.textContent).not.toContain(checking);
     await act(async () => next.resolve(response("stopped")));

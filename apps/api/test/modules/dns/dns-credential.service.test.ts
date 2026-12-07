@@ -319,6 +319,18 @@ describe("planRecords", () => {
     expect(provider.upsertRecord).not.toHaveBeenCalled();
   });
 
+  it("adds sender verification and SPF at the zone apex without repointing other TXT records", async () => {
+    const domain = "example.com";
+    const proof = { type: "TXT", name: domain, content: "verification=ours", append: true } as const;
+    const spf = { type: "TXT", name: domain, content: "v=spf1 include:sender.test ~all" } as const;
+    const unrelated = rec({ type: "TXT", name: domain, content: "verification=another-service" });
+    provider.listRecords.mockResolvedValue([unrelated]);
+    expect((await planRecords("org_1", domain, [proof, spf])).records.map(r => r.action)).toEqual(["create", "create"]);
+    provider.listRecords.mockResolvedValue([unrelated, rec({ type: "TXT", name: domain, content: '"v=spf1 mx -all"', comment: null })]);
+    expect((await provisionRecords("org_1", domain, [spf])).records).toMatchObject([{ action: "conflict" }]);
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
+  });
+
   it("classifies an empty zone as create — nothing is there yet", async () => {
     provider.listRecords.mockResolvedValue([]);
     const out = await plan1();
@@ -332,6 +344,15 @@ describe("planRecords", () => {
     const out = await plan1();
     expect(out.records[0]?.action).toBe("in-sync");
     expect(out.records[0]?.current).toBe("192.0.2.1");
+  });
+
+  it("turns off proxying on a mail host even when its address already matches", async () => {
+    const input = [{ type: "AAAA" as const, name: "mail.example.com", content: "2001:db8::1", proxied: false }];
+    provider.listRecords.mockResolvedValue([rec({ ...input[0], proxied: true })]);
+    expect((await planRecords("org_1", "example.com", input)).records[0]?.action).toBe("update");
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
+    expect((await provisionRecords("org_1", "example.com", input)).provisioned).toBe(true);
+    expect(provider.upsertRecord).toHaveBeenCalled();
   });
 
   it("classifies our own stale record as update — safe to rewrite in place", async () => {

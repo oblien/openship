@@ -286,9 +286,9 @@ export interface DnsRecords {
   aaaa?: DnsRecord;
   // Required for mail delivery
   mx: DnsRecord;
-  spf: DnsRecord;
-  dkim: DnsRecord;
-  dmarc: DnsRecord;
+  spf?: DnsRecord;
+  dkim?: DnsRecord;
+  dmarc?: DnsRecord;
   /**
    * Extra records beyond the fixed set — e.g. the outbound-relay send-hop
    * records (SES DKIM CNAMEs + MAIL FROM). Rendered after the standard records.

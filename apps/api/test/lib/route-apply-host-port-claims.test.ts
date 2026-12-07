@@ -175,6 +175,7 @@ describe("live route host-port recovery (#915)", () => {
       await reconcileProjectRoutes(project, options);
 
       expect(options.registerRoute).toHaveBeenCalledTimes(2);
+      expect(options.registerRoute).not.toHaveBeenCalledWith(expect.objectContaining({ controlPlaneDashboard: true }));
       expect(options.runtime.getContainerInfo).toHaveBeenCalledExactlyOnceWith("container_api");
       for (const claims of claimsAtRegistration) {
         expect(claims).toContainEqual(expect.objectContaining({ ...owner, id: quarantined.id }));
@@ -411,6 +412,7 @@ describe("control-plane dashboard route recovery (#1019)", () => {
     await reconcileProjectRoutes(selfApp, options);
 
     expect(options.registerRoute).toHaveBeenCalledTimes(2);
+    expect(options.registerRoute).toHaveBeenCalledWith(expect.objectContaining({ controlPlaneDashboard: true }));
     expect(await repos.hostPortClaim.listHostPortClaims(localTarget.targetKey)).toEqual([
       expect.objectContaining({
         projectId: selfApp.id,

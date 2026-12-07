@@ -1,5 +1,6 @@
 import { serverSecurityResources } from "./server-security.operations";
 import { assertManagementAccess } from "../billing/management.service";
+import { dedicatedMailInstallerBinding } from "../managed-mail/installer-binding";
 import { verifyCustomerSshConnection } from "../../lib/customer-ssh";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
@@ -214,10 +215,14 @@ async function probeReachability(ctx: ExecutionContext, id: string) {
 
 /** POST /servers - create a new server */
 async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
-  if (!env.CLOUD_MODE) return createConnectedServer(ctx, body);
+  if (!env.CLOUD_MODE) {
+    if (!body.sshHostFingerprint) return createConnectedServer(ctx, body);
+    const { hostKey } = await verifyCustomerSshConnection(body, "deployment", body.sshHostFingerprint);
+    return createConnectedServer(ctx, body, hostKey);
+  }
   return withServerInventoryLock(ctx.organizationId, async () => {
     await assertManagementAccess(ctx.organizationId);
-    const { settings, hostKey } = await verifyCustomerSshConnection(body);
+    const { settings, hostKey } = await verifyCustomerSshConnection(body, "deployment", body.sshHostFingerprint);
     return createConnectedServer(ctx, { ...body, ...settings }, hostKey);
   });
 }
@@ -278,7 +283,8 @@ async function createConnectedServer(ctx: ExecutionContext, body: CreateServerIn
 
   assertNativeSshSettings(body);
   await assertOperatorSshAccess(body, ctx.organizationId);
-  const server = await repos.server.create({
+  const registration = {
+    ...(body.sshHostFingerprint && { id: crypto.randomUUID() }),
     organizationId: ctx.organizationId,
     sshHostKey,
     name: body.name?.trim() || null,
@@ -295,7 +301,9 @@ async function createConnectedServer(ctx: ExecutionContext, body: CreateServerIn
     sshJumpHost: body.sshJumpHost?.trim() || null,
     sshTransport: normalizeSshTransport(body.sshTransport),
     sshArgs: body.sshArgs?.trim() || null,
-  });
+  };
+  const mailInstallerBinding = body.sshHostFingerprint && dedicatedMailInstallerBinding(ctx, registration);
+  const server = await repos.server.create({ ...registration, mailInstallerBinding });
 
   sshManager.invalidate(server.id);
   await invalidateOpenRestyPaths(server.id);
@@ -319,6 +327,7 @@ async function createConnectedServer(ctx: ExecutionContext, body: CreateServerIn
       sshAuthMethod: server.sshAuthMethod,
       sshJumpHost: server.sshJumpHost,
       sshTransport: server.sshTransport,
+      ...(mailInstallerBinding && { dedicatedMailEnrolled: true }),
     },
   });
 
@@ -351,6 +360,14 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   // Org-scoped: refuse to update a server outside the caller's org.
   const existing = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!existing) return failServer({ error: "Server not found" }, 404);
+  if (body.sshHostFingerprint && (!body.sshPassword || body.sshAuthMethod !== "password" ||
+      Object.keys(body).some(field => !["name", "sshHost", "sshUser", "sshPort", "sshAuthMethod", "sshPassword", "sshHostFingerprint"].includes(field)) ||
+      (body.name !== undefined && body.name !== existing.name) || existing.isLocal || existing.workspaceId ||
+      existing.sshHostKey !== body.sshHostFingerprint || existing.sshHost !== body.sshHost ||
+      existing.sshUser !== body.sshUser || existing.sshPort !== body.sshPort ||
+      existing.sshAuthMethod !== body.sshAuthMethod || existing.sshJumpHost ||
+      (existing.sshTransport && existing.sshTransport !== "direct")))
+    throw new AppError("The registered SSH destination or its fingerprint changed.", 409);
   if (existing.workspaceId) {
     if (Object.keys(body).some(key => key !== "name") || !body.name?.trim())
       return failServer({ error: "Managed server connections are configured by Openship Cloud. Only the name can be edited.", code: "MANAGED_SERVER_CONNECTION" }, 400);
@@ -412,9 +429,11 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
     });
 
   const patch: Record<string, unknown> = {};
-  if (env.CLOUD_MODE && LOCAL_ROW_READONLY_FIELDS.some(field => body[field] !== undefined)) {
+  if ((env.CLOUD_MODE || existing.sshHostKey) && LOCAL_ROW_READONLY_FIELDS.some(field => body[field] !== undefined)) {
     const connection = { ...existing, ...body, sshHost: body.sshHost?.trim() || existing.sshHost! };
     const changedDestination = body.sshHost !== undefined && body.sshHost !== existing.sshHost || body.sshPort !== undefined && body.sshPort !== existing.sshPort;
+    if (changedDestination && existing.sshHostKey && !env.CLOUD_MODE)
+      throw new AppError("Register the new SSH destination with its host fingerprint.", 409);
     const { hostKey } = await verifyCustomerSshConnection(connection, "deployment", changedDestination ? undefined : existing.sshHostKey ?? undefined);
     patch.sshHostKey = hostKey;
   }
@@ -444,9 +463,14 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
     return failServer({ error: "No fields to update" }, 400);
   }
 
-  const updated = await repos.server.update(id, patch);
+  const updated = body.sshHostFingerprint
+    ? await repos.server.renewPinnedSshPassword(existing, patch.sshPassword as string, dedicatedMailInstallerBinding(ctx, existing))
+    : await repos.server.update(id, patch);
+  if (!updated) return failServer({ error: "The registered SSH destination changed." }, 409);
   // Metadata-only edits must not terminate retained terminals, builds or deployments.
-  if (LOCAL_ROW_READONLY_FIELDS.some((field) => body[field] !== undefined)) {
+  if (body.sshHostFingerprint) {
+    await sshManager.refreshStoredAuthentication(id);
+  } else if (LOCAL_ROW_READONLY_FIELDS.some((field) => body[field] !== undefined)) {
     sshManager.invalidate(id);
     await invalidateOpenRestyPaths(id);
   }
@@ -472,6 +496,7 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   if (body.sshArgs !== undefined) auditAfter.sshArgs = updated?.sshArgs ?? null;
   // Sentinels for credential rotation (no values).
   if (body.sshPassword !== undefined) auditAfter.sshPasswordChanged = true;
+  if (updated.mailInstallerBinding && updated.mailInstallerBinding !== existing.mailInstallerBinding) auditAfter.dedicatedMailEnrolled = true;
   if (body.sshPrivateKey !== undefined) auditAfter.sshPrivateKeyChanged = true;
   if (body.sshKeyPassphrase !== undefined) auditAfter.sshKeyPassphraseChanged = true;
 

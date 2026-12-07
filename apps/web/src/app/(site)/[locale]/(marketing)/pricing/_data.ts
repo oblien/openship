@@ -87,7 +87,7 @@ export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
     {
       q: copy("Is managed email included?"),
       a: copy(
-        "Eligible paid compute plans include a mailbox. You can also choose a standalone email plan or host mail on your own server.",
+        "Paid compute plans include free shared mailboxes and a monthly sending allowance. See each plan card for the amounts. You can also buy email separately or host it on your own server.",
       ),
     },
     {

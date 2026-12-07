@@ -306,19 +306,27 @@ yourself at the origin does nothing. See
 `CF-Connecting-IP` and not `X-Forwarded-For`.
 
 For a non-Cloudflare proxy, set `OPENSHIP_EDGE_TRUSTED_PROXIES` (comma-separated CIDRs)
-and optionally `OPENSHIP_EDGE_REAL_IP_HEADER`. Settings are read on the next routing change.
-Only IP literals and CIDRs with valid addresses and prefix lengths are accepted; malformed
-entries are dropped instead of making nginx reject every routing update.
+and optionally `OPENSHIP_EDGE_REAL_IP_HEADER`. Reapply routing after editing these settings.
+Use individual IP addresses or CIDR ranges. The edge ignores malformed addresses and
+catch-all ranges. An invalid header name prevents applying the new policy.
 
-On the containerized edge, the trusted proxies are written to
-`sites-enabled/_openship-real-ip.conf`, because the image's `nginx.conf` is baked. There,
-`OPENSHIP_EDGE_REAL_IP_HEADER` is not applied: the baked config already sets
-`real_ip_header`, and nginx allows only one per scope. A tunnel connector on the same host
-that forwards Cloudflare traffic still sends `CF-Connecting-IP`, so trusting its address is
-enough.
+On the containerized edge, the API publishes the proxy list and header policy in
+`sites-enabled`. Older images keep their baked header and ignore proxy grants meant
+for a different header.
+A fresh edge starts with `CF-Connecting-IP` and Cloudflare's published ranges. For a
+custom header, explicitly list the proxies that supply it. A custom header and its
+trust list take effect when routing is reapplied. Restarting the edge preserves the
+last applied policy. Before downgrading the API alone, unset the custom header and reapply routing.
+Alternatively roll back the edge image with the API. The updated image rejects a
+legacy API trying to combine its proxy grants with a retained custom header.
 
-The containerized edge updates this shared include under the routing configuration lock.
-If publication or reload fails, it restores the previous include before recovering the route;
+The standard Compose install mounts `sites-enabled` read-write. If you mount that
+directory read-only in the edge, initialize `_openship-real-ip.inc` from the
+image's `/usr/local/openresty/nginx/conf/real-ip-default.inc` before its first
+start, or let the updated API publish the policy first.
+
+The containerized edge updates the shared files under the routing configuration lock.
+If publication or reload fails, it restores the previous files before recovering the route;
 recovery does not reapply the rejected settings. If restoration itself fails, the operation
 reports the rollback failure and does not reload a partially restored configuration.
 
@@ -329,13 +337,17 @@ and names the visitor in `X-Real-IP` — a different header from the Cloudflare 
 allows one `real_ip_header` per config scope. So those vhosts (and only those) carry their own
 `realip` block, emitted inside the `server { }` by `registerRoute`.
 
-That block trusts `X-Real-IP` from **any** peer, unlike the Cloudflare path. It has to: the
-Cloud edge reaches your box from its own address, `opsh.io` being Cloudflare-proxied covers
-only the visitor→edge leg, and a peer list that doesn't contain the real egress address
-silently ignores the header — leaving every free-domain visitor logged as the edge. The bound
-is the `server_name`: it applies to `<slug>.opsh.io` alone, a hostname whose only legitimate
-path is that edge. Custom domains keep the peer-anchored http-scope block, and this must not
-be widened to them.
+The origin accepts the header only from verified Cloud egress addresses configured on
+that origin. Supply IP addresses or CIDRs, separated by whitespace or commas, in
+`sites-enabled/_openship-cloud-proxies.txt` on that server. Keep the file readable by
+the OpenShip administrator. The next routing apply validates the list and updates
+all free-domain vhosts using the current format. Removing the file and reapplying
+routing revokes those grants.
+
+The control plane never distributes a Cloud address list. Only configure origins
+whose administrators may know those addresses. Without configured Cloud peers,
+the origin uses the TCP peer address and visitors behind the same proxy share an
+IP rate-limit bucket.
 
 Existing vhosts pick the block up on the next route apply. That happens on a deploy, an
 "Ensure edge", a domain save, or Retry routing — and the edge-ensure path also replays any

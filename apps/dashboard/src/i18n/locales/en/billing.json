@@ -137,6 +137,9 @@
     "monthly": "Monthly",
     "annual": "Yearly",
     "billedAnnually": "Billed yearly",
+    "saveAnnual": "Save {percent}%",
+    "saveAnnualUpTo": "Save up to {percent}%",
+    "perMonthBilledYearly": "{price}/mo, billed yearly",
     "annualTotal": "{price} billed yearly, cancel renewal anytime"
   },
   "topups": {
@@ -346,6 +349,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "Free email",
+    "recipientsPerMonth": "{count} recipients/mo",
+    "mailboxOne": "{count} mailbox",
+    "mailboxesMany": "{count} mailboxes",
+    "mailDomainOne": "{count} mail domain",
+    "mailDomainsMany": "{count} mail domains",
     "concurrentBuilds": "Concurrent builds",
     "title": "How Cloud usage works",
     "credits": "Cloud credits",

@@ -6,7 +6,6 @@ import { getSession, getDeploymentInfoOrNull } from "@/lib/server/session";
 import { resolveRequestProductView } from "@/lib/server/product-view";
 import { ApiUnavailable } from "@/components/api-unavailable";
 import { DashboardShell } from "@/components/dashboard-shell";
-import { UpdateCenter } from "@/components/updates/UpdateCenter";
 import { MigratedLauncher } from "@/components/migrated-launcher";
 import { MigrationInProgress } from "@/components/migration-in-progress";
 import { DashboardProviders } from "./providers";
@@ -173,10 +172,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
       hostDomain={deploymentInfo.hostDomain}
     >
       <div className="flex flex-col h-dvh">
-        {/* Full-width update surface. Managed Cloud shows workload security;
-            Desktop and self-hosted also show installation updates, operator
-            notices and what's new. Empty state adds no chrome. */}
-        <UpdateCenter />
         <DashboardShell>{children}</DashboardShell>
       </div>
     </DashboardProviders>

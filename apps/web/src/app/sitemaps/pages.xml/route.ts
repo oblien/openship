@@ -25,7 +25,7 @@ export async function GET() {
     { loc: `${SITE_URL}/migrate/from-git`, changefreq: "monthly", priority: 0.8 },
     { loc: `${SITE_URL}/migrate`, changefreq: "monthly", priority: 0.85 },
     { loc: `${SITE_URL}/referrals`, changefreq: "monthly", priority: 0.8 },
-    { loc: `${SITE_URL}/mail`, changefreq: "weekly", priority: 0.9 },
+    { loc: `${SITE_URL}/email`, changefreq: "weekly", priority: 0.9 },
     { loc: `${SITE_URL}/apps`, changefreq: "weekly", priority: 0.9 },
     { loc: `${SITE_URL}/download`, changefreq: "weekly", priority: 0.9 },
     { loc: `${SITE_URL}/blog`, changefreq: "daily", priority: 0.85 },
@@ -40,7 +40,7 @@ export async function GET() {
   ];
   entries.push(
     ...["ios", "android", "desktop", "nodemailer"].map((client) => ({
-      loc: `${SITE_URL}/mail/setup-guide/${client}`,
+      loc: `${SITE_URL}/email/setup-guide/${client}`,
       changefreq: "monthly" as const,
       priority: 0.6,
     })),
@@ -74,13 +74,17 @@ export async function GET() {
       priority: 0.75,
     })),
   );
+  // Page metadata renders the home URL without a trailing slash; match it here.
+  const absolute = (href: string) => href.replace(/^(https:\/\/[^/]+)\/$/, "$1");
   const localized = entries.flatMap((entry) => {
     const pathname = new URL(entry.loc).pathname;
     if (!isLocalizedPath(pathname)) return [entry];
     return APP_LOCALES.map((locale) => ({
       ...entry,
-      loc: SITE_URL + localizedHref(pathname, locale),
-      alternates: languageAlternates(pathname),
+      loc: absolute(SITE_URL + localizedHref(pathname, locale)),
+      alternates: Object.fromEntries(
+        Object.entries(languageAlternates(pathname)).map(([lang, href]) => [lang, absolute(href)]),
+      ),
     }));
   });
   return xmlResponse(buildUrlset(localized));

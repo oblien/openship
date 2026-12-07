@@ -94,6 +94,15 @@ details. These preferences stay with the project when changing branches or reope
 wizard. The same controls are available in **Project → Source**. A connected GitHub App needs
 Checks write access; see [GitHub deployment Checks](/docs/guides/deploy-from-github#github-deployment-checks).
 
+For a generated server or worker image, open **Advanced → Runtime install command**
+to install tools the app needs after deployment. A Debian-based Laravel image can use
+`apt-get update && apt-get install -y --no-install-recommends postgresql-client`.
+Choose a client version compatible with your database. This step runs when OpenShip
+builds the runtime image, before it copies the app. Web processes, workers and
+release commands using that image can then run the tools with their usual permissions.
+The step has no project build-secret mount. If your repository supplies a Dockerfile,
+put the package installation in its final stage.
+
 ### The sidebar
 
 **Repository** — shows `owner/repo` and a branch dropdown. The overflow menu offers

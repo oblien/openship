@@ -488,6 +488,9 @@
       "composeOther": "{count} Compose-Dienste",
       "both": "{subApps} und {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Compose-Datei und Build-Einstellungen des Projekts bearbeiten. Änderungen werden bei der nächsten Bereitstellung wirksam."
+    },
     "runtime": {
       "title": "Laufzeitkonfiguration",
       "description": "Konfiguration hier speichern. Änderungen werden bei der nächsten Bereitstellung wirksam.",
@@ -1078,6 +1081,7 @@
       "publishFailed": "Domain gespeichert, aber Deployment wurde nicht gestartet — erneut deployen, um sie zu veröffentlichen."
     },
     "edge": {
+      "staleUpstream": "Edge-Routing muss aktualisiert werden",
       "setUp": "Edge einrichten",
       "ready": "Edge bereit",
       "checking": "Edge wird geprüft…",
@@ -1294,7 +1298,7 @@
     "bannerSettings": "Einstellungen für Sicherheitsbanner",
     "hideBanners": "Sicherheitsbanner ausblenden",
     "showBanners": "Sicherheitsbanner anzeigen",
-    "bannerDescription": "Sicherheitshinweise für Apps und Server oben im Dashboard dieses Browsers und Arbeitsbereichs anzeigen. Prüfungen und Benachrichtigungskanäle werden separat gesteuert.",
+    "bannerDescription": "Sicherheitshinweise für Apps und Server im Monitoring für diesen Browser und Arbeitsbereich anzeigen. Prüfungen und Benachrichtigungskanäle werden separat gesteuert.",
     "manualReviewRequired": "Überprüfung erforderlich",
     "manualReviewDescription": "Prüfe anhand der Hinweise, ob dieses Advisory zutrifft. Ändere nur etwas, wenn seine Bedingungen vorliegen.",
     "manualReviewUnverified": "Die Anwendbarkeit ist ungeprüft. Konfiguration oder Anwendung müssen geprüft werden, um eine Betroffenheit zu bestätigen.",

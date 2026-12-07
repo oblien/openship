@@ -4,9 +4,25 @@ import { repos, type Project } from "@repo/db";
 import { AppError, isLoopbackHost as isCoreLoopbackHost } from "@repo/core";
 import { env } from "../config/env";
 import { assertDeploymentServer } from "../modules/system/server-access";
+import type { DeploymentMeta } from "./deployment-runtime";
 
 interface DeploymentSnapshotLike {
   serverId?: string;
+}
+
+/** The serving server must agree with the release before either DNS or runtime operations use it. */
+export function assertServerWorkspaceMatchesDeployment(workspaceId: string | null, snapshot: DeploymentMeta): void {
+  if (workspaceId) {
+    if (
+      (snapshot.managedWorkspaceId && snapshot.managedWorkspaceId !== workspaceId) ||
+      snapshot.clusterId ||
+      snapshot.deployTarget === "cluster" ||
+      snapshot.deployTarget === "local" ||
+      (snapshot.managedServer?.ownerWorkspaceId && snapshot.managedServer.ownerWorkspaceId !== workspaceId)
+    ) throw new AppError("Managed server conflicts with the deployment destination", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+  } else if (snapshot.managedWorkspaceId || snapshot.managedServer || snapshot.deployTarget === "cloud") {
+    throw new AppError("This server is not owned by the selected Cloud workspace", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+  }
 }
 
 /**

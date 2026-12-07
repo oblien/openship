@@ -136,6 +136,9 @@
     "monthly": "شهري",
     "annual": "سنوي",
     "billedAnnually": "تُدفع سنوياً",
+    "saveAnnual": "وفّر {percent}%",
+    "saveAnnualUpTo": "وفّر حتى {percent}%",
+    "perMonthBilledYearly": "{price} شهريًا، تُدفع سنويًا",
     "comingSoon": "قريبًا",
     "annualTotal": "يتم تحصيل {price} سنوياً، يمكنك إلغاء التجديد في أي وقت"
   },
@@ -346,6 +349,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "بريد مجاني",
+    "recipientsPerMonth": "{count} مستلم شهريًا",
+    "mailboxOne": "صندوق بريد واحد",
+    "mailboxesMany": "{count} صناديق بريد",
+    "mailDomainOne": "نطاق بريد واحد",
+    "mailDomainsMany": "{count} نطاقات بريد",
     "concurrentBuilds": "عمليات البناء المتزامنة",
     "title": "كيف يُحسب الاستخدام السحابي",
     "credits": "الرصيد السحابي",

@@ -12,6 +12,7 @@ import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { DomainResponseRoutes } from "@/components/routing/DomainResponseRoutes";
 import { RoutingUnsyncedCallout } from "./RoutingUnsyncedCallout";
 import { localizeDiagnosisMessage } from "@/lib/i18n/localize-issues";
+import { useScopedResource } from "@/hooks/use-scoped-resource";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
 import { getApiErrorMessage, projectsApi, deployApi, domainsApi, servicesApi, type Service, type ServiceInput } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
@@ -48,7 +49,7 @@ import {
   validatedPublicEndpointPayload,
 } from "@/lib/public-endpoint-payload";
 import { buildOptimisticDomainRow, findLoadedDomainRow } from "./optimistic-domain-row";
-import { configuredServiceEndpoints, serviceEndpointsPatch, servicePortTargets, type ServiceEndpoint } from "@/lib/service-endpoints";
+import { configuredServiceEndpoints, defaultServiceRoutePort, serviceEndpointsPatch, servicePortTargets, type ServiceEndpoint } from "@/lib/service-endpoints";
 import { getWwwDomainRouting } from "@/lib/www-domain-routing";
 
 interface DnsRecord {
@@ -448,19 +449,6 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   const openRoutingRetry = useRoutingRetryModal(presentRoutingRetry);
   const openVerifyModal = useVerifyModal(presentRoutingRetry);
   const openEdgeModal = useEdgeModal(presentRoutingRetry);
-  const retryRouting = () => openRoutingRetry(String(id), { onSession: rememberRoutingSession });
-  useEffect(() => {
-    const sessionId = projectData.routingRetry?.sessionId;
-    if (projectData.id !== id || !sessionId || seenRoutingSession.current === sessionId) return;
-    seenRoutingSession.current = sessionId;
-    if (routingOperationRef.current) return;
-    try { if (sessionStorage.getItem(routingLogStorageKey) === sessionId) return; } catch (diagnosticFailure) {
-      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings"); /* optional preference */ }
-    // Reopening the page reads the retained session, even if it finished while
-    // the page was loading. GET can never start another route/certificate write.
-    openRoutingRetry(String(id), { attachSessionId: sessionId, onSession: rememberRoutingSession });
-  }, [id, resourceKey, projectData.id, projectData.routingRetry?.sessionId, routingLogStorageKey, openRoutingRetry, rememberRoutingSession]);
-
   const automaticChecksPending = domainsData.domains.some(
     (domain) => domain.diagnostics?.nextRetryAt,
   );
@@ -497,47 +485,6 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [id, automaticChecksPending, updateDomains]);
-
-  // Live edge health for the server (read-only probe). Drives the button state:
-  // "Edge ready" when OpenResty already owns 80/443, else "Set up edge".
-  const [edge, setEdge] = useState<{
-    loading: boolean;
-    ready: boolean;
-    classification?: "free" | "ours" | "known" | "unknown";
-    reachable?: boolean | null;
-  }>({ loading: false, ready: false });
-  const checkEdge = useCallback(async () => {
-    if (!selfHosted || isCloudProject) return; // cloud projects use the Oblien edge — no local edge-status
-    setEdge((e) => ({ ...e, loading: true }));
-    try {
-      const res = await projectsApi.getEdgeStatus(id);
-      setEdge({
-        loading: false,
-        ready: !!res.ready,
-        classification: res.classification,
-        reachable: res.reachable ?? null,
-      });
-    } catch (diagnosticFailure) {
-      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
-      setEdge({ loading: false, ready: false });
-    }
-  }, [id, selfHosted, isCloudProject]);
-
-  // Install/own OpenResty + apply routes reload-free (no redeploy), surfacing the
-  // 80/443 takeover consent if a foreign proxy holds them. Reused by the first
-  // route publish + the "Set up edge" action. Re-checks edge health on completion
-  // so the button flips to "Edge ready".
-  const openEdge = useCallback(
-    () =>
-      openEdgeModal(id, {
-        onSettled: () => {
-          invalidateProjectCaches(id);
-          router.refresh();
-          void checkEdge();
-        },
-      }),
-    [openEdgeModal, id, router, checkEdge],
-  );
 
   const [newDomain, setNewDomain] = useState("");
   const [dnsSetup, setDnsSetup] = useState<{ domainId: string; hostname: string; renew?: boolean } | null>(null);
@@ -612,17 +559,24 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
     editable: [],
   });
   // "Add route" form: bind a domain and container port to the selected service.
+  const services = servicesData.services;
+  const servicesLoading = servicesData.isLoading;
   const [showAddRoute, setShowAddRoute] = useState(serviceScope?.add ?? false);
   const [portFilter, setPortFilter] = useState(serviceScope?.port);
-  const [addRouteServiceId, setAddRouteServiceId] = useState(serviceScope?.serviceId ?? "");
+  const [chosenServiceId, setChosenServiceId] = useState<string | null>(null);
+  const soleService = services.length === 1 && services[0].enabled ? services[0] : undefined;
+  const addRouteServiceId = serviceScope?.serviceId ?? chosenServiceId ?? soleService?.id ?? "";
+  const addRouteService = services.find(service => service.id === addRouteServiceId);
+  const defaultRoutePort = portFilter ?? defaultServiceRoutePort(addRouteService);
   // A free *.<baseDomain> subdomain only routes through the Openship Cloud edge,
   // so it's a usable default only on a cloud-connected (or SaaS) instance.
   const freeDomainsAvailable = !selfHosted || cloudConnected;
-  const emptyAddRouteDraft = () => [createPublicEndpoint({
+  const initialRouteDraft = useMemo(() => [createPublicEndpoint({
     domainType: freeDomainsAvailable ? "free" : "custom",
-    port: portFilter ? String(portFilter) : "",
-  })];
-  const [addRouteDraft, setAddRouteDraft] = useState<PublicEndpoint[]>(emptyAddRouteDraft);
+    port: defaultRoutePort,
+  })], [freeDomainsAvailable, defaultRoutePort]);
+  const [editedRouteDraft, setEditedRouteDraft] = useState<PublicEndpoint[] | null>(null);
+  const addRouteDraft = editedRouteDraft ?? initialRouteDraft;
   const [addRouteError, setAddRouteError] = useState<string | null>(null);
   const [addRouteSaving, setAddRouteSaving] = useState(false);
   const [isSavingPublicEndpoints, setIsSavingPublicEndpoints] = useState(false);
@@ -648,8 +602,6 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   const [portChecks, setPortChecks] = useState<PortCheckUI[]>([]);
   // Static apps only: live "is there output at this path?" (advisory).
   const [outputChecks, setOutputChecks] = useState<OutputCheckUI[]>([]);
-  const services = servicesData.services;
-  const servicesLoading = servicesData.isLoading;
   const scopedService = serviceScope ? services.find((service) => service.id === serviceScope.serviceId) : null;
   const scopedEndpointCount = scopedService ? configuredServiceEndpoints(scopedService).length : null;
   useEffect(() => {
@@ -778,14 +730,49 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   // surfaced the edge status / "Set up edge" control (the edge was only wired
   // implicitly on first-route publish). Probe once so the shared control can
   // show "Edge ready" vs "Set up edge" without the user having to click.
-  const edgeRelevant =
-    selfHosted &&
-    !!projectData.activeDeploymentId &&
-    (services.some((s) => s.enabled && s.exposed) || (hasProjectLevelRouting && hasDomain));
+  const edgeDeployment = selfHosted && !isCloudProject && projectData.id === id &&
+    (services.some((s) => s.enabled && s.exposed) || (hasProjectLevelRouting && hasDomain))
+    ? projectData.activeDeploymentId
+    : null;
+  const loadEdge = useCallback(
+    async () => edgeDeployment ? projectsApi.getEdgeStatus(id) : null,
+    [id, edgeDeployment],
+  );
+  const { data: edge, loading: checkingEdge, refreshing, error: edgeError, refresh: checkEdge } = useScopedResource(loadEdge);
+
   useEffect(() => {
-    if (edgeRelevant) void checkEdge();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edgeRelevant]);
+    const sessionId = projectData.routingRetry?.sessionId;
+    if (projectData.id !== id || !sessionId || seenRoutingSession.current === sessionId) return;
+    seenRoutingSession.current = sessionId;
+    if (routingOperationRef.current) return;
+    try { if (sessionStorage.getItem(routingLogStorageKey) === sessionId) return; } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings"); /* optional preference */ }
+    // Reopening the page reads the retained session, even if it finished while
+    // the page was loading. GET can never start another route/certificate write.
+    openRoutingRetry(String(id), { attachSessionId: sessionId, onSession: rememberRoutingSession, onDone: checkEdge });
+  }, [id, resourceKey, projectData.id, projectData.routingRetry?.sessionId, routingLogStorageKey, openRoutingRetry, rememberRoutingSession, checkEdge]);
+
+  const retryRouting = () =>
+    openRoutingRetry(String(id), {
+      onSession: rememberRoutingSession,
+      onDone: checkEdge,
+    });
+
+  // Install/own OpenResty + apply routes reload-free (no redeploy), surfacing the
+  // 80/443 takeover consent if a foreign proxy holds them. Reused by the first
+  // route publish + the "Set up edge" action. Re-checks edge health on completion
+  // so the button flips to "Edge ready".
+  const openEdge = useCallback(
+    () =>
+      openEdgeModal(id, {
+        onSettled: () => {
+          invalidateProjectCaches(id);
+          router.refresh();
+          checkEdge();
+        },
+      }),
+    [openEdgeModal, id, router, checkEdge],
+  );
 
   // Shared edge status/control — ONE definition rendered by BOTH the
   // project-level (single app) and per-service (compose) branches so the
@@ -795,8 +782,8 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   const renderEdgeControl = (): React.ReactNode => {
     // Cloud-owned projects route through the Oblien edge, not this box's OpenResty
     // — "Set up edge" / "Edge ready" is self-hosted-only, so hide it for cloud.
-    if (!edgeRelevant || isCloudProject) return null;
-    if (edge.loading) {
+    if (!edgeDeployment) return null;
+    if (checkingEdge || refreshing) {
       return (
         <ActionButton
           label={t.projectSettings.domains.edge.checking}
@@ -804,6 +791,24 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
           spinning
           disabled
         />
+      );
+    }
+    if (edgeError || !edge) {
+      return <ActionButton label={t.projectSettings.domains.edge.recheck} icon="refresh" onClick={checkEdge} />;
+    }
+    if (edge.staleUpstreams?.length) {
+      return (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <span className="text-sm text-warning" title={edge.staleUpstreams.join(", ")}>
+            {t.projectSettings.domains.edge.staleUpstream}
+          </span>
+          <ActionButton
+            label={t.projects.routingRetry.retry}
+            icon="refresh"
+            onClick={retryRouting}
+            disabled={!!routingOperation?.running || !!projectData.awaitingDecision}
+          />
+        </span>
       );
     }
     if (edge.ready) {
@@ -815,7 +820,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
           </span>
           <button
             type="button"
-            onClick={() => void checkEdge()}
+            onClick={checkEdge}
             className="text-[12px] text-muted-foreground transition-colors hover:text-foreground"
           >
             {t.projectSettings.domains.edge.recheck}
@@ -1311,11 +1316,16 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   // form once the domains data has loaded, then clear the one-shot intent so it
   // doesn't reopen on a later visit. Mirrors handleToggleCustomDomain's open.
   useEffect(() => {
-    if (serviceScope || pendingDomainAction !== "add" || domainsData.isLoading) return;
-    setNewDomainPort(projectRuntimePort);
-    setShowCustomDomainSection(true);
+    if (serviceScope || pendingDomainAction !== "add" || domainsData.isLoading || servicesLoading) return;
+    if (hasProjectLevelRouting) {
+      setNewDomainPort(projectRuntimePort);
+      setShowCustomDomainSection(true);
+    } else {
+      setAddRouteError(null);
+      setShowAddRoute(true);
+    }
     setPendingDomainAction(null);
-  }, [pendingDomainAction, domainsData.isLoading, projectRuntimePort, setPendingDomainAction, serviceScope]);
+  }, [pendingDomainAction, domainsData.isLoading, servicesLoading, hasProjectLevelRouting, projectRuntimePort, setPendingDomainAction, serviceScope]);
 
   /**
    * Match a static-output finding to a card by routed path, and say WHICH failure
@@ -1723,10 +1733,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   const handleAddRoute = async () => {
     setAddRouteError(null);
     if (addRouteDraft.some(endpoint => endpoint.domainType === "free") && !(await freeNeedsCloud())) return;
-    const selectedServiceId = serviceScope?.serviceId || addRouteServiceId;
-    const target = selectedServiceId
-      ? services.find(service => service.id === selectedServiceId)
-      : findServiceByPort(addRouteDraft[0]?.port ?? "");
+    const target = addRouteServiceId ? addRouteService : findServiceByPort(addRouteDraft[0]?.port ?? "");
     if (!target) {
       setAddRouteError(t.projectDetail.services.detail.networking.selectService);
       return;
@@ -1755,7 +1762,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
       const ok = await handleServiceRouteUpdate(target.id, serviceEndpointsPatch([...saved, ...endpoints]));
       if (ok) {
         setShowAddRoute(false);
-        setAddRouteDraft(emptyAddRouteDraft());
+        setEditedRouteDraft(null);
         if (selfHosted && !isCloudProject && hostname?.startsWith("*.")) {
           // The service save owns domain creation. Read its actual row before
           // opening certificate setup; never invent a domain id from the host.
@@ -2216,7 +2223,8 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
             onChange={(event) => {
               const port = Number(event.target.value) || undefined;
               setPortFilter(port);
-              setAddRouteDraft((draft) => draft.map(endpoint => ({ ...endpoint, port: port ? String(port) : "" })));
+              const selectedPort = port ?? defaultServiceRoutePort(addRouteService);
+              setEditedRouteDraft(addRouteDraft.map(endpoint => ({ ...endpoint, port: String(selectedPort ?? "") })));
             }}
             className="h-9 rounded-xl border border-border/50 bg-card px-3 text-sm text-foreground outline-none focus:border-primary/40">
             <option value="">{t.projectDetail.services.detail.networking.allPorts}</option>
@@ -2675,9 +2683,10 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
                   ]}
                   onChange={(value) => {
                     const service = services.find((item) => item.id === value);
-                    setAddRouteServiceId(value);
-                    const port = service && servicePortTargets(service, baseDomain).find((target) => target.protocol === "tcp" && target.port)?.port;
-                    setAddRouteDraft((draft) => draft.map(endpoint => ({ ...endpoint, port: port ? String(port) : "" })));
+                    setChosenServiceId(value);
+                    setAddRouteError(null);
+                    const port = defaultServiceRoutePort(service);
+                    setEditedRouteDraft(addRouteDraft.map(endpoint => ({ ...endpoint, port: String(port ?? "") })));
                   }}
                 />
               )}
@@ -2686,9 +2695,14 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
                   projectName={projectLabel}
                   endpoints={addRouteDraft}
                   hasServer
-                  runtimePort={addRouteDraft[0]?.port}
+                  runtimePort={String(portFilter ?? "")}
+                  ports={addRouteService && servicePortTargets(addRouteService, baseDomain)
+                    .filter(target => target.protocol === "tcp" && target.port).map(target => target.label)}
                   allowPortEdit={!serviceScope || !portFilter}
-                  onChange={setAddRouteDraft}
+                  onChange={endpoints => {
+                    setChosenServiceId(addRouteServiceId);
+                    setEditedRouteDraft(endpoints);
+                  }}
                   hideHeader
                   portInline
                   allowWww

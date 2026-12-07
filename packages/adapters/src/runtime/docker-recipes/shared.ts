@@ -43,6 +43,13 @@ export function runtimeCopyDirectives(config: BuildConfig, sourceDir: string): s
   return [`COPY --from=builder ${sourceDir} /app`];
 }
 
+/** Exec form keeps the complete user script inside one Dockerfile instruction.
+ * This layer does not mount project secrets or change the final image user. */
+export function runtimeInstallLines(config: BuildConfig): string[] {
+  const command = config.runtimeInstallCommand?.trim();
+  return command ? [`RUN ${JSON.stringify(["/bin/sh", "-c", command])}`] : [];
+}
+
 export function needsMultiStage(config: BuildConfig): boolean {
   return config.buildImage !== config.runtimeImage;
 }

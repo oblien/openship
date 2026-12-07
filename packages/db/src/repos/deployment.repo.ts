@@ -5,7 +5,7 @@ import { DEFAULT_GIT_PROVIDER, generateId, AppError, redactUrlCredentials, summa
 import { isDeepStrictEqual } from "node:util";
 import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
-import { deployment, buildSession, project, service, cloudBuildActivity, cloudWorkspace, pullRequestPreview } from "../schema";
+import { deployment, deploymentRegistryCleanup, buildSession, project, service, serviceDeployment, cloudBuildActivity, cloudWorkspace, pullRequestPreview } from "../schema";
 import { actionDeployment, actionProject, actionRun, actionWorkflow } from "../schema/actions";
 import { settleAutomaticDeploymentDeliveries } from "./automatic-deployment-deliveries";
 import { detailOf } from "./storable-detail";
@@ -58,6 +58,14 @@ export function liveBuildExecutionCondition() {
       and "active_build_session"."started_at" is not null
       and "active_build_session"."finished_at" is null
   )`;
+}
+
+type RecordedImageColumn = typeof deployment.imageRef | typeof serviceDeployment.imageRef | typeof serviceDeployment.imageDigest;
+
+/** Matches the partial registry-digest indexes, including Docker tag@digest aliases. */
+function hasContentDigest(column: RecordedImageColumn, hashes: string[]) {
+  return hashes.length ? and(sql`strpos(${column}, '@') > 0`,
+    inArray(sql`split_part(${column}, '@', 2)`, hashes)) : undefined;
 }
 
 // ─── Repository ──────────────────────────────────────────────────────────────
@@ -1469,6 +1477,54 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     // Owned by the RollbackOrchestrator. These methods are policy-free
     // — they only do the DB work. Decisions (when to archive, when to
     // purge, pin limits) live in the orchestrator.
+
+    async queueRegistryCleanup(projectId: string, deploymentId: string) {
+      await db.insert(deploymentRegistryCleanup).values({ projectId, deploymentId }).onConflictDoNothing();
+    },
+
+    /** Component GC is host-wide. Even an old workload receipt makes this
+     * version shared with a project, which retains its own cleanup authority. */
+    async hasRecordedComponentImage(references: string[], digests: string[]) {
+      const refs = [...references, ...digests];
+      const hashes = digests.map(value => value.split("@")[1]).filter((value): value is string => !!value);
+      const matches = (column: RecordedImageColumn) => or(inArray(column, refs), hasContentDigest(column, hashes));
+      const [release] = await db.select({ id: deployment.id }).from(deployment).where(matches(deployment.imageRef)).limit(1);
+      if (release) return true;
+      const [service] = await db.select({ id: serviceDeployment.id }).from(serviceDeployment)
+        .where(or(matches(serviceDeployment.imageRef), matches(serviceDeployment.imageDigest))).limit(1);
+      return !!service;
+    },
+
+    async pendingRegistryCleanup(projectId: string) {
+      const rows = await db.select({ dep: deployment }).from(deploymentRegistryCleanup)
+        .innerJoin(deployment, eq(deployment.id, deploymentRegistryCleanup.deploymentId))
+        .where(and(eq(deploymentRegistryCleanup.projectId, projectId), eq(deployment.projectId, projectId),
+          lte(deploymentRegistryCleanup.nextCheck, new Date())))
+        .orderBy(asc(deploymentRegistryCleanup.nextCheck), asc(deployment.id)).limit(32);
+      return rows.map(row => codec.openDeployment(row.dep));
+    },
+
+    async settleRegistryCleanup(deploymentId: string, retry: boolean) {
+      const condition = eq(deploymentRegistryCleanup.deploymentId, deploymentId);
+      if (retry) await db.update(deploymentRegistryCleanup).set({ nextCheck: sql`now() + interval '1 day'` }).where(condition);
+      else await db.delete(deploymentRegistryCleanup).where(condition);
+    },
+
+    /** Include historical service rows: a newer partial deployment can inherit
+     * its image from an older release whose retention marker has expired. */
+    async otherProjectsReferencingImage(projectId: string, digest: string) {
+      const content = digest.split("@")[1];
+      if (!content) return [];
+      const releases = db.select({ id: deployment.id }).from(deployment)
+        .where(hasContentDigest(deployment.imageRef, [content]));
+      const services = db.select({ id: serviceDeployment.deploymentId }).from(serviceDeployment)
+        .where(or(hasContentDigest(serviceDeployment.imageRef, [content]), hasContentDigest(serviceDeployment.imageDigest, [content])));
+      return db.selectDistinct({
+        id: project.id, organizationId: project.organizationId,
+        activeDeploymentId: project.activeDeploymentId, rollbackWindow: project.rollbackWindow,
+      }).from(deployment).innerJoin(project, eq(project.id, deployment.projectId))
+        .where(and(ne(deployment.projectId, projectId), inArray(deployment.id, releases.union(services))));
+    },
 
     /** Successful/unverified releases plus artifacts still awaiting cleanup. Partial
      * releases are valid rollback targets too; omitting them leaks their badge

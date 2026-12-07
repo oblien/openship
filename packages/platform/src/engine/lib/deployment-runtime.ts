@@ -39,7 +39,7 @@ import { boxOwningOrgId, isLocalHostRow } from "./box-org";
 import { isConnectionLoss } from "./remote-state";
 import { edgeProviderOptions } from "./edge-provider-options";
 import { findLocalServer } from "./startup/self-server";
-import { requireOrgServer } from "./server-target";
+import { assertServerWorkspaceMatchesDeployment, requireOrgServer } from "./server-target";
 import { registryAuthResolver } from "../modules/credentials/registry-auth";
 import { issueNamespaceToken } from "./openship-cloud";
 import { createTenantCloudAdmin } from "./cloud-tenant-admin";
@@ -417,20 +417,8 @@ export async function resolveExecutionDestination(
   const server = snapshot.serverId
     ? await requireOrgServer(snapshot.serverId, organizationId)
     : await requireWorkspaceServer(organizationId, snapshot.managedWorkspaceId!);
+  assertServerWorkspaceMatchesDeployment(server.workspaceId, snapshot);
   if (server.workspaceId) {
-    if (
-      (snapshot.managedWorkspaceId && snapshot.managedWorkspaceId !== server.workspaceId) ||
-      snapshot.clusterId ||
-      snapshot.deployTarget === "cluster" ||
-      snapshot.deployTarget === "local" ||
-      (snapshot.managedServer?.ownerWorkspaceId &&
-        snapshot.managedServer.ownerWorkspaceId !== server.workspaceId)
-    )
-      throw new AppError(
-        "Managed server conflicts with the deployment destination",
-        409,
-        "CLOUD_WORKSPACE_TARGET_CONFLICT",
-      );
     return {
       snapshot: {
         ...snapshot,
@@ -441,12 +429,6 @@ export async function resolveExecutionDestination(
       server,
     };
   }
-  if (snapshot.managedWorkspaceId || snapshot.managedServer || snapshot.deployTarget === "cloud")
-    throw new AppError(
-      "This server is not owned by the selected Cloud workspace",
-      409,
-      "CLOUD_WORKSPACE_TARGET_CONFLICT",
-    );
   if (env.CLOUD_MODE) await assertManagementAccess(organizationId, server.id);
   return { snapshot, server };
 }

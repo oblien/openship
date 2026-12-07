@@ -44,6 +44,7 @@ import { ServiceIcon } from "@/components/services/ServiceIcon";
 import { canConfigureRuntimeRoles } from "@/lib/runtime-roles";
 import { RuntimeRoleConfigurationControl } from "@/components/services/RuntimeRoleConfiguration";
 import { RuntimeRolesCard } from "@/components/services/RuntimeRoles";
+import { useRuntimeRoles } from "@/hooks/useRuntimeRoles";
 import { ProjectApplicationListItem } from "./services/ProjectApplicationListItem";
 import { ProjectApplicationPanel } from "./services/ProjectApplicationPanel";
 
@@ -173,6 +174,9 @@ export const ServicesTab = () => {
     ? services.filter((s) => s.id !== application?.service?.id)
     : services;
   const entryCount = listedServices.length + (hasApplication ? 1 : 0);
+  const roles = useRuntimeRoles(
+    id, projectData.activeDeploymentId, entryCount > 0 && !loading && !selectedApplication && !selectedService,
+  );
   const choices = [
     ...(hasApplication
       ? [
@@ -653,12 +657,11 @@ export const ServicesTab = () => {
             variant="ghost"
             size="icon"
             className="size-8"
-            onClick={fetchData}
+            onClick={() => void Promise.all([fetchData(), !roles.loading && roles.refresh()])}
             title={t.projects.services.refresh}
             aria-label={t.projects.services.refresh}
           >
-            <UiIcon name="refresh" className={containersLoading ? "animate-spin" : undefined} />
-            <span className="sr-only">{t.projects.services.refresh}</span>
+            <UiIcon name="refresh" className={containersLoading || roles.loading ? "motion-safe:animate-spin" : undefined} />
           </Button>
           <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
             <UiIcon name="plus" />
@@ -667,7 +670,7 @@ export const ServicesTab = () => {
         </div>
       </div>
 
-      <RuntimeRolesCard projectId={id} deploymentId={projectData.activeDeploymentId} />
+      <RuntimeRolesCard projectId={id} runtime={roles} />
 
       {/* Upstream compose drift — edited services whose repo values changed */}
       {driftedServices.length > 0 && (

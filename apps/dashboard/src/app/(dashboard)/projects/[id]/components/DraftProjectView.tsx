@@ -3,14 +3,14 @@
 import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { DEFAULT_GIT_PROVIDER, hasProjectRepository } from "@repo/core";
+import { hasProjectRepository } from "@repo/core";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { Button } from "@/components/ui/button";
 import { getFrameworkConfig } from "@/components/import-project/Frameworks";
 import { DeploymentsContent } from "@/app/(dashboard)/deployments/components";
 import { getProjectStatus } from "@/utils/project-status";
-import { encodeLocalSlug, encodeRepoSlug, encodeProjectSlug } from "@/utils/repoSlug";
+import { encodeProjectSlug, projectConfigurationHref } from "@/utils/repoSlug";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
 import { DeleteConfirmationDialog } from "./DeleteConfirmationDialog";
@@ -58,7 +58,7 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
   // A draft edits its config in the deploy WIZARD — the single edit owner — not
   // in the project's own (read-only) Configuration tab. `mode=config` opens the
   // wizard's config step and SAVES without deploying, so the draft stays a draft.
-  // This is the same deep-link the live project's Configuration tab links out to.
+  // Live Compose projects link to the same deep-link from Settings; single apps edit inline.
   const goToConfig = useCallback(() => {
     const pid = projectData?.id;
     if (!pid) return;
@@ -67,13 +67,8 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
       router.push(`/apps/new/${appTemplateId}?projectId=${pid}`);
       return;
     }
-    const slug = hasRepoSource && projectData.gitOwner && projectData.gitRepo
-      ? encodeRepoSlug(projectData.gitOwner, projectData.gitRepo, projectData.gitProvider ?? DEFAULT_GIT_PROVIDER)
-      : hasLocalSource
-        ? encodeLocalSlug(projectData.localPath)
-        : encodeProjectSlug(pid);
-    router.push(`/deploy/${slug}?projectId=${pid}&mode=config`);
-  }, [projectData, isApp, appTemplateId, hasRepoSource, hasLocalSource, router]);
+    router.push(projectConfigurationHref(pid));
+  }, [projectData, isApp, appTemplateId, router]);
 
   const handleDeploy = useCallback(() => {
     const pid = projectData?.id;

@@ -183,7 +183,7 @@ export const cloudflareDnsProvider: DnsProvider = {
 
     const existing = await this.listRecords(credentials, zoneId, { name, type: input.type });
 
-    const { target, conflict } = selectDnsRecord(existing, content, input.append === true);
+    const { target, conflict } = selectDnsRecord(existing, content, input);
     if (conflict) throw new DnsRecordConflictError(name, input.type, existing.length);
     if (target && input.append) return target;
 

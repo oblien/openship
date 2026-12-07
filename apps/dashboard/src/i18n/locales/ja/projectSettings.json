@@ -488,6 +488,9 @@
       "composeOther": "{count} compose サービス",
       "both": "{subApps} と {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Compose ファイルとプロジェクトのビルド設定を編集します。変更は次回のデプロイ時に反映されます。"
+    },
     "runtime": {
       "title": "ランタイム設定",
       "description": "ここで設定を保存します。変更は次回のデプロイ時に反映されます。",
@@ -1078,6 +1081,7 @@
       "publishFailed": "ドメインは保存されましたが、デプロイが開始されませんでした — 再デプロイして公開してください。"
     },
     "edge": {
+      "staleUpstream": "エッジルーティングの更新が必要です",
       "setUp": "エッジを設定",
       "ready": "エッジ準備完了",
       "checking": "エッジを確認中…",
@@ -1294,7 +1298,7 @@
     "bannerSettings": "セキュリティバナーの設定",
     "hideBanners": "セキュリティバナーを非表示",
     "showBanners": "セキュリティバナーを表示",
-    "bannerDescription": "このブラウザーとワークスペースのダッシュボード上部にアプリとサーバーのセキュリティ通知を表示します。確認機能と通知チャネルは別途設定します。",
+    "bannerDescription": "このブラウザーとワークスペースのモニタリングにアプリとサーバーのセキュリティ通知を表示します。確認機能と通知チャネルは別途設定します。",
     "manualReviewRequired": "確認が必要です",
     "manualReviewDescription": "ガイダンスを読んで、この勧告が該当するか判断してください。条件に当てはまる場合のみ変更してください。",
     "manualReviewUnverified": "適用されるかは未確認です。影響の有無を確認するには設定またはアプリの調査が必要です。",

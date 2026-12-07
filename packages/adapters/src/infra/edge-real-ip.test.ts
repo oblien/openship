@@ -2,8 +2,12 @@ import { describe, it, expect, afterEach } from "vitest";
 import {
   CLOUD_EDGE_REAL_IP_HEADER,
   EDGE_CONTAINER_REAL_IP_CONF_NAME,
+  EDGE_CONTAINER_REAL_IP_POLICY_NAME,
+  EDGE_CONTAINER_REAL_IP_POLICY_GLOB,
+  DEFAULT_EDGE_REAL_IP_HEADER,
   cloudEdgeRealIpConf,
-  edgeContainerRealIpConf,
+  cloudEdgeTrustedProxyConf,
+  edgeContainerRealIpFiles,
   edgeRealIpConf,
   edgeRealIpHeader,
   edgeTrustedProxies,
@@ -41,10 +45,9 @@ describe("which header names the client", () => {
       "X Real IP",
       "X-Real-IP}",
       "a".repeat(200),
-      "",
     ]) {
       process.env.OPENSHIP_EDGE_REAL_IP_HEADER = attack;
-      expect(edgeRealIpHeader()).toBe("CF-Connecting-IP");
+      expect(() => edgeRealIpHeader()).toThrow("OPENSHIP_EDGE_REAL_IP_HEADER");
     }
   });
 });
@@ -81,7 +84,7 @@ describe("the trusted-proxy list", () => {
     ];
     process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = [...valid, ...invalid].join(",");
     expect(edgeTrustedProxies()).toEqual(valid);
-    for (const conf of [edgeRealIpConf(), edgeContainerRealIpConf()]) {
+    for (const conf of [edgeRealIpConf(), ...edgeContainerRealIpFiles().map(([, content]) => content)]) {
       for (const address of invalid) expect(conf).not.toContain(`set_real_ip_from ${address};`);
     }
   });
@@ -97,14 +100,9 @@ describe("the emitted config", () => {
     expect(trusted).toHaveLength(CLOUDFLARE_IPV4.length + CLOUDFLARE_IPV6.length);
   });
 
-  it("never trusts a catch-all", () => {
-    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "0.0.0.0/0";
-    // 0.0.0.0/0 is a valid CIDR, so the validator passes it — but it would mean "believe
-    // this header from anyone", i.e. hand every visitor a free choice of source address.
-    // If we ever want to allow that it must be a deliberate, separate decision.
-    const trusted = [...edgeRealIpConf().matchAll(/^set_real_ip_from (\S+);$/gm)].map((m) => m[1]);
-    expect(trusted).not.toContain("::/0");
-    expect(trusted.filter((t) => t === "0.0.0.0/0")).toHaveLength(1);
+  it("drops IPv4 and IPv6 catch-alls while retaining individual proxy addresses", () => {
+    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "0.0.0.0/0, ::/0, 192.0.2.25/0, 2001:db8::42/0, 192.0.2.2";
+    expect(edgeTrustedProxies()).toEqual(["192.0.2.2"]);
   });
 
   it("turns on recursive walking, which is what makes an appended header safe", () => {
@@ -144,30 +142,26 @@ describe("a host fronted by Openship Cloud's edge", () => {
     expect(conf).not.toContain("CF-Connecting-IP;");
   });
 
-  it("trusts the header from ANY peer, because the edge's own address is unknowable here", () => {
-    // The deliberate difference from the Cloudflare path. The Cloud edge reaches origins
-    // from its own address; opsh.io's Cloudflare-proxied A records are the visitor→edge
-    // leg and say nothing about it. A peer list that doesn't contain the real egress
-    // address does not fail loudly — it ignores the header, and every free-domain visitor
-    // stays logged as the edge, which is the bug this block exists to fix.
-    const conf = cloudEdgeRealIpConf();
-    expect(conf).toContain("set_real_ip_from 0.0.0.0/0;");
-    expect(conf).toContain("set_real_ip_from ::/0;");
+  it("trusts only Cloud egress for this header, independently of the custom-domain list", () => {
+    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "192.0.2.25";
+    expect(cloudEdgeRealIpConf()).toContain("set_real_ip_from unix:;");
+    expect(cloudEdgeTrustedProxyConf()).toBe("");
+    expect(cloudEdgeTrustedProxyConf("0.0.0.0/0 ::/0 invalid")).toBe("");
+    const rules = cloudEdgeTrustedProxyConf("198.51.100.1 2001:db8::/48 0.0.0.0/0").trim().split("\n");
+    expect(rules.filter(line => line.startsWith("set_real_ip_from"))).toEqual([
+      "set_real_ip_from 198.51.100.1;", "set_real_ip_from 2001:db8::/48;",
+    ]);
+  });
+
+  it("ignores commented-out peers in the origin file", () => {
+    expect(cloudEdgeTrustedProxyConf("# 192.0.2.10\n198.51.100.1 # previously 192.0.2.11")).toBe(
+      "set_real_ip_from 198.51.100.1;\n",
+    );
   });
 
   it("does not walk the header recursively", () => {
-    // The front OVERWRITES X-Real-IP with one address, so there is no list to walk — and
-    // "skip trusted addresses from the right" has no meaning once every address is trusted.
+    // The Cloud proxy supplies one address for the visitor.
     expect(cloudEdgeRealIpConf()).toContain("real_ip_recursive off;");
-  });
-
-  it("says in the file what the blanket trust costs", () => {
-    // A bare `set_real_ip_from 0.0.0.0/0` looks like a mistake to anyone reading the vhost
-    // — including a future us. The reason it is scoped to this server_name, and what a
-    // forged Host + forged header buys an attacker, has to travel WITH the directive.
-    const conf = cloudEdgeRealIpConf();
-    expect(conf).toContain("forged Host");
-    expect(conf).toMatch(/do not widen this to them/);
   });
 
   it("ignores the operator's header override — this front is never their proxy", () => {
@@ -195,52 +189,44 @@ describe("a host fronted by Openship Cloud's edge", () => {
   });
 });
 
-describe("both install paths get it", () => {
-  it("bakes the block into the container config inside http {}", () => {
+describe("mixed container edge versions", () => {
+  it("loads the policy once outside the legacy vhost glob", () => {
     const conf = bakedEdgeNginxConf();
-    const http = conf.slice(conf.indexOf("http {"));
-    expect(http).toContain("real_ip_header CF-Connecting-IP;");
-    expect(http).toContain(`set_real_ip_from ${CLOUDFLARE_IPV4[0]};`);
-    // Must land in http {}, not inside one of the nested server blocks, or it would
-    // apply to the ACME/default vhost only and every managed site would keep the proxy
-    // address.
-    expect(conf.indexOf("real_ip_header")).toBeLessThan(conf.indexOf("server {"));
-  });
-});
-
-describe("the containerized edge's operator include", () => {
-  const directives = (conf: string) =>
-    conf.split("\n").filter((l) => l.trim() && !l.trim().startsWith("#"));
-
-  it("is loaded inside the baked http block, after the baked real-ip settings", () => {
-    // The image's nginx.conf cannot be edited at runtime; its sites-enabled glob is
-    // the one include the api can write into.
-    const baked = bakedEdgeNginxConf();
-    const sites = baked.indexOf(`include ${OPENRESTY_DEFAULT_PATHS.sitesDir}/*.conf;`);
-    expect(sites).toBeGreaterThan(baked.indexOf("real_ip_header "));
-    expect(EDGE_CONTAINER_REAL_IP_CONF_NAME).toMatch(/^_.*\.conf$/);
+    const policy = `include ${OPENRESTY_DEFAULT_PATHS.sitesDir}/${EDGE_CONTAINER_REAL_IP_POLICY_GLOB};`;
+    expect(conf.split(policy)).toHaveLength(2);
+    expect(conf.indexOf(policy)).toBeGreaterThan(conf.indexOf("http {"));
+    expect(conf.indexOf(policy)).toBeLessThan(conf.indexOf("server {"));
+    expect(EDGE_CONTAINER_REAL_IP_POLICY_NAME).not.toMatch(/\.conf$/);
+    expect(EDGE_CONTAINER_REAL_IP_CONF_NAME).toMatch(/\.conf$/);
+    expect(conf).not.toMatch(/^\s*real_ip_header /m);
   });
 
-  it("adds the operator's proxies to the baked trust list", () => {
+  it("only grants operator trust to legacy images for their baked header", () => {
     process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "172.17.0.0/16, fd00::/8";
-    expect(directives(edgeContainerRealIpConf())).toEqual([
-      "set_real_ip_from 172.17.0.0/16;",
-      "set_real_ip_from fd00::/8;",
-    ]);
-  });
-
-  it("never repeats a directive the baked block already set", () => {
-    // A second real_ip_header or real_ip_recursive in the same scope is
-    // `[emerg] ... is duplicate`: every reload on the box would be refused.
-    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "10.0.0.0/8";
     process.env.OPENSHIP_EDGE_REAL_IP_HEADER = "X-Forwarded-For";
-    const conf = edgeContainerRealIpConf();
-    expect(directives(conf).every((l) => l.startsWith("set_real_ip_from "))).toBe(true);
-    expect(conf).toContain("OPENSHIP_EDGE_REAL_IP_HEADER=X-Forwarded-For is NOT applied");
+    const files = new Map(edgeContainerRealIpFiles());
+    expect(files.get(EDGE_CONTAINER_REAL_IP_CONF_NAME)).not.toContain("set_real_ip_from");
+    const custom = files.get(EDGE_CONTAINER_REAL_IP_POLICY_NAME)!;
+    expect(files.get(EDGE_CONTAINER_REAL_IP_CONF_NAME)).toContain("map $remote_addr $openship_custom_real_ip_enabled ");
+    expect(custom).toContain("map $openship_custom_real_ip_enabled ");
+    expect(custom).toContain("real_ip_header X-Forwarded-For;");
+    expect(custom).toContain("set_real_ip_from 172.17.0.0/16;");
+    expect(custom).toContain("set_real_ip_from fd00::/8;");
+    delete process.env.OPENSHIP_EDGE_REAL_IP_HEADER;
+    expect(new Map(edgeContainerRealIpFiles()).get(EDGE_CONTAINER_REAL_IP_CONF_NAME)).toContain("set_real_ip_from fd00::/8;");
   });
 
-  it("trusts nothing extra when the operator declares nothing", () => {
-    // Still written, so unsetting the variable withdraws the trust it granted.
-    expect(directives(edgeContainerRealIpConf())).toEqual([]);
+  it("requires explicit proxy trust for a custom header", () => {
+    process.env.OPENSHIP_EDGE_REAL_IP_HEADER = "X-Visitor-IP";
+    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "192.0.2.10";
+    const conf = edgeRealIpConf();
+    expect(conf).toContain("real_ip_header X-Visitor-IP;");
+    expect(conf).toContain("set_real_ip_from 192.0.2.10;");
+    expect(conf).not.toContain(`set_real_ip_from ${CLOUDFLARE_IPV4[0]};`);
+    // Image defaults are independent of the environment of the builder.
+    const defaults = edgeRealIpConf(DEFAULT_EDGE_REAL_IP_HEADER, []);
+    expect(defaults).toContain("real_ip_header CF-Connecting-IP;");
+    expect(defaults).toContain(`set_real_ip_from ${CLOUDFLARE_IPV4[0]};`);
+    expect(defaults).not.toContain("192.0.2.10");
   });
 });

@@ -14,24 +14,34 @@ const hello = (name: string) => `Hi ${name.trim() || "there"},`;
 const help =
   "If you need a hand with setup, deployments, or billing, just reply to this email. We're here to help.";
 
+function welcomeHelp(workspaceUrl: string) {
+  const ticketUrl = new URL("/support?new=1", workspaceUrl).href;
+  return {
+    text: `${help} You can also open a support ticket in your workspace: ${ticketUrl}`,
+    html: `<p>${help} You can also <a href="${escape(ticketUrl)}" style="color:#333">open a support ticket</a> in your workspace.</p>`,
+  };
+}
+
 export function signupWelcome(name: string, workspaceUrl: string, plansUrl: string) {
+  const support = welcomeHelp(workspaceUrl);
   return {
     subject: "Welcome to OpenShip",
-    text: `${hello(name)}\n\nWelcome to OpenShip. Your workspace is ready. Connect a server, deploy your first app, and keep everything in one place.\n\nOpen your workspace: ${workspaceUrl}\n\nIf you'd like a managed place to deploy, you can explore OpenShip Cloud whenever you're ready: ${plansUrl}\n\n${help}\n\nThe OpenShip team`,
+    text: `${hello(name)}\n\nWelcome to OpenShip! This is the OpenShip Support team. Your workspace is ready.\n\n${support.text}\n\nOpen your workspace: ${workspaceUrl}\n\nIf you'd like a managed place to deploy, you can explore OpenShip Cloud whenever you're ready: ${plansUrl}\n\nOpenShip Support`,
     html: layout(
       "Welcome to OpenShip",
-      `<p>${escape(hello(name))}</p><p>Your workspace is ready. Connect a server, deploy your first app, and keep everything in one place.</p>${button(workspaceUrl, "Open your workspace")}<p>If you'd like a managed place to deploy, you can <a href="${escape(plansUrl)}" style="color:#333">explore OpenShip Cloud</a> whenever you're ready.</p><p>${help}</p><p>The OpenShip team</p>`,
+      `<p>${escape(hello(name))}</p><p>This is the OpenShip Support team. Your workspace is ready.</p>${support.html}${button(workspaceUrl, "Open your workspace")}<p>If you'd like a managed place to deploy, you can <a href="${escape(plansUrl)}" style="color:#333">explore OpenShip Cloud</a> whenever you're ready.</p><p>OpenShip Support</p>`,
     ),
   };
 }
 
 export function purchaseWelcome(name: string, payment: CustomerPaymentEmail, workspaceUrl: string) {
+  const support = welcomeHelp(workspaceUrl);
   return {
     subject: "Welcome aboard — your OpenShip purchase is confirmed",
-    text: `${hello(name)}\n\nThanks for choosing ${payment.productName}. Your payment is confirmed.\n\nOpen your workspace to check setup and take the next step: ${workspaceUrl}\n\n${help}\n\nYour invoice or receipt arrives in a separate email.\n\nThe OpenShip team`,
+    text: `${hello(name)}\n\nThanks for choosing ${payment.productName}. Your payment is confirmed.\n\nOpen your workspace: ${workspaceUrl}\n\n${support.text}\n\nYour invoice or receipt arrives in a separate email.\n\nOpenShip Support`,
     html: layout(
       "Thanks for choosing OpenShip",
-      `<p>${escape(hello(name))}</p><p>Your payment for <strong>${escape(payment.productName)}</strong> is confirmed.</p><p>Open your workspace to check setup and take the next step.</p>${button(workspaceUrl, "Open your workspace")}<p>${help}</p><p style="color:#777;font-size:13px">Your invoice or receipt arrives in a separate email.</p><p>The OpenShip team</p>`,
+      `<p>${escape(hello(name))}</p><p>Your payment for <strong>${escape(payment.productName)}</strong> is confirmed.</p>${button(workspaceUrl, "Open your workspace")}${support.html}<p style="color:#777;font-size:13px">Your invoice or receipt arrives in a separate email.</p><p>OpenShip Support</p>`,
     ),
   };
 }
