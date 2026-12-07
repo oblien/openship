@@ -14,7 +14,7 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 import { normalizeSubdomain, normalizeSubdomainInput } from "@/utils/subdomain";
 
 interface DnsRecord {
-  type: "CNAME" | "A" | "TXT";
+  type: "CNAME" | "A" | "AAAA" | "TXT";
   host: string;
   value: string;
 }

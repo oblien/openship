@@ -67,6 +67,7 @@ import {
   edgeChallengeVhostConf,
   type OpenRestyPaths,
 } from "./openresty-lua";
+import { edgeIpv6Include } from "./edge-ipv6";
 import { reloadBareOpenResty } from "./openresty-reload";
 import {
   assertLocalHostExecutionAllowed,
@@ -238,7 +239,7 @@ const FORWARD_VARS = `    set $openship_connection close;
  * 6 — only request an upstream protocol upgrade when the client asks for one.
  * 7 — bind the free-domain client-IP header to trusted Cloud proxy addresses.
  */
-export const VHOST_GENERATION = 7;
+export const VHOST_GENERATION = 8;
 
 /** Marker line carrying {@link VHOST_GENERATION}, matched by {@link readVhostGeneration}. */
 const GENERATION_MARKER = `# openship-vhost-gen: ${VHOST_GENERATION}`;
@@ -2343,6 +2344,7 @@ ${webhookLocation}${upgradingExtraLocations}`;
     const httpOnlyBlock = `${GENERATED_HEADER}
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2375,6 +2377,7 @@ ${serveLocation}
       serverBlock = `${GENERATED_HEADER}
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2390,6 +2393,7 @@ ${redirectOrServeLocation}
 
 server {
     listen 443 ssl;
+    ${edgeIpv6Include("https")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2419,6 +2423,7 @@ ${serveLocation}
 # replaces this file automatically once it lands. Do not adopt this material.
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2434,6 +2439,7 @@ ${serveLocation}
 
 server {
     listen 443 ssl;
+    ${edgeIpv6Include("https")}
     server_name ${route.domain};
 
 ${preamble}

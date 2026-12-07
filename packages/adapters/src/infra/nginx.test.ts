@@ -964,7 +964,8 @@ describe("NginxProvider config generation", () => {
     await nginx.registerRoute(PROXY);
     const c = conf("app-example-com")!;
     expect(c).toContain("return 301 https://$server_name$request_uri;");
-    expect(c).toContain("listen 443 ssl;");
+    expect(c).toContain("listen 80;\n    include openship-ipv6/http.[i]nc;");
+    expect(c).toContain("listen 443 ssl;\n    include openship-ipv6/https.[i]nc;");
     expect(c).toContain("ssl_certificate /etc/letsencrypt/live/app.example.com/fullchain.pem;");
     expect(c).toContain("ssl_certificate_key /etc/letsencrypt/live/app.example.com/privkey.pem;");
     expect(c).toContain("proxy_pass http://127.0.0.1:3009;");

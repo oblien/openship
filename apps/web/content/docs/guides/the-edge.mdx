@@ -57,6 +57,47 @@ a managed edge. Review these differences when moving a project between them.
 | Live edge configuration inspection | Can compare saved proxy settings with the configuration served by a reachable server. | Self-hosted OpenResty inspection is unavailable; the report returns `reachable: false`. |
 | Operator-defined trusted proxies and client-IP headers | Configured on the self-hosted edge, with the limitations below. | The self-hosted environment variables below do not configure the managed Cloud edge. |
 
+### IPv6 on the self-hosted edge
+
+On a Linux host with IPv6 enabled, the edge listens on both IPv4 and IPv6 for
+HTTP and HTTPS. After upgrading the controller and edge image, redeploy an app
+or reapply its routing to refresh the saved virtual hosts. In **Domains → DNS
+records**, OpenShip shows an `AAAA` record when the serving host is listening on
+both IPv6 ports and OpenShip can identify a public IPv6 address on its uplink.
+Keep the `A` record alongside it if your host also has IPv4. Ensure TCP ports
+80 and 443 are reachable over IPv6 in the host and provider firewalls.
+
+On an older release with a public IPv4 origin, keep the domain's `A` record and
+proxy it through a service that accepts IPv6. For Cloudflare, enable the proxy
+on the `A` record and use **Full (strict)** with a valid origin certificate.
+Cloudflare publishes its own IPv6 addresses for proxied hostnames. See
+[Cloudflare's IPv6 compatibility guide](https://developers.cloudflare.com/network/ipv6-compatibility/).
+
+You can also run a TCP proxy on the same Linux host and bind it only to IPv6.
+This works with an IPv4-only OpenShip listener even if the host has no public
+IPv4 address. For a separate Nginx instance with the stream module, put this
+block at the top level of its configuration:
+
+```nginx
+stream {
+    server {
+        listen [::]:80 ipv6only=on;
+        proxy_pass 127.0.0.1:80;
+    }
+    server {
+        listen [::]:443 ipv6only=on;
+        proxy_pass 127.0.0.1:443;
+    }
+}
+```
+
+Point the domain's `AAAA` record at the host's public IPv6 address. The TCP
+proxy passes TLS through to OpenShip, which still serves the domain's
+certificate. OpenShip sees the proxy's loopback address as the client. Remove
+or reconfigure the separate proxy before enabling the built-in IPv6 listeners
+on those ports.
+
+
 ### Real client IP and trusted proxies
 
 IP-based rules need the visitor's real address. If another proxy sits in front

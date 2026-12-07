@@ -8,7 +8,7 @@ import { domainsApi } from "@/lib/api";
 import { dnsApi } from "@/lib/api/dns";
 
 interface DnsRecord {
-  type: "CNAME" | "A" | "TXT";
+  type: "CNAME" | "A" | "AAAA" | "TXT";
   host: string;
   /** FQDN fallback for providers that reject the zone-relative host. */
   name?: string;

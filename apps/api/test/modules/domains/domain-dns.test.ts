@@ -15,6 +15,7 @@ const projectRepo = vi.hoisted(() => ({
 const serverTarget = vi.hoisted(() => ({
   resolveProjectServerHost: vi.fn(),
   resolveSelectedServerHost: vi.fn(),
+  resolveDomainEdgeIpv6: vi.fn(),
 }));
 
 const cloud = vi.hoisted(() => ({
@@ -61,6 +62,10 @@ vi.mock("../../../src/lib/controller-helpers", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/lib/controller-helpers")>();
   return { ...actual, platform: () => ({ target: cloud.enabled ? "cloud" : "local", runtime: {} }) };
 });
+
+vi.mock("@repo/platform/engine/modules/domains/domain-edge-ipv6", () => ({
+  resolveDomainEdgeIpv6: serverTarget.resolveDomainEdgeIpv6,
+}));
 
 vi.mock("@repo/platform/engine/lib/server-target", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/platform/engine/lib/server-target")>();
@@ -118,6 +123,7 @@ describe("domain DNS plan/apply mapping", () => {
     projectRepo.findById.mockResolvedValue(project);
     serverTarget.resolveProjectServerHost.mockReset();
     serverTarget.resolveProjectServerHost.mockResolvedValue("203.0.113.10");
+    serverTarget.resolveDomainEdgeIpv6.mockReset().mockResolvedValue(null);
     serverTarget.resolveSelectedServerHost.mockReset();
     serverTarget.resolveSelectedServerHost.mockResolvedValue("198.51.100.42");
     planRecords.mockClear();
@@ -147,6 +153,30 @@ describe("domain DNS plan/apply mapping", () => {
     const planned = (planRecords.mock.calls[0] as unknown[])[2];
     const applied = (provisionRecords.mock.calls[0] as unknown[])[2];
     expect(applied).toEqual(planned);
+  });
+
+  it("plans and applies the serving edge’s IPv6 address alongside IPv4", async () => {
+    serverTarget.resolveDomainEdgeIpv6.mockResolvedValue("2606:4700:100::8");
+    await planDomainDns(ctx, "dom_1", "server_new");
+    await applyDomainDns(ctx, "dom_1", "server_new");
+    expect(serverTarget.resolveDomainEdgeIpv6).toHaveBeenCalledWith(expect.objectContaining({
+      organizationId: "org_123", targetServerId: "server_new", preferred: "198.51.100.42",
+    }));
+    const records = [
+      { type: "A", name: "example.com", content: "198.51.100.42" },
+      { type: "AAAA", name: "example.com", content: "2606:4700:100::8" },
+    ];
+    expect((planRecords.mock.calls[0] as unknown[])[2]).toEqual(records);
+    expect((provisionRecords.mock.calls[0] as unknown[])[2]).toEqual(records);
+  });
+
+  it("does not suggest an A record when the serving edge only has IPv6", async () => {
+    serverTarget.resolveProjectServerHost.mockResolvedValue("2606:4700:100::8");
+    serverTarget.resolveDomainEdgeIpv6.mockResolvedValue("2606:4700:100::8");
+    const { records } = await getDomainRecords(ctx, "dom_1");
+    expect(records).toEqual([
+      { type: "AAAA", host: "@", name: "example.com", value: "2606:4700:100::8" },
+    ]);
   });
 
   it("uses the explicit pre-deploy server for records, plan and apply", async () => {

@@ -15,7 +15,7 @@ export interface DomainVerifyResult {
  *  the always-correct FQDN (what verification resolves) — show it as the
  *  fallback when the provider rejects the relative host (multi-part TLDs). */
 export interface DomainDnsRecord {
-  type: "CNAME" | "A" | "TXT";
+  type: "CNAME" | "A" | "AAAA" | "TXT";
   host: string;
   name: string;
   value: string;

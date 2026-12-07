@@ -230,7 +230,14 @@ describeDockerE2E("edge unrouted-host page, real OpenResty", () => {
    * config OpenResty rejects fails here — with its own `[emerg]` line — instead of
    * as an unexplained connection refused.
    */
-  async function boot(files: Record<string, string>, extraDirectories: string[] = []): Promise<{ http: number; https: number }> {
+  async function boot(
+    files: Record<string, string>,
+    extraDirectories: string[] = [],
+    ipv6?: boolean,
+  ): Promise<{ http: number; https: number; container: Dockerode.Container }> {
+    const ipv6Script = ipv6 === undefined ? "" :
+      await readFile(join(REPO_ROOT, "apps/edge/setup-ipv6.sh"), "utf8");
+    const setupPath = "/tmp/openship-setup-ipv6.sh";
     const script =
       `set -e\n` +
       // The token lives under the challenge location's `root`, at the URL path:
@@ -242,6 +249,7 @@ describeDockerE2E("edge unrouted-host page, real OpenResty", () => {
       Object.entries(files)
         .map(([path, content]) => heredoc(path, content))
         .join("") +
+      (ipv6Script ? heredoc(setupPath, ipv6Script) + `sh ${setupPath} ${OPENRESTY_DEFAULT_PATHS.confDir}\n` : "") +
       `openresty -t\n` +
       `exec openresty -g 'daemon off;'\n`;
 
@@ -258,6 +266,12 @@ describeDockerE2E("edge unrouted-host page, real OpenResty", () => {
           "443/tcp": [{ HostIp: "127.0.0.1", HostPort: "" }],
         },
         AutoRemove: false,
+        ...(ipv6 === undefined ? {} : {
+          Sysctls: {
+            "net.ipv6.conf.all.disable_ipv6": ipv6 ? "0" : "1",
+            "net.ipv6.conf.default.disable_ipv6": ipv6 ? "0" : "1",
+          },
+        }),
       },
     });
     started.push(container);
@@ -281,7 +295,7 @@ describeDockerE2E("edge unrouted-host page, real OpenResty", () => {
       }
       try {
         await ask(ports.http, "/", UNROUTED_HOST);
-        return ports;
+        return { ...ports, container };
       } catch {
         await sleep(250);
       }
@@ -365,6 +379,28 @@ describeDockerE2E("edge unrouted-host page, real OpenResty", () => {
     expect(tls.body).toContain("Service not found");
     expect(tls.headers["strict-transport-security"]).toBeUndefined();
   }, 300_000);
+
+  it.each([true, false])("boots the edge with host IPv6 enabled=%s", async (ipv6) => {
+    const baked = await readFile(join(REPO_ROOT, "apps/edge/nginx.conf"), "utf8");
+    const { container, http } = await boot({
+      [CONF_PATH]: baked,
+      [join(SITES_DIR, "challenge.conf")]: edgeChallengeVhostConf(CLAIMED_HOST),
+    }, [], ipv6);
+    expect((await ask(http, `${EDGE_CHALLENGE_URL_PREFIX}${TOKEN}`, CLAIMED_HOST)).body.trim()).toBe(TOKEN);
+
+    const command = ipv6
+      ? `grep -q ':01BB .* 0A ' /proc/net/tcp6 && wget -qO - --header='Host: ${CLAIMED_HOST}' 'http://[::1]${EDGE_CHALLENGE_URL_PREFIX}${TOKEN}'`
+      : `test ! -e ${OPENRESTY_DEFAULT_PATHS.confDir}/openship-ipv6/http.inc`;
+    const probe = await container.exec({
+      Cmd: ["sh", "-c", command], AttachStdout: true, AttachStderr: true, Tty: true,
+    });
+    const stream = await probe.start({ Tty: true });
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+    const output = Buffer.concat(chunks).toString();
+    expect((await probe.inspect()).ExitCode, output).toBe(0);
+    if (ipv6) expect(output.trim()).toBe(TOKEN);
+  });
 
   it("the bare edge's own files load beside each other and serve the same page", async () => {
     // `_default.conf` + a challenge vhost is what a legacy/Docker-less box gets from

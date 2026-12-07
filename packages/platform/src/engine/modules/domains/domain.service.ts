@@ -2,7 +2,7 @@
  * Domain service - custom domains, DNS verification, SSL certificates.
  *
  * Cloud mode  → CNAME (target from Oblien) + TXT (verification hash)
- * Self-hosted → A record (server IP)       + TXT (verification hash)
+ * Self-hosted → A and optional AAAA records for the serving edge
  *
  * verifyDomain checks DNS and, on success, kicks off SSL provisioning
  * + promotes the domain to primary if no other custom primary exists.
@@ -95,6 +95,7 @@ import type { DnsRecordInput } from "../dns/types";
 import { normalizeName, zoneCandidates } from "../dns/names";
 import { assertServerExecutionTarget } from "../system/server-access";
 import { withDomainDiagnostics } from "./domain-diagnostics";
+import { resolveDomainEdgeIpv6 } from "./domain-edge-ipv6";
 
 // ─── List ────────────────────────────────────────────────────────────────────
 
@@ -1679,7 +1680,7 @@ async function getDomainWithAuth(
  */
 type DnsRecord =
   | { type: "CNAME"; host: string; name: string; value: string }
-  | { type: "A"; host: string; name: string; value: string }
+  | { type: "A" | "AAAA"; host: string; name: string; value: string }
   | { type: "TXT"; host: string; name: string; value: string; append?: true };
 
 /**
@@ -1824,7 +1825,7 @@ async function recordsAfterDomainSave(domain: Domain, project: Project, organiza
  * verify: the record was added at the apex while verify checked the subdomain).
  *
  * Cloud       → CNAME <host> → <target from Oblien>
- * Self-hosted → A     <host> → <server public IP>
+ * Self-hosted → A / AAAA <host> → <server public addresses>
  * Both        → TXT _openship-challenge[.<sub>] → <verification hash>
  */
 async function buildRecords(
@@ -1924,24 +1925,30 @@ async function buildRecords(
     const detected = await resolveInstancePublicIp().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; });
     serverIp = detected && !isLoopbackHost(detected) ? detected : null;
   }
-  // A connected server's SSH address may be a private IP or a tunnel hostname.
-  // Only suggest an A record when that address is a public IPv4 literal.
-  if (connected && serverIp && (ipAddressVersion(serverIp) !== 4 || isPrivateIp(serverIp)))
-    serverIp = null;
-  if (isLoopbackHost(serverIp)) serverIp = null;
-  const records: DnsRecord[] = [
-    { type: "A", host: routeHost, name: routeName, value: serverIp ?? "" },
-  ];
-  // On SaaS an SSH connection is not proof of ownership of a public hostname.
-  if (connected && organizationId) records.push(organizationDomainProof(hostname, organizationId));
-  if (wwwHostname) {
-    // Same box, so the same A value — a CNAME to the apex would also work, but an
-    // A keeps both rows identical and independent of apex-CNAME restrictions.
-    const www = dnsRecordHosts(wwwHostname);
-    records.push({ type: "A", host: www.routeHost, name: www.routeName, value: serverIp ?? "" });
-    if (connected && organizationId) {
-      records.push(organizationDomainProof(wwwHostname, organizationId));
-    }
+  const ipv6 = await resolveDomainEdgeIpv6({
+    organizationId,
+    targetServerId: serverId,
+    project,
+    preferred: serverIp,
+  });
+  // A connected server's SSH address may be private or a hostname for a tunnel.
+  const ipv4 =
+    serverIp && ipAddressVersion(serverIp) === 4 && !isLoopbackHost(serverIp) &&
+    (!connected || !isPrivateIp(serverIp))
+      ? serverIp
+      : null;
+
+  const records: DnsRecord[] = [];
+  for (const name of wwwHostname ? [hostname, wwwHostname] : [hostname]) {
+    const { routeHost, routeName } = dnsRecordHosts(name);
+    // Keep the placeholder for installations where neither address is known.
+    if (ipv4 || !ipv6)
+      records.push({ type: "A", host: routeHost, name: routeName, value: ipv4 ?? "" });
+    if (ipv6)
+      records.push({ type: "AAAA", host: routeHost, name: routeName, value: ipv6 });
+    // A SaaS SSH connection is not proof of ownership of a public hostname.
+    if (connected && organizationId) records.push(organizationDomainProof(name, organizationId));
   }
+
   return { mode: "selfhosted", records };
 }

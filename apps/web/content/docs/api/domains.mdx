@@ -79,8 +79,10 @@ curl -X POST "$OPENSHIP_URL/api/domains/preview" \
 </Tab>
 </Tabs>
 
-The response's `mode` tells you which setup applies: `selfhosted` (an A record to your server), `cloud`
-(a CNAME to Openship Cloud), or `external` (a TXT record only — you front TLS yourself).
+The response's `mode` tells you which setup applies. `selfhosted` returns address
+records for your server, including `AAAA` when a public IPv6 edge address is known.
+`cloud` returns a CNAME to Openship Cloud. In `external` mode, your own proxy
+handles TLS and OpenShip may return a TXT ownership record.
 
 ## Verify a domain
 

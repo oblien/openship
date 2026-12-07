@@ -28,6 +28,7 @@
 
 import { ROUTE_AUTH_THREAD_POOL, ROUTE_AUTH_VM_POOL, ROUTE_AUTH_STATE } from "./route-protection";
 import { EDGE_CONTAINER_REAL_IP_POLICY_GLOB } from "./edge-real-ip";
+import { edgeIpv6Include } from "./edge-ipv6";
 import { EDGE_NOT_FOUND_LOCATION } from "./edge-not-found";
 import {
   ACME_CHALLENGE_LOCATION,
@@ -131,6 +132,7 @@ ${dicts}
     # OpenResty welcome page away.
     server {
         listen 80 default_server;
+        ${edgeIpv6Include("http-default")}
         server_name _;
 
         # ACME http-01 → certbot's transient standalone server on the loopback

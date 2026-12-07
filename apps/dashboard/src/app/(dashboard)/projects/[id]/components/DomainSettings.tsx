@@ -53,7 +53,7 @@ import { configuredServiceEndpoints, defaultServiceRoutePort, serviceEndpointsPa
 import { getWwwDomainRouting } from "@/lib/www-domain-routing";
 
 interface DnsRecord {
-  type: "CNAME" | "A" | "TXT";
+  type: "CNAME" | "A" | "AAAA" | "TXT";
   host: string;
   /** Fully-qualified record name — always correct; shown as the fallback when
    *  the provider won't take the relative host (multi-part TLDs like co.uk). */
