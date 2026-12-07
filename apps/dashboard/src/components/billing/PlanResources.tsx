@@ -27,12 +27,12 @@ export function PlanIncludedMail({ plan }: { plan: ApiPlan }) {
   const mail = plan.includedMail;
   if (!mail) return null;
   return (
-    <div className="space-y-0.5 rounded-xl bg-success-bg px-3 py-2.5 text-sm text-success">
-      <p className="flex flex-wrap items-center gap-x-1.5 font-medium">
-        <Icon name="mail" className="size-3.5 shrink-0" aria-hidden="true" />
-        <span>{copy.freeEmail}</span>
-        <span aria-hidden="true">·</span>
-        <span className="tabular-nums">
+    <div className="space-y-0.5 rounded-xl bg-success-bg px-3 py-2.5 text-xs text-success">
+      <p className="font-medium">
+        <Icon name="mail" className="me-1.5 inline size-3 align-[-0.125em]" aria-hidden="true" />
+        {copy.freeEmail}
+        <span aria-hidden="true"> · </span>
+        <span className="whitespace-nowrap tabular-nums">
           {interpolate(copy.recipientsPerMonth, { count: formatBillingNumber(mail.recipients, locale) })}
         </span>
       </p>
