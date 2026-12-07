@@ -416,13 +416,10 @@ Automatic repair is optional; leave it off until you have reviewed those results
 
 ## Availability and troubleshooting
 
-- OpenShip v1.0.2 can lose access to both agents after recreating the API
-  container because its default daemon download URL returns 404. To use the
-  public distribution on a CLI-managed v1.0.2 install,
-  add `MINDWIRE_RELEASE_BASE_URL=https://github.com/oblien/mindwire-dist/releases/download`
-  to the install's `~/.openship/compose/.env` and recreate the `api` service.
-  The SDK downloads its matching daemon and checks its SHA-256 checksum. The
-  [daemon releases](https://github.com/oblien/mindwire-dist/releases) are public.
+OpenShip gets its matching daemon from the public `mindwire` npm package and
+checks its SHA-256 checksum before installation. Self-hosted installations
+can start the daemon with a cold cache using the installed package.
+
 - If **AI connections** says an agent is unavailable, install or update its native CLI
   on the selected host, then select **Refresh** in that dialog. OpenShip checks the
   required tool restrictions before making it available.
