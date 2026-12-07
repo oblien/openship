@@ -1,6 +1,12 @@
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { cache } from "react";
-import { CLOUD_API_URL, pricingUi, resolveStandard, type AppLocale } from "@repo/core";
+import {
+  CLOUD_API_URL,
+  annualSavingsPercent,
+  pricingUi,
+  resolveStandard,
+  type AppLocale,
+} from "@repo/core";
 import { BillingPlansSchema, parseInput, type BillingPlans } from "@repo/contracts";
 import type { Copy } from "@/i18n/copy";
 
@@ -117,4 +123,18 @@ export function paidLadder(pricing: CloudPricing): string {
   return pricing.tiers
     .map((plan) => `${plan.name} at ${money(plan.price.monthly)}${UI.perMonth}`)
     .join(", ");
+}
+
+/** "Save N%" for the Yearly toggle, from the live plan prices. "Save up to N%"
+ * when plans save different amounts; null when no plan is cheaper yearly. */
+export function annualSavingsBadge(pricing: CloudPricing, copy: Copy): string | null {
+  if (!pricing.annual.enabled) return null;
+  const percents = pricing.tiers
+    .map((plan) => annualSavingsPercent(plan.price.monthly, plan.price.annual))
+    .filter((percent): percent is number => percent !== null);
+  if (percents.length === 0) return null;
+  const best = Math.max(...percents);
+  return percents.every((percent) => percent === best)
+    ? copy("Save {percent}%", { percent: best })
+    : copy("Save up to {percent}%", { percent: best });
 }

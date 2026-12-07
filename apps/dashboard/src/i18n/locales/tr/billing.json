@@ -137,6 +137,9 @@
     "monthly": "Aylık",
     "annual": "Yıllık",
     "billedAnnually": "Yıllık faturalandırılır",
+    "saveAnnual": "%{percent} tasarruf",
+    "saveAnnualUpTo": "%{percent}'e varan tasarruf",
+    "perMonthBilledYearly": "Aylık {price}, yıllık faturalandırılır",
     "annualTotal": "Yıllık {price} tahsil edilir; yenilemeyi istediğiniz zaman iptal edin"
   },
   "topups": {

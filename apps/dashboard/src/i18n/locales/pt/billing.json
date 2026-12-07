@@ -137,6 +137,9 @@
     "monthly": "Mensal",
     "annual": "Anual",
     "billedAnnually": "Cobrança anual",
+    "saveAnnual": "Economize {percent}%",
+    "saveAnnualUpTo": "Economize até {percent}%",
+    "perMonthBilledYearly": "{price}/mês, cobrado anualmente",
     "annualTotal": "{price} cobrados por ano; cancele a renovação quando quiser"
   },
   "topups": {

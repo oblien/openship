@@ -116,7 +116,6 @@ interface PricingCardsProps {
   subscribingPlan?: string | null;
   purchasesDisabled?: boolean;
   interval?: "monthly" | "annual";
-  annualSavings?: string;
   workspaceScoped?: boolean;
   selectionLabel?: string;
   referralOffer?: ReferralPublicOffer;
@@ -185,7 +184,6 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
   subscribingPlan,
   purchasesDisabled = false,
   interval = "monthly",
-  annualSavings,
   workspaceScoped = false,
   selectionLabel,
   referralOffer,
@@ -274,7 +272,11 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
               <p className="mt-1 min-h-5 text-xs text-muted-foreground">
                 {isPaid
                   ? interval === "annual"
-                    ? annualSavings ?? t.billing.pricing.billedAnnually
+                    ? chargedCents != null && chargedCents > 0
+                      ? interpolate(t.billing.pricing.perMonthBilledYearly, {
+                          price: formatPrice(Math.round(chargedCents / 12), ui).label,
+                        })
+                      : t.billing.pricing.billedAnnually
                     : ui.billedMonthly
                   : ""}
               </p>

@@ -137,6 +137,9 @@
     "monthly": "月払い",
     "annual": "年払い",
     "billedAnnually": "年払いで請求",
+    "saveAnnual": "{percent}%お得",
+    "saveAnnualUpTo": "最大{percent}%お得",
+    "perMonthBilledYearly": "月額{price}、年払い",
     "annualTotal": "年額 {price} を一括請求。更新はいつでも解約できます"
   },
   "topups": {

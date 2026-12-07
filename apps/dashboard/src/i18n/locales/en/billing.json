@@ -137,6 +137,9 @@
     "monthly": "Monthly",
     "annual": "Yearly",
     "billedAnnually": "Billed yearly",
+    "saveAnnual": "Save {percent}%",
+    "saveAnnualUpTo": "Save up to {percent}%",
+    "perMonthBilledYearly": "{price}/mo, billed yearly",
     "annualTotal": "{price} billed yearly, cancel renewal anytime"
   },
   "topups": {
