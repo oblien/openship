@@ -44,7 +44,8 @@ let root: Root, host: HTMLDivElement;
 const render = () => act(async () => root.render(<ReferralLanding code={code} />));
 const titles = () => [...host.querySelectorAll("article h3")].map((node) => node.textContent);
 const button = (label: string) =>
-  [...host.querySelectorAll("button")].find((node) => node.textContent?.trim() === label)!;
+  // The Yearly button also carries its "Save N%" badge; match the button by its own label.
+  [...host.querySelectorAll("button")].find((node) => node.textContent?.trim().replace(/Save (up to )?\d+%$/, "") === label)!;
 const click = (label: string) => act(async () => button(label).click());
 const target = () => new URL(h.push.mock.calls.at(-1)![0], "https://app.openship.io");
 function catalog(offers = plans, annual = true) {
@@ -186,10 +187,10 @@ it("limits public cards to the selected plan and billing combinations and choose
 
 
 it.each([
-  ["annual", 1000, 12000, 1000, "$108", "$120", "Billed yearly"],
+  ["annual", 1000, 12000, 1000, "$108", "$120", "$9/mo, billed yearly"],
   ["monthly", 1200, 12000, 1000, "$10.80", "$12", "billed monthly"],
   ["monthly", 1231, 12000, 500, "$11.69", "$12.31", "billed monthly"],
-  ["annual", 1000, 12000, 0, "$120", null, "Billed yearly"],
+  ["annual", 1000, 12000, 0, "$120", null, "$10/mo, billed yearly"],
   ["monthly", 1200, 12000, 10000, "Free", "$12", "billed monthly"],
 ] as const)("shows %s referral prices for %i/%i cents at %i basis points", async (interval, monthly, annual, discountBps, price, original, billing) => {
   h.offer.mockResolvedValue({ ...offer, discountBps });

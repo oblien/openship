@@ -76,7 +76,8 @@ let container: HTMLDivElement;
 let open: ReturnType<typeof vi.spyOn>;
 const restriction = () => new ApiError(402, "Payment Required", { code: "CLOUD_BILLING_BLOCKED" });
 function button(label: string) {
-  const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === label);
+  // The Yearly button also carries its "Save N%" badge; match the button by its own label.
+  const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim().replace(/Save (up to )?\d+%$/, "") === label);
   expect(found, label).toBeDefined();
   return found!;
 }

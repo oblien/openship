@@ -70,7 +70,8 @@ const render = (node: ReactNode, selfHosted = false) => act(async () => root.ren
     <SidebarLayoutProvider><SidebarState />{node}</SidebarLayoutProvider>
   </PlatformProvider></I18nProvider>,
 ));
-const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter(button => button.textContent?.trim() === label);
+// The Yearly button also carries its "Save N%" badge; match the button by its own label.
+const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter(button => button.textContent?.trim().replace(/Save (up to )?\d+%$/, "") === label);
 const click = (label: string) => act(async () => {
   const button = buttons(label)[0]; expect(button, label).toBeDefined(); button!.click();
 });
@@ -292,15 +293,17 @@ describe("annual Cloud purchases", () => {
     await render(purchase());
     expect(buttons(copy.pricing.monthly)[0]?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector("article .text-2xl")?.textContent).toBe("$12");
+    expect(buttons(copy.pricing.annual)[0]?.textContent).toContain("Save 17%");
     await click(copy.pricing.annual);
     expect(host.querySelector("article .text-2xl")?.textContent).toBe("$120");
     expect(host.querySelector("article")?.textContent).toContain(pricingUi("en").perYear);
-    expect(host.querySelector("article")?.textContent).toContain("2 months free");
-    expect(host.querySelector("article")?.textContent).not.toContain(pricingUi("en").perMonth);
+    expect(host.querySelector("article")?.textContent).toContain("$10/mo, billed yearly");
+    // The big price keeps its yearly suffix; only the note gives the per-month equivalent.
+    expect(host.querySelector("article .text-2xl")?.nextElementSibling?.textContent).toBe(pricingUi("en").perYear);
     expect(host.querySelector("article")?.textContent).not.toContain("$120 billed yearly");
     await click(copy.pricing.monthly);
     expect(host.querySelector("article .text-2xl")?.textContent).toBe("$12");
-    expect(host.querySelector("article")?.textContent).not.toContain("2 months free");
+    expect(host.querySelector("article")?.textContent).not.toContain("billed yearly");
     await click(copy.pricing.annual);
     await click("Choose Hobby");
     expect(h.post).toHaveBeenCalledExactlyOnceWith("billing/subscription", expect.objectContaining({
@@ -317,7 +320,7 @@ describe("annual Cloud purchases", () => {
     expect(host.querySelector("aside .text-3xl")?.textContent).toBe("$1188");
     expect(host.querySelector("aside")?.textContent).toContain(copy.custom.yearlyTotal);
     expect(host.querySelector("aside")?.textContent).toContain(pricingUi("en").perYear);
-    expect(host.querySelector("aside")?.textContent).toContain("2 months free");
+    expect(host.querySelector("aside")?.textContent).toContain("Save 17%");
     expect(host.querySelector("aside")?.textContent).toContain("Yearly extras: $60/vCPU");
     expect(host.querySelector("aside")?.textContent).not.toContain("Monthly");
     await act(async () => host.querySelector<HTMLFormElement>("form")!.requestSubmit());
