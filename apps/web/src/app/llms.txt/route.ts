@@ -22,6 +22,7 @@ export function GET() {
     `- [Migration guides](${SITE_URL}/migrate): guided platform imports, Docker server imports and repository/data migration.`,
     `- [App deployments](${SITE_URL}/deployments): GitHub and Docker Compose hosting on your own VPS or OpenShip Cloud.`,
     `- [Pricing](${SITE_URL}/pricing.md): current self-hosted, OpenShip Cloud and server-management prices.`,
+    `- [OpenShip Mail](${SITE_URL}/email.md): Sending API, shared and dedicated mailboxes, mail included with Cloud plans, prices and AI agent access.`,
     `- [Cloud SLA](${SITE_URL}/sla): coverage, service credits and claim requirements.`,
     "",
     "## Technical documentation",

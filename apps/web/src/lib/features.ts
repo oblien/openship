@@ -822,27 +822,27 @@ export const FEATURES: Feature[] = [
     slug: "mail",
     illustration: "mail",
     availability:
-      "Mail-server provisioning is available through desktop and self-hosted OpenShip. The hosted Cloud mail console is not available yet.",
+      "Shared and dedicated mailboxes and the Sending API are available on OpenShip Cloud. Mail-server provisioning on your own servers is available in desktop and self-hosted OpenShip.",
     guide: "/docs/guides/email-webmail",
     title: "Mail server & webmail",
     category: "Data",
-    tagline: "Self-hosted mail, or relay through Amazon SES / SMTP.",
+    tagline: "Hosted or self-hosted mailboxes, webmail and a sending API.",
     screenshot: "/email-preview.png",
     summary:
-      "Run mail on your domain with mailbox administration and built-in webmail, or connect webmail to an existing provider. Configure supported outbound relays.",
+      "Host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run a mail server on your own server. Read mail in webmail or an IMAP client, and send from your app with the Sending API.",
     body: [
-      "Mail setup guides server selection, domain records, and the stack. Manage mailboxes and aliases in OpenShip and use webmail alongside desktop or mobile clients.",
-      "Keep existing mailboxes when you only need webmail, or relay outbound mail through SMTP or a supported provider. Delivery depends on suitable DNS, host reputation, and provider settings.",
+      "Paid Cloud compute plans include mailboxes and a monthly sending allowance on one domain. Separate mail plans add shared mailboxes, a dedicated mail VM or Sending API capacity. On your own server, OpenShip installs and manages the mail stack, domains, mailboxes and aliases.",
+      "The Sending API sends text and HTML email from a verified domain with a send-only key for that domain. Self-hosted servers can deliver directly or through an SMTP relay. Delivery depends on correct DNS records, which OpenShip can apply through a connected Cloudflare or DigitalOcean account.",
     ],
     highlights: [
       {
-        title: "Self-host or relay",
-        desc: "Full mail stack, or SES/SMTP send-relay — your choice.",
+        title: "Hosted or self-hosted",
+        desc: "Shared mailboxes, a dedicated VM, or your own server.",
       },
       { title: "Domain setup", desc: "Follow guided mail DNS and authentication configuration." },
       {
         title: "Webmail included",
-        desc: "A clean built-in client for the provisioned mail stack.",
+        desc: "Webmail plus IMAP access for desktop and mobile mail apps.",
       },
     ],
   },
