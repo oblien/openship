@@ -13,6 +13,17 @@
 .compare-provider-fit p {
   max-width: 72ch;
 }
+.compare-choose {
+  display: grid;
+  gap: 12px;
+  padding-top: 20px;
+  color: var(--th-text-body);
+  font-size: 15px;
+  line-height: 1.8;
+}
+.compare-choose p {
+  max-width: 72ch;
+}
 .compare-principles {
   display: flex;
   flex-wrap: wrap;

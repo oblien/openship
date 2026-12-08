@@ -28,6 +28,8 @@ export type Comparison = {
   group: (typeof COMPARISON_GROUPS)[number]["id"];
   logo?: string;
   summary: string;
+  /** Optional answer-first guidance: when to pick the provider, when to pick OpenShip, and what both share. */
+  choose?: { provider: string; openship: string; both: string };
   strength: string;
   reason: string;
   advantages: readonly ProductAdvantage[];
@@ -146,6 +148,13 @@ export const COMPARISONS: readonly Comparison[] = [
     group: "self-hosted",
     logo: "coolify",
     summary: "Go from a deployment panel to a platform for infrastructure, data and automation.",
+    choose: {
+      provider:
+        "Choose Coolify if you want a widely used open-source panel with a large community, 360+ one-click services and an optional hosted control plane for servers you provide.",
+      openship:
+        "Choose OpenShip if you want connected Docker Swarm or k3s clusters, or to run your own mail server, from a self-hosted or Desktop controller (Coolify plans to remove Swarm in v5). Choose it too if you want managed OpenShip Cloud compute instead of providing servers. OpenShip is newer, with a smaller community.",
+      both: "Both are open source under Apache-2.0. Both deploy Git repositories, Dockerfiles, images and Docker Compose, run scheduled backups to S3-compatible storage, and include an MCP server for AI agents with scoped credentials.",
+    },
     strength:
       "Coolify manages applications, databases and Compose services over SSH. Both its self-hosted edition and hosted control plane use servers you provide for workloads.",
     reason:
@@ -164,6 +173,11 @@ export const COMPARISONS: readonly Comparison[] = [
         href: "https://coolify.io/docs/core/infrastructure/servers/build-servers",
       },
       { title: "Scaling", href: "https://coolify.io/docs/core/infrastructure/scaling/overview" },
+      {
+        title: "Docker Swarm",
+        href: "https://coolify.io/docs/core/infrastructure/scaling/docker-swarm",
+      },
+      { title: "Coolify MCP", href: "https://coolify.io/docs/mcp/overview" },
     ],
   },
   {
