@@ -297,18 +297,20 @@ function CheckoutRow({
             {item.server.name}
           </Link>
         </div>
-        <div className="shrink-0 text-end">
-          <p className="text-lg font-semibold tabular-nums">
-            <bdi>
-              {new Intl.NumberFormat(locale, { style: "currency", currency: item.currency }).format(
-                item.amountCents / 100,
-              )}
-            </bdi>
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {item.interval ? copy[item.interval] : copy.oneTime}
-          </p>
-        </div>
+        {item.state !== "unavailable" && (
+          <div className="shrink-0 text-end">
+            <p className="text-lg font-semibold tabular-nums">
+              <bdi>
+                {new Intl.NumberFormat(locale, { style: "currency", currency: item.currency }).format(
+                  item.amountCents / 100,
+                )}
+              </bdi>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {item.interval ? copy[item.interval] : copy.oneTime}
+            </p>
+          </div>
+        )}
       </div>
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
         <Icon name={expired ? "check" : "clock"} className="size-4 shrink-0" aria-hidden="true" />

@@ -172,7 +172,10 @@ function PendingCheckoutsState({
         refresh,
         markCleared,
         count: enabled ? items.filter((item) => !closed.has(item.id)).length : 0,
-        attentionCount: enabled ? new Set(items.filter(item => !closed.has(item.id)).map(item => item.server.id)).size + Number(managementPending) : 0,
+        attentionCount: enabled
+          ? new Set(items.filter(item => item.state !== "unavailable" && !closed.has(item.id))
+              .map(item => item.server.id)).size + Number(managementPending)
+          : 0,
       }}
     >
       {children}

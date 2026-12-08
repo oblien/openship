@@ -85,8 +85,12 @@ function PlanContent({
   }, [workspaceId, refreshKey]);
   const billing = useScopedResource(load, 60_000);
   const state = billing.data;
-  const pendingPurchase =
-    pending.count > 0 ? pending.items.find((item) => item.kind === "subscription") : undefined;
+  const pendingPurchase = pending.attentionCount > 0
+    ? pending.items.find((item) => item.kind === "subscription" && item.state !== "unavailable")
+    : undefined;
+  const hasBillingHistory = state
+    ? !isNewCloudCustomer(state)
+    : Boolean(billing.error && server.planTierId !== "free");
   const topups = Boolean(state && !isMonthlyCloudPlan(state) && state.topups?.available);
   const requested = query.get("tab");
   const tab: CloudPlanTab =
@@ -141,7 +145,7 @@ function PlanContent({
           }
         />
       )}
-      {(pending.count > 0 ||
+      {(pending.attentionCount > 0 ||
         subscriptionNeedsPayment(state?.subscription?.status ?? state?.status)) && (
         <section
           role="alert"
@@ -237,8 +241,8 @@ function PlanContent({
         {tab === "payment" && (
           <BillingPaymentsPanel
             workspaceId={workspaceId}
-            portalAvailable={state?.capabilities?.portal === true}
-            hasHistory={Boolean(state && !isNewCloudCustomer(state))}
+            portalAvailable={state ? state.capabilities?.portal === true : hasBillingHistory}
+            hasHistory={hasBillingHistory}
           >
             {state?.subscription && (
               <BillingSubscriptionControls
