@@ -66,6 +66,12 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         ...feature.body.map((p) => copy(p)),
         ...feature.highlights.map((item) => `## ${copy(item.title)}\n\n${copy(item.desc)}`),
         ...(feature.availability ? [copy(feature.availability)] : []),
+        ...(feature.faq?.length
+          ? [
+              `## ${copy("Common questions")}`,
+              ...feature.faq.map((item) => `### ${copy(item.q)}\n\n${copy(item.a)}`),
+            ]
+          : []),
         link("Read the guide", feature.guide),
       ].join("\n\n") +
       "\n"

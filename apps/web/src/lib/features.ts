@@ -47,6 +47,8 @@ export interface Feature {
   highlights: { title: string; desc: string }[];
   guide: string;
   availability?: string;
+  /** Questions in the words people search with, answered from documented behavior. */
+  faq?: { q: string; a: string }[];
 }
 
 export const FEATURES: Feature[] = [
@@ -86,7 +88,7 @@ export const FEATURES: Feature[] = [
     category: "Run",
     tagline: "Use your existing Swarm manager as an OpenShip deployment destination.",
     summary:
-      "Deploy new applications and Compose services through a connected Docker Swarm manager. Keep environment settings, build history, logs, replica changes and rollbacks in the same OpenShip workflow.",
+      "Deploy apps and Compose services to your existing Docker Swarm from the OpenShip dashboard. Keep environment settings, build history, logs, replica changes and rollbacks in the same OpenShip workflow.",
     body: [
       "Connect an existing manager, review its identity and select the registered Swarm as a project destination. Stateless services can use replicas across eligible Linux nodes. Named-volume services stay pinned to the manager to preserve their node-local data.",
       "Connecting a manager preserves its existing stacks. This path does not support existing-stack adoption, node administration or distributed Swarm storage. Replacement can interrupt a service; review the deployment guide before moving production traffic.",
@@ -615,25 +617,35 @@ export const FEATURES: Feature[] = [
     slug: "instant-rollbacks",
     illustration: "instant-rollbacks",
     guide: "/docs/guides/rollback-redeploy",
-    title: "Release history & rollbacks",
+    title: "Roll back a bad deploy",
     category: "Deploy",
-    tagline: "Restore a retained application image from deployment history.",
+    tagline: "Go back to an earlier version of your app from the dashboard, CLI or MCP.",
     screenshot: null,
     summary:
-      "Return to an available retained release when an application change goes wrong. OpenShip creates a rollback deployment using its recorded image and configuration.",
+      "To go back to yesterday's version after a bad deploy, open the project's Deployments tab, pick the last healthy deploy and choose Rollback to this version. OpenShip reuses its saved image when it still has it, or rebuilds that commit.",
     body: [
-      "Inspect a previous release and review its restore plan before rolling back. Retained images avoid rebuilding old source against new dependencies. Artifact availability follows your configured retention.",
-      "Replacement images are prepared before activation. Service cutover remains sequential, and rollback does not reverse database writes or restore persistent volumes; use a backup for data recovery.",
+      "When the version's image is still kept, rollback reuses it with no rebuild and brings back that version's environment variables, port, volume settings and resource limits. If the image was cleaned up, OpenShip rebuilds the recorded commit. The version you left stays in history, so you can roll forward the same way. The CLI command openship deployment rollback takes the deployment ID, and the API and MCP offer the same action.",
+      "Rollback restores application code and settings only; database and volume data are unchanged, so use a backup to recover data. Choose how many past releases stay instantly restorable in Project → Advanced → Rollback history, up to 20, and pin up to 10 releases to keep them indefinitely.",
     ],
     highlights: [
       {
-        title: "Retained artifacts",
-        desc: "Restore an available image without a new source build.",
+        title: "No rebuild when kept",
+        desc: "Restore a saved image without building old source again.",
       },
       { title: "Restore plan", desc: "Review the target release and required changes first." },
       {
         title: "Separate data recovery",
         desc: "Use backups when data state must also be restored.",
+      },
+    ],
+    faq: [
+      {
+        q: "How far back can I roll back?",
+        a: "Any earlier healthy deploy. Releases inside your rollback window, and pinned ones, restore instantly from a saved image. Older ones are rebuilt from their recorded commit.",
+      },
+      {
+        q: "Does rollback undo database changes?",
+        a: "No. It restores code and settings only. Use a backup restore for data.",
       },
     ],
   },
@@ -696,22 +708,36 @@ export const FEATURES: Feature[] = [
     availability:
       "Cluster operations require a self-hosted or desktop controller and are unavailable on the hosted Cloud controller.",
     guide: "/docs/guides/mcp-clusters-and-scaling",
-    title: "Kubernetes & k3s clusters",
+    title: "k3s & Docker Swarm clusters",
     category: "Run",
-    tagline: "Run applications across your servers with k3s and controlled replica scaling.",
+    tagline: "Deploy apps to a k3s cluster or a Docker Swarm from the OpenShip dashboard.",
     screenshot: null,
     summary:
-      "Group registered servers, prepare K3s, and deploy supported applications with multiple replicas. Scale an active application using its existing image.",
+      "OpenShip is an open-source (Apache 2.0) dashboard that deploys apps to a k3s cluster it sets up on your servers, or to a Docker Swarm manager you already run, and scales replicas from the project view.",
     body: [
-      "Connect selected servers over a verified private network, prepare the cluster runtime, and select it as the project destination. Setup has prerequisites, progress, and recoverable operations.",
-      "Set replicas for supported applications or workers and inspect ready pods and routing. Policy-driven autoscaling, automatic gateway failover, and Compose scaling through this application path are not implemented.",
+      "For k3s, group registered Linux servers on a private network; OpenShip installs k3s, joins the hosts and verifies networking, with a retry for failed steps. For Docker Swarm, open the manager's Docker Swarm card in Servers and choose Use for deployments; existing stacks are left as they are. Then pick the cluster under Topology → Scale and use the normal deployment review.",
+      "Set 1 to 100 replicas for an application or worker without rebuilding its image; the ready count comes from the running cluster, not the requested number. Policy-driven autoscaling and automatic gateway failover are not implemented. Compose scaling works on Swarm but not on k3s, and OpenShip does not administer Swarm nodes or import existing stacks.",
     ],
     highlights: [
-      { title: "Managed setup", desc: "Prepare networking and the runtime on registered servers." },
-      { title: "Image reuse", desc: "Change replicas without rebuilding application source." },
+      { title: "k3s setup", desc: "Install and join k3s on your registered servers." },
+      { title: "Existing Swarm", desc: "Connect a Swarm manager without changing its stacks." },
       {
         title: "Observed state",
         desc: "Inspect ready replicas rather than just saved configuration.",
+      },
+    ],
+    faq: [
+      {
+        q: "Can I manage both k3s and Docker Swarm from one dashboard?",
+        a: "Yes. Both appear in the same Servers and Topology views. OpenShip installs k3s clusters on your servers; Swarm uses a manager you already run.",
+      },
+      {
+        q: "Does OpenShip autoscale on CPU or traffic?",
+        a: "No. You set the replica count; Kubernetes replaces failed pods inside the cluster.",
+      },
+      {
+        q: "Is this available on OpenShip Cloud?",
+        a: "Cluster management needs a self-hosted or desktop controller. It is not available on the hosted Cloud controller.",
       },
     ],
   },
@@ -1110,12 +1136,12 @@ export const FEATURES: Feature[] = [
     illustration: "backups-restore",
     title: "Backups & restore",
     category: "Data",
-    tagline: "Scheduled recovery points with your destinations and retention.",
+    tagline: "Back up your database every night to S3 or SFTP, and restore it in two steps.",
     summary:
-      "Back up supported stateful services to storage you choose. Configure schedules and retention, inspect completion, and restore deliberately.",
+      "OpenShip backs up your app's database and volumes on a schedule, such as every night, to an S3-compatible bucket, SFTP or another server, keeps the number of copies you choose, and restores them through a prepare-then-apply flow.",
     body: [
-      "Add an S3-compatible bucket, SFTP destination, or supported connected server; self-hosted controllers can also use local disk. Choose the service, destination, schedule, and retention policy.",
-      "Inspect each backup before relying on it. A data restore and an application rollback solve different problems: choose the appropriate recovery point and follow the service-specific restore procedure.",
+      "Add a destination (an S3-compatible bucket such as AWS S3, R2, B2 or MinIO; SFTP; a connected server; or local disk on self-hosted controllers) and verify it: OpenShip writes, reads and removes a test file. Create a policy per service with a preset or cron schedule, retention by count or days, and an optional backup before each deploy.",
+      "Restore takes two steps. Prepare downloads and verifies the archive without touching your data; Apply stops the service, replaces its data and restarts it. Protect a copy to keep it from retention, and test a restore regularly: a restore overwrites current data and has no one-click undo.",
     ],
     highlights: [
       { title: "Your destinations", desc: "Use supported bucket, SFTP, server, or local storage." },
@@ -1126,6 +1152,20 @@ export const FEATURES: Feature[] = [
       {
         title: "Restore workflows",
         desc: "Inspect an archive and follow supported recovery steps.",
+      },
+    ],
+    faq: [
+      {
+        q: "Can OpenShip back up my database to S3 every night?",
+        a: "Yes. Add an S3-compatible destination, then create a policy for the database service with a daily schedule and the number of copies to keep.",
+      },
+      {
+        q: "How do I restore a backup?",
+        a: "Pick a successful run, choose Restore, let Prepare verify the archive, then type the service name and Apply. The CLI uses openship backup run restore, then openship backup restore apply.",
+      },
+      {
+        q: "Do nightly backups mean I never lose data?",
+        a: "No. A nightly backup can miss up to a day of writes, and only a tested restore proves it works. Keep copies off the server and test restores regularly.",
       },
     ],
     guide: "/docs/guides/backups-restore",
@@ -1174,24 +1214,42 @@ export const FEATURES: Feature[] = [
   {
     slug: "migration-import",
     illustration: "migration-import",
-    title: "Workload migration & import",
+    title: "Move apps to a new server",
     category: "Manage",
-    tagline: "Discover existing services and review their migration plan.",
+    tagline:
+      "Copy apps, environment variables, data and domains from a server, Railway or Vercel to a new server.",
     summary:
-      "Move supported workloads between servers or adopt an existing stack. Inspect services, images, data, and routes before applying a plan.",
+      "OpenShip copies your apps, environment variables, data and domain routes from a Docker server, Railway or Vercel to a new server. You review everything first, and switch DNS once the new copy works.",
     body: [
-      "Discover the source and select the services to move. Review ports, storage, environment settings, routing, and shared dependencies before cutover.",
-      "Migration records progress and available recovery choices. Source services may stop during cutover; inspect an interrupted operation and use its supported resume or rollback path instead of blindly restarting the transfer.",
+      "Import from a server running Docker over SSH, including apps deployed with Coolify, Dokploy or Dokku, or from a Railway or Vercel project. OpenShip scans the source and shows each service's image or repository, environment variables, volumes and domains for review. Exportable variables are copied; Railway sealed and Vercel sensitive values must be entered again. Locally built images move without a registry or a rebuild.",
+      "Downtime depends on the source. A Vercel import does not stop your Vercel deployment or change DNS, so the old site keeps serving while you test the new copy and switch DNS. Moving from another server or from Railway stops the source services while data is copied, so plan a maintenance window. Adopting containers on the same server keeps them running. A failed or cancelled transfer before cutover restores the source's original state.",
     ],
     highlights: [
-      { title: "Discovery first", desc: "Inspect source services and configuration." },
       {
-        title: "Routing preservation",
-        desc: "Carry supported domain and path routes into the target.",
+        title: "Apps, variables, data, domains",
+        desc: "Review each service's image, variables, volumes and domains before moving.",
+      },
+      {
+        title: "Railway and Vercel imports",
+        desc: "Connect a platform account and import a project into OpenShip.",
       },
       {
         title: "Recorded recovery",
         desc: "Follow progress and available resume or rollback choices.",
+      },
+    ],
+    faq: [
+      {
+        q: "Can I move my Next.js app from Vercel to my own server without downtime?",
+        a: "OpenShip imports the deployed commit from GitHub and leaves your Vercel deployment running. Importing never changes DNS, so the old site keeps serving while you verify the new copy, then you point DNS at it. Lower your DNS TTL beforehand. Vercel Blob, Edge Config and provider-specific functions need separate handling.",
+      },
+      {
+        q: "What does OpenShip copy from my current host?",
+        a: "Each service's image or Git repository, its environment variables, its volumes and its domains. Secret values that a platform won't export, such as Vercel sensitive variables, must be entered again. Provider addresses like *.vercel.app can't move; custom domains can.",
+      },
+      {
+        q: "Does my old server keep running during a server-to-server move?",
+        a: "No. The selected containers stop while their data is copied, and downtime depends on data size and transfer speed. If the transfer fails or is cancelled before cutover, OpenShip restores the original containers.",
       },
     ],
     guide: "/docs/guides/server-to-server-migration",
@@ -1410,19 +1468,30 @@ export const FEATURES: Feature[] = [
   {
     slug: "team-roles",
     illustration: "team-roles",
-    title: "Team roles",
+    title: "Team roles, no per-seat fees",
     category: "Collaborate",
-    tagline: "Owner, admin, member, and restricted access for teammates.",
+    tagline:
+      "Add teammates as owner, admin, member or restricted. OpenShip does not charge per seat.",
     summary:
-      "Match access to responsibility: ownership and billing, day-to-day administration, trusted membership, or explicitly restricted permissions.",
+      "OpenShip doesn't charge per seat. Self-hosting is free under Apache 2.0, and each OpenShip Cloud subscription covers one Cloud Space for your projects, not a number of teammates. Give each person the owner, admin, member or restricted role.",
     body: [
       "Owners manage the workspace including billing. Administrators manage resources and members without billing ownership. Members have broad resource access but cannot manage membership or read the audit log.",
-      "Use a restricted role for specific resources and actions. Member and admin are not read-only roles; review the permission model before delegating infrastructure access.",
+      "Invite teammates from Settings → Team and choose Member, Admin or Restricted. A restricted member starts with no access and gets grants for specific projects and actions. Member and admin are not read-only roles; review the permission model before delegating infrastructure access.",
     ],
     highlights: [
       { title: "Ownership", desc: "Keep billing and ownership responsibilities explicit." },
       { title: "Administration", desc: "Delegate day-to-day resource and membership management." },
       { title: "Restricted roles", desc: "Use explicit permissions instead of broad access." },
+    ],
+    faq: [
+      {
+        q: "Does OpenShip charge per user or per seat?",
+        a: "No. Self-hosted OpenShip is free under Apache 2.0 with no per-seat fees. OpenShip Cloud is priced per Cloud Space, with no per-seat fees.",
+      },
+      {
+        q: "Can I give a teammate access to only one project?",
+        a: "Yes. Invite them as Restricted and grant read, write or admin on that project.",
+      },
     ],
     guide: "/docs/security/permissions",
     screenshot: null,
