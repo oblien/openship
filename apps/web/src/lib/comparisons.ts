@@ -102,6 +102,13 @@ export const COMPARISONS: readonly Comparison[] = [
     group: "cloud",
     logo: "vercel",
     summary: "Bring your frontend, backend and data onto infrastructure you control.",
+    choose: {
+      provider:
+        "Choose Vercel if you want a fully managed frontend platform with first-class framework support, automatic preview deployments for every branch and pull request, and a global CDN with 126 points of presence in 51 countries.",
+      openship:
+        "Choose OpenShip if you want your frontend, backend services, workers, databases and Docker Compose projects in one place, on your own servers or managed OpenShip Cloud. Apps run as long-lived services instead of functions with a maximum duration (300 seconds by default on Vercel). A guided import brings over supported GitHub projects. OpenShip is newer, with a smaller community.",
+      both: "Both deploy from Git, create preview environments from branches, and manage environment variables for each environment.",
+    },
     strength:
       "Vercel combines framework integrations, a delivery network and managed compute. It is a strong fit when your application relies on Vercel-specific deployment and runtime features.",
     reason:
@@ -117,6 +124,12 @@ export const COMPARISONS: readonly Comparison[] = [
     sources: [
       { title: "Vercel", href: "https://vercel.com/docs" },
       { title: "Vercel Functions", href: "https://vercel.com/docs/functions" },
+      { title: "Vercel Functions limits", href: "https://vercel.com/docs/functions/limitations" },
+      { title: "Vercel CDN", href: "https://vercel.com/docs/cdn" },
+      {
+        title: "Vercel preview deployments",
+        href: "https://vercel.com/docs/deployments/environments",
+      },
     ],
   },
   {
