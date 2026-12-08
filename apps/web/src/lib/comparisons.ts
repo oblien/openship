@@ -244,6 +244,13 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Dokku",
     group: "self-hosted",
     summary: "Give your Git-push workflow a complete operations workspace.",
+    choose: {
+      provider:
+        "Choose Dokku if you want a long-established, minimal Git-push PaaS with a large community, buildpacks, Dockerfile builds and a plugin ecosystem for backing services, operated from the command line.",
+      openship:
+        "Choose OpenShip if you want a dashboard on top of command-line control, with native Docker Compose, team access, and AI agents working through the built-in MCP server. Backups can go to your own S3-compatible storage, SFTP or another server, and the same platform also offers managed OpenShip Cloud.",
+      both: "Both run on servers you control, deploy from Git or a Dockerfile, and are open source (Dokku under MIT, OpenShip under Apache-2.0).",
+    },
     strength:
       "Dokku offers Git-push deployments on your server, with buildpacks, Dockerfile builds and plugins for backing services. It fits teams comfortable operating through the command line.",
     reason:
@@ -258,6 +265,7 @@ export const COMPARISONS: readonly Comparison[] = [
     },
     sources: [
       { title: "Dokku", href: "https://dokku.com/docs/deployment/application-deployment/" },
+      { title: "Dokku on GitHub", href: "https://github.com/dokku/dokku" },
     ],
   },
   {
@@ -265,6 +273,13 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "CapRover",
     group: "self-hosted",
     summary: "Move beyond individual app deployments to a connected project workflow.",
+    choose: {
+      provider:
+        "Choose CapRover if you want an established self-hosted dashboard with Docker Swarm clustering, 368 one-click apps, and nginx as a customizable load balancer.",
+      openship:
+        "Choose OpenShip if you want projects that group application code, Compose services, domains and data, with k3s clusters alongside Docker Swarm and your own mail server. AI agents can operate it through the built-in MCP server, and the same platform also offers managed OpenShip Cloud or a private Desktop control plane.",
+      both: "Both are open source under Apache-2.0, run on servers you control, support Docker Swarm, and get Let's Encrypt certificates for HTTPS automatically.",
+    },
     strength:
       "CapRover runs on your server and offers application deployment, one-click apps, domains and cluster management. It fits teams already using its server and application model.",
     reason:
@@ -276,7 +291,11 @@ export const COMPARISONS: readonly Comparison[] = [
       preparation:
         "Bring the source repository or image, recreate environment variables and export persistent data. CapRover app definitions and cluster settings are not imported automatically.",
     },
-    sources: [{ title: "CapRover", href: "https://caprover.com/docs/get-started.html" }],
+    sources: [
+      { title: "CapRover", href: "https://caprover.com/docs/get-started.html" },
+      { title: "CapRover on GitHub", href: "https://github.com/caprover/caprover" },
+      { title: "CapRover scaling", href: "https://caprover.com/docs/scaling" },
+    ],
   },
   {
     slug: "render",
@@ -316,6 +335,13 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Fly.io",
     group: "cloud",
     summary: "Put your application stack, data and operations in one workspace.",
+    choose: {
+      provider:
+        "Choose Fly.io if you want fast-launching virtual machines (Fly Machines) across its global regions, with a REST API, local persistent volumes and Managed Postgres.",
+      openship:
+        "Choose OpenShip if you want a project-level workflow for containers, Docker Compose, domains and backups on your own servers or managed OpenShip Cloud, instead of building around one provider's machine API. AI agents can operate it through the built-in MCP server, and backups can go to your own S3-compatible storage, SFTP or another server.",
+      both: "Both deploy container images and keep persistent data in volumes.",
+    },
     strength:
       "Fly.io provides Machines: virtual machines with controls for lifecycle, resources and region placement. It suits applications designed around Fly's regional infrastructure and APIs.",
     reason:
@@ -327,13 +353,24 @@ export const COMPARISONS: readonly Comparison[] = [
       preparation:
         "Translate fly.toml settings, secrets and process groups. Plan volume and database exports, and replace Fly-specific networking. Re-test regional latency; this is not a Machines API import.",
     },
-    sources: [{ title: "Fly Machines", href: "https://docs.fly.io/machines/overview" }],
+    sources: [
+      { title: "Fly Machines", href: "https://docs.fly.io/machines/overview" },
+      { title: "Fly.io regions", href: "https://docs.fly.io/reference/regions" },
+      { title: "Fly Managed Postgres", href: "https://docs.fly.io/mpg" },
+    ],
   },
   {
     slug: "heroku",
     name: "Heroku",
     group: "cloud",
     summary: "Bring your processes and data together, with ownership built in.",
+    choose: {
+      provider:
+        "Choose Heroku if you want a long-established managed platform from Salesforce, with dynos, Heroku Postgres, an established add-on ecosystem, pipelines, and review apps for every GitHub pull request.",
+      openship:
+        "Choose OpenShip if you want web apps, workers and backing services as one portable project on your own servers or managed OpenShip Cloud, under an Apache-2.0 codebase. Backups can go to your own S3-compatible storage, SFTP or another server, and AI agents can operate it through the built-in MCP server.",
+      both: "Both deploy from Git, run web and worker processes, and create preview environments for pull requests.",
+    },
     strength:
       "Heroku runs applications in managed dynos, with web, worker and one-off process types. It fits teams that value its established application and add-on ecosystem.",
     reason:
@@ -345,13 +382,24 @@ export const COMPARISONS: readonly Comparison[] = [
       preparation:
         "Map Procfile entries to services and transfer config variables. Export databases and review each add-on separately. Test release commands and scheduled jobs before cutover.",
     },
-    sources: [{ title: "Heroku dynos", href: "https://devcenter.heroku.com/articles/dynos" }],
+    sources: [
+      { title: "Heroku dynos", href: "https://devcenter.heroku.com/articles/dynos" },
+      { title: "Heroku pricing", href: "https://www.heroku.com/pricing" },
+      { title: "Heroku review apps", href: "https://devcenter.heroku.com/articles/github-integration-review-apps" },
+    ],
   },
   {
     slug: "netlify",
     name: "Netlify",
     group: "cloud",
     summary: "Give your site and its supporting services the same home.",
+    choose: {
+      provider:
+        "Choose Netlify if you want an established, fully managed platform for sites and frontends, with a global CDN, automatic deploy previews, built-in forms and functions, and a free plan.",
+      openship:
+        "Choose OpenShip if your frontend needs a full backend next to it: workers, databases and Docker Compose on your own servers or managed OpenShip Cloud, plus your own mail server on self-hosted OpenShip. AI agents can operate it through the built-in MCP server.",
+      both: "Both deploy from Git, create previews from branches, and serve static sites.",
+    },
     strength:
       "Netlify combines web deployments with functions and platform services. It fits teams whose sites and workflows rely on Netlify's deployment and integration model.",
     reason:
@@ -365,6 +413,8 @@ export const COMPARISONS: readonly Comparison[] = [
     },
     sources: [
       { title: "Netlify Functions", href: "https://docs.netlify.com/build/functions/overview/" },
+      { title: "Netlify pricing", href: "https://www.netlify.com/pricing/" },
+      { title: "Netlify deploy previews", href: "https://docs.netlify.com/site-deploys/deploy-previews/" },
     ],
   },
   {
@@ -372,6 +422,13 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "DigitalOcean App Platform",
     group: "cloud",
     summary: "Choose your hosting provider without giving up a deployment platform.",
+    choose: {
+      provider:
+        "Choose DigitalOcean App Platform if you want a fully managed PaaS inside DigitalOcean, with services, workers, jobs and static sites, managed databases, autoscaling on dedicated CPU plans, and up to three free static-site apps.",
+      openship:
+        "Choose OpenShip if you want the same kinds of components on any server you connect, including DigitalOcean Droplets, or on managed OpenShip Cloud, with Docker Compose and backups to your own S3-compatible storage, SFTP or another server. AI agents can operate it through the built-in MCP server.",
+      both: "Both deploy from Git repositories or container images and can use an external managed database.",
+    },
     strength:
       "DigitalOcean App Platform builds, deploys and scales components from Git repositories or container images. It suits teams that want a PaaS integrated with DigitalOcean.",
     reason:
@@ -388,6 +445,10 @@ export const COMPARISONS: readonly Comparison[] = [
         title: "DigitalOcean App Platform",
         href: "https://docs.digitalocean.com/products/app-platform/",
       },
+      {
+        title: "App Platform pricing",
+        href: "https://docs.digitalocean.com/products/app-platform/details/pricing/",
+      },
     ],
   },
   {
@@ -395,6 +456,13 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Self-managed VPS",
     group: "vps",
     summary: "Keep your server. Replace repeated setup with repeatable operations.",
+    choose: {
+      provider:
+        "Choose to manage the VPS yourself if you want direct control of every tool on the server and are comfortable setting up deployments, TLS, monitoring and backups by hand.",
+      openship:
+        "Choose OpenShip if you want to keep that server but replace the manual setup: deployments, HTTPS, monitoring, backups and mail in one platform, managed over SSH from a web dashboard or a private Desktop control plane. AI agents can operate it through the built-in MCP server, and an import discovers the Docker services already running.",
+      both: "Both run on the server you already pay for, and the server stays fully yours.",
+    },
     strength:
       "A self-managed VPS gives you direct control of the operating system and deployment tools. It fits teams that want to assemble and maintain their own operating workflow.",
     reason:
