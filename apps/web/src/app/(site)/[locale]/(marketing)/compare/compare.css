@@ -222,3 +222,129 @@
     flex-direction: column;
   }
 }
+/* Multi-tool comparison: one table across six platforms. */
+.compare-disclosure {
+  max-width: 72ch;
+  margin-top: 24px;
+  color: var(--th-text-body);
+  font-size: 13px;
+  line-height: 1.8;
+}
+.compare-disclosure strong {
+  color: var(--th-text-heading);
+  font-weight: 500;
+}
+.compare-disclosure a,
+.compare-prose a,
+.compare-see-all a {
+  color: var(--th-text-heading);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.compare-prose {
+  max-width: 78ch;
+  padding-top: 18px;
+  color: var(--th-text-body);
+  font-size: 15px;
+  line-height: 1.8;
+}
+.compare-prose > * + * {
+  margin-top: 14px;
+}
+.compare-prose ul,
+ul.compare-prose {
+  list-style: disc;
+  padding-inline-start: 22px;
+}
+.compare-prose li + li {
+  margin-top: 10px;
+}
+.compare-prose strong,
+.compare-prose h3 {
+  color: var(--th-text-heading);
+  font-weight: 500;
+}
+.compare-prose h3 {
+  font-size: 15px;
+}
+.compare-prose h3 + p {
+  margin-top: 6px;
+}
+.compare-legend {
+  margin-top: 0;
+  margin-bottom: 18px;
+}
+.compare-matrix {
+  width: 100%;
+  min-width: 1080px;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.compare-matrix th,
+.compare-matrix td {
+  padding: 14px 16px;
+  text-align: start;
+  vertical-align: top;
+}
+.compare-matrix thead {
+  background: var(--th-bg-subtle);
+}
+.compare-matrix th {
+  font-weight: 500;
+}
+.compare-matrix tbody tr {
+  border-top: 1px solid var(--th-divider);
+}
+.compare-matrix tbody th {
+  width: 16%;
+}
+.compare-matrix td {
+  color: var(--th-text-body);
+}
+.compare-matrix :is(thead th, td):nth-child(2) {
+  background: var(--th-bg-subtle);
+}
+.compare-matrix .compare-matrix-group th {
+  padding-top: 22px;
+  color: var(--th-text-muted);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.compare-hosted {
+  min-width: 640px;
+}
+.compare-hosted tbody th {
+  width: 28%;
+}
+.compare-mark {
+  margin-inline-end: 2px;
+}
+.compare-undocumented {
+  color: var(--th-text-muted);
+  font-style: italic;
+}
+.compare-source-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 28px;
+}
+.compare-source-groups h3 {
+  color: var(--th-text-heading);
+  font-size: 14px;
+  font-weight: 500;
+}
+.compare-source-groups ul {
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.compare-source-groups a {
+  overflow-wrap: anywhere;
+}
+.compare-see-all {
+  margin-top: 24px;
+  color: var(--th-text-body);
+  font-size: 14px;
+}
