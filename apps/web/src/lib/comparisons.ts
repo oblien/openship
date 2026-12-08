@@ -104,9 +104,9 @@ export const COMPARISONS: readonly Comparison[] = [
     summary: "Bring your frontend, backend and data onto infrastructure you control.",
     choose: {
       provider:
-        "Choose Vercel if you want a fully managed frontend platform with first-class framework support, automatic preview deployments for every branch and pull request, and a global CDN with 126 points of presence in 51 countries.",
+        "Choose Vercel if you want an established, fully managed frontend platform with first-class framework support, automatic preview deployments for every branch and pull request, and a global CDN with 126 points of presence in 51 countries.",
       openship:
-        "Choose OpenShip if you want your frontend, backend services, workers, databases and Docker Compose projects in one place, on your own servers or managed OpenShip Cloud. Apps run as long-lived services instead of functions with a maximum duration (300 seconds by default on Vercel). A guided import brings over supported GitHub projects. OpenShip is newer, with a smaller community.",
+        "Choose OpenShip if you want your whole stack in one place: frontend, backend services, workers, databases and Docker Compose, running as long-lived services instead of functions with a maximum duration (300 seconds by default on Vercel). Run it on managed OpenShip Cloud or your own servers with the same platform, and bring supported GitHub projects over with a guided import.",
       both: "Both deploy from Git, create preview environments from branches, and manage environment variables for each environment.",
     },
     strength:
@@ -138,6 +138,13 @@ export const COMPARISONS: readonly Comparison[] = [
     group: "cloud",
     logo: "railway",
     summary: "Keep the service workflow. Gain the freedom to run it on your servers.",
+    choose: {
+      provider:
+        "Choose Railway if you want an established managed cloud with per-second usage billing, one-click Postgres, MySQL, Redis and MongoDB, thousands of templates, and a temporary environment for every pull request.",
+      openship:
+        "Choose OpenShip if you want the same service workflow with the freedom to run it on your own servers or on managed OpenShip Cloud. A guided import brings over a selected Railway environment with its services, backups can go to your own S3-compatible storage, SFTP or another server, and AI agents can operate it through the built-in MCP server.",
+      both: "Both deploy from GitHub or Docker images, attach volumes for persistent data, and create environments from branches or pull requests.",
+    },
     strength:
       "Railway deploys services from source or container images and keeps their configuration, logs and metrics together. It suits teams that want to stay on Railway-managed infrastructure.",
     reason:
@@ -153,6 +160,8 @@ export const COMPARISONS: readonly Comparison[] = [
     sources: [
       { title: "Railway", href: "https://docs.railway.com/services" },
       { title: "Railway pricing", href: "https://docs.railway.com/pricing/plans" },
+      { title: "Railway environments", href: "https://docs.railway.com/guides/environments" },
+      { title: "Railway templates", href: "https://railway.com/templates" },
     ],
   },
   {
@@ -163,9 +172,9 @@ export const COMPARISONS: readonly Comparison[] = [
     summary: "Go from a deployment panel to a platform for infrastructure, data and automation.",
     choose: {
       provider:
-        "Choose Coolify if you want a widely used open-source panel with a large community, 360+ one-click services and an optional hosted control plane for servers you provide.",
+        "Choose Coolify if you want a long-established open-source panel with a large community, 360+ one-click services and an optional hosted control plane for servers you provide.",
       openship:
-        "Choose OpenShip if you want connected Docker Swarm or k3s clusters, or to run your own mail server, from a self-hosted or Desktop controller (Coolify plans to remove Swarm in v5). Choose it too if you want managed OpenShip Cloud compute instead of providing servers. OpenShip is newer, with a smaller community.",
+        "Choose OpenShip if you want connected Docker Swarm and k3s clusters, or your own mail server, run from a self-hosted web dashboard or a private Desktop control plane (Coolify plans to remove Swarm in v5). The same platform also offers managed OpenShip Cloud, and an import reviews the Docker workloads already on your server.",
       both: "Both are open source under Apache-2.0. Both deploy Git repositories, Dockerfiles, images and Docker Compose, run scheduled backups to S3-compatible storage, and include an MCP server for AI agents with scoped credentials.",
     },
     strength:
@@ -200,6 +209,13 @@ export const COMPARISONS: readonly Comparison[] = [
     logo: "dokploy",
     summary:
       "Keep Compose and Swarm. Add Kubernetes, integrated mail and a choice of control plane.",
+    choose: {
+      provider:
+        "Choose Dokploy if you want a popular self-hosted panel with a large community, Docker Swarm multi-node clusters, 700+ templates, scheduled backups to S3-compatible storage, and a Dokploy Cloud plan that can include the server.",
+      openship:
+        "Choose OpenShip if you want k3s clusters alongside Docker Swarm, or your own mail server, from a self-hosted web dashboard or a private Desktop control plane. Its MCP server for AI agents is built in, while Dokploy's is a separate package (@dokploy/mcp), and the same platform also offers managed OpenShip Cloud.",
+      both: "Both deploy Git repositories, Dockerfiles and Docker Compose to your servers, support Docker Swarm, run scheduled backups to S3-compatible storage, and offer a managed cloud option.",
+    },
     strength:
       "Dokploy provides application and database management with Docker and Traefik. It supports Docker Compose and Docker Stack workflows, including Swarm-based deployments.",
     reason:
@@ -218,6 +234,9 @@ export const COMPARISONS: readonly Comparison[] = [
         href: "https://docs.dokploy.com/docs/core/remote-servers/build-server",
       },
       { title: "Docker Compose", href: "https://docs.dokploy.com/docs/core/docker-compose" },
+      { title: "Dokploy cluster", href: "https://docs.dokploy.com/docs/core/cluster" },
+      { title: "Dokploy MCP", href: "https://docs.dokploy.com/docs/core/mcp" },
+      { title: "Dokploy pricing", href: "https://dokploy.com/pricing" },
     ],
   },
   {
@@ -264,6 +283,13 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Render",
     group: "cloud",
     summary: "Keep managed convenience, with a route to infrastructure ownership.",
+    choose: {
+      provider:
+        "Choose Render if you want an established, fully managed cloud for web services, background workers, cron jobs, managed Postgres and Redis-compatible Key Value, in 5 regions, with no servers to run yourself.",
+      openship:
+        "Choose OpenShip if you want one platform for web apps, workers, scheduled jobs, databases and Docker Compose that runs on managed OpenShip Cloud today and on your own servers later, without changing tools. Backups can go to your own S3-compatible storage, SFTP or another server, and AI agents can operate it through the built-in MCP server.",
+      both: "Both deploy from Git or Docker images, run background workers and scheduled jobs, and support preview environments (on Render, they require a Pro workspace plan).",
+    },
     strength:
       "Render offers web and private services, static sites, background workers, cron jobs and managed data services. It suits teams that prefer Render to operate the platform.",
     reason:
@@ -275,7 +301,15 @@ export const COMPARISONS: readonly Comparison[] = [
       preparation:
         "Map each Render service to its runtime and start command. Export databases, copy persistent files and translate Blueprint settings; a render.yaml file is not an OpenShip Compose file.",
     },
-    sources: [{ title: "Render", href: "https://render.com/docs/service-types" }],
+    sources: [
+      { title: "Render", href: "https://render.com/docs/service-types" },
+      { title: "Render pricing", href: "https://render.com/pricing" },
+      { title: "Render regions", href: "https://render.com/docs/regions" },
+      {
+        title: "Render preview environments",
+        href: "https://render.com/docs/preview-environments",
+      },
+    ],
   },
   {
     slug: "fly-io",
