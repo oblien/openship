@@ -15,6 +15,8 @@ export function BillingComputeCoverage({ state }: { state: BillingState }) {
   const copy = t.billing.compute;
   const money = (dollars: number) => new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(dollars);
   const periodEnd = compute.currentPeriod.end;
+  const graceUntil = compute.renewalGraceUntil && Date.parse(compute.renewalGraceUntil) > Date.now()
+    ? compute.renewalGraceUntil : null;
   const transfer = compute.network;
   const unlimited = compute.covered && transfer.unlimited === true && transfer.availableBytes === null
     && transfer.status !== "inactive" && transfer.status !== "blocked";
@@ -29,14 +31,18 @@ export function BillingComputeCoverage({ state }: { state: BillingState }) {
         <h2 className="text-base font-medium">{copy.title}</h2>
         <span className={`flex items-center gap-2 text-sm ${compute.covered ? "text-success" : "text-warning"}`}>
           <span aria-hidden="true" className="size-2.5 rounded-full border-2 border-current" />
-          {compute.covered ? copy.covered : copy.needsAttention}
+          {compute.covered ? copy.covered : graceUntil ? copy.renewalPending : copy.needsAttention}
         </span>
       </div>
       <p className="text-sm text-muted-foreground">{copy.included}</p>
       {periodEnd && <p className="text-sm font-medium">{interpolate(copy.paidThrough, {
         date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(periodEnd)),
       })}</p>}
-      {!compute.covered && <p className="text-sm text-warning">{copy.recovery}</p>}
+      {!compute.covered && <p className="text-sm text-warning">{graceUntil
+        ? interpolate(copy.renewalGrace, {
+          date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(graceUntil)),
+        })
+        : copy.recovery}</p>}
       {compute.retention.amountDue > 0 && <p role="status" className="text-sm text-warning">{interpolate(copy.storageDue, { amount: money(compute.retention.amountDue) })}</p>}
       <details className="group rounded-xl bg-muted/35 p-3">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">

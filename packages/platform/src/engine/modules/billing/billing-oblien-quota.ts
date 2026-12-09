@@ -10,6 +10,7 @@ import type { NamespaceUsageUnits } from "@repo/adapters";
 import { env } from "../../config/env";
 import { getOblienBillingApi, getOblienClient } from "../../lib/oblien-client";
 import { type OblienEntitlement, type OblienSubscription } from "../../lib/oblien-billing-api";
+import { redeployGraceDeadline } from "../../lib/oblien-capacity";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { syncCloudResourceLimits } from "../../lib/cloud-resource-limits";
 import { cloudBillingLockKey, effectiveCloudPlan, readProviderBilling, reconcilePlanGrant, type ResolvedPlanGrant } from "./billing-plan-grants";
@@ -175,7 +176,20 @@ export async function assertNamespaceHasQuota(orgId: string, workspaceId?: Cloud
 }
 
 /** Applied immediately before starting new billable work, never before cleanup. */
-export async function assertCloudCanSpend(orgId: string, workspaceId?: CloudWorkspaceScope): Promise<void> {
+export function assertCloudCanSpend(orgId: string, workspaceId?: CloudWorkspaceScope): Promise<void> {
+  return assertCloudBillingAccess(orgId, workspaceId);
+}
+
+/** Deployment callers select the workspace on the server; paid coverage is still required to provision a VM. */
+export function assertCloudCanDeploy(orgId: string, workspaceId: string, vmId?: string): Promise<void> {
+  return assertCloudBillingAccess(orgId, workspaceId, { workspaceId, vmId });
+}
+
+async function assertCloudBillingAccess(
+  orgId: string,
+  workspaceId: CloudWorkspaceScope,
+  deployment?: { workspaceId: string; vmId?: string },
+): Promise<void> {
   const { entitlement, drift, tier } = await syncOblienEntitlement(orgId, { workspaceId });
   // Credits alone (including old top-ups) never activate a Cloud subscription.
   if (tier === "free") {
@@ -186,13 +200,20 @@ export async function assertCloudCanSpend(orgId: string, workspaceId?: CloudWork
   }
   const balance = await getOblienBillingApi().getBalance(entitlement.namespace);
   const monthly = entitlement.billingMode === "monthly";
-  if (balance.blocking || (monthly
-    ? entitlement.computeCovered !== true || balance.billingMode !== "monthly" || balance.computeCovered !== true
-    : entitlement.status !== "active")) {
-    throw new AppError(monthly
-      ? "This server's paid coverage needs attention. Open billing to review its renewal or payment."
-      : "Your cloud subscription or credit balance needs attention before starting this workload", 402, "CLOUD_BILLING_BLOCKED");
+  if (!balance.blocking) {
+    if (!monthly && entitlement.status === "active") return;
+    if (monthly && balance.billingMode === "monthly") {
+      if (entitlement.computeCovered === true && balance.computeCovered === true) return;
+      if (deployment && balance.computeCovered === false && redeployGraceDeadline(entitlement.capacity)) {
+        const binding = await repos.cloudDockerWorkspace.find({ ownerWorkspaceId: deployment.workspaceId }, orgId);
+        if (binding?.state === "ready" && binding.workspaceId && binding.namespace === entitlement.namespace &&
+            (!deployment.vmId || binding.workspaceId === deployment.vmId)) return;
+      }
+    }
   }
+  throw new AppError(monthly
+    ? "This server's paid coverage needs attention. Open billing to review its renewal or payment."
+    : "Your cloud subscription or credit balance needs attention before starting this workload", 402, "CLOUD_BILLING_BLOCKED");
 }
 
 // Retired entry points fail closed while old queued Stripe jobs drain. They must

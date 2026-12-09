@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ namespace: vi.fn(), routes: vi.fn(), checkSlug: vi.fn(), verify: vi.fn(), scopedVerify: vi.fn(), spend: vi.fn() }));
+const h = vi.hoisted(() => ({ namespace: vi.fn(), routes: vi.fn(), checkSlug: vi.fn(), verify: vi.fn(), scopedVerify: vi.fn(), spend: vi.fn(), deploy: vi.fn() }));
 vi.mock("@repo/platform/engine/config/env", () => ({ env: { OBLIEN_API_URL: "https://api.oblien.com" } }));
 vi.mock("@repo/platform/engine/lib/routing-domains", () => ({ getRoutingBaseDomain: () => "opsh.io" }));
 vi.mock("@repo/platform/engine/lib/openship-cloud", () => ({
   getNamespaceClient: h.namespace, ensureNamespace: async () => "ns-a",
   getOblienClient: () => ({ domain: { routes: h.routes, checkSlug: h.checkSlug, verify: h.verify } }),
 }));
-vi.mock("@repo/platform/engine/modules/billing/billing-oblien-quota", () => ({ assertCloudCanSpend: h.spend }));
+vi.mock("@repo/platform/engine/modules/billing/billing-oblien-quota", () => ({ assertCloudCanSpend: h.spend, assertCloudCanDeploy: h.deploy }));
 import { runCloudPreflight } from "@repo/platform/engine/lib/cloud-preflight";
 
 beforeEach(() => {
@@ -24,7 +24,8 @@ describe("Cloud preflight", () => {
       customDomain: { verified: true, cname: true, ownership: true },
     });
     expect(h.namespace).toHaveBeenCalledWith("org-a", "workspace-a");
-    expect(h.spend).toHaveBeenCalledWith("org-a", "workspace-a");
+    expect(h.deploy).toHaveBeenCalledWith("org-a", "workspace-a");
+    expect(h.spend).not.toHaveBeenCalled();
     expect(h.scopedVerify).toHaveBeenCalledWith({ domain: "app.example.com" });
     expect(h.verify).not.toHaveBeenCalled();
   });

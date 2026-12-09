@@ -24,6 +24,7 @@ import { env } from "@repo/platform/engine/config/env";
 import { readCloudCapacity } from "../../lib/cloud-resource-limits";
 import { cloudBillingOwner, type CloudWorkspaceScope } from "../../lib/cloud-workspace-scope";
 import { mapWithLimit } from "../../lib/map-with-limit";
+import { redeployGraceDeadline } from "../../lib/oblien-capacity";
 
 const {
   billingCustomer,
@@ -77,6 +78,7 @@ async function readBillingCreditState(orgId: string, workspaceId?: CloudWorkspac
     compute: compute ? {
       billingMode: compute.billingMode, covered: compute.computeCovered, status: compute.status,
       currentPeriod: { start: compute.periodStart, end: compute.periodEnd }, autoRenew: compute.autoRenew,
+      renewalGraceUntil: redeployGraceDeadline(compute),
       monthlyAmount: compute.monthlyAmount, paygCapAmount: compute.paygCapAmount,
       retention: compute.retention, network: compute.network, savings: compute.savings,
     } : null,

@@ -11,12 +11,12 @@ import { linkedServerRequest, remoteCloudRequest, requireLinkedCloudServer } fro
 export async function remoteServerConnection(
   organizationId: string,
   workspaceId: string,
-  work = false,
+  work: boolean | "deploy" = false,
 ): Promise<ManagedServerConnection> {
   const { remote } = await requireLinkedCloudServer(organizationId, workspaceId);
   const connection = await remoteCloudRequest<ManagedServerConnection>(organizationId,
-    `/api/cloud/servers/${encodeURIComponent(remote.serverId)}/connection`,
-    { method: "POST", body: JSON.stringify({ work }) }, remote);
+    `/api/cloud/servers/${encodeURIComponent(remote.serverId)}/connection${work === "deploy" ? "?purpose=deploy" : ""}`,
+    { method: "POST", body: JSON.stringify({ work: Boolean(work) }) }, remote);
   if (!Value.Check(ManagedServerConnectionSchema, connection) ||
     connection.userId !== remote.userId || connection.organizationId !== remote.organizationId ||
     connection.serverId !== remote.serverId || connection.ownerWorkspaceId !== remote.workspaceId ||
@@ -68,7 +68,7 @@ export async function ensureLinkedCloudServer(input: {
     if (operation?.status === "failed")
       throw new AppError(operation.error ?? "Cloud could not prepare the server", 409, "CLOUD_SERVER_OPERATION_FAILED");
     if (!operation || operation.status === "succeeded") {
-      const connection = await remoteServerConnection(organizationId, ownerWorkspaceId, true);
+      const connection = await remoteServerConnection(organizationId, ownerWorkspaceId, "deploy");
       if (input.existingWorkspaceId && connection.workspaceId !== input.existingWorkspaceId)
         throw new AppError("The managed server changed", 409, "CLOUD_SERVER_IDENTITY_MISMATCH");
       return connection.workspaceId;

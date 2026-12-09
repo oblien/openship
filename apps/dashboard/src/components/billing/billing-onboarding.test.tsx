@@ -567,6 +567,14 @@ describe("customer credit limits", () => {
     expect(container.textContent).toContain(copy.compute.recovery);
     expect(container.textContent).not.toContain(copy.capacity.unlimited);
   });
+  it("shows renewal pending with the configured grace deadline", async () => {
+    const compute = monthlyCompute({
+      covered: false, status: "expired", renewalGraceUntil: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    await render(<BillingComputeCoverage state={{ ...paid, compute }} />);
+    expect(container.textContent).toContain(copy.compute.renewalPending);
+    expect(container.textContent).not.toContain(copy.compute.recovery);
+  });
   it("shows paid monthly coverage without a credit donut or exhausted-balance copy", async () => {
     const monthly = { ...paid, compute: monthlyCompute(), monthlyCreditLimit: null,
       balance: { total: null, quotaLimit: null, quotaUsed: 0, quotaRemaining: null },
