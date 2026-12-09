@@ -9,6 +9,8 @@ import { TypeTable } from 'fumadocs-ui/components/type-table';
 
 In OpenShip Cloud, open **Emails → Sending**, select a verified domain and choose **Create API key**. Copy the key to your app’s server-side secrets. This is an OpenShip personal access token (PAT) with a single grant, `mail_sender:write`, for that exact domain. OpenShip resolves the workspace and sending plan from the key’s domain. Revoke the key at any time from the same screen.
 
+Moving from Resend? [Switch from Resend](/docs/guides/email-webmail/switch-from-resend) maps the fields and shows both send calls side by side.
+
 Use the optional `serviceId` query parameter on `/api/mail/sending/*` to select a Cloud mail service returned by `GET /api/mail/managed/plans`. Omitting it selects the workspace’s default sending allowance. A linked self-hosted console forwards the selected service over its existing Cloud connection. The `POST /api/mail/send` endpoint determines ownership from the sending credential.
 
 ### Send from an address without an inbox
@@ -29,6 +31,36 @@ Supply `text`, `html`, or both. Each recipient in `to`, `cc` and `bcc` counts to
 Set `from` to the bare address and optionally set `fromName` to the name recipients should see. For example, `"from": "support@example.com", "fromName": "Alex from Support"` displays as `Alex from Support <support@example.com>`. The API and SDK accept a single-line Unicode name of up to 128 characters. Omit `fromName` to send with just the address. Permissions and sending limits use `from`. [Sender names in webmail](/docs/dashboard/emails#sender-names-in-webmail)
 
 HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":null}`. A queued receipt means OpenShip has accepted the submission for processing. Delivery can occur later.
+
+### Send fields
+
+`POST /api/mail/send` and `client.mail.send()` accept only these fields. Any other field is rejected.
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `from` | Yes | One email address at the key's verified domain |
+| `fromName` | No | Display name, 1–128 characters on one line |
+| `to` | Yes | Array of email addresses |
+| `cc`, `bcc` | No | Arrays of email addresses |
+| `replyTo` | No | Array of up to 50 email addresses |
+| `subject` | Yes | 1–998 characters, no control characters |
+| `text`, `html` | At least one | Up to 250,000 characters each |
+| `idempotencyKey` | Yes | 1–128 characters: letters, digits, `_` and `-` |
+
+`to`, `cc` and `bcc` together hold 1 to 50 recipients. The API doesn't accept attachments, custom headers, tags or metadata, scheduled sending, templates, or several messages in one request.
+
+### Send errors
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 400 | `MAIL_BODY_REQUIRED` | Neither `text` nor `html` was sent |
+| 400 | `MAIL_RECIPIENT_LIMIT` | Fewer than 1 or more than 50 recipients |
+| 401 | `MAIL_KEY_REQUIRED` | The token isn't a send key |
+| 403 | `MAIL_KEY_SCOPE` | The key can't send, or `from` isn't at the key's domain |
+| 403 | `mail_domain_unverified`, `mail_sender_unauthorized`, `mail_tenant_paused`, `mail_not_found` | Sending is unavailable for this domain |
+| 409 | `mail_idempotency_conflict` | The idempotency key was used for a different message |
+| 429 | `mail_quota_exhausted`, `mail_throttled` | A sending limit was reached. See [Sending limits](#sending-limits) |
+| 503 | `MAIL_UNAVAILABLE` | Temporary failure. Retry with the same idempotency key and payload |
 
 ### Sending limits
 
