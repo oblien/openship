@@ -113,6 +113,15 @@ export default async function ComparisonPage({ params }: Props) {
           </div>
         </MarketingIntro>
         <div className="site-container marketing-content">
+          {item.choose && (
+            <MarketingSection id="choose" title={copy("Which should you choose?")}>
+              <div className="compare-choose">
+                <p>{copy(item.choose.provider)}</p>
+                <p>{copy(item.choose.openship)}</p>
+                <p>{copy(item.choose.both)}</p>
+              </div>
+            </MarketingSection>
+          )}
           <MarketingSection
             id="openship-fit"
             title={copy("Why choose OpenShip")}

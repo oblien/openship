@@ -116,6 +116,14 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
     [
       copy(item.summary),
       link("Migrate to OpenShip", item.migration.href),
+      ...(item.choose
+        ? [
+            `## ${copy("Which should you choose?")}\n\n` +
+              [item.choose.provider, item.choose.openship, item.choose.both]
+                .map((text) => copy(text))
+                .join("\n\n"),
+          ]
+        : []),
       `## ${copy("Why choose OpenShip")}\n\n${copy(item.reason)}`,
       ...item.advantages.map((key) => {
         const advantage = PRODUCT_ADVANTAGES[key];
