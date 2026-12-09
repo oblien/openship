@@ -21,6 +21,12 @@ export function isMonthlyCloudPlan(state: Pick<BillingState, "compute" | "plan">
   return (state.compute?.billingMode ?? state.plan?.billingMode) === "monthly";
 }
 
+export function monthlyCoverageStatus(compute: NonNullable<BillingState["compute"]>) {
+  if (compute.covered) return "covered";
+  if (compute.renewalGraceUntil && Date.parse(compute.renewalGraceUntil) > Date.now()) return "renewalPending";
+  return "needsAttention";
+}
+
 /** Usage has a percentage only when the provider supplies a finite allowance. */
 export function cloudUsagePercent(state: BillingState): number | null {
   if (state.compute || isMonthlyCloudPlan(state)) return null;

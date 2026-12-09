@@ -1,4 +1,4 @@
-import type { Metadata, ResolvingMetadata } from "next";
+import type { Metadata } from "next";
 import { getLocale } from "next-intl/server";
 import type { AppLocale } from "@repo/core/locale";
 import { ArrowUpRight } from "lucide-react";
@@ -13,7 +13,6 @@ import { Link } from "@/i18n/Link";
 import { localizedMetadata } from "@/i18n/metadata";
 import { localizedHref } from "@/i18n/routing";
 import { SITE_URL } from "@/lib/sitemap-builder";
-import { inheritSocialImages } from "@/lib/social-metadata";
 import {
   MARK_LABELS,
   MARK_SYMBOLS,
@@ -39,29 +38,21 @@ import {
   type Cell,
 } from "@/lib/self-hosted-comparison";
 
-export async function generateMetadata(
-  _props: unknown,
-  parent: ResolvingMetadata,
-): Promise<Metadata> {
+export async function generateMetadata(): Promise<Metadata> {
   const copy = await getCopy();
   const description = copy(SELF_HOSTED_DESCRIPTION);
-  return localizedMetadata(
-    await inheritSocialImages(
-      {
-        title: { absolute: SELF_HOSTED_TITLE },
-        description,
-        alternates: { canonical: SELF_HOSTED_COMPARISON_PATH },
-        openGraph: {
-          title: SELF_HOSTED_TITLE,
-          description,
-          url: SELF_HOSTED_COMPARISON_PATH,
-          type: "article",
-        },
-        twitter: { card: "summary_large_image", title: SELF_HOSTED_TITLE, description },
-      },
-      parent,
-    ),
-  );
+  return localizedMetadata({
+    title: { absolute: SELF_HOSTED_TITLE },
+    description,
+    alternates: { canonical: SELF_HOSTED_COMPARISON_PATH },
+    openGraph: {
+      title: SELF_HOSTED_TITLE,
+      description,
+      url: SELF_HOSTED_COMPARISON_PATH,
+      type: "article",
+    },
+    twitter: { card: "summary_large_image", title: SELF_HOSTED_TITLE, description },
+  });
 }
 
 function CellContent({ cell, copy }: { cell: Cell; copy: Copy }) {

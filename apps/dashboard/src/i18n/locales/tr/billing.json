@@ -749,6 +749,8 @@
     },
     "extras": "Aylık sunucular yönetilen internet trafiğini içerir; kotanızı Faturalama bölümünde görebilirsiniz. Yedekler yapılandırılmış hedeflerini kullanır. Kapsam sona erdikten sonra saklanan depolama silinene kadar faturalandırılır.",
     "paidThrough": "{date} tarihine kadar ödendi",
+    "renewalPending": "Yenileme bekleniyor",
+    "renewalGrace": "{date} tarihinde sona eren yenileme ek süresi boyunca bu sunucuya dağıtım yapabilirsiniz.",
     "recovery": "İşlem erişimini geri yüklemek için yenilemeyi veya ödemeyi kontrol edin.",
     "storageDue": "Korunan depolama borcu: {amount}",
     "details": "Kullanım, trafik ve depolama koşulları",

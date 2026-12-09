@@ -472,7 +472,7 @@ async function resolveCloudPlatformForOrg(
   return createPlatform({
     target: "cloud", runtime: runtimeMode,
     cloudToken: result.token, cloudNamespace: result.namespace, cloudApiUrl: result.providerApiUrl,
-    cloudBeforeProvision: () => assertManagedServerCanWork(organizationId, managedWorkspaceId),
+    cloudBeforeProvision: () => assertManagedServerCanWork(organizationId, managedWorkspaceId, { vmId: bindingMeta.workspaceId }),
     allowHostBuild: !env.CLOUD_MODE && (process.env.OPENSHIP_NATIVE !== "true" || process.env.OPENSHIP_NATIVE_ALLOW_HOST_EXECUTION === "true"),
     cloudAdminProxy: env.CLOUD_MODE ? createTenantCloudAdmin(organizationId, result.namespace, managedWorkspaceId) : createRemoteCloudAdmin(organizationId, managedWorkspaceId),
     cloudServer: {

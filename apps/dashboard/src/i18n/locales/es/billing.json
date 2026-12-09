@@ -749,6 +749,8 @@
     },
     "extras": "Los servidores mensuales incluyen tráfico de Internet gestionado; consulta tu cuota en Facturación. Las copias de seguridad usan su destino configurado. Al terminar la cobertura, el almacenamiento retenido se factura hasta eliminarlo.",
     "paidThrough": "Pagado hasta {date}",
+    "renewalPending": "Renovación pendiente",
+    "renewalGrace": "Puedes desplegar en este servidor durante el período de gracia, que termina el {date}.",
     "recovery": "Revisa la renovación o el pago para recuperar el acceso al cómputo.",
     "storageDue": "Saldo de almacenamiento retenido: {amount}",
     "details": "Uso, tráfico y condiciones de almacenamiento",
