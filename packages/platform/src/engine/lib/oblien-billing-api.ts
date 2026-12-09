@@ -235,7 +235,7 @@ export function assertOblienEntitlementMatchesSubscription(entitlement: OblienEn
   // is still a draft, before attempting payment. An overdue renewal has the same
   // period split: expired capacity describes the last funded month. Accept this
   // uncovered state for billing/management reads without granting compute or
-  // inventing a grace period; billable work still requires provider coverage.
+  // inventing a grace period. The deployment guard checks continuity separately.
   const unpaidRenewal = monthly && subscription &&
     ["active", "past_due", "unpaid", "paused", "canceled"].includes(subscription.status) &&
     entitlement.status !== "active" && entitlement.computeCovered === false &&

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Icon } from "@repo/ui/icons";
 import type { BillingState } from "@/lib/api/billing";
 import { interpolate, useI18n } from "@/components/i18n-provider";
+import { monthlyCoverageStatus } from "@/lib/billing-presentation";
 import { formatBillingNumber } from "@/lib/billing-usage";
 
 /** Paid coverage and transfer benefits come from the same provider
@@ -15,8 +16,8 @@ export function BillingComputeCoverage({ state }: { state: BillingState }) {
   const copy = t.billing.compute;
   const money = (dollars: number) => new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(dollars);
   const periodEnd = compute.currentPeriod.end;
-  const graceUntil = compute.renewalGraceUntil && Date.parse(compute.renewalGraceUntil) > Date.now()
-    ? compute.renewalGraceUntil : null;
+  const status = monthlyCoverageStatus(compute);
+  const graceUntil = status === "renewalPending" ? compute.renewalGraceUntil : null;
   const transfer = compute.network;
   const unlimited = compute.covered && transfer.unlimited === true && transfer.availableBytes === null
     && transfer.status !== "inactive" && transfer.status !== "blocked";
@@ -31,7 +32,7 @@ export function BillingComputeCoverage({ state }: { state: BillingState }) {
         <h2 className="text-base font-medium">{copy.title}</h2>
         <span className={`flex items-center gap-2 text-sm ${compute.covered ? "text-success" : "text-warning"}`}>
           <span aria-hidden="true" className="size-2.5 rounded-full border-2 border-current" />
-          {compute.covered ? copy.covered : graceUntil ? copy.renewalPending : copy.needsAttention}
+          {copy[status]}
         </span>
       </div>
       <p className="text-sm text-muted-foreground">{copy.included}</p>

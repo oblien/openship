@@ -571,8 +571,10 @@ describe("customer credit limits", () => {
     const compute = monthlyCompute({
       covered: false, status: "expired", renewalGraceUntil: new Date(Date.now() + 3_600_000).toISOString(),
     });
-    await render(<BillingComputeCoverage state={{ ...paid, compute }} />);
-    expect(container.textContent).toContain(copy.compute.renewalPending);
+    const state = { ...paid, compute };
+    await render(<><BillingPlanSummary state={state} /><BillingComputeCoverage state={state} /></>);
+    expect(container.textContent?.split(copy.compute.renewalPending)).toHaveLength(3);
+    expect(container.textContent).not.toContain(copy.compute.needsAttention);
     expect(container.textContent).not.toContain(copy.compute.recovery);
   });
   it("shows paid monthly coverage without a credit donut or exhausted-balance copy", async () => {

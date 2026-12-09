@@ -2,7 +2,7 @@ import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostic
 import type { Oblien } from "@repo/adapters";
 import { ensureNamespace, getNamespaceClient, getOblienClient } from "./openship-cloud";
 import { checkCloudDomainDns } from "./cloud-domain-dns";
-import { assertCloudCanDeploy, assertCloudCanSpend } from "../modules/billing/billing-oblien-quota";
+import { assertCloudCanDeploy } from "../modules/billing/billing-oblien-quota";
 import { getRoutingBaseDomain } from "./routing-domains";
 import { safeErrorMessage } from "@repo/core";
 import type { CloudWorkspaceScope } from "./cloud-workspace-scope";
@@ -94,8 +94,7 @@ export async function runCloudPreflight(
   let runtimeError: string | null = null;
   try {
     const scoped = await getNamespaceClient(organizationId, opts.workspaceId);
-    if (opts.workspaceId) await assertCloudCanDeploy(organizationId, opts.workspaceId);
-    else await assertCloudCanSpend(organizationId, opts.workspaceId);
+    await assertCloudCanDeploy(organizationId, opts.workspaceId);
     client = scoped.client;
   } catch (err) {
     observeCaughtError(err, "platform/engine/lib/cloud-preflight");

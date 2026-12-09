@@ -78,7 +78,7 @@ async function readBillingCreditState(orgId: string, workspaceId?: CloudWorkspac
     compute: compute ? {
       billingMode: compute.billingMode, covered: compute.computeCovered, status: compute.status,
       currentPeriod: { start: compute.periodStart, end: compute.periodEnd }, autoRenew: compute.autoRenew,
-      renewalGraceUntil: redeployGraceDeadline(compute),
+      renewalGraceUntil: redeployGraceDeadline(compute, subscription),
       monthlyAmount: compute.monthlyAmount, paygCapAmount: compute.paygCapAmount,
       retention: compute.retention, network: compute.network, savings: compute.savings,
     } : null,

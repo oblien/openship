@@ -57,6 +57,7 @@ export interface EntitlementDrift {
  * Events trigger a fresh read; their payloads never authorize credit grants.
  */
 export interface SyncedCloudEntitlement {
+  workspaceId: string | null;
   entitlement: OblienEntitlement;
   subscription: OblienSubscription;
   tier: PlanTierId;
@@ -138,6 +139,7 @@ async function readAndMirrorEntitlement(organizationId: string, options: Entitle
       else await repos.organization.setBillingEntitlement(organizationId, owner.namespace, mirror);
     }
     return {
+      workspaceId: owner.workspaceId,
       entitlement,
       subscription,
       grant,
@@ -181,16 +183,16 @@ export function assertCloudCanSpend(orgId: string, workspaceId?: CloudWorkspaceS
 }
 
 /** Deployment callers select the workspace on the server; paid coverage is still required to provision a VM. */
-export function assertCloudCanDeploy(orgId: string, workspaceId: string, vmId?: string): Promise<void> {
-  return assertCloudBillingAccess(orgId, workspaceId, { workspaceId, vmId });
+export function assertCloudCanDeploy(orgId: string, workspaceId: CloudWorkspaceScope, vmId?: string): Promise<void> {
+  return assertCloudBillingAccess(orgId, workspaceId, { vmId });
 }
 
 async function assertCloudBillingAccess(
   orgId: string,
   workspaceId: CloudWorkspaceScope,
-  deployment?: { workspaceId: string; vmId?: string },
+  deployment?: { vmId?: string },
 ): Promise<void> {
-  const { entitlement, drift, tier } = await syncOblienEntitlement(orgId, { workspaceId });
+  const { entitlement, subscription, drift, tier, workspaceId: ownerWorkspaceId } = await syncOblienEntitlement(orgId, { workspaceId });
   // Credits alone (including old top-ups) never activate a Cloud subscription.
   if (tier === "free") {
     throw new AppError("Choose a Cloud plan before building or running workloads", 402, "CLOUD_BILLING_BLOCKED");
@@ -204,10 +206,10 @@ async function assertCloudBillingAccess(
     if (!monthly && entitlement.status === "active") return;
     if (monthly && balance.billingMode === "monthly") {
       if (entitlement.computeCovered === true && balance.computeCovered === true) return;
-      if (deployment && balance.computeCovered === false && redeployGraceDeadline(entitlement.capacity)) {
-        const binding = await repos.cloudDockerWorkspace.find({ ownerWorkspaceId: deployment.workspaceId }, orgId);
+      if (deployment && ownerWorkspaceId && balance.computeCovered === false && redeployGraceDeadline(entitlement.capacity, subscription)) {
+        const binding = await repos.cloudDockerWorkspace.find({ ownerWorkspaceId }, orgId);
         if (binding?.state === "ready" && binding.workspaceId && binding.namespace === entitlement.namespace &&
-            (!deployment.vmId || binding.workspaceId === deployment.vmId)) return;
+            (deployment.vmId === undefined || binding.workspaceId === deployment.vmId)) return;
       }
     }
   }
