@@ -14,7 +14,7 @@ let provider: CloudInfraProvider;
 
 beforeEach(() => {
   vi.mocked(probePublicTlsCertificate).mockReset().mockImplementation(async domain => ({ domain, verified: true, expiresAt: expiry, issuer: "Let's Encrypt", reason: "issued" }));
-  page = { slug: "route-one", domain: "opsh.io", url: `https://${hostname}`, custom_domain: hostname,
+  page = { status: "active", slug: "route-one", domain: "opsh.io", url: `https://${hostname}`, custom_domain: hostname,
     namespace: "ns-one", source_vm_id: "ws-one", exported_path: "/opt/openship/cloud-docker/routes/route-one" };
   routes = vi.fn(async () => ({ data: [{ hostname, namespace: "ns-one", owner_type: "page", owner_id: "route-one", is_custom: 1 }] }));
   pages = {
@@ -26,6 +26,12 @@ beforeEach(() => {
 });
 
 describe("Cloud custom-domain certificates", () => {
+  it("does not use a disabled Page as proof of a published custom hostname", async () => {
+    page.status = "disabled";
+    await expect(provider.verifyCert(hostname)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_NOT_CONNECTED" });
+    expect(probePublicTlsCertificate).not.toHaveBeenCalled();
+  });
+
   it("rejects an apex-only live certificate even when the provider reports active", async () => {
     vi.mocked(probePublicTlsCertificate).mockResolvedValue({ domain: hostname, verified: false, expiresAt: "", issuer: "", reason: "edge_invalid" });
     await expect(provider.verifyCert(hostname)).resolves.toMatchObject({ verified: false, reason: "edge_invalid" });

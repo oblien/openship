@@ -681,6 +681,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
       return { domain, expiresAt: "", issuer: "oblien", verified: false, reason: "not_local" };
     if (owner.owner_type === "page") {
       const page = await this.certificatePage(domain);
+      if (page.status !== "active") throw disconnected();
       const info = await this.pageDomain(page.slug, domain);
       return this.certificate(
         domain,
