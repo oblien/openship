@@ -1115,7 +1115,7 @@ async function checkDomain(
   const cloudDns = await checkCloudDomainDns(client, domain.hostname);
   let diagnostic = cloudDns.message;
   let verifiedRouting = cloudDns.verified;
-  let sslStatus = domain.sslStatus === "active" ? "active" : "provisioning";
+  let sslStatus: "active" | "provisioning" = domain.sslStatus === "active" ? "active" : "provisioning";
   const targetRecord = cloudDns.requiredRecords.cname;
   if (!cloudDns.cname && cloudDns.ownership === true && targetRecord?.target && project.activeDeploymentId) {
     // A proxy can hide the CNAME. Only inspect an existing binding for this
