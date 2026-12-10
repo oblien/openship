@@ -9,11 +9,8 @@
  * `<path>` after the stream closes. POSIX rename is atomic on the
  * same filesystem.
  *
- * Connection lifecycle: one ssh2 Client per put/get/head/delete call.
- * Backup operations are infrequent (one-shot per artifact), so the
- * connection-per-call overhead is amortized into the upload itself.
- * The Chunk 2 retention-prune sweep batches deletes through
- * `deleteMany` so we don't spin up N connections for N deletions.
+ * Individual operations open their own connection. Incremental uploads and
+ * retention sweeps share one connection across their batches.
  *
  * Used by BOTH `sftp` and `openship_server` destination kinds — the
  * apps/api layer translates `openship_server` rows into SFTP rows
@@ -113,9 +110,16 @@ interface ConnectionConfig {
   host: string;
   port: number;
   username: string;
+  keepaliveInterval: number;
   password?: string;
   privateKey?: string;
   passphrase?: string;
+}
+
+interface SftpUploadSession {
+  sftp: SFTPWrapper;
+  signal: AbortSignal;
+  directories: Set<string>;
 }
 
 class SftpDestinationImpl implements BackupDestination {
@@ -151,6 +155,8 @@ class SftpDestinationImpl implements BackupDestination {
       host: row.sshHost,
       port: row.sshPort ?? 22,
       username: row.sshUser,
+      // Incremental uploads can validate old blocks on separate connections between puts.
+      keepaliveInterval: 15_000,
       ...(row.sshHostKey ? { hostVerifier: (key: Buffer) => key.toString("base64") === row.sshHostKey } : {}),
       ...(password ? { password } : {}),
       ...(privateKey ? { privateKey, ...(passphrase ? { passphrase } : {}) } : {}),
@@ -325,14 +331,48 @@ class SftpDestinationImpl implements BackupDestination {
     }
   }
 
-  async put(key: string, body: Readable, _opts: PutOpts): Promise<PutResult> {
+  async withUploadSession<T>(work: (put: BackupDestination["put"]) => Promise<T>): Promise<T> {
+    const release = new AbortController();
+    let ready: Promise<SftpUploadSession> | undefined;
+    let closed: Promise<void> | undefined;
+    try {
+      return await work(async (key, body) => {
+        ready ??= new Promise((resolve, reject) => {
+          closed = this.withSftp((sftp, signal) => {
+            resolve({ sftp, signal, directories: new Set() });
+            return new Promise<void>((done) => {
+              release.signal.addEventListener("abort", () => done(), { once: true });
+            });
+          }, undefined, release.signal).catch(reject);
+        });
+        const session = await ready.catch(error => {
+          body.destroy();
+          throw error;
+        });
+        return this.putObject(key, body, session);
+      });
+    } finally {
+      release.abort();
+      await closed;
+    }
+  }
+
+  put(key: string, body: Readable, _opts: PutOpts): Promise<PutResult> {
+    return this.putObject(key, body);
+  }
+
+  private async putObject(key: string, body: Readable, session?: SftpUploadSession): Promise<PutResult> {
     const target = this.fullPath(key);
     const tmp = `${target}.uploading-${randomBytes(4).toString("hex")}`;
     let bytesWritten = 0;
     let uploadStarted = false;
 
-    await this.withSftp(async (sftp, signal) => {
-      await this.ensureDir(sftp, posix.dirname(target), signal);
+    const upload = async (sftp: SFTPWrapper, signal: AbortSignal) => {
+      const directory = posix.dirname(target);
+      if (!session?.directories.has(directory)) {
+        await this.ensureDir(sftp, directory, signal);
+        session?.directories.add(directory);
+      }
       signal.throwIfAborted();
 
       await new Promise<void>((resolve, reject) => {
@@ -424,7 +464,11 @@ class SftpDestinationImpl implements BackupDestination {
           });
         });
       }, signal);
-    }).catch(async (error) => {
+    };
+    try {
+      if (session) await upload(session.sftp, session.signal);
+      else await this.withSftp(upload);
+    } catch (error) {
       body.destroy();
       if (!uploadStarted) throw error;
       // The upload connection may already be dead. Reconnect with a deadline;
@@ -436,7 +480,7 @@ class SftpDestinationImpl implements BackupDestination {
         errorDiagnostics.warn("adapters/backup/destinations/sftp", `[sftp] Could not reclaim temporary upload ${tmp}: ${safeErrorMessage(cleanupError)}`, cleanupError);
       });
       throw error;
-    });
+    }
 
     return { bytesWritten };
   }
