@@ -1,24 +1,19 @@
-import net from "node:net";
-import { parse } from "yaml";
 import {
   AppError,
-  clusterWorkloadUnsupportedReason,
-  infrastructureCidr,
+  KubernetesRemovedError,
+  assertClusterProviderAvailable,
   validateClusterWorkload,
   type ComposeAdvanced,
 } from "@repo/core";
 import { repos } from "@repo/db";
 import {
-  KubernetesRuntime,
   SwarmRuntime,
   assertSwarmServiceConfig,
-  createKubernetesApi,
-  privilegedExecutor,
+  type KubernetesApi,
 } from "@repo/adapters";
 import { env } from "../config";
 import { inspectHostIssuedIdentity } from "./host-port-target";
 import { resolveHostPortTargetIdentity } from "./host-port-target";
-import { sshManager } from "./ssh-manager";
 import { registryAuthResolver } from "../modules/credentials/registry-auth";
 import { usesPrivateNetwork } from "../modules/projects/project-connection.util";
 import {
@@ -42,6 +37,8 @@ export async function requireClusterDeploymentTarget(
     );
   const cluster = await repos.computeCluster.get(organizationId, clusterId);
   const runtime = await repos.clusterRuntime.get(organizationId, clusterId);
+  // Kubernetes access is removed: a saved K3s runtime can never be used again.
+  if (runtime) assertClusterProviderAvailable(runtime.provider);
   if (
     !runtime ||
     runtime.status !== "ready" ||
@@ -103,14 +100,7 @@ export async function assertClusterWorkloadSupported(input: {
         "CLUSTER_REGISTRY_REQUIRED",
       );
   } else {
-    const reason = clusterWorkloadUnsupportedReason(input);
-    if (reason) throw new AppError(reason, 422, "CLUSTER_WORKLOAD_UNSUPPORTED");
-    if (!input.image && !input.imageRepository)
-      throw new AppError(
-        "Choose a registry repository for this project's source builds. Cluster nodes need a shared image to pull.",
-        422,
-        "CLUSTER_REGISTRY_REQUIRED",
-      );
+    throw new KubernetesRemovedError();
   }
   const links = [
     ...(await repos.projectConnection.listBySource(input.projectId)),
@@ -124,94 +114,27 @@ export async function assertClusterWorkloadSupported(input: {
     );
 }
 
-/** Shared, identity-verified API transport for workloads and database operators. */
+type ClusterTarget = Awaited<ReturnType<typeof requireClusterDeploymentTarget>>;
+
+export interface ClusterApiConnection {
+  api: KubernetesApi;
+  runtime: ClusterTarget["runtime"];
+  gateway: ClusterTarget["runtime"]["plan"]["hosts"][number];
+  target: Awaited<ReturnType<typeof resolveServerExecutor>>;
+  edgeSourceIps: string[];
+}
+
+/**
+ * Kubernetes access is removed from this build. This used to read the K3s
+ * admin certificate over privileged SSH and tunnel to the cluster API; now it
+ * refuses before resolving any server, credential or connection.
+ */
 export async function openClusterApi(
-  organizationId: string,
-  clusterId: string,
-  runtimeId?: string,
-) {
-  const { runtime } = await requireClusterDeploymentTarget(organizationId, clusterId, runtimeId);
-  if (runtime.provider !== "k3s")
-    throw new AppError(
-      "This operation requires a Kubernetes cluster.",
-      422,
-      "CLUSTER_PROVIDER_UNSUPPORTED",
-    );
-  const gateway = runtime.plan.hosts.find((host) => host.role === "server")!;
-  const target = await resolveServerExecutor(gateway.serverId, organizationId);
-  if ((await inspectHostIssuedIdentity(target.executor)) !== gateway.hostIdentity)
-    throw new AppError(
-      "The cluster gateway's machine identity changed. Restore its inventory connection before deploying.",
-      409,
-      "CLUSTER_HOST_CHANGED",
-    );
-  const privileged = await privilegedExecutor(target.executor, "Connecting to the cluster API");
-  if (!privileged.supported) throw new AppError(privileged.reason, 409, "CLUSTER_API_UNAVAILABLE");
-  const owner = JSON.parse(
-    await privileged.value.executor.readFile("/var/lib/openship/k3s/owner.json"),
-  );
-  if (owner.id !== runtime.id)
-    throw new AppError("The server's cluster ownership has changed.", 409, "CLUSTER_HOST_CHANGED");
-  // The admin certificate remains in memory and is never exposed in a DTO,
-  // deployment snapshot, environment variable or log. SSH is the transport to
-  // a private API endpoint, not the workload execution/control mechanism.
-  const config = parse(await privileged.value.executor.readFile("/etc/rancher/k3s/k3s.yaml"));
-  const ca = config?.clusters?.[0]?.cluster?.["certificate-authority-data"];
-  const cert = config?.users?.[0]?.user?.["client-certificate-data"];
-  const key = config?.users?.[0]?.user?.["client-key-data"];
-  if (![ca, cert, key].every((value) => typeof value === "string" && value.length > 0))
-    throw new Error("The cluster's API certificate is unavailable.");
-  sshManager.retain(gateway.serverId);
-  const api = createKubernetesApi({
-    host: gateway.privateIp,
-    ca: Buffer.from(ca, "base64").toString(),
-    cert: Buffer.from(cert, "base64").toString(),
-    key: Buffer.from(key, "base64").toString(),
-    connect: async () => {
-      const executor = await sshManager.acquire(gateway.serverId);
-      if (executor.forwardPort) return executor.forwardPort(gateway.privateIp, 6443);
-      if (!target.isLocal)
-        throw new Error("Enable SSH TCP forwarding to reach the private cluster API.");
-      return net.connect({ host: gateway.privateIp, port: 6443 });
-    },
-  });
-  const dispose = api.dispose;
-  let disposed = false;
-  api.dispose = async () => {
-    if (disposed) return;
-    disposed = true;
-    await dispose();
-    sshManager.release(gateway.serverId);
-  };
-  try {
-    const identity = await api.request("GET", "/api/v1/namespaces/kube-system");
-    if (identity.metadata.uid !== runtime.plan.clusterUid)
-      throw new AppError(
-        "The Kubernetes cluster identity has changed.",
-        409,
-        "CLUSTER_IDENTITY_CHANGED",
-      );
-    const node = await api.request("GET", `/api/v1/nodes/${gateway.nodeName}`);
-    if (node.metadata.labels?.["openship.io/runtime"] !== runtime.id)
-      throw new AppError(
-        "The Edge server no longer belongs to this cluster runtime.",
-        409,
-        "CLUSTER_IDENTITY_CHANGED",
-      );
-    const podRange =
-      typeof node.spec?.podCIDR === "string" ? infrastructureCidr(node.spec.podCIDR) : null;
-    if (!podRange || podRange.prefix > 30)
-      throw new AppError("The Edge server's pod network is not ready.", 409, "CLUSTER_NOT_READY");
-    // Host-originated Service traffic can be masqueraded through flannel.1 or
-    // cni0. Permit their reserved addresses, without opening other projects' pods.
-    const ipv4 = (address: number) =>
-      [24, 16, 8, 0].map((shift) => (address >>> shift) & 255).join(".");
-    const edgeSourceIps = [gateway.privateIp, ipv4(podRange.start), ipv4(podRange.start + 1)];
-    return { api, runtime, gateway, target, edgeSourceIps };
-  } catch (error) {
-    await api.dispose();
-    throw error;
-  }
+  _organizationId: string,
+  _clusterId: string,
+  _runtimeId?: string,
+): Promise<ClusterApiConnection> {
+  throw new KubernetesRemovedError();
 }
 
 export async function resolveClusterDeploymentRuntime(
@@ -270,48 +193,8 @@ export async function resolveClusterDeploymentRuntime(
     });
     return { runtime, serverId: gateway.serverId, hostPortTarget };
   }
-  const { api, runtime, gateway, target, edgeSourceIps } = await openClusterApi(
-    organizationId,
-    snapshot.clusterId,
-    snapshot.clusterRuntimeId,
-  );
-  try {
-    const workload = new KubernetesRuntime({
-      api,
-      projectId: snapshot.clusterProjectId,
-      runtimeId: runtime.id,
-      edgePrivateIp: gateway.privateIp,
-      edgeSourceIps,
-      servers: runtime.plan.hosts,
-      config: snapshot.clusterConfig,
-      sharedDatabases: async () => {
-        const { sharedNativeDatabases } =
-          await import("../modules/projects/cluster-database-connections");
-        return sharedNativeDatabases(organizationId, snapshot.clusterProjectId!, runtime.id);
-      },
-      resolveRegistryAuth: registryAuthResolver(organizationId),
-      builder: async () => {
-        const builderPlatform = await resolveTargetPlatform(
-          "server",
-          "docker",
-          gateway.serverId,
-          organizationId,
-        );
-        // Build on one host; publish once. Only Kubernetes starts workload pods.
-        return builderPlatform.runtime as Awaited<ReturnType<typeof createServerDockerRuntime>>;
-      },
-    });
-    const hostPortTarget = await resolveHostPortTargetIdentity({
-      localHost: target.isLocal,
-      serverId: target.id,
-      executor: target.executor,
-      connection: target.hostPortConnection,
-    });
-    return { runtime: workload, serverId: gateway.serverId, hostPortTarget };
-  } catch (error) {
-    await api.dispose();
-    throw error;
-  }
+  // requireClusterDeploymentTarget already refused every non-Swarm provider.
+  throw new KubernetesRemovedError();
 }
 
 export async function resolveClusterDeploymentPlatform(
