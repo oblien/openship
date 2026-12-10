@@ -62,19 +62,20 @@ const CAPS: ReadonlySet<DestinationCapability> = new Set<DestinationCapability>(
 const TRANSFER_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const UPLOAD_STALL_PROBE_MS = 30 * 1000;
 
-/**
- * Write buffer for one artifact upload — and therefore how many SFTP write requests
- * ride the link at once, since ssh2 pipelines everything Node hands it in a single
- * `_writev`. See `put` for why the default 16 KB caps an upload at roughly one
- * packet per round trip.
- *
- * 8 MB against a 32 KB SFTP packet is on the order of 256 requests in flight, which
- * is the same neighbourhood as ssh2's own `fastPut` default (64) with room for the
- * larger chunks a demuxed dump delivers. It is a per-upload memory ceiling, and
- * uploads are one-at-a-time within a run.
- */
+// Keep the queue bounded while allowing `_writev` to send multiple packets at once.
 const UPLOAD_BUFFER_BYTES = 8 * 1024 * 1024;
+// Stay below ssh2's default write packet limit for non-OpenSSH peers too.
+const SFTP_WRITE_CHUNK_BYTES = 31 * 1024;
 const SFTP_CONTROL_TIMEOUT_MS = 10_000;
+
+async function* sftpWriteChunks(body: Readable): AsyncGenerator<Buffer> {
+  for await (const value of body) {
+    const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
+    for (let offset = 0; offset < bytes.length; offset += SFTP_WRITE_CHUNK_BYTES) {
+      yield bytes.subarray(offset, offset + SFTP_WRITE_CHUNK_BYTES);
+    }
+  }
+}
 
 /** Control requests must also settle when a broken channel drops its callbacks. */
 function sftpRequest<T = void>(
@@ -335,24 +336,11 @@ class SftpDestinationImpl implements BackupDestination {
       signal.throwIfAborted();
 
       await new Promise<void>((resolve, reject) => {
-        // `highWaterMark` is the throughput fix, and it is not a micro-optimisation.
-        //
-        // ssh2's SFTP WriteStream issues ONE `sftp.write()` per `_write` and waits
-        // for the server's status reply before the next — so with the stream default
-        // (16 KB) the upload runs at one 16-32 KB packet per round trip. On a 20 ms
-        // link that is under 2 MB/s no matter how fast either end is, which is the
-        // ~1.7 MB/s measured in #633 and the reason a 110 GB dump could not finish.
-        //
-        // Node calls `_writev` whenever more than one chunk is queued, and ssh2's
-        // `_writev` fires every queued write CONCURRENTLY (each SFTP request carries
-        // its own id, so they pipeline). Raising the buffer therefore raises the
-        // number of requests in flight — the same trick `fastPut` uses with its
-        // concurrency:64 — without reaching past the public stream API.
-        //
-        // This buffer is ALSO the backpressure boundary the artifact stream pushes
-        // against, so it is a deliberate memory ceiling per upload, not a guess.
+        // ssh2 waits for each packet's reply within a single write. Slicing large
+        // buffers lets the write stream batch separate writes with `_writev`.
         uploadStarted = true;
         const ws = sftp.createWriteStream(tmp, { highWaterMark: UPLOAD_BUFFER_BYTES, autoClose: false });
+        const chunks = Readable.from(sftpWriteChunks(body), { objectMode: false });
         let lastProgressAt = Date.now();
         let settled = false;
         let finishedWriting = false;
@@ -372,6 +360,7 @@ class SftpDestinationImpl implements BackupDestination {
           if (err) {
             ws.destroy();
             body.destroy();
+            chunks.destroy();
             reject(err);
           } else {
             resolve();
@@ -416,12 +405,12 @@ class SftpDestinationImpl implements BackupDestination {
         }, 1000);
         (trackProgress as { unref?: () => void }).unref?.();
         onSettled.push(() => clearInterval(trackProgress));
-        body.on("error", (err) => { observeCaughtError(err, "adapters/backup/destinations/sftp"); return finish(err); });
-        body.on("close", () => {
-          if (!body.readableEnded) finish(new Error("SFTP upload source closed prematurely"));
+        chunks.on("error", (err) => {
+          observeCaughtError(err, "adapters/backup/destinations/sftp");
+          finish(err);
         });
         if (signal.aborted) return onAbort();
-        body.pipe(ws);
+        chunks.pipe(ws);
       });
 
       // Atomic finalize.
