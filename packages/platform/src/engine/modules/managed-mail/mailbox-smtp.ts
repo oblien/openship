@@ -8,7 +8,7 @@ import { requireMailEntitlement } from "./service";
 import { getSendingDomain, listSendingKeys, sendingLock } from "./sending";
 import { sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
 
-type Action = { kind: "list" } | { kind: "create"; label: string } | { kind: "revoke"; id: string };
+export type MailboxSmtpAction = { kind: "list" } | { kind: "create"; label: string } | { kind: "revoke"; id: string };
 
 async function senderBinding(owner: SendingOwner, domain: string) {
   const binding = await repos.managedMail.senderByDomain(owner.org, domain);
@@ -29,7 +29,7 @@ export async function guardMailboxSmtpRemoval(org: string, serviceId: string, do
     throw new AppError("Revoke the mailbox SMTP passwords in Sending before disabling or deleting this address or domain.", 409);
 }
 
-export async function mailboxSmtpPasswords(org: string, serviceId: string, engine: MailTarget, email: string, action: Action) {
+export async function mailboxSmtpPasswords(org: string, serviceId: string, engine: MailTarget, email: string, action: MailboxSmtpAction) {
   const address = email.toLowerCase();
   if (address.length > 254 || !/^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(address))
     throw new AppError("Mailbox not found.", 404);

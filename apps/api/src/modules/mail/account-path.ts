@@ -12,6 +12,13 @@ export async function readMailRequestBody(c: Context): Promise<Record<string, un
   return body as Record<string, unknown>;
 }
 
+export function providerId(c: Context) {
+  const id = c.req.param("id");
+  if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id))
+    throw new AppError("Invalid mail resource ID.", 400);
+  return id;
+}
+
 export function workerTenant(c: Context) {
   const value = c.req.param("mailTenant");
   if (value !== undefined && !managedMailNamespacePattern.test(value))
