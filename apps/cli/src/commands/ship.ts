@@ -128,7 +128,7 @@ async function follow(
 }
 
 export const shipCommand = new Command("ship").description(
-  "Read Ship services on Kubernetes (logs), authorized by your Authentik groups",
+  "Ship services on Kubernetes: logs and custom domains, authorized by your Authentik groups",
 );
 
 shipCommand
