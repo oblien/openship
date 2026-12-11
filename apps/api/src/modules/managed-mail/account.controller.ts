@@ -116,6 +116,12 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
   }
 
   const execute = async () => {
+    if ((method === "DELETE" || (method === "PATCH" && body?.active === false)) &&
+        (pattern.endsWith("/mailboxes/:email") || pattern.endsWith("/domains/:domain"))) {
+      // Authorize this inbox domain on the worker before inspecting its credentials.
+      if (!(await domains()).some(item => item.domain === domain)) notFound();
+      await guardMailboxSmtpRemoval(ctx.organizationId, serverId, domain, c.req.param("email")?.trim().toLowerCase());
+    }
     if (pattern.endsWith("/dns/plan") || pattern.endsWith("/dns/apply")) {
       if (method !== "GET") await requireMailEntitlement(ctx.organizationId, serverId);
       const dnsPath = root + "/domains/" + encodeURIComponent(domain) + "/dns";
@@ -198,12 +204,6 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
         return engineRequest(engine, path, method, { ...body, quotaMB: quota });
       }
       if (domain && !(await domains()).some((item) => item.domain === domain)) notFound();
-    }
-    if ((method === "DELETE" || (method === "PATCH" && body?.active === false)) &&
-        (pattern.endsWith("/mailboxes/:email") || pattern.endsWith("/domains/:domain"))) {
-      // Authorize this inbox domain on the worker before inspecting its credentials.
-      if (method === "DELETE" && !(await domains()).some(item => item.domain === domain)) notFound();
-      await guardMailboxSmtpRemoval(ctx.organizationId, serverId, domain, c.req.param("email")?.toLowerCase());
     }
     return engineRequest(engine, path + suffix, method, body);
   };

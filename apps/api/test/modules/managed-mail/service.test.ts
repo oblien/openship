@@ -2817,6 +2817,9 @@ it("issues and retires exact-address SMTP credentials through the hosted mailbox
   active = true;
   const boxPath = "/admin/" + id + "/mailboxes/" + encodeURIComponent(email);
   expect((await call(owner, boxPath, { active: false }, "PATCH")).status).toBe(409);
+  const combined = await call(owner, boxPath, { active: false, quotaMB: 32 }, "PATCH");
+  expect(combined.status).toBe(409);
+  expect(await combined.json()).toMatchObject({ error: expect.stringContaining("Revoke the mailbox SMTP passwords") });
   expect((await call(owner, boxPath, undefined, "DELETE")).status).toBe(409);
   expect((await call(owner, "/admin/" + id + "/domains/" + domain + "?cascade=true", undefined, "DELETE")).status).toBe(409);
   await repos.managedMail.updateAccount(org, { sendingBaseline: { at: new Date().toISOString(), month: 0, pending: 0, day: 0 } });
