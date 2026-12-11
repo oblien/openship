@@ -17,6 +17,7 @@
  *    verification date until a check can confirm the login.
  */
 
+import { createHash } from "node:crypto";
 import { repos, type Credential } from "@repo/db";
 import {
   CREDENTIAL_MASK, computeProviderForCredential,
@@ -30,7 +31,7 @@ import {
   type CredentialProvider,
 } from "@repo/core";
 
-import { ConflictError, NotFoundError, ValidationError } from "@repo/core";
+import { AppError, ConflictError, NotFoundError, ValidationError } from "@repo/core";
 import { encryptSecretField, decryptSecretField } from "../../lib/credential-encryption";
 import { hasVerifier, verifyCredentialValues, type CredentialSecrets } from "./verify";
 import { createProvisionLock } from "../../lib/provision-lock";
@@ -153,6 +154,7 @@ function requireProvider(providerId: string): CredentialProvider {
 }
 
 export interface CredentialInput {
+  dnsAccess?: "discovery";
   provider: string;
   name: string;
   selector?: string | null;
@@ -195,6 +197,11 @@ export async function createCredential(
   }
 
   const { publicFields, secrets } = splitCredentialValues(provider, input.values);
+  if (input.dnsAccess) {
+    if (provider.id !== "cloudflare")
+      throw new ValidationError("Zone discovery requires a Cloudflare connection.");
+    publicFields.dnsAccess = "discovery";
+  }
   const lastVerifiedAt = await verifyBeforeSaving(provider, { organizationId, selector, publicFields, secrets });
 
   const row = await repos.credential.create({
@@ -328,10 +335,21 @@ async function updateCredentialUnlocked(
   return sanitizeCredential(updated);
 }
 
-export async function deleteCredential(organizationId: string, id: string): Promise<void> {
+export async function deleteCredential(
+  organizationId: string,
+  id: string,
+  revokedInCloudflare = false,
+): Promise<void> {
   return createProvisionLock(`connection:token:${organizationId}:${id}`).run(async () => {
     const row = await repos.credential.findById(organizationId, id);
     if (!row) throw new NotFoundError("Credential", id);
+    if (
+      revokedInCloudflare &&
+      (row.provider !== "cloudflare" || row.publicFields.authorization !== "oauth")
+    )
+      throw new ValidationError(
+        "Manual revocation confirmation applies only to a Cloudflare OAuth connection.",
+      );
     if ((await repos.ingress.list(organizationId)).some((c) => c.credentialId === id))
       throw new ConflictError(
         "Disconnect the Cloudflare Tunnel using this credential before deleting it. Pending hostname cleanup still needs the credential.",
@@ -347,6 +365,17 @@ export async function deleteCredential(organizationId: string, id: string): Prom
       throw new ConflictError("Remove the AWS-hosted projects using this connection before disconnecting the account.");
     if (computeProviderForCredential(row.provider) && await repos.computeDestination.forCredential(organizationId, id))
       throw new ConflictError("Remove this connection’s compute destinations before disconnecting the account.");
+    if (
+      row.provider === "cloudflare" &&
+      row.publicFields.authorization === "oauth" &&
+      !revokedInCloudflare
+    ) {
+      const { _refreshToken: token, _oauthPublicClient } = readCredentialSecrets(row);
+      if (!token)
+        throw new ConflictError("Restore the encryption key to disconnect the Cloudflare grant.");
+      const { revokeCloudflareConnection } = await import("./connection-authorization");
+      await revokeCloudflareConnection(token, _oauthPublicClient);
+    }
     if (row.provider === "oblien") {
       if (await repos.server.getByOblienCredential(organizationId, id))
         throw new ConflictError("Remove the connected server before disconnecting its Oblien grant.");
@@ -399,9 +428,23 @@ async function checkStoredCredential(row: Credential): Promise<string | void> {
   if (!provider) throw new ValidationError(`Unknown credential provider "${row.provider}".`);
 
   let secrets = readCredentialSecrets(row);
-  if (row.publicFields.authorization === "oauth") {
+  if (row.publicFields.authorization === "oauth" && secrets.apiToken) {
     const { getConnectionAccess } = await import("./connection-authorization");
-    await getConnectionAccess(row.organizationId, row.id, supportsConnectionOAuth, { allowInvalid: true });
+    try {
+      await getConnectionAccess(row.organizationId, row.id, supportsConnectionOAuth, {
+        allowInvalid: true,
+      });
+    } catch (error) {
+      // Refresh has already recorded a definitive Cloudflare rejection on this row.
+      if (
+        row.provider === "cloudflare" &&
+        error instanceof AppError &&
+        (error.code === "CONNECTION_RECONNECT_REQUIRED" ||
+          error.code === "CONNECTION_ACCESS_DENIED")
+      )
+        return;
+      throw error;
+    }
     // Refresh may replace the stored token. Check and record the same snapshot,
     // including a concurrent rotation, rather than the token read before refresh.
     const refreshed = await repos.credential.findById(row.organizationId, row.id);
@@ -480,6 +523,8 @@ export async function resolveCredentialSecrets(opts: {
 export interface ProviderCredential {
   id: string;
   createdAt: Date;
+  name: string;
+  revision: string;
   publicFields: Record<string, string>;
   /** Empty when `readable` is false. */
   secrets: CredentialSecrets;
@@ -489,8 +534,14 @@ export interface ProviderCredential {
 export async function listProviderCredentials(
   organizationId: string,
   provider: string,
+  credentialId?: string,
 ): Promise<ProviderCredential[]> {
-  const rows = await repos.credential.listActiveByProvider(organizationId, provider);
+  const rows =
+    credentialId === undefined
+      ? await repos.credential.listActiveByProvider(organizationId, provider)
+      : [await repos.credential.findById(organizationId, credentialId)].filter(
+          (row): row is Credential => !!row && row.status === "active" && row.provider === provider,
+        );
   return rows.map((row) => {
     const decoded = decodeCredentialSecrets(row);
     const secrets = decoded ?? {};
@@ -498,6 +549,10 @@ export async function listProviderCredentials(
     return {
       id: row.id,
       createdAt: row.createdAt,
+      name: row.name,
+      revision: createHash("sha256")
+        .update(JSON.stringify([row.secretsEnc, row.publicFields, row.name]))
+        .digest("hex"),
       publicFields: row.publicFields ?? {},
       secrets,
       readable,

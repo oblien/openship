@@ -8,7 +8,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
  * zone-scoped.
  */
 
-import { cloudflareRequest, CloudflareApiError } from "../../../lib/cloudflare-api";
+import { cloudflareList, cloudflareRequest, CloudflareApiError } from "../../../lib/cloudflare-api";
 import type {
   DnsProvider,
   DnsProviderCredentials,
@@ -22,6 +22,7 @@ import {
   DnsRecordConflictError,
   OPENSHIP_RECORD_COMMENT,
   isOpenshipManaged,
+  checkDnsRecordSnapshot,
   selectDnsRecord,
 } from "../types";
 import { quotedDnsTxt } from "../../../lib/dns-txt";
@@ -86,6 +87,11 @@ function toRecord(r: CfDnsRecordItem): DnsRecord {
 function cloudflareZoneUrl(zone: DnsZone, section: string) {
   if (!zone.accountId) return undefined;
   return "https://dash.cloudflare.com/" + encodeURIComponent(zone.accountId) + "/" + encodeURIComponent(zone.name) + "/" + section;
+}
+
+export async function listCloudflareZones(token: string) {
+  const zones = await cloudflareList<CfZoneItem>(token, "/zones?status=active&order=name", 50);
+  return zones.map(({ id, name }) => ({ id, name }));
 }
 
 export const cloudflareDnsProvider: DnsProvider = {
@@ -187,6 +193,7 @@ export const cloudflareDnsProvider: DnsProvider = {
     credentials: DnsProviderCredentials,
     zoneId: string,
     input: DnsRecordInput,
+    expectedRecords?: string,
   ): Promise<DnsRecord> {
     const name = normalizeName(input.name);
     const content = this.formatContent!(input.type, input.content);
@@ -195,6 +202,7 @@ export const cloudflareDnsProvider: DnsProvider = {
 
     const existing = await this.listRecords(credentials, zoneId, { name, type: input.type });
 
+    checkDnsRecordSnapshot(existing, expectedRecords);
     const { target, conflict } = selectDnsRecord(existing, content, input);
     if (conflict) throw new DnsRecordConflictError(name, input.type, existing.length);
     if (target && input.append) return target;
@@ -223,16 +231,25 @@ export const cloudflareDnsProvider: DnsProvider = {
         dnsApiToken(credentials),
         `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(target.id)}`,
         {
-          method: "PUT",
-          body: JSON.stringify({
-            type: input.type,
-            name,
-            content,
-            ttl: desiredTtl,
-            proxied,
-            ...(input.priority != null ? { priority: input.priority } : {}),
-            comment,
-          }),
+          method: expectedRecords !== undefined ? "PATCH" : "PUT",
+          body: JSON.stringify(
+            expectedRecords !== undefined
+              ? {
+                  content,
+                  ...(input.ttl !== undefined && { ttl: input.ttl }),
+                  ...(input.proxied !== undefined && { proxied: input.proxied }),
+                  ...(input.priority !== undefined && { priority: input.priority }),
+                }
+              : {
+                  type: input.type,
+                  name,
+                  content,
+                  ttl: desiredTtl,
+                  proxied,
+                  ...(input.priority != null ? { priority: input.priority } : {}),
+                  comment,
+                },
+          ),
         },
       );
       return toRecord(updated);

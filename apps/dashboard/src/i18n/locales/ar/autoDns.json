@@ -41,5 +41,23 @@
     "createToken": "إنشاء رمز API",
     "adminRequired": "يجب أن يربط المالك أو المسؤول مزوّد DNS. يمكنك إضافة السجلات يدوياً.",
     "loadFailed": "تعذّر تحميل اتصالات DNS. أعد المحاولة."
+  },
+  "zonePicker": {
+    "chooseDomain": "اختيار نطاق",
+    "consent": "اسمح لـ OpenShip بعرض نطاقات Cloudflare لديك.",
+    "title": "اختر نطاق Cloudflare",
+    "zone": "النطاق",
+    "hostname": "اسم المضيف",
+    "label": "النطاق الفرعي (اختياري)",
+    "use": "استخدم اسم المضيف",
+    "empty": "لا توجد نطاقات نشطة.",
+    "loadFailed": "تعذّر تحميل نطاقات Cloudflare.",
+    "discovery": "عرض النطاقات فقط",
+    "management": "إدارة DNS",
+    "tokenHelp": "استخدم رمزًا بصلاحية Zone Read للنطاقات التي تريد عرضها.",
+    "adminRequired": "يمكن للمالك أو المسؤول ربط Cloudflare. يمكنك أيضًا إدخال اسم المضيف يدويًا.",
+    "invalid": "أدخل نطاقًا فرعيًا صالحًا مثل app أو api.dev.",
+    "selectConnection": "اختر اتصالًا لعرض نطاقاته.",
+    "revoked": "ألغيت هذا الإذن في Cloudflare. احذف الاتصال المحلي."
   }
 }

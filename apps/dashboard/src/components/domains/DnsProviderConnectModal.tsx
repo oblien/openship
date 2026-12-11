@@ -1,5 +1,6 @@
 "use client";
 
+import { cloudflareDiscoveryOnly } from "@repo/core";
 import { FormSkeleton } from "@/components/ui/Skeleton";
 import { useEffect, useId, useRef, useState } from "react";
 import type { CredentialProvider } from "@repo/core";
@@ -78,18 +79,21 @@ export function DnsProviderConnectModal({
         );
         setProviders(available);
         setDescriptors(dns.data);
-        setCredentials(held.data);
+        const writable = held.data.filter(
+          (row) => !cloudflareDiscoveryOnly(row.provider, row.publicFields),
+        );
+        setCredentials(writable);
         // A reconnect opens on the credential the failed lookup named. Only when the
         // API did not name one do we guess: the first invalid DNS credential, then
         // whichever provider happens to be listed first.
         const isAvailable = (id?: string) =>
           !!id && available.some((provider) => provider.id === id);
         const named = reconnect
-          ? held.data.find(
+          ? writable.find(
               (entry) => entry.id === rejectedCredentialId && isAvailable(entry.provider),
             )
           : undefined;
-        const guessed = held.data.find(
+        const guessed = writable.find(
           (entry) => entry.status === "invalid" && isAvailable(entry.provider),
         );
         const initial =
@@ -101,7 +105,7 @@ export function DnsProviderConnectModal({
           available[0]?.id ??
           "";
         setProviderId(initial);
-        const sameProvider = held.data.filter((entry) => entry.provider === initial);
+        const sameProvider = writable.filter((entry) => entry.provider === initial);
         const invalid = sameProvider.filter((entry) => entry.status === "invalid");
         // Never silently replace an unrelated account's working token.
         setCredentialId(
@@ -232,7 +236,9 @@ export function DnsProviderConnectModal({
           )}
           <CredentialForm
             key={`${providerId}:${credentialId}`}
-            provider={provider}
+            provider={
+              provider.id === "cloudflare" ? { ...provider, authorization: undefined } : provider
+            }
             existing={existing}
             initialName={hostname ? `${provider.label} · ${hostname}` : provider.label}
             onCancel={close}

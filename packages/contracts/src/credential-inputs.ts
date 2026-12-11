@@ -24,6 +24,7 @@ const CredentialValues = Type.Record(
 );
 
 export const CreateCredentialBody = Type.Object({
+  dnsAccess: Type.Optional(Type.Literal("discovery")),
   /** Checked against the registry by the service — an unknown id is a 400 there. */
   provider: Type.String({ minLength: 1, maxLength: 64 }),
   name: Type.String({ minLength: 1, maxLength: 100 }),

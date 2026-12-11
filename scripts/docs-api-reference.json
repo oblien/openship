@@ -1014,6 +1014,12 @@
       "description": "List the organization’s DNS credentials.",
       "route": "GET /api/dns/credentials"
     },
+    "dns.listCredentialZones": {
+      "page": "dns",
+      "section": "Operations",
+      "description": "List active zones visible through the selected Cloudflare DNS connection.",
+      "route": "GET /api/dns/credentials/:id/zones"
+    },
     "dns.getCredential": {
       "page": "dns",
       "section": "Operations",

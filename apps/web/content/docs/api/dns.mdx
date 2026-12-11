@@ -14,6 +14,16 @@ route never changes the provider's zone silently. In the dashboard, credentials 
 Cloudflare and DigitalOcean are supported today. The provider list is served by the API rather than hard-coded in the
 dashboard, so `GET /api/dns/providers` is the authoritative answer to "what can I connect?".
 
+## Choose a Cloudflare hostname
+
+In Routing, select **Custom domain → Choose domain**. Select a saved connection or authorize OpenShip through Cloudflare. Choose a zone and enter a subdomain, then select **Use hostname**. A blank subdomain selects the zone itself. OpenShip lists zones with the selected workspace connection. DNS record changes require a separate DNS-edit credential and an explicit Apply.
+
+Each saved connection belongs to a workspace and has its own encrypted Cloudflare grant. One OpenShip installation can serve multiple Cloudflare accounts. When a workspace has several connections, choose one before browsing its zones.
+
+**Local browser and OpenShip Desktop.** The OpenShip release maintainer registers an OAuth client once, using Authorization Code with S256 PKCE, token authentication method `none`, refresh tokens, and `zone.read offline_access`. Register the two exact redirect URLs in `packages/platform/src/engine/modules/credentials/cloudflare-public-client.json` and fill in its public `clientId` before building the release. The local browser returns to `http://localhost:3001/connections/callback` on the dashboard that started the flow. Desktop uses `https://app.openship.io/connections/callback`. That dashboard must serve the callback page so the user can select **Return to OpenShip Desktop**. The desktop app exchanges the code using the original session. With the public ID filled in, users can connect through their browser without setting environment variables or pasting tokens. For local browser development, set `OPENSHIP_LOCAL_CLOUDFLARE_PUBLIC_CLIENT_ID` in `apps/api/.env` to a test client registered for the localhost callback. Desktop uses the release registration. With neither registration configured, the picker accepts a Zone Read token and stores it for discovery only.
+
+**Hosted dashboard.** The operator can configure a server-side client with `client_secret_basic` and the exact dashboard origin followed by `/connections/callback`. Set `OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_ID` and `OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_SECRET` on the API. A configured server-side client takes precedence over the bundled client. For either registration, Cloudflare requires domain verification and public visibility before users outside the publisher’s account can authorize it. [Cloudflare client setup](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
+
 ## Connect a provider
 
 <Tabs items={['SDK', 'REST API']} groupId="api-transport" persist>
@@ -63,6 +73,10 @@ comment field, so each record Openship creates is paired with a TXT ownership ma
 It is encrypted at rest (AES-256-GCM, key derived from `BETTER_AUTH_SECRET`) and no endpoint returns it —
 not in full and not as a prefix. `tokenMasked` is a fixed `••••••••`. Edit the connection in
 **Settings → Connections** to rotate its token; leaving the secret blank keeps the stored value.
+
+The DNS credential list exposes `discoveryOnly` for API, SDK, and MCP callers. OpenShip excludes discovery-only connections from DNS writes and Tunnel setup. Cloudflare enforces the actual permissions on each API token.
+
+Disconnecting a Cloudflare OAuth connection revokes its grant. If OpenShip cannot confirm revocation, revoke the grant in Cloudflare first. In **Settings → Connections**, confirm that you revoked it, then remove the saved connection.
 
 Rotating `BETTER_AUTH_SECRET` makes stored tokens undecryptable. The credential then reports
 `status: "invalid"` the next time Openship tries to use it, and you re-connect it.
@@ -120,8 +134,8 @@ Preview the exact provider changes before writing anything:
 <Tab value="SDK">
 
 ```ts
-const result = await ship.domains.dnsPlan("dom_123");
-console.log(result);
+const plan = await ship.domains.dnsPlan("dom_123");
+console.log(plan);
 ```
 
 </Tab>
@@ -141,6 +155,10 @@ curl "$OPENSHIP_URL/api/domains/dom_123/dns/plan" \
     "status": "matched",
     "provider": "cloudflare",
     "zoneName": "example.com",
+    "zoneId": "zone_1",
+    "credentialName": "Production DNS",
+    "credentialId": "cred_1",
+    "planId": "8c97e2d9-b05e-4ec3-aabe-36c052a68ac6",
     "records": [
       { "name": "app.example.com", "type": "A", "action": "create", "desired": "203.0.113.10" }
     ]
@@ -152,13 +170,14 @@ The plan classifies every record as `create`, `update`, `adopt`, `in-sync`, or `
 reported rather than overwritten. `status: "none"` means no connected credential manages the zone, so use
 the records returned by `POST /api/domains` (or `GET /api/domains/:id/records`) and add them manually.
 
-Apply the previewed records explicitly:
+Review the connection, zone, and record changes. A project DNS plan expires after ten minutes and accepts one Apply from the same user for the same workspace, domain, and target server. If you supplied a `serverId` at preview, include it at Apply. OpenShip returns `DNS_PLAN_STALE` when the review expires or its inputs have changed. Fetch a fresh preview before applying again.
 
 <Tabs items={['SDK', 'REST API']} groupId="api-transport" persist>
 <Tab value="SDK">
 
 ```ts
-const result = await ship.domains.dnsApply("dom_123");
+// Supply the planId from the preview you reviewed.
+const result = await ship.domains.dnsApply("dom_123", { planId: "8c97e2d9-b05e-4ec3-aabe-36c052a68ac6" });
 console.log(result);
 ```
 
@@ -167,7 +186,9 @@ console.log(result);
 
 ```bash
 curl -X POST "$OPENSHIP_URL/api/domains/dom_123/dns/apply" \
-  -H "Authorization: Bearer $OPENSHIP_TOKEN"
+  -H "Authorization: Bearer $OPENSHIP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"planId":"8c97e2d9-b05e-4ec3-aabe-36c052a68ac6"}'
 ```
 
 </Tab>
@@ -216,6 +237,7 @@ repointing is not adoption: Openship leaves such a record's comment untouched, s
 | --- | --- | --- |
 | List supported DNS providers and their credential fields. | `dns.listProviders()` | `GET /api/dns/providers`<br />`settings:read` |
 | List the organization’s DNS credentials. | `dns.listCredentials()` | `GET /api/dns/credentials`<br />`settings:read` |
+| List active zones visible through the selected Cloudflare DNS connection. | `dns.listCredentialZones(input)` | `GET /api/dns/credentials/:id/zones`<br />`settings:read` |
 | Read a DNS credential with secrets masked. | `dns.getCredential(input)` | `GET /api/dns/credentials/:id`<br />`settings:read` |
 | Store a DNS provider credential. | `dns.addCredential(input)` | `POST /api/dns/credentials`<br />`settings:admin` |
 | Remove a DNS credential. | `dns.removeCredential(input)` | `DELETE /api/dns/credentials/:id`<br />`settings:admin` |

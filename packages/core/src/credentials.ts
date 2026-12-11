@@ -36,12 +36,26 @@ import { normalizeRegistryHost } from "./image-ref";
 export const CREDENTIAL_CAPABILITIES = ["image-pull", "dns", "migration", "git", "server", "secret-store"] as const;
 export type CredentialCapability = (typeof CREDENTIAL_CAPABILITIES)[number];
 
-export const CONNECTION_OAUTH_PROVIDERS = ["railway", "vercel", "gitlab", "oblien"] as const;
+export const CONNECTION_OAUTH_PROVIDERS = [
+  "railway",
+  "vercel",
+  "gitlab",
+  "oblien",
+  "cloudflare",
+] as const;
 export type ConnectionOAuthProvider = (typeof CONNECTION_OAUTH_PROVIDERS)[number];
 export const CONNECTION_OAUTH_TTL_SECONDS = 600;
 
 export const connectionAuthorizationLifetime = (provider: ConnectionOAuthProvider) =>
   provider === "oblien" ? 3600 : CONNECTION_OAUTH_TTL_SECONDS;
+
+/** Usable for zone discovery only, including a manually supplied discovery token. */
+export function cloudflareDiscoveryOnly(provider: string, fields: Record<string, string>): boolean {
+  return (
+    provider === "cloudflare" &&
+    (fields.authorization === "oauth" || fields.dnsAccess === "discovery")
+  );
+}
 
 export function supportsConnectionOAuth(provider: string): provider is ConnectionOAuthProvider {
   return CONNECTION_OAUTH_PROVIDERS.some((id) => id === provider);
@@ -115,7 +129,11 @@ export interface CredentialProvider {
   /** Public trust parameters for setup in this organization’s AWS account. */
   readonly awsTrust?: { readonly externalId: string; readonly principalArn?: string };
   /** Connection methods available to this caller on this controller. */
-  readonly authorization?: { readonly available: boolean; readonly hostCli?: boolean };
+  readonly authorization?: {
+    readonly available: boolean;
+    readonly desktopAvailable?: boolean;
+    readonly hostCli?: boolean;
+  };
 }
 
 /**
@@ -341,7 +359,7 @@ export const CREDENTIAL_PROVIDERS = [
     label: "Cloudflare",
     capability: "dns",
     icon: "cloudflare",
-    summary: "Let Openship write the DNS records a custom domain needs, instead of printing them to paste.",
+    summary: "Connect to browse Cloudflare domains or manage their DNS records.",
     // Org-wide: the token addresses every zone it can see, so there is nothing to scope
     // it to. See CredentialSelector.
     selector: null,

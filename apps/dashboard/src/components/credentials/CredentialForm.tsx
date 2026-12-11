@@ -39,6 +39,7 @@ export function CredentialForm({
   provider,
   existing,
   initialName = "",
+  discoveryOnly = false,
   onCancel,
   onSaved,
   onBusyChange,
@@ -49,6 +50,7 @@ export function CredentialForm({
   provider: CredentialProvider;
   existing?: Credential;
   initialName?: string;
+  discoveryOnly?: boolean;
   onCancel: () => void;
   onSaved: (credential: Credential) => void | Promise<void>;
   onBusyChange?: (busy: boolean) => void;
@@ -98,7 +100,19 @@ export function CredentialForm({
   const linked = linkedMethod === "oauth" || linkedMethod === "host-cli";
   const methods: { id: "oauth" | "token" | "host-cli"; label: string }[] = [];
   const oauthLabel = gitLabSetup ? copy.gitlab.continue : `Connect ${provider.label}`;
-  if (provider.authorization?.available) methods.push({ id: "oauth", label: oauthLabel });
+  const authorization = provider.authorization;
+  const canAuthorize =
+    typeof window !== "undefined" && window.desktop?.isDesktop
+      ? (authorization?.desktopAvailable ?? authorization?.available)
+      : authorization?.available;
+  if (canAuthorize)
+    methods.push({
+      id: "oauth",
+      label:
+        provider.id === "cloudflare" && !discoveryOnly
+          ? t.autoDns.zonePicker.discovery
+          : oauthLabel,
+    });
   if (provider.fields.length)
     methods.push({
       id: "token",
@@ -106,7 +120,9 @@ export function CredentialForm({
     });
   if (provider.authorization?.hostCli) methods.push({ id: "host-cli", label: copy.gitlab.useCli });
   const [method, setMethod] = useState<"oauth" | "token" | "host-cli">(
-    provider.authorization?.available && !existing ? "oauth" : "token",
+    canAuthorize && !existing && (provider.id !== "cloudflare" || discoveryOnly)
+      ? "oauth"
+      : "token",
   );
   const formRef = useRef<HTMLFormElement>(null);
   const previousMethod = useRef(method);
@@ -162,7 +178,13 @@ export function CredentialForm({
     };
     if (existing)
       return (await credentialsApi.update(existing.id, linked ? { name } : fields)).data;
-    return (await credentialsApi.create({ ...fields, provider: provider.id })).data;
+    return (
+      await credentialsApi.create({
+        ...fields,
+        provider: provider.id,
+        ...(discoveryOnly && { dnsAccess: "discovery" as const }),
+      })
+    ).data;
   }
 
   async function submit(selectedMethod = method) {
@@ -296,7 +318,11 @@ export function CredentialForm({
       ? undefined
       : awsAdministrator
         ? t.servers.compute.setup.awsAdministratorHelp
-        : (fieldLoc?.help ?? field.help);
+        : provider.id === "cloudflare" &&
+            field.key === "apiToken" &&
+            (discoveryOnly || existing?.publicFields.dnsAccess === "discovery")
+          ? t.autoDns.zonePicker.tokenHelp
+          : (fieldLoc?.help ?? field.help);
     const inputType = field.inputType ?? (field.type === "secret" ? "password" : "text");
     const grantIcon = accountProvider && field.permission && (
       <ProviderIconTile icon={permissionFieldIcon(field.key)} />
@@ -546,7 +572,9 @@ export function CredentialForm({
         !compute && (
           <p className="text-xs text-muted-foreground">
             {method === "oauth"
-              ? "Choose the account and projects OpenShip can access in the provider's authorization window."
+              ? provider.id === "cloudflare"
+                ? t.autoDns.zonePicker.consent
+                : "Choose the account and projects OpenShip can access in the provider's authorization window."
               : copy.verifyNote}
           </p>
         )

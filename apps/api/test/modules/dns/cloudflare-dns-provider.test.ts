@@ -1,5 +1,9 @@
+import { dnsRecordSnapshot } from "@repo/platform/engine/modules/dns/types";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cloudflareDnsProvider } from "@repo/platform/engine/modules/dns/providers/cloudflare.provider";
+import {
+  cloudflareDnsProvider,
+  listCloudflareZones,
+} from "@repo/platform/engine/modules/dns/providers/cloudflare.provider";
 import {
   DnsApiError,
   DnsRecordConflictError,
@@ -89,6 +93,27 @@ describe("cloudflareDnsProvider", () => {
       const result = await cloudflareDnsProvider.preflight({ apiToken: "x" });
       expect(result.ok).toBe(false);
     });
+  });
+
+  it("returns just the zone IDs and names across pages for the selected token", async () => {
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+      const params = new URL(url).searchParams;
+      expect(params.get("status")).toBe("active");
+      expect(new Headers(options?.headers).get("authorization")).toBe("Bearer selected");
+      const page = Number(params.get("page"));
+      return cfOk([{ id: `zone-${page}`, name: `site${page}.test`, account: { id: "account" } }], {
+        page,
+        per_page: 1,
+        count: 1,
+        total_pages: 2,
+      });
+    });
+    global.fetch = fetchMock as typeof fetch;
+    await expect(listCloudflareZones("selected")).resolves.toEqual([
+      { id: "zone-1", name: "site1.test" },
+      { id: "zone-2", name: "site2.test" },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   describe("findZone", () => {
@@ -210,6 +235,74 @@ describe("cloudflareDnsProvider", () => {
         type: "TXT", name: "_openship-challenge.app.example.com", content,
       });
       expect(posted).toMatchObject({ content: '"token"', comment: OPENSHIP_RECORD_COMMENT });
+    });
+
+    it("refuses a replacement record with the same name and value at write time", async () => {
+      let held = record();
+      const fetchMock = vi.fn(async () => cfOk([held]));
+      global.fetch = fetchMock;
+      const access = { apiToken: "t" };
+      const seen = await cloudflareDnsProvider.listRecords(access, "zone_123");
+      held = { ...held, id: "replacement" };
+      await expect(
+        cloudflareDnsProvider.upsertRecord(
+          access,
+          "zone_123",
+          {
+            type: "A",
+            name: held.name,
+            content: "192.0.2.20",
+          },
+          dnsRecordSnapshot(seen),
+        ),
+      ).rejects.toMatchObject({ code: "DNS_PLAN_STALE" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("selects the same managed record across reordered responses", async () => {
+      const first = record({ id: "a", content: "192.0.2.1", comment: OPENSHIP_RECORD_COMMENT });
+      const second = { ...first, id: "b", content: "192.0.2.2" };
+      const fetchMock = vi.fn(async (_url: string, opts?: RequestInit) =>
+        opts?.method === "PATCH" ? cfOk(first) : cfOk([second, first]),
+      );
+      global.fetch = fetchMock;
+      const access = { apiToken: "t" };
+      const seen = await cloudflareDnsProvider.listRecords(access, "zone_123");
+      await cloudflareDnsProvider.upsertRecord(
+        access,
+        "zone_123",
+        {
+          type: "A",
+          name: first.name,
+          content: "192.0.2.20",
+        },
+        dnsRecordSnapshot(seen.reverse()),
+      );
+      expect(fetchMock.mock.calls.at(-1)?.[0]).toContain("/zones/zone_123/dns_records/a");
+    });
+
+    it("patches only the reviewed content on the reviewed record ID", async () => {
+      const held = record({ ttl: 86400, proxied: true, comment: "External record" });
+      const fetchMock = vi.fn(async (_url: string, opts?: RequestInit) =>
+        opts?.method === "PATCH" ? cfOk({ ...held, content: "192.0.2.20" }) : cfOk([held]),
+      );
+      global.fetch = fetchMock;
+      const access = { apiToken: "t" };
+      const seen = await cloudflareDnsProvider.listRecords(access, "zone_123");
+      await cloudflareDnsProvider.upsertRecord(
+        access,
+        "zone_123",
+        {
+          type: "A",
+          name: held.name,
+          content: "192.0.2.20",
+        },
+        dnsRecordSnapshot(seen),
+      );
+      const [url, init] = fetchMock.mock.calls.at(-1)!;
+      expect(url).toContain("/zones/zone_123/dns_records/" + held.id);
+      expect(init?.method).toBe("PATCH");
+      expect(JSON.parse(String(init?.body))).toEqual({ content: "192.0.2.20" });
     });
 
     it("repairs an unquoted TXT record once and leaves the resulting record in sync", async () => {

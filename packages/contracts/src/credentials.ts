@@ -45,7 +45,11 @@ export const CredentialProviderSchema = Type.Object({
   }))),
   awsTrust: Type.Optional(Type.Object({ externalId: Type.String(), principalArn: Type.Optional(Type.String()) })),
   authorization: Type.Optional(
-    Type.Object({ available: Type.Boolean(), hostCli: Type.Optional(Type.Boolean()) }),
+    Type.Object({
+      available: Type.Boolean(),
+      desktopAvailable: Type.Optional(Type.Boolean()),
+      hostCli: Type.Optional(Type.Boolean()),
+    }),
   ),
   selector: Type.Union([
     Type.Null(),
@@ -119,7 +123,15 @@ export type CompleteConnectionAuthorizationInput = Static<typeof CredentialColle
 export const CredentialResourceSchemas = {
   get: { action: "read", output: CredentialSchema },
   update: { action: "admin", input: UpdateCredentialBody, output: CredentialSchema },
-  remove: { action: "admin", output: Type.Object({ success: Type.Literal(true) }) },
+  remove: {
+    action: "admin",
+    optionalInput: true,
+    input: Type.Object(
+      { revokedInCloudflare: Type.Optional(Type.Literal("confirmed")) },
+      { additionalProperties: false },
+    ),
+    output: Type.Object({ success: Type.Literal(true) }),
+  },
   verify: { action: "admin", output: CredentialSchema },
 } as const satisfies Record<string, ResourceOperationSchema>;
 export interface CredentialOperations

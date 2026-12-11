@@ -215,21 +215,25 @@ const verifyDockerRegistry: Verifier = async ({ selector, publicFields, secrets 
  * here behaves identically to one stored the old way. Reusing that module directly would
  * pull the whole DNS provider graph into settings; this is one documented request.
  */
-const verifyCloudflare: Verifier = async ({ secrets }) => {
+const verifyCloudflare: Verifier = async ({ secrets, publicFields }) => {
   const apiToken = secrets.apiToken ?? "";
   if (!apiToken) return { ok: false, reason: "An API token is required." };
   try {
-    const res = await fetchWithTimeout("https://api.cloudflare.com/client/v4/user/tokens/verify", {
+    const path =
+      publicFields.authorization === "oauth" || publicFields.dnsAccess === "discovery"
+        ? "/zones?status=active&per_page=1"
+        : "/user/tokens/verify";
+    const res = await fetchWithTimeout(`https://api.cloudflare.com/client/v4${path}`, {
       headers: { authorization: `Bearer ${apiToken}` },
     });
     if (res.status === 200) return { ok: true };
     if (res.status === 401 || res.status === 403) {
       return { ok: false, reason: "Cloudflare rejected this token." };
     }
-    return { ok: false, reason: `Cloudflare answered ${res.status}.` };
+    return { ok: false, credentialRejected: false, reason: `Cloudflare answered ${res.status}.` };
   } catch (diagnosticFailure) {
     observeCaughtError(diagnosticFailure, "platform/engine/modules/credentials/verify");
-    return { ok: false, reason: "Cloudflare could not be reached." };
+    return { ok: false, credentialRejected: false, reason: "Cloudflare could not be reached." };
   }
 };
 

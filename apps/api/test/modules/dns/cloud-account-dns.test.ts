@@ -4,7 +4,7 @@ import { Resolver } from "node:dns/promises";
 import { Route53Client, type ResourceRecordSet } from "@aws-sdk/client-route-53";
 import { awsDnsClient, azureDnsClient } from "@repo/adapters/compute";
 import { cloudAccountDnsProvider } from "@repo/platform/engine/modules/dns/providers/cloud-account.provider";
-import { isOpenshipManaged } from "@repo/platform/engine/modules/dns/types";
+import { dnsRecordSnapshot, isOpenshipManaged } from "@repo/platform/engine/modules/dns/types";
 import { issueManagedDnsCertificate } from "@repo/platform/engine/modules/domains/dns-certificate-order";
 import { repos } from "@repo/db";
 import * as dnsConnections from "@repo/platform/engine/modules/dns/dns-credential.service";
@@ -92,6 +92,23 @@ describe("cloud accounts in the domain record and DNS-01 workflows", () => {
     expect(sets.size).toBe(2);
     await provider.deleteRecord(access, zone, saved.id);
     expect(sets.size).toBe(0);
+
+    const txt = {
+      type: "TXT" as const,
+      name: input.name,
+      content: "first",
+      ttl: 600,
+      append: true as const,
+    };
+    const first = await provider.upsertRecord(access, zone, txt);
+    const second = await provider.upsertRecord(
+      access,
+      zone,
+      { ...txt, content: "second", ttl: 60 },
+      dnsRecordSnapshot([first]),
+    );
+    expect(second.ttl).toBe(first.ttl);
+    expect(sets.get(key(txt.name, txt.type))?.ResourceRecords).toHaveLength(2);
   });
 
   it("uses Azure ETags for shared TXT sets and sends only the signed certificate back from DNS-01", async () => {

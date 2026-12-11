@@ -10,21 +10,38 @@
  * provisioning path, which is the only place we legitimately hold plaintext.
  */
 
+import { createHash, randomUUID } from "node:crypto";
+import { cacheStore } from "../../lib/cache-store";
+import { createProvisionLock } from "../../lib/provision-lock";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { cloudAccountDnsEnabled, computeProviderForCredential, ConflictError, ENV_MASK, NotFoundError, safeErrorMessage } from "@repo/core";
+import {
+  AppError,
+  cloudflareDiscoveryOnly,
+  cloudAccountDnsEnabled,
+  computeProviderForCredential,
+  ConflictError,
+  ENV_MASK,
+  NotFoundError,
+  safeErrorMessage,
+} from "@repo/core";
 import { repos, type DnsCredential } from "@repo/db";
 import { encryptSecretField, decryptSecretField } from "../../lib/credential-encryption";
 import { listDnsProviders, resolveDnsProvider } from "./registry";
+import { listCloudflareZones } from "./providers/cloudflare.provider";
+import { getConnectionAccess } from "../credentials/connection-authorization";
 import * as credentialService from "../credentials/credential.service";
 import { listProviderCredentials } from "../credentials/credential.service";
 import {
   DnsApiError,
   DnsProviderNotReadyError,
+  dnsRecordSnapshot,
+  staleDnsPlan,
   isOpenshipManaged,
   selectDnsRecord,
   type DnsProviderCredentials,
   type DnsProvider,
   type DnsProviderName,
+  type DnsRecord,
   type DnsRecordInput,
   type DnsZone,
 } from "./types";
@@ -39,6 +56,7 @@ export interface SanitizedDnsCredential {
   status: string;
   /** Always the constant mask. There is no endpoint that reveals the token. */
   tokenMasked: string;
+  discoveryOnly: boolean;
   lastVerifiedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -52,6 +70,7 @@ export function sanitizeCredential(cred: DnsCredential): SanitizedDnsCredential 
     name: cred.name,
     status: cred.status,
     tokenMasked: ENV_MASK,
+    discoveryOnly: false,
     lastVerifiedAt: cred.lastVerifiedAt,
     createdAt: cred.createdAt,
     updatedAt: cred.updatedAt,
@@ -67,7 +86,16 @@ export function sanitizeCredential(cred: DnsCredential): SanitizedDnsCredential 
  */
 function asDnsCredential(
   organizationId: string,
-  row: { id: string; provider: string; name: string; status: string; lastVerifiedAt: Date | null; createdAt: Date; updatedAt: Date },
+  row: {
+    publicFields: Record<string, string>;
+    id: string;
+    provider: string;
+    name: string;
+    status: string;
+    lastVerifiedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+  },
 ): SanitizedDnsCredential {
   return {
     id: row.id,
@@ -75,6 +103,7 @@ function asDnsCredential(
     provider: row.provider,
     name: row.name,
     status: row.status,
+    discoveryOnly: cloudflareDiscoveryOnly(row.provider, row.publicFields),
     // Unchanged guarantee: no endpoint returns the token, or a prefix of it.
     tokenMasked: ENV_MASK,
     lastVerifiedAt: row.lastVerifiedAt,
@@ -90,6 +119,15 @@ function isDnsProvider(provider: string): boolean {
 
 function isDnsConnection(row: { provider: string; publicFields: Record<string, string> }) {
   return isDnsProvider(row.provider) && (!computeProviderForCredential(row.provider) || cloudAccountDnsEnabled(row.publicFields));
+}
+
+export async function listCredentialZones(organizationId: string, id: string) {
+  const access = await getConnectionAccess(
+    organizationId,
+    id,
+    (provider): provider is "cloudflare" => provider === "cloudflare",
+  );
+  return listCloudflareZones(access.secrets.apiToken);
 }
 
 export async function listCredentials(organizationId: string): Promise<SanitizedDnsCredential[]> {
@@ -138,6 +176,8 @@ export async function removeCredential(organizationId: string, id: string): Prom
 /* ────── Zone resolution ─────────────────────────────────────────── */
 
 export interface MatchedDnsManager {
+  credentialName: string;
+  revision: string;
   credentialId: string;
   provider: DnsProvider;
   zone: DnsZone;
@@ -165,7 +205,10 @@ export type DnsManagerLookup =
 export async function resolveDnsManager(
   organizationId: string,
   hostname: string,
-  options: { allowInactiveZone?: boolean } = {},
+  options: {
+    allowInactiveZone?: boolean;
+    review?: Pick<ReviewedDnsPlan, "provider" | "credentialId" | "revision">;
+  } = {},
 ): Promise<DnsManagerLookup> {
   // The generic credential store is the single source of truth: `dns_credential` was one
   // of three places Openship kept a third-party secret, each with its own shape and form.
@@ -179,11 +222,13 @@ export async function resolveDnsManager(
   // another token does not replace an existing connection for the same zone.
   const credentials = (
     await Promise.all(
-      listDnsProviders().map(async (name) =>
-        (await listProviderCredentials(organizationId, name)).map((cred) => ({
-          ...cred,
-          providerName: name,
-        })),
+      (options.review ? [options.review.provider] : listDnsProviders()).map(async (name) =>
+        (await listProviderCredentials(organizationId, name, options.review?.credentialId)).map(
+          (cred) => ({
+            ...cred,
+            providerName: name,
+          }),
+        ),
       ),
     )
   )
@@ -198,6 +243,9 @@ export async function resolveDnsManager(
   let unavailable: string | null = null;
 
   for (const cred of credentials) {
+    if (options.review && cred.revision !== options.review.revision) throw staleDnsPlan();
+    // Discovery connections can list zones. A DNS writer requires an independent grant.
+    if (cloudflareDiscoveryOnly(cred.providerName, cred.publicFields)) continue;
     const cloud = computeProviderForCredential(cred.providerName);
     if (cloud && !cloudAccountDnsEnabled(cred.publicFields)) continue;
     if (!cred.readable) {
@@ -237,7 +285,14 @@ export async function resolveDnsManager(
       if (zone && (zone.status === "active" || options.allowInactiveZone)) {
         return {
           status: "matched",
-          manager: { credentialId: cred.id, provider, zone, credentials: access },
+          manager: {
+            credentialId: cred.id,
+            credentialName: cred.name,
+            revision: cred.revision,
+            provider,
+            zone,
+            credentials: access,
+          },
         };
       }
     } catch (err) {
@@ -325,6 +380,9 @@ export interface DnsRecordPlan {
  * status means we can't (or don't) manage it and `records` is empty.
  */
 export interface DnsPlanResult {
+  planId?: string;
+  zoneId?: string;
+  credentialName?: string;
   status: DnsManagerLookup["status"];
   /** The matched provider, or for `unauthorized` the provider whose token was rejected. */
   provider?: DnsProviderName;
@@ -346,26 +404,73 @@ async function classifyRecord(
   credentials: DnsProviderCredentials,
   zone: DnsZone,
   desired: DnsRecordInput,
-): Promise<{ action: RecordPlanAction; current?: string }> {
+): Promise<{
+  action: RecordPlanAction;
+  snapshot: string;
+  current?: string;
+  appendBase?: DnsRecord[];
+}> {
   const name = normalizeName(desired.name);
   const zoneName = normalizeName(zone.name);
   if (desired.append && name !== zoneName && !name.endsWith(`.${zoneName}`)) {
-    return { action: "conflict", current: "Outside the connected DNS zone" };
+    return {
+      action: "conflict",
+      snapshot: "outside-zone",
+      current: "Outside the connected DNS zone",
+    };
   }
   const existing = await provider.listRecords(credentials, zone.id, {
     name: desired.name,
     type: desired.type,
   });
+  const snapshot = dnsRecordSnapshot(existing);
   const content = provider.formatContent?.(desired.type, desired.content) ?? desired.content;
   const { target, conflict } = selectDnsRecord(existing, content, desired);
-  if (conflict) return { action: "conflict", current: `${existing.length} existing records` };
-  if (!target) return { action: "create" };
-  if (target.content === content && (desired.append || (
-    (desired.proxied === undefined || target.proxied === desired.proxied) &&
-    (desired.priority === undefined || target.priority === desired.priority)
-  ))) return { action: "in-sync", current: target.content };
-  return { action: isOpenshipManaged(target) ? "update" : "adopt", current: target.content };
+  if (conflict)
+    return { snapshot, action: "conflict", current: `${existing.length} existing records` };
+  if (!target)
+    return { snapshot, action: "create", appendBase: desired.append ? existing : undefined };
+  if (
+    target.content === content &&
+    (desired.append ||
+      ((desired.proxied === undefined || target.proxied === desired.proxied) &&
+        (desired.priority === undefined || target.priority === desired.priority)))
+  )
+    return { snapshot, action: "in-sync", current: target.content };
+  return {
+    snapshot,
+    action: isOpenshipManaged(target) ? "update" : "adopt",
+    current: target.content,
+  };
 }
+
+export interface DnsReviewScope {
+  domainId: string;
+  userId: string;
+  serverId?: string;
+}
+
+interface ReviewedDnsPlan {
+  credentialId: string;
+  revision: string;
+  zoneId: string;
+  zoneName: string;
+  provider: DnsProviderName;
+  desiredHash: string;
+  records: Array<{ snapshot: string; action: RecordPlanAction; contentHash: string }>;
+}
+
+const reviewStore = () => cacheStore<ReviewedDnsPlan>("project-dns-plan-v1", { maxSize: 2000 });
+const reviewKey = (org: string, scope: DnsReviewScope, id: string) =>
+  JSON.stringify([org, scope.userId, scope.domainId, scope.serverId ?? null, id]);
+const wireContentHash = (provider: DnsProvider, input: DnsRecordInput) =>
+  createHash("sha256")
+    .update(provider.formatContent?.(input.type, input.content) ?? input.content)
+    .digest("hex");
+const desiredHash = (hostname: string, desired: DnsRecordInput[]) =>
+  createHash("sha256")
+    .update(JSON.stringify([hostname, desired]))
+    .digest("hex");
 
 /**
  * Preview what `apply` would do to `desired`, reading only. Powers the
@@ -379,6 +484,7 @@ export async function planRecords(
   organizationId: string,
   hostname: string,
   desired: DnsRecordInput[],
+  scope?: DnsReviewScope,
 ): Promise<DnsPlanResult> {
   const provisionable = desired.filter((r) => r.content);
   if (provisionable.length === 0) return { status: "none", records: [] };
@@ -404,9 +510,21 @@ export async function planRecords(
 
   const { provider, zone, credentials } = lookup.manager;
   const records: DnsRecordPlan[] = [];
+  const observations: ReviewedDnsPlan["records"] = [];
   for (const input of provisionable) {
     try {
-      const { action, current } = await classifyRecord(provider, credentials, zone, input);
+      const { action, current, snapshot } = await classifyRecord(
+        provider,
+        credentials,
+        zone,
+        input,
+      );
+      if (scope)
+        observations.push({
+          action,
+          snapshot,
+          contentHash: wireContentHash(provider, input),
+        });
       records.push({
         name: input.name,
         type: input.type,
@@ -433,7 +551,91 @@ export async function planRecords(
     }
   }
 
-  return { status: "matched", provider: provider.name, zoneName: zone.name, records };
+  const result: DnsPlanResult = {
+    status: "matched",
+    provider: provider.name,
+    zoneName: zone.name,
+    records,
+  };
+  if (scope) {
+    const { credentialId, credentialName, revision } = lookup.manager;
+    const planId = randomUUID();
+    const store = await reviewStore();
+    await store.set(
+      reviewKey(organizationId, scope, planId),
+      {
+        credentialId,
+        revision,
+        zoneId: zone.id,
+        zoneName: zone.name,
+        provider: provider.name,
+        desiredHash: desiredHash(hostname, desired),
+        records: observations,
+      },
+      600,
+    );
+    Object.assign(result, { credentialId, credentialName, zoneId: zone.id, planId });
+  }
+  return result;
+}
+
+export async function applyReviewedRecords(
+  org: string,
+  hostname: string,
+  desired: DnsRecordInput[],
+  scope: DnsReviewScope,
+  planId: string,
+): Promise<DnsProvisionResult> {
+  if (!planId) throw staleDnsPlan();
+  const store = await reviewStore();
+  const key = reviewKey(org, scope, planId);
+  const review = await store.get(key);
+  if (!review) throw staleDnsPlan();
+  // This is also the credential rotation/deletion lock. Two Apply requests cannot
+  // consume the same preview, or switch credentials while its writes are in flight.
+  return createProvisionLock(`connection:token:${org}:${review.credentialId}`).run(async () => {
+    if (!(await store.get(key))) throw staleDnsPlan();
+    await store.delete(key);
+    if (review.desiredHash !== desiredHash(hostname, desired)) throw staleDnsPlan();
+    const lookup = await resolveDnsManager(org, hostname, { review });
+    if (lookup.status === "unauthorized") {
+      await markCredentialInvalid(org, lookup.credentialId);
+      return { provisioned: false, reason: lookup.reason, records: [] };
+    }
+    if (lookup.status === "unavailable")
+      return { provisioned: false, reason: lookup.reason, records: [] };
+    if (lookup.status === "none") throw staleDnsPlan();
+    const { provider, credentials, zone, revision } = lookup.manager;
+    if (
+      provider.name !== review.provider ||
+      revision !== review.revision ||
+      zone.id !== review.zoneId ||
+      zone.name !== review.zoneName
+    )
+      throw staleDnsPlan();
+    const inputs = desired.filter((input) => input.content);
+    const checked = [];
+    try {
+      for (const [index, input] of inputs.entries()) {
+        const record = await classifyRecord(provider, credentials, zone, input);
+        const expected = review.records[index];
+        if (
+          !expected ||
+          record.snapshot !== expected.snapshot ||
+          record.action !== expected.action ||
+          wireContentHash(provider, input) !== expected.contentHash
+        ) {
+          throw staleDnsPlan();
+        }
+        checked.push(record);
+      }
+    } catch (error) {
+      if (!(error instanceof DnsApiError)) throw error;
+      if (error.isAuthFailure) await markCredentialInvalid(org, review.credentialId);
+      return { provisioned: false, reason: safeErrorMessage(error), records: [] };
+    }
+    return writeRecords(org, lookup.manager, inputs, checked);
+  });
 }
 
 /**
@@ -466,10 +668,20 @@ export async function provisionRecords(
     return { provisioned: false, records: [] };
   }
 
-  const { provider, zone, credentials } = lookup.manager;
-  const records: DnsRecordOutcome[] = [];
+  return writeRecords(organizationId, lookup.manager, desired);
+}
 
-  for (const input of desired) {
+async function writeRecords(
+  organizationId: string,
+  manager: MatchedDnsManager,
+  desired: DnsRecordInput[],
+  reviewed?: Awaited<ReturnType<typeof classifyRecord>>[],
+): Promise<DnsProvisionResult> {
+  const { provider, zone, credentials } = manager;
+  const records: DnsRecordOutcome[] = [];
+  const appended = new Map<string, DnsRecord[]>();
+
+  for (const [index, input] of desired.entries()) {
     // `buildRecords` uses "" for a value it could not determine ("unknown — show
     // a placeholder"). Writing that is a guaranteed provider rejection.
     if (!input.content) {
@@ -478,7 +690,8 @@ export async function provisionRecords(
     }
 
     try {
-      const { action, current } = await classifyRecord(provider, credentials, zone, input);
+      const { action, current, snapshot, appendBase } =
+        reviewed?.[index] ?? (await classifyRecord(provider, credentials, zone, input));
       if (action === "in-sync") {
         records.push({ name: input.name, type: input.type, outcome: "skipped", action });
         continue;
@@ -495,12 +708,32 @@ export async function provisionRecords(
         });
         continue;
       }
-      await provider.upsertRecord(credentials, zone.id, input);
+      if (reviewed && appendBase) {
+        // Only our own successful appends may extend the reviewed record set.
+        const key = JSON.stringify([normalizeName(input.name), input.type]);
+        const added = appended.get(key) ?? [];
+        const expected = added.length ? dnsRecordSnapshot([...appendBase, ...added]) : snapshot;
+        const saved = await provider.upsertRecord(credentials, zone.id, input, expected);
+        if (!added.some((record) => record.id === saved.id)) added.push(saved);
+        appended.set(key, added);
+      } else if (reviewed) {
+        await provider.upsertRecord(credentials, zone.id, input, snapshot);
+      } else {
+        await provider.upsertRecord(credentials, zone.id, input);
+      }
       records.push({ name: input.name, type: input.type, outcome: "applied", action });
     } catch (err) {
+      if (reviewed && err instanceof AppError && err.code === "DNS_PLAN_STALE") {
+        if (!records.some((record) => record.outcome === "applied")) throw err;
+        records.push({ name: input.name, type: input.type, outcome: "failed", error: err.message });
+        for (const pending of desired.slice(index + 1)) {
+          records.push({ name: pending.name, type: pending.type, outcome: "skipped" });
+        }
+        return { provisioned: false, reason: err.message, records };
+      }
       observeCaughtError(err, "platform/engine/modules/dns/dns-credential.service");
       if (err instanceof DnsApiError && err.isAuthFailure) {
-        await markCredentialInvalid(organizationId, lookup.manager.credentialId);
+        await markCredentialInvalid(organizationId, manager.credentialId);
       }
       records.push({
         name: input.name,

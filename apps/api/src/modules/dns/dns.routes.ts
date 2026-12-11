@@ -51,6 +51,14 @@ r.get(
   ctrl.listCredentials,
 );
 r.get(
+  "/credentials/:id/zones",
+  {
+    tag: "settings:read",
+    mcp: { description: "List active DNS zones visible to a Cloudflare connection." },
+  },
+  ctrl.listCredentialZones,
+);
+r.get(
   "/credentials/:id",
   { tag: "settings:read", mcp: { description: "Get one connected DNS provider credential." } },
   ctrl.getCredential,

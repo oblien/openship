@@ -20,8 +20,12 @@ import {
   type ProviderAccess,
 } from "./provider-api";
 
+import { cloudflareFetch } from "../../lib/cloudflare-api";
+import publicCloudflareClient from "./cloudflare-public-client.json";
+
 const CALLBACK = "/connections/callback";
 const tokenEndpoints: Record<ConnectionOAuthProvider, string> = {
+  cloudflare: "https://dash.cloudflare.com/oauth2/token",
   oblien: "https://api.oblien.com/v2/oauth/token",
   gitlab: "https://gitlab.com/oauth/token",
   railway: "https://backboard.railway.com/oauth/token",
@@ -97,8 +101,31 @@ function application(provider: ConnectionOAuthProvider) {
   return { clientId, clientSecret, slug };
 }
 
-export function connectionAuthorizationAvailable(provider: ConnectionOAuthProvider): boolean {
-  return !!application(provider) || nativeOblien(provider);
+/** A local browser must receive the callback on its own origin. Desktop can
+ * return from the registered HTTPS callback through its existing OS deep link,
+ * even when its embedded dashboard is listening on a dynamic loopback port. */
+function localCloudflareApplication(desktop: boolean) {
+  if (env.CLOUD_MODE) return null;
+  const dashboard = new URL(resolveDashboardPublicUrl());
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(dashboard.hostname)) return null;
+  const useDesktopBridge = desktop && env.DEPLOY_MODE === "desktop";
+  const clientId =
+    (!useDesktopBridge && process.env.OPENSHIP_LOCAL_CLOUDFLARE_PUBLIC_CLIENT_ID?.trim()) ||
+    publicCloudflareClient.clientId.trim();
+  if (!clientId) return null;
+  const redirectUri = useDesktopBridge
+    ? publicCloudflareClient.desktopRedirectUri
+    : publicCloudflareClient.browserRedirectUri;
+  if (!useDesktopBridge && new URL(CALLBACK, dashboard).href !== redirectUri) return null;
+  return { clientId, clientSecret: undefined, slug: undefined, redirectUri };
+}
+
+export function connectionAuthorizationAvailable(
+  provider: ConnectionOAuthProvider,
+  desktop = false,
+): boolean {
+  if (application(provider) || nativeOblien(provider)) return true;
+  return provider === "cloudflare" && !!localCloudflareApplication(desktop);
 }
 
 /** Organization connection grants are separate from Better Auth sign-in accounts.
@@ -108,9 +135,18 @@ export async function beginConnectionAuthorization(
   ctx: ExecutionContext,
   input: ConnectionAuthorizationInput,
 ) {
-  const redirectUri = new URL(CALLBACK, resolveDashboardPublicUrl()).href;
   const configured = application(input.provider);
-  const app = configured ?? (nativeOblien(input.provider) ? { clientId: await nativeClientId(redirectUri), clientSecret: undefined, slug: undefined } : null);
+  const local =
+    !configured && input.provider === "cloudflare"
+      ? localCloudflareApplication(!!input.desktop)
+      : null;
+  const redirectUri = local?.redirectUri ?? new URL(CALLBACK, resolveDashboardPublicUrl()).href;
+  const app =
+    configured ??
+    local ??
+    (nativeOblien(input.provider)
+      ? { clientId: await nativeClientId(redirectUri), clientSecret: undefined, slug: undefined }
+      : null);
   if (!app)
     throw new AppError(
       "This connection's OAuth application is not configured. Use an API token.",
@@ -136,24 +172,32 @@ export async function beginConnectionAuthorization(
   const store = await cacheStore<string>("connection-authorization", { maxSize: 1000 });
   await store.set(digest(state), encrypt(JSON.stringify(binding)), connectionAuthorizationLifetime(input.provider));
   const url =
-    input.provider === "oblien"
-      ? new URL("https://api.oblien.com/v2/oauth/authorize")
-      : input.provider === "railway"
-      ? new URL("https://backboard.railway.com/oauth/auth")
-      : input.provider === "gitlab"
-        ? new URL("https://gitlab.com/oauth/authorize")
-        : new URL(`https://vercel.com/integrations/${app.slug}/new`);
+    input.provider === "cloudflare"
+      ? new URL("https://dash.cloudflare.com/oauth2/auth")
+      : input.provider === "oblien"
+        ? new URL("https://api.oblien.com/v2/oauth/authorize")
+        : input.provider === "railway"
+          ? new URL("https://backboard.railway.com/oauth/auth")
+          : input.provider === "gitlab"
+            ? new URL("https://gitlab.com/oauth/authorize")
+            : new URL(`https://vercel.com/integrations/${app.slug}/new`);
   url.searchParams.set("state", state);
   if (input.provider !== "vercel") {
     for (const [key, value] of Object.entries({
       response_type: "code",
       client_id: app.clientId,
       redirect_uri: redirectUri,
-      ...(input.provider === "oblien"
-        ? { resource: "https://api.oblien.com/v2", scope: oblienScopes(), ...(input.setup === "new" && { setup: "new" }) }
-        : input.provider === "railway"
-        ? { scope: "openid email profile offline_access workspace:member", prompt: "consent" }
-        : { scope: "api read_repository" }),
+      ...(input.provider === "cloudflare"
+        ? { scope: "zone.read offline_access" }
+        : input.provider === "oblien"
+          ? {
+              resource: "https://api.oblien.com/v2",
+              scope: oblienScopes(),
+              ...(input.setup === "new" && { setup: "new" }),
+            }
+          : input.provider === "railway"
+            ? { scope: "openid email profile offline_access workspace:member", prompt: "consent" }
+            : { scope: "api read_repository" }),
       code_challenge: digest(verifier),
       code_challenge_method: "S256",
     }))
@@ -167,7 +211,10 @@ async function exchange(
   fields: Record<string, string>,
   publicClientId?: string,
 ): Promise<TokenResponse> {
-  const app = provider === "oblien" && publicClientId ? { clientId: publicClientId, clientSecret: undefined } : application(provider);
+  const app =
+    (provider === "oblien" || provider === "cloudflare") && publicClientId
+      ? { clientId: publicClientId, clientSecret: undefined }
+      : application(provider);
   if (!app)
     throw new AppError(
       "Reconnect after configuring the provider's OAuth application",
@@ -177,7 +224,7 @@ async function exchange(
   const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
   const body = new URLSearchParams(fields);
   if (provider === "oblien") body.set("resource", "https://api.oblien.com/v2");
-  if (provider === "railway")
+  if (provider === "railway" || (provider === "cloudflare" && app.clientSecret))
     headers.Authorization = `Basic ${Buffer.from(`${app.clientId}:${app.clientSecret}`).toString("base64")}`;
   else {
     body.set("client_id", app.clientId);
@@ -214,6 +261,31 @@ async function exchange(
       502,
       "CONNECTION_TOKEN_INVALID",
     );
+  if (provider === "cloudflare") {
+    const granted =
+      result.scope === undefined
+        ? undefined
+        : typeof result.scope === "string"
+          ? result.scope.split(" ")
+          : [];
+    if (
+      (fields.grant_type === "authorization_code" && !result.refresh_token) ||
+      (granted && !granted.includes("zone.read"))
+    ) {
+      const refresh = result.refresh_token ?? fields.refresh_token;
+      await revokeRejectedGrant(
+        refresh ?? result.access_token,
+        publicClientId,
+        "Cloudflare did not grant the required zone access.",
+        refresh ? "refresh_token" : "access_token",
+      );
+      throw new AppError(
+        "Authorize zone discovery to connect Cloudflare.",
+        403,
+        "CONNECTION_ACCESS_DENIED",
+      );
+    }
+  }
   if (provider === "oblien" && (typeof result.vm_id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(result.vm_id) ||
     typeof result.scope !== "string" || !["vm.read", "vm.runtime"].every(scope => result.scope!.split(" ").includes(scope)))) {
     await revokeOblienConnection(result.refresh_token!, publicClientId);
@@ -312,24 +384,36 @@ export async function completeConnectionAuthorization(
         if (pending) await repos.credential.remove(ctx.organizationId, pending.id);
         throw error;
       }
-    } else if (state.provider === "gitlab") {
-      const { verifyGitLabToken } = await import("../gitlab/client");
-      await verifyGitLabToken(secrets.apiToken);
-    } else {
-      await verifyProviderAccess({ provider: state.provider, publicFields, secrets });
     }
-    return sanitizeCredential(
-      await repos.credential.create({
-        organizationId: ctx.organizationId,
-        provider: state.provider,
-        name: state.name,
-        selector: null,
-        publicFields,
-        secretsEnc: writeCredentialSecrets(secrets),
-        status: "active",
-        lastVerifiedAt: new Date(),
-      }),
-    );
+
+    let failureStage = "Cloudflare zone verification failed.";
+    try {
+      if (state.provider === "cloudflare") {
+        await cloudflareFetch(secrets.apiToken, "/zones?status=active&per_page=1");
+      } else if (state.provider === "gitlab") {
+        const { verifyGitLabToken } = await import("../gitlab/client");
+        await verifyGitLabToken(secrets.apiToken);
+      } else {
+        await verifyProviderAccess({ provider: state.provider, publicFields, secrets });
+      }
+      failureStage = "OpenShip could not save the Cloudflare connection.";
+      return sanitizeCredential(
+        await repos.credential.create({
+          organizationId: ctx.organizationId,
+          provider: state.provider,
+          name: state.name,
+          selector: null,
+          publicFields,
+          secretsEnc: writeCredentialSecrets(secrets),
+          status: "active",
+          lastVerifiedAt: new Date(),
+        }),
+      );
+    } catch (error) {
+      if (state.provider === "cloudflare")
+        await revokeRejectedGrant(secrets._refreshToken, secrets._oauthPublicClient, failureStage);
+      throw error;
+    }
   });
 }
 
@@ -356,17 +440,38 @@ export async function getConnectionAccess<P extends ConnectionOAuthProvider>(
       secrets._expiresAt &&
       Number(secrets._expiresAt) <= Date.now() + 60_000
     ) {
-      if (row.provider === "vercel" || !secrets._refreshToken)
-        throw new AppError(
-          "This connection expired. Reconnect it.",
-          409,
-          "CONNECTION_RECONNECT_REQUIRED",
+      let next: TokenResponse;
+      try {
+        if (row.provider === "vercel" || !secrets._refreshToken) {
+          throw new AppError(
+            "This connection expired. Reconnect it.",
+            409,
+            "CONNECTION_RECONNECT_REQUIRED",
+          );
+        }
+        next = await exchange(
+          row.provider,
+          {
+            grant_type: "refresh_token",
+            refresh_token: secrets._refreshToken,
+            ...(row.provider === "gitlab" && { redirect_uri: secrets._redirectUri }),
+          },
+          secrets._oauthPublicClient,
         );
-      const next = await exchange(row.provider, {
-          grant_type: "refresh_token",
-          refresh_token: secrets._refreshToken,
-          ...(row.provider === "gitlab" && { redirect_uri: secrets._redirectUri }),
-        }, secrets._oauthPublicClient);
+      } catch (error) {
+        if (
+          row.provider === "cloudflare" &&
+          error instanceof AppError &&
+          (error.code === "CONNECTION_RECONNECT_REQUIRED" ||
+            error.code === "CONNECTION_ACCESS_DENIED")
+        ) {
+          await repos.credential.recordVerification(row, {
+            ok: false,
+            reason: "Cloudflare access expired. Reconnect this account.",
+          });
+        }
+        throw error;
+      }
       if (row.provider === "oblien" && next.vm_id !== row.publicFields.vmId)
         throw new ConflictError("The authorized VM changed. Reconnect this server.");
       secrets = tokenSecrets(next, secrets);
@@ -376,6 +481,50 @@ export async function getConnectionAccess<P extends ConnectionOAuthProvider>(
       if (!updated) throw new NotFoundError("Connection", connectionId);
     }
     return { provider: row.provider, publicFields: row.publicFields, secrets };
+  });
+}
+
+async function revokeRejectedGrant(
+  token: string,
+  publicClientId: string | undefined,
+  reason: string,
+  tokenType: "access_token" | "refresh_token" = "refresh_token",
+) {
+  try {
+    await revokeCloudflareConnection(token, publicClientId, tokenType);
+  } catch {
+    // diagnostics-ignore: upstream OAuth failures must never expose grant material.
+    throw new AppError(
+      `${reason} Revocation could not be confirmed. Revoke the grant in Cloudflare.`,
+      502,
+      "CONNECTION_REVOCATION_PENDING",
+    );
+  }
+}
+
+export async function revokeCloudflareConnection(
+  token: string,
+  publicClientId?: string,
+  tokenType: "access_token" | "refresh_token" = "refresh_token",
+) {
+  const body = new URLSearchParams({ token, token_type_hint: tokenType });
+  const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
+  if (publicClientId) {
+    body.set("client_id", publicClientId);
+  } else {
+    const app = application("cloudflare");
+    if (!app)
+      throw new AppError(
+        "Configure the Cloudflare OAuth client to disconnect this grant.",
+        503,
+        "CONNECTION_OAUTH_UNAVAILABLE",
+      );
+    headers.Authorization = `Basic ${Buffer.from(`${app.clientId}:${app.clientSecret}`).toString("base64")}`;
+  }
+  await providerJson(new URL("https://dash.cloudflare.com/oauth2/revoke"), {
+    method: "POST",
+    headers,
+    body: body.toString(),
   });
 }
 

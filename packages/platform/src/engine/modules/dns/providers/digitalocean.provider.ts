@@ -45,6 +45,7 @@ import {
   DnsRecordConflictError,
   OPENSHIP_RECORD_COMMENT,
   isOpenshipManaged,
+  checkDnsRecordSnapshot,
   selectDnsRecord,
 } from "../types";
 
@@ -397,6 +398,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     credentials: DnsProviderCredentials,
     zoneId: string,
     input: DnsRecordInput,
+    expectedRecords?: string,
   ): Promise<DnsRecord> {
     const token = dnsApiToken(credentials);
     const fqdn = normalizeName(input.name);
@@ -404,6 +406,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
 
     const existing = await listOwned(token, zoneId, { name: fqdn, type: input.type });
 
+    checkDnsRecordSnapshot(existing, expectedRecords);
     const { target, conflict } = selectDnsRecord(existing, data, input);
     if (conflict) throw new DnsRecordConflictError(fqdn, input.type, existing.length);
     if (target && input.append) return target;

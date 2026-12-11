@@ -12,6 +12,7 @@ export interface DnsProviderDescriptor {
 }
 
 export interface SanitizedDnsCredential {
+  discoveryOnly?: boolean;
   id: string;
   organizationId: string;
   provider: string;
@@ -74,6 +75,9 @@ export interface DnsRecordPlan {
  * plan; every other status means we can't (or don't) manage the zone.
  */
 export interface DnsPlanResult {
+  planId?: string;
+  zoneId?: string;
+  credentialName?: string;
   status: "matched" | "none" | "unauthorized" | "unavailable";
   /** The matched provider, or for `unauthorized` the provider whose token was rejected. */
   provider?: string;
@@ -108,6 +112,9 @@ export const dnsApi = {
 
   /** List connected DNS credentials for the active organization. */
   listCredentials: () => api.get<{ data: SanitizedDnsCredential[] }>(endpoints.dns.credentials),
+
+  listCredentialZones: (id: string) =>
+    api.get<{ data: { id: string; name: string }[] }>(`${endpoints.dns.credentialById(id)}/zones`),
 
   /** Get a single connected DNS credential. */
   getCredential: (id: string) =>

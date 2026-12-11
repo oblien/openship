@@ -29,6 +29,8 @@ and trusted proxies, see [Self-hosted vs Cloud](/docs/guides/the-edge#self-hoste
 
 ## Choose the primary hostname during deployment
 
+For a domain hosted on Cloudflare, choose **Custom domain → Choose domain**. Pick an existing workspace connection or click **Connect Cloudflare** to sign in and approve zone access in your browser, when available. On Desktop, select **Return to OpenShip Desktop** after approval. Choose your zone, enter the subdomain (for example, `app`), and select **Use hostname**. This sets the hostname in the wizard. You can configure the records later in the project’s DNS panel. [Cloudflare connection setup](/docs/api/dns)
+
 In the deployment wizard, **Include www** adds the companion hostname. For
 Cloud and self-hosted destinations, the hostname you typed stays primary and the companion
 redirects to it with HTTP `301`. Under **Domain behavior**, choose either hostname

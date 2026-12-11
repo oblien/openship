@@ -41,5 +41,23 @@
     "createToken": "创建 API 令牌",
     "adminRequired": "需要所有者或管理员连接 DNS 服务商。你仍可手动添加记录。",
     "loadFailed": "无法加载 DNS 连接，请重试。"
+  },
+  "zonePicker": {
+    "chooseDomain": "选择域名",
+    "consent": "授权 OpenShip 列出您的 Cloudflare 区域。",
+    "title": "选择 Cloudflare 域名",
+    "zone": "域名",
+    "hostname": "主机名",
+    "label": "子域名（可选）",
+    "use": "使用主机名",
+    "empty": "没有可用的活动区域。",
+    "loadFailed": "无法加载 Cloudflare 域名。",
+    "discovery": "仅浏览区域",
+    "management": "DNS 管理",
+    "tokenHelp": "使用具有目标区域 Zone Read 权限的令牌。",
+    "adminRequired": "所有者或管理员可以连接 Cloudflare。你也可以手动输入主机名。",
+    "invalid": "请输入有效的子域名，例如 app 或 api.dev。",
+    "selectConnection": "选择连接以查看域名。",
+    "revoked": "我已在 Cloudflare 中撤销授权。移除本地连接。"
   }
 }

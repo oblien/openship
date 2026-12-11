@@ -37,7 +37,18 @@ export async function updateCredential(c: Context) {
   return c.json({ data: await operationData(c, operations().update(operationContext(c), param(c, "id"), await c.req.json())) });
 }
 export async function deleteCredential(c: Context) {
-  return c.json(await operationData(c, operations().remove(operationContext(c), param(c, "id"))));
+  return c.json(
+    await operationData(
+      c,
+      operations().remove(
+        operationContext(c),
+        param(c, "id"),
+        c.req.query("revokedInCloudflare") === "confirmed"
+          ? { revokedInCloudflare: "confirmed" }
+          : {},
+      ),
+    ),
+  );
 }
 export async function verifyCredential(c: Context) {
   return c.json({ data: await operationData(c, operations().verify(operationContext(c), param(c, "id"))) });

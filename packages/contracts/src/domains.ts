@@ -123,8 +123,12 @@ export const DomainDnsChallengeAttemptSchema = Type.Object({
   attemptId: ResourceIdSchema,
 }, { additionalProperties: false });
 export const DomainDnsPlanSchema = Type.Object({
+  planId: Type.Optional(Type.String()),
+  zoneId: Type.Optional(Type.String()),
+  credentialName: Type.Optional(Type.String()),
   status: Type.Union([Type.Literal("matched"), Type.Literal("none"), Type.Literal("unavailable"), Type.Literal("unauthorized")]),
-  provider: Type.Optional(Type.String()), zoneName: Type.Optional(Type.String()),
+  provider: Type.Optional(Type.String()),
+  zoneName: Type.Optional(Type.String()),
   /** For `unauthorized`: the rejected credential, so a reconnect targets it. */
   credentialId: Type.Optional(Type.String()),
   reason: Type.Optional(Type.String()),
@@ -165,7 +169,14 @@ export const DomainResourceSchemas = {
   verify: { action: "write", input: VerifyDomainInputSchema, optionalInput: true, output: DomainVerificationSchema },
   records: { action: "read", input: DomainDnsTargetSchema, optionalInput: true, output: DomainRecordsSchema },
   dnsPlan: { action: "read", input: DomainDnsTargetSchema, optionalInput: true, output: DomainDnsPlanSchema },
-  dnsApply: { action: "write", input: DomainDnsTargetSchema, optionalInput: true, output: DomainDnsApplySchema },
+  dnsApply: {
+    action: "write",
+    input: Type.Object(
+      { planId: ResourceIdSchema, serverId: Type.Optional(ResourceIdSchema) },
+      { additionalProperties: false },
+    ),
+    output: DomainDnsApplySchema,
+  },
   dnsChallenge: { action: "read", output: Type.Union([DomainDnsChallengeSchema, Type.Null()]) },
   startDnsChallenge: { action: "write", input: StartDomainDnsChallengeSchema, output: DomainDnsChallengeSchema },
   checkDnsChallenge: { action: "write", input: DomainDnsChallengeAttemptSchema, output: DomainDnsChallengeSchema },

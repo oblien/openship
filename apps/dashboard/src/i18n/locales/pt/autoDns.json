@@ -41,5 +41,23 @@
     "createToken": "Criar token de API",
     "adminRequired": "Um proprietário ou administrador precisa conectar o provedor DNS. Você ainda pode adicionar os registros manualmente.",
     "loadFailed": "Não foi possível carregar as conexões DNS. Tente novamente."
+  },
+  "zonePicker": {
+    "chooseDomain": "Escolher domínio",
+    "consent": "Autorize o OpenShip a listar suas zonas da Cloudflare.",
+    "title": "Escolher um domínio da Cloudflare",
+    "zone": "Domínio",
+    "hostname": "Nome do host",
+    "label": "Subdomínio (opcional)",
+    "use": "Usar nome do host",
+    "empty": "Nenhuma zona ativa disponível.",
+    "loadFailed": "Não foi possível carregar os domínios da Cloudflare.",
+    "discovery": "Apenas consulta de zonas",
+    "management": "Gestão de DNS",
+    "tokenHelp": "Use um token com Zone Read para as zonas que pretende consultar.",
+    "adminRequired": "Um proprietário ou administrador pode ligar o Cloudflare. Também pode introduzir o nome do host manualmente.",
+    "invalid": "Introduza um subdomínio válido, como app ou api.dev.",
+    "selectConnection": "Selecione uma ligação para ver os domínios.",
+    "revoked": "Revoguei esta autorização no Cloudflare. Remover a ligação local."
   }
 }

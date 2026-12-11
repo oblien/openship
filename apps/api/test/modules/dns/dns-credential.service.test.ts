@@ -20,7 +20,10 @@ const credentialRepo = vi.hoisted(() => ({
   nameTaken: vi.fn(async () => false),
 }));
 
-vi.mock("@repo/db", () => ({ repos: { credential: credentialRepo } }));
+vi.mock("@repo/db", () => ({
+  repos: { credential: credentialRepo },
+  withAdvisoryLock: (_key: string, run: () => unknown) => run(),
+}));
 
 const decrypt = vi.hoisted(() => vi.fn());
 vi.mock("@repo/platform/engine/lib/credential-encryption", () => ({
@@ -74,10 +77,12 @@ const {
   listCredentials,
   resolveDnsManager,
   planRecords,
+  applyReviewedRecords,
   provisionRecords,
   releaseRecords,
 } = await import("@repo/platform/engine/modules/dns/dns-credential.service");
-const { DnsApiError, OPENSHIP_RECORD_COMMENT } = await import("@repo/platform/engine/modules/dns/types");
+const { checkDnsRecordSnapshot, DnsApiError, OPENSHIP_RECORD_COMMENT, staleDnsPlan } =
+  await import("@repo/platform/engine/modules/dns/types");
 
 const row = (over: Record<string, unknown> = {}) => ({
   id: "dns_1",
@@ -148,6 +153,25 @@ describe("resolveDnsManager", () => {
   it("reports 'none' when the org has no credentials", async () => {
     credentialRepo.listActiveByProvider.mockResolvedValue([]);
     expect(await resolveDnsManager("org_1", "app.example.com")).toEqual({ status: "none" });
+  });
+
+  it("keeps a Cloudflare zone-listing grant out of DNS record management", async () => {
+    credentialRepo.listActiveByProvider.mockResolvedValue([
+      row({ publicFields: { authorization: "oauth" } }),
+    ]);
+    await expect(resolveDnsManager("org_1", "app.example.com")).resolves.toEqual({
+      status: "none",
+    });
+    expect(provider.findZone).not.toHaveBeenCalled();
+  });
+
+  it("identifies manual discovery tokens in the inventory and excludes them from writes", async () => {
+    const held = row({ publicFields: { dnsAccess: "discovery" } });
+    credentialRepo.listByOrg.mockResolvedValue([held]);
+    credentialRepo.listActiveByProvider.mockResolvedValue([held]);
+    expect((await listCredentials("org_1"))[0].discoveryOnly).toBe(true);
+    expect(await resolveDnsManager("org_1", "app.example.com")).toEqual({ status: "none" });
+    expect(provider.findZone).not.toHaveBeenCalled();
   });
 
   it("matches the credential whose zone hosts the name", async () => {
@@ -641,5 +665,188 @@ describe("releaseRecords", () => {
 
     expect(out).toEqual({ deleted: 0 });
     expect(provider.listRecords).not.toHaveBeenCalled();
+  });
+});
+
+describe("applying a reviewed project DNS plan", () => {
+  const host = "app.example.com";
+  const scope = { domainId: "domain-a", userId: "user-a", serverId: "server-a" };
+  const desired = [{ type: "A" as const, name: host, content: "192.0.2.20" }];
+  async function preview() {
+    credentialRepo.findById.mockResolvedValue(row());
+    credentialRepo.listActiveByProvider.mockResolvedValue([row()]);
+    provider.listRecords.mockResolvedValue([rec()]);
+    const plan = await planRecords("org_1", host, desired, scope);
+    expect(plan).toMatchObject({
+      credentialId: "dns_1",
+      credentialName: "Cloudflare production",
+      zoneId: "zone_1",
+    });
+    return plan.planId!;
+  }
+
+  it("binds the user, workspace, domain and server and consumes a preview once", async () => {
+    const id = await preview();
+    for (const change of [{ domainId: "other" }, { userId: "other" }, { serverId: "other" }]) {
+      await expect(
+        applyReviewedRecords("org_1", host, desired, { ...scope, ...change }, id),
+      ).rejects.toMatchObject({ code: "DNS_PLAN_STALE" });
+    }
+    await expect(applyReviewedRecords("org_2", host, desired, scope, id)).rejects.toMatchObject({
+      code: "DNS_PLAN_STALE",
+    });
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
+    const results = await Promise.allSettled([
+      applyReviewedRecords("org_1", host, desired, scope, id),
+      applyReviewedRecords("org_1", host, desired, scope, id),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(credentialRepo.findById).toHaveBeenCalledWith("org_1", "dns_1");
+    expect(provider.upsertRecord).toHaveBeenCalledExactlyOnceWith(
+      { apiToken: "cf-token" },
+      "zone_1",
+      desired[0],
+      expect.any(String),
+    );
+  });
+
+  it("reports partial writes and stops if provider state changes mid-apply", async () => {
+    const inputs = [
+      desired[0],
+      { ...desired[0], name: "two.example.com" },
+      { ...desired[0], name: "three.example.com" },
+    ];
+    credentialRepo.listActiveByProvider.mockResolvedValue([row()]);
+    credentialRepo.findById.mockResolvedValue(row());
+    provider.listRecords.mockResolvedValue([]);
+    const plan = await planRecords("org_1", host, inputs, scope);
+    provider.upsertRecord.mockResolvedValueOnce(rec()).mockRejectedValueOnce(staleDnsPlan());
+    const result = await applyReviewedRecords("org_1", host, inputs, scope, plan.planId!);
+    expect(result.provisioned).toBe(false);
+    expect(result.records.map((row) => row.outcome)).toEqual(["applied", "failed", "skipped"]);
+    expect(provider.upsertRecord).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires a fresh review after ten minutes", async () => {
+    const id = await preview();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 601_000);
+    try {
+      await expect(applyReviewedRecords("org_1", host, desired, scope, id)).rejects.toMatchObject({
+        code: "DNS_PLAN_STALE",
+      });
+      expect(provider.upsertRecord).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    ["findZone", 403],
+    ["listRecords", 401],
+    ["findZone", 429],
+    ["listRecords", 503],
+  ] as const)("reports %s provider failures (%i) without writing", async (method, status) => {
+    const id = await preview();
+    provider[method].mockRejectedValueOnce(
+      new DnsApiError("cloudflare", status, "Provider check failed"),
+    );
+    const result = await applyReviewedRecords("org_1", host, desired, scope, id);
+    expect(result).toMatchObject({
+      provisioned: false,
+      reason: expect.stringContaining(String(status)),
+      records: [],
+    });
+    expect(credentialRepo.markInvalid).toHaveBeenCalledTimes(
+      status === 401 || status === 403 ? 1 : 0,
+    );
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "checks successive TXT appends against only its own writes (external change: %s)",
+    async (drift) => {
+      const inputs = ["one", "two"].map((content) => ({
+        type: "TXT" as const,
+        name: host,
+        append: true as const,
+        content,
+      }));
+      const original = (id: string) => ({ ...rec(), type: "TXT" as const, id, content: id });
+      const existing = [original("old-a"), original("old-b")];
+      credentialRepo.listActiveByProvider.mockResolvedValue([row()]);
+      credentialRepo.findById.mockResolvedValue(row());
+      provider.listRecords.mockImplementation(async () => [...existing]);
+      const plan = await planRecords("org_1", host, inputs, scope);
+      existing.reverse();
+      const write = async (
+        _credentials: unknown,
+        _zone: string,
+        input: (typeof inputs)[number],
+        snapshot: string,
+      ) => {
+        checkDnsRecordSnapshot(existing, snapshot);
+        const saved = original(input.content);
+        existing.push(saved);
+        if (drift && input.content === "one") existing.push(original("external"));
+        return saved;
+      };
+      provider.upsertRecord.mockImplementationOnce(write).mockImplementationOnce(write);
+      const result = await applyReviewedRecords("org_1", host, inputs, scope, plan.planId!);
+      expect(result.records.map((r) => r.outcome)).toEqual([
+        "applied",
+        drift ? "failed" : "applied",
+      ]);
+      expect(existing.map((r) => r.content)).toEqual([
+        "old-b",
+        "old-a",
+        "one",
+        drift ? "external" : "two",
+      ]);
+    },
+  );
+
+  it("checks the last record before sending the first write", async () => {
+    const inputs = [
+      ...desired,
+      { type: "TXT" as const, name: "_openship.example.com", content: "proof" },
+    ];
+    credentialRepo.listActiveByProvider.mockResolvedValue([row()]);
+    credentialRepo.findById.mockResolvedValue(row());
+    provider.listRecords.mockResolvedValue([]);
+    const plan = await planRecords("org_1", host, inputs, scope);
+    provider.listRecords.mockResolvedValueOnce([]).mockResolvedValueOnce([rec({ id: "external" })]);
+    await expect(
+      applyReviewedRecords("org_1", host, inputs, scope, plan.planId!),
+    ).rejects.toMatchObject({ code: "DNS_PLAN_STALE" });
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "credential removed",
+    "credential rotated",
+    "zone",
+    "record ID",
+    "proxy setting",
+    "desired value",
+  ])("refuses %s drift before writing anything", async (change) => {
+    const id = await preview();
+    if (change === "credential removed") {
+      credentialRepo.findById.mockResolvedValue(undefined);
+      credentialRepo.listActiveByProvider.mockResolvedValue([row({ id: "replacement" })]);
+    }
+    if (change === "credential rotated")
+      credentialRepo.findById.mockResolvedValue(row({ secretsEnc: 'enc1:{"apiToken":"new"}' }));
+    if (change === "zone")
+      provider.findZone.mockResolvedValue({ id: "zone_2", name: "example.com", status: "active" });
+    if (change === "record ID") provider.listRecords.mockResolvedValue([rec({ id: "recreated" })]);
+    if (change === "proxy setting")
+      provider.listRecords.mockResolvedValue([rec({ proxied: true })]);
+    const inputs =
+      change === "desired value" ? [{ ...desired[0], content: "192.0.2.21" }] : desired;
+    await expect(applyReviewedRecords("org_1", host, inputs, scope, id)).rejects.toMatchObject({
+      code: "DNS_PLAN_STALE",
+    });
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
   });
 });

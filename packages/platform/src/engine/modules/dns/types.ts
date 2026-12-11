@@ -21,6 +21,7 @@
  *      wrong when it is fine, and silently skips provisioning.
  */
 
+import { createHash } from "node:crypto";
 import { AppError } from "@repo/core";
 import { dnsTxtValue } from "../../lib/dns-txt";
 
@@ -153,6 +154,7 @@ export interface DnsProvider {
     credentials: DnsProviderCredentials,
     zoneId: string,
     input: DnsRecordInput,
+    expectedRecords?: string,
   ): Promise<DnsRecord>;
 
   /** Create without replacing any existing record, including concurrent external edits. */
@@ -190,6 +192,38 @@ export function mailTxtPolicy(name: string, value: string) {
   if (name.toLowerCase().includes("._domainkey.") && /(?:^|;)\s*p\s*=/.test(text)) return "dkim1";
 }
 
+export function staleDnsPlan() {
+  return new AppError(
+    "The DNS review expired or changed. Review the current plan before applying.",
+    409,
+    "DNS_PLAN_STALE",
+  );
+}
+
+export function dnsRecordSnapshot(records: DnsRecord[]): string {
+  // Include IDs, ownership and provider settings, even when the visible target is identical.
+  const fields = records
+    .map((r) =>
+      JSON.stringify([
+        r.id,
+        r.zoneId,
+        r.name,
+        r.type,
+        r.content,
+        r.ttl,
+        r.proxied,
+        r.priority,
+        r.comment,
+      ]),
+    )
+    .sort();
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+
+export function checkDnsRecordSnapshot(records: DnsRecord[], expected?: string) {
+  if (expected !== undefined && dnsRecordSnapshot(records) !== expected) throw staleDnsPlan();
+}
+
 export function selectDnsRecord(existing: DnsRecord[], content: string, input: DnsRecordInput) {
   if (input.append) return { target: existing.find((record) => record.content === content), conflict: false };
   // Verification TXT values and mail policies can share a DNS name. Preserve
@@ -200,8 +234,14 @@ export function selectDnsRecord(existing: DnsRecord[], content: string, input: D
     const target = matches[0];
     return { target, conflict: matches.length > 1 || (!!target && target.content !== content && !isOpenshipManaged(target)) };
   }
-  const target = existing.length > 1 ? existing.find(isOpenshipManaged) : existing[0];
-  return { target, conflict: existing.length > 1 && !target };
+  if (existing.length <= 1) return { target: existing[0], conflict: false };
+  // The preview and the provider write must select the same managed record
+  // even when the provider returns an unchanged set in a different order.
+  let target: DnsRecord | undefined;
+  for (const record of existing) {
+    if (isOpenshipManaged(record) && (!target || record.id < target.id)) target = record;
+  }
+  return { target, conflict: !target };
 }
 
 /* ────── Typed errors ───────────────────────────────────────────── */

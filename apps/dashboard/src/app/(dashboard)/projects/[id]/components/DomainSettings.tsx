@@ -3424,7 +3424,9 @@ function DomainOverviewCard({
                 {domain.domainId ? (
                   <AutoDnsPanel
                     plan={() => domainsApi.dnsPlan(domain.domainId!).then((r) => r.data)}
-                    apply={() => domainsApi.dnsApply(domain.domainId!).then((r) => r.data)}
+                    apply={(plan) =>
+                      domainsApi.dnsApply(domain.domainId!, plan.planId).then((r) => r.data)
+                    }
                     reloadKey={domain.domainId}
                   />
                 ) : null}

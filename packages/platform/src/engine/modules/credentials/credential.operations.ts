@@ -19,15 +19,20 @@ export const credentialDependencies: CredentialDependencies = {
   collection: {
     async listProviders(ctx) {
       const hostCli = await canLinkGlab(ctx);
-      return CREDENTIAL_PROVIDERS.filter((provider) => hasVerifier(provider.id)).map((provider) => ({
-        ...cloudCredentialSetup(provider, ctx.organizationId),
-        ...(supportsConnectionOAuth(provider.id) && {
-          authorization: {
-            available: connectionAuthorizationAvailable(provider.id),
-            ...(provider.id === "gitlab" && hostCli && { hostCli: true }),
-          },
+      return CREDENTIAL_PROVIDERS.filter((provider) => hasVerifier(provider.id)).map(
+        (provider) => ({
+          ...cloudCredentialSetup(provider, ctx.organizationId),
+          ...(supportsConnectionOAuth(provider.id) && {
+            authorization: {
+              available: connectionAuthorizationAvailable(provider.id),
+              ...(provider.id === "cloudflare" && {
+                desktopAvailable: connectionAuthorizationAvailable(provider.id, true),
+              }),
+              ...(provider.id === "gitlab" && hostCli && { hostCli: true }),
+            },
+          }),
         }),
-      }));
+      );
     },
     async connectCli(ctx, { name }) {
       const credential = await connectGlab(ctx, name);
@@ -66,11 +71,24 @@ export const credentialDependencies: CredentialDependencies = {
         after: { name: credential.name, selector: credential.selector, secretRotated: Object.keys(input.values ?? {}).length > 0 } });
       return credential;
     },
-    async remove(ctx, id) {
+    async remove(ctx, id, input = {}) {
       const before = await service.getCredential(ctx.organizationId, id);
-      await service.deleteCredential(ctx.organizationId, id);
-      audit.recordAsync(operationAuditContext(ctx), { eventType: "credential.deleted", resourceType: "credential", resourceId: id,
-        before: { provider: before.provider, name: before.name, selector: before.selector } });
+      await service.deleteCredential(
+        ctx.organizationId,
+        id,
+        input.revokedInCloudflare === "confirmed",
+      );
+      audit.recordAsync(operationAuditContext(ctx), {
+        eventType: "credential.deleted",
+        resourceType: "credential",
+        resourceId: id,
+        before: {
+          provider: before.provider,
+          name: before.name,
+          selector: before.selector,
+          ...(input.revokedInCloudflare && { revokedInCloudflare: true }),
+        },
+      });
       return { success: true };
     },
     async verify(ctx, id) {

@@ -60,7 +60,7 @@ const planRecords = vi.fn().mockResolvedValue({ status: "none", records: [] });
 const provisionRecords = vi.fn().mockResolvedValue({ provisioned: true, records: [] });
 vi.mock("@repo/platform/engine/modules/dns/dns-credential.service", () => ({
   planRecords: (...args: unknown[]) => planRecords(...args),
-  provisionRecords: (...args: unknown[]) => provisionRecords(...args),
+  applyReviewedRecords: (...args: unknown[]) => provisionRecords(...args),
   releaseRecords: vi.fn().mockResolvedValue({ deleted: 0 }),
 }));
 
@@ -121,7 +121,7 @@ describe("domain DNS plan/apply mapping", () => {
 
   it("applies the SAME inputs the plan previewed — one source of truth", async () => {
     await planDomainDns(ctx, "dom_1");
-    await applyDomainDns(ctx, "dom_1");
+    await applyDomainDns(ctx, "dom_1", "review-1");
 
     const planned = (planRecords.mock.calls[0] as unknown[])[2];
     const applied = (provisionRecords.mock.calls[0] as unknown[])[2];
@@ -131,7 +131,7 @@ describe("domain DNS plan/apply mapping", () => {
   it("uses the explicit pre-deploy server for records, plan and apply", async () => {
     const records = await getDomainRecords(ctx, "dom_1", "server_new");
     await planDomainDns(ctx, "dom_1", "server_new");
-    await applyDomainDns(ctx, "dom_1", "server_new");
+    await applyDomainDns(ctx, "dom_1", "review-1", "server_new");
 
     expect(serverTarget.resolveSelectedServerHost).toHaveBeenCalledTimes(3);
     expect(serverTarget.resolveSelectedServerHost).toHaveBeenCalledWith("org_123", "server_new");
@@ -189,10 +189,21 @@ describe("managed Cloud domain records", () => {
       type: "TXT", host: "_opsh", name: "_opsh.example.com", value: parentProof.value,
     })]);
     await planDomainDns(ctx, domain.id);
-    await applyDomainDns(ctx, domain.id);
+    await applyDomainDns(ctx, domain.id, "review-1");
     const inputs = [{ type: "TXT", name: parentProof.host, content: parentProof.value, append: true }];
-    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, "www.example.com", inputs);
-    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, "www.example.com", inputs);
+    expect(planRecords).toHaveBeenCalledWith(
+      ctx.organizationId,
+      "www.example.com",
+      inputs,
+      expect.objectContaining({ userId: ctx.userId, domainId: domain.id }),
+    );
+    expect(provisionRecords).toHaveBeenCalledWith(
+      ctx.organizationId,
+      "www.example.com",
+      inputs,
+      expect.objectContaining({ userId: ctx.userId, domainId: domain.id }),
+      "review-1",
+    );
     expect(cloud.getClient).toHaveBeenCalledWith(ctx.organizationId, "workspace-1");
     expect(cloud.verify).toHaveBeenCalledWith({ domain: "www.example.com" });
     expect(cloud.authorize).toHaveBeenCalledWith(expect.objectContaining({ scopeMode: "fixed" }), {
@@ -201,18 +212,26 @@ describe("managed Cloud domain records", () => {
     expect(cloud.requireAdmin).toHaveBeenCalledWith(ctx);
   });
 
-  it.each(["scope", "role"])("blocks a zone proof write if the DNS %s check fails", async (deniedBy) => {
-    cloud.verify.mockResolvedValue({
-      verified: false, cname: true, ownership: false,
-      required_records: { cname: route, txt: parentProof },
-    });
-    (deniedBy === "scope" ? cloud.authorize : cloud.requireAdmin)
-      .mockRejectedValueOnce(Object.assign(new Error("Requires DNS administration"), { statusCode: 403 }));
-    // DNS instructions are still available for manual setup.
-    expect((await getDomainRecords(ctx, domain.id)).records).toHaveLength(1);
-    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ statusCode: 403 });
-    expect(provisionRecords).not.toHaveBeenCalled();
-  });
+  it.each(["scope", "role"])(
+    "blocks a zone proof write if the DNS %s check fails",
+    async (deniedBy) => {
+      cloud.verify.mockResolvedValue({
+        verified: false,
+        cname: true,
+        ownership: false,
+        required_records: { cname: route, txt: parentProof },
+      });
+      (deniedBy === "scope" ? cloud.authorize : cloud.requireAdmin).mockRejectedValueOnce(
+        Object.assign(new Error("Requires DNS administration"), { statusCode: 403 }),
+      );
+      // DNS instructions are still available for manual setup.
+      expect((await getDomainRecords(ctx, domain.id)).records).toHaveLength(1);
+      await expect(applyDomainDns(ctx, domain.id, "review-1")).rejects.toMatchObject({
+        statusCode: 403,
+      });
+      expect(provisionRecords).not.toHaveBeenCalled();
+    },
+  );
 
   it("resolves a legacy project's managed server before showing a proof", async () => {
     projectRepo.findById.mockResolvedValue({ ...project, workspaceId: null, serverId: "legacy-server" });
@@ -240,7 +259,9 @@ describe("managed Cloud domain records", () => {
   it("asks for a managed server when the project has no authoritative target", async () => {
     projectRepo.findById.mockResolvedValue({ ...project, workspaceId: null });
     await expect(getDomainRecords(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_SERVER_REQUIRED" });
-    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_SERVER_REQUIRED" });
+    await expect(applyDomainDns(ctx, domain.id, "review-1")).rejects.toMatchObject({
+      code: "CLOUD_DOMAIN_SERVER_REQUIRED",
+    });
     expect(cloud.getClient).not.toHaveBeenCalled();
     expect(provisionRecords).not.toHaveBeenCalled();
   });
@@ -253,12 +274,16 @@ describe("managed Cloud domain records", () => {
     expect((await getDomainRecords(ctx, domain.id)).records).toEqual([
       { type: "CNAME", host: "www", name: "www.example.com", value: route.target },
     ]);
-    await applyDomainDns(ctx, domain.id);
+    await applyDomainDns(ctx, domain.id, "review-1");
     expect(cloud.authorize).not.toHaveBeenCalled();
     expect(cloud.requireAdmin).not.toHaveBeenCalled();
-    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, "www.example.com", [
-      { type: "CNAME", name: "www.example.com", content: route.target },
-    ]);
+    expect(provisionRecords).toHaveBeenCalledWith(
+      ctx.organizationId,
+      "www.example.com",
+      [{ type: "CNAME", name: "www.example.com", content: route.target }],
+      expect.objectContaining({ userId: ctx.userId, domainId: domain.id }),
+      "review-1",
+    );
     domainRepo.recordVerifyFailure.mockResolvedValueOnce(1);
     expect(await verifyDomain(ctx, domain.id)).toMatchObject({
       verified: false, cnameVerified: false, txtVerified: true,

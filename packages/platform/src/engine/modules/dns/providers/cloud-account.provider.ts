@@ -7,6 +7,7 @@ import {
   DnsRecordConflictError,
   OPENSHIP_RECORD_COMMENT,
   isOpenshipManaged,
+  checkDnsRecordSnapshot,
   selectDnsRecord,
   type DnsProvider,
   type DnsProviderCredentials,
@@ -108,7 +109,7 @@ export function cloudAccountDnsProvider(
       }
       return out;
     },
-    async upsertRecord(credentials, zone, input) {
+    async upsertRecord(credentials, zone, input, expectedRecords) {
       const api = client(credentials),
         name = normalizeName(input.name);
       checkName(zone, name);
@@ -117,10 +118,13 @@ export function cloudAccountDnsProvider(
       const records = set.values.map((w) =>
         record(api.organizationId, zone, name, input.type, w, set),
       );
+      checkDnsRecordSnapshot(records, expectedRecords);
       const { target, conflict } = selectDnsRecord(records, content, input);
       if (conflict) throw new DnsRecordConflictError(name, input.type, records.length);
-      const ttl =
-        !set.values.length || records.every(isOpenshipManaged) ? (input.ttl ?? set.ttl) : set.ttl;
+      // TTL is shared by the whole set. A reviewed append only adds a value.
+      const canSetTtl =
+        !records.length || (!(expectedRecords && input.append) && records.every(isOpenshipManaged));
+      const ttl = canSetTtl ? (input.ttl ?? set.ttl) : set.ttl;
       if (
         target?.content === content &&
         (input.priority === undefined || target.priority === input.priority) &&

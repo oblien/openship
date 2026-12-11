@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AppError } from "@repo/core";
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import publicClient from "../../../../../packages/platform/src/engine/modules/credentials/cloudflare-public-client.json";
 import { withKeyedMutex } from "@repo/core";
 import type { ExecutionContext } from "@repo/platform";
 
@@ -8,12 +11,17 @@ const h = vi.hoisted(() => ({
   exchange: vi.fn(),
   verify: vi.fn(),
   vm: vi.fn(),
+  zones: vi.fn(),
   callback: "https://openship.example",
 }));
+vi.mock("@repo/platform/engine/lib/cloudflare-api", () => ({ cloudflareFetch: h.zones }));
 vi.mock("@repo/adapters", () => ({ Oblien: class { vm = h.vm; } }));
 vi.mock("@repo/db", () => ({
   repos: {
     credential: {
+      recordVerification: async (row: any, verdict: { reason: string }) => {
+        Object.assign(row, { status: "invalid", lastError: verdict.reason });
+      },
       nameTaken: async (org: string, provider: string, _selector: unknown, name: string) =>
         [...h.rows.values()].some(
           (row) => row.organizationId === org && row.provider === provider && row.name === name,
@@ -72,16 +80,19 @@ vi.mock("@repo/platform/engine/modules/credentials/provider-api", () => ({
 import {
   beginConnectionAuthorization,
   completeConnectionAuthorization,
+  connectionAuthorizationAvailable,
   getProviderAccess,
   getConnectionAccess,
+  revokeCloudflareConnection,
 } from "@repo/platform/engine/modules/credentials/connection-authorization";
+import { env } from "@repo/platform/engine/config/env";
 
 const ctx = { organizationId: "org", userId: "user", sessionId: "session" } as ExecutionContext;
 beforeEach(() => {
   h.stores.clear();
   h.rows.clear();
   vi.clearAllMocks();
-  for (const provider of ["RAILWAY", "VERCEL", "OBLIEN"]) {
+  for (const provider of ["RAILWAY", "VERCEL", "OBLIEN", "CLOUDFLARE"]) {
     vi.stubEnv(`OPENSHIP_CONNECTION_${provider}_CLIENT_ID`, "client");
     vi.stubEnv(`OPENSHIP_CONNECTION_${provider}_CLIENT_SECRET`, "client-secret");
   }
@@ -134,6 +145,251 @@ describe("organization platform authorization", () => {
     ).rejects.toMatchObject({ code: "CONNECTION_STATE_EXPIRED" });
     expect(h.exchange).toHaveBeenCalledTimes(1);
   });
+  it("connects a Cloudflare zone reader and refreshes only the selected organization's grant", async () => {
+    const started = await beginConnectionAuthorization(ctx, {
+      provider: "cloudflare",
+      name: "Production zones",
+    });
+    const url = new URL(started.url);
+    expect(url.origin + url.pathname).toBe("https://dash.cloudflare.com/oauth2/auth");
+    expect(url.searchParams.get("scope")).toBe("zone.read offline_access");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    h.exchange.mockResolvedValueOnce({
+      access_token: "first-secret",
+      refresh_token: "rotate-secret",
+      expires_in: 10,
+      scope: "zone.read offline_access",
+    });
+    const row = await completeConnectionAuthorization(ctx, {
+      state: started.state,
+      code: "cloudflare-code",
+    });
+    expect(row.provider).toBe("cloudflare");
+    expect(JSON.stringify(row)).not.toContain("secret");
+    expect(h.zones).toHaveBeenCalledWith("first-secret", "/zones?status=active&per_page=1");
+    expect(h.exchange.mock.calls[0][0].href).toBe("https://dash.cloudflare.com/oauth2/token");
+    expect(new Headers(h.exchange.mock.calls[0][1].headers).get("Authorization")).toBe(
+      "Basic " + Buffer.from("client:client-secret").toString("base64"),
+    );
+    const isCloudflare = (id: string): id is "cloudflare" => id === "cloudflare";
+    await expect(getConnectionAccess("other", row.id, isCloudflare)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    const refreshed = await getConnectionAccess(ctx.organizationId, row.id, isCloudflare);
+    expect(refreshed.secrets.apiToken).toBe("access-secret");
+    expect(new URLSearchParams(h.exchange.mock.calls[1][1].body).get("refresh_token")).toBe(
+      "rotate-secret",
+    );
+  });
+
+  it("revokes a narrowed grant before returning the scope error", async () => {
+    const start = await beginConnectionAuthorization(ctx, {
+      provider: "cloudflare",
+      name: "Zones",
+    });
+    h.exchange.mockResolvedValueOnce({
+      access_token: "access",
+      refresh_token: "refresh",
+      expires_in: 600,
+      scope: "offline_access",
+    });
+    await expect(
+      completeConnectionAuthorization(ctx, { state: start.state, code: "code" }),
+    ).rejects.toMatchObject({ code: "CONNECTION_ACCESS_DENIED" });
+    expect(h.exchange.mock.calls[1][0].pathname).toBe("/oauth2/revoke");
+    expect(new URLSearchParams(h.exchange.mock.calls[1][1].body).get("token")).toBe("refresh");
+    expect(h.rows.size).toBe(0);
+  });
+
+  it("reports unconfirmed revocation if verification and cleanup both fail", async () => {
+    const start = await beginConnectionAuthorization(ctx, {
+      provider: "cloudflare",
+      name: "Zones",
+    });
+    h.zones.mockRejectedValueOnce(new Error("temporarily unavailable"));
+    h.exchange
+      .mockResolvedValueOnce({ access_token: "access", refresh_token: "refresh", expires_in: 60 })
+      .mockRejectedValueOnce(new Error("upstream error"));
+    await expect(
+      completeConnectionAuthorization(ctx, { state: start.state, code: "code" }),
+    ).rejects.toMatchObject({ code: "CONNECTION_REVOCATION_PENDING" });
+  });
+
+  it("records a definitive rejection while keeping transient refresh failures retryable", async () => {
+    const start = await beginConnectionAuthorization(ctx, {
+      provider: "cloudflare",
+      name: "Zones",
+    });
+    h.exchange.mockResolvedValueOnce({
+      access_token: "access",
+      refresh_token: "refresh",
+      expires_in: 10,
+    });
+    const row = await completeConnectionAuthorization(ctx, { state: start.state, code: "code" });
+    const resolve = () =>
+      getConnectionAccess(ctx.organizationId, row.id, (p): p is "cloudflare" => p === "cloudflare");
+    h.exchange.mockRejectedValueOnce(new AppError("Unavailable", 502, "CONNECTION_UNAVAILABLE"));
+    await expect(resolve()).rejects.toMatchObject({ statusCode: 502 });
+    expect(h.rows.get(row.id).status).toBe("active");
+    h.exchange.mockRejectedValueOnce(new AppError("Revoked", 409, "CONNECTION_RECONNECT_REQUIRED"));
+    await expect(resolve()).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.rows.get(row.id).status).toBe("invalid");
+  });
+
+  describe("bundled Cloudflare OAuth registration", () => {
+    const original = {
+      id: publicClient.clientId,
+      mode: env.DEPLOY_MODE,
+      cloud: env.CLOUD_MODE,
+      callback: h.callback,
+    };
+    beforeEach(() => {
+      vi.stubEnv("OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_ID", "");
+      vi.stubEnv("OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_SECRET", "");
+      publicClient.clientId = "public-fixture";
+      env.CLOUD_MODE = false;
+      env.DEPLOY_MODE = "desktop";
+      h.callback = "http://localhost:3001";
+    });
+    afterEach(() => {
+      publicClient.clientId = original.id;
+      env.DEPLOY_MODE = original.mode;
+      env.CLOUD_MODE = original.cloud;
+      h.callback = original.callback;
+      vi.unstubAllEnvs();
+    });
+
+    it.each([false, true])(
+      "binds exchange, refresh and revocation to the initiating client (desktop %s)",
+      async (desktop) => {
+        if (desktop) h.callback = "http://127.0.0.1:32567";
+        expect(connectionAuthorizationAvailable("cloudflare", desktop)).toBe(true);
+        if (desktop) expect(connectionAuthorizationAvailable("cloudflare")).toBe(false);
+        const start = await beginConnectionAuthorization(ctx, {
+          provider: "cloudflare",
+          name: "Domains",
+          desktop,
+        });
+        const params = new URL(start.url).searchParams;
+        expect(params.get("client_id")).toBe("public-fixture");
+        expect(params.get("scope")).toBe("zone.read offline_access");
+        expect(params.get("code_challenge_method")).toBe("S256");
+        expect(params.get("redirect_uri")).toBe(
+          desktop ? publicClient.desktopRedirectUri : publicClient.browserRedirectUri,
+        );
+        expect(start.state.startsWith("desktop.")).toBe(desktop);
+
+        // A release update or operator override may arrive while consent is open.
+        publicClient.clientId = "new-registration";
+        vi.stubEnv("OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_ID", "hosted");
+        vi.stubEnv("OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_SECRET", "hosted-secret");
+        h.exchange.mockResolvedValueOnce({
+          access_token: "initial",
+          refresh_token: "first-refresh",
+          expires_in: 10,
+        });
+        const row = await completeConnectionAuthorization(ctx, {
+          state: start.state,
+          code: "one-time",
+        });
+        const exchange = new URLSearchParams(h.exchange.mock.calls[0][1].body);
+        expect(exchange.get("redirect_uri")).toBe(params.get("redirect_uri"));
+        expect(
+          createHash("sha256").update(exchange.get("code_verifier")!).digest("base64url"),
+        ).toBe(params.get("code_challenge"));
+        expect(row).not.toHaveProperty("secretsEnc");
+        const access = await getConnectionAccess(
+          ctx.organizationId,
+          row.id,
+          (id): id is "cloudflare" => id === "cloudflare",
+        );
+        expect(new URLSearchParams(h.exchange.mock.calls[1][1].body).get("refresh_token")).toBe(
+          "first-refresh",
+        );
+        await revokeCloudflareConnection(
+          access.secrets._refreshToken,
+          access.secrets._oauthPublicClient,
+        );
+        expect(h.exchange.mock.calls[2][0].pathname).toBe("/oauth2/revoke");
+        expect(new URLSearchParams(h.exchange.mock.calls[2][1].body).get("token")).toBe(
+          "refresh-secret",
+        );
+        for (const [, request] of h.exchange.mock.calls) {
+          const form = new URLSearchParams(request.body);
+          expect(form.get("client_id")).toBe("public-fixture");
+          expect(form.has("client_secret")).toBe(false);
+          expect(new Headers(request.headers).has("Authorization")).toBe(false);
+        }
+      },
+    );
+
+    it("requires a release registration and a matching local callback", async () => {
+      publicClient.clientId = "";
+      expect(connectionAuthorizationAvailable("cloudflare")).toBe(false);
+      publicClient.clientId = "public-fixture";
+      h.callback = "http://localhost:3002";
+      const input = { provider: "cloudflare", name: "Domains" } as const;
+      await expect(beginConnectionAuthorization(ctx, input)).rejects.toMatchObject({
+        code: "CONNECTION_OAUTH_UNAVAILABLE",
+      });
+      h.callback = "https://customer.example";
+      expect(connectionAuthorizationAvailable("cloudflare")).toBe(false);
+      await expect(
+        beginConnectionAuthorization(ctx, { ...input, desktop: true }),
+      ).rejects.toMatchObject({ code: "CONNECTION_OAUTH_UNAVAILABLE" });
+      h.callback = "http://localhost:3001";
+      env.CLOUD_MODE = true;
+      expect(connectionAuthorizationAvailable("cloudflare")).toBe(false);
+    });
+
+    it("revokes the public grant when the zone lookup fails before saving", async () => {
+      const start = await beginConnectionAuthorization(ctx, {
+        provider: "cloudflare",
+        name: "Domains",
+      });
+      h.zones.mockRejectedValueOnce(new Error("Zone lookup failed"));
+      await expect(
+        completeConnectionAuthorization(ctx, { state: start.state, code: "one-time" }),
+      ).rejects.toThrow("Zone lookup failed");
+      const [url, request] = h.exchange.mock.calls[1];
+      expect(url.pathname).toBe("/oauth2/revoke");
+      expect(new URLSearchParams(request.body).get("client_id")).toBe("public-fixture");
+      expect(h.rows.size).toBe(0);
+    });
+  });
+
+  it("uses one Cloudflare client for independent connections in two workspaces", async () => {
+    const team = { ...ctx, organizationId: "team" };
+    const grant = { provider: "cloudflare", name: "Production" } as const;
+    const first = await beginConnectionAuthorization(ctx, grant);
+    const second = await beginConnectionAuthorization(team, grant);
+    expect(new URL(first.url).searchParams.get("client_id")).toBe(
+      new URL(second.url).searchParams.get("client_id"),
+    );
+    h.exchange.mockResolvedValueOnce({
+      access_token: "workspace-one",
+      refresh_token: "refresh-one",
+      expires_in: 3600,
+    });
+    const a = await completeConnectionAuthorization(ctx, { state: first.state, code: "one" });
+    h.exchange.mockResolvedValueOnce({
+      access_token: "workspace-two",
+      refresh_token: "refresh-two",
+      expires_in: 3600,
+    });
+    const b = await completeConnectionAuthorization(team, { state: second.state, code: "two" });
+    const accepts = (id: string): id is "cloudflare" => id === "cloudflare";
+    expect((await getConnectionAccess(team.organizationId, b.id, accepts)).secrets.apiToken).toBe(
+      "workspace-two",
+    );
+    expect((await getConnectionAccess(ctx.organizationId, a.id, accepts)).secrets.apiToken).toBe(
+      "workspace-one",
+    );
+    await expect(getConnectionAccess(ctx.organizationId, b.id, accepts)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+  });
+
   it("consumes state even if the token exchange fails ambiguously", async () => {
     const started = await beginConnectionAuthorization(ctx, {
       provider: "railway",
@@ -154,6 +410,21 @@ describe("organization platform authorization", () => {
     const row = await completeConnectionAuthorization(ctx, { state: started.state, code: "code" });
     expect(row.publicFields.teamId).toBe("team-owned");
     expect(h.exchange.mock.calls[0][0].href).toBe("https://api.vercel.com/v2/oauth/access_token");
+  });
+  it("marks an expired Cloudflare grant without a refresh token as invalid", async () => {
+    h.rows.set("expired", {
+      id: "expired",
+      organizationId: "org",
+      provider: "cloudflare",
+      status: "active",
+      publicFields: { authorization: "oauth" },
+      secretsEnc: JSON.stringify({ apiToken: "expired", _authorization: "oauth", _expiresAt: "1" }),
+    });
+    await expect(
+      getConnectionAccess("org", "expired", (p): p is "cloudflare" => p === "cloudflare"),
+    ).rejects.toMatchObject({ code: "CONNECTION_RECONNECT_REQUIRED" });
+    expect(h.rows.get("expired").status).toBe("invalid");
+    expect(h.exchange).not.toHaveBeenCalled();
   });
   it("serializes rotating refresh tokens and never selects another organization's connection", async () => {
     h.rows.set("existing", {

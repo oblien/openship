@@ -2038,6 +2038,16 @@ describe("project routing HTTP/native parity", () => {
 
 describe("provider credential HTTP/native parity", () => {
   const remote = () => new OpenshipClient({ baseUrl: "http://openship.test", organizationId: "org-a", fetch: ((url, init) => app.request(url as string, init)) as typeof fetch });
+  it("forwards explicit Cloudflare revocation confirmation over both transports", async () => {
+    const credential = { ...credentialFixture(), provider: "cloudflare" };
+    h.credentialGet.mockResolvedValue(credential);
+    for (const credentials of [(await native()).credentials, remote().credentials]) {
+      await credentials.remove(credential.id);
+      expect(h.credentialRemove).toHaveBeenLastCalledWith("org-a", credential.id, false);
+      await credentials.remove(credential.id, { revokedInCloudflare: "confirmed" });
+      expect(h.credentialRemove).toHaveBeenLastCalledWith("org-a", credential.id, true);
+    }
+  });
   it("offers GitLab connections without controller CLI access in Cloud over both transports", async () => {
     h.env.CLOUD_MODE = true;
     for (const credentials of [(await native()).credentials, remote().credentials]) {

@@ -46,6 +46,7 @@ export const credentialsApi = {
   list: () => api.get<{ data: Credential[] }>(endpoints.credentials.list),
 
   create: (input: {
+    dnsAccess?: "discovery";
     provider: string;
     name: string;
     selector?: string | null;
@@ -64,7 +65,11 @@ export const credentialsApi = {
     input: { name?: string; selector?: string | null; values?: Record<string, string> },
   ) => api.patch<{ data: Credential }>(endpoints.credentials.byId(id), input),
 
-  remove: (id: string) => api.delete<{ success: boolean }>(endpoints.credentials.byId(id)),
+  remove: (id: string, confirmed = false) =>
+    api.delete<{ success: boolean }>(
+      endpoints.credentials.byId(id),
+      confirmed ? { params: { revokedInCloudflare: "confirmed" } } : undefined,
+    ),
 
   /** Re-check with the provider and record the verdict (so "invalid" becomes visible). */
   verify: (id: string) => api.post<{ data: Credential }>(endpoints.credentials.verify(id), {}),

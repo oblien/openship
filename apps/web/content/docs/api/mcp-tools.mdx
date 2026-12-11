@@ -5,7 +5,7 @@ description: Generated tool descriptions, API mappings, availability, and intent
 
 This catalog is generated from the route metadata used by MCP discovery. Run `tools/list` against your instance for its current input schemas and the tools available to your credential. See [MCP setup](/docs/mcp), [protocol and arguments](/docs/api/mcp), and the [cluster/scaling workflow](/docs/guides/mcp-clusters-and-scaling).
 
-The current API has **600 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
+The current API has **601 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
 
 ## Tools
 
@@ -234,6 +234,7 @@ The current API has **600 unique tools**. Permission tags below describe the rou
 | `delete_dns_ingress_by_id`<br />`DELETE /api/dns/ingress/:id` | Disconnect a public ingress binding, removing only its owned hostnames and connector. | `settings:admin` |
 | `get_dns_credentials`<br />`GET /api/dns/credentials` | List connected DNS provider credentials for the org. | `settings:read` |
 | `get_dns_credentials_by_id`<br />`GET /api/dns/credentials/:id` | Get one connected DNS provider credential. | `settings:read` |
+| `get_dns_credentials_by_id_zones`<br />`GET /api/dns/credentials/:id/zones` | List active DNS zones visible to a Cloudflare connection. | `settings:read` |
 | `get_dns_ingress`<br />`GET /api/dns/ingress` | List public ingress connections on connected self-hosted servers. | `settings:read` |
 | `get_dns_ingress_domains_by_id`<br />`GET /api/dns/ingress/domains/:id` | Get a domain's persisted tunnel, DNS and Access setup status. | `settings:read` |
 | `get_dns_providers`<br />`GET /api/dns/providers` | List supported DNS providers and the token scopes they need. | `settings:read` |

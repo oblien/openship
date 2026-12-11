@@ -41,5 +41,23 @@
     "createToken": "API トークンを作成",
     "adminRequired": "DNS プロバイダーの接続にはオーナーまたは管理者の権限が必要です。レコードは手動でも追加できます。",
     "loadFailed": "DNS 接続を読み込めませんでした。再試行してください。"
+  },
+  "zonePicker": {
+    "chooseDomain": "ドメインを選択",
+    "consent": "OpenShip に Cloudflare ゾーンの一覧表示を許可します。",
+    "title": "Cloudflare ドメインを選択",
+    "zone": "ドメイン",
+    "hostname": "ホスト名",
+    "label": "サブドメイン（任意）",
+    "use": "このホスト名を使用",
+    "empty": "利用可能なアクティブゾーンはありません。",
+    "loadFailed": "Cloudflare ドメインを読み込めませんでした。",
+    "discovery": "ゾーンの参照のみ",
+    "management": "DNS 管理",
+    "tokenHelp": "参照するゾーンの Zone Read 権限を持つトークンを使用してください。",
+    "adminRequired": "所有者または管理者が Cloudflare に接続できます。ホスト名を手動で入力することもできます。",
+    "invalid": "app や api.dev などの有効なサブドメインを入力してください。",
+    "selectConnection": "接続を選択するとドメインが表示されます。",
+    "revoked": "Cloudflare でアクセス許可を取り消しました。ローカル接続を削除します。"
   }
 }

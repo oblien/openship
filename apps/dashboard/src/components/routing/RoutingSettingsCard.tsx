@@ -8,7 +8,9 @@ import { domainsApi } from "@/lib/api";
 import { usePlatform } from "@/context/PlatformContext";
 import { useModal } from "@/context/ModalContext";
 import { CustomSelect } from "@/components/ui/CustomSelect";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CloudflareZonePicker } from "@/components/domains/CloudflareZonePicker";
 import DnsConfiguration from "@/app/(dashboard)/(deployment)/deploy/[slug]/components/DnsConfiguration";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { normalizeSubdomain, normalizeSubdomainInput } from "@/utils/subdomain";
@@ -102,7 +104,7 @@ export function RoutingSettingsCard({
   const { t } = useI18n();
   const w = t.widgets.routing.settingsCard;
   const portListId = useId();
-  const { showModal } = useModal();
+  const { showModal, hideModal } = useModal();
   const [dnsRecords, setDnsRecords] = useState<DnsRecord[]>([]);
   const [dnsMode, setDnsMode] = useState<"cloud" | "selfhosted" | "external">("cloud");
   const [loadingRecords, setLoadingRecords] = useState(false);
@@ -213,6 +215,27 @@ export function RoutingSettingsCard({
   const cleanCustomHost = (value: string) => {
     const lowered = value.toLowerCase();
     return stripWww ? lowered.replace(/^www\./, "") : lowered;
+  };
+
+  const openCloudflareZones = () => {
+    const id = showModal({
+      width: "100%",
+      maxWidth: "520px",
+      closable: false,
+      showCloseButton: false,
+      customContent: (
+        <CloudflareZonePicker
+          hostname={saveMode === "explicit" ? draftCustomDomain : customDomain}
+          onClose={() => hideModal(id)}
+          onChoose={(hostname) => {
+            const next = cleanCustomHost(hostname);
+            setDraftCustomDomain(next);
+            void onCustomDomainChange(next);
+            hideModal(id);
+          }}
+        />
+      ),
+    });
   };
 
   const commitCustomDomain = () => {
@@ -457,6 +480,16 @@ export function RoutingSettingsCard({
                   "checking…" loading state was dropped: it flashed on every
                   keystroke and jittered the card height. DNS isn't required up
                   front (verified later at preflight / in domain settings). */}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={disabled}
+                onClick={openCloudflareZones}
+              >
+                <UiIcon name="globe" aria-hidden="true" />
+                {t.autoDns.zonePicker.chooseDomain}
+              </Button>
               {(saveMode === "explicit" ? draftCustomDomain : customDomain).trim().startsWith("*.") && (
                 <p className="text-sm leading-relaxed text-muted-foreground">{dnsMode === "selfhosted"
                   ? t.projectSettings.domains.wildcard.notice

@@ -19,6 +19,7 @@ export const dnsDependencies: DnsDependencies = {
     getDomainIngress: ingress.getDomain,
     setDomainIngress: ingress.setDomain,
     listProviders: async () => describeDnsProviders(),
+    listCredentialZones: (ctx, id) => service.listCredentialZones(ctx.organizationId, id),
     listCredentials: (ctx) => service.listCredentials(ctx.organizationId),
     async getCredential(ctx, id) {
       const credential = await service.getCredential(ctx.organizationId, id);

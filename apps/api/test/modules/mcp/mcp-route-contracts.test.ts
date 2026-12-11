@@ -133,6 +133,7 @@ describe("MCP route input and transport contracts", () => {
     for (const [name, args] of [
       ["get_analytics", {}],
       ["get_analytics", { query: { projectId: "" } }],
+      ["post_domains_by_id_dns_apply", { id: "domain-a", body: { serverId: "server-a" } }],
       ["delete_system_compute_clusters_by_id_runtime", { id: "cluster-a" }],
       ["post_projects_by_id_cluster_scale", { id: "project-a", body: { replicas: 3 } }],
       [
@@ -152,6 +153,21 @@ describe("MCP route input and transport contracts", () => {
     expect(forwarding.fetch).not.toHaveBeenCalled();
     expect(tool("get_analytics").inputSchema.required).toContain("query");
     expect(tool("post_projects_by_id_cluster_scale").inputSchema.required).toContain("body");
+  });
+
+  it("forwards the reviewed DNS plan and server together in the apply body", async () => {
+    const body = { planId: "review-a", serverId: "server-a" };
+    forwarding.fetch.mockResolvedValueOnce(new Response("{}"));
+    const result = await dispatchTool(
+      tool("post_domains_by_id_dns_apply"),
+      { id: "domain-a", body },
+      "test-token",
+      origin,
+    );
+    expect(result.ok).toBe(true);
+    const request = forwarding.fetch.mock.lastCall![0] as Request;
+    expect(await request.json()).toEqual(body);
+    expect(new URL(request.url).search).toBe("");
   });
 
   it("sends an empty JSON object for an omitted all-optional input", async () => {
@@ -199,7 +215,6 @@ describe("MCP route input and transport contracts", () => {
     ["post_domains_by_id_verify", { id: "domain-a", query: { force: true } }],
     ["get_domains_by_id_records", { id: "domain-a", query: { serverId: "server-a" } }],
     ["get_domains_by_id_dns_plan", { id: "domain-a", query: { serverId: "server-a" } }],
-    ["post_domains_by_id_dns_apply", { id: "domain-a", query: { serverId: "server-a" } }],
     [
       "get_projects_by_id_webhook_deliveries",
       { id: "project-a", query: { limit: 5, cursor: "page-two" } },

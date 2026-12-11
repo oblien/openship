@@ -41,5 +41,23 @@
     "createToken": "API belirteci oluştur",
     "adminRequired": "DNS sağlayıcısını bir sahip veya yönetici bağlamalıdır. Kayıtları yine de manuel olarak ekleyebilirsiniz.",
     "loadFailed": "DNS bağlantıları yüklenemedi. Lütfen tekrar deneyin."
+  },
+  "zonePicker": {
+    "chooseDomain": "Alan adı seç",
+    "consent": "Cloudflare bölgelerinizi listelemesi için OpenShip’e izin verin.",
+    "title": "Cloudflare alan adı seç",
+    "zone": "Alan Adı",
+    "hostname": "Ana makine adı",
+    "label": "Alt alan adı (isteğe bağlı)",
+    "use": "Ana makine adını kullan",
+    "empty": "Etkin bölge yok.",
+    "loadFailed": "Cloudflare alan adları yüklenemedi.",
+    "discovery": "Yalnızca bölge listeleme",
+    "management": "DNS yönetimi",
+    "tokenHelp": "Görüntülemek istediğiniz bölgeler için Zone Read izni olan bir belirteç kullanın.",
+    "adminRequired": "Cloudflare bağlantısını sahip veya yönetici kurabilir. Ana makine adını elle de girebilirsiniz.",
+    "invalid": "app veya api.dev gibi geçerli bir alt alan adı girin.",
+    "selectConnection": "Alan adlarını görmek için bir bağlantı seçin.",
+    "revoked": "Cloudflare erişim iznini iptal ettim. Yerel bağlantıyı kaldır."
   }
 }

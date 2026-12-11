@@ -86,7 +86,7 @@ import type { AdoptedCert, CloudInfraProvider, ManualCert } from "@repo/adapters
 // routes file mounts the HTTP route table as a side effect of importing a service.
 import {
   planRecords,
-  provisionRecords,
+  applyReviewedRecords,
   releaseRecords,
   type DnsPlanResult,
   type DnsProvisionResult,
@@ -601,7 +601,11 @@ export async function planDomainDns(
   targetServerId?: string,
 ): Promise<DnsPlanResult> {
   const { hostname, inputs } = await desiredDnsInputs(ctx, domainId, targetServerId);
-  return planRecords(ctx.organizationId, hostname, inputs);
+  return planRecords(ctx.organizationId, hostname, inputs, {
+    domainId,
+    userId: ctx.userId,
+    serverId: targetServerId,
+  });
 }
 
 /**
@@ -616,6 +620,7 @@ export async function planDomainDns(
 export async function applyDomainDns(
   ctx: RequestContext,
   domainId: string,
+  planId: string,
   targetServerId?: string,
 ): Promise<DnsProvisionResult> {
   const { hostname, inputs } = await desiredDnsInputs(ctx, domainId, targetServerId);
@@ -627,7 +632,13 @@ export async function applyDomainDns(
     });
     await requireOrganizationAdmin(ctx);
   }
-  return provisionRecords(ctx.organizationId, hostname, inputs);
+  return applyReviewedRecords(
+    ctx.organizationId,
+    hostname,
+    inputs,
+    { domainId, userId: ctx.userId, serverId: targetServerId },
+    planId,
+  );
 }
 
 /**

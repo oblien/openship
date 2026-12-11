@@ -107,10 +107,13 @@ export const domainsApi = {
 
   /** Write this domain's records through the connected provider, on press.
    *  Atomic per record — in-sync records are skipped, conflicts refused. */
-  dnsApply: (domainId: string, serverId?: string) =>
-    api.post<{ data: DnsProvisionResult }>(endpoints.domains.dnsApply(domainId), undefined, {
-      params: { serverId },
-    }),
+  dnsApply: async (domainId: string, planId: string | undefined, serverId?: string) => {
+    if (!planId) throw new Error("Refresh the DNS preview before applying.");
+    return api.post<{ data: DnsProvisionResult }>(endpoints.domains.dnsApply(domainId), {
+      planId,
+      serverId,
+    });
+  },
 
   /**
    * Recheck SSL: read-only verification that the Let's Encrypt cert is actually

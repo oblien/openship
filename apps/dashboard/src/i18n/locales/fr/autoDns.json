@@ -41,5 +41,23 @@
     "createToken": "Créer un jeton API",
     "adminRequired": "Un propriétaire ou administrateur doit connecter le fournisseur DNS. Vous pouvez toujours ajouter les enregistrements manuellement.",
     "loadFailed": "Impossible de charger les connexions DNS. Réessayez."
+  },
+  "zonePicker": {
+    "chooseDomain": "Choisir un domaine",
+    "consent": "Autorisez OpenShip à lister vos zones Cloudflare.",
+    "title": "Choisir un domaine Cloudflare",
+    "zone": "Domaine",
+    "hostname": "Nom d’hôte",
+    "label": "Sous-domaine (facultatif)",
+    "use": "Utiliser ce nom d’hôte",
+    "empty": "Aucune zone active disponible.",
+    "loadFailed": "Impossible de charger les domaines Cloudflare.",
+    "discovery": "Consultation des zones",
+    "management": "Gestion DNS",
+    "tokenHelp": "Utilisez un jeton avec Zone Read pour les zones à consulter.",
+    "adminRequired": "Un propriétaire ou un administrateur peut connecter Cloudflare. Vous pouvez aussi saisir le nom d’hôte.",
+    "invalid": "Saisissez un sous-domaine valide, par exemple app ou api.dev.",
+    "selectConnection": "Sélectionnez une connexion pour afficher ses domaines.",
+    "revoked": "J’ai révoqué cet accès dans Cloudflare. Supprimer la connexion locale."
   }
 }

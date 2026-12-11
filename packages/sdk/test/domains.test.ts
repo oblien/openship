@@ -24,11 +24,14 @@ describe("domain and DNS remote transport", () => {
     fetcher.mockImplementation(async () => Response.json({ error: "Login required" }, { status: 401 }));
     await expect(client.domains.verify("domain/a")).rejects.toMatchObject({ status: 401 });
   });
-  it("keeps DNS target selection in the bodyless apply query and masks credential responses", async () => {
+  it("sends the reviewed DNS plan and target in the apply body and masks credential responses", async () => {
     const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       if (String(url).includes("/dns/apply")) {
-        expect(String(url)).toBe("https://ship.test/api/domains/domain%2Fa/dns/apply?serverId=server%2Fa");
-        expect(init?.body).toBeUndefined();
+        expect(String(url)).toBe("https://ship.test/api/domains/domain%2Fa/dns/apply");
+        expect(JSON.parse(String(init?.body))).toEqual({
+          serverId: "server/a",
+          planId: "review-1",
+        });
         return Response.json({ data: { provisioned: true, records: [] } });
       }
       expect(String(url)).toBe("https://ship.test/api/dns/credentials/dns%2Fa");
@@ -36,7 +39,7 @@ describe("domain and DNS remote transport", () => {
       return Response.json({ data: dnsCredentialFixture("dns/a") });
     });
     const client = new OpenshipClient({ baseUrl: "https://ship.test", fetch: fetcher });
-    await client.domains.dnsApply("domain/a", { serverId: "server/a" });
+    await client.domains.dnsApply("domain/a", { serverId: "server/a", planId: "review-1" });
     expect(await client.dns.getCredential("dns/a")).toEqual(dnsCredentialFixture("dns/a"));
   });
   it("validates singleton input before sending and rejects credential leaks in remote responses", async () => {

@@ -64,6 +64,12 @@ export function createRemoteDnsOperations(http: HttpClient): DnsOperations {
     },
     listProviders: { method: "GET", path: () => "/dns/providers", envelope: "data" },
     listCredentials: { method: "GET", path: () => "/dns/credentials", envelope: "data" },
+    listCredentialZones: {
+      method: "GET",
+      path: (id) => `/dns/credentials/${encodeURIComponent(id as string)}/zones`,
+      inputLocation: "path",
+      envelope: "data",
+    },
     getCredential: {
       method: "GET",
       path: (id) => `/dns/credentials/${encodeURIComponent(id as string)}`,

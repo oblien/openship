@@ -1,3 +1,4 @@
+import { cloudflareDiscoveryOnly } from "@repo/core";
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import {
@@ -116,6 +117,13 @@ export function ConnectionAccountRow({
             />
           ) : (
             <AccountIdentity account={row} detail />
+          )}
+          {row.provider === "cloudflare" && (
+            <p className="text-xs text-muted-foreground">
+              {cloudflareDiscoveryOnly(row.provider, row.publicFields)
+                ? t.autoDns.zonePicker.discovery
+                : t.autoDns.zonePicker.management}
+            </p>
           )}
           {!git && verificationDetails}
         </div>
@@ -273,13 +281,19 @@ function DisconnectAccountDialog({
   const { t } = useI18n();
   const titleId = useId();
   const descriptionId = useId();
+  const [confirmed, setConfirmed] = useState(false);
   const mutation = useScopedMutation();
   const dismiss = () => {
     if (!mutation.busy) onClose();
   };
   const { dialog, onKeyDown } = useDialogFocus(dismiss);
   async function disconnect() {
-    if (await mutation.execute(() => credentialsApi.remove(account.id))) onRemoved();
+    if (
+      await mutation.execute(() =>
+        confirmed ? credentialsApi.remove(account.id, true) : credentialsApi.remove(account.id),
+      )
+    )
+      onRemoved();
   }
   return (
     <Modal
@@ -319,6 +333,18 @@ function DisconnectAccountDialog({
             {mutation.error}
           </p>
         )}
+        {(mutation.error || confirmed) &&
+          account.provider === "cloudflare" &&
+          account.publicFields.authorization === "oauth" && (
+            <label className="mt-3 flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                onChange={(event) => setConfirmed(event.target.checked)}
+              />
+              {t.autoDns.zonePicker.revoked}
+            </label>
+          )}
         <div className="mt-5 flex justify-end gap-2">
           <Button
             type="button"

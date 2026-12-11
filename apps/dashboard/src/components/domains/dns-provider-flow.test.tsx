@@ -65,6 +65,7 @@ function plan(id: string, inSync = false) {
   return h.connected
     ? {
         status: "matched",
+        planId: `review-${id}`,
         provider: "cloudflare",
         zoneName: "example.com",
         records: [
@@ -265,7 +266,11 @@ describe("in-context DNS connection", () => {
     expect(h.dnsApply).not.toHaveBeenCalled();
     expect(h.deploy).not.toHaveBeenCalled();
     await click("Auto-configure DNS");
-    expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith("dom-api", "server-selected");
+    expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(
+      "dom-api",
+      "review-dom-api",
+      "server-selected",
+    );
     expect(document.body.textContent).toContain("All records in place");
     await click("Deploy");
     expect(h.deploy).toHaveBeenCalledOnce();
