@@ -32,6 +32,7 @@ import { MailPlanChange, useMailPlanChange } from "./MailPlanChange";
 
 type EmailPlansProps = {
   changeTarget?: string;
+  aboveDomainLimit?: number;
   requestedStorage?: number;
   requestedPlan?: string | null;
   requestedProduct?: MailProduct;
@@ -39,6 +40,7 @@ type EmailPlansProps = {
 
 export function EmailPlans({
   changeTarget,
+  aboveDomainLimit,
   requestedPlan,
   requestedProduct,
   requestedStorage,
@@ -48,6 +50,7 @@ export function EmailPlans({
     <EmailPlanCatalog
       key={[scope, changeTarget, requestedProduct, requestedPlan, requestedStorage].join(":")}
       changeTarget={changeTarget}
+      aboveDomainLimit={aboveDomainLimit}
       requestedStorage={requestedStorage}
       requestedPlan={requestedPlan}
       requestedProduct={requestedProduct}
@@ -55,22 +58,27 @@ export function EmailPlans({
   );
 }
 
+const accountMailPlans = () => managedMailApi.summary(undefined, "plans");
+
 function EmailPlanCatalog({
   changeTarget,
+  aboveDomainLimit,
   requestedPlan,
   requestedProduct,
   requestedStorage,
 }: EmailPlansProps) {
   const { t, locale } = useI18n();
   const c = t.emails.cloudClient;
-  const account = useScopedResource(managedMailApi.summary);
+  const upgradingDomains = aboveDomainLimit !== undefined;
+  const account = useScopedResource(upgradingDomains ? accountMailPlans : managedMailApi.summary);
   const catalog = useCloudPlans();
   const mutation = useScopedMutation();
   const setPurchaseBusy = useOptionalCloudPurchase()?.setBusy;
   const [selection, setMode] = useState<MailProduct>();
   const data = account.data;
   const mail = catalog.payload?.mail;
-  const tiers = mail?.tiers ?? [];
+  const tiers = (mail?.tiers ?? []).filter(tier => aboveDomainLimit === undefined ||
+    (tier.checkoutPlan && tier.domains > aboveDomainLimit));
   const service =
     changeTarget && changeTarget !== "account"
       ? data?.services?.find((s) => s.id === changeTarget && s.plan && !s.pendingCheckout)
@@ -95,7 +103,7 @@ function EmailPlanCatalog({
   const titleId = useId();
   const reviewing = tiers.find((item) => item.checkoutPlan && item.id === review?.plan);
   const pendingOrder = data?.services?.find((item) => item.pendingCheckout);
-  useSidebarCollapseRequest(tiers.length >= 3);
+  useSidebarCollapseRequest(!upgradingDomains && tiers.length >= 3);
   const checkoutDisabled = data?.checkoutEnabled === false || !!data?.billingUnavailable;
   const dedicatedPurchaseClosed = (data?.dedicatedEnrollmentEnabled ?? data?.hostedEnrollmentEnabled) === false;
   const showReview = !!(
@@ -156,7 +164,7 @@ function EmailPlanCatalog({
   }
   return (
     <section id="email-plans" className="@container/pricing min-w-0 space-y-5">
-      {changeTarget && (
+      {changeTarget && !upgradingDomains && (
         <header className="space-y-3">
           <Link
             href={mailDashboardHref(changeTarget === "account" ? undefined : changeTarget, getActiveOrganizationId(), subscriptionProduct)}
@@ -177,7 +185,7 @@ function EmailPlanCatalog({
       )}
       {changeTarget && data && !validTarget && <p role="alert">{t.billing.plansRoute.loadError}</p>}
       {target && <MailPlanChange change={change} />}
-      {!changeTarget && mail?.products && (
+      {!upgradingDomains && !changeTarget && mail?.products && (
         <div className="grid gap-3 @2xl/pricing:grid-cols-3" role="group" aria-label={c.plans}>
           {MAIL_PRODUCTS.map((product) => (
             <OptionCard
@@ -245,7 +253,10 @@ function EmailPlanCatalog({
           </Button>
         </p>
       )}
-      {!(mode === "dedicated" && !baseStorage) && (
+      {upgradingDomains && mail && !tiers.length && (
+        <Button asChild><Link href="/support?new=1&topic=billing">{t.billing.checkout.support}</Link></Button>
+      )}
+      {tiers.length > 0 && !(mode === "dedicated" && !baseStorage) && (
         <PricingCardGrid count={tiers.length}>
           {tiers.map((tier) => {
             const plan = tier.checkoutPlan;

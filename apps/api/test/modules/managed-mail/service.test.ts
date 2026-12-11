@@ -957,7 +957,7 @@ it.each([
   const limits = { recipients, dailyRecipients, mailboxes, storageMB: mailboxes * 1024, domains: 1 };
   expect(presentCloudPlans().plans.find(plan => plan.id === tier)?.includedMail).toEqual(limits);
   expect(await (await call(owner, "/managed")).json()).toMatchObject({
-    plan: "included", limits: { recipients, mailboxes, storageMB: limits.storageMB, domains: 1 },
+    plan: "included", sendingDomainLimit: 1, limits: { recipients, mailboxes, storageMB: limits.storageMB, domains: 1 },
   });
   expect(await (await call(other, "/managed")).json()).toMatchObject({ plan: null });
   const ns = sendingNamespace(org);
@@ -967,6 +967,12 @@ it.each([
   h.mail.domains.add.mockResolvedValue({ id: "sender", domain: "customer.example" });
   expect((await call(owner, "/sending/domains", { domain: "customer.example" })).status).toBe(200);
   expect(h.mail.tenants.updatePolicy).toHaveBeenCalledWith(ns, expect.objectContaining({ period: recipients, daily: dailyRecipients, domains: 1 }));
+  h.mail.domains.list.mockResolvedValue({ data: [{ id: "sender", domain: "customer.example" }], nextCursor: null });
+  const refused = await call(owner, "/sending/domains", { domain: "second.example" });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ code: "MAIL_SENDING_DOMAIN_LIMIT" });
+  expect(h.mail.domains.add).toHaveBeenCalledTimes(1);
+  expect(await repos.managedMail.senderByDomain(org, "second.example")).toBeUndefined();
   h.provider.getEntitlement.mockResolvedValue({ ...entitlement, computeCovered: false });
   expect(await (await call(owner, "/managed")).json()).toMatchObject({ plan: null });
 });

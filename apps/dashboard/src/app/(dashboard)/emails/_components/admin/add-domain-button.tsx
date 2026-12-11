@@ -339,7 +339,9 @@ function CreateDomainForm({
             if (managed && !review) {
               let identity = selectedSender;
               if (withSending && !identity) {
-                identity = await sendingApi.domain(hostname);
+                const created = await sendingApi.domain(hostname);
+                if (!created) return;
+                identity = created;
                 if (!mounted.current) return;
                 if (organization !== getActiveOrganizationId()) return onCancel?.();
                 setSender(identity);

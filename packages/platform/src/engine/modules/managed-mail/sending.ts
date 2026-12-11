@@ -250,7 +250,7 @@ export async function prepareSendingDomain(owner: SendingOwner, domain: string) 
       const assigned = new Map(bindings.map(row => [row.domain, row.serviceId]));
       const names = new Set(all.filter(item => (assigned.get(item.domain) ?? null) === (owner.serviceId ?? null)).map(item => item.domain));
       for (const row of bindings) if (!row.released && !row.providerId && row.serviceId === (owner.serviceId ?? null)) names.add(row.domain);
-      if (names.size >= limit) throw new AppError("This plan has reached its sending domain limit.", 409);
+      if (names.size >= limit) throw new AppError("This plan has reached its sending domain limit.", 409, "MAIL_SENDING_DOMAIN_LIMIT");
     }
     // Persist ownership before the provider call so even a lost response cannot leak a domain.
     await repos.managedMail.reserveSender({ organizationId: owner.org, serviceId: owner.serviceId, domain });

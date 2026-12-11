@@ -17,6 +17,8 @@
     "confirm": "Revoke “{label}” for {email}? The app using this password will stop sending."
   },
   "cloudClient": {
+    "addMoreSendingDomains": "Add more sending domains",
+    "sendingDomainsFull": "All sending domain slots on this mail plan are in use.",
     "enableApiRelay": "Enable API relay",
     "disableApiRelay": "Disable API relay",
     "apiRelayHint": "Send text and HTML from mail apps through the OpenShip API. Attachments require a separate SMTP transport.",

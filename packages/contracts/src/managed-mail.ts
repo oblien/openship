@@ -136,6 +136,8 @@ export interface ManagedMailSummary {
   hasBillingAccount?: boolean;
   sendingConfigured?: boolean;
   sendingAllowance?: number;
+  /** The sender entitlement can differ from the mailbox domain allowance. */
+  sendingDomainLimit?: number;
   pendingPlan?: PaidMailPlan;
   pendingProduct?: MailProduct;
   product?: MailProduct;
