@@ -136,6 +136,8 @@ export interface ManagedMailSummary {
   hasBillingAccount?: boolean;
   sendingConfigured?: boolean;
   sendingAllowance?: number;
+  /** The sender entitlement can differ from the mailbox domain allowance. */
+  sendingDomainLimit?: number;
   pendingPlan?: PaidMailPlan;
   pendingProduct?: MailProduct;
   product?: MailProduct;
@@ -204,6 +206,7 @@ export interface MailboxSmtpSettings {
 }
 
 export interface MailboxSmtpPasswords {
+  mailboxLogin?: MailboxSmtpSettings;
   settings: MailboxSmtpSettings;
   unavailable: "mail-server" | "verify-domain" | "inactive" | null;
   passwords: Array<{ id: string; label: string }>;

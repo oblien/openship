@@ -957,7 +957,7 @@ it.each([
   const limits = { recipients, dailyRecipients, mailboxes, storageMB: mailboxes * 1024, domains: 1 };
   expect(presentCloudPlans().plans.find(plan => plan.id === tier)?.includedMail).toEqual(limits);
   expect(await (await call(owner, "/managed")).json()).toMatchObject({
-    plan: "included", limits: { recipients, mailboxes, storageMB: limits.storageMB, domains: 1 },
+    plan: "included", sendingDomainLimit: 1, limits: { recipients, mailboxes, storageMB: limits.storageMB, domains: 1 },
   });
   expect(await (await call(other, "/managed")).json()).toMatchObject({ plan: null });
   const ns = sendingNamespace(org);
@@ -967,6 +967,12 @@ it.each([
   h.mail.domains.add.mockResolvedValue({ id: "sender", domain: "customer.example" });
   expect((await call(owner, "/sending/domains", { domain: "customer.example" })).status).toBe(200);
   expect(h.mail.tenants.updatePolicy).toHaveBeenCalledWith(ns, expect.objectContaining({ period: recipients, daily: dailyRecipients, domains: 1 }));
+  h.mail.domains.list.mockResolvedValue({ data: [{ id: "sender", domain: "customer.example" }], nextCursor: null });
+  const refused = await call(owner, "/sending/domains", { domain: "second.example" });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ code: "MAIL_SENDING_DOMAIN_LIMIT" });
+  expect(h.mail.domains.add).toHaveBeenCalledTimes(1);
+  expect(await repos.managedMail.senderByDomain(org, "second.example")).toBeUndefined();
   h.provider.getEntitlement.mockResolvedValue({ ...entitlement, computeCovered: false });
   expect(await (await call(owner, "/managed")).json()).toMatchObject({ plan: null });
 });
@@ -2738,14 +2744,39 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   expect(h.mail.messages.send.mock.calls.every(([ns]) => ns === namespace)).toBe(true);
 });
 
-it("issues and retires exact-address SMTP credentials through the hosted mailbox routes", async () => {
-  async function signIn() {
-    const user = await seedOwner();
-    const token = crypto.randomUUID();
-    await db.insert(schema.session).values({ id: crypto.randomUUID(), token, userId: user.userId,
-      activeOrganizationId: user.orgId, expiresAt: new Date(Date.now() + 3600000) });
-    return { ...user, auth: { Authorization: "Bearer " + token } };
+async function signIn(opts?: Parameters<typeof seedOwner>[0]) {
+  const user = await seedOwner(opts);
+  const token = crypto.randomUUID();
+  await db.insert(schema.session).values({
+    id: crypto.randomUUID(), token, userId: user.userId,
+    activeOrganizationId: user.orgId, expiresAt: new Date(Date.now() + 3600000),
+  });
+  return { ...user, auth: { Authorization: "Bearer " + token } };
+}
+
+it("forwards mailbox password operations through the signed-in workspace's Cloud link", async () => {
+  h.cloud = false;
+  const owner = await signIn({ instanceAdmin: true });
+  await repos.settings.setCloudSession(owner.userId, "linked-session-fixture");
+  const path = "/managed/services/managed-mail-linked/mailboxes/alex%40team.test/smtp-passwords";
+  h.forward.mockResolvedValue({ passwords: [] });
+  for (const [method, suffix, body] of [
+    ["GET", "", undefined], ["POST", "", { label: "Outlook" }], ["DELETE", "/device", undefined],
+  ] as const) {
+    const result = await call(owner, path + suffix + "?serviceId=other", body, method);
+    expect(result.status, await result.clone().text()).toBe(200);
+    expect(result.headers.get("cache-control")).toBe("no-store");
+    expect(h.forward).toHaveBeenLastCalledWith(owner.orgId, "/api/mail" + path + suffix, {
+      method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    }, { organizationId: owner.orgId });
   }
+  const pat = { ...owner, auth: { Authorization: "Bearer " + owner.token } };
+  expect((await call(pat, path, { label: "device" })).status).toBe(403);
+  expect(h.forward).toHaveBeenCalledTimes(3);
+  expect(h.mail.keys.create).not.toHaveBeenCalled();
+});
+
+it("issues and retires exact-address SMTP credentials through the hosted mailbox routes", async () => {
   const owner = await signIn();
   const other = await signIn();
   const org = owner.orgId;
@@ -2806,6 +2837,22 @@ it("issues and retires exact-address SMTP credentials through the hosted mailbox
   for (const [method, suffix, input] of [["GET", "", undefined], ["POST", "", { label: "new" }], ["DELETE", "/device", undefined]] as const) {
     expect([403, 404]).toContain((await call(other, path + suffix, input, method)).status);
   }
+  // A billing admin in a different workspace also administers this server.
+  // Those grants must never combine to authorize a password operation.
+  await db.insert(schema.member).values({
+    id: crypto.randomUUID(), organizationId: org, userId: other.userId, role: "restricted", createdAt: new Date(),
+  });
+  await repos.resourceGrant.upsert({
+    organizationId: org, userId: other.userId, resourceType: "mail_server", resourceId: id,
+    permissions: ["admin"], grantedByUserId: owner.userId,
+  });
+  const workerCalls = worker.mock.calls.length;
+  for (const [method, suffix, body] of [
+    ["GET", "", undefined], ["POST", "", { label: "device" }], ["DELETE", "/device", undefined],
+  ] as const) {
+    expect((await call(other, path + suffix, body, method)).status).toBe(404);
+  }
+  expect(worker).toHaveBeenCalledTimes(workerCalls);
   // A session can belong to this workspace and still lack either permission.
   for (const grant of [
     { resourceType: "mail_server" as const, resourceId: id },
@@ -2839,7 +2886,10 @@ it("issues and retires exact-address SMTP credentials through the hosted mailbox
   expect((await call(owner, boxPath, undefined, "DELETE")).status).toBe(409);
   expect((await call(owner, "/admin/" + id + "/domains/" + domain + "?cascade=true", undefined, "DELETE")).status).toBe(409);
   await repos.managedMail.updateAccount(org, { sendingBaseline: { at: new Date().toISOString(), month: 0, pending: 0, day: 0 } });
-  expect((await (await call(owner, path)).json()).unavailable).toBe("mail-server");
+  expect(await (await call(owner, path)).json()).toMatchObject({
+    unavailable: "mail-server",
+    mailboxLogin: { host: engine.hostname, port: 587, security: "STARTTLS required", username: email, from: email },
+  });
   expect((await call(owner, path, { label: "over-budget" })).status).toBe(409);
   expect(h.mail.keys.create).toHaveBeenCalledTimes(1);
   expect((await call(owner, path + "/device", undefined, "DELETE")).status).toBe(200);

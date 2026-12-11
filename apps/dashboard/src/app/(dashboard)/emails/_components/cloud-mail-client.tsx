@@ -344,7 +344,7 @@ function CloudMailService({ organizationId, instanceHref }: {
   }} />);
   const sendingServiceId = service?.id ?? (dedicatedSetup && pendingReservedPlan ? "reservation" : undefined);
   return (
-    <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId}>
+    <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId} summary={data}>
     <PageContainer>
       {backHref && (
         <Link
@@ -388,6 +388,9 @@ function CloudMailService({ organizationId, instanceHref }: {
               <Button asChild variant="secondary">
                 <Link href={projectEnvironmentHref(webmailProject, "overview")}>{copy.manageMailApp}</Link>
               </Button>
+            )}
+            {mailboxView && !subscriptionTarget && displayedPlan === "included" && !data.billingUnavailable && (
+              <Button asChild variant="secondary"><Link href={emailPlansHref(null, organizationId, "mailboxes")}>{copy.moreMailboxesDomains}</Link></Button>
             )}
             {subscriptionTarget && (
               <Button asChild variant="secondary">

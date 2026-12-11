@@ -36,7 +36,9 @@ import {
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { MailWelcomeCard } from "../cloud-mail-access";
 import { AddDomainButton } from "./add-domain-button";
-import { MailboxPasswordSettings } from "./mailbox-smtp-passwords";
+import { getApiErrorCode } from "@/lib/api/client";
+import { useSendingApi } from "../mail-sending-context";
+import { MailboxSmtpSettingsPanel } from "./mailbox-smtp-passwords";
 import { MailboxAvatar } from "./mailbox-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -127,6 +129,7 @@ export function MailboxesTab({
     return () => { current = false; };
   }, [serverId, activeDomain, revision, t.emailsAdmin.mailboxes.loadFailed]);
 
+  const { showUpgrade } = useSendingApi();
   const openCreate = () => {
     if (!activeDomain) return;
     const id = showModal({
@@ -135,6 +138,7 @@ export function MailboxesTab({
       showCloseButton: false,
       customContent: (
         <CreateMailboxForm
+          onLimit={showUpgrade && (() => showUpgrade("mailboxes"))}
           storageLimitMB={storageLimitMB}
           serverId={serverId}
           domain={activeDomain}
@@ -356,8 +360,8 @@ export function MailboxActionsMenu({
       showCloseButton: action === "smtp",
       customContent:
         action === "smtp" ? <section className="space-y-4 p-6">
-          <h2 className="font-medium">{t.emails.smtpPasswords.title}</h2><p><bdi>{username}</bdi></p>
-          <MailboxPasswordSettings serverId={serverId} email={username} />
+          <h2 className="font-medium">SMTP</h2><p><bdi>{username}</bdi></p>
+          <MailboxSmtpSettingsPanel serverId={serverId} email={username} />
         </section> : action === "delete" ? (
           <DeleteMailboxConfirm
             serverId={serverId}
@@ -394,7 +398,7 @@ export function MailboxActionsMenu({
           onClick: () => openMailboxAction(mailbox, "settings") },
         { id: "password", label: copy.changePassword, icon: <UiIcon name="key" className="size-4" />, disabled,
           onClick: () => openMailboxAction(mailbox, "password") },
-        ...(isManagedMailId(serverId) ? [{ id: "smtp", label: t.emails.smtpPasswords.title, icon: <UiIcon name="key" className="size-4" />,
+        ...(isManagedMailId(serverId) ? [{ id: "smtp", label: "SMTP", icon: <UiIcon name="server" className="size-4" />,
           disabled, onClick: () => openMailboxAction(mailbox, "smtp") }] : []),
         { id: "sep", divider: true },
         { id: "delete", label: copy.deleteAction, icon: <UiIcon name="trash" className="size-4" />, variant: "danger", disabled,
@@ -454,6 +458,7 @@ function CreateMailboxForm({
   serverId,
   domain,
   defaultQuotaMB,
+  onLimit,
   onCancel,
   onCreated,
 }: {
@@ -461,6 +466,7 @@ function CreateMailboxForm({
   serverId: string;
   domain: string;
   defaultQuotaMB: number;
+  onLimit?: () => void;
   onCancel: () => void;
   onCreated: () => void;
 }) {
@@ -473,13 +479,18 @@ function CreateMailboxForm({
   );
 
   const submit = async () => {
-    await mailAdminApi.mailboxes.create(serverId, {
-      localPart: localPart.trim().toLowerCase(),
-      domain,
-      password,
-      name: name.trim() || undefined,
-      quotaMB: mailboxQuotaMB(quotaGB),
-    });
+    try {
+      await mailAdminApi.mailboxes.create(serverId, {
+        localPart: localPart.trim().toLowerCase(),
+        domain,
+        password,
+        name: name.trim() || undefined,
+        quotaMB: mailboxQuotaMB(quotaGB),
+      });
+    } catch (error) {
+      if (onLimit && getApiErrorCode(error) === "MAIL_MAILBOX_LIMIT") return onLimit();
+      throw error;
+    }
     onCreated();
   };
 

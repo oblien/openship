@@ -80,6 +80,8 @@ export async function engineResponse(
   if (!result.ok) {
     if (result.status === 404)
       throw new AppError("Mail resource not found.", 404, "MAIL_NOT_FOUND");
+    if (result.status === 409 && path.includes("/webmail/sending/"))
+      throw new AppError("The mail server could not confirm the Webmail sending configuration. Check the linked Webmail app and retry.", 409);
     if (result.status === 409)
       throw new AppError("The mail resource conflicts with an existing account or alias.", 409);
     if (result.status === 400)

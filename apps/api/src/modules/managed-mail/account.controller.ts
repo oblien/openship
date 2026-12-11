@@ -158,7 +158,7 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
         const currentDomains = await domains();
         const owned = currentDomains.find(item => item.domain === domain);
         if (!owned && currentDomains.length >= plan.domains)
-          limit("Your plan’s domain allowance is full.");
+          throw new AppError("Your plan’s domain allowance is full.", 409, "MAIL_INBOX_DOMAIN_LIMIT");
         const { senderId, ...settings } = body ?? {};
         const input = { ...settings, domain, createPostmaster: false };
         if (senderId !== undefined) {
@@ -190,7 +190,7 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
           )
         ).flatMap((item) => item.mailboxes).filter(box => !reservedAddress(box.username));
         if (method === "POST" && limits.mailboxes !== null && boxes.length >= limits.mailboxes)
-          limit("Your plan’s mailbox allowance is full.");
+          throw new AppError("Your plan’s mailbox allowance is full.", 409, "MAIL_MAILBOX_LIMIT");
         const others = boxes.filter((box) => box.username !== c.req.param("email")?.toLowerCase());
         const available =
           limits.storageMB -

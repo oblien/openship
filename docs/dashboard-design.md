@@ -1236,6 +1236,7 @@ The Sending tab uses the same control for each sender domain. Billing admins can
 with a zero cap, or clear the cap to inherit the allowance. Other readers see usage. Hosted dashboards link to the
 published webmail address in the header. Once the workspace has an active mailbox, its IMAP and SMTP hostname
 and ports appear in the **Protocol settings** card beside mailbox activity. The card opens expanded and can be collapsed.
+Sending has a collapsed **SMTP** section. Expand it to select a mailbox, copy its connection settings and manage device passwords when available.
 Load additional mailbox cards on demand.
 Hosted and self-hosted Mail use the same New mailbox dialog. Give the address and password a full row each. Place name and quota side by side when space permits and stack them on phones.
 In the Mailboxes table, use a labeled Manage menu for password changes, mailbox settings and deletion.
@@ -1246,6 +1247,9 @@ percentages down to whole numbers and show positive usage below one percent as `
 recipients divided by the selected plan’s period allowance. Remaining capacity accounts for pending
 reservations. The overview puts accepted, pending and remaining counts behind the help icon
 beside Monthly sending. The Sending tab shows those details inline.
+Keep **Extra recipients** and the plan upgrade action compact beside the sending allowance.
+Each opens the mail pricing dialog. Show one-time pack prices and expiry before checkout.
+Use a single row of pricing cards on wide screens and wrap the cards as space narrows.
 
 Use three product cards in Billing and on the public pricing pages. Shared mailboxes, dedicated
 mail servers and the Sending API use the compute pricing-card layout and the catalog’s popular tier.
