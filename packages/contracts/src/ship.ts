@@ -69,3 +69,44 @@ export interface ShipAccessResponse {
   subject: string;
   scopes: ShipAccessScope[];
 }
+
+/* ------------------------------------------------------------------ */
+/*  Custom domains (written to ship-apps through a pull request)       */
+/* ------------------------------------------------------------------ */
+
+export const ShipServiceQuerySchema = Type.Object({
+  project: Type.String({ pattern: SHIP_NAME_PATTERN, description: "Ship project, e.g. demo" }),
+  environment: Type.String({ pattern: SHIP_ENVIRONMENT_PATTERN, description: "Environment, e.g. dev or prod" }),
+  service: Type.String({ pattern: SHIP_NAME_PATTERN, description: "Service name inside the project environment" }),
+});
+export type ShipServiceQuery = Static<typeof ShipServiceQuerySchema>;
+
+export const ShipDomainAddBodySchema = Type.Object(
+  {
+    ...ShipServiceQuerySchema.properties,
+    host: Type.String({ minLength: 3, maxLength: 253, description: "Hostname to add, e.g. app.example.com" }),
+  },
+  { additionalProperties: false },
+);
+export type ShipDomainAddBody = Static<typeof ShipDomainAddBodySchema>;
+
+export interface ShipDomainsResponse {
+  project: string;
+  environment: string;
+  service: string;
+  /** values.yaml in ship-apps that holds `domain.hosts`. */
+  file: string;
+  /** Branch Argo CD syncs from; the hosts are read from its current head. */
+  branch: string;
+  /** Custom hosts. The default `<service>-<project>.<base>` host is not listed. */
+  hosts: string[];
+}
+
+export interface ShipDomainAddResponse extends ShipDomainsResponse {
+  host: string;
+  /** Branch of the change, `openship/changes/<requestId>`. */
+  changeBranch: string;
+  commitSha: string;
+  /** Draft pull request; it takes effect after review, merge and the Argo CD sync. */
+  pullRequestUrl: string | null;
+}

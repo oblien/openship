@@ -76,7 +76,7 @@ export function shipScopesFromGroups(groups: readonly string[]): ShipAccessScope
     a.project.localeCompare(b.project) || a.environments.localeCompare(b.environments));
 }
 
-export function shipCanRead(scopes: readonly ShipAccessScope[], project: string, environment: string): boolean {
+export function shipHasScope(scopes: readonly ShipAccessScope[], project: string, environment: string): boolean {
   const needed = environment === SHIP_PROD_ENVIRONMENT ? "prod" : "non-prod";
   return scopes.some((scope) => scope.project === project && scope.environments === needed);
 }
@@ -136,17 +136,30 @@ function one(query: Record<string, string | undefined>, key: string): string | u
   return value === undefined || value === "" ? undefined : value;
 }
 
-export function parseShipLogsRequest(
-  query: Record<string, string | undefined>,
-  nowMs: number = Date.now(),
-): ShipLogsRequest {
-  const project = one(query, "project") ?? "";
-  const environment = one(query, "environment") ?? "";
-  const service = one(query, "service") ?? "";
+export interface ShipServiceTarget {
+  project: string;
+  environment: string;
+  service: string;
+}
+
+/** project / environment / service from a query or body, validated like the Loki selector. */
+export function parseShipServiceTarget(input: Record<string, unknown>): ShipServiceTarget {
+  const text = (key: string) => (typeof input[key] === "string" ? (input[key] as string) : "");
+  const project = text("project");
+  const environment = text("environment");
+  const service = text("service");
   if (!isShipProject(project)) throw new ValidationError(`Invalid or missing project "${project}"`);
   if (!isShipEnvironment(environment)) throw new ValidationError(`Invalid or missing environment "${environment}"`);
   if (!isShipService(service)) throw new ValidationError(`Invalid or missing service "${service}"`);
   shipNamespace(project, environment);
+  return { project, environment, service };
+}
+
+export function parseShipLogsRequest(
+  query: Record<string, string | undefined>,
+  nowMs: number = Date.now(),
+): ShipLogsRequest {
+  const { project, environment, service } = parseShipServiceTarget(query);
 
   const since = one(query, "since");
   const startRaw = one(query, "start");

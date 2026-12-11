@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseShipLogsRequest,
   parseShipTime,
-  shipCanRead,
+  shipHasScope,
   shipGroupFor,
   shipLogSelector,
   shipScopesFromGroups,
@@ -22,18 +22,18 @@ describe("shipScopesFromGroups", () => {
   });
 });
 
-describe("shipCanRead", () => {
+describe("shipHasScope", () => {
   const scopes = shipScopesFromGroups(["ship-demo"]);
   it("allows every non-prod environment of the project", () => {
-    expect(shipCanRead(scopes, "demo", "dev")).toBe(true);
-    expect(shipCanRead(scopes, "demo", "staging")).toBe(true);
+    expect(shipHasScope(scopes, "demo", "dev")).toBe(true);
+    expect(shipHasScope(scopes, "demo", "staging")).toBe(true);
   });
   it("denies prod without the prod group, and other projects", () => {
-    expect(shipCanRead(scopes, "demo", "prod")).toBe(false);
-    expect(shipCanRead(scopes, "other", "dev")).toBe(false);
-    expect(shipCanRead(shipScopesFromGroups(["ship-demo-prod"]), "demo", "prod")).toBe(true);
+    expect(shipHasScope(scopes, "demo", "prod")).toBe(false);
+    expect(shipHasScope(scopes, "other", "dev")).toBe(false);
+    expect(shipHasScope(shipScopesFromGroups(["ship-demo-prod"]), "demo", "prod")).toBe(true);
     // The prod group alone does not grant non-prod.
-    expect(shipCanRead(shipScopesFromGroups(["ship-demo-prod"]), "demo", "dev")).toBe(false);
+    expect(shipHasScope(shipScopesFromGroups(["ship-demo-prod"]), "demo", "dev")).toBe(false);
   });
   it("names the group a caller needs", () => {
     expect(shipGroupFor("demo", "dev")).toBe("ship-demo");

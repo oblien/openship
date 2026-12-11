@@ -5739,6 +5739,14 @@
     "GET /api/ship/logs": {
       "page": "ship",
       "description": "Read one Ship service's logs from Loki. The server builds the query from the validated project, environment and service after checking Authentik groups; every read and denial is audited."
+    },
+    "GET /api/ship/domains": {
+      "page": "ship",
+      "description": "List a Ship service's custom domains on the head of the ship-apps branch, after checking Authentik groups."
+    },
+    "POST /api/ship/domains": {
+      "page": "ship",
+      "description": "Open a draft ship-apps pull request adding a custom domain to a Ship service, with the caller's own GitHub credentials, after checking Authentik groups; requests and denials are audited."
     }
   }
 }

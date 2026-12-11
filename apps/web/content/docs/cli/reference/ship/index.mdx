@@ -18,6 +18,7 @@ openship ship [options] [command]
 | --- | --- |
 | [`access`](/docs/cli/reference/ship#openship-ship-access) | Show which Ship projects and environments you can read, and the Authentik group behind each |
 | [`logs [options] <service>`](/docs/cli/reference/ship#openship-ship-logs) | Show a Ship service's logs from Loki (newest lines of the window, oldest first) |
+| [`domain`](/docs/cli/reference/ship#openship-ship-domain) | Custom domains of a Ship service, changed through ship-apps pull requests |
 
 ## openship ship access
 
@@ -26,6 +27,54 @@ Show which Ship projects and environments you can read, and the Authentik group 
 ```text
 openship ship access [options]
 ```
+
+## openship ship domain
+
+Custom domains of a Ship service, changed through ship-apps pull requests
+
+```text
+openship ship domain [options] [command]
+```
+
+| Subcommand | Purpose |
+| --- | --- |
+| [`list [options] <service>`](/docs/cli/reference/ship#openship-ship-domain-list) | Show a service's custom domains on the ship-apps branch Argo CD syncs |
+| [`add [options] <service> <host>`](/docs/cli/reference/ship#openship-ship-domain-add) | Open a pull request adding a custom domain to a service (takes effect after merge and Argo CD sync) |
+
+## openship ship domain add
+
+Open a pull request adding a custom domain to a service (takes effect after merge and Argo CD sync)
+
+```text
+openship ship domain add [options] <service> <host>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `service` | Service name |
+| `host` | Hostname, e.g. app.example.com |
+
+| Option | Meaning |
+| --- | --- |
+| `-e, --env <environment>` | Environment, e.g. dev or prod |
+| `-p, --project <project>` | Ship project (defaults to your only accessible project) |
+
+## openship ship domain list
+
+Show a service's custom domains on the ship-apps branch Argo CD syncs
+
+```text
+openship ship domain list [options] <service>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `service` | Service name |
+
+| Option | Meaning |
+| --- | --- |
+| `-e, --env <environment>` | Environment, e.g. dev or prod |
+| `-p, --project <project>` | Ship project (defaults to your only accessible project) |
 
 ## openship ship logs
 

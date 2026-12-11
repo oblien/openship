@@ -298,6 +298,16 @@ const envSchema = z.object({
   SHIP_AUTHENTIK_TOKEN: z.string().optional(),
   /** Authentik base URL for the directory API. Defaults to the OIDC_ISSUER origin. */
   SHIP_AUTHENTIK_URL: z.string().optional(),
+  /**
+   * ship-apps repository for Ship write requests (`owner/repo` on GitHub). Unset
+   * disables them. Changes are opened as pull requests with the caller's own
+   * GitHub credentials; Argo CD applies them after merge.
+   */
+  SHIP_APPS_REPO: z.string().optional(),
+  /** Branch Argo CD syncs from. Default main. */
+  SHIP_APPS_BRANCH: z.string().optional(),
+  /** Directory holding <project>/<environment>/<service>/values.yaml. Default apps. */
+  SHIP_APPS_PATH: z.string().optional(),
 
   /* ---------- GitHub Auth Strategy ---------- */
   /**

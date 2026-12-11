@@ -1,13 +1,17 @@
 /**
- * `openship ship` — read-only view of Ship services (Kubernetes, deployed by
- * Argo CD). The server authorizes every call against your Authentik groups:
- * ship-<project> reads non-prod environments, ship-<project>-prod reads prod.
+ * `openship ship` — Ship services on Kubernetes (deployed by Argo CD from
+ * ship-apps). The server authorizes every call against your Authentik groups:
+ * ship-<project> covers non-prod environments, ship-<project>-prod covers prod.
  *
- *   openship ship access                         → GET /api/ship/access
- *   openship ship logs <service> --env <env>     → GET /api/ship/logs
+ *   openship ship access                                  → GET  /api/ship/access
+ *   openship ship logs <service> --env <env>              → GET  /api/ship/logs
+ *   openship ship domain list <service> --env <env>       → GET  /api/ship/domains
+ *   openship ship domain add <service> <host> --env <env> → POST /api/ship/domains
  *
- * The CLI sends only names, a time window and a line count; the server builds
- * the Loki query. No Kubernetes credential is used or needed.
+ * Logs: the CLI sends only names, a time window and a line count; the server
+ * builds the Loki query. Domains: the server opens a draft pull request on
+ * ship-apps with your own GitHub credentials; it takes effect after review,
+ * merge and the Argo CD sync. No Kubernetes credential is used or needed.
  */
 import { Command, InvalidArgumentError } from "commander";
 import chalk from "chalk";
@@ -17,12 +21,14 @@ import {
   SHIP_LOGS_MAX_LIMIT,
   SHIP_NAME_PATTERN,
   type ShipAccessResponse,
+  type ShipDomainAddResponse,
+  type ShipDomainsResponse,
   type ShipLogLine,
   type ShipLogsResponse,
 } from "@repo/contracts";
 import { getRemoteClient, ApiError } from "../lib/ship-client";
 import { fail } from "../lib/cmd-helpers";
-import { err, info, isJsonMode, printJson, printJsonLine, printTable } from "../lib/output";
+import { err, info, isJsonMode, ok, printJson, printJsonLine, printTable } from "../lib/output";
 
 const NAME = new RegExp(SHIP_NAME_PATTERN);
 const ENVIRONMENT = new RegExp(SHIP_ENVIRONMENT_PATTERN);
@@ -182,6 +188,75 @@ shipCommand
       }
       if (!first.lines.length && !opts.follow) info("  (no log lines in this window)");
       if (opts.follow) await follow({ project, environment: base.environment, service }, first, !!opts.raw);
+    } catch (error) {
+      fail(error);
+    }
+  });
+
+/* ------------------------------------------------------------------ */
+/*  Custom domains                                                     */
+/* ------------------------------------------------------------------ */
+
+const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function hostArg(value: string): string {
+  const host = value.trim().toLowerCase();
+  if (!HOST.test(host) || /^[0-9]+$/.test(host.split(".").at(-1)!))
+    throw new InvalidArgumentError("not a hostname such as app.example.com (no scheme, port, path or wildcard)");
+  return host;
+}
+
+const domainCommand = shipCommand
+  .command("domain")
+  .description("Custom domains of a Ship service, changed through ship-apps pull requests");
+
+domainCommand
+  .command("list")
+  .description("Show a service's custom domains on the ship-apps branch Argo CD syncs")
+  .argument("<service>", "Service name", nameArg("service", NAME))
+  .requiredOption("-e, --env <environment>", "Environment, e.g. dev or prod", nameArg("environment", ENVIRONMENT))
+  .option("-p, --project <project>", "Ship project (defaults to your only accessible project)", nameArg("project", NAME))
+  .action(async (service: string, opts) => {
+    try {
+      const project = await resolveProject(opts.project);
+      const query = new URLSearchParams({ project, environment: opts.env, service });
+      const result = await getRemoteClient().http.request<ShipDomainsResponse>(`/ship/domains?${query}`);
+      if (isJsonMode()) return printJson(result);
+      info(`  ${result.file} on ${result.branch} (the default <service>-<project> host is not listed)`);
+      if (!result.hosts.length) info("  (no custom domains)");
+      for (const host of result.hosts) process.stdout.write(host + "\n");
+    } catch (error) {
+      fail(error);
+    }
+  });
+
+domainCommand
+  .command("add")
+  .description("Open a pull request adding a custom domain to a service (takes effect after merge and Argo CD sync)")
+  .argument("<service>", "Service name", nameArg("service", NAME))
+  .argument("<host>", "Hostname, e.g. app.example.com", hostArg)
+  .requiredOption("-e, --env <environment>", "Environment, e.g. dev or prod", nameArg("environment", ENVIRONMENT))
+  .option("-p, --project <project>", "Ship project (defaults to your only accessible project)", nameArg("project", NAME))
+  .addHelpText(
+    "after",
+    "\nThe server adds the host to domain.hosts in the service's values.yaml and opens a draft\n" +
+      "pull request on ship-apps with your own GitHub credentials (connect them once with\n" +
+      "openship settings clone-token - --default). Review and merge it; Argo CD then adds the\n" +
+      "host to the service's Ingress.\n\nExample:\n  openship ship domain add hello hello.example.com --env dev",
+  )
+  .action(async (service: string, host: string, opts) => {
+    try {
+      const project = await resolveProject(opts.project);
+      const result = await getRemoteClient().http.request<ShipDomainAddResponse>("/ship/domains", {
+        method: "POST",
+        body: JSON.stringify({ project, environment: opts.env, service, host }),
+      });
+      if (isJsonMode()) return printJson(result);
+      ok(`  Requested ${host} for ${project}/${opts.env}/${service}.`);
+      if (result.pullRequestUrl) process.stdout.write(result.pullRequestUrl + "\n");
+      else info(`  Branch ${result.changeBranch} was pushed; open its pull request in GitHub.`);
+      info(`  Draft pull request: mark it ready, get it reviewed and merge. Argo CD then serves ${host}.`);
+      info(`  Hosts after merge: ${result.hosts.join(", ")}`);
     } catch (error) {
       fail(error);
     }
