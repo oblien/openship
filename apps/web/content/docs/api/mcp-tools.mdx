@@ -1097,6 +1097,8 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `PUT /api/settings` | Compatibility settings update; use the dedicated build-mode tool for this preference. |
 | `PATCH /api/settings/clone-credentials` | User-global Git clone credentials are configured in the authenticated dashboard; MCP deploys using those saved credentials. |
 | `PATCH /api/settings/locale` | Personal language follows the authenticated user's dashboard preference. |
+| `GET /api/ship/access` | Ship reads are authorized by the caller's Authentik groups; use the openship ship commands. |
+| `GET /api/ship/logs` | Ship reads are authorized by the caller's Authentik groups; use the openship ship commands. |
 | `POST /api/system/bootstrap-admin` | CLI first-admin creation — internal-token gated, one-shot before any admin exists (openship setup) |
 | `POST /api/system/cli-session` | CLI on the installation host — requires the private internal token, refuses Cloud and browser callers, and creates a temporary session for the existing instance administrator |
 | `POST /api/system/cloud-connect` | CLI setup — finalize Openship Cloud PKCE handshake for a free domain; internal-token gated |

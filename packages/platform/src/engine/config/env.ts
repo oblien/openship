@@ -285,6 +285,20 @@ const envSchema = z.object({
   /** Login button label. Defaults to "SSO" when the provider is registered. */
   OIDC_DISPLAY_NAME: z.string().optional(),
 
+  /* ---------- Ship (read-only Kubernetes service logs) ---------- */
+  /**
+   * Loki query endpoint (e.g. http://loki.observability.svc.cluster.local:3100).
+   * Unset disables /api/ship. The API only queries; it never pushes.
+   */
+  SHIP_LOKI_URL: z.string().optional(),
+  /**
+   * Authentik API token with view_user only. Ship reads the caller's current
+   * Authentik groups (ship-<project>, ship-<project>-prod) with it on each request.
+   */
+  SHIP_AUTHENTIK_TOKEN: z.string().optional(),
+  /** Authentik base URL for the directory API. Defaults to the OIDC_ISSUER origin. */
+  SHIP_AUTHENTIK_URL: z.string().optional(),
+
   /* ---------- GitHub Auth Strategy ---------- */
   /**
    * Controls how the API authenticates with GitHub:

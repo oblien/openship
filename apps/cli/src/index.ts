@@ -47,6 +47,7 @@ import { githubCommand } from "./commands/github";
 import { settingsCommand } from "./commands/settings";
 import { analyticsCommand } from "./commands/analytics";
 import { migrationCommand } from "./commands/migration";
+import { shipCommand } from "./commands/ship";
 
 // Self-host infrastructure
 import { serverCommand } from "./commands/server";
@@ -86,7 +87,7 @@ const sdkCommands = new Set([
   credentialCommand, dnsCommand, notificationCommand, webhookCommand, auditCommand, accessCommand, tokenCommand,
   billingCommand, githubCommand, gitCommand, settingsCommand, analyticsCommand,
 ]);
-const remoteCommands = new Set([...sdkCommands, apiCommand, edgeCommand, mailCommand, migrationCommand, openCommand, logoutCommand]);
+const remoteCommands = new Set([...sdkCommands, apiCommand, edgeCommand, mailCommand, migrationCommand, openCommand, logoutCommand, shipCommand]);
 
 program
   .name("openship")
@@ -188,6 +189,7 @@ program.addCommand(gitCommand);
 program.addCommand(settingsCommand);
 program.addCommand(analyticsCommand);
 program.addCommand(migrationCommand);
+program.addCommand(shipCommand);
 
 // Self-host infrastructure (secondary)
 program.addCommand(serverCommand);

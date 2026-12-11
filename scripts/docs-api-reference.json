@@ -5731,6 +5731,14 @@
       "page": "mail",
       "section": "Tenant-scoped worker endpoints",
       "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "GET /api/ship/access": {
+      "page": "ship",
+      "description": "List the Ship projects and environments the caller can read, from the caller's current Authentik groups."
+    },
+    "GET /api/ship/logs": {
+      "page": "ship",
+      "description": "Read one Ship service's logs from Loki. The server builds the query from the validated project, environment and service after checking Authentik groups; every read and denial is audited."
     }
   }
 }
