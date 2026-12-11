@@ -10,6 +10,7 @@ import type { ExecutionContext, OperationResult } from "@repo/platform";
 import type { PublishedRepositoryChange } from "@repo/contracts";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { gitRepository } from "@repo/platform/engine/modules/git/provider";
+import { GitHubApiError } from "@repo/platform/engine/modules/github/github.error";
 
 export interface ShipAppsLocation {
   owner: string;
@@ -43,7 +44,9 @@ export async function readShipFile(
       branch: head.sha,
     });
   } catch (error) {
-    if (error instanceof AppError && error.statusCode === 404)
+    // GitHub answers a missing path with 404 (GitHubApiError, not an AppError).
+    const status = error instanceof AppError ? error.statusCode : error instanceof GitHubApiError ? error.status : undefined;
+    if (status === 404)
       throw new AppError(`${file} does not exist on ${location.branch}: no such Ship service`, 404, "SHIP_SERVICE_NOT_FOUND");
     throw error;
   }
