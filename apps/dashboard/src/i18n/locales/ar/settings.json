@@ -842,6 +842,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "‏رمز البوت من @BotFather",
       "telegramChatPlaceholder": "‏معرّف المحادثة (مثال: -1001234567890)",
+      "telegramTopicPlaceholder": "‏اختياري: معرّف موضوع المنتدى (مثال: 42)",
       "telegramHint": "‏أنشئ بوتًا عبر @BotFather، ثم أرسل إليه رسالة (أو أضِفه إلى مجموعتك) حتى يُسمح له بالرد.",
       "adding": "جارٍ الإضافة…",
       "addChannel": "إضافة قناة",
@@ -852,7 +853,8 @@
         "address": "عنوان البريد الإلكتروني",
         "url": "رابط Webhook",
         "botToken": "رمز البوت",
-        "chatId": "معرّف المحادثة"
+        "chatId": "معرّف المحادثة",
+        "topicId": "معرّف الموضوع"
       },
       "saving": "جارٍ الحفظ…",
       "editHint": "اترك حقول بيانات الاعتماد فارغة للاحتفاظ بالأسرار المخزنة. تغيير الوجهة يتطلب اختبارًا جديدًا للتحقق من التسليم.",
