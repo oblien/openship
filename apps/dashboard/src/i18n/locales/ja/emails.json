@@ -1,4 +1,21 @@
 {
+  "smtpPasswords": {
+    "title": "SMTP パスワード",
+    "mailbox": "メールボックス",
+    "emptyMailboxes": "このドメインにメールボックスを作成すると SMTP パスワードを発行できます。",
+    "generate": "SMTP パスワードを発行",
+    "label": "端末またはアプリの名前",
+    "example": "Mac 版 Outlook",
+    "saveOnce": "今すぐコピーしてください。パスワードは一度だけ表示されます。",
+    "outgoing": "送信サーバー",
+    "username": "ユーザー名",
+    "from": "送信元アドレス",
+    "password": "パスワード",
+    "mail-server": "概要の SMTP 設定を使用してください。送信枠はプランごとに管理されています。",
+    "verify-domain": "先に送信ドメインを認証してください。",
+    "inactive": "メールボックス、ドメイン、送信プランを有効にしてください。",
+    "confirm": "{email} の「{label}」を失効させますか？このパスワードでの送信ができなくなります。"
+  },
   "cloudClient": {
     "enableApiRelay": "API リレーを有効にする",
     "disableApiRelay": "API リレーを無効にする",

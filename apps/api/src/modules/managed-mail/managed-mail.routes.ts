@@ -6,6 +6,7 @@ import {
   cancelMailChange,
 } from "@repo/platform/engine/modules/managed-mail/plan-change";
 import { configureInboxDomain, inboxDnsRecords } from "./inbox-domain";
+import { mailboxSmtpPasswords } from "@repo/platform/engine/modules/managed-mail/mailbox-smtp";
 import { openCustomerWebmail } from "@repo/platform/engine/modules/managed-mail/customer-webmail";
 import { senderDnsRecords } from "./sender-dns";
 import { planRecords, provisionRecords } from "@repo/platform/engine/modules/dns/dns-credential.service";
@@ -28,6 +29,7 @@ import {
   ManagedTestEmailInput,
   MailSendInput,
   MailRelayKeyInput,
+  MailboxSmtpPasswordInput,
   sendingCapInput,
 } from "@repo/contracts";
 import type { Static } from "@sinclair/typebox";
@@ -360,6 +362,31 @@ cloudRoute("get", "/sending/keys", { tag: "billing:admin" }, async (org, c) => {
   const owner = await requestSendingOwner(org, c);
   return owner.serviceId && !owner.enabled ? { data: [] } : listMailApiKeys(owner);
 });
+// Passwords are issued only to a signed-in administrator of both the billing
+// workspace and this hosted mailbox service. Recheck both on a linked console.
+const mailboxPasswords = "/managed/services/:serverId/mailboxes/:email/smtp-passwords";
+async function handleMailboxPassword(c: Context, method: "get" | "post" | "delete") {
+  const path = method === "delete" ? mailboxPasswords + "/:id" : mailboxPasswords;
+  c.header("Cache-Control", "no-store");
+  const ctx = getRequestContext(c);
+  if (ctx.principalKind || ctx.tokenScope) throw new AppError("Sign in to manage SMTP passwords.", 403);
+  const target = await resolveMailAccountTarget(c, "admin");
+  if (ctx.organizationId !== getRequestContext(c).organizationId || target.kind === "instance")
+    throw new AppError("Hosted mail service not found.", 404);
+  const resolvedPath = mailRoutePath(path, c.req.param());
+  if (target.kind === "linked") return c.json(await target.request(resolvedPath, {
+    method: c.req.method,
+    ...(method === "post" && { headers: { "content-type": "application/json" }, body: await c.req.text() }),
+  }));
+  const action = method === "delete" ? { kind: "revoke" as const, id: providerId(c) }
+    : method === "post" ? { kind: "create" as const, label: (await c.req.json<Static<typeof MailboxSmtpPasswordInput>>()).label }
+    : { kind: "list" as const };
+  return c.json(await mailboxSmtpPasswords(ctx.organizationId, c.req.param("serverId")!, target.engine, c.req.param("email")!, action));
+}
+r.get(mailboxPasswords, { tag: "billing:admin" }, c => handleMailboxPassword(c, "get"));
+r.post(mailboxPasswords, { tag: "billing:admin", body: MailboxSmtpPasswordInput, rateLimit: "billing-portal" },
+  c => handleMailboxPassword(c, "post"));
+r.delete(mailboxPasswords + "/:id", { tag: "billing:admin" }, c => handleMailboxPassword(c, "delete"));
 // Consumed by the local control plane when an administrator opts a domain into SMTP routing.
 r.post("/sending/domains/:id/smtp-key", { tag: "billing:admin", body: MailRelayKeyInput, rateLimit: "billing-portal" }, async (c) => {
   if (!env.CLOUD_MODE) throw new AppError("Configure the relay from this server’s Sending settings.", 404);

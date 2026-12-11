@@ -540,6 +540,9 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Issue a send-only OpenShip API key for a verified domain. | HTTP only | `POST /api/mail/sending/domains/:id/key`<br />`billing:admin` |
 | Preview the sender domain’s DNS records against the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/plan`<br />`billing:admin` |
 | Apply the sender domain’s DNS records using the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/apply`<br />`billing:admin` |
+| List device labels and IDs for this hosted mailbox, its SMTP settings, and issuance availability. Requires a signed-in mail service and billing administrator. | HTTP only | `GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords`<br />`billing:admin` |
+| Supply a device label to issue a send-only password for this mailbox. The response includes the secret once. | HTTP only | `POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords`<br />`billing:admin` |
+| Revoke the named device credential after checking that its sender and domain belong to this mailbox. | HTTP only | `DELETE /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords/:id`<br />`billing:admin` |
 | Issue an SMTP relay credential for the linked installation. | HTTP only | `POST /api/mail/sending/domains/:id/smtp-key`<br />`billing:admin` |
 | Submit a test message from a verified sender domain. | HTTP only | `POST /api/mail/sending/domains/:id/test-email`<br />`billing:admin` |
 | Recheck the domain’s DNS verification records. | HTTP only | `POST /api/mail/sending/domains/:id/verify`<br />`billing:admin` |

@@ -1,3 +1,4 @@
+import { PLATFORM_LOCAL_PART } from "../mail/mail-domain";
 import { TtlCache } from "../../../state/cache";
 import { CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_DEDICATED_VM_HEADER, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
 import { createHash } from "node:crypto";
@@ -10,6 +11,13 @@ import type { MailEngine } from "./service";
 export type MailTarget = MailEngine &
   ({ tenant?: undefined; serviceId?: undefined } | { tenant: string; serviceId: string; createVerifiedDomain(input: object): Promise<object> });
 const credentials = new TtlCache<string>();
+
+export function hostedMailboxScope(engine: MailTarget) {
+  const primary = engine.hostname.toLowerCase().replace(/^mail\./, "");
+  const ownsPrimary = !engine.tenant && engine.customerDomain === primary;
+  const reservedAddresses = [`postmaster@${primary}`, `${PLATFORM_LOCAL_PART}@${primary}`];
+  return { primary, ownsPrimary, reservedAddresses };
+}
 
 export async function sharedMailTarget(
   engine: MailEngine,

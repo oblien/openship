@@ -1,4 +1,21 @@
 {
+  "smtpPasswords": {
+    "title": "Mots de passe SMTP",
+    "mailbox": "Boîte mail",
+    "emptyMailboxes": "Créez une boîte sur ce domaine pour obtenir un mot de passe SMTP.",
+    "generate": "Générer un mot de passe SMTP",
+    "label": "Nom de l’appareil ou de l’application",
+    "example": "Outlook sur Mac",
+    "saveOnce": "Copiez ce mot de passe maintenant. Il ne sera affiché qu’une fois.",
+    "outgoing": "Serveur sortant",
+    "username": "Identifiant",
+    "from": "Adresse d’envoi",
+    "password": "Mot de passe",
+    "mail-server": "Utilisez les paramètres SMTP de la vue d’ensemble. Les quotas d’envoi sont suivis par forfait.",
+    "verify-domain": "Vérifiez d’abord le domaine d’envoi.",
+    "inactive": "Activez la boîte, son domaine et son forfait d’envoi.",
+    "confirm": "Révoquer « {label} » pour {email} ? L’application ne pourra plus envoyer de messages."
+  },
   "cloudClient": {
     "enableApiRelay": "Activer le relais API",
     "disableApiRelay": "Désactiver le relais API",

@@ -1,4 +1,21 @@
 {
+  "smtpPasswords": {
+    "title": "SMTP 密码",
+    "mailbox": "邮箱",
+    "emptyMailboxes": "在此域名下创建邮箱后即可生成 SMTP 密码。",
+    "generate": "生成 SMTP 密码",
+    "label": "设备或应用名称",
+    "example": "Mac 上的 Outlook",
+    "saveOnce": "请立即复制密码。此密码只显示一次。",
+    "outgoing": "发件服务器",
+    "username": "用户名",
+    "from": "发件地址",
+    "password": "密码",
+    "mail-server": "请使用概览中的 SMTP 设置。此工作区按套餐分别计算发送配额。",
+    "verify-domain": "请先验证发件域名。",
+    "inactive": "请先启用邮箱、域名和发件套餐。",
+    "confirm": "要撤销 {email} 的“{label}”吗？使用此密码的应用将无法继续发送邮件。"
+  },
   "cloudClient": {
     "enableApiRelay": "启用 API 中继",
     "disableApiRelay": "停用 API 中继",

@@ -1,0 +1,82 @@
+"use client";
+
+import { useCallback, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { CustomSelect } from "@/components/ui/CustomSelect";
+import { Input } from "@/components/ui/input";
+import { interpolate, useI18n } from "@/components/i18n-provider";
+import { useResourceScope, useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
+import { mailAdminApi } from "@/lib/api";
+import { mailboxSmtpApi } from "@/lib/api/managed-mail";
+import { CredentialValue } from "./mail-api-keys";
+
+export function DomainSmtpPasswords({ serverId, domain }: { serverId: string; domain: string }) {
+  const { t } = useI18n();
+  const c = t.emails.smtpPasswords;
+  const boxes = useScopedResource(useCallback(() => mailAdminApi.mailboxes.list(serverId, domain), [serverId, domain]));
+  const [selected, setSelected] = useState("");
+  const options = (boxes.data?.mailboxes ?? []).filter(box => !box.isPlatform).map(box => ({ label: box.username, value: box.username }));
+  const email = options.find(option => option.value === selected)?.value ?? options[0]?.value;
+  return <section className="space-y-4 rounded-2xl bg-card p-5">
+    <h2 className="text-base font-medium">{c.title}</h2>
+    {options.length > 1 && <CustomSelect aria-label={c.mailbox} value={email} options={options} onChange={setSelected} />}
+    {options.length === 1 && <p className="text-sm"><bdi>{email}</bdi></p>}
+    {boxes.error && <p role="alert">{boxes.error} <Button size="sm" variant="ghost" onClick={boxes.refresh}>{t.actions.retry}</Button></p>}
+    {boxes.loading && <div className="h-9 animate-pulse rounded-lg bg-muted" />}
+    {boxes.data && !options.length && <p className="text-sm text-muted-foreground">{c.emptyMailboxes}</p>}
+    {email && <MailboxPasswordSettings serverId={serverId} email={email} />}
+  </section>;
+}
+
+export function MailboxPasswordSettings(props: { serverId: string; email: string }) {
+  const scope = useResourceScope();
+  return <PasswordControls key={JSON.stringify([scope, props.serverId, props.email])} {...props} />;
+}
+
+function PasswordControls({ serverId, email }: { serverId: string; email: string }) {
+  const { t } = useI18n();
+  const c = t.emails.smtpPasswords;
+  const list = useScopedResource(useCallback(() => mailboxSmtpApi.list(serverId, email), [serverId, email]));
+  const { busy, execute, error } = useScopedMutation();
+  const [label, setLabel] = useState<string | null>(null);
+  const [issued, setIssued] = useState<Awaited<ReturnType<typeof mailboxSmtpApi.generate>> | null>(null);
+  const unavailable = list.data?.unavailable;
+  const settings = issued?.settings;
+  return <div className="space-y-4 text-sm">
+    {issued && settings ? <div className="space-y-3 rounded-xl bg-muted/40 p-4">
+      <p role="status">{c.saveOnce}</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+        <dt>{c.outgoing}</dt><dd dir="ltr">{settings.host}</dd>
+        <dt>{t.emailsAdmin.advanced.port}</dt><dd>{settings.port}</dd>
+        <dt>{t.emailsAdmin.advanced.security}</dt><dd>{settings.security}</dd>
+        <dt>{c.username}</dt><dd className="select-all break-all" dir="ltr">{settings.username}</dd>
+        <dt>{c.from}</dt><dd dir="ltr">{settings.from}</dd>
+      </dl>
+      <CredentialValue label={c.password} value={issued.secret} showCopyLabel />
+      <Button size="sm" onClick={() => setIssued(null)}>{t.settings.common.done}</Button>
+    </div> : list.data && (unavailable ? <p className="text-muted-foreground">{c[unavailable]}</p> : label === null ?
+      <Button variant="secondary" size="sm" onClick={() => setLabel("")}>{c.generate}</Button> :
+      <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
+        event.preventDefault();
+        const result = await execute(() => mailboxSmtpApi.generate(serverId, email, label.trim()));
+        if (result) { setIssued(result); setLabel(null); list.refresh(); }
+      }}>
+        <label className="grid gap-1">{c.label}<Input autoFocus required maxLength={100} placeholder={c.example}
+          value={label} onChange={event => setLabel(event.target.value)} /></label>
+        <Button size="sm" disabled={busy || !label.trim()}>{c.generate}</Button>
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setLabel(null)}>{t.settings.common.cancel}</Button>
+      </form>)}
+    {!!list.data?.passwords.length && <ul className="divide-y divide-border">
+      {list.data.passwords.map(key => <li key={key.id} className="flex items-center justify-between gap-4 py-2">
+        <bdi className="break-all">{key.label}</bdi>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={async () => {
+          if (!window.confirm(interpolate(c.confirm, { label: key.label, email }))) return;
+          if (await execute(() => mailboxSmtpApi.revoke(serverId, email, key.id))) { setIssued(null); list.refresh(); }
+        }}>{t.settings.tokens.revoke}</Button>
+      </li>)}
+    </ul>}
+    {(list.error || error) && <p role="alert" className="text-danger">{error || list.error} {list.error &&
+      <Button variant="ghost" size="sm" onClick={list.refresh}>{t.actions.retry}</Button>}</p>}
+    {list.loading && <div className="h-9 animate-pulse rounded-lg bg-muted" />}
+  </div>;
+}
