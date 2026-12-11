@@ -630,7 +630,6 @@ export {
 } from "./network/managed-network";
 export {
   k3sTools,
-  k3sFirewallScript,
   type K3sHostContext,
   type K3sHostInspection,
 } from "./cluster/k3s";

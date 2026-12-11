@@ -1,4 +1,5 @@
 import { AppError } from "./errors";
+import { KUBERNETES_REMOVED_MESSAGE } from "./kubernetes-removed";
 import type { SetupLog, SetupStepProgress } from "./cluster-runtime";
 import { incrementalBackupStorage, type StoredBackupArtifact } from "./backup-storage";
 
@@ -29,13 +30,13 @@ export const CLUSTER_DATABASE_TEMPLATES = [
   },
 ] as const;
 
-/** Operator-managed databases require the Kubernetes control and storage APIs. */
+/** Operator-managed databases required Kubernetes, which this build removed. */
 export function clusterDatabaseUnsupportedReason(
   provider: "k3s" | "swarm" | undefined,
 ): string | null {
   return provider === "swarm"
-    ? "Managed database replication requires Kubernetes. Swarm application replicas do not synchronize database data. Choose a Kubernetes cluster for this database."
-    : null;
+    ? "Managed database replication requires Kubernetes, which this OpenShip build removed. Swarm application replicas do not synchronize database data."
+    : KUBERNETES_REMOVED_MESSAGE;
 }
 
 export type ClusterDatabaseEngine = "postgres" | "redis";
