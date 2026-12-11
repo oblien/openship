@@ -1,4 +1,21 @@
 {
+  "smtpPasswords": {
+    "title": "SMTP parolaları",
+    "mailbox": "Posta kutusu",
+    "emptyMailboxes": "SMTP parolası için bu alan adında bir posta kutusu oluşturun.",
+    "generate": "SMTP parolası oluştur",
+    "label": "Cihaz veya uygulama adı",
+    "example": "Mac üzerinde Outlook",
+    "saveOnce": "Bu parolayı şimdi kopyalayın. Yalnızca bir kez gösterilir.",
+    "outgoing": "Giden posta sunucusu",
+    "username": "Kullanıcı adı",
+    "from": "Gönderen adresi",
+    "password": "Parola",
+    "mail-server": "Genel Bakış bölümündeki SMTP ayarlarını kullanın. Her planın gönderim kotası ayrı izlenir.",
+    "verify-domain": "Önce gönderim alan adını doğrulayın.",
+    "inactive": "Önce posta kutusunu, alan adını ve gönderim planını etkinleştirin.",
+    "confirm": "{email} için “{label}” iptal edilsin mi? Uygulama artık posta gönderemez."
+  },
   "cloudClient": {
     "enableApiRelay": "API aktarımını etkinleştir",
     "disableApiRelay": "API aktarımını kapat",

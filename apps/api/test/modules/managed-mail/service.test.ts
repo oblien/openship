@@ -2737,3 +2737,92 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   }
   expect(h.mail.messages.send.mock.calls.every(([ns]) => ns === namespace)).toBe(true);
 });
+
+it("issues and retires exact-address SMTP credentials through the hosted mailbox routes", async () => {
+  async function signIn() {
+    const user = await seedOwner();
+    const token = crypto.randomUUID();
+    await db.insert(schema.session).values({ id: crypto.randomUUID(), token, userId: user.userId,
+      activeOrganizationId: user.orgId, expiresAt: new Date(Date.now() + 3600000) });
+    return { ...user, auth: { Authorization: "Bearer " + token } };
+  }
+  const owner = await signIn();
+  const other = await signIn();
+  const org = owner.orgId;
+  const namespace = sendingNamespace(org);
+  h.grants = JSON.stringify({ [org]: { plan: "team", until: new Date(Date.now() + 120000).toISOString() } });
+  const id = "managed-mail-" + crypto.randomUUID();
+  const engine = { serverId: "worker-" + id, origin: "https://pool.test", token: "worker-token", hostname: "mail." + id + ".test",
+    placement: "standard" as const, shared: true, webmailUrl: "https://webmail.pool.test" };
+  const { engineIdentity } = await import("@repo/platform/engine/modules/managed-mail/service");
+  expect(await repos.managedMail.claim({ id, organizationId: org, hostname: engine.hostname, engine: engineIdentity(engine), shared: true, placement: "standard" })).toBeTruthy();
+  h.engines = JSON.stringify([engine]);
+  const domain = "team.test";
+  const email = "alex@" + domain;
+  const domainId = "verified-domain";
+  await repos.managedMail.ensureAccount(org, namespace);
+  await repos.managedMail.updateAccount(org, { sendingEnabled: true });
+  await repos.managedMail.reserveSender({ organizationId: org, domain, providerId: domainId });
+  await repos.managedMail.bindSender(org, domain, domainId);
+  const identity = { id: domainId, domain, ownership: "verified", state: "ready" };
+  h.mail.domains.get.mockResolvedValue(identity);
+  let active = true;
+  const worker = vi.fn(async (url: URL, init: RequestInit) => {
+    if (url.pathname.endsWith("/tenant-access")) return Response.json({ token: "opsh_mail_testing" });
+    expect(url.pathname).toContain("/tenants/" + namespace + "/admin/" + engine.serverId);
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer opsh_mail_testing");
+    if (url.pathname.endsWith("/domains/" + domain)) return Response.json({ domain: { domain, active: true } });
+    if (url.pathname.endsWith("/domains")) return Response.json({ domains: [{ domain, active: true }] });
+    return Response.json({ mailbox: { username: email, domain, active, isPlatform: false } });
+  });
+  vi.stubGlobal("fetch", worker);
+  const path = "/managed/services/" + id + "/mailboxes/" + encodeURIComponent(email) + "/smtp-passwords";
+  const device = { id: "device", name: "Outlook on Mac", domainId, sender: email };
+  h.mail.keys.create.mockResolvedValue({ ...device, secret: "test-once" });
+  expect((await call({ ...owner, auth: { Authorization: "Bearer " + owner.token } }, path, { label: "automated" })).status).toBe(403);
+  const res = await call(owner, path, { label: "  Outlook on Mac  " });
+  expect(res.status, await res.clone().text()).toBe(200);
+  expect(res.headers.get("cache-control")).toContain("no-store");
+  expect(h.mail.keys.create).toHaveBeenCalledExactlyOnceWith(namespace, { name: device.name, domainId, sender: email });
+  expect(await res.json()).toEqual({ secret: "test-once", settings: {
+    host: "smtp.oblien.com", port: 587, security: "STARTTLS required", username: namespace, from: email,
+  } });
+  const unrelated = [
+    { ...device, id: "second", sender: "sam@" + domain },
+    { ...device, id: "ops", sender: null, domainId: null },
+    { ...device, id: "domain", sender: null },
+    { ...device, id: "previous", domainId: "old-domain" },
+  ];
+  h.mail.keys.list.mockImplementation(async (_ns, options) => options.cursor
+    ? { data: [{ ...device, secret: "must-never-be-listed" }], nextCursor: null }
+    : { data: unrelated, nextCursor: "page-2" });
+  const list = await call(owner, path);
+  expect(list.headers.get("cache-control")).toContain("no-store");
+  const listed = await list.json();
+  expect(listed.passwords).toEqual([{ id: device.id, label: device.name }]);
+  expect(listed.unavailable).toBeNull();
+  expect(JSON.stringify(listed)).not.toContain("secret");
+  for (const key of unrelated) expect((await call(owner, path + "/" + key.id, undefined, "DELETE")).status).toBe(404);
+  for (const [method, suffix, input] of [["GET", "", undefined], ["POST", "", { label: "new" }], ["DELETE", "/device", undefined]] as const) {
+    expect([403, 404]).toContain((await call(other, path + suffix, input, method)).status);
+  }
+  expect(h.mail.keys.revoke).not.toHaveBeenCalled();
+  expect((await call(owner, path, { label: "new", sender: "sam@" + domain })).status).toBe(400);
+  expect((await call(owner, path, { label: "   " })).status).toBe(400);
+  h.mail.domains.get.mockResolvedValue({ ...identity, state: "verifying" });
+  expect((await call(owner, path, { label: "old" })).status).toBe(409);
+  h.mail.domains.get.mockResolvedValue(identity);
+  active = false;
+  expect((await call(owner, path, { label: "inactive" })).status).toBe(409);
+  active = true;
+  const boxPath = "/admin/" + id + "/mailboxes/" + encodeURIComponent(email);
+  expect((await call(owner, boxPath, { active: false }, "PATCH")).status).toBe(409);
+  expect((await call(owner, boxPath, undefined, "DELETE")).status).toBe(409);
+  expect((await call(owner, "/admin/" + id + "/domains/" + domain + "?cascade=true", undefined, "DELETE")).status).toBe(409);
+  await repos.managedMail.updateAccount(org, { sendingBaseline: { at: new Date().toISOString(), month: 0, pending: 0, day: 0 } });
+  expect((await (await call(owner, path)).json()).unavailable).toBe("mail-server");
+  expect((await call(owner, path, { label: "over-budget" })).status).toBe(409);
+  expect(h.mail.keys.create).toHaveBeenCalledTimes(1);
+  expect((await call(owner, path + "/device", undefined, "DELETE")).status).toBe(200);
+  expect(h.mail.keys.revoke).toHaveBeenCalledExactlyOnceWith(namespace, device.id);
+});

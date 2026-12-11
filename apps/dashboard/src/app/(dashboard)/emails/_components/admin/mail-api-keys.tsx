@@ -168,7 +168,7 @@ function IssuedKeyDialog({ credential, onClose }: { credential: IssuedKey; onClo
   return null;
 }
 
-function CredentialValue({ label, value }: { label: string; value: string }) {
+export function CredentialValue({ label, value, showCopyLabel }: { label: string; value: string; showCopyLabel?: boolean }) {
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
   const toggle = revealed ? t.emailsAdmin.mailboxes.create.hide : t.emailsAdmin.mailboxes.create.show;
@@ -183,7 +183,7 @@ function CredentialValue({ label, value }: { label: string; value: string }) {
           title={toggle} aria-label={toggle + " · " + label} aria-pressed={revealed} onClick={() => setRevealed(!revealed)}>
           <Icon name={revealed ? "eye-off" : "eye"} />
         </Button>
-        <MailCopyButton value={value} label={t.settings.common.copy + " · " + label} />
+        <MailCopyButton value={value} label={showCopyLabel ? t.settings.common.copy : t.settings.common.copy + " · " + label} showLabel={showCopyLabel} />
       </div>
     </div>
   );

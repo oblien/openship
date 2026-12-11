@@ -1,8 +1,10 @@
+import { guardMailboxSmtpRemoval } from "@repo/platform/engine/modules/managed-mail/mailbox-smtp";
 import { sendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
 import { mailRoutePath, mailAccountStatus, mailRequestDomains, readMailRequestBody } from "../mail/account-path";
 import type { Context } from "hono";
 import {
   engineRequest,
+  hostedMailboxScope,
   type MailTarget,
 } from "@repo/platform/engine/modules/managed-mail/engine-client";
 import { managedInboxMx } from "@repo/contracts/managed-mail";
@@ -19,7 +21,6 @@ import {
 } from "@repo/contracts";
 import { createProvisionLock } from "@repo/platform/engine/lib/provision-lock";
 import { requireMailEntitlement } from "@repo/platform/engine/modules/managed-mail/service";
-import { PLATFORM_LOCAL_PART } from "@repo/platform/engine/modules/mail/admin/platform-mailbox.service";
 import { validateMailDomain } from "@repo/platform/engine/modules/mail/mail-domain";
 import { getRequestContext } from "../../lib/request-context";
 
@@ -46,7 +47,7 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
   const publicDns = ({ domain, acknowledgedAt, createdAt }: DomainDns): DomainDns => ({
     domain, records: { mx: inboxMx(domain) }, acknowledgedAt, createdAt,
   });
-  const primary = engine.hostname.toLowerCase().replace(/^mail\./, "");
+  const { primary, ownsPrimary, reservedAddresses } = hostedMailboxScope(engine);
   const query = new URLSearchParams();
   for (const key of ["domain", "hard", "cascade"]) {
     const value = c.req.query(key);
@@ -58,7 +59,6 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
       ? await readMailRequestBody(c)
       : undefined;
   const requestedDomains = mailRequestDomains(c, body);
-  const ownsPrimary = !engine.tenant && engine.customerDomain === primary;
   if ((!ownsPrimary && requestedDomains.includes(primary)) || new Set(requestedDomains).size > 1) notFound();
   const domain = requestedDomains[0] ?? "";
   async function readDomainDns() {
@@ -67,7 +67,6 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
     return publicDns(row);
   }
 
-  const reservedAddresses = [`postmaster@${primary}`, `${PLATFORM_LOCAL_PART}@${primary}`];
   const reservedAddress = (address: string) => reservedAddresses.includes(address);
   if (ownsPrimary && domain === primary) {
     // The installation's domain and operator mailboxes are permanent infrastructure.
@@ -199,6 +198,12 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
         return engineRequest(engine, path, method, { ...body, quotaMB: quota });
       }
       if (domain && !(await domains()).some((item) => item.domain === domain)) notFound();
+    }
+    if ((method === "DELETE" || (method === "PATCH" && body?.active === false)) &&
+        (pattern.endsWith("/mailboxes/:email") || pattern.endsWith("/domains/:domain"))) {
+      // Authorize this inbox domain on the worker before inspecting its credentials.
+      if (method === "DELETE" && !(await domains()).some(item => item.domain === domain)) notFound();
+      await guardMailboxSmtpRemoval(ctx.organizationId, serverId, domain, c.req.param("email")?.toLowerCase());
     }
     return engineRequest(engine, path + suffix, method, body);
   };

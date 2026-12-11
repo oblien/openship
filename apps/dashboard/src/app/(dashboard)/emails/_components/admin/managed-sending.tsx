@@ -16,6 +16,7 @@ import { useSendingApi } from "../mail-sending-context";
 import { SendingQuotaCard, useSendingUsage } from "./sending-usage";
 import { SendingLimitRow, SendingLimitSkeleton, useSendingLimits } from "./sending-limits";
 import { RecipientPacks } from "./recipient-packs";
+import { DomainSmtpPasswords } from "./mailbox-smtp-passwords";
 import { MailApiKeys, MailApiQuickstart } from "./mail-api-keys";
 import { SenderDomainVerification } from "./sender-domain-verification";
 import { SenderDomainDetailSkeleton } from "./sender-domain-skeleton";
@@ -198,6 +199,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
               {enabled && domains.data?.length === 0 && !canAddDomain && <p className="mt-4 text-sm text-muted-foreground">{c.noSenders}</p>}
             </>}
           </section>
+          {mailboxService && currentInbox && status && <DomainSmtpPasswords key={status.id} serverId={mailboxService} domain={status.domain} />}
           <MailApiKeys key={selectedId ?? "list"} domain={status} domainId={selectedId} canCreate={canAddDomain}
             keys={keys.data} loading={enabled && keys.loading} onChanged={keys.refresh}
             refreshAction={(configured !== false || enabled) && (

@@ -1,4 +1,21 @@
 {
+  "smtpPasswords": {
+    "title": "Contraseñas SMTP",
+    "mailbox": "Buzón",
+    "emptyMailboxes": "Crea un buzón en este dominio para obtener una contraseña SMTP.",
+    "generate": "Generar contraseña SMTP",
+    "label": "Nombre del dispositivo o aplicación",
+    "example": "Outlook en Mac",
+    "saveOnce": "Copia la contraseña ahora. Solo se muestra una vez.",
+    "outgoing": "Servidor saliente",
+    "username": "Usuario",
+    "from": "Remitente",
+    "password": "Contraseña",
+    "mail-server": "Usa los ajustes SMTP de Vista general. Las cuotas de envío se calculan por plan.",
+    "verify-domain": "Verifica primero el dominio de envío.",
+    "inactive": "Activa el buzón, su dominio y su plan de envío.",
+    "confirm": "¿Revocar «{label}» para {email}? La aplicación dejará de enviar correo."
+  },
   "cloudClient": {
     "enableApiRelay": "Activar el relé de API",
     "disableApiRelay": "Desactivar el relé de API",

@@ -255,6 +255,28 @@ won't match. Watch the whole domain if you need every message.
 
 ### Sending
 
+#### SMTP passwords for hosted mailboxes
+
+In **Emails → Sending**, open the mailbox’s sending domain and select its address under **SMTP passwords**.
+You can also open **Mailboxes → Manage → SMTP passwords** for that address. Sign in as an administrator of both the mail service and workspace billing.
+
+Choose **Generate SMTP password**, enter a device label such as **Outlook on Mac**, and copy the password while it is visible. Configure your mail app with these settings.
+
+| Setting | Value |
+| --- | --- |
+| Outgoing server | `smtp.oblien.com` |
+| Port | `587` |
+| Security | Require STARTTLS and certificate verification |
+| Username | The namespace slug shown beside the password |
+| Password | The generated SMTP password |
+| From address | The selected mailbox’s full address |
+
+Each password authorizes sending only as that address. Keep your existing IMAP settings for receiving mail. To disconnect a device, select **Revoke** beside its label. Other devices keep their own passwords. Revoke these passwords before disabling or deleting their mailbox or inbox domain.
+
+Direct SMTP uses the namespace’s sending allowance. Revoke device passwords before enabling a separately metered mail plan. For plans metered separately within a workspace, use the outgoing server and port in **Overview → Protocol settings** with your mailbox login. For direct SMTP, use text or HTML messages up to 1 MiB with up to 50 recipients. Attachments require a transport that supports them.
+
+#### Mail-server delivery
+
 Receiving always stays on this server; this tab only decides how outbound mail **leaves** it:
 
 - **Direct delivery** (default) — this server delivers to each recipient's MX itself. Simplest, but fresh-VPS
