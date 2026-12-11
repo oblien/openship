@@ -38,7 +38,7 @@ import { MailWelcomeCard } from "../cloud-mail-access";
 import { AddDomainButton } from "./add-domain-button";
 import { getApiErrorCode } from "@/lib/api/client";
 import { useSendingApi } from "../mail-sending-context";
-import { MailboxPasswordSettings } from "./mailbox-smtp-passwords";
+import { MailboxSmtpSettingsPanel } from "./mailbox-smtp-passwords";
 import { MailboxAvatar } from "./mailbox-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -360,8 +360,8 @@ export function MailboxActionsMenu({
       showCloseButton: action === "smtp",
       customContent:
         action === "smtp" ? <section className="space-y-4 p-6">
-          <h2 className="font-medium">{t.emails.smtpPasswords.title}</h2><p><bdi>{username}</bdi></p>
-          <MailboxPasswordSettings serverId={serverId} email={username} />
+          <h2 className="font-medium">SMTP</h2><p><bdi>{username}</bdi></p>
+          <MailboxSmtpSettingsPanel serverId={serverId} email={username} />
         </section> : action === "delete" ? (
           <DeleteMailboxConfirm
             serverId={serverId}
@@ -398,7 +398,7 @@ export function MailboxActionsMenu({
           onClick: () => openMailboxAction(mailbox, "settings") },
         { id: "password", label: copy.changePassword, icon: <UiIcon name="key" className="size-4" />, disabled,
           onClick: () => openMailboxAction(mailbox, "password") },
-        ...(isManagedMailId(serverId) ? [{ id: "smtp", label: t.emails.smtpPasswords.title, icon: <UiIcon name="key" className="size-4" />,
+        ...(isManagedMailId(serverId) ? [{ id: "smtp", label: "SMTP", icon: <UiIcon name="server" className="size-4" />,
           disabled, onClick: () => openMailboxAction(mailbox, "smtp") }] : []),
         { id: "sep", divider: true },
         { id: "delete", label: copy.deleteAction, icon: <UiIcon name="trash" className="size-4" />, variant: "danger", disabled,

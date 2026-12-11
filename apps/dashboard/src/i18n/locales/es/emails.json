@@ -2,7 +2,7 @@
   "smtpPasswords": {
     "title": "Contraseñas SMTP",
     "mailbox": "Buzón",
-    "emptyMailboxes": "Crea un buzón en este dominio para obtener una contraseña SMTP.",
+    "emptyMailboxes": "Añade un buzón alojado para ver su configuración SMTP.",
     "generate": "Generar contraseña SMTP",
     "label": "Nombre del dispositivo o aplicación",
     "example": "Outlook en Mac",
@@ -11,7 +11,6 @@
     "username": "Usuario",
     "from": "Remitente",
     "password": "Contraseña",
-    "setupMailApp": "Configurar la aplicación de correo",
     "mail-server": "Usa la contraseña con la que inicias sesión en este buzón.",
     "verify-domain": "Verifica primero el dominio de envío.",
     "inactive": "Activa el buzón, su dominio y su plan de envío.",

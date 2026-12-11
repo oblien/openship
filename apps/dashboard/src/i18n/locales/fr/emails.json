@@ -2,7 +2,7 @@
   "smtpPasswords": {
     "title": "Mots de passe SMTP",
     "mailbox": "Boîte mail",
-    "emptyMailboxes": "Créez une boîte sur ce domaine pour obtenir un mot de passe SMTP.",
+    "emptyMailboxes": "Ajoutez une boîte mail hébergée pour voir ses paramètres SMTP.",
     "generate": "Générer un mot de passe SMTP",
     "label": "Nom de l’appareil ou de l’application",
     "example": "Outlook sur Mac",
@@ -11,7 +11,6 @@
     "username": "Identifiant",
     "from": "Adresse d’envoi",
     "password": "Mot de passe",
-    "setupMailApp": "Configurer une application de messagerie",
     "mail-server": "Utilisez le mot de passe de connexion à cette boîte mail.",
     "verify-domain": "Vérifiez d’abord le domaine d’envoi.",
     "inactive": "Activez la boîte, son domaine et son forfait d’envoi.",

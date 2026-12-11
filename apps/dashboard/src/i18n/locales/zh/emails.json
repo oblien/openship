@@ -2,7 +2,7 @@
   "smtpPasswords": {
     "title": "SMTP 密码",
     "mailbox": "邮箱",
-    "emptyMailboxes": "在此域名下创建邮箱后即可生成 SMTP 密码。",
+    "emptyMailboxes": "添加托管邮箱即可查看其 SMTP 设置。",
     "generate": "生成 SMTP 密码",
     "label": "设备或应用名称",
     "example": "Mac 上的 Outlook",
@@ -11,7 +11,6 @@
     "username": "用户名",
     "from": "发件地址",
     "password": "密码",
-    "setupMailApp": "设置邮件客户端",
     "mail-server": "请输入登录此邮箱时使用的密码。",
     "verify-domain": "请先验证发件域名。",
     "inactive": "请先启用邮箱、域名和发件套餐。",

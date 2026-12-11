@@ -2,7 +2,7 @@
   "smtpPasswords": {
     "title": "SMTP パスワード",
     "mailbox": "メールボックス",
-    "emptyMailboxes": "このドメインにメールボックスを作成すると SMTP パスワードを発行できます。",
+    "emptyMailboxes": "ホスト型メールボックスを追加すると、SMTP 設定を確認できます。",
     "generate": "SMTP パスワードを発行",
     "label": "端末またはアプリの名前",
     "example": "Mac 版 Outlook",
@@ -11,7 +11,6 @@
     "username": "ユーザー名",
     "from": "送信元アドレス",
     "password": "パスワード",
-    "setupMailApp": "メールアプリを設定",
     "mail-server": "このメールボックスへのログインに使用するパスワードを入力してください。",
     "verify-domain": "先に送信ドメインを認証してください。",
     "inactive": "メールボックス、ドメイン、送信プランを有効にしてください。",

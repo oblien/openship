@@ -2,7 +2,7 @@
   "smtpPasswords": {
     "title": "SMTP passwords",
     "mailbox": "Mailbox",
-    "emptyMailboxes": "Create a mailbox on this domain to generate an SMTP password.",
+    "emptyMailboxes": "Add a hosted mailbox to see its SMTP settings.",
     "generate": "Generate SMTP password",
     "label": "Device or app label",
     "example": "Outlook on Mac",
@@ -11,7 +11,6 @@
     "username": "Username",
     "from": "From address",
     "password": "Password",
-    "setupMailApp": "Set up mail app",
     "mail-server": "Use the password you use to sign in to this mailbox.",
     "verify-domain": "Verify the sending domain first.",
     "inactive": "Activate the mailbox, its domain and its sending plan first.",

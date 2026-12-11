@@ -2,7 +2,7 @@
   "smtpPasswords": {
     "title": "SMTP parolaları",
     "mailbox": "Posta kutusu",
-    "emptyMailboxes": "SMTP parolası için bu alan adında bir posta kutusu oluşturun.",
+    "emptyMailboxes": "SMTP ayarlarını görmek için barındırılan bir posta kutusu ekleyin.",
     "generate": "SMTP parolası oluştur",
     "label": "Cihaz veya uygulama adı",
     "example": "Mac üzerinde Outlook",
@@ -11,7 +11,6 @@
     "username": "Kullanıcı adı",
     "from": "Gönderen adresi",
     "password": "Parola",
-    "setupMailApp": "Posta uygulamasını ayarla",
     "mail-server": "Bu posta kutusunda oturum açarken kullandığınız parolayı girin.",
     "verify-domain": "Önce gönderim alan adını doğrulayın.",
     "inactive": "Önce posta kutusunu, alan adını ve gönderim planını etkinleştirin.",

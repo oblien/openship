@@ -2,7 +2,7 @@
   "smtpPasswords": {
     "title": "Senhas SMTP",
     "mailbox": "Caixa de e-mail",
-    "emptyMailboxes": "Crie uma caixa neste domínio para obter uma senha SMTP.",
+    "emptyMailboxes": "Adicione uma caixa de correio hospedada para ver as configurações de SMTP.",
     "generate": "Gerar senha SMTP",
     "label": "Nome do dispositivo ou aplicativo",
     "example": "Outlook no Mac",
@@ -11,7 +11,6 @@
     "username": "Usuário",
     "from": "Remetente",
     "password": "Senha",
-    "setupMailApp": "Configurar aplicativo de e-mail",
     "mail-server": "Use a senha que você usa para entrar nesta caixa de correio.",
     "verify-domain": "Verifique primeiro o domínio de envio.",
     "inactive": "Ative a caixa, o domínio e o plano de envio.",
