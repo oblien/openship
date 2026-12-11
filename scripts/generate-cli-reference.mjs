@@ -8,7 +8,7 @@ const categories = {
   Connect: ["login", "logout", "context", "token", "access", "credential", "git", "github", "api"],
   Deploy: ["init", "config", "launch", "deploy", "deployment", "logs"],
   Applications: ["project", "app", "service", "domain", "dns"],
-  Operations: ["monitoring", "notification", "webhook", "audit", "analytics", "settings"],
+  Operations: ["monitoring", "notification", "webhook", "audit", "analytics", "settings", "ship"],
   Cloud: ["billing"],
   Infrastructure: ["job", "server", "backup", "edge", "mail", "migration", "system"],
   "Local installation": [
@@ -42,6 +42,7 @@ const guides = {
   notification: "operations",
   webhook: "operations",
   audit: "operations",
+  ship: "operations",
   api: "access",
   init: "projects",
   config: "projects",

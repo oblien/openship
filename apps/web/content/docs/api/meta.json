@@ -34,6 +34,7 @@
     "notifications",
     "notices",
     "audit",
+    "ship",
     "---Access and settings---",
     "tokens",
     "permissions",
