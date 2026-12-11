@@ -1,15 +1,12 @@
 "use client";
 
+import { MailPricingDialog } from "./mail-pricing-dialog";
 import type { UpgradeReason } from "./mail-sending-context";
-import { useId } from "react";
 import Link from "next/link";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
-import { Icon } from "@repo/ui/icons";
 import { EmailPlans } from "@/components/billing/EmailPlans";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/Modal";
-import { useDialogFocus } from "@/hooks/useDialogFocus";
 
 export function MailPlanUpgradeDialog({
   summary,
@@ -23,8 +20,6 @@ export function MailPlanUpgradeDialog({
   onClose(): void;
 }) {
   const { t } = useI18n();
-  const titleId = useId();
-  const { dialog, onKeyDown } = useDialogFocus(onClose);
   const c = t.emails.cloudClient;
   const inbox = reason === "inboxPlans" || reason === "mailboxes" || reason === "inboxDomains";
   const product = summary?.product === "dedicated" ? "dedicated"
@@ -39,52 +34,23 @@ export function MailPlanUpgradeDialog({
     : reason === "inboxDomains" ? c.domainsLabel : c.plans;
 
   return (
-    <Modal
-      isOpen
+    <MailPricingDialog
+      title={title}
+      description={reason === "senderDomains" ? c.sendingDomainsFull : undefined}
+      width={showPlans ? "80rem" : "28rem"}
       onClose={onClose}
-      showCloseButton={false}
-      width={showPlans ? "72rem" : "28rem"}
-      maxWidth="100%"
     >
-      <div
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={reason === "senderDomains" ? titleId + "-description" : undefined}
-        tabIndex={-1}
-        onKeyDown={onKeyDown}
-        className="min-w-0 space-y-4 p-5 outline-none"
-      >
-        <header className="flex items-center justify-between gap-4">
-          <h2 id={titleId} className="text-lg font-semibold">
-            {title}
-          </h2>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            onClick={onClose}
-            aria-label={t.billing.planChange.close}
-          >
-            <Icon name="close" />
-          </Button>
-        </header>
-        {reason === "senderDomains" && <p id={titleId + "-description"} className="text-sm text-muted-foreground">
-          {t.emails.cloudClient.sendingDomainsFull}
-        </p>}
-        {showPlans ? (
-          <EmailPlans
-            changeTarget={target}
-            requestedProduct={product}
-            upgradeCapacity={filter && filter.limit != null ? { field: filter.field, limit: filter.limit } : "all"}
-          />
-        ) : (
-          <Button asChild>
-            <Link href="/support?new=1&topic=billing">{t.billing.checkout.support}</Link>
-          </Button>
-        )}
-      </div>
-    </Modal>
+      {showPlans ? (
+        <EmailPlans
+          changeTarget={target}
+          requestedProduct={product}
+          upgradeCapacity={filter && filter.limit != null ? { field: filter.field, limit: filter.limit } : "all"}
+        />
+      ) : (
+        <Button asChild>
+          <Link href="/support?new=1&topic=billing">{t.billing.checkout.support}</Link>
+        </Button>
+      )}
+    </MailPricingDialog>
   );
 }

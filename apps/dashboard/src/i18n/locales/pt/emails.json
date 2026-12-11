@@ -237,6 +237,7 @@
     "customLimit": "Definir limite mensal",
     "moreMailboxesDomains": "Mais caixas de correio ou domínios",
     "extraRecipients": "Destinatários adicionais",
+    "packRecipients": "{amount} destinatários",
     "packTerms": "Compra única para este plano. O saldo não utilizado expira no fim do mês atual (UTC). O limite diário continua em vigor.",
     "packAdded": "{amount} destinatários adicionais incluídos.",
     "packCheck": "Verificar pagamento",

@@ -237,6 +237,7 @@
     "customLimit": "Establecer un límite mensual",
     "moreMailboxesDomains": "Más buzones o dominios",
     "extraRecipients": "Destinatarios adicionales",
+    "packRecipients": "{amount} destinatarios",
     "packTerms": "Compra única para este plan. Los destinatarios sin usar caducan al finalizar el mes actual (UTC). Se mantiene el límite diario.",
     "packAdded": "Se añadieron {amount} destinatarios.",
     "packCheck": "Consultar el estado del pago",

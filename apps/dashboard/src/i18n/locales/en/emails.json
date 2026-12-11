@@ -227,6 +227,7 @@
     "customLimit": "Set a monthly limit",
     "moreMailboxesDomains": "More mailboxes or domains",
     "extraRecipients": "Extra recipients",
+    "packRecipients": "{amount} recipients",
     "packTerms": "One-time purchase for this plan. Unused recipients expire at the end of the current UTC month. Daily sending limits still apply.",
     "packAdded": "{amount} extra recipients added.",
     "packCheck": "Check payment status",

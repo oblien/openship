@@ -237,6 +237,7 @@
     "customLimit": "Monatliches Limit festlegen",
     "moreMailboxesDomains": "Mehr Postfächer oder Domains",
     "extraRecipients": "Zusätzliche Empfänger",
+    "packRecipients": "{amount} Empfänger",
     "packTerms": "Einmaliger Kauf für diesen Tarif. Ungenutzte Empfänger verfallen am Monatsende (UTC). Das Tageslimit gilt weiterhin.",
     "packAdded": "{amount} zusätzliche Empfänger hinzugefügt.",
     "packCheck": "Zahlungsstatus prüfen",

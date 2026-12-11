@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { Icon } from "@repo/ui/icons";
+import { PricingCard, PricingCardRow } from "@/components/billing/PricingCard";
+import { MailPricingDialog } from "../mail-pricing-dialog";
 import type { MailPricing } from "@repo/contracts";
 import { Button } from "@/components/ui/button";
 import { interpolate, useI18n } from "@/components/i18n-provider";
@@ -21,8 +24,8 @@ export function RecipientPacks({
   const api = useSendingApi();
   const { locale, t } = useI18n();
   const c = t.emails.cloudClient;
-  const [thousands, select] = useState(pricing.thousands[0]!);
-  const intent = useRef<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const intents = useRef(new Map<number, string>());
   const confirmed = useRef<string | null>(null);
   const purchaseId = useSearchParams().get("mailPack");
   const receipt = useScopedResource(
@@ -32,7 +35,7 @@ export function RecipientPacks({
     ),
     receiptInterval,
   );
-  const { execute, busy, error } = useScopedMutation();
+  const { execute, busy, error, setError } = useScopedMutation();
   useEffect(() => {
     if (receipt.data?.granted && confirmed.current !== purchaseId) {
       confirmed.current = purchaseId;
@@ -56,32 +59,45 @@ export function RecipientPacks({
           : state === "processing"
             ? payment.paidPending
             : c.packCheck;
+  async function buy(thousands: number) {
+    const result = await execute(() => {
+      const intent = intents.current.get(thousands) ?? crypto.randomUUID();
+      intents.current.set(thousands, intent);
+      return api.buyRecipientPack(thousands, intent);
+    });
+    if (result) window.location.assign(result.url);
+  }
+
   return (
-    <section className="space-y-3 rounded-2xl bg-card p-5">
-      <h3 className="text-base font-medium">{c.extraRecipients}</h3>
-      <fieldset disabled={busy} className="grid grid-cols-[repeat(auto-fit,minmax(min(5.5rem,100%),1fr))] gap-2">
-        <legend className="sr-only">{c.extraRecipients}</legend>
-        {pricing.thousands.map(n => (
-          <label key={n} className="relative min-w-0 cursor-pointer">
-            <input type="radio" name="recipient-pack" value={n} checked={thousands === n}
-              className="peer sr-only" onChange={() => { select(n); intent.current = null; }} />
-            <span className="flex h-full flex-col gap-1 rounded-xl bg-muted/60 px-3 py-2.5 text-start ring-1 ring-transparent peer-checked:bg-secondary peer-checked:ring-foreground/50 peer-focus-visible:outline-2 peer-focus-visible:outline-ring">
-              <span className="font-medium tabular-nums">{(n * 1000).toLocaleString(locale)}</span>
-              <span className="text-xs text-muted-foreground tabular-nums">{price(n)}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      <p className="text-xs leading-relaxed text-muted-foreground">{c.packTerms}</p>
-      <Button size="sm" disabled={busy} onClick={async () => {
-        intent.current ??= crypto.randomUUID();
-        const result = await execute(() => api.buyRecipientPack(thousands, intent.current!));
-        if (result) window.location.assign(result.url);
-      }}>
-        {t.billing.topups.buy} · {price(thousands)}
-      </Button>
+    <>
+      {pricing.thousands.length > 0 && (
+        <Button size="sm" variant="secondary" aria-haspopup="dialog" onClick={() => { setError(null); setOpen(true); }}>
+          <Icon name="plus" />{c.extraRecipients}
+        </Button>
+      )}
+      {open && (
+        <MailPricingDialog title={c.extraRecipients} description={c.packTerms} width="56rem" onClose={() => setOpen(false)} busy={busy}>
+          <PricingCardRow count={pricing.thousands.length}>
+            {pricing.thousands.map(thousands => {
+              const amount = (thousands * 1000).toLocaleString(locale);
+              const name = interpolate(c.packRecipients, { amount });
+              return (
+                <PricingCard key={thousands} name={name} icon={<Icon name="send" className="size-5" />}>
+                  <p className="text-2xl font-medium tracking-tight tabular-nums">{price(thousands)}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{t.billing.topups.oneTime}</p>
+                  <Button className="mt-5 w-full" variant="secondary" disabled={busy} onClick={() => buy(thousands)}
+                    aria-label={`${t.billing.topups.buy} · ${name} · ${price(thousands)}`}>
+                    {t.billing.topups.buy}<Icon name="arrow-right" className="size-3.5 rtl:rotate-180" />
+                  </Button>
+                </PricingCard>
+              );
+            })}
+          </PricingCardRow>
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        </MailPricingDialog>
+      )}
       {purchaseId && (
-        <p role="status" className="text-sm">
+        <p role="status" className="order-last basis-full text-sm">
           {status}
           {(!state || state === "processing" || state === "open") && (
             <Button variant="link" size="sm" disabled={receipt.loading} onClick={receipt.refresh}>
@@ -90,11 +106,11 @@ export function RecipientPacks({
           )}
         </p>
       )}
-      {(error || receipt.error) && (
-        <p role="alert" className="text-sm text-danger">
-          {error || receipt.error}
+      {receipt.error && (
+        <p role="alert" className="order-last basis-full text-sm text-danger">
+          {receipt.error}
         </p>
       )}
-    </section>
+    </>
   );
 }

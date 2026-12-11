@@ -9,7 +9,7 @@ import {
   type MailProduct,
 } from "@repo/core/managed-mail";
 import { Icon } from "@repo/ui/icons";
-import { PricingCard, PricingCardGrid } from "./PricingCard";
+import { PricingCard, PricingCardGrid, PricingCardRow } from "./PricingCard";
 import { useSidebarCollapseRequest } from "@/context/SidebarLayoutContext";
 import { getActiveOrganizationId } from "@/lib/api/client";
 import { mailDashboardHref } from "@/lib/billing-links";
@@ -70,6 +70,7 @@ function EmailPlanCatalog({
   const { t, locale } = useI18n();
   const c = t.emails.cloudClient;
   const upgrading = upgradeCapacity !== undefined;
+  const TierCards = upgrading ? PricingCardRow : PricingCardGrid;
   const account = useScopedResource(upgrading ? accountMailPlans : managedMailApi.summary);
   const catalog = useCloudPlans();
   const mutation = useScopedMutation();
@@ -258,7 +259,7 @@ function EmailPlanCatalog({
         <Button asChild><Link href="/support?new=1&topic=billing">{t.billing.checkout.support}</Link></Button>
       )}
       {tiers.length > 0 && !(mode === "dedicated" && !baseStorage) && (
-        <PricingCardGrid count={tiers.length}>
+        <TierCards count={tiers.length}>
           {tiers.map((tier) => {
             const plan = tier.checkoutPlan;
             const current = service
@@ -354,7 +355,7 @@ function EmailPlanCatalog({
               </PricingCard>
             );
           })}
-        </PricingCardGrid>
+        </TierCards>
       )}
       {showReview && reviewing?.checkoutPlan && reviewStorage && mail && (
         <Modal

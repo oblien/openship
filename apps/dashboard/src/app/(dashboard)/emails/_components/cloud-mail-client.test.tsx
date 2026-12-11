@@ -362,8 +362,8 @@ async function openInboxSetup() {
   await renderView(link.search.slice(1));
 }
 
-function buttonNamed(label: string) {
-  const button = [...container.querySelectorAll("button")].find(
+function buttonNamed(label: string, root: ParentNode = container) {
+  const button = [...root.querySelectorAll("button")].find(
     (item) => item.textContent === label,
   );
   expect(button).toBeDefined();
@@ -2100,14 +2100,28 @@ it("shows pack price and expiry before opening checkout and reuses the intent on
   h.sendingKeys.mockResolvedValue({ data: [] });
   h.buyRecipientPack.mockRejectedValue(new Error("Checkout unavailable"));
   await renderView("mailView=sending");
-  const sizes = container.querySelector('fieldset')!;
-  expect(sizes.textContent).toContain("2,000$1.00");
-  expect(container.textContent).toContain("expire at the end of the current UTC month");
+  const trigger = buttonNamed("Extra recipients");
+  expect(container.textContent).not.toContain("$5.00");
+  trigger.focus();
+  await act(async () => trigger.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect([...dialog.querySelectorAll("article h3")].map(el => el.textContent)).toEqual([
+    "2,000 recipients", "10,000 recipients", "50,000 recipients",
+  ]);
+  expect(dialog.textContent).toContain("expire at the end of the current UTC month");
   expect(h.buyRecipientPack).not.toHaveBeenCalled();
-  await act(async () => sizes.querySelector<HTMLInputElement>('input[value="10"]')!.click());
-  await act(async () => buttonNamed("Buy · $5.00").click());
-  await act(async () => buttonNamed("Buy · $5.00").click());
-  const [first, second] = h.buyRecipientPack.mock.calls;
+  await act(async () => buttonNamed("Buy", dialog.querySelector('article[aria-label="10,000 recipients"]')!).click());
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("Checkout unavailable");
+  await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  await act(async () => trigger.click());
+  const reopened = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  await act(async () => buttonNamed("Buy", reopened.querySelector('article[aria-label="10,000 recipients"]')!).click());
+  await act(async () => buttonNamed("Buy", reopened.querySelector('article[aria-label="2,000 recipients"]')!).click());
+  const [first, retry, otherPack] = h.buyRecipientPack.mock.calls;
   expect(first).toEqual([10, expect.any(String)]);
-  expect(second).toEqual(first);
+  expect(retry).toEqual(first);
+  expect(otherPack).toEqual([2, expect.any(String)]);
+  expect(otherPack[1]).not.toBe(first[1]);
 });

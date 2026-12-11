@@ -237,6 +237,7 @@
     "customLimit": "Aylık sınır belirle",
     "moreMailboxesDomains": "Daha fazla posta kutusu veya alan adı",
     "extraRecipients": "Ek alıcılar",
+    "packRecipients": "{amount} alıcı",
     "packTerms": "Bu plan için tek seferlik satın alma. Kullanılmayan haklar ay sonunda (UTC) sona erer. Günlük gönderim sınırı geçerlidir.",
     "packAdded": "{amount} ek alıcı eklendi.",
     "packCheck": "Ödeme durumunu kontrol et",

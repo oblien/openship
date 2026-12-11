@@ -1246,6 +1246,9 @@ percentages down to whole numbers and show positive usage below one percent as `
 recipients divided by the selected plan’s period allowance. Remaining capacity accounts for pending
 reservations. The overview puts accepted, pending and remaining counts behind the help icon
 beside Monthly sending. The Sending tab shows those details inline.
+Keep **Extra recipients** and the plan upgrade action compact beside the sending allowance.
+Each opens the mail pricing dialog. Show one-time pack prices and expiry before checkout.
+Use a single row of pricing cards on wide screens and wrap the cards as space narrows.
 
 Use three product cards in Billing and on the public pricing pages. Shared mailboxes, dedicated
 mail servers and the Sending API use the compute pricing-card layout and the catalog’s popular tier.
