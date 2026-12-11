@@ -2806,6 +2806,22 @@ it("issues and retires exact-address SMTP credentials through the hosted mailbox
   for (const [method, suffix, input] of [["GET", "", undefined], ["POST", "", { label: "new" }], ["DELETE", "/device", undefined]] as const) {
     expect([403, 404]).toContain((await call(other, path + suffix, input, method)).status);
   }
+  // A session can belong to this workspace and still lack either permission.
+  for (const grant of [
+    { resourceType: "mail_server" as const, resourceId: id },
+    { resourceType: "billing" as const, resourceId: "*" },
+  ]) {
+    const user = await signIn();
+    await db.insert(schema.member).values({ id: crypto.randomUUID(), organizationId: org, userId: user.userId, role: "restricted", createdAt: new Date() });
+    await repos.resourceGrant.upsert({ ...grant, organizationId: org, userId: user.userId, permissions: ["admin"], grantedByUserId: owner.userId });
+    const scoped = { ...user, orgId: org };
+    for (const [method, suffix, input] of [["GET", "", undefined], ["POST", "", { label: "device" }], ["DELETE", "/device", undefined]] as const)
+      expect([403, 404]).toContain((await call(scoped, path + suffix, input, method)).status);
+    const complement = grant.resourceType === "billing" ? { resourceType: "mail_server" as const, resourceId: id }
+      : { resourceType: "billing" as const, resourceId: "*" };
+    await repos.resourceGrant.upsert({ ...complement, organizationId: org, userId: user.userId, permissions: ["admin"], grantedByUserId: owner.userId });
+    expect((await call(scoped, path)).status).toBe(200);
+  }
   expect(h.mail.keys.revoke).not.toHaveBeenCalled();
   expect((await call(owner, path, { label: "new", sender: "sam@" + domain })).status).toBe(400);
   expect((await call(owner, path, { label: "   " })).status).toBe(400);
