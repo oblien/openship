@@ -15,6 +15,8 @@ import {
 } from "@/lib/api";
 import { getMarketingOrigin } from "@/lib/api/urls";
 import { webmailCta } from "../../_lib/webmail-cta";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import { Button } from "@/components/ui/button";
 import { MailStatsCard } from "./mail-stats-card";
 import { useSendingLimits } from "./sending-limits";
 import { useResourceScope } from "@/hooks/use-scoped-resource";
@@ -73,7 +75,7 @@ function LiveMailActivity({ managed, serverId, mailHost, status, limits, sending
     if (managed && !showServer && !setup && !domainSwitch) return null;
     return (
       <aside className={`flex min-w-0 flex-col gap-4 @min-[44rem]/mail-overview:col-start-2 @min-[44rem]/mail-overview:row-start-2 ${managed ? "row-start-2" : ""}`}>
-        {showServer && <MailServerCard managed={managed} mailHost={mailHost ?? (status?.domain ? mailHostname(status.domain) : "")} serverId={serverId} webmail={status?.webmail} />}
+        {showServer && <MailServerCard smtpHref={managed ? sectionHref("sending", null) + "&senderView=smtp#smtp-settings" : undefined} mailHost={mailHost ?? (status?.domain ? mailHostname(status.domain) : "")} serverId={serverId} webmail={status?.webmail} />}
         {setup && <SenderDomainsSummary {...setup.senderDomains} />}
         {!managed && <QuickActionsCard sectionHref={sectionHref} addDomain={stats?.inbox?.domains.length === 0 ? null : addDomain} />}
         {domainSwitch}
@@ -147,12 +149,12 @@ const CTA_CLASS =
  * replaced, which is offered as a line under the hostname.
  */
 function MailServerCard({
-  managed,
+  smtpHref,
   mailHost,
   serverId,
   webmail,
 }: {
-  managed?: boolean;
+  smtpHref?: string;
   mailHost: string;
   serverId: string;
   webmail?: MailWebmailSummary;
@@ -172,20 +174,25 @@ function MailServerCard({
     }
   };
 
-  if (managed) return (
-    <details open className="group rounded-2xl bg-card p-4">
-      <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium">
-        <UiIcon name="settings" className="size-4 text-muted-foreground" />
-        {t.emailsAdmin.advanced.protocolTitle}
-        <UiIcon name="chevron-down" className="ms-auto size-4 text-muted-foreground group-open:rotate-180" />
-      </summary>
-      <p className="mt-4 text-xs text-muted-foreground">{t.emailsAdmin.overview.hostname}</p>
-      <button type="button" onClick={copy} className="mt-1 flex max-w-full items-center gap-2 text-start text-sm font-medium hover:underline">
-        <bdi className="break-all">{mailHost}</bdi><UiIcon name={copied ? "check" : "copy"} className="size-4 shrink-0 text-muted-foreground" />
-      </button>
-      <dl className="mt-4 grid grid-cols-2 gap-2 border-t border-border/60 pt-3 text-sm">
-        <div><dt className="font-medium">IMAP 993</dt><dd className="text-xs text-muted-foreground">TLS</dd></div>
-        <div><dt className="font-medium">SMTP 587</dt><dd className="text-xs text-muted-foreground">STARTTLS</dd></div>
+  if (smtpHref) return (
+    <details open className="rounded-2xl bg-card p-4">
+      <DisclosureSummary className="flex-row-reverse justify-between text-sm font-medium">
+        <span className="flex items-center gap-2"><UiIcon name="settings" className="size-4 text-muted-foreground" />{t.emailsAdmin.advanced.protocolTitle}</span>
+      </DisclosureSummary>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">{t.emailsAdmin.overview.hostname}</p>
+          <button type="button" onClick={copy} className="mt-1 flex max-w-full items-center gap-2 text-start text-sm font-medium hover:underline">
+            <bdi className="break-all">{mailHost}</bdi><UiIcon name={copied ? "check" : "copy"} className="size-4 shrink-0 text-muted-foreground" />
+          </button>
+        </div>
+        <Button asChild size="sm" variant="secondary">
+          <Link href={smtpHref}>{t.emails.cloudClient.manageSending}<UiIcon name="arrow-right" className="rtl:rotate-180" /></Link>
+        </Button>
+      </div>
+      <dl className="mt-3 grid grid-cols-2 gap-x-3 border-t border-border/60 pt-3 text-sm">
+        <div><dt className="text-xs text-muted-foreground">{t.emailsAdmin.advanced.incoming}</dt><dd className="mt-1 font-medium" dir="ltr">993 · TLS</dd></div>
+        <div><dt className="text-xs text-muted-foreground">{t.emailsAdmin.advanced.outgoing}</dt><dd className="mt-1 font-medium" dir="ltr">587 · STARTTLS</dd></div>
       </dl>
     </details>
   );
