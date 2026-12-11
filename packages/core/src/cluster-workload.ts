@@ -1,5 +1,6 @@
 import { AppError } from "./errors";
 import { detectDbImage } from "./backup-image-detect";
+import { KUBERNETES_REMOVED_MESSAGE } from "./kubernetes-removed";
 import { validateClusterVolumeMounts, type ClusterVolumeMount } from "./cluster-storage";
 
 /** Database replicas require an engine-specific workflow, not application copies. */
@@ -24,6 +25,8 @@ export function clusterWorkloadUnsupportedReason(input: {
   image?: string;
   provider?: "k3s" | "swarm";
 }): string | null {
+  // Presentation only; runtime admission fails closed for every non-Swarm provider.
+  if (input.provider === "k3s") return KUBERNETES_REMOVED_MESSAGE;
   if (input.workload === "static") return "Static sites have no application process to replicate.";
   if (clusterWorkloadNeedsOperator(input.framework, input.image))
     return "Database replication uses database management. Add a managed database and review its data migration before switching connections.";

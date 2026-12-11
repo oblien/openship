@@ -1,0 +1,86 @@
+---
+title: Ship
+description: Read logs of Ship services on Kubernetes and request custom domains, authorized by Authentik groups.
+---
+
+Ship services run on Kubernetes in namespaces `ship-<project>-<environment>`, deployed by Argo CD from the
+ship-apps repository. The Ship API never holds a Kubernetes credential: it reads logs from Loki, and it requests
+configuration changes as pull requests on ship-apps that take effect only after review, merge and the Argo CD
+sync. It is available on self-hosted instances. Every route needs `SHIP_AUTHENTIK_TOKEN` and `OIDC_ISSUER`;
+logs also need `SHIP_LOKI_URL`, and domains need `SHIP_APPS_REPO` (optional `SHIP_APPS_BRANCH`, default `main`,
+and `SHIP_APPS_PATH`, default `apps`). A missing setting answers 503 `SHIP_NOT_CONFIGURED`. From the terminal
+use `openship ship logs`, `openship ship domain` and `openship ship access`.
+
+## Authorization
+
+Each request is checked against the caller's **current** Authentik groups, not against Openship roles:
+
+| Authentik group | Covers |
+| --- | --- |
+| `ship-<project>` | every environment of `<project>` except `prod` |
+| `ship-<project>-prod` | the `prod` environment of `<project>` |
+
+The caller must be signed in to Openship with a session or a full-access token, and the Openship account must be
+linked to Authentik (sign in with Authentik once). Scoped tokens are refused. Group changes and deactivation in
+Authentik take effect within 15 seconds. Only direct group membership counts.
+
+## Read service logs
+
+The caller chooses the service, environment, time window and line count. The server builds the selector
+`{namespace="ship-<project>-<environment>", app="<service>"}` itself; no LogQL is accepted. Every read and
+every denied request is written to the audit log as `ship.logs.read` or `ship.logs.denied`.
+
+```bash
+curl -G "$OPENSHIP_URL/api/ship/logs" \
+  -H "Authorization: Bearer $OPENSHIP_TOKEN" \
+  --data-urlencode "project=demo" \
+  --data-urlencode "environment=dev" \
+  --data-urlencode "service=hello" \
+  --data-urlencode "since=1h"
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `project`, `environment`, `service` | Required. Lowercase names; environments contain no hyphen. |
+| `since` | Window ending now, e.g. `30m`, `6h`, `2d`. Default `1h`, at most 7 days (the retention). |
+| `start`, `end` | Instead of `since`: RFC 3339 times with a zone, or Unix nanoseconds. `end` defaults to now. |
+| `limit` | Lines to return, 1–5000. Default 200. |
+| `direction` | `backward` (default) returns the newest lines of the window; `forward` the oldest. |
+
+Lines come back oldest first with `ts` (Unix nanoseconds), `time`, `pod`, `container` and `line`.
+`truncated` is true when `limit` lines were returned.
+
+## Custom domains
+
+A service's extra hostnames live in `domain.hosts` of its
+`<SHIP_APPS_PATH>/<project>/<environment>/<service>/values.yaml`. The Ship chart renders the default
+`<service>-<project>.<base>` host and every listed host into the service's Ingress.
+
+`POST /api/ship/domains` with `project`, `environment`, `service` and `host` checks the Authentik group, reads
+`values.yaml` at the current head of the ship-apps branch, adds the host (comments and the rest of the file stay
+as they are) and opens a **draft pull request** based on exactly that commit. The pull request is opened with the
+caller's own GitHub credentials, the same ones `git publish` uses: save a token with Contents and Pull requests
+write access once with `openship settings clone-token - --default`. A host that is already listed answers 409.
+Requests and denials are audited as `ship.domain.requested` and `ship.domain.denied`.
+
+```bash
+curl "$OPENSHIP_URL/api/ship/domains" \
+  -H "Authorization: Bearer $OPENSHIP_TOKEN" -H "Content-Type: application/json" \
+  -d '{"project":"demo","environment":"dev","service":"hello","host":"hello.example.com"}'
+```
+
+The response includes `pullRequestUrl`. The host is served after the pull request is reviewed and merged and Argo
+CD has synced. `GET /api/ship/domains?project=&environment=&service=` lists the hosts on the branch head. Hosts
+must be lowercase DNS names (no scheme, port, path, wildcard or IP address). Ownership of the name and uniqueness
+across services are not checked here; the ship-apps pull request check must enforce them.
+
+{/* api-operations:start */}
+
+| Operation | REST API |
+| --- | --- |
+| List the Ship projects and environments the caller can read, from the caller's current Authentik groups. | `GET /api/ship/access`<br />`settings:read` · Self-hosted |
+| Read one Ship service's logs from Loki. The server builds the query from the validated project, environment and service after checking Authentik groups; every read and denial is audited. | `GET /api/ship/logs`<br />`settings:read` · Self-hosted |
+| List a Ship service's custom domains on the head of the ship-apps branch, after checking Authentik groups. | `GET /api/ship/domains`<br />`git:read` · Self-hosted |
+| Open a draft ship-apps pull request adding a custom domain to a Ship service, with the caller's own GitHub credentials, after checking Authentik groups; requests and denials are audited. | `POST /api/ship/domains`<br />`git:write` · Self-hosted |
+
+{/* api-operations:end */}

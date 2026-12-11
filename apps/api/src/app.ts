@@ -74,6 +74,7 @@ import { updatesRoutes } from "./modules/updates/updates.routes";
 import { imageRoutes } from "./modules/images/images.routes";
 import { backupRoutes } from "./modules/backups/backup.routes";
 import { auditRoutes } from "./modules/audit/audit.routes";
+import { shipRoutes } from "./modules/ship/ship.routes";
 import { permissionsRoutes } from "./modules/permissions/permissions.routes";
 import { backupDestinationRoutes } from "./modules/backup-destinations/destination.routes";
 import { reconcileAllSchedules } from "@repo/platform/engine/modules/backups/triggers/cron";
@@ -241,6 +242,8 @@ app.route("/api/images", imageRoutes);
 app.route("/api", backupRoutes);
 app.route("/api/backup-destinations", backupDestinationRoutes);
 app.route("/api/audit", auditRoutes);
+// Ship: read-only Kubernetes service logs (Loki), authorized by Authentik groups. Self-hosted only.
+app.route("/api/ship", shipRoutes);
 app.route("/api/permissions", permissionsRoutes);
 app.route("/api/notifications", notificationsRoutes);
 app.route("/api/updates", updatesRoutes);

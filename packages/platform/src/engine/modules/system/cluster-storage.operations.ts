@@ -1,23 +1,22 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { AppError, validateClusterStorage, type ClusterStorageStep } from "@repo/core";
+import {
+  AppError,
+  KubernetesRemovedError,
+  type ClusterStorageStep,
+} from "@repo/core";
 import { repos, type ClusterStorageRecord } from "@repo/db";
 import { ClusterStorageAdapter, prepareStorageHost } from "@repo/adapters";
 import { ClusterStorageCollectionSchemas, type ClusterStorage } from "@repo/contracts";
 import type { ScopedServices } from "../../../resource-operations";
 import type { ExecutionContext } from "../../../context";
 import { authorization } from "../../lib/authorization";
-import {
-  openClusterApi,
-  requireClusterDeploymentTarget,
-} from "../../lib/cluster-deployment-target";
+import { openClusterApi } from "../../lib/cluster-deployment-target";
 import { resolveClusterBackupStorage } from "../../lib/cluster-backup-storage";
 import { createProvisionLock } from "../../lib/provision-lock";
-import { clusterStorageLock } from "../../lib/cluster-storage-lock";
 import { fleetAdmin } from "./managed-network.operations";
 import {
   authorizeMember,
   onServer,
-  record,
   assertClusterManagementAvailable,
 } from "./server-cluster.operations";
 import {
@@ -25,7 +24,7 @@ import {
   networkSetupMessage,
   updateNetworkSetupStep,
 } from "./network-setup-progress";
-import { assertNetworkSetupAcceptingWork, deferNetworkSetupWork } from "./network-setup-lifecycle";
+import { deferNetworkSetupWork } from "./network-setup-lifecycle";
 import { notifyNetworkSetup } from "./network-setup-bus";
 
 export function presentClusterStorage(row: ClusterStorageRecord): ClusterStorage {
@@ -214,82 +213,22 @@ export const clusterStorageCollection = {
       scope: "all",
     });
     await repos.computeCluster.get(ctx.organizationId, input.clusterId);
-    let row = await repos.clusterStorage.get(ctx.organizationId, input.clusterId);
+    const row = await repos.clusterStorage.get(ctx.organizationId, input.clusterId);
     if (!row) return null;
-    if (input.observe && row.status === "ready") {
-      const connection = await openClusterApi(ctx.organizationId, input.clusterId, row.runtimeId);
-      try {
-        const observation = await new ClusterStorageAdapter(
-          connection.api,
-          row.runtimeId,
-          row.config,
-          connection.runtime.plan.hosts,
-          AbortSignal.timeout(30_000),
-          async () => {
-            throw new Error("Inspection cannot change storage.");
-          },
-        ).observe();
-        row = { ...row, observation };
-      } finally {
-        await connection.api.dispose();
-      }
-    }
+    // Live observation needed the Kubernetes API, which this build removed.
     return presentClusterStorage(row);
   },
-  async setupClusterStorage(ctx, input) {
-    await fleetAdmin(ctx);
-    assertNetworkSetupAcceptingWork();
-    validateClusterStorage(input.config);
-    const { runtime } = await requireClusterDeploymentTarget(ctx.organizationId, input.clusterId);
-    if (runtime.provider !== "k3s") throw new AppError("Shared cluster storage requires Kubernetes. Swarm services use named volumes on their connected manager.", 422, "CLUSTER_PROVIDER_UNSUPPORTED");
-    for (const host of runtime.plan.hosts) await authorizeMember(ctx, host.serverId);
-    if (input.config.backupDestinationId)
-      await resolveClusterBackupStorage(ctx, input.config.backupDestinationId);
-    const { row, started } = await repos.clusterStorage.start({
-      ...input,
-      runtimeId: runtime.id,
-      organizationId: ctx.organizationId,
-    });
-    if (started) {
-      await queue(ctx, row);
-      record(ctx, input.clusterId, "storage.setup");
-    }
-    return presentClusterStorage(row);
+  // Shared storage is Longhorn inside Kubernetes, which this build removed.
+  async setupClusterStorage() {
+    throw new KubernetesRemovedError();
   },
-  async retryClusterStorage(ctx, input) {
-    await fleetAdmin(ctx);
-    assertNetworkSetupAcceptingWork();
-    const row = await clusterStorageLock(ctx.organizationId, input.clusterId).run(() =>
-      repos.clusterStorage.change(ctx.organizationId, input.clusterId, input.sequence, "retry"),
-    );
-    await queue(ctx, row);
-    record(ctx, input.clusterId, "storage.retry");
-    return presentClusterStorage(row);
+  async retryClusterStorage() {
+    throw new KubernetesRemovedError();
   },
-  async configureClusterStorageBackup(ctx, input) {
-    await fleetAdmin(ctx);
-    assertNetworkSetupAcceptingWork();
-    await resolveClusterBackupStorage(ctx, input.destinationId);
-    const row = await clusterStorageLock(ctx.organizationId, input.clusterId).run(() =>
-      repos.clusterStorage.configureBackup(
-        ctx.organizationId,
-        input.clusterId,
-        input.sequence,
-        input.destinationId,
-      ),
-    );
-    await queue(ctx, row);
-    record(ctx, input.clusterId, "storage.backups");
-    return presentClusterStorage(row);
+  async configureClusterStorageBackup() {
+    throw new KubernetesRemovedError();
   },
-  async removeClusterStorage(ctx, input) {
-    await fleetAdmin(ctx);
-    assertNetworkSetupAcceptingWork();
-    const row = await clusterStorageLock(ctx.organizationId, input.clusterId).run(() =>
-      repos.clusterStorage.change(ctx.organizationId, input.clusterId, input.sequence, "remove"),
-    );
-    await queue(ctx, row);
-    record(ctx, input.clusterId, "storage.remove");
-    return presentClusterStorage(row);
+  async removeClusterStorage() {
+    throw new KubernetesRemovedError();
   },
 } satisfies ScopedServices<typeof ClusterStorageCollectionSchemas>;

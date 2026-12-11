@@ -1,7 +1,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { createHash } from "node:crypto";
 import {
   AppError,
+  KubernetesRemovedError,
   clusterRuntimeSteps,
   allocateClusterRuntimeRanges,
   assertClusterRuntimeRanges,
@@ -17,7 +17,6 @@ import { k3sTools, type CommandExecutor, type K3sHostContext } from "@repo/adapt
 import type { ExecutionContext } from "../../../context";
 import type { ServerDependencies } from "../../../servers";
 import { createProvisionLock } from "../../lib/provision-lock";
-import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { inspectHostIssuedIdentity } from "../../lib/host-port-target";
 import {
   assertClusterManagementAvailable,
@@ -33,7 +32,6 @@ import {
   networkSetupMessage,
 } from "./network-setup-progress";
 import { notifyNetworkSetup } from "./network-setup-bus";
-import { assertNetworkSetupAcceptingWork, deferNetworkSetupWork } from "./network-setup-lifecycle";
 
 export function presentClusterRuntime(row: ClusterRuntimeRecord): ClusterRuntime {
   return {
@@ -542,30 +540,6 @@ export async function runClusterRuntime(
   }
 }
 
-async function schedule(
-  ctx: ExecutionContext,
-  result: { row: ClusterRuntimeRecord; started: boolean },
-) {
-  if (result.started) {
-    notifyNetworkSetup(ctx.organizationId, "runtime", result.row.clusterId);
-    record(
-      ctx,
-      result.row.clusterId,
-      result.row.intent === "setup" ? "cluster.runtime.setup" : "cluster.runtime.cleanup",
-    );
-    await deferNetworkSetupWork(
-      {
-        kind: "runtime",
-        organizationId: ctx.organizationId,
-        id: result.row.id,
-        clusterId: result.row.clusterId,
-        generation: result.row.generation,
-      },
-      (signal) => runClusterRuntime(ctx, result.row, signal),
-    );
-  }
-  return presentClusterRuntime(result.row);
-}
 export const clusterRuntimeCollection = {
   async getClusterRuntime(ctx, input) {
     assertClusterManagementAvailable();
@@ -573,86 +547,16 @@ export const clusterRuntimeCollection = {
     const row = await repos.clusterRuntime.get(ctx.organizationId, input.clusterId);
     return row ? presentClusterRuntime(row) : null;
   },
-  async setupClusterRuntime(ctx, input) {
-    assertNetworkSetupAcceptingWork();
-    const result = await withServerInventoryLock(ctx.organizationId, async () => {
-      await fleetAdmin(ctx);
-      const cluster = await repos.computeCluster.get(ctx.organizationId, input.clusterId);
-      if (!cluster.networkId) throw new AppError("This runtime is externally managed.", 409, "CLUSTER_RUNTIME_EXTERNAL");
-      const network = await repos.serverCluster.get(ctx.organizationId, cluster.networkId);
-      if (network.operation && managedNetworkUnsettled(network.operation.status))
-        throw new AppError(
-          "Finish private network setup or recovery before preparing the cluster runtime.",
-          409,
-          "CLUSTER_RUNTIME_NETWORK",
-        );
-      const hosts: ClusterRuntimeHost[] = [];
-      const controls = cluster.serverIds.length >= 3 ? 3 : 1;
-      const servers = [];
-      for (const serverId of [...cluster.serverIds].sort())
-        servers.push({ serverId, server: await authorizeMember(ctx, serverId) });
-      // The first control server is the API/build/Edge gateway, so the local server (the one
-      // with the public address) must lead; other members keep their sorted ID order.
-      servers.sort((a, b) => Number(!!b.server.isLocal) - Number(!!a.server.isLocal));
-      for (const [index, { serverId, server }] of servers.entries()) {
-        const member = network.members.find((item) => item.serverId === serverId);
-        if (!member)
-          throw new AppError(
-            "Connect every cluster member to its private network before setup.",
-            409,
-          );
-        hosts.push({
-          serverId,
-          name: server.name || server.sshHost,
-          address: server.sshHost,
-          privateIp: member.privateIp,
-          nodeName: `opsh-${createHash("sha256").update(serverId).digest("hex").slice(0, 16)}`,
-          role: index < controls ? "server" : "agent",
-          hostIdentity: null,
-          interfaceName: null,
-          installed: false,
-          ready: false,
-          steps: clusterRuntimeSteps(),
-          logs: [],
-        });
-      }
-      assertClusterRuntimeNetwork(hosts, network.network.access ?? undefined);
-      return repos.clusterRuntime.start(
-        ctx.organizationId,
-        cluster.id,
-        input.revision,
-        input.requestId,
-        {
-          networkId: cluster.networkId,
-          networkRevision: network.revision,
-          version: null,
-          podCidr: null,
-          serviceCidr: null,
-          hosts,
-        },
-      );
-    });
-    return schedule(ctx, result);
+  // K3s setup, retry and removal all reach Kubernetes, which this build removed.
+  // They refuse before taking locks, contacting hosts or saving a runtime row.
+  async setupClusterRuntime() {
+    throw new KubernetesRemovedError();
   },
-  async retryClusterRuntime(ctx, input) {
-    assertNetworkSetupAcceptingWork();
-    const result = await withServerInventoryLock(ctx.organizationId, async () => {
-      await fleetAdmin(ctx);
-      const cluster = await repos.computeCluster.get(ctx.organizationId, input.clusterId);
-      for (const serverId of cluster.serverIds) await authorizeMember(ctx, serverId);
-      return repos.clusterRuntime.change(ctx.organizationId, cluster.id, input.sequence, "retry");
-    });
-    return schedule(ctx, result);
+  async retryClusterRuntime() {
+    throw new KubernetesRemovedError();
   },
-  async removeClusterRuntime(ctx, input) {
-    assertNetworkSetupAcceptingWork();
-    const result = await withServerInventoryLock(ctx.organizationId, async () => {
-      await fleetAdmin(ctx);
-      const cluster = await repos.computeCluster.get(ctx.organizationId, input.clusterId);
-      for (const serverId of cluster.serverIds) await authorizeMember(ctx, serverId);
-      return repos.clusterRuntime.change(ctx.organizationId, cluster.id, input.sequence, "remove");
-    });
-    return schedule(ctx, result);
+  async removeClusterRuntime() {
+    throw new KubernetesRemovedError();
   },
 } satisfies Pick<
   ServerDependencies["collection"],

@@ -1,0 +1,100 @@
+---
+title: ship
+description: Commands, arguments, and options for openship ship.
+cliGroup: openship ship
+---
+
+See the [workflow guide](/docs/cli/operations) for examples. Global flags such as `--json` go before the command; see [global options](/docs/cli/reference#global-options).
+
+## openship ship
+
+Ship services on Kubernetes: logs and custom domains, authorized by your Authentik groups
+
+```text
+openship ship [options] [command]
+```
+
+| Subcommand | Purpose |
+| --- | --- |
+| [`access`](/docs/cli/reference/ship#openship-ship-access) | Show which Ship projects and environments you can read, and the Authentik group behind each |
+| [`logs [options] <service>`](/docs/cli/reference/ship#openship-ship-logs) | Show a Ship service's logs from Loki (newest lines of the window, oldest first) |
+| [`domain`](/docs/cli/reference/ship#openship-ship-domain) | Custom domains of a Ship service, changed through ship-apps pull requests |
+
+## openship ship access
+
+Show which Ship projects and environments you can read, and the Authentik group behind each
+
+```text
+openship ship access [options]
+```
+
+## openship ship domain
+
+Custom domains of a Ship service, changed through ship-apps pull requests
+
+```text
+openship ship domain [options] [command]
+```
+
+| Subcommand | Purpose |
+| --- | --- |
+| [`list [options] <service>`](/docs/cli/reference/ship#openship-ship-domain-list) | Show a service's custom domains on the ship-apps branch Argo CD syncs |
+| [`add [options] <service> <host>`](/docs/cli/reference/ship#openship-ship-domain-add) | Open a pull request adding a custom domain to a service (takes effect after merge and Argo CD sync) |
+
+## openship ship domain add
+
+Open a pull request adding a custom domain to a service (takes effect after merge and Argo CD sync)
+
+```text
+openship ship domain add [options] <service> <host>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `service` | Service name |
+| `host` | Hostname, e.g. app.example.com |
+
+| Option | Meaning |
+| --- | --- |
+| `-e, --env <environment>` | Environment, e.g. dev or prod |
+| `-p, --project <project>` | Ship project (defaults to your only accessible project) |
+
+## openship ship domain list
+
+Show a service's custom domains on the ship-apps branch Argo CD syncs
+
+```text
+openship ship domain list [options] <service>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `service` | Service name |
+
+| Option | Meaning |
+| --- | --- |
+| `-e, --env <environment>` | Environment, e.g. dev or prod |
+| `-p, --project <project>` | Ship project (defaults to your only accessible project) |
+
+## openship ship logs
+
+Show a Ship service's logs from Loki (newest lines of the window, oldest first)
+
+```text
+openship ship logs [options] <service>
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `service` | Service name |
+
+| Option | Meaning |
+| --- | --- |
+| `-e, --env <environment>` | Environment, e.g. dev or prod |
+| `-p, --project <project>` | Ship project (defaults to your only readable project) |
+| `--since <duration>` | Window ending now: 30s, 15m, 6h, 2d (default 1h, at most 7d) |
+| `--start <time>` | Window start: RFC 3339 time or Unix nanoseconds (instead of --since) |
+| `--end <time>` | Window end: RFC 3339 time or Unix nanoseconds (default now) |
+| `-n, --limit <lines>` | Lines to show, 1-5000 (default: 200) |
+| `-f, --follow` | Keep polling for new lines until interrupted |
+| `--raw` | Print only the log text, without time and pod |
