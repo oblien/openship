@@ -206,6 +206,7 @@ export interface MailboxSmtpSettings {
 }
 
 export interface MailboxSmtpPasswords {
+  mailboxLogin?: MailboxSmtpSettings;
   settings: MailboxSmtpSettings;
   unavailable: "mail-server" | "verify-domain" | "inactive" | null;
   passwords: Array<{ id: string; label: string }>;

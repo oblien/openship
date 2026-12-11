@@ -61,8 +61,8 @@ export async function mailboxSmtpPasswords(org: string, serviceId: string, engin
     );
     if (inbox.domain !== mailbox.domain) throw new AppError("Mailbox not found.", 404);
     let unavailable: MailboxSmtpPasswords["unavailable"] = null;
-    if (owner.serviceId || account?.sendingBaseline) unavailable = "mail-server";
-    else if (!mailbox.active || !inbox.active || !owner.enabled || !await sendingEntitlement(owner)) unavailable = "inactive";
+    if (!mailbox.active || !inbox.active || !owner.enabled || !await sendingEntitlement(owner)) unavailable = "inactive";
+    else if (owner.serviceId || account?.sendingBaseline) unavailable = "mail-server";
     else if (!domainId) unavailable = "verify-domain";
     else {
       const identity = await getSendingDomain(owner, domainId);
@@ -71,10 +71,13 @@ export async function mailboxSmtpPasswords(org: string, serviceId: string, engin
 
     if (action.kind === "list") {
       const keys = domainId ? await scopedKeys(owner.namespace, domainId, mailbox.username) : [];
-      return { settings, unavailable, passwords: keys.map(({ id, name }) => ({ id, label: name })) } satisfies MailboxSmtpPasswords;
+      const mailboxLogin = unavailable === "mail-server"
+        ? { ...settings, host: engine.publicHostname ?? engine.hostname, username: mailbox.username }
+        : undefined;
+      return { settings, mailboxLogin, unavailable, passwords: keys.map(({ id, name }) => ({ id, label: name })) } satisfies MailboxSmtpPasswords;
     }
     if (unavailable || !domainId) throw new AppError(unavailable === "mail-server"
-      ? "Use the mail server in Overview to send within this plan’s allowance."
+      ? "Use the outgoing server and mailbox login shown in SMTP settings."
       : "Activate the mailbox and verify its sending domain first.", 409);
     await requireMailEntitlement(org, serviceId);
     const name = action.label.trim();

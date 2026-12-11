@@ -1,5 +1,6 @@
 "use client";
 
+import type { UpgradeReason } from "./mail-sending-context";
 import { useId } from "react";
 import Link from "next/link";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
@@ -10,23 +11,32 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 
-export function SendingDomainUpgradeDialog({
+export function MailPlanUpgradeDialog({
   summary,
   reservation,
+  reason,
   onClose,
 }: {
   summary?: ManagedMailSummary;
   reservation: boolean;
+  reason: UpgradeReason;
   onClose(): void;
 }) {
   const { t } = useI18n();
   const titleId = useId();
   const { dialog, onKeyDown } = useDialogFocus(onClose);
+  const c = t.emails.cloudClient;
+  const inbox = reason === "inboxPlans" || reason === "mailboxes" || reason === "inboxDomains";
+  const product = summary?.product === "dedicated" ? "dedicated"
+    : inbox ? "mailboxes" : summary?.subscriptionPlan?.product ?? summary?.product ?? "mailboxes";
+  const filter = reason === "inboxPlans" || reason === "plans" ? undefined : reason === "mailboxes"
+    ? { field: "mailboxes" as const, limit: summary?.limits?.mailboxes }
+    : { field: "domains" as const, limit: reason === "inboxDomains" ? summary?.limits?.domains : summary?.sendingDomainLimit ?? summary?.limits?.domains };
   const target = summary?.subscriptionTarget;
-  const domainLimit = summary?.sendingDomainLimit ?? summary?.limits?.domains;
-  const canSubscribe = summary?.plan === "included" && summary.product !== "dedicated";
-  const showPlans =
-    !reservation && !!summary && domainLimit !== undefined && (canSubscribe || !!target);
+  const canSubscribe = (summary?.mailboxPlan === "included" || summary?.plan === "included") && summary?.product !== "dedicated";
+  const showPlans = !reservation && !!summary && (!filter || filter.limit != null) && (canSubscribe || !!target);
+  const title = reason === "senderDomains" ? c.addMoreSendingDomains : reason === "mailboxes" ? c.mailboxesLabel
+    : reason === "inboxDomains" ? c.domainsLabel : c.plans;
 
   return (
     <Modal
@@ -41,14 +51,14 @@ export function SendingDomainUpgradeDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={titleId + "-description"}
+        aria-describedby={reason === "senderDomains" ? titleId + "-description" : undefined}
         tabIndex={-1}
         onKeyDown={onKeyDown}
         className="min-w-0 space-y-4 p-5 outline-none"
       >
         <header className="flex items-center justify-between gap-4">
           <h2 id={titleId} className="text-lg font-semibold">
-            {t.emails.cloudClient.addMoreSendingDomains}
+            {title}
           </h2>
           <Button
             type="button"
@@ -60,14 +70,14 @@ export function SendingDomainUpgradeDialog({
             <Icon name="close" />
           </Button>
         </header>
-        <p id={titleId + "-description"} className="text-sm text-muted-foreground">
+        {reason === "senderDomains" && <p id={titleId + "-description"} className="text-sm text-muted-foreground">
           {t.emails.cloudClient.sendingDomainsFull}
-        </p>
+        </p>}
         {showPlans ? (
           <EmailPlans
             changeTarget={target}
-            requestedProduct={summary.subscriptionPlan?.product ?? summary.product ?? "mailboxes"}
-            aboveDomainLimit={domainLimit}
+            requestedProduct={product}
+            upgradeCapacity={filter && filter.limit != null ? { field: filter.field, limit: filter.limit } : "all"}
           />
         ) : (
           <Button asChild>

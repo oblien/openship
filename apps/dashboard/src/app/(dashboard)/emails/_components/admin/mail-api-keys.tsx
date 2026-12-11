@@ -189,7 +189,7 @@ export function CredentialValue({ label, value, showCopyLabel }: { label: string
   );
 }
 
-function MailCopyButton({ value, label, showLabel }: { value: string; label: string; showLabel?: boolean }) {
+export function MailCopyButton({ value, label, showLabel }: { value: string; label: string; showLabel?: boolean }) {
   const { t } = useI18n();
   const [feedback, setFeedback] = useState<"copied" | "error" | null>(null);
   const message = feedback === "copied" ? t.settings.common.copied : feedback === "error" ? t.settings.accountSecurity.copyFailed : "";

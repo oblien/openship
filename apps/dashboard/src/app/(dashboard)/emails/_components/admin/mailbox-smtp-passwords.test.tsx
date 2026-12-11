@@ -37,10 +37,12 @@ it("reveals a device password only on request and clears it when switching mailb
     expect(host.querySelector('button[aria-label*="opy"]')).toBeTruthy();
     await act(async () => host.querySelector<HTMLButtonElement>("button[aria-pressed]")!.click());
     expect(host.textContent).toContain("one-time-device-secret");
-    api.list.mockResolvedValue({ passwords: [], settings, unavailable: "mail-server" });
+    api.list.mockResolvedValue({ passwords: [], settings, mailboxLogin: { ...settings, host: "mx.example.test", username: "sam@example.test" }, unavailable: "mail-server" });
     await render("sam@example.test");
     expect(host.textContent).not.toContain("one-time-device-secret");
-    expect(host.textContent).toContain("SMTP settings in Overview");
+    expect(host.querySelector("summary")?.textContent).toBe("Set up mail app");
+    expect(host.textContent).toContain("mx.example.test");
+    expect(host.textContent).not.toContain("smtp.oblien.com");
     expect(host.textContent).not.toContain("Generate SMTP password");
   } finally {
     await act(async () => root.unmount());

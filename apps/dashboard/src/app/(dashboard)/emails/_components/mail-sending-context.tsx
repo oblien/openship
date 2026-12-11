@@ -5,9 +5,12 @@ import type { ManagedMailSummary, SendingDomainStatus } from "@repo/contracts/ma
 import { getApiErrorCode } from "@/lib/api/client";
 import { createManagedMailApi, managedMailApi } from "@/lib/api/managed-mail";
 import { useResourceScope } from "@/hooks/use-scoped-resource";
-import { SendingDomainUpgradeDialog } from "./sending-domain-upgrade-dialog";
+import { MailPlanUpgradeDialog } from "./mail-plan-upgrade-dialog";
+
+export type UpgradeReason = "plans" | "inboxPlans" | "senderDomains" | "inboxDomains" | "mailboxes";
 
 type SendingClient = Omit<typeof managedMailApi, "domain"> & {
+  showUpgrade?(reason: UpgradeReason): void;
   domain(name: string): Promise<SendingDomainStatus | null>;
 };
 const SendingApi = createContext<SendingClient>(managedMailApi);
@@ -22,30 +25,32 @@ export function MailPlanScope(props: ScopeProps) {
 }
 
 function ScopedSending({ serviceId, summary, children }: ScopeProps) {
-  const [limited, setLimited] = useState(false);
+  const [upgrade, setUpgrade] = useState<UpgradeReason | null>(null);
   const api = useMemo(() => {
     const client = serviceId ? createManagedMailApi(serviceId) : managedMailApi;
     return {
       ...client,
+      showUpgrade: summary?.plan ? setUpgrade : undefined,
       async domain(name: string) {
         try {
           return await client.domain(name);
         } catch (error) {
           if (getApiErrorCode(error) !== "MAIL_SENDING_DOMAIN_LIMIT") throw error;
-          setLimited(true);
+          setUpgrade("senderDomains");
           return null;
         }
       },
     };
-  }, [serviceId]);
+  }, [serviceId, summary?.plan]);
   return (
     <SendingApiProvider value={api}>
       {children}
-      {limited && (
-        <SendingDomainUpgradeDialog
+      {upgrade && (
+        <MailPlanUpgradeDialog
+          reason={upgrade}
           summary={summary}
           reservation={serviceId === "reservation"}
-          onClose={() => setLimited(false)}
+          onClose={() => setUpgrade(null)}
         />
       )}
     </SendingApiProvider>

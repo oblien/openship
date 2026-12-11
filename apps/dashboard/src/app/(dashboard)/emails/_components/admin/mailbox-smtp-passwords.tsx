@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Input } from "@/components/ui/input";
@@ -8,7 +9,8 @@ import { interpolate, useI18n } from "@/components/i18n-provider";
 import { useResourceScope, useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { mailAdminApi } from "@/lib/api";
 import { mailboxSmtpApi } from "@/lib/api/managed-mail";
-import { CredentialValue } from "./mail-api-keys";
+import type { MailboxSmtpSettings } from "@repo/contracts/managed-mail";
+import { CredentialValue, MailCopyButton } from "./mail-api-keys";
 
 export function DomainSmtpPasswords({ serverId, domain }: { serverId: string; domain: string }) {
   const { t } = useI18n();
@@ -45,16 +47,17 @@ function PasswordControls({ serverId, email }: { serverId: string; email: string
   return <div className="space-y-4 text-sm">
     {issued && settings ? <div className="space-y-3 rounded-xl bg-muted/40 p-4">
       <p role="status">{c.saveOnce}</p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-        <dt>{c.outgoing}</dt><dd dir="ltr">{settings.host}</dd>
-        <dt>{t.emailsAdmin.advanced.port}</dt><dd>{settings.port}</dd>
-        <dt>{t.emailsAdmin.advanced.security}</dt><dd>{settings.security}</dd>
-        <dt>{c.username}</dt><dd className="select-all break-all" dir="ltr">{settings.username}</dd>
-        <dt>{c.from}</dt><dd dir="ltr">{settings.from}</dd>
-      </dl>
+      <SmtpConnectionSettings settings={settings} />
       <CredentialValue label={c.password} value={issued.secret} showCopyLabel />
       <Button size="sm" onClick={() => setIssued(null)}>{t.settings.common.done}</Button>
-    </div> : list.data && (unavailable ? <p className="text-muted-foreground">{c[unavailable]}</p> : label === null ?
+    </div> : unavailable === "mail-server" && list.data?.mailboxLogin ? (
+      <details className="rounded-xl bg-muted/40 px-4 py-3">
+        <DisclosureSummary className="font-medium">{c.setupMailApp}</DisclosureSummary>
+        <div className="mt-3 space-y-3"><SmtpConnectionSettings settings={list.data.mailboxLogin} />
+          <p className="text-muted-foreground">{c["mail-server"]}</p>
+        </div>
+      </details>
+    ) : list.data && (unavailable ? <p className="text-muted-foreground">{c[unavailable]}</p> : label === null ?
       <Button variant="secondary" size="sm" onClick={() => setLabel("")}>{c.generate}</Button> :
       <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
         event.preventDefault();
@@ -79,4 +82,20 @@ function PasswordControls({ serverId, email }: { serverId: string; email: string
       <Button variant="ghost" size="sm" onClick={list.refresh}>{t.actions.retry}</Button>}</p>}
     {list.loading && <div className="h-9 animate-pulse rounded-lg bg-muted" />}
   </div>;
+}
+
+function SmtpConnectionSettings({ settings }: { settings: MailboxSmtpSettings }) {
+  const { t } = useI18n();
+  const c = t.emails.smtpPasswords;
+  return <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1">
+    {[[c.outgoing, settings.host], [t.emailsAdmin.advanced.port, String(settings.port)],
+      [t.emailsAdmin.advanced.security, settings.security], [c.username, settings.username], [c.from, settings.from]].map(([label, value]) => (
+      <div key={label} className="contents">
+        <dt className="text-muted-foreground">{label}</dt>
+        <dd className="flex min-w-0 items-center gap-1"><bdi className="select-all break-all">{value}</bdi>
+          {(label === c.outgoing || label === c.username) && <MailCopyButton value={value} label={t.settings.common.copy + " · " + label} />}
+        </dd>
+      </div>
+    ))}
+  </dl>;
 }

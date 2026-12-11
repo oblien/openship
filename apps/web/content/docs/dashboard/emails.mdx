@@ -273,7 +273,7 @@ Choose **Generate SMTP password**, enter a device label such as **Outlook on Mac
 
 Each password authorizes sending only as that address. Keep your existing IMAP settings for receiving mail. To disconnect a device, select **Revoke** beside its label. Other devices keep their own passwords. Revoke these passwords before disabling or deleting their mailbox or inbox domain.
 
-Direct SMTP uses the namespace’s sending allowance. Revoke device passwords before enabling a separately metered mail plan. For plans metered separately within a workspace, use the outgoing server and port in **Overview → Protocol settings** with your mailbox login. For direct SMTP, use text or HTML messages up to 1 MiB with up to 50 recipients. Attachments require a transport that supports them.
+Direct SMTP uses the namespace’s sending allowance. Revoke device passwords before enabling a separately metered mail plan. For plans metered separately within a workspace, open **SMTP passwords → Set up mail app**. Copy the outgoing server and username, choose port 587 with STARTTLS, and enter the same password you use to sign in to this mailbox. For direct SMTP, use text or HTML messages up to 1 MiB with up to 50 recipients. Attachments require a transport that supports them.
 
 #### Mail-server delivery
 

@@ -389,6 +389,9 @@ function CloudMailService({ organizationId, instanceHref }: {
                 <Link href={projectEnvironmentHref(webmailProject, "overview")}>{copy.manageMailApp}</Link>
               </Button>
             )}
+            {mailboxView && !subscriptionTarget && displayedPlan === "included" && !data.billingUnavailable && (
+              <Button asChild variant="secondary"><Link href={emailPlansHref(null, organizationId, "mailboxes")}>{copy.moreMailboxesDomains}</Link></Button>
+            )}
             {subscriptionTarget && (
               <Button asChild variant="secondary">
                 <Link href={changeMailPlanHref(subscriptionTarget, organizationId)}>{t.billing.workspaces.changePlan}</Link>

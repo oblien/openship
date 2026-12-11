@@ -11,7 +11,8 @@
     "username": "Username",
     "from": "From address",
     "password": "Password",
-    "mail-server": "Use the SMTP settings in Overview. This workspace tracks sending allowances separately for each mail plan.",
+    "setupMailApp": "Set up mail app",
+    "mail-server": "Use the password you use to sign in to this mailbox.",
     "verify-domain": "Verify the sending domain first.",
     "inactive": "Activate the mailbox, its domain and its sending plan first.",
     "confirm": "Revoke “{label}” for {email}? The app using this password will stop sending."
@@ -224,6 +225,7 @@
     "sharedAllowance": "Use plan allowance",
     "mailboxLimit": "Mailbox sending limit",
     "customLimit": "Set a monthly limit",
+    "moreMailboxesDomains": "More mailboxes or domains",
     "extraRecipients": "Extra recipients",
     "packTerms": "One-time purchase for this plan. Unused recipients expire at the end of the current UTC month. Daily sending limits still apply.",
     "packAdded": "{amount} extra recipients added.",

@@ -11,7 +11,8 @@
     "username": "Kullanıcı adı",
     "from": "Gönderen adresi",
     "password": "Parola",
-    "mail-server": "Genel Bakış bölümündeki SMTP ayarlarını kullanın. Her planın gönderim kotası ayrı izlenir.",
+    "setupMailApp": "Posta uygulamasını ayarla",
+    "mail-server": "Bu posta kutusunda oturum açarken kullandığınız parolayı girin.",
     "verify-domain": "Önce gönderim alan adını doğrulayın.",
     "inactive": "Önce posta kutusunu, alan adını ve gönderim planını etkinleştirin.",
     "confirm": "{email} için “{label}” iptal edilsin mi? Uygulama artık posta gönderemez."
@@ -234,6 +235,7 @@
     "sharedAllowance": "Plan kotasını kullan",
     "mailboxLimit": "Posta kutusu gönderim sınırı",
     "customLimit": "Aylık sınır belirle",
+    "moreMailboxesDomains": "Daha fazla posta kutusu veya alan adı",
     "extraRecipients": "Ek alıcılar",
     "packTerms": "Bu plan için tek seferlik satın alma. Kullanılmayan haklar ay sonunda (UTC) sona erer. Günlük gönderim sınırı geçerlidir.",
     "packAdded": "{amount} ek alıcı eklendi.",

@@ -102,7 +102,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
     if (!configured) onConfigured?.();
     router.push(dnsHref && result.state !== "ready" ? dnsHref(result.domain) : senderHref(result.id), { scroll: false });
   }} />;
-  const readError = domains.error || keys.error || usage.error || caps.error || hosted.error;
+  const readError = domains.error || keys.error || usage.error || caps.error;
   return (
     <div className="@container/sending space-y-4">
       {selectedId && <Link href={senderHref()} scroll={false} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
@@ -127,7 +127,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
                 {canAddDomain && status.state === "ready" && serviceId && (!mailboxService || currentInbox?.active) && (webmailReady === false ? (
                   <Button size="sm" variant="secondary" asChild><Link href={`/deploy/mail?serverId=${encodeURIComponent(serviceId)}`}>{t.emailsAdmin.overview.deployWebmail}</Link></Button>
                 ) : (
-                  <Button size="sm" variant="secondary" disabled={busy || activeKey || (webmailReady ? installed.loading || keys.loading : hosted.loading)} onClick={() => void execute(async () => {
+                  <Button size="sm" variant="secondary" disabled={busy || activeKey || !!hosted.error || (webmailReady ? installed.loading || keys.loading : hosted.loading)} onClick={() => void execute(async () => {
                     await sendingApi.connect(serviceId, status.id);
                     if (webmailReady) installed.refresh();
                     else hosted.refresh();
@@ -136,6 +136,9 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
                     {activeKey ? c.connected : webmailReady ? c.enableWebmail : c.enableSending}
                   </Button>
                 ))}
+                {hosted.error && <p role="alert" className="w-full text-sm text-muted-foreground">
+                  {hosted.error} <Button size="sm" variant="link" onClick={hosted.refresh}>{t.actions.retry}</Button>
+                </p>}
                 {nativeDomainId && serviceId && <div className="w-full space-y-2">
                   <Button size="sm" variant="secondary" disabled={busy || relay.loading || !!relay.error || keys.loading} onClick={() => void execute(async () => {
                     if (apiRelayEnabled) await sendingApi.disableApiRelay(serviceId, nativeDomainId);
@@ -213,6 +216,9 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
           <SendingQuotaCard usage={usage.data} allowance={allowance} inactive={!enabled && configured === false}
             loading={enabled && usage.loading} onRetry={usage.error ? usage.refresh : undefined} />
           {usage.data?.recipientPacks && <RecipientPacks pricing={usage.data.recipientPacks} onFunded={usage.refresh} />}
+          {sendingApi.showUpgrade && <Button variant="secondary" size="sm" onClick={() => sendingApi.showUpgrade?.(mailboxService ? "inboxPlans" : "plans")}>
+            <Icon name="credit-card" />{mailboxService ? c.moreMailboxesDomains : t.billing.workspaces.changePlan}
+          </Button>}
           <MailApiQuickstart domain={status?.state === "ready" ? status.domain : undefined} />
         </div>
       </div>

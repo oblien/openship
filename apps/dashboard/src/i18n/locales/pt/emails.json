@@ -11,7 +11,8 @@
     "username": "Usuário",
     "from": "Remetente",
     "password": "Senha",
-    "mail-server": "Use as configurações SMTP na visão geral. As cotas de envio são controladas por plano.",
+    "setupMailApp": "Configurar aplicativo de e-mail",
+    "mail-server": "Use a senha que você usa para entrar nesta caixa de correio.",
     "verify-domain": "Verifique primeiro o domínio de envio.",
     "inactive": "Ative a caixa, o domínio e o plano de envio.",
     "confirm": "Revogar “{label}” para {email}? O aplicativo deixará de enviar e-mails."
@@ -234,6 +235,7 @@
     "sharedAllowance": "Usar a cota do plano",
     "mailboxLimit": "Limite de envio da caixa",
     "customLimit": "Definir limite mensal",
+    "moreMailboxesDomains": "Mais caixas de correio ou domínios",
     "extraRecipients": "Destinatários adicionais",
     "packTerms": "Compra única para este plano. O saldo não utilizado expira no fim do mês atual (UTC). O limite diário continua em vigor.",
     "packAdded": "{amount} destinatários adicionais incluídos.",

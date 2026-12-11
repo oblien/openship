@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/Switch";
 import { useScopedResource } from "@/hooks/use-scoped-resource";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
-import { getActiveOrganizationId } from "@/lib/api/client";
+import { getActiveOrganizationId, getApiErrorCode } from "@/lib/api/client";
 import { reportClientError } from "@/lib/error-reporting";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { useSendingApi, SendingApiProvider } from "../mail-sending-context";
@@ -354,6 +354,9 @@ function CreateDomainForm({
             } else {
               await submit();
             }
+          } catch (error) {
+            if (sendingApi.showUpgrade && getApiErrorCode(error) === "MAIL_INBOX_DOMAIN_LIMIT") sendingApi.showUpgrade("inboxDomains");
+            else throw error;
           } finally {
             if (review && mounted.current && organization === getActiveOrganizationId()) setCheckedAt(new Date());
             submitting.current = false;

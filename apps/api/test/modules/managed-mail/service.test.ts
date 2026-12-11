@@ -2845,7 +2845,10 @@ it("issues and retires exact-address SMTP credentials through the hosted mailbox
   expect((await call(owner, boxPath, undefined, "DELETE")).status).toBe(409);
   expect((await call(owner, "/admin/" + id + "/domains/" + domain + "?cascade=true", undefined, "DELETE")).status).toBe(409);
   await repos.managedMail.updateAccount(org, { sendingBaseline: { at: new Date().toISOString(), month: 0, pending: 0, day: 0 } });
-  expect((await (await call(owner, path)).json()).unavailable).toBe("mail-server");
+  expect(await (await call(owner, path)).json()).toMatchObject({
+    unavailable: "mail-server",
+    mailboxLogin: { host: engine.hostname, port: 587, security: "STARTTLS required", username: email, from: email },
+  });
   expect((await call(owner, path, { label: "over-budget" })).status).toBe(409);
   expect(h.mail.keys.create).toHaveBeenCalledTimes(1);
   expect((await call(owner, path + "/device", undefined, "DELETE")).status).toBe(200);

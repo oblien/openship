@@ -59,36 +59,27 @@ export function RecipientPacks({
   return (
     <section className="space-y-3 rounded-2xl bg-card p-5">
       <h3 className="text-base font-medium">{c.extraRecipients}</h3>
-      <p className="text-sm text-muted-foreground">{c.packTerms}</p>
-      <div className="flex flex-wrap gap-2">
-        <select
-          aria-label={c.extraRecipients}
-          value={thousands}
-          disabled={busy}
-          className="rounded-xl bg-muted px-3 py-2 text-sm"
-          onChange={(e) => {
-            select(Number(e.target.value));
-            intent.current = null;
-          }}
-        >
-          {pricing.thousands.map((n) => (
-            <option key={n} value={n}>
-              {(n * 1000).toLocaleString(locale)} · {price(n)}
-            </option>
-          ))}
-        </select>
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={async () => {
-            intent.current ??= crypto.randomUUID();
-            const result = await execute(() => api.buyRecipientPack(thousands, intent.current!));
-            if (result) window.location.assign(result.url);
-          }}
-        >
-          {t.billing.topups.buy}
-        </Button>
-      </div>
+      <fieldset disabled={busy} className="grid grid-cols-[repeat(auto-fit,minmax(min(5.5rem,100%),1fr))] gap-2">
+        <legend className="sr-only">{c.extraRecipients}</legend>
+        {pricing.thousands.map(n => (
+          <label key={n} className="relative min-w-0 cursor-pointer">
+            <input type="radio" name="recipient-pack" value={n} checked={thousands === n}
+              className="peer sr-only" onChange={() => { select(n); intent.current = null; }} />
+            <span className="flex h-full flex-col gap-1 rounded-xl bg-muted/60 px-3 py-2.5 text-start ring-1 ring-transparent peer-checked:bg-secondary peer-checked:ring-foreground/50 peer-focus-visible:outline-2 peer-focus-visible:outline-ring">
+              <span className="font-medium tabular-nums">{(n * 1000).toLocaleString(locale)}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{price(n)}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <p className="text-xs leading-relaxed text-muted-foreground">{c.packTerms}</p>
+      <Button size="sm" disabled={busy} onClick={async () => {
+        intent.current ??= crypto.randomUUID();
+        const result = await execute(() => api.buyRecipientPack(thousands, intent.current!));
+        if (result) window.location.assign(result.url);
+      }}>
+        {t.billing.topups.buy} · {price(thousands)}
+      </Button>
       {purchaseId && (
         <p role="status" className="text-sm">
           {status}

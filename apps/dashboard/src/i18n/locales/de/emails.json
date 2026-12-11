@@ -11,7 +11,8 @@
     "username": "Benutzername",
     "from": "Absenderadresse",
     "password": "Passwort",
-    "mail-server": "Verwende die SMTP-Einstellungen in der Übersicht. Das Versandkontingent wird für jeden Tarif separat erfasst.",
+    "setupMailApp": "Mail-App einrichten",
+    "mail-server": "Verwende das Passwort, mit dem du dich bei diesem Postfach anmeldest.",
     "verify-domain": "Bestätige zuerst die Versanddomain.",
     "inactive": "Aktiviere zuerst das Postfach, die Domain und den Versandtarif.",
     "confirm": "„{label}“ für {email} widerrufen? Die App kann danach keine E-Mails mehr senden."
@@ -234,6 +235,7 @@
     "sharedAllowance": "Tarifkontingent verwenden",
     "mailboxLimit": "Versandlimit des Postfachs",
     "customLimit": "Monatliches Limit festlegen",
+    "moreMailboxesDomains": "Mehr Postfächer oder Domains",
     "extraRecipients": "Zusätzliche Empfänger",
     "packTerms": "Einmaliger Kauf für diesen Tarif. Ungenutzte Empfänger verfallen am Monatsende (UTC). Das Tageslimit gilt weiterhin.",
     "packAdded": "{amount} zusätzliche Empfänger hinzugefügt.",

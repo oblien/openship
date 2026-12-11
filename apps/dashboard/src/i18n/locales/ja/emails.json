@@ -11,7 +11,8 @@
     "username": "ユーザー名",
     "from": "送信元アドレス",
     "password": "パスワード",
-    "mail-server": "概要の SMTP 設定を使用してください。送信枠はプランごとに管理されています。",
+    "setupMailApp": "メールアプリを設定",
+    "mail-server": "このメールボックスへのログインに使用するパスワードを入力してください。",
     "verify-domain": "先に送信ドメインを認証してください。",
     "inactive": "メールボックス、ドメイン、送信プランを有効にしてください。",
     "confirm": "{email} の「{label}」を失効させますか？このパスワードでの送信ができなくなります。"
@@ -234,6 +235,7 @@
     "sharedAllowance": "プランの上限を使用",
     "mailboxLimit": "メールボックスの送信上限",
     "customLimit": "月間上限を設定",
+    "moreMailboxesDomains": "メールボックスやドメインを追加",
     "extraRecipients": "追加の宛先数",
     "packTerms": "このプランの買い切りパックです。未使用分は当月末（UTC）に失効します。1日の送信上限は引き続き適用されます。",
     "packAdded": "宛先数を {amount} 件追加しました。",

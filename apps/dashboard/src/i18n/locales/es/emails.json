@@ -11,7 +11,8 @@
     "username": "Usuario",
     "from": "Remitente",
     "password": "Contraseña",
-    "mail-server": "Usa los ajustes SMTP de Vista general. Las cuotas de envío se calculan por plan.",
+    "setupMailApp": "Configurar la aplicación de correo",
+    "mail-server": "Usa la contraseña con la que inicias sesión en este buzón.",
     "verify-domain": "Verifica primero el dominio de envío.",
     "inactive": "Activa el buzón, su dominio y su plan de envío.",
     "confirm": "¿Revocar «{label}» para {email}? La aplicación dejará de enviar correo."
@@ -234,6 +235,7 @@
     "sharedAllowance": "Usar la cuota del plan",
     "mailboxLimit": "Límite de envío del buzón",
     "customLimit": "Establecer un límite mensual",
+    "moreMailboxesDomains": "Más buzones o dominios",
     "extraRecipients": "Destinatarios adicionales",
     "packTerms": "Compra única para este plan. Los destinatarios sin usar caducan al finalizar el mes actual (UTC). Se mantiene el límite diario.",
     "packAdded": "Se añadieron {amount} destinatarios.",

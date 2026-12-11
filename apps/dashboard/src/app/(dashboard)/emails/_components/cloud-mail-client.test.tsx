@@ -39,6 +39,7 @@ const h = vi.hoisted(() => ({
   mailboxDns: vi.fn(),
   scanDns: vi.fn(),
   mailboxes: vi.fn(),
+  createMailbox: vi.fn(),
   updateMailbox: vi.fn(),
   removeMailbox: vi.fn(),
   purgeMailbox: vi.fn(),
@@ -74,7 +75,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
     relay: { get: h.relay },
     dns: { scan: h.scanDns },
     stats: { get: h.stats }, domains: { list: h.mailboxDomains, create: h.addMailboxDomain, getDns: h.mailboxDns, pendingDns: async () => ({ pending: [] }) },
-    mailboxes: { list: h.mailboxes, update: h.updateMailbox, softDelete: h.removeMailbox, hardDelete: h.purgeMailbox },
+    mailboxes: { list: h.mailboxes, create: h.createMailbox, update: h.updateMailbox, softDelete: h.removeMailbox, hardDelete: h.purgeMailbox },
   },
   mailApi: {
     listMailServers: h.registry,
@@ -485,6 +486,35 @@ it("opens paid mailbox plans at the included sending-domain limit and keeps the 
   h.connectDomain.mockResolvedValue({ id: "new", domain: "second.test", state: "pending_dns", records: [] });
   await submitDomainStep();
   expect(domainSetup().textContent).toContain("Verify");
+});
+
+it("offers mailbox capacity when a hosted mailbox cannot be created and keeps the draft", async () => {
+  const id = "managed-mail-shared";
+  mockMailPlans();
+  h.summary.mockResolvedValue({ plan: "included", product: "mailboxes", limits: { mailboxes: 1, domains: 10 },
+    service: { id, placement: "standard", hostname: "mx.pool.test" } });
+  h.mailboxDomains.mockResolvedValue({ domains: [{ domain: "studio.test", active: true }] });
+  h.mailboxes.mockResolvedValue({ mailboxes: [] });
+  h.createMailbox.mockRejectedValueOnce(new ApiError(409, "Conflict", { code: "MAIL_MAILBOX_LIMIT" }));
+  await renderView("tab=mailboxes&domain=studio.test&serviceId=" + id);
+  await act(async () => buttonNamed("Add mailbox").click());
+  const form = document.querySelector<HTMLFormElement>('form')!;
+  const localPart = form.querySelector<HTMLInputElement>('input')!;
+  const password = form.querySelector<HTMLInputElement>('input[type="password"]')!;
+  await act(async () => {
+    for (const [input, value] of [[localPart, "support"], [password, "local-test-password"]] as const) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  const picker = document.getElementById("email-plans");
+  expect(picker?.textContent).toContain("Choose Team");
+  expect(h.checkout).not.toHaveBeenCalled();
+  const dialog = picker!.closest('[role="dialog"]')!;
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+  expect(localPart.value).toBe("support");
+  expect(password.isConnected).toBe(true);
 });
 
 it.each(["more domains", "at maximum", "ownership conflict"])("handles a paid sender registration with %s", async scenario => {
@@ -2070,16 +2100,13 @@ it("shows pack price and expiry before opening checkout and reuses the intent on
   h.sendingKeys.mockResolvedValue({ data: [] });
   h.buyRecipientPack.mockRejectedValue(new Error("Checkout unavailable"));
   await renderView("mailView=sending");
-  const sizes = container.querySelector<HTMLSelectElement>('select[aria-label="Extra recipients"]')!;
-  expect(sizes?.textContent).toContain("2,000 · $1.00");
+  const sizes = container.querySelector('fieldset')!;
+  expect(sizes.textContent).toContain("2,000$1.00");
   expect(container.textContent).toContain("expire at the end of the current UTC month");
   expect(h.buyRecipientPack).not.toHaveBeenCalled();
-  await act(async () => {
-    sizes.value = "10";
-    sizes.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  await act(async () => buttonNamed("Buy").click());
-  await act(async () => buttonNamed("Buy").click());
+  await act(async () => sizes.querySelector<HTMLInputElement>('input[value="10"]')!.click());
+  await act(async () => buttonNamed("Buy · $5.00").click());
+  await act(async () => buttonNamed("Buy · $5.00").click());
   const [first, second] = h.buyRecipientPack.mock.calls;
   expect(first).toEqual([10, expect.any(String)]);
   expect(second).toEqual(first);
