@@ -1,3 +1,4 @@
+import type { RemoveProjectInput } from "@repo/contracts";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import React, { useEffect, useId, useState } from "react";
@@ -10,7 +11,7 @@ import { useDialogFocus } from "@/hooks/useDialogFocus";
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (wipeVolumes: boolean, recordOnly: boolean) => void;
+  onConfirm: (options: RemoveProjectInput) => void;
   projectName: string;
   projectId?: string | number;
   /** Static self-hosted signal from the caller (not cloud-managed). Gates the
@@ -33,6 +34,7 @@ interface Preview {
   deploymentVolumes: string[];
   networks: string[];
   totalVolumes: number;
+  customDomains: string[];
 }
 
 export const DeletionModal = (props: Props) =>
@@ -54,6 +56,9 @@ const DeletionModalContent = ({
   // Record-only ("soft") delete: keep the workload + data on the server, drop
   // only the Openship record. Self-hosted only (hidden for cloud below).
   const [recordOnly, setRecordOnly] = useState(false);
+  // Release the Openship-managed DNS records (Cloudflare / DigitalOcean) of the
+  // project's custom domains only after explicit consent.
+  const [deleteDnsRecords, setDeleteDnsRecords] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   // Projects this app is linked into. Deleting it unlinks them automatically
@@ -72,6 +77,7 @@ const DeletionModalContent = ({
     setInputValue("");
     setWipeVolumes(false);
     setRecordOnly(false);
+    setDeleteDnsRecords(false);
     setPreview(null);
     setLinkedProjects([]);
 
@@ -96,6 +102,7 @@ const DeletionModalContent = ({
             deploymentVolumes: res.preview.deploymentVolumes,
             networks: res.preview.networks,
             totalVolumes: res.preview.totalVolumes,
+            customDomains: res.preview.customDomains ?? [],
           });
         }
       })
@@ -117,6 +124,9 @@ const DeletionModalContent = ({
     if (group) group.envKeys.push(l.envKey);
     else linkedGroups.set(l.targetProjectId, { name: l.targetName, envKeys: [l.envKey] });
   }
+  const customDomains = preview?.customDomains ?? [];
+  const showDnsBlock = !previewLoading && customDomains.length > 0 && !recordOnly;
+
   // Record-only is offered only for self-hosted projects (cloud must fully
   // delete — the backend enforces this regardless of the UI). Gate on the
   // caller's static signal when given (so an imported/unreachable-server project
@@ -126,7 +136,12 @@ const DeletionModalContent = ({
 
   const handleConfirm = () => {
     if (isConfirmDisabled) return;
-    onConfirm(showWipeBlock ? wipeVolumes : false, recordOnly);
+    // Record-only keeps the workload serving, so its DNS must keep resolving.
+    onConfirm({
+      wipeVolumes: showWipeBlock && wipeVolumes,
+      recordOnly,
+      deleteDnsRecords: showDnsBlock && deleteDnsRecords,
+    });
     onClose();
   };
 
@@ -298,6 +313,43 @@ const DeletionModalContent = ({
               )}
             </div>
           ) : null}
+
+          {/* DNS records — only when the project has custom domains. Openship
+              deletes only the records it created (ownership marker), never the
+              operator's own MX/SPF/CAA at the zone apex. */}
+          {showDnsBlock && (
+            <div className="rounded-xl border border-border/50 overflow-hidden">
+              <label className="flex cursor-pointer items-start gap-3 bg-muted/15 px-3 py-3">
+                <Checkbox
+                  checked={deleteDnsRecords}
+                  onCheckedChange={setDeleteDnsRecords}
+                  className="mt-0.5"
+                  aria-label={t.projectSettings.deletion.dnsLabel}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <UiIcon name="globe" className="size-3.5 text-muted-foreground" />
+                    <span className="text-sm font-medium text-foreground">
+                      {t.projectSettings.deletion.dnsLabel}
+                    </span>
+                  </span>
+                  <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                    {deleteDnsRecords
+                      ? t.projectSettings.deletion.dnsOn
+                      : t.projectSettings.deletion.dnsOff}
+                  </span>
+                </span>
+              </label>
+              <ul className="border-t border-border/40 divide-y divide-border/30">
+                {customDomains.map((hostname) => (
+                  <li key={hostname} className="flex items-center gap-3 px-3 py-2.5">
+                    <UiIcon name="globe" className="size-3.5 text-muted-foreground/70 shrink-0" />
+                    <span className="font-mono text-[12px] text-foreground truncate">{hostname}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {recordOnly ? (
             // Non-destructive: nothing on the server is touched.

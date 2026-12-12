@@ -62,7 +62,7 @@ beforeEach(() => {
   h.remove.mockResolvedValue(undefined);
   h.project.latestDeploymentStatus = null;
   h.preview.mockResolvedValue({ success: true, preview: {
-    selfHosted: false, services: [], deploymentVolumes: ["wordpress-db-data"], networks: [], totalVolumes: 1,
+    selfHosted: false, services: [], deploymentVolumes: ["wordpress-db-data"], networks: [], totalVolumes: 1, customDomains: ["app.example.com"],
   } });
   host = document.createElement("div");
   document.body.append(host);
@@ -75,15 +75,26 @@ afterEach(async () => {
 });
 
 describe("draft project deletion", () => {
-  it.each([false, true])(
-    "offers data cleanup for a failed Cloud installation and forwards wipe=%s",
-    async (wipeData) => {
+  it.each([
+    { wipeData: false, deleteDnsRecords: false, preview: true },
+    { wipeData: true, deleteDnsRecords: false, preview: true },
+    { wipeData: false, deleteDnsRecords: true, preview: true },
+    { wipeData: false, deleteDnsRecords: false, preview: false },
+  ])(
+    "keeps volume and DNS cleanup independent (wipe=$wipeData, DNS=$deleteDnsRecords, preview=$preview)",
+    async ({ wipeData, deleteDnsRecords, preview }) => {
       h.project.latestDeploymentStatus = "failed";
+      if (!preview) h.preview.mockResolvedValueOnce({ success: false });
       await open();
       const wipe = host.querySelector<HTMLElement>(
         `[aria-label="${baseDictionary.projectSettings.deletion.wipeAria}"]`,
       );
-      expect(wipe).not.toBeNull();
+      const dns = host.querySelector<HTMLElement>(
+        `[aria-label="${baseDictionary.projectSettings.deletion.dnsLabel}"]`,
+      );
+      expect(!!wipe).toBe(preview);
+      expect(!!dns).toBe(preview);
+      if (deleteDnsRecords) await act(async () => dns!.click());
       expect(
         host.querySelector(
           `[aria-label="${baseDictionary.projectSettings.deletion.recordOnlyLabel}"]`,
@@ -102,7 +113,7 @@ describe("draft project deletion", () => {
       await act(async () =>
         button(wipeData ? copy.confirmDeleteEnvWipe : copy.confirmDeleteEnv).click(),
       );
-      expect(h.remove).toHaveBeenCalledExactlyOnceWith(wipeData, false);
+      expect(h.remove).toHaveBeenCalledExactlyOnceWith({ wipeVolumes: wipeData, recordOnly: false, deleteDnsRecords });
       expect(dialog()).toBeNull();
     },
   );
@@ -112,7 +123,7 @@ describe("draft project deletion", () => {
     expect(h.remove).not.toHaveBeenCalled();
     expect(dialog()?.textContent).toContain("Draft A");
     await act(async () => button(copy.delete).click());
-    expect(h.remove).toHaveBeenCalledExactlyOnceWith();
+    expect(h.remove).toHaveBeenCalledExactlyOnceWith({});
     expect(dialog()).toBeNull();
   });
   it("cancels without deleting and returns focus to the trigger", async () => {

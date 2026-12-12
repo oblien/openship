@@ -170,6 +170,8 @@ export interface DeletionPreview {
   networks: string[];
   /** Total named volumes across services + deployment containers. */
   totalVolumes: number;
+  /** Custom-domain hostnames whose Openship-managed DNS records can be released on delete. */
+  customDomains: string[];
 }
 
 export interface CollectManifestOptions {
@@ -901,6 +903,11 @@ export async function collectProjectManifest(
   };
 }
 
+export async function projectCustomHostnames(projectId: string): Promise<string[]> {
+  const domains = await repos.domain.listByProject(projectId);
+  return [...new Set(domains.filter(d => d.domainType === "custom").map(d => d.hostname.toLowerCase()))];
+}
+
 /**
  * Build a deletion-preview snapshot for the UI to render before the user
  * confirms. Returns the list of services and their named volumes, plus
@@ -1034,6 +1041,10 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
     if (!attachedVolumes.has(name)) deploymentVolumes.push(name);
   }
   const totalVolumes = new Set([...attachedVolumes, ...ownedVolumes]).size;
+  const customDomains = await projectCustomHostnames(project.id).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service");
+    return [] as string[];
+  });
 
   return {
     projectId: project.id,
@@ -1043,6 +1054,7 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
     deploymentVolumes: Array.from(new Set(deploymentVolumes)),
     networks: Array.from(networkSlugs).map((slug) => `openship-${slug}`),
     totalVolumes,
+    customDomains,
   };
   } finally {
     for (const runtime of openedRuntimes) disposeRuntime(runtime);

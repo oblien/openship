@@ -1270,10 +1270,7 @@ async function removeLiveDomain(ctx: RequestContext, domain: Domain, project: Pr
   // on the name alone is what makes this dangerous: for an apex custom domain
   // these names ARE the zone apex, where the operator's MX, SPF TXT and CAA live,
   // and "remove this domain from Openship" must never take their mail with it.
-  const released = await releaseRecords(ctx.organizationId, domain.hostname, [
-    domain.hostname,
-    `_openship-challenge.${domain.hostname}`,
-  ]).catch((err: unknown) => { observeCaughtError(err, "platform/engine/modules/domains/domain.service"); return ({ deleted: 0, reason: safeErrorMessage(err) }); });
+  const released = await releaseRecords(ctx.organizationId, domain.hostname, domain.id).catch((err: unknown) => { observeCaughtError(err, "platform/engine/modules/domains/domain.service"); return ({ deleted: 0, reason: safeErrorMessage(err) }); });
   if (released.reason) {
     // Not fatal: a domain must stay removable from Openship when the provider is
     // unreachable. An orphan record is visible in the zone; a blocked delete isn't.

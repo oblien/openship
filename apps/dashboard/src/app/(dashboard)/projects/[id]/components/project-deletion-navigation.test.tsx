@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { RemoveProjectInput } from "@repo/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -70,8 +71,8 @@ vi.mock("./ServicesTab", () => ({ ServicesTab: () => null }));
 vi.mock("./ProjectSidebar", () => ({ ProjectSidebar: () => null, ProjectMobileTabs: () => null }));
 vi.mock("./ProjectTabSections", () => ({ ProjectTabSections: () => null }));
 vi.mock("./DraftProjectView", () => ({
-  DraftProjectView: ({ onDeleteProject }: { onDeleteProject(wipeVolumes: boolean, recordOnly: boolean): void }) => (
-    <button onClick={() => void onDeleteProject(true, false)}>Delete failed project and data</button>
+  DraftProjectView: ({ onDeleteProject }: { onDeleteProject(options: RemoveProjectInput): void }) => (
+    <button onClick={() => void onDeleteProject({ wipeVolumes: true, recordOnly: false, deleteDnsRecords: true })}>Delete failed project and data</button>
   ),
 }));
 vi.mock("@/components/topology/ProjectTopologyPage", () => ({ ProjectTopologyPage: () => null }));
@@ -132,12 +133,7 @@ async function startDelete() {
   );
   expect(button).toBeDefined();
   await act(async () => button!.click());
-  expect(h.remove).toHaveBeenCalledWith("project-a", {
-    wipeVolumes: false,
-    recordOnly: false,
-    force: false,
-    forceOrphan: false,
-  });
+  expect(h.remove).toHaveBeenCalledWith("project-a", {});
 }
 
 beforeEach(() => {
@@ -172,7 +168,7 @@ const outcomes = [
 ];
 
 describe("project deletion completion", () => {
-  it("preserves a failed Cloud project's explicit volume cleanup choice at the API boundary", async () => {
+  it("forwards a failed Cloud project's explicit volume and DNS choices to the API", async () => {
     seed("failed-cloud");
     Object.assign(h.projects.get("failed-cloud")!.project, {
       activeDeploymentId: null,
@@ -188,8 +184,7 @@ describe("project deletion completion", () => {
     expect(h.remove).toHaveBeenCalledExactlyOnceWith("failed-cloud", {
       wipeVolumes: true,
       recordOnly: false,
-      force: false,
-      forceOrphan: false,
+      deleteDnsRecords: true,
     });
   });
 
