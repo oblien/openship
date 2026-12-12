@@ -1,7 +1,6 @@
 import { AppError, GITLAB_PROVIDER, type GitRepositoryRef } from "@repo/core";
-import { allPages, instanceProject } from "../git/instance-client";
+import { allPages, instanceProject, segment } from "../git/instance-client";
 import { instanceHooks } from "../git/instance-hooks";
-import { segment } from "./client";
 
 interface Hook {
   id: number;

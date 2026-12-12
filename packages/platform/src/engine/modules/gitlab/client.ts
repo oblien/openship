@@ -1,7 +1,8 @@
-import { AppError, GITLAB_PROVIDER, type GitRepositoryRef } from "@repo/core";
+import { GITLAB_PROVIDER, type GitRepositoryRef } from "@repo/core";
 import type { GitRepositorySummary } from "@repo/contracts";
 import {
   instanceRequest,
+  segment,
   instanceProject,
   instanceRef,
   type InstanceRequest,
@@ -22,11 +23,6 @@ export interface GitLabProject {
   star_count: number;
   created_at: string;
   last_activity_at: string;
-}
-
-export function segment(value: string) {
-  if (!value || value === "." || value === "..") throw new AppError("Invalid GitLab path", 400);
-  return encodeURIComponent(value);
 }
 
 export function gitlabRequest<T>(path: string, token?: string, params?: Record<string, string>) {

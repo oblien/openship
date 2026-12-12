@@ -22,10 +22,13 @@ import {
   safeErrorMessage,
   normalizeGitInstanceUrl,
   GITEA_PROVIDER,
+  GITLAB_PROVIDER,
+  type InstanceGitProvider,
   DOCKER_HUB_REGISTRY,
   type CredentialProvider,
 } from "@repo/core";
 import { env } from "../../config/env";
+import { instanceRequest, isInstanceStatus } from "../git/instance-client";
 import { DigitalOceanApiError, digitaloceanRequest } from "../../lib/digitalocean-api";
 import { safeFetch, type SafeFetchOptions, type SafeFetchResponse } from "../../lib/safe-fetch";
 import { readRegistryToken, trustedRegistryRealm } from "../../lib/registry-auth";
@@ -34,7 +37,7 @@ import { verifyProviderAccess, type MigrationProvider } from "./provider-api";
 /** Reasons are redacted and may be shown to the operator. */
 export type VerifyResult =
   | { ok: true; unverifiedReason?: string }
-  | { ok: false; reason?: string; credentialRejected?: true };
+  | { ok: false; reason?: string; credentialRejected?: boolean };
 
 /** Secrets as decrypted, keyed by the provider's field keys. */
 export type CredentialSecrets = Record<string, string>;
@@ -249,6 +252,27 @@ const verifyDigitalOcean: Verifier = async ({ secrets }) => {
   }
 };
 
+/** Never invalidate a saved Git token on a transport failure or a malformed response. */
+async function verifyGitAccess(provider: InstanceGitProvider, list: () => Promise<unknown>): Promise<VerifyResult> {
+  try {
+    if (Array.isArray(await list())) return { ok: true };
+  } catch (error) {
+    // diagnostics-ignore: upstream bodies may contain credentials. Report only the verdict.
+    if (isInstanceStatus(error, 401, 403)) {
+      return {
+        ok: false,
+        credentialRejected: true,
+        reason: `${provider.name} denied access. Check the token and its repository permissions.`,
+      };
+    }
+  }
+  return {
+    ok: false,
+    credentialRejected: false,
+    reason: `Could not verify ${provider.name} access. Check the instance URL and try again.`,
+  };
+}
+
 const VERIFIERS: Record<string, Verifier> = {
   gitlab: async ({ secrets, publicFields, selector }) => {
     if (publicFields.authorization === "host-cli") {
@@ -257,37 +281,20 @@ const VERIFIERS: Record<string, Verifier> = {
       return { ok: true };
     }
     if (!secrets.apiToken) return { ok: false, reason: "A GitLab access token is required." };
-    try {
-      const { verifyGitLabToken } = await import("../gitlab/client");
-      await verifyGitLabToken(secrets.apiToken, selector ?? undefined);
-      return { ok: true };
-    } catch {
-      // diagnostics-ignore: verification reports a sanitized error to the operator.
-      return {
-        ok: false,
-        reason: "GitLab could not verify this token. Check its expiry and API access.",
-      };
-    }
+    const { verifyGitLabToken } = await import("../gitlab/client");
+    return verifyGitAccess(GITLAB_PROVIDER, () => verifyGitLabToken(secrets.apiToken, selector ?? undefined));
   },
   gitea: async ({ secrets, selector }) => {
     if (!selector || !secrets.apiToken)
       return { ok: false, reason: "A Gitea URL and access token are required." };
-    try {
-      const { instanceRequest } = await import("../git/instance-client");
+    return verifyGitAccess(GITEA_PROVIDER, () => {
       const request = instanceRequest(GITEA_PROVIDER, {
         origin: selector,
         token: secrets.apiToken,
         source: "token",
       });
-      await request("user/repos", { limit: "1" });
-      return { ok: true };
-    } catch {
-      // diagnostics-ignore: verification never exposes upstream response bodies.
-      return {
-        ok: false,
-        reason: "Gitea could not verify this token. Check the instance URL and repository access.",
-      };
-    }
+      return request("user/repos", { limit: "1" });
+    });
   },
   "docker-registry": verifyDockerRegistry,
   cloudflare: verifyCloudflare,

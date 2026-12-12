@@ -8,7 +8,7 @@ import { seedOrg, seedProject } from "../../helpers/seed";
 import { getGitProvider } from "@repo/platform/engine/modules/git/provider";
 import { ensureSharedWebhook } from "@repo/platform/engine/modules/projects/project-git-webhook";
 import { createProjectGitOperations } from "@repo/platform/engine/modules/projects/project-git.operations";
-import { createCredential } from "@repo/platform/engine/modules/credentials/credential.service";
+import { createCredential, verifyCredential } from "@repo/platform/engine/modules/credentials/credential.service";
 import { registerWebhookProvider } from "@repo/platform/engine/modules/webhooks/webhook.service";
 import { gitlabWebhookProvider } from "../../../src/modules/gitlab/gitlab.webhook";
 import { webhookRoutes } from "../../../src/modules/webhooks/webhook.routes";
@@ -503,6 +503,33 @@ it("uses the host CLI only after operator consent, binds its account and never c
   } finally {
     env.CLOUD_MODE = previous;
   }
+});
+
+it.each(["gitea", "gitlab"])("preserves a working %s connection through an outage but records an access denial", async (provider) => {
+  const { organizationId } = await seedOrg();
+  const transport = await import("@repo/platform/engine/lib/safe-fetch");
+  const token = randomUUID();
+  const response = (status: number, body: unknown) => ({
+    ok: status === 200, status, headers: {},
+    text: async () => JSON.stringify(body),
+    json: async () => body,
+    bytes: async () => Buffer.from(JSON.stringify(body)),
+  });
+  vi.spyOn(transport, "safeFetch")
+    .mockResolvedValueOnce(response(200, []))
+    .mockResolvedValueOnce(response(503, { message: token }))
+    .mockResolvedValueOnce(response(200, { error: token }))
+    .mockResolvedValueOnce(response(401, { message: token }));
+  const saved = await createCredential(organizationId, {
+    provider, name: "Team", selector: "https://git.example", values: { apiToken: token },
+  });
+  for (const failure of ["unavailable", "invalid response"]) {
+    await expect(verifyCredential(organizationId, saved.id), failure).rejects.toThrow("Could not verify");
+    expect((await repos.credential.findById(organizationId, saved.id))?.status).toBe("active");
+  }
+  const denied = await verifyCredential(organizationId, saved.id);
+  expect(denied.status).toBe("invalid");
+  expect(JSON.stringify(denied)).not.toContain(token);
 });
 
 it("isolates tokens, protected clone access and signed subgroup pushes across two GitLab instances", async () => {

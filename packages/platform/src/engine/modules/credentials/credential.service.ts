@@ -371,6 +371,8 @@ async function checkStoredCredential(row: Credential): Promise<string | void> {
     secrets,
   });
   if (verdict.ok && verdict.unverifiedReason) return verdict.unverifiedReason;
+  if (!verdict.ok && verdict.credentialRejected === false)
+    return verdict.reason ?? `Could not verify ${provider.label} access.`;
   if (row.provider === "docker-registry" && !verdict.ok && !verdict.credentialRejected) {
     return verdict.reason ?? "Could not verify the registry login.";
   }

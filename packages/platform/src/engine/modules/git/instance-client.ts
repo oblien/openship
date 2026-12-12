@@ -20,6 +20,16 @@ export interface InstanceConnection {
 }
 type RequestOptions = { method?: string; body?: string; signal?: AbortSignal | null };
 
+/** Branches, subgroups and file paths may contain slashes but cannot change API routes. */
+export function segment(value: string) {
+  if (
+    /[\\\u0000-\u001f\u007f]|%(?:2e|2f|5c)/i.test(value) ||
+    value.split("/").some((part) => !part || part === "." || part === "..")
+  )
+    throw new AppError("Invalid Git request path", 400);
+  return encodeURIComponent(value);
+}
+
 export function instanceRequest(provider: GitProviderDefinition, connection: InstanceConnection) {
   const { origin, token } = connection;
   if (normalizeGitInstanceUrl(origin) !== origin)
@@ -27,6 +37,8 @@ export function instanceRequest(provider: GitProviderDefinition, connection: Ins
       "Enter an HTTPS instance URL without a path, credentials, query or fragment.",
       400,
     );
+  if (token !== undefined && !/^[\x21-\x7e]+$/.test(token))
+    throw new AppError("Invalid Git access token", 400);
   const gitlab = provider.id === GITLAB_PROVIDER.id;
   return async function request<T>(
     path: string,

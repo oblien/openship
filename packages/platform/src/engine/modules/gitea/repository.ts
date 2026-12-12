@@ -1,5 +1,10 @@
 import { AppError, GITEA_PROVIDER, normalizeRepoPath, type GitRepositoryRef } from "@repo/core";
-import { instanceProject, isInstanceStatus, type InstanceRequest } from "../git/instance-client";
+import {
+  instanceProject,
+  isInstanceStatus,
+  segment,
+  type InstanceRequest,
+} from "../git/instance-client";
 import type { InstanceRepositoryReader } from "../git/instance-repository";
 
 export function giteaRepositoryPath(ref: GitRepositoryRef) {
@@ -34,12 +39,7 @@ export function giteaReader(api: InstanceRequest, ref: GitRepositoryRef): Instan
     api<T>(base + suffix, params, { signal });
   function encodePath(path: string) {
     if (normalizeRepoPath(path) !== path) throw new AppError("Invalid repository path", 400);
-    return path.split("/").map(encodeURIComponent).join("/");
-  }
-  function segment(value: string) {
-    if (!value || value === "." || value === "..")
-      throw new AppError("Invalid repository revision", 400);
-    return encodeURIComponent(value);
+    return path.split("/").map(segment).join("/");
   }
   const commitOptions = { stat: "false", verification: "false", files: "false" };
   const invalidResponse = () =>

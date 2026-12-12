@@ -5,6 +5,21 @@ import { newRepositoryHookKey, webhookScope } from "@repo/platform/engine/module
 import { seedOrg, seedProject } from "../../helpers/seed";
 import { giteaWebhookProvider } from "../../../src/modules/gitea/gitea.webhook";
 
+it("keeps branch names in one API segment and refuses ambiguous revisions", async () => {
+  const request = vi.fn().mockResolvedValue({ commit: { id: "a".repeat(40) } });
+  const source = giteaReader(request, {
+    provider: "gitea",
+    namespace: "@git.example/team",
+    name: "app",
+  });
+  for (const revision of ["../user", "team/./name", "%2e%2e/user", "bad\\name"]) {
+    await expect(source.head(revision)).rejects.toMatchObject({ statusCode: 400 });
+  }
+  expect(request).not.toHaveBeenCalled();
+  await source.head("feature/new");
+  expect(request.mock.calls[0][0]).toBe("repos/team/app/branches/feature%2Fnew");
+});
+
 it("pins a tree to its requested commit and rejects contradictory revisions or missing pages", async () => {
   const ref = { provider: "gitea", namespace: "@git.example/team", name: "app" };
   const sha = "a".repeat(40);

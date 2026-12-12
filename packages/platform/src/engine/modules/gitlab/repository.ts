@@ -3,10 +3,10 @@ import {
   allPages,
   instanceProject,
   isInstanceStatus,
+  segment,
   type InstanceRequest,
 } from "../git/instance-client";
 import type { InstanceRepositoryReader } from "../git/instance-repository";
-import { segment } from "./client";
 
 interface TreeEntry {
   id: string;
