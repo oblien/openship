@@ -21,7 +21,8 @@ import { publicEndpointHostname, resolveServicePublicEndpoints, type ServiceRout
 interface CompositeCandidate extends ServiceRoutingPatch {
   id: string;
   name: string;
-  kind?: string | null;
+  kind?: Service["kind"];
+  ports?: Service["ports"];
   framework?: string | null;
   startCommand?: string | null;
   enabled?: boolean;
