@@ -1,5 +1,6 @@
 "use client";
 
+import { isProviderManagedRelease } from "@repo/core";
 import { useComposeReview } from "@/hooks/useComposeReview";
 import { serviceRepositorySource } from "@/app/(dashboard)/projects/[id]/components/services/repository-source";
 
@@ -98,7 +99,9 @@ export default function ProjectTopology({
   const showCloudPricing = useCloudDeployPricing(projectData.workspaceId);
   const showComposeReview = useComposeReview(id);
   const clusterTarget = project.deployTarget === "cluster" || !!project.clusterId;
-  const resourcePicker = selfHosted && project.deployTarget !== "cloud";
+  const managed = isProviderManagedRelease(project);
+  const awsCompose = projectData.awsRelease?.kind === "compose";
+  const resourcePicker = !managed && selfHosted && project.deployTarget !== "cloud";
   const databases = useClusterDatabases(id, resourcePicker);
   const volumes = useClusterVolumes(id, clusterTarget);
   const runtime = useTopologyData(
@@ -107,6 +110,8 @@ export default function ProjectTopology({
     !!project.activeDeploymentId,
     clusterTarget,
     project.activeDeploymentId,
+    managed,
+    !!project.domains?.length,
   );
   const [changes, setChanges] = useState<TopologyChange[]>([]);
   const [selection, setSelection] = useState<TopologySelection>(null);
@@ -196,6 +201,7 @@ export default function ProjectTopology({
           connections: runtime.connections,
           cluster: runtime.cluster?.status,
           roles: runtime.roles,
+          delivery: runtime.delivery,
         }),
         project,
         databases.databases,
@@ -232,6 +238,7 @@ export default function ProjectTopology({
     runtime.connections,
     runtime.cluster,
     runtime.roles,
+    runtime.delivery,
     changes,
     databases.databases,
     volumes.volumes,
@@ -311,7 +318,7 @@ export default function ProjectTopology({
         setSelection(null);
       } else {
         setSelection({ kind: "node", id: nodeId });
-        setInitialTab("configuration");
+        setInitialTab(node?.deliveryService ? "overview" : "configuration");
       }
     },
     [graph.nodes],
@@ -610,7 +617,7 @@ export default function ProjectTopology({
       service: placementIntent === "copy" ? service : undefined,
     });
   };
-  const issues = [...(servicesData.error ? [servicesData.error] : []), ...runtime.errors];
+  const issues = [...(!managed && servicesData.error ? [servicesData.error] : []), ...runtime.errors];
   const serviceCount = fullGraph.nodes.filter(
     (node) => ["service", "application"].includes(node.kind) && !node.isNew,
   ).length;
@@ -627,10 +634,10 @@ export default function ProjectTopology({
       : undefined);
   const topologyActions: MenuAction[] = [
     {
-      id: "services",
-      label: t.projects.sidebar.tabs.services,
+      id: managed && !awsCompose ? "domains" : "services",
+      label: managed && !awsCompose ? t.projects.sidebar.tabs.domains : t.projects.sidebar.tabs.services,
       icon: <UiIcon name="list" className="size-4" />,
-      onClick: () => navigate(`/projects/${id}/services`),
+      onClick: () => navigate(`/projects/${id}/${managed && !awsCompose ? "domains" : "services"}`),
     },
     {
       id: "deployments",
@@ -711,7 +718,8 @@ export default function ProjectTopology({
                   ? runtime.cluster?.observedAt
                     ? `Instances · checked ${new Date(runtime.cluster.observedAt).toLocaleTimeString()}`
                     : "Instances"
-                  : `${serviceCount} service${serviceCount === 1 ? "" : "s"} · ${runtime.connections.length} shared connection${runtime.connections.length === 1 ? "" : "s"}`}
+                  : awsCompose ? "AWS Compose resources"
+                  : managed ? "Public delivery" : `${serviceCount} service${serviceCount === 1 ? "" : "s"} · ${runtime.connections.length} shared connection${runtime.connections.length === 1 ? "" : "s"}`}
               </p>
             </div>
           </div>
@@ -741,7 +749,7 @@ export default function ProjectTopology({
               >
                 <UiIcon name="refresh" className={runtime.loading ? "animate-spin" : ""} />
               </Button>
-              {!instanceServiceId && (
+              {!managed && !instanceServiceId && (
                 <>
                   {overviewGraph.nodes.some((node) => node.replicaGroup) && (
                     <Button
@@ -822,7 +830,7 @@ export default function ProjectTopology({
                 inert={inspectorOpen}
                 onSelect={select}
                 onOpen={openNode}
-                onConnect={connect}
+                onConnect={managed ? undefined : connect}
               />
             ) : (
               <TopologySkeleton />
@@ -857,20 +865,19 @@ export default function ProjectTopology({
           )}
           {runtime.ready &&
             !graph.nodes.length &&
-            !servicesData.isLoading &&
-            !servicesData.error && (
+            !issues.length && (managed || (!servicesData.isLoading && !servicesData.error)) && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
                 <div className="pointer-events-auto max-w-sm rounded-2xl border border-border/50 bg-card p-6 text-center">
                   <UiIcon name="layers" className="mx-auto mb-3 size-8 text-muted-foreground" />
                   <h2 className="text-sm font-semibold">
-                    {instanceServiceId ? "No instances running" : "Build this environment"}
+                    {awsCompose ? "No AWS resources reported" : managed ? "No published delivery route" : instanceServiceId ? "No instances running" : "Build this environment"}
                   </h2>
                   <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    {instanceServiceId
+                    {awsCompose ? "Resources appear here after the first AWS release." : managed ? "Publish a release to see its delivery services here." : instanceServiceId
                       ? "Refresh to check the host, or return to the overview to manage this service."
                       : "Add a service or link an existing database. Review the configuration before deploying."}
                   </p>
-                  {!instanceServiceId && !clusterTarget && (
+                  {!managed && !instanceServiceId && !clusterTarget && (
                     <Button
                       className="mt-4"
                       size="sm"
@@ -938,7 +945,7 @@ export default function ProjectTopology({
               key={`${selection!.kind}:${selection!.id}`}
               title={resource?.name || "Connection"}
               kind={resource?.tone ?? "service"}
-              icon={resource?.volume ? <UiIcon name="hard-drive" className="size-5" /> : undefined}
+              icon={resource?.deliveryService ? <TopologyResourceIcon resource={resource} /> : resource?.volume ? <UiIcon name="hard-drive" className="size-5" /> : undefined}
               onClose={() => select(null)}
               onBack={instanceServiceId ? back : undefined}
             >

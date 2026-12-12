@@ -145,6 +145,14 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("apply service environment operation", () => {
+  it("keeps managed Compose changes out of the Docker runtime", async () => {
+    h.project.mockResolvedValue({ ...project, awsRelease: { kind: "compose" } });
+    await expect(applyServiceEnvironment(ctx, "p1", "api")).rejects.toMatchObject({
+      code: "SERVICE_ENVIRONMENT_UNSUPPORTED",
+    });
+    expect(h.resolveRuntime).not.toHaveBeenCalled();
+  });
+
   it("resolves command and container environment from the same merged values", async () => {
     h.services.mockResolvedValue([{ ...service, advanced: { commandTemplate: {
       expression: ["server", "--token", "${TOKEN:?required}", "${OVERRIDE}"], unresolvedVariables: [],

@@ -52,6 +52,19 @@
 .topology-node {
   transition: background-color 160ms ease-out;
 }
+.topology-preview-node .topology-node-header {
+  padding: 0.75rem;
+  gap: 0.5rem;
+}
+.topology-preview-node .topology-node-icon {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.625rem;
+}
+.scale-canvas .topology-related .scale-traffic-edge {
+  stroke: var(--foreground);
+  stroke-width: 2;
+}
 .topology-node:not([data-picked="true"]):hover {
   background: color-mix(in oklab, var(--scale-node-color) 18%, var(--th-card-on-page));
 }

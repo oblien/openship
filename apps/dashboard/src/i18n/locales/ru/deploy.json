@@ -1,4 +1,11 @@
 {
+  "setup": {
+    "title": "Настройка развёртывания",
+    "guided": "По шагам",
+    "full": "Вся форма",
+    "configuration": "Конфигурация",
+    "review": "Проверить"
+  },
   "page": {
     "projectNameLabel": "Имя проекта",
     "projectNameHint": "Уникальный идентификатор вашего деплоя",
@@ -165,6 +172,19 @@
     "gitForwardDescPost": " — без загрузки сборки. На сервере ничего не сохраняется.",
     "options": {
       "serverViaSsh": "Деплой на удаленный сервер по SSH.",
+      "serverHosting": "Запуск на сервере развёртывания",
+      "awsStaticHosting": "Статический хостинг на S3 и CloudFront",
+      "cloudflareNext": "OpenShip собирает Next.js с помощью vinext (бета) во временной копии. Проекты на OpenNext продолжают использовать OpenNext.",
+      "cloudflareBuild": "OpenShip собирает проект в Docker на этом хосте и развёртывает его в Cloudflare Workers.",
+      "awsNodeHosting": "Бессерверный Node.js 24 на Lambda",
+      "buildMachine": "Машина сборки",
+      "startupFile": "Файл запуска",
+      "startupAutomatic": "Автоматически",
+      "buildCache": "Кеш сборки",
+      "buildCacheHelp": "Повторно использовать загруженные пакеты и файлы компилятора при сборках этой ветки.",
+      "pageCache": "Кешировать общедоступный HTML",
+      "pageCacheHelp": "Если приложение отправляет s-maxage, CloudFront может кешировать HTML для анонимных запросов до 60 секунд. Изменения на исходном сервере могут появляться с такой задержкой.",
+      "startupFileHelp": "Оставьте поле пустым для автоматического определения. Чтобы выбрать файл, укажите путь от корня проекта к файлу JavaScript, который запускает сервер.",
       "servers": "Ваши серверы",
       "serversCount": "Настроенных серверов: {count}.",
       "cloud": "Облако OpenShip",

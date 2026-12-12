@@ -55,6 +55,7 @@
     "appsEmptyDesc": "Un clic, totalmente autoalojado: bases de datos, automatización, analítica, gestores de contraseñas y más, en tus propios servidores."
   },
   "nav": {
+    "providers": "Proveedores de nube",
     "referrals": "Referidos",
     "resources": "Espacios Cloud",
     "support": "Soporte",

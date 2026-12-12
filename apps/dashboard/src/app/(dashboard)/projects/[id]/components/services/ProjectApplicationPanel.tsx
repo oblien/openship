@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -35,7 +36,7 @@ export function ProjectApplicationPanel({
   choices?: WorkloadChoice[];
   onRefresh?: () => void | Promise<void>;
 }) {
-  const { id, slug, projectData, servicesData, domain, buildData } = useProjectSettings();
+  const { id, slug, projectData, servicesData, domain, buildData, setActiveTab } = useProjectSettings();
   const { t } = useI18n();
   const router = useRouter();
   const application = projectApplication(projectData, servicesData.services);
@@ -47,9 +48,7 @@ export function ProjectApplicationPanel({
     (key) => key !== "terminal" && key !== "backup" && (key !== "volumes" || workload !== "static"),
   );
   const requested = slug?.[2] as WorkloadTab;
-  const [activeTab, setActiveTab] = useState<WorkloadTab>(
-    supported.includes(requested) ? requested : "overview",
-  );
+  const activeTab = supported.includes(requested) ? requested : "overview";
   const [envVisited, setEnvVisited] = useState(requested === "env");
   const [settingsVisited, setSettingsVisited] = useState(requested === "settings");
   const [envBusy, setEnvBusy] = useState(false);
@@ -58,18 +57,12 @@ export function ProjectApplicationPanel({
   const [refreshing, setRefreshing] = useState(false);
   const roles = useRuntimeRoles(id, projectData.activeDeploymentId, activeTab === "overview");
   useEffect(() => {
-    setActiveTab(supported.includes(requested) ? requested : "overview");
-    // The route can change through browser history without remounting the app.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requested, workload]);
-  useEffect(() => {
     if (activeTab === "env") setEnvVisited(true);
     if (activeTab === "settings") setSettingsVisited(true);
   }, [activeTab]);
   const changeTab = (tab: WorkloadTab) => {
     if (busy) return;
-    setActiveTab(tab);
-    window.history.replaceState({}, "", `/projects/${id}/services/application/${tab}`);
+    setActiveTab("services", "application", tab);
   };
   const refresh = async () => {
     setRefreshing(true);
@@ -113,11 +106,11 @@ export function ProjectApplicationPanel({
         }
         choices={choices}
         busy={busy}
-        onBack={() => router.push(`/projects/${id}/services`)}
+        onBack={() => router.push(projectEnvironmentHref(id, "services"))}
         onSwitch={(target) => {
           const service = servicesData.services.find((s) => s.id === target);
           router.push(
-            `/projects/${id}/services/${service ? applicationServiceRoute(service) : target}/${activeTab}`,
+            projectEnvironmentHref(id, "services", service ? applicationServiceRoute(service) : target, activeTab),
           );
         }}
         actions={
@@ -129,7 +122,7 @@ export function ProjectApplicationPanel({
               />
             )}
             <Button asChild size="sm" variant="secondary">
-              <Link href={`/projects/${id}/deployments`}>
+              <Link href={projectEnvironmentHref(id, "deployments")}>
                 {t.projects.sidebar.tabs.deployments}
               </Link>
             </Button>
@@ -149,7 +142,7 @@ export function ProjectApplicationPanel({
         tabs={supported.map((key) => ({
           key,
           label: t.projectDetail.services.detail.tabs[key],
-          href: `/projects/${id}/services/application/${key}`,
+          href: projectEnvironmentHref(id, "services", "application", key),
         }))}
         value={activeTab}
         onChange={changeTab}

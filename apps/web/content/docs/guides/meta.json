@@ -29,6 +29,7 @@
     "actions",
     "backups-restore",
     "custom-servers",
+    "cloud-account-destinations",
     "mcp-clusters-and-scaling",
     "the-edge",
     "updating",

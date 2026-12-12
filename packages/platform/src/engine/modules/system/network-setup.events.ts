@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { presentComputeCluster } from "./infrastructure-resources.operations";
 import { createHash } from "node:crypto";
 import { managedNetworkInProgress } from "@repo/core";
@@ -6,7 +7,6 @@ import type { ServerDependencies } from "../../../servers";
 import { authorization } from "../../lib/authorization";
 import { durableRunEvents } from "../../lib/durable-run-events";
 import {
-  assertClusterManagementAvailable,
   presentCluster,
   presentManagedOperation,
 } from "./server-cluster.operations";
@@ -20,7 +20,7 @@ export const networkSetupStreams: NonNullable<ServerDependencies["networks"]> = 
   async events(ctx, kind, id, signal) {
     const authorize = async () => {
       signal?.throwIfAborted();
-      assertClusterManagementAvailable();
+      await assertClusterManagementAvailable(ctx.organizationId);
       await authorization.authorize(ctx, {
         resourceType: "server",
         resourceId: "*",

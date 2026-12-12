@@ -35,20 +35,13 @@ function text(html: string) {
 const ROWS = [{ key: "PORT", value: "3000", visible: true }];
 
 describe("EnvironmentVariables empty state", () => {
-  it("puts Add Variable inside the empty state, not in a row below it", () => {
+  it("shows a visible illustrated drop target with direct paste and upload actions", () => {
     const html = render();
-    // The inline CTA stays in the empty box alongside the top toolbar action — the bottom add row (the
-    // full-width dashed variant) only exists once there are rows to add after.
-    expect(html).toContain("border border-dashed");
-    expect(html).toContain("bg-primary");
-    expect(text(html)).toContain("Add Variable");
-    expect(html).not.toContain("border-dashed border-border/60");
-    // The hint used to tell the operator to click a button that was outside the
-    // box; now the button is in the box, so it only covers paste / drop.
-    expect(text(html)).not.toContain('Click "Add Variable"');
-    expect(text(html)).toContain("Paste a .env block anywhere in this box");
-    // …and only once: the duplicate paste line under the box is gone when empty.
-    expect(text(html)).not.toContain("Paste a full .env block");
+    expect(text(html).match(/Add Variable/g)).toHaveLength(1);
+    expect(html).toContain('data-illustration="secrets-credentials"');
+    expect(text(html)).toContain("Drop .env file here");
+    expect(text(html)).toContain("Paste .env Upload .env");
+    expect(html).not.toContain("<summary");
   });
 
   it("read-only empty state offers no add affordance", () => {
@@ -58,12 +51,10 @@ describe("EnvironmentVariables empty state", () => {
     expect(text(html)).not.toContain("Add Variable");
   });
 
-  it("with rows, the add affordance becomes the full-width dashed row", () => {
+  it("keeps one add action with populated rows", () => {
     const html = render({ envVars: ROWS });
     expect(text(html)).not.toContain("No environment variables");
-    expect(html).toContain("border-dashed border-border/60");
-    expect(text(html)).toContain("Add Variable");
-    expect(text(html)).toContain("Paste a full .env block");
+    expect(text(html).match(/Add Variable/g)).toHaveLength(1);
   });
 });
 
@@ -201,4 +192,17 @@ describe("EnvironmentVariables showSecretToggle", () => {
     });
     expect(html).toContain("disabled");
   });
+});
+
+it("shows all three scope tabs immediately, including on an empty or collapsed card", () => {
+  for (const props of [{}, { envVars: ROWS }, { collapsible: true }]) {
+    const html = render({ ...props, showPhase: true });
+    expect(html).toContain('role="tablist"');
+    expect(html.match(/role="tab"/g)).toHaveLength(3);
+    expect(text(html)).toContain("Build only 0");
+    expect(text(html)).toContain("Runtime only 0");
+    expect(html).not.toContain('role="switch"');
+  }
+  const scoped = render({ envVars: [{ ...ROWS[0]!, phase: "runtime" }], showPhase: true });
+  expect(text(scoped)).toContain("Runtime only 1");
 });

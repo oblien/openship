@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { cloudSpaceHref } from "@/lib/cloud-spaces";
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
@@ -123,9 +124,9 @@ function CheckoutList({ titleId, ...props }: RecoveryProps & { titleId?: string 
         </p>
       </div>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-sm text-muted-foreground" role="status">
+        <span className="text-sm text-muted-foreground" role="status" aria-busy={loading} aria-label={loading ? copy.loading : undefined}>
           {loading
-            ? copy.loading
+            ? <SkeletonBlock className="h-4 w-24" />
             : interpolate(copy.count, {
                 count: String(count),
               })}

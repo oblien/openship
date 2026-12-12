@@ -5,7 +5,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 import React, { useCallback, useState, useMemo } from "react";
 import { frameworks, getFrameworkConfig, stackCategories } from "./Frameworks";
 import type { StackCategory } from "./Frameworks";
-import { STACKS } from "@repo/core";
+import { STACKS, managedDestination, managedHostingKind } from "@repo/core";
 import { useDeployment } from "@/context/DeploymentContext";
 import { useI18n } from "@/components/i18n-provider";
 import type { FrameworkId } from "./types";
@@ -26,10 +26,17 @@ const ProjectSettings: React.FC = () => {
       : stackCategories[0].id,
   );
 
-  const filteredFrameworks = useMemo(
-    () => frameworks.filter((fw) => fw.category === activeTab),
-    [activeTab],
-  );
+  const destinationKind = managedDestination(config)?.kind;
+  const available = useMemo(() => {
+    if (!destinationKind) return frameworks;
+    return frameworks.filter((fw) => {
+      const kind = managedHostingKind(fw.id, fw.options.isStatic ? "static" : "web");
+      return kind && (!config.projectId || destinationKind === kind);
+    });
+  }, [destinationKind, config.projectId]);
+  const categories = stackCategories.filter((cat) => available.some((fw) => fw.category === cat.id));
+  const category = categories.some((cat) => cat.id === activeTab) ? activeTab : categories[0]?.id;
+  const filteredFrameworks = available.filter((fw) => fw.category === category);
 
   const handleFrameworkChange = useCallback((frameworkId: FrameworkId) => {
     const fwConfig = getFrameworkConfig(frameworkId);
@@ -102,7 +109,7 @@ const ProjectSettings: React.FC = () => {
             <p className="text-sm font-semibold text-foreground">
               {t.importProject.projectSettings.framework}
             </p>
-            {showFrameworkPicker && detectedFw && (
+            {showFrameworkPicker && detectedFw && (!destinationKind || available.includes(detectedFw)) && (
               <button
                 type="button"
                 onClick={() => {
@@ -121,14 +128,14 @@ const ProjectSettings: React.FC = () => {
 
           {/* Category tabs */}
           <div className="flex flex-wrap gap-1 mb-4">
-            {stackCategories.map((cat) => (
+            {categories.map((cat) => (
               <button
                 key={cat.id}
                 type="button"
                 onClick={() => setActiveTab(cat.id)}
-                aria-pressed={activeTab === cat.id}
+                aria-pressed={category === cat.id}
                 className={`px-3.5 py-2 text-sm font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-                  activeTab === cat.id
+                  category === cat.id
                     ? "bg-foreground text-background"
                     : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
                 }`}

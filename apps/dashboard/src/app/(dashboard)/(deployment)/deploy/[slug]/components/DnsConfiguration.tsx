@@ -79,7 +79,9 @@ const DnsConfiguration: React.FC<DnsConfigurationProps> = ({
                 }))
         }
         apply={
-          domainId ? () => domainsApi.dnsApply(domainId, serverId).then((r) => r.data) : undefined
+          domainId
+            ? (plan) => domainsApi.dnsApply(domainId, plan.planId, serverId).then((r) => r.data)
+            : undefined
         }
         reloadKey={`${domainId ?? domain}:${serverId ?? "project"}`}
         refreshKey={connectionRevision}

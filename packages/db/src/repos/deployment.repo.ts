@@ -1,4 +1,4 @@
-import type { RoleContainerRef, DeploymentVerification } from "@repo/core";
+import type { RoleContainerRef, DeploymentVerification, HostedTarget } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { ilike, type SQL, eq, and, asc, desc, gt, gte, lte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { DEFAULT_GIT_PROVIDER, generateId, AppError, redactUrlCredentials, summarizeDeploymentHistory, DEPLOYMENT_HISTORY_STATUSES, type DeploymentHistoryQuery, type ResourceValues } from "@repo/core";
@@ -31,6 +31,25 @@ function pendingRoleHandoverCondition() {
   return and(
     isNotNull(deployment.roleHandover),
     sql`coalesce(${deployment.roleHandover}->>'phase', '') <> 'complete'`,
+  );
+}
+
+/** The admitted snapshot identifies external work even if the project binding changes. */
+function providerManagedRelease() {
+  return sql<boolean>`coalesce(${deployment.meta}->>'deployTarget' in ('aws', 'cloudflare'), false)
+    or ${deployment.meta}->>'awsRelease' is not null or ${deployment.meta}->>'cloudflareRelease' is not null`;
+}
+
+function pendingHostingDomainSetup() {
+  return and(
+    eq(deployment.id, project.activeDeploymentId), eq(deployment.projectId, project.id),
+    eq(deployment.organizationId, project.organizationId), eq(deployment.status, "ready"),
+    isNull(project.deletedAt), eq(project.deletionInProgress, false),
+    isNull(project.disabledAt), isNull(project.lifecycleOperation), isNotNull(project.awsRelease),
+    sql`${deployment.meta} #>> '{awsPublication,domainSetup,phase}' in ('certificate','edge','dns')`,
+    sql`${deployment.meta} #>> '{awsRelease,credentialId}' = ${project.awsRelease} ->> 'credentialId'`,
+    sql`${deployment.meta} #>> '{awsRelease,region}' = ${project.awsRelease} ->> 'region'`,
+    sql`${deployment.meta} #>> '{awsRelease,kind}' = ${project.awsRelease} ->> 'kind'`,
   );
 }
 
@@ -253,11 +272,20 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           ne(deployment.commitSha, request.revision),
         )!;
       }
+      const cancelled = codec.sealDeployment({ ...withRedactedError(extra), status: "cancelled", updatedAt: now });
       const rows = await tx
         .update(deployment)
-        .set(
-          codec.sealDeployment({ ...withRedactedError(extra), status: "cancelled", updatedAt: now }),
-        )
+        .set({
+          ...cancelled,
+          ...(cancelled.meta != null ? {
+            meta: sql`coalesce(${deployment.meta}, '{}'::jsonb) || ${JSON.stringify(cancelled.meta)}::jsonb`,
+          } : {}),
+          buildDurationMs: sql`coalesce(${deployment.buildDurationMs}, ${extra?.buildDurationMs ?? null}::integer, case
+              when ${deployment.meta} ? 'buildPhaseStartedAt' or ${deployment.meta}->>'deployTarget' = 'aws'
+              then least(2147483647, greatest(0, floor(extract(epoch from
+                (${now.toISOString()}::timestamptz - (${deployment.meta}->>'buildPhaseStartedAt')::timestamptz)) * 1000)))::integer
+              else null end)`,
+        })
         .where(and(where, sql`coalesce(${deployment.roleHandover}->>'phase', '') <> 'committing'`))
         .returning();
       if (rows.length === 0) return false;
@@ -267,7 +295,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           status: "cancelled",
           // Preserve a measured duration if this is a completed partial release
           // being superseded. Bound legacy stuck sessions to the integer column.
-          durationMs: sql`coalesce(${buildSession.durationMs}, case
+          durationMs: sql`coalesce(${rows[0].buildDurationMs}::integer, ${buildSession.durationMs}, case
             when ${buildSession.startedAt} is null then 0
             else least(2147483647, greatest(0, floor(extract(epoch from
               (${now.toISOString()}::timestamp - ${buildSession.startedAt})) * 1000)))
@@ -396,8 +424,13 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     /** Candidates only: age gives a newly claimed worker time to enter its
      * ownership lock; it is never evidence that a running worker stopped.
      * Keyset pages cannot skip rows when another replica finishes a session. */
-    async listUnfinishedFencedBuildExecutions(afterId?: string, limit = 200) {
+    async listUnfinishedFencedBuildExecutions(
+      afterId?: string,
+      limit = 200,
+      scope: "all" | "managed" | "managedRestart" = "all",
+    ) {
       return db.select({
+        providerManaged: providerManagedRelease(),
         deploymentId: deployment.id, buildSessionId: buildSession.id,
         projectId: project.id, organizationId: project.organizationId,
       }).from(buildSession)
@@ -406,7 +439,9 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           eq(deployment.projectId, project.id), eq(deployment.organizationId, project.organizationId)))
         .where(and(eq(buildSession.executionFenced, true), isNotNull(buildSession.startedAt),
           isNull(buildSession.finishedAt), isNull(project.workspaceId),
-          sql`${buildSession.startedAt} < now() - interval '30 seconds'`,
+          scope !== "all" ? sql`(${providerManagedRelease()})` : undefined,
+          // Only exclusive startup proves there is no fresh claimant waiting to enter its lock.
+          scope === "managedRestart" ? undefined : sql`${buildSession.startedAt} < now() - interval '30 seconds'`,
           afterId ? gt(buildSession.id, afterId) : undefined))
         .orderBy(asc(buildSession.id)).limit(Math.min(200, Math.max(1, limit)));
     },
@@ -417,6 +452,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     async recoverFencedBuildExecution(input: {
       deploymentId: string; buildSessionId: string; projectId: string;
       organizationId: string; recoverInterrupted?: boolean;
+      reconciledProviderStatus?: string;
     }): Promise<boolean> {
       return db.transaction(async tx => {
         // Same lock order as worker admission, including during project deletion.
@@ -429,10 +465,14 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
             eq(buildSession.deploymentId, input.deploymentId), eq(buildSession.executionFenced, true),
             isNotNull(buildSession.startedAt), isNull(buildSession.finishedAt))).for("update");
         if (!session) return false;
-        const [work] = await tx.select({ id: deployment.id, status: deployment.status, roleHandover: deployment.roleHandover }).from(deployment)
+        const [work] = await tx.select({ id: deployment.id, status: deployment.status, roleHandover: deployment.roleHandover,
+          providerManaged: providerManagedRelease() }).from(deployment)
           .where(and(eq(deployment.id, input.deploymentId), eq(deployment.projectId, owner.id),
             eq(deployment.organizationId, input.organizationId))).for("update");
         if (!work) return false;
+        // A stale candidate (or cancellation racing a provider lookup) cannot
+        // bypass the provider's own cleanup/confirmation path.
+        if (work.providerManaged && input.reconciledProviderStatus !== work.status) return false;
         // Never bypass the managed-command ledger, even after a destination edit.
         const [activity] = await tx.select({ id: cloudBuildActivity.deploymentId }).from(cloudBuildActivity)
           .where(eq(cloudBuildActivity.deploymentId, work.id));
@@ -1129,6 +1169,144 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return rows.length > 0;
     },
 
+    /** Routing changes keep the same release and encrypted service snapshot. */
+    async recordAwsComposeRouting(input: {
+      id: string; projectId: string; organizationId: string; revision: string;
+      expected: import("@repo/core").AwsReleaseDestination;
+      saved: import("@repo/core").AwsComposeOptions; live: import("@repo/core").AwsComposeOptions;
+      providerUrl: string; primaryHostname: string | null;
+    }) {
+      const owner = and(eq(project.id, input.projectId), eq(project.organizationId, input.organizationId),
+        eq(project.activeDeploymentId, input.id), eq(project.awsRelease, input.expected))!;
+      await withProjectConfigurationWrite(db, owner, async tx => {
+        const updatedAt = new Date();
+        const [active] = await tx.update(project).set({
+          awsRelease: { ...input.expected, compose: input.saved }, lifecycleOperation: null, updatedAt,
+        }).where(owner).returning();
+        if (!active) throw new Error("The active project changed while updating routes.");
+        for (const [name, choice] of Object.entries(input.saved.services)) {
+          const previous = input.expected.compose?.services[name];
+          if (choice.target !== "fargate" || (previous?.path === choice.path && previous?.port === choice.port)) continue;
+          await tx.update(service).set({
+            exposed: !!choice.path, exposedPort: choice.path ? String(choice.port) : null,
+          }).where(and(eq(service.projectId, input.projectId), eq(service.name, name), isNull(service.archivedAt)));
+        }
+        const publication = sql`((${deployment.meta}->'awsPublication') - 'private' - 'primaryHostname')`;
+        const receipt = input.providerUrl
+          ? sql`${publication} || ${JSON.stringify({ url: input.providerUrl, primaryHostname: input.primaryHostname })}::jsonb`
+          : sql`(${publication} - 'domainSetup') || '{"url":"","private":true,"primaryHostname":null}'::jsonb`;
+        const meta = input.providerUrl ? sql`${deployment.meta}` :
+          sql`(${deployment.meta} - 'hostingDomains' - 'hostingHostname' - 'hostingDnsCredentialId' - 'hostingDnsReplacement')`;
+        const [release] = await tx.update(deployment).set({
+          url: input.primaryHostname ? "https://" + input.primaryHostname : input.providerUrl || null, updatedAt,
+          meta: sql`jsonb_set(jsonb_set(${meta}, '{awsRelease,compose}', ${JSON.stringify(input.live)}::jsonb),
+            '{awsPublication}', ${receipt})`,
+        }).where(and(eq(deployment.id, input.id), eq(deployment.projectId, input.projectId),
+          eq(deployment.organizationId, input.organizationId), eq(deployment.status, "ready"),
+          sql`${deployment.meta} #>> '{awsRelease,kind}' = 'compose'`,
+          sql`${deployment.meta} #>> '{awsPublication,revision}' = ${input.revision}`))
+          .returning();
+        if (!release) throw new Error("The active AWS revision changed during routing.");
+      });
+    },
+
+    /** Publication, its provider receipt and the live project pointer are one
+     * outcome. A failed commit leaves the original snapshot available to resume. */
+    async recordManagedPublication(input: {
+      id: string; projectId: string; organizationId: string; provider: HostedTarget;
+      url?: string; receipt: unknown; deployWarning?: string;
+      version?: number; buildDurationMs?: number | null;
+    }): Promise<void> {
+      const receipt = input.receipt as Record<string, unknown> | null;
+      const privateCompose = input.provider === "aws" && receipt?.private === true && receipt?.url === "" && !input.url;
+      const required = privateCompose ? [receipt.resource, receipt.revision] : [input.url, receipt?.url, receipt?.resource, receipt?.revision];
+      if (!required
+        .every(value => typeof value === "string" && value.trim().length > 0))
+        throw new Error("Missing managed release receipt.");
+      const key = input.provider === "aws" ? "awsPublication" : "cloudflarePublication";
+      const patch = { [key]: receipt, deployWarning: input.deployWarning };
+      const owner = and(eq(project.id, input.projectId), eq(project.organizationId, input.organizationId))!;
+      await withProjectConfigurationWrite(db, owner, async tx => {
+        const now = new Date();
+        const [saved] = await tx.update(deployment).set({
+          status: "ready", url: privateCompose ? null : input.url, errorMessage: null,
+          version: input.version, buildDurationMs: input.buildDurationMs, updatedAt: now,
+          meta: sql`${deployment.meta} || ${JSON.stringify(patch)}::jsonb`,
+        }).where(and(eq(deployment.id, input.id), eq(deployment.projectId, input.projectId),
+          eq(deployment.organizationId, input.organizationId), eq(deployment.status, "deploying"),
+          privateCompose ? sql`${deployment.meta} #>> '{awsRelease,kind}' = 'compose'` : undefined,
+          sql`${deployment.meta}->>'deployTarget' = ${input.provider}`)).returning();
+        if (!saved) throw new Error("Managed publication ownership changed.");
+        const [active] = await tx.update(project).set({
+          activeDeploymentId: input.id, updatedAt: now,
+        }).where(owner).returning();
+        if (!active) throw new Error("Managed publication project is unavailable.");
+      });
+    },
+
+    async listPendingHostingDomainSetups() {
+      return db.select({ id: deployment.id, projectId: deployment.projectId }).from(project)
+        .innerJoin(deployment, pendingHostingDomainSetup())
+        .where(sql`coalesce((${deployment.meta} #>> '{awsPublication,domainSetup,lease,until}')::bigint, 0) <= ${Date.now()}`);
+    },
+
+    /** Re-read only routing state under the project lock, without opening any build secrets. */
+    async activeHostingDomainSetup(projectId: string, id: string) {
+      const [row] = await db.select({
+        organizationId: project.organizationId,
+        destination: sql<import("@repo/core").AwsReleaseDestination>`${deployment.meta} -> 'awsRelease'`,
+        publication: sql<unknown>`${deployment.meta} -> 'awsPublication'`,
+      }).from(project).innerJoin(deployment, pendingHostingDomainSetup())
+        .where(and(eq(project.id, projectId), eq(deployment.id, id)));
+      return row;
+    },
+
+    /** Patch the active receipt without overwriting concurrent changes to other deployment metadata. */
+    async updateHostingDomainSetup(id: string, projectId: string, org: string, providerUrl: string, setup: object | null, primary?: string, start = false) {
+      const receipt = setup
+        ? sql`jsonb_set(${deployment.meta}, '{awsPublication,domainSetup}', ${JSON.stringify(setup)}::jsonb)`
+        : sql`${deployment.meta} #- '{awsPublication,domainSetup}'`;
+      const [updated] = await db.update(deployment).set({
+        meta: primary ? sql`jsonb_set(${receipt}, '{awsPublication,primaryHostname}', to_jsonb(${primary}::text))` : receipt,
+        ...(primary && { url: "https://" + primary }), updatedAt: new Date(),
+      }).where(and(eq(deployment.id, id), eq(deployment.projectId, projectId), eq(deployment.organizationId, org),
+        eq(deployment.status, "ready"), sql`${deployment.meta} #>> '{awsPublication,url}' = ${providerUrl}`,
+        start
+          ? sql`(${deployment.meta} #> '{awsPublication,domainSetup}' is null or ${deployment.meta} #>> '{awsPublication,domainSetup,phase}' = 'failed')`
+          : sql`${deployment.meta} #> '{awsPublication,domainSetup}' is not null`,
+        sql`exists (select 1 from ${project} where ${project.id} = ${projectId}
+          and ${project.activeDeploymentId} = ${id} and ${project.deletionInProgress} = false)`)).returning();
+      return !!updated;
+    },
+
+    /** Switch only the expected primary on the active publication. A stale
+     * domain action cannot rewrite another release or displace a newer alias. */
+    async setHostedPrimaryHostname(id: string, projectId: string, org: string, provider: HostedTarget,
+      url: string, hostname: string | null, previous: string | null = null) {
+      const receipt = provider === "cloudflare" ? "cloudflarePublication" : "awsPublication";
+      const [updated] = await db.update(deployment).set({
+        url: hostname ? "https://" + hostname : url,
+        meta: sql`jsonb_set(${deployment.meta}, array[${receipt}::text, 'primaryHostname'], coalesce(to_jsonb(${hostname}::text), 'null'::jsonb))`,
+        updatedAt: new Date(),
+      }).where(and(eq(deployment.id, id), eq(deployment.projectId, projectId), eq(deployment.organizationId, org),
+        eq(deployment.status, "ready"), sql`${deployment.meta}->>'deployTarget' = ${provider}`,
+        sql`${deployment.meta}->${receipt}::text->>'url' = ${url}`,
+        sql`${deployment.meta}->${receipt}::text->>'primaryHostname' IS NOT DISTINCT FROM ${previous}::text`,
+        sql`exists (select 1 from ${project} where ${project.id} = ${projectId}
+          and ${project.activeDeploymentId} = ${id} and ${project.deletionInProgress} = false)`)).returning();
+      return !!updated;
+    },
+
+    /** Remove the one-deployment delegation once DNS has settled. Preserve
+     * concurrent runtime metadata and retain any warning across refreshes. */
+    async finishRoutingDns(id: string, projectId: string, org: string, warning?: string): Promise<void> {
+      await db.update(deployment).set({
+        meta: sql`(${deployment.meta} - 'routingDnsPlan') || ${JSON.stringify({ routingDnsWarning: warning })}::jsonb`,
+        updatedAt: new Date(),
+      }).where(and(eq(deployment.id, id), eq(deployment.projectId, projectId), eq(deployment.organizationId, org),
+        eq(deployment.status, "ready"), sql`${deployment.meta} ? 'routingDnsPlan'`));
+    },
+
     /** Clear only routing metadata. A domain delete can condition this on the
      * exact warning it observed so it cannot clear a concurrent failure. */
     async clearRoutingWarning(id: string, expectedWarning?: string, remainingWarning?: string): Promise<void> {
@@ -1173,7 +1351,8 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
      */
     async cancelInFlight(id: string, extra?: Partial<NewDeployment>): Promise<boolean> {
       return recordCancellation(
-        and(eq(deployment.id, id), inArray(deployment.status, ["queued", "building", "deploying"]))!,
+        and(eq(deployment.id, id), inArray(deployment.status, ["queued", "building", "deploying"]),
+          sql`(${deployment.status} <> 'deploying' OR ${deployment.meta}->>'deployTarget' IS DISTINCT FROM 'aws' AND ${deployment.meta}->>'deployTarget' IS DISTINCT FROM 'cloudflare')`)!,
         extra,
       );
     },
@@ -1240,12 +1419,10 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     },
 
     /**
-     * Boot sweep: a deploy runs as an in-process background task driven by the
-     * in-memory build session. A restart kills that session, so any deployment
-     * still `queued`/`building`/`deploying` at boot is ORPHANED — nothing will
-     * ever advance it, and the UI hangs on "Building" forever. Flip those (and
-     * finalize their build_session, which the detail view reads for status) to a
-     * terminal `cancelled` so the operator can just redeploy.
+     * Exclusive startup proves in-process workers stopped. A claimed managed
+     * release can still own a provider job or publication, including when Stop
+     * already recorded cancellation. Leave its session to fenced recovery.
+     * Unclaimed drafts have no remote work.
      *
      * `reconciling` is deliberately EXCLUDED — a connection-loss deploy may be
      * running fine on the host; the reconcile scheduler settles it separately.
@@ -1259,6 +1436,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         .where(
           and(
             inArray(deployment.status, ["queued", "building", "deploying"]),
+            sql`not ((${providerManagedRelease()}) and ${liveBuildExecutionCondition()})`,
             sql`coalesce(${deployment.roleHandover}->>'phase', '') <> 'committing'`,
           ),
         )
@@ -1287,7 +1465,9 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       await db
         .update(buildSession)
         .set({ finishedAt: now })
-        .where(and(sql`${buildSession.startedAt} IS NOT NULL`, isNull(buildSession.finishedAt)));
+        .where(and(isNotNull(buildSession.startedAt), isNull(buildSession.finishedAt),
+          sql`not exists (select 1 from ${deployment}
+            where ${deployment.id} = ${buildSession.deploymentId} and (${providerManagedRelease()}))`));
       return swept.length;
     },
 
@@ -1301,7 +1481,28 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return rows.length > 0;
     },
 
-    async setContainerId(id: string, containerId: string, url?: string) {
+    async recordBuildPhase(id: string, organizationId: string, start: string, durationMs: number | null, job?: string) {
+      const changed = await db.update(deployment).set({
+        meta: sql`jsonb_set(coalesce(${deployment.meta}, '{}'::jsonb), '{buildPhaseStartedAt}', to_jsonb(${start}::text))`,
+        ...(durationMs === null ? {} : { buildDurationMs: durationMs }),
+      }).where(and(eq(deployment.id, id), eq(deployment.organizationId, organizationId),
+        eq(deployment.status, "building"), isNull(deployment.buildDurationMs),
+        sql`coalesce(${deployment.meta}->>'buildPhaseStartedAt', ${start}) = ${start}`,
+        job ? sql`${deployment.meta}->>'awsBuildId' = ${job}` : undefined,
+      )).returning();
+      return changed.length > 0;
+    },
+
+    async recordAwsBuildId(id: string, organizationId: string, job: string) {
+      const changed = await db.update(deployment).set({
+        meta: sql`jsonb_set(${deployment.meta}, '{awsBuildId}', to_jsonb(${job}::text))`,
+      }).where(and(eq(deployment.id, id), eq(deployment.organizationId, organizationId),
+        eq(deployment.status, "building"),
+        sql`(${deployment.meta}->>'awsBuildId' IS NULL OR ${deployment.meta}->>'awsBuildId' = ${job})`, sql`${deployment.meta}->>'deployTarget' = 'aws'`)).returning();
+      return changed.length > 0;
+    },
+
+    async setContainerId(id: string, containerId: string | undefined, url?: string) {
       await db
         .update(deployment)
         .set({ containerId, url, updatedAt: new Date() })
@@ -1547,6 +1748,16 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
 
     /** Worker-only receipt. Merge without replacing a concurrent cancellation,
      * provider execution receipt, or encrypted deployment configuration. */
+    async pinExternalSecrets(id: string, org: string, pins: import("@repo/core").ExternalSecretPin[]) {
+      const condition = and(eq(deployment.id, id), eq(deployment.organizationId, org));
+      const [written] = await db.update(deployment).set({ externalSecretPins: pins })
+        .where(and(condition, isNull(deployment.externalSecretPins))).returning();
+      if (written) return written.externalSecretPins!;
+      const row = await db.query.deployment.findFirst({ where: condition, columns: { externalSecretPins: true } });
+      if (!row?.externalSecretPins) throw new Error("Deployment unavailable while pinning external secrets.");
+      return row.externalSecretPins;
+    },
+
     async recordCompletedBuildArtifacts(id: string, organizationId: string, receipt: unknown): Promise<boolean> {
       const rows = await db.update(deployment).set({
         meta: sql`coalesce(${deployment.meta}, '{}'::jsonb) || jsonb_build_object('completedBuildArtifacts', ${JSON.stringify(receipt)}::jsonb)`,

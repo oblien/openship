@@ -11,8 +11,12 @@ import { UnknownDnsProviderError } from "./types";
 import { cloudflareDnsProvider } from "./providers/cloudflare.provider";
 import { digitaloceanDnsProvider } from "./providers/digitalocean.provider";
 
+import { cloudAccountDnsProvider } from "./providers/cloud-account.provider";
+
 const PROVIDERS: Record<DnsProviderName, DnsProvider> = {
   cloudflare: cloudflareDnsProvider,
+  "aws-compute": cloudAccountDnsProvider("aws-compute"),
+  "azure-compute": cloudAccountDnsProvider("azure-compute"),
   digitalocean: digitaloceanDnsProvider,
 };
 

@@ -1,3 +1,5 @@
+import { diagnostics } from "@repo/core/diagnostics";
+import { managedDestination } from "@repo/core";
 /**
  * Atomic project teardown.
  *
@@ -241,6 +243,8 @@ async function teardownProjectLocked(
   // refuse BEFORE claiming the lock so we never mangle its row. (The controller
   // guards this too; this is defense-in-depth for any other caller.)
   const preload = await repos.project.findById(projectId);
+  if (opts.recordOnly && preload?.organizationId === ctx.organizationId && (preload.awsRelease || preload.cloudflareRelease))
+    throw new AppError("Choose full deletion to remove the hosted resources owned by this project.", 409, "MANAGED_RELEASE_DELETE_MODE");
   if (
     preload?.organizationId === ctx.organizationId &&
     (await repos.clusterDatabase.list(ctx.organizationId, projectId)).length
@@ -463,7 +467,7 @@ async function teardownProjectLocked(
       // Best-effort: drop this project from each server's .openship manifest so a
       // later recover-from-server scan doesn't re-list it. Desktop-only inside;
       // never gates the delete (reconcile's running-container check is the guard).
-      await removeProjectFromServerManifests(project).catch((diagnosticFailure) => {
+      if (!project.awsRelease && !project.cloudflareRelease) await removeProjectFromServerManifests(project).catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-teardown");
       });
 
@@ -575,7 +579,7 @@ async function teardownProjectLocked(
           .filter((step) => step.status === "failed")
           .map((step) => step.error || step.details || step.step)
           .join("; ") ||
-        (preload?.lifecycleOperation?.status === "failed"
+        (preload?.lifecycleOperation?.kind === "delete" && preload.lifecycleOperation.status === "failed"
           ? preload.lifecycleOperation.error
           : undefined) ||
         "Cleanup was interrupted. Retry deletion to finish removing this project.";
@@ -928,6 +932,26 @@ async function stepRuntimeCleanup(
   forceOrphan: boolean,
   push: (s: TeardownStep) => void,
 ): Promise<RuntimeCleanupOutcome> {
+  const destination = managedDestination(project);
+  if (destination) {
+    try {
+      const { resolveCloudAccount } = await import("../credentials/cloud-account");
+      const { credentialId, region, kind } = destination;
+      const { capabilities } = await resolveCloudAccount(project.organizationId, credentialId, region);
+      if (capabilities.provider !== destination.provider || !capabilities.removeRelease) throw new Error("Hosting connection is unavailable.");
+      const onProgress = async (message:string) => {
+        if (!(await repos.project.beginDeletionCleanup(project.id, message)))
+          throw new Error("Project cleanup is no longer claimed.");
+      };
+      if(kind==="compose") await capabilities.removeRelease(project.id, kind, onProgress, wipeVolumes);
+      else await capabilities.removeRelease(project.id, kind, onProgress);
+      push({ step: "runtime_cleanup", status: "ok", details: "Removed the managed application and its provider resources." });
+    } catch (error) {
+      diagnostics.warn("project-teardown", "The provider did not confirm removal of the managed application.");
+      push({ step: "runtime_cleanup", status: "failed", error: safeErrorMessage(error) });
+    }
+    return { orphans: [], forceOrphanEligible: false };
+  }
   const orphans: OrphanCandidate[] = [];
   const orphanKeys = new Set<string>();
   const addOrphan = (candidate: OrphanCandidate) => {

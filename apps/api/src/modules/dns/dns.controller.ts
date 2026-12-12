@@ -13,6 +13,17 @@ export async function listCredentials(c: Context) {
     data: await operationData(c, operations().listCredentials(operationContext(c))),
   });
 }
+export async function inspectRoute(c: Context) {
+  return c.json(await operationData(c, operations().inspectRoute(operationContext(c), await c.req.json())));
+}
+export async function listCredentialZones(c: Context) {
+  return c.json({
+    data: await operationData(
+      c,
+      operations().listCredentialZones(operationContext(c), param(c, "id")),
+    ),
+  });
+}
 export async function getCredential(c: Context) {
   return c.json({
     data: await operationData(c, operations().getCredential(operationContext(c), param(c, "id"))),

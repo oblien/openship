@@ -1,5 +1,9 @@
+import { dnsRecordSnapshot } from "@repo/platform/engine/modules/dns/types";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cloudflareDnsProvider } from "@repo/platform/engine/modules/dns/providers/cloudflare.provider";
+import {
+  cloudflareDnsProvider,
+  listCloudflareZones,
+} from "@repo/platform/engine/modules/dns/providers/cloudflare.provider";
 import {
   DnsApiError,
   DnsRecordConflictError,
@@ -9,32 +13,11 @@ import {
 
 /** Shape a Cloudflare v4 envelope the way the real API does. */
 function cfOk(result: unknown, resultInfo?: Record<string, number>) {
-  return {
-    ok: true,
-    status: 200,
-    text: async () =>
-      JSON.stringify({
-        success: true,
-        errors: [],
-        messages: [],
-        result,
-        ...(resultInfo ? { result_info: resultInfo } : {}),
-      }),
-  } as Response;
+  return Response.json({success:true, errors:[], messages:[], result, ...(resultInfo && { result_info: resultInfo })});
 }
 
 function cfErr(status: number, message: string) {
-  return {
-    ok: false,
-    status,
-    text: async () =>
-      JSON.stringify({
-        success: false,
-        errors: [{ code: 1000, message }],
-        messages: [],
-        result: null,
-      }),
-  } as Response;
+  return Response.json({ success:false, errors:[{ code:1000, message }], messages:[], result:null }, {status});
 }
 
 const record = (over: Record<string, unknown> = {}) => ({
@@ -57,6 +40,24 @@ describe("cloudflareDnsProvider", () => {
     global.fetch = originalFetch;
   });
 
+  it("replaces a reviewed address with a CNAME in one batch and preserves operator metadata", async () => {
+    const raw = record({ comment: "Existing site", tags: ["owner:team"], ttl: 300, proxied: true });
+    const old = { id: raw.id, name: raw.name, zoneId: raw.zone_id, type: "A" as const, content: raw.content, comment: "Existing site", ttl: 300, proxied: true };
+    const next = { name: old.name, type: "CNAME" as const, content: "release.cloudfront.net" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(cfOk({ ...raw, content: "192.0.2.99" }))
+      .mockResolvedValueOnce(cfOk(raw))
+      .mockResolvedValueOnce(cfOk({ deletes: [{id: old.id}], posts: [{ ...raw, ...next, id: "new" }] }));
+    global.fetch = fetchMock;
+    const replace = () => cloudflareDnsProvider.replaceTrafficType!({apiToken:"test"}, old.zoneId, old, next);
+    await expect(replace()).rejects.toMatchObject({code:"DNS_PLAN_STALE"});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expect(replace()).resolves.toMatchObject({ id: "new", ...next });
+    const [url, req] = fetchMock.mock.calls[2];
+    expect(url).toContain("/zones/zone_123/dns_records/batch");
+    expect(JSON.parse(req.body)).toEqual({deletes:[{id:old.id}],posts:[{...next,ttl:300,proxied:true,comment:"Existing site",tags:["owner:team"]}]});
+  });
+
   describe("preflight", () => {
     it("fails when the token is blank", async () => {
       const result = await cloudflareDnsProvider.preflight({ apiToken: "   " });
@@ -64,24 +65,27 @@ describe("cloudflareDnsProvider", () => {
       if (!result.ok) expect(result.reason).toContain("missing");
     });
 
-    it("accepts an active token", async () => {
-      global.fetch = vi.fn().mockResolvedValue(cfOk({ id: "tok_1", status: "active" }));
+    it("checks zone access for a user or account token without token management permissions", async () => {
+      global.fetch = vi.fn(async (url) => {
+        expect(String(url)).toContain("/zones?status=active&per_page=1");
+        return cfOk([]);
+      });
       const result = await cloudflareDnsProvider.preflight({ apiToken: "valid" });
       expect(result.ok).toBe(true);
     });
 
-    it("reports the status back when the token is not active", async () => {
-      global.fetch = vi.fn().mockResolvedValue(cfOk({ id: "tok_1", status: "disabled" }));
+    it("reports a rejected token when a zone read returns 401", async () => {
+      global.fetch = vi.fn().mockImplementation(async () => cfErr(401, "Token rejected"));
       const result = await cloudflareDnsProvider.preflight({ apiToken: "disabled" });
       expect(result.ok).toBe(false);
-      if (!result.ok) expect(result.reason).toContain("disabled");
+      if (!result.ok) expect(result.reason).toContain("rejected");
     });
 
     it("turns a 403 into scope guidance rather than a raw API string", async () => {
-      global.fetch = vi.fn().mockResolvedValue(cfErr(403, "Invalid request headers"));
+      global.fetch = vi.fn().mockImplementation(async () => cfErr(403, "Invalid request headers"));
       const result = await cloudflareDnsProvider.preflight({ apiToken: "underscoped" });
       expect(result.ok).toBe(false);
-      if (!result.ok) expect(result.reason).toContain("DNS:Edit");
+      if (!result.ok) expect(result.reason).toContain("list zones");
     });
 
     it("does not throw when the network is down", async () => {
@@ -89,6 +93,27 @@ describe("cloudflareDnsProvider", () => {
       const result = await cloudflareDnsProvider.preflight({ apiToken: "x" });
       expect(result.ok).toBe(false);
     });
+  });
+
+  it("preserves each listed zone's owning account when Cloudflare supplies it", async () => {
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+      const params = new URL(url).searchParams;
+      expect(params.get("status")).toBe("active");
+      expect(new Headers(options?.headers).get("authorization")).toBe("Bearer selected");
+      const page = Number(params.get("page"));
+      return cfOk([{ id: `zone-${page}`, name: `site${page}.test`, ...(page === 1 && { account: { id: "account" } }) }], {
+        page,
+        per_page: 1,
+        count: 1,
+        total_pages: 2,
+      });
+    });
+    global.fetch = fetchMock as typeof fetch;
+    await expect(listCloudflareZones("selected")).resolves.toEqual([
+      { id: "zone-1", name: "site1.test", accountId: "account" },
+      { id: "zone-2", name: "site2.test" },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   describe("findZone", () => {
@@ -124,21 +149,21 @@ describe("cloudflareDnsProvider", () => {
     });
 
     it("returns null when nothing matches", async () => {
-      global.fetch = vi.fn().mockResolvedValue(cfOk([]));
+      global.fetch = vi.fn().mockImplementation(async () => cfOk([]));
       expect(
         await cloudflareDnsProvider.findZone({ apiToken: "t" }, "nope.example.org"),
       ).toBeNull();
     });
 
     it("never probes a single-label host", async () => {
-      const fetchMock = vi.fn().mockResolvedValue(cfOk([]));
+      const fetchMock = vi.fn().mockImplementation(async () => cfOk([]));
       global.fetch = fetchMock;
       expect(await cloudflareDnsProvider.findZone({ apiToken: "t" }, "localhost")).toBeNull();
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it("bounds the walk so a long hostname can't fan out unbounded", async () => {
-      const fetchMock = vi.fn().mockResolvedValue(cfOk([]));
+      const fetchMock = vi.fn().mockImplementation(async () => cfOk([]));
       global.fetch = fetchMock;
       const deep = `${Array.from({ length: 18 }, (_, i) => `l${i}`).join(".")}.example.com`;
       await cloudflareDnsProvider.findZone({ apiToken: "t" }, deep);
@@ -148,14 +173,14 @@ describe("cloudflareDnsProvider", () => {
     it("PROPAGATES a rate limit instead of reporting 'no zone'", async () => {
       // The whole point: a swallowed 429 tells the operator their token is wrong
       // when it is fine, and silently skips provisioning.
-      global.fetch = vi.fn().mockResolvedValue(cfErr(429, "Rate limited"));
+      global.fetch = vi.fn().mockImplementation(async () => cfErr(429, "Rate limited"));
       await expect(
         cloudflareDnsProvider.findZone({ apiToken: "t" }, "app.example.com"),
       ).rejects.toBeInstanceOf(DnsApiError);
     });
 
     it("propagates an auth failure with isAuthFailure set", async () => {
-      global.fetch = vi.fn().mockResolvedValue(cfErr(401, "Invalid API token"));
+      global.fetch = vi.fn().mockImplementation(async () => cfErr(401, "Invalid API token"));
       const err = await cloudflareDnsProvider
         .findZone({ apiToken: "t" }, "app.example.com")
         .catch((e: unknown) => e);
@@ -181,7 +206,7 @@ describe("cloudflareDnsProvider", () => {
     });
 
     it("stops after one page when the provider reports no pagination", async () => {
-      const fetchMock = vi.fn().mockResolvedValue(cfOk([record()]));
+      const fetchMock = vi.fn().mockImplementation(async () => cfOk([record()]));
       global.fetch = fetchMock;
       await cloudflareDnsProvider.listRecords({ apiToken: "t" }, "zone_123");
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -190,7 +215,7 @@ describe("cloudflareDnsProvider", () => {
     it("carries the provider comment through so ownership is checkable", async () => {
       global.fetch = vi
         .fn()
-        .mockResolvedValue(cfOk([record({ comment: OPENSHIP_RECORD_COMMENT })]));
+        .mockImplementation(async () => cfOk([record({ comment: OPENSHIP_RECORD_COMMENT })]));
       const [r] = await cloudflareDnsProvider.listRecords({ apiToken: "t" }, "zone_123");
       expect(r?.comment).toBe(OPENSHIP_RECORD_COMMENT);
     });
@@ -210,6 +235,74 @@ describe("cloudflareDnsProvider", () => {
         type: "TXT", name: "_openship-challenge.app.example.com", content,
       });
       expect(posted).toMatchObject({ content: '"token"', comment: OPENSHIP_RECORD_COMMENT });
+    });
+
+    it("refuses a replacement record with the same name and value at write time", async () => {
+      let held = record();
+      const fetchMock = vi.fn(async () => cfOk([held]));
+      global.fetch = fetchMock;
+      const access = { apiToken: "t" };
+      const seen = await cloudflareDnsProvider.listRecords(access, "zone_123");
+      held = { ...held, id: "replacement" };
+      await expect(
+        cloudflareDnsProvider.upsertRecord(
+          access,
+          "zone_123",
+          {
+            type: "A",
+            name: held.name,
+            content: "192.0.2.20",
+          },
+          dnsRecordSnapshot(seen),
+        ),
+      ).rejects.toMatchObject({ code: "DNS_PLAN_STALE" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("selects the same managed record across reordered responses", async () => {
+      const first = record({ id: "a", content: "192.0.2.1", comment: OPENSHIP_RECORD_COMMENT });
+      const second = { ...first, id: "b", content: "192.0.2.2" };
+      const fetchMock = vi.fn(async (_url: string, opts?: RequestInit) =>
+        opts?.method === "PATCH" ? cfOk(first) : cfOk([second, first]),
+      );
+      global.fetch = fetchMock;
+      const access = { apiToken: "t" };
+      const seen = await cloudflareDnsProvider.listRecords(access, "zone_123");
+      await cloudflareDnsProvider.upsertRecord(
+        access,
+        "zone_123",
+        {
+          type: "A",
+          name: first.name,
+          content: "192.0.2.20",
+        },
+        dnsRecordSnapshot(seen.reverse()),
+      );
+      expect(fetchMock.mock.calls.at(-1)?.[0]).toContain("/zones/zone_123/dns_records/a");
+    });
+
+    it("patches only the reviewed content on the reviewed record ID", async () => {
+      const held = record({ ttl: 86400, proxied: true, comment: "External record" });
+      const fetchMock = vi.fn(async (_url: string, opts?: RequestInit) =>
+        opts?.method === "PATCH" ? cfOk({ ...held, content: "192.0.2.20" }) : cfOk([held]),
+      );
+      global.fetch = fetchMock;
+      const access = { apiToken: "t" };
+      const seen = await cloudflareDnsProvider.listRecords(access, "zone_123");
+      await cloudflareDnsProvider.upsertRecord(
+        access,
+        "zone_123",
+        {
+          type: "A",
+          name: held.name,
+          content: "192.0.2.20",
+        },
+        dnsRecordSnapshot(seen),
+      );
+      const [url, init] = fetchMock.mock.calls.at(-1)!;
+      expect(url).toContain("/zones/zone_123/dns_records/" + held.id);
+      expect(init?.method).toBe("PATCH");
+      expect(JSON.parse(String(init?.body))).toEqual({ content: "192.0.2.20" });
     });
 
     it("repairs an unquoted TXT record once and leaves the resulting record in sync", async () => {
@@ -311,7 +404,7 @@ describe("cloudflareDnsProvider", () => {
     it("makes no write when the record already says exactly what we want", async () => {
       const fetchMock = vi
         .fn()
-        .mockResolvedValue(cfOk([record({ content: "192.0.2.1", ttl: 1, proxied: false })]));
+        .mockImplementation(async () => cfOk([record({ content: "192.0.2.1", ttl: 1, proxied: false })]));
       global.fetch = fetchMock;
 
       await cloudflareDnsProvider.upsertRecord({ apiToken: "t" }, "zone_123", {
@@ -475,7 +568,7 @@ describe("cloudflareDnsProvider", () => {
     it("round-trips the priority back through listRecords", async () => {
       global.fetch = vi
         .fn()
-        .mockResolvedValue(cfOk([record({ type: "MX", content: "mail.example.com", priority: 20 })]));
+        .mockImplementation(async () => cfOk([record({ type: "MX", content: "mail.example.com", priority: 20 })]));
       const [r] = await cloudflareDnsProvider.listRecords({ apiToken: "t" }, "zone_123");
       expect(r?.priority).toBe(20);
     });
@@ -505,7 +598,7 @@ describe("cloudflareDnsProvider", () => {
 
   describe("deleteRecord", () => {
     it("issues a DELETE for the record id", async () => {
-      const fetchMock = vi.fn().mockResolvedValue(cfOk({ id: "rec_1" }));
+      const fetchMock = vi.fn().mockImplementation(async () => cfOk({ id: "rec_1" }));
       global.fetch = fetchMock;
 
       await cloudflareDnsProvider.deleteRecord({ apiToken: "t" }, "zone_123", "rec_1");
@@ -516,14 +609,14 @@ describe("cloudflareDnsProvider", () => {
     });
 
     it("treats an already-deleted record as success", async () => {
-      global.fetch = vi.fn().mockResolvedValue(cfErr(404, "Record not found"));
+      global.fetch = vi.fn().mockImplementation(async () => cfErr(404, "Record not found"));
       await expect(
         cloudflareDnsProvider.deleteRecord({ apiToken: "t" }, "zone_123", "rec_gone"),
       ).resolves.toBeUndefined();
     });
 
     it("still surfaces a real failure", async () => {
-      global.fetch = vi.fn().mockResolvedValue(cfErr(403, "Forbidden"));
+      global.fetch = vi.fn().mockImplementation(async () => cfErr(403, "Forbidden"));
       await expect(
         cloudflareDnsProvider.deleteRecord({ apiToken: "t" }, "zone_123", "rec_1"),
       ).rejects.toBeInstanceOf(DnsApiError);
@@ -533,7 +626,7 @@ describe("cloudflareDnsProvider", () => {
   describe("error mapping", () => {
     it("keeps the provider status separate from the response status", async () => {
       // A Cloudflare 404 must not become OUR 404 — the endpoint exists.
-      global.fetch = vi.fn().mockResolvedValue(cfErr(404, "not found"));
+      global.fetch = vi.fn().mockImplementation(async () => cfErr(404, "not found"));
       const err = await cloudflareDnsProvider
         .listRecords({ apiToken: "t" }, "zone_123")
         .catch((e: unknown) => e);
@@ -553,7 +646,7 @@ describe("cloudflareDnsProvider", () => {
     // This runs inline on POST /domains, so an unbounded call outlives the
     // operator's own client deadline while it keeps writing records.
     it("bounds every call with an abort signal", async () => {
-      const fetchMock = vi.fn().mockResolvedValue(cfOk([record()]));
+      const fetchMock = vi.fn().mockImplementation(async () => cfOk([record()]));
       global.fetch = fetchMock;
       await cloudflareDnsProvider.listRecords({ apiToken: "t" }, "zone_123");
       const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;

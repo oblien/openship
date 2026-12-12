@@ -140,7 +140,7 @@
       "notifications": "Notifications",
       "email": "Email",
       "systemSender": "System sender",
-      "credentials": "Connections",
+      "credentials": "Integrations",
       "cloud": "Cloud",
       "infrastructure": "Infrastructure",
       "instance": "Instance"
@@ -590,6 +590,7 @@
         "stopped": "Stopped",
         "pauseTitle": "Pause everything",
         "pauseBody": "Stop every project but keep the workspace — resume anytime.",
+        "pauseManagedUnavailable": "A project in this workspace cannot be paused in its current state.",
         "pauseButton": "Stop all projects",
         "deleteTitle": "Delete workspace",
         "deleteBody": "Tears down all {count} projects (containers and routes) and removes the workspace. Volume data is left recoverable. Can't be undone.",
@@ -1696,7 +1697,7 @@
       "connectionName": "Connection name (optional)"
     },
     "verifyNote": "OpenShip checks the connection with the provider before saving it.",
-    "confirmDelete": "Delete \"{name}\"? Anything relying on it stops working.",
+    "confirmDelete": "OpenShip will remove the saved credentials from this workspace. Resources at the provider will stay in place.",
     "toast": {
       "loadFailed": "Could not load connections",
       "created": "Connection added",
@@ -1712,7 +1713,8 @@
         "summary": "Deploy repositories from a Gitea instance.",
         "createToken": "Create token on Gitea",
         "selector": {
-          "label": "Gitea URL"
+          "label": "Gitea URL",
+          "help": "Use the public HTTPS address without a port or repository path."
         },
         "fields": {
           "apiToken": {
@@ -1752,11 +1754,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "Let OpenShip write the DNS records a custom domain needs, instead of printing them to paste.",
+        "summary": "Manage DNS and publish Workers from one Cloudflare connection.",
         "fields": {
           "apiToken": {
             "label": "API token",
-            "help": "A token with Zone:Read and DNS:Edit on the zones you want OpenShip to manage. Create it under My Profile → API Tokens."
+            "help": "Use a token with Zone Read and DNS Edit for your domains, or Workers Scripts Write for the Workers account."
+          },
+          "manageDns": {
+            "label": "Manage DNS records"
+          },
+          "manageWorkers": {
+            "label": "Deploy Workers"
+          },
+          "accountId": {
+            "label": "Workers account ID",
+            "help": "The Cloudflare account where OpenShip publishes Workers."
           }
         }
       },
@@ -1769,8 +1781,33 @@
             "help": "A custom-scoped token with domain read, create, update and delete. Create it under API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Azure subscription Owner",
+            "help": "Grant the application Owner on the selected subscription, including permission to manage access. Turn off for Contributor on the selected resource group."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Google Cloud project Owner",
+            "help": "Grant the service account Owner on the selected project, including permission to manage access. Turn off for Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Cloud",
+    "otherConnections": "Other connections",
+    "notConnected": "Not connected",
+    "addAccount": "Add account",
+    "connectionName": "Connection name",
+    "connectionType": "Connection type",
+    "integrationUnavailable": "This integration is unavailable in this workspace.",
+    "cloudAccounts": "Cloud accounts",
+    "disconnectTitle": "Disconnect “{name}”?"
   },
   "accountSecurity": {
     "title": "Two-factor authentication",

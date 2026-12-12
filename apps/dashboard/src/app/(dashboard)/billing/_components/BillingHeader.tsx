@@ -1,10 +1,14 @@
 "use client";
 
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Button } from "@/components/ui/button";
 import { BillingSupportLink } from "@/components/billing/BillingSupportLink";
 import { useI18n } from "@/components/i18n-provider";
 import { useOptionalCloudPurchase } from "@/components/billing/CloudPurchaseContext";
 
 export function BillingHeader({ children }: { children?: React.ReactNode }) {
+  const pathname = usePathname();
   const { t } = useI18n();
   const purchase = useOptionalCloudPurchase();
   const buyingServer = purchase?.tabs === "header";
@@ -30,6 +34,7 @@ export function BillingHeader({ children }: { children?: React.ReactNode }) {
         )}
         {buyingServer && <div ref={purchase.setDetailsTarget} hidden={purchase.mode !== "monthly"} className="empty:hidden" />}
         {(!purchase || purchase.mode === "monthly") && children}
+        {pathname !== "/billing" && pathname !== "/billing/providers" && <Button variant="secondary" size="sm" asChild><Link href="/billing/providers">{t.billing.providerReports.title}</Link></Button>}
         <BillingSupportLink />
       </div>
     </header>

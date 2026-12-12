@@ -45,6 +45,15 @@ function placeholders(html: string) {
  * of fields, and these tests fail if a variant starts growing its own.
  */
 describe("ServerForm variants", () => {
+  it("opens discovered VMs in SSH key create mode using only their public connection hints", () => {
+    const page = render({ defaults: { name: "Inventory machine", sshHost: "192.0.2.8", sshUser: "deploy" } });
+    expect(page).toContain('value="Inventory machine"');
+    expect(page).toContain('value="192.0.2.8"');
+    expect(page).toContain('value="deploy"');
+    expect(text(page)).toContain("Save & Continue to Setup");
+    expect(placeholders(page)).not.toContain("Enter server password");
+  });
+
   it("renders the same fields in both chromes", () => {
     const page = placeholders(render());
     const modal = placeholders(render({ variant: "modal", onCancel: () => {} }));

@@ -1,3 +1,4 @@
+import { projectEnvironmentHref } from "@/context/project-environments";
 import Link from "next/link";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
@@ -505,7 +506,7 @@ const GitProjectSettingsBody = ({ onUseReleaseImage }: { onUseReleaseImage?: () 
                           disabled={disabled}
                         />
                       </div>
-                      <Link href={`/projects/${id}/actions`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">{t.actions.integration.configureRules}</Link>
+                      <Link href={projectEnvironmentHref(id, "actions")} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">{t.actions.integration.configureRules}</Link>
                       {cannotReceive && (
                         <div className="max-w-72 space-y-2 text-end">
                           <details className="text-xs text-muted-foreground">

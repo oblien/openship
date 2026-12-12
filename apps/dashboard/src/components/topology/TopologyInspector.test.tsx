@@ -85,6 +85,18 @@ describe("topology quick scaling", () => {
     expect(details.textContent).toContain("Runtime details");
     expect(deploy.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+  it("identifies a Worker by script name instead of proxy or origin metadata", async () => {
+    await render(false, { kind: "delivery", name: "Cloudflare Workers", deliveryService: "worker", description: "my-worker" });
+    expect(host.textContent).toContain("Worker name");
+    expect(host.textContent).toContain("my-worker");
+    expect(host.textContent).not.toMatch(/Origin hostname|Proxied hostnames|Scale|Runtime details/);
+  });
+  it("inspects a hosting origin without Docker image settings or service actions", async () => {
+    await render(false, { kind: "delivery", name: "Amazon S3", deliveryService: "s3", description: "bucket.s3.amazonaws.com" });
+    expect(host.textContent).toContain("Origin hostname");
+    expect(host.textContent).toContain("bucket.s3.amazonaws.com");
+    expect(host.textContent).not.toMatch(/Runtime details|Deploy latest source|Scale|Running image/);
+  });
   it("keeps observed individual pods as inspection instead of independent scale targets", async () => {
     await render(false, {
       kind: "instance",

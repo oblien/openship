@@ -1,7 +1,8 @@
 "use client";
 
 import { AppLogo } from "@repo/ui/app-logo";
-import type { IconName } from "@repo/ui/icons";
+import { GITEA_PROVIDER } from "@repo/core";
+import { Icon, type IconName } from "@repo/ui/icons";
 import { useGit } from "@/context/GitContext";
 import { useI18n } from "@/components/i18n-provider";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -19,6 +20,7 @@ export function GitProviderSelect({ segmented = false }: { segmented?: boolean }
       value={definition.id}
       onChange={selectProvider}
       segmented={segmented}
+      compact={segmented}
     />
   );
 }
@@ -29,21 +31,33 @@ export function GitProviderChoices({
   value,
   onChange,
   segmented = false,
+  compact = false,
   idPrefix,
 }: {
   providers: readonly { id: string; name: string; icon: IconName }[];
   value: string;
   onChange(provider: string): void;
   segmented?: boolean;
+  compact?: boolean;
   idPrefix?: string;
 }) {
   const { t } = useI18n();
   if (providers.length < 2) return null;
-  const options = providers.map(({ id, name, icon }) => ({
-    value: id,
-    label: name,
-    icon: <AppLogo appId={id} icon={icon} className="size-4 shrink-0" />,
-  }));
+  // The library and settings group workspace-hosted sources. A repository
+  // picker still names the concrete adapter it will query.
+  const markClass = compact
+    ? "size-4 shrink-0 @max-[17rem]/git-providers:hidden"
+    : "size-4 shrink-0";
+  const options = providers.map(({ id, name, icon }) => {
+    const hosted = segmented && id === GITEA_PROVIDER.id;
+    return {
+      value: id,
+      label: hosted ? t.library.sidebar.selfHosted : name,
+      icon: hosted
+        ? <Icon name="server" aria-hidden="true" className={markClass} />
+        : <AppLogo appId={id} icon={icon} className={markClass} />,
+    };
+  });
 
   if (segmented)
     return (
@@ -54,7 +68,10 @@ export function GitProviderChoices({
         idPrefix={idPrefix}
         ariaLabel={t.library.sidebar.connection}
         variant="pills"
-        className="w-fit max-w-full rounded-2xl bg-muted/45 p-1"
+        size={compact ? "sm" : "md"}
+        fullWidth={compact}
+        centered={compact}
+        className={`${compact ? "@container/git-providers w-full" : "w-fit"} max-w-full rounded-2xl bg-muted/45 p-1`}
       />
     );
 

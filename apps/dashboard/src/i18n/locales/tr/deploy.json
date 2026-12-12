@@ -1,4 +1,11 @@
 {
+  "setup": {
+    "title": "Dağıtım ayarları",
+    "guided": "Adım adım",
+    "full": "Tüm form",
+    "configuration": "Yapılandırma",
+    "review": "İncele"
+  },
   "page": {
     "projectNameLabel": "Proje Adı",
     "projectNameHint": "Dağıtımınız için benzersiz bir tanımlayıcı",
@@ -165,6 +172,19 @@
     "gitForwardDescPost": " kimliğinizle klonlayın — derleme ve yükleme yok. Sunucuda hiçbir şey saklanmaz.",
     "options": {
       "serverViaSsh": "SSH üzerinden uzak sunucunuza dağıtın.",
+      "serverHosting": "Dağıtım sunucusunda çalıştır",
+      "awsStaticHosting": "S3 ve CloudFront ile statik barındırma",
+      "cloudflareNext": "Next.js, geçici bir kopyada vinext (beta) ile derlenir. Mevcut OpenNext projeleri OpenNext kullanmaya devam eder.",
+      "cloudflareBuild": "OpenShip projenizi bu sunucudaki Docker ortamında derleyip Cloudflare Workers’a dağıtır.",
+      "awsNodeHosting": "Lambda ile sunucusuz Node.js 24",
+      "buildMachine": "Derleme makinesi",
+      "startupFile": "Başlangıç dosyası",
+      "startupAutomatic": "Otomatik",
+      "buildCache": "Derleme önbelleği",
+      "buildCacheHelp": "Bu daldaki derlemelerde indirilen paketleri ve derleyici dosyalarını yeniden kullanır.",
+      "pageCache": "Herkese açık HTML’i önbelleğe al",
+      "pageCacheHelp": "Uygulama s-maxage gönderdiğinde CloudFront anonim istekler için HTML’i en fazla 60 saniye yeniden kullanabilir. Kaynaktaki değişikliklerin görünmesi bu kadar sürebilir.",
+      "startupFileHelp": "Otomatik algılama için boş bırakın. Belirli bir dosyayı kullanmak için sunucuyu başlatan JavaScript dosyasının proje köküne göre yolunu girin.",
       "servers": "Sunucularınız",
       "serversCount": "{count} yapılandırılmış sunucu.",
       "cloud": "OpenShip Bulut",

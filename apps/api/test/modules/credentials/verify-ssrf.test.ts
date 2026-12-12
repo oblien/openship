@@ -234,3 +234,25 @@ describe("registry connection errors", () => {
     expect(result.reason).not.toMatch(/TLS|registry-token/);
   });
 });
+
+describe("hosted secret-store connections", () => {
+  it.each(["openbao", "infisical"] as const)("uses the pinned HTTPS transport for %s and rejects redirects", async id => {
+    const store = getCredentialProvider(id)!;
+    const config = { selector: "https://vault.example.test", publicFields: { mount: "secret", roleId: "role", clientId: "client" }, secrets: { secretId: "fixture-secret", clientSecret: "fixture-secret" } };
+    h.safeFetch.mockResolvedValueOnce(response(302, { location: "https://different.example.test" }, { error: "sensitive provider detail" }));
+    const result = await verifyCredentialValues(store, config);
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("sensitive provider detail");
+    expect(h.safeFetch).toHaveBeenCalledTimes(1);
+    expect(h.safeFetch.mock.calls[0]?.[1]).toMatchObject({ allowPrivate: false, method: "POST" });
+    expect(h.safeFetch.mock.calls[0]?.[1].maxRedirects ?? 0).toBe(0);
+  });
+
+  it("refuses a metadata-only Infisical secret even when its read returns success", async () => {
+    const { openSecretStore } = await import("@repo/platform/engine/modules/external-secrets/provider");
+    h.safeFetch.mockResolvedValueOnce(response(200, {}, { accessToken: "fixture" }))
+      .mockResolvedValueOnce(response(200, {}, { secret: { id: "id", secretKey: "TOKEN", secretValue: "***", secretValueHidden: true, version: 1 } }));
+    const read = await openSecretStore("infisical", "https://vault.example.test", { project: "proj", environment: "prod", clientId: "id" }, { clientSecret: "fixture" });
+    await expect(read({ connectionId: "store", path: "/", field: "TOKEN" })).rejects.toThrow("unavailable");
+  });
+});

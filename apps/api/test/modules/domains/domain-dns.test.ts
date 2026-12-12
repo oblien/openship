@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const domainRepo = vi.hoisted(() => ({
   findById: vi.fn(),
+  findByHostnameForProject: vi.fn(),
   recordVerifyFailure: vi.fn(),
   listByProject: vi.fn(),
   markVerifiedActive: vi.fn(),
@@ -36,7 +37,7 @@ vi.mock("@repo/platform/engine/lib/domain-ssl", async (original) => ({
 }));
 vi.mock("@repo/platform/engine/lib/ssh-manager", async (original) => ({
   ...(await original<typeof import("@repo/platform/engine/lib/ssh-manager")>()),
-  sshManager: { probeReachable: edge.probeReachable, withExecutor: serverTarget.withExecutor },
+  sshManager: { diagnoseReachability: async (id: string) => ({ reachable: await edge.probeReachable(id) }), withExecutor: serverTarget.withExecutor },
 }));
 vi.mock("@repo/platform/engine/lib/cloud-workspace-scope", () => ({
   workspaceForServer: cloud.workspaceForServer,
@@ -44,6 +45,10 @@ vi.mock("@repo/platform/engine/lib/cloud-workspace-scope", () => ({
 }));
 vi.mock("@repo/platform/engine/lib/authorization", () => ({
   authorization: { authorize: cloud.authorize },
+}));
+vi.mock("@repo/platform/engine/lib/execution-authority", () => ({
+  captureExecutionAuthority: async (ctx: object) => ctx,
+  resolveExecutionAuthority: async (ctx: object) => ctx,
 }));
 vi.mock("@repo/platform/engine/lib/organization-authorization", () => ({
   requireOrganizationAdmin: cloud.requireAdmin,
@@ -72,13 +77,19 @@ vi.mock("@repo/platform/engine/lib/server-target", async (importOriginal) => ({
 // hostname, which records) is the whole contract this file guards. The primitives
 // themselves are covered in dns-credential.service.test.ts.
 const planRecords = vi.fn().mockResolvedValue({ status: "none", records: [] });
+const dnsLookup = vi.hoisted(() => vi.fn());
 const provisionRecords = vi.fn().mockResolvedValue({ provisioned: true, records: [] });
 vi.mock("@repo/platform/engine/modules/dns/dns-credential.service", () => ({
+  resolveDnsManager: dnsLookup,
   planRecords: (...args: unknown[]) => planRecords(...args),
-  provisionRecords: (...args: unknown[]) => provisionRecords(...args),
+  reviewDeploymentRecords: (...args: unknown[]) => planRecords(...args),
+  applyReviewedPlan: (...args: unknown[]) => provisionRecords(...args),
+  applyReviewedRecords: (...args: unknown[]) => provisionRecords(...args),
   releaseRecords: vi.fn().mockResolvedValue({ deleted: 0 }),
 }));
 
+import { inspectDnsRoute } from "@repo/platform/engine/modules/dns/route-review";
+import { reviewDeploymentDns, applyDeploymentDns } from "@repo/platform/engine/modules/deployments/deployment-dns";
 import {
   applyDomainDns,
   getDomainRecords,
@@ -129,6 +140,66 @@ describe("domain DNS plan/apply mapping", () => {
     provisionRecords.mockClear();
   });
 
+  async function publish(plan: Awaited<ReturnType<typeof reviewDeploymentDns>>) {
+    projectRepo.findById.mockResolvedValue({ ...project, serverId: "selected-server", activeDeploymentId: plan.deploymentId });
+    cloud.findDeployment.mockResolvedValue({
+      id: plan.deploymentId, organizationId: project.organizationId, projectId: project.id,
+      status: "ready", meta: { serverId: "selected-server" },
+    });
+    return applyDeploymentDns(ctx.organizationId, project.id, plan.deploymentId, plan, [domain.hostname]);
+  }
+
+  it.each(["create", "adopt"])("auto DNS pins the chosen connection and handles %s on the selected server", async action => {
+    domainRepo.findByHostnameForProject.mockResolvedValue(domain);
+    const hostname = domain.hostname;
+    dnsLookup.mockResolvedValue({
+      status: "matched",
+      manager: {
+        credentialId: "my-dns", credentials: {}, zone: { id: "zone", name: hostname },
+        provider: { listRecords: vi.fn().mockResolvedValue([]) },
+      },
+    });
+    planRecords.mockResolvedValueOnce({
+      status: "matched", review: { credentialId: "my-dns" },
+      records: [{ action, type: "A", name: hostname, desired: "198.51.100.42" }],
+    });
+    const request = reviewDeploymentDns(ctx, project as any, [{ hostname: domain.hostname, credentialId: "my-dns" }], "selected-server");
+    if (action === "adopt") {
+      await expect(request).rejects.toThrow("Review the existing DNS records");
+      expect(provisionRecords).not.toHaveBeenCalled();
+    } else {
+      const plan = await request;
+      expect(provisionRecords).not.toHaveBeenCalled();
+      expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname,
+        [{ type: "A", name: domain.hostname, content: "198.51.100.42" }],
+        "my-dns");
+      await publish(plan);
+      expect(provisionRecords.mock.calls[0].slice(-2)).toEqual([
+        { credentialId: "my-dns" }, expect.objectContaining({ replacement: undefined }),
+      ]);
+    }
+  });
+
+  it("only adopts a self-hosted address matching the reviewed account, hostname and value", async () => {
+    const record = { id: "record", type: "A", name: domain.hostname, content: "192.0.2.8", ttl: 300 };
+    const provider = { name: "cloudflare", listRecords: vi.fn().mockResolvedValue([record]) };
+    dnsLookup.mockResolvedValue({status:"matched", manager:{provider, credentials:{}, credentialId:"team", revision:"1", zone:{id:"zone",name:domain.hostname}}});
+    const { replacement } = await inspectDnsRoute(ctx.organizationId, "team", domain.hostname, "A");
+    domainRepo.findByHostnameForProject.mockResolvedValue(domain);
+    const plan = { status:"matched", review: { credentialId: "team" }, records:[{type:"A", name:domain.hostname, action:"adopt", desired:"198.51.100.42", current:record.content}] };
+    planRecords.mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
+    const deploy = () => reviewDeploymentDns(ctx, project as any, [{hostname:domain.hostname, credentialId:"team", replacement}], "selected-server");
+    provider.listRecords.mockResolvedValueOnce([{...record, content:"192.0.2.19"}]);
+    await expect(deploy()).rejects.toMatchObject({code:"DNS_PLAN_STALE"});
+    expect(provisionRecords).not.toHaveBeenCalled();
+    const approved = await deploy();
+    expect(provisionRecords).not.toHaveBeenCalled();
+    await publish(approved);
+    expect(provisionRecords.mock.calls[0].slice(-2)).toEqual([
+      { credentialId: "team" }, expect.objectContaining({ replacement }),
+    ]);
+  });
+
   it("plans exactly this domain's own record — the apex A pointing at the box", async () => {
     const out = await planDomainDns(ctx, "dom_1");
 
@@ -147,7 +218,7 @@ describe("domain DNS plan/apply mapping", () => {
 
   it("applies the SAME inputs the plan previewed — one source of truth", async () => {
     await planDomainDns(ctx, "dom_1");
-    await applyDomainDns(ctx, "dom_1");
+    await applyDomainDns(ctx, "dom_1", "review-1");
 
     const planned = (planRecords.mock.calls[0] as unknown[])[2];
     const applied = (provisionRecords.mock.calls[0] as unknown[])[2];
@@ -157,7 +228,7 @@ describe("domain DNS plan/apply mapping", () => {
   it("plans and applies the serving edge’s IPv6 address alongside IPv4", async () => {
     enableIpv6();
     await planDomainDns(ctx, "dom_1", "server_new");
-    await applyDomainDns(ctx, "dom_1", "server_new");
+    await applyDomainDns(ctx, "dom_1", "review-1", "server_new");
     expect(serverTarget.withExecutor).toHaveBeenCalledWith(remote.id, expect.any(Function));
     const records = [
       { type: "A", name: "example.com", content: "198.51.100.42" },
@@ -195,13 +266,13 @@ describe("domain DNS plan/apply mapping", () => {
     expect(preview.records.map(r => r.value)).toEqual([server.sshHost, ipv6]);
     expect(await getDomainRecords(ctx, domain.id)).toEqual(preview);
     await planDomainDns(ctx, domain.id);
-    await applyDomainDns(ctx, domain.id);
+    await applyDomainDns(ctx, domain.id, "review-1");
     const inputs = [
       { type: "A", name: domain.hostname, content: server.sshHost },
       { type: "AAAA", name: domain.hostname, content: ipv6 },
     ];
-    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname, inputs);
-    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname, inputs);
+    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname, inputs, { domainId: domain.id, userId: ctx.userId, serverId: undefined }, undefined);
+    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname, inputs, { domainId: domain.id, userId: ctx.userId, serverId: undefined }, "review-1", undefined);
     expect(serverTarget.withExecutor.mock.calls.map(([id]) => id)).toEqual(Array(4).fill(server.id));
     if (server.isLocal) {
       expect(edge.resolveServer).not.toHaveBeenCalled();
@@ -214,7 +285,7 @@ describe("domain DNS plan/apply mapping", () => {
   it("never guesses local or the next server for a missing active release", async () => {
     projectRepo.findById.mockResolvedValue({ ...project, activeDeploymentId: "missing", serverId: remote.id });
     await planDomainDns(ctx, domain.id);
-    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname, []);
+    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname, [], { domainId: domain.id, userId: ctx.userId, serverId: undefined }, undefined);
     expect(serverTarget.findLocal).not.toHaveBeenCalled();
     expect(edge.resolveServer).not.toHaveBeenCalled();
     expect(serverTarget.withExecutor).not.toHaveBeenCalled();
@@ -222,7 +293,7 @@ describe("domain DNS plan/apply mapping", () => {
 
   it("never falls back to this machine for an unavailable remote server", async () => {
     edge.resolveServer.mockResolvedValue(null);
-    await expect(applyDomainDns(ctx, domain.id, "missing")).rejects.toMatchObject({ code: "SERVER_TARGET_UNAVAILABLE" });
+    await expect(applyDomainDns(ctx, domain.id, "review-1", "missing")).rejects.toMatchObject({ code: "SERVER_TARGET_UNAVAILABLE" });
     expect(serverTarget.findLocal).not.toHaveBeenCalled();
     expect(serverTarget.withExecutor).not.toHaveBeenCalled();
     expect(provisionRecords).not.toHaveBeenCalled();
@@ -231,7 +302,7 @@ describe("domain DNS plan/apply mapping", () => {
   it("uses the explicit pre-deploy server for records, plan and apply", async () => {
     const records = await getDomainRecords(ctx, "dom_1", "server_new");
     await planDomainDns(ctx, "dom_1", "server_new");
-    await applyDomainDns(ctx, "dom_1", "server_new");
+    await applyDomainDns(ctx, "dom_1", "review-1", "server_new");
 
     expect(edge.resolveServer).toHaveBeenCalledTimes(3);
     expect(edge.resolveServer).toHaveBeenCalledWith("server_new", "org_123");
@@ -287,10 +358,23 @@ describe("managed Cloud domain records", () => {
       type: "TXT", host: "_opsh", name: "_opsh.example.com", value: parentProof.value,
     })]);
     await planDomainDns(ctx, domain.id);
-    await applyDomainDns(ctx, domain.id);
+    await applyDomainDns(ctx, domain.id, "review-1");
     const inputs = [{ type: "TXT", name: parentProof.host, content: parentProof.value, append: true }];
-    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, "www.example.com", inputs);
-    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, "www.example.com", inputs);
+    expect(planRecords).toHaveBeenCalledWith(
+      ctx.organizationId,
+      "www.example.com",
+      inputs,
+      expect.objectContaining({ userId: ctx.userId, domainId: domain.id }),
+      undefined,
+    );
+    expect(provisionRecords).toHaveBeenCalledWith(
+      ctx.organizationId,
+      "www.example.com",
+      inputs,
+      expect.objectContaining({ userId: ctx.userId, domainId: domain.id }),
+      "review-1",
+      undefined,
+    );
     expect(cloud.getClient).toHaveBeenCalledWith(ctx.organizationId, "workspace-1");
     expect(cloud.verify).toHaveBeenCalledWith({ domain: "www.example.com" });
     expect(cloud.authorize).toHaveBeenCalledWith(expect.objectContaining({ scopeMode: "fixed" }), {
@@ -299,18 +383,26 @@ describe("managed Cloud domain records", () => {
     expect(cloud.requireAdmin).toHaveBeenCalledWith(ctx);
   });
 
-  it.each(["scope", "role"])("blocks a zone proof write if the DNS %s check fails", async (deniedBy) => {
-    cloud.verify.mockResolvedValue({
-      verified: false, cname: true, ownership: false,
-      required_records: { cname: route, txt: parentProof },
-    });
-    (deniedBy === "scope" ? cloud.authorize : cloud.requireAdmin)
-      .mockRejectedValueOnce(Object.assign(new Error("Requires DNS administration"), { statusCode: 403 }));
-    // DNS instructions are still available for manual setup.
-    expect((await getDomainRecords(ctx, domain.id)).records).toHaveLength(1);
-    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ statusCode: 403 });
-    expect(provisionRecords).not.toHaveBeenCalled();
-  });
+  it.each(["scope", "role"])(
+    "blocks a zone proof write if the DNS %s check fails",
+    async (deniedBy) => {
+      cloud.verify.mockResolvedValue({
+        verified: false,
+        cname: true,
+        ownership: false,
+        required_records: { cname: route, txt: parentProof },
+      });
+      (deniedBy === "scope" ? cloud.authorize : cloud.requireAdmin).mockRejectedValueOnce(
+        Object.assign(new Error("Requires DNS administration"), { statusCode: 403 }),
+      );
+      // DNS instructions are still available for manual setup.
+      expect((await getDomainRecords(ctx, domain.id)).records).toHaveLength(1);
+      await expect(applyDomainDns(ctx, domain.id, "review-1")).rejects.toMatchObject({
+        statusCode: 403,
+      });
+      expect(provisionRecords).not.toHaveBeenCalled();
+    },
+  );
 
   it("resolves a legacy project's managed server before showing a proof", async () => {
     projectRepo.findById.mockResolvedValue({ ...project, workspaceId: null, serverId: "legacy-server" });
@@ -338,7 +430,9 @@ describe("managed Cloud domain records", () => {
   it("asks for a managed server when the project has no authoritative target", async () => {
     projectRepo.findById.mockResolvedValue({ ...project, workspaceId: null });
     await expect(getDomainRecords(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_SERVER_REQUIRED" });
-    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_SERVER_REQUIRED" });
+    await expect(applyDomainDns(ctx, domain.id, "review-1")).rejects.toMatchObject({
+      code: "CLOUD_DOMAIN_SERVER_REQUIRED",
+    });
     expect(cloud.getClient).not.toHaveBeenCalled();
     expect(provisionRecords).not.toHaveBeenCalled();
   });
@@ -351,12 +445,17 @@ describe("managed Cloud domain records", () => {
     expect((await getDomainRecords(ctx, domain.id)).records).toEqual([
       { type: "CNAME", host: "www", name: "www.example.com", value: route.target },
     ]);
-    await applyDomainDns(ctx, domain.id);
+    await applyDomainDns(ctx, domain.id, "review-1");
     expect(cloud.authorize).not.toHaveBeenCalled();
     expect(cloud.requireAdmin).not.toHaveBeenCalled();
-    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, "www.example.com", [
-      { type: "CNAME", name: "www.example.com", content: route.target },
-    ]);
+    expect(provisionRecords).toHaveBeenCalledWith(
+      ctx.organizationId,
+      "www.example.com",
+      [{ type: "CNAME", name: "www.example.com", content: route.target }],
+      expect.objectContaining({ userId: ctx.userId, domainId: domain.id }),
+      "review-1",
+      undefined,
+    );
     domainRepo.recordVerifyFailure.mockResolvedValueOnce(1);
     expect(await verifyDomain(ctx, domain.id)).toMatchObject({
       verified: false, cnameVerified: false, txtVerified: true,
@@ -464,9 +563,9 @@ describe("connected server domains on SaaS", () => {
       { type: "TXT", name: "_openship-challenge.example.com", content: proof, append: true },
     ];
     await planDomainDns(ctx, domain.id);
-    await applyDomainDns(ctx, domain.id);
-    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, "example.com", expected);
-    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, "example.com", expected);
+    await applyDomainDns(ctx, domain.id, "review-1");
+    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, "example.com", expected, { domainId: domain.id, userId: ctx.userId, serverId: undefined }, undefined);
+    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, "example.com", expected, { domainId: domain.id, userId: ctx.userId, serverId: undefined }, "review-1", undefined);
     expect(cloud.requireAdmin).toHaveBeenCalledWith(ctx);
     expect(cloud.getClient).not.toHaveBeenCalled();
   });
@@ -479,7 +578,7 @@ describe("connected server domains on SaaS", () => {
   it("blocks automatic proof writes without DNS administration", async () => {
     cloud.requireAdmin.mockRejectedValueOnce(Object.assign(new Error("Requires DNS administration"), { statusCode: 403 }));
     expect((await getDomainRecords(ctx, domain.id)).records.some((record) => record.type === "TXT")).toBe(true);
-    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(applyDomainDns(ctx, domain.id, "review-1")).rejects.toMatchObject({ statusCode: 403 });
     expect(provisionRecords).not.toHaveBeenCalled();
   });
 
@@ -518,10 +617,10 @@ describe("connected server domains on SaaS", () => {
       type: "TXT", host: "_openship-challenge", name: "_openship-challenge.example.com", value: proof, append: true,
     });
     expect(proof).not.toBe(generateToken("example.com", ctx.organizationId));
-    await applyDomainDns(ctx, domain.id);
+    await applyDomainDns(ctx, domain.id, "review-1");
     expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, wildcard, expect.arrayContaining([
       { type: "TXT", name: "_openship-challenge.example.com", content: proof, append: true },
-    ]));
+    ]), { domainId: domain.id, userId: ctx.userId, serverId: undefined }, "review-1", undefined);
     edge.resolveRecords.mockResolvedValue([proof]);
     expect(await verifyDomain(ctx, domain.id)).toMatchObject({ verified: true });
     expect(edge.resolveRecords).toHaveBeenCalledWith("_openship-challenge.example.com", "TXT");
@@ -532,7 +631,7 @@ describe("connected server domains on SaaS", () => {
     cloud.workspaceForServer.mockResolvedValue({
       workspace: null, server: { purpose: "migration_source" },
     });
-    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ code: "MIGRATION_SOURCE_ONLY" });
+    await expect(applyDomainDns(ctx, domain.id, "review-1")).rejects.toMatchObject({ code: "MIGRATION_SOURCE_ONLY" });
     await expect(verifyDomain(ctx, domain.id)).rejects.toMatchObject({ code: "MIGRATION_SOURCE_ONLY" });
     expect(provisionRecords).not.toHaveBeenCalled();
     expect(edge.issueCert).not.toHaveBeenCalled();
@@ -563,7 +662,7 @@ describe("connected server domains on SaaS", () => {
       id: "dep-live", projectId: project.id, organizationId: ctx.organizationId,
       meta: { deployTarget: "cloud", serverId: connectedServer },
     });
-    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_TARGET_CONFLICT" });
+    await expect(applyDomainDns(ctx, domain.id, "review-1")).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_TARGET_CONFLICT" });
     await expect(verifyDomain(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_TARGET_CONFLICT" });
     expect(cloud.getClient).not.toHaveBeenCalled();
     expect(provisionRecords).not.toHaveBeenCalled();
@@ -572,7 +671,7 @@ describe("connected server domains on SaaS", () => {
   it("does not publish DNS to the next server if the active release is missing", async () => {
     projectRepo.findById.mockResolvedValue({ ...project, activeDeploymentId: "dep-missing", serverId: connectedServer });
     cloud.findDeployment.mockResolvedValue(undefined);
-    await expect(applyDomainDns(ctx, domain.id)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_SERVER_REQUIRED" });
+    await expect(applyDomainDns(ctx, domain.id, "review-1")).rejects.toMatchObject({ code: "CLOUD_DOMAIN_SERVER_REQUIRED" });
     expect(provisionRecords).not.toHaveBeenCalled();
   });
 

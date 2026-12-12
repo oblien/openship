@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@repo/db", () => ({
   repos: {
+    computeDestination: { boundServers: async () => [], forServer: async () => null },
     settings: { findOrgOwnerCloudLink: vi.fn(async () => null) },
     server: {
       listByOrganization: vi.fn(async () => h.rows),

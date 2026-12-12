@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { createHash } from "node:crypto";
 import {
@@ -20,7 +21,6 @@ import { createProvisionLock } from "../../lib/provision-lock";
 import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { inspectHostIssuedIdentity } from "../../lib/host-port-target";
 import {
-  assertClusterManagementAvailable,
   authorizeMember,
   onServer,
   eachMember,
@@ -568,7 +568,7 @@ async function schedule(
 }
 export const clusterRuntimeCollection = {
   async getClusterRuntime(ctx, input) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     await repos.computeCluster.get(ctx.organizationId, input.clusterId);
     const row = await repos.clusterRuntime.get(ctx.organizationId, input.clusterId);
     return row ? presentClusterRuntime(row) : null;

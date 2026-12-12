@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import React, { useState } from "react";
 import Link from "next/link";
@@ -86,7 +87,7 @@ export const BuildSettings = () => {
           description={t.projects.services.applicationHint}
           actions={
             <Link
-              href={`/projects/${id}/services/application/settings`}
+              href={projectEnvironmentHref(id, "services", "application", "settings")}
               className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
             >
               {t.projectDetail.services.detail.tabs.settings}
@@ -136,7 +137,7 @@ export function ProjectEnvironmentSettings() {
         description={t.projectSettings.build.env.description}
         actions={opensApplication ? (
           <Link
-            href={`/projects/${id}/services/application/env`}
+            href={projectEnvironmentHref(id, "services", "application", "env")}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
           >
             {t.projectDetail.services.detail.tabs.env}

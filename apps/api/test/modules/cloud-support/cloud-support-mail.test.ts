@@ -55,7 +55,7 @@ let client: PGlite;
 let repo: ReturnType<typeof createCloudSupportRepo>;
 let apiMode = "ok";
 let rejectRecipient = "";
-const delivered: Array<{ to: string[]; from: string; replyTo: string[]; text: string }> = [];
+const delivered: Array<{ to: string[]; from: string; fromName: string; replyTo: string[]; text: string }> = [];
 const forwarded: Headers[] = [];
 const payload = () => ({
   requestId: randomUUID(),
@@ -151,6 +151,7 @@ it("saves a website submission through HTTP and delivers both emails through the
   expect(await repo.find(receipt.id)).toMatchObject({ message: body.message });
   expect(await state.service!.flush()).toEqual({ delivered: 2, failed: 0 });
   expect(delivered).toHaveLength(2);
+  expect(delivered.every(mail => mail.fromName === "OpenShip Support")).toBe(true);
   const acknowledgement = delivered.find((m) => m.to.includes(body.email))!;
   expect(acknowledgement.from).toBe("noreply@openship.io");
   expect(acknowledgement.replyTo).toEqual(["support@openship.io"]);

@@ -1735,7 +1735,140 @@
       "idx": 247,
       "version": "7",
       "when": 1795223448983,
-      "tag": "0247_operator_managed_origin",
+      "tag": "0247_oblien_connected_servers",
+      "breakpoints": true
+    },
+    {
+      "idx": 248,
+      "version": "7",
+      "when": 1795223448984,
+      "tag": "0248_compute_destinations",
+      "breakpoints": true
+    },
+    {
+      "idx": 249,
+      "version": "7",
+      "when": 1795223449982,
+      "tag": "0249_external_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 250,
+      "version": "7",
+      "when": 1795223450982,
+      "tag": "0250_compute_provision_step",
+      "breakpoints": true
+    },
+    {
+      "idx": 251,
+      "version": "7",
+      "when": 1795223451982,
+      "tag": "0251_cloud_account_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 252,
+      "version": "7",
+      "when": 1795223452982,
+      "tag": "0252_server_source_machine",
+      "breakpoints": true
+    },
+    {
+      "idx": 253,
+      "version": "7",
+      "when": 1795223452983,
+      "tag": "0253_compute_deletion_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 254,
+      "version": "7",
+      "when": 1795223452984,
+      "tag": "0254_compute_power",
+      "breakpoints": true
+    },
+    {
+      "idx": 255,
+      "version": "7",
+      "when": 1795223452985,
+      "tag": "0255_advisory_feed_authentication",
+      "breakpoints": true
+    },
+    {
+      "idx": 256,
+      "version": "7",
+      "when": 1795223452986,
+      "tag": "0256_google_compute_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 257,
+      "version": "7",
+      "when": 1795223452987,
+      "tag": "0257_aws_release_destination",
+      "breakpoints": true
+    },
+    {
+      "idx": 258,
+      "version": "7",
+      "when": 1795223452988,
+      "tag": "0258_aws_release_account_binding",
+      "breakpoints": true
+    },
+    {
+      "idx": 259,
+      "version": "7",
+      "when": 1795223452989,
+      "tag": "0259_env_var_phase",
+      "breakpoints": true
+    },
+    {
+      "idx": 260,
+      "version": "7",
+      "when": 1795223452990,
+      "tag": "0260_cloudflare_account_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 261,
+      "version": "7",
+      "when": 1795223452991,
+      "tag": "0261_cloudflare_release_destination",
+      "breakpoints": true
+    },
+    {
+      "idx": 262,
+      "version": "7",
+      "when": 1795223452992,
+      "tag": "0262_managed_backup_destinations",
+      "breakpoints": true
+    },
+    {
+      "idx": 263,
+      "version": "7",
+      "when": 1795223452993,
+      "tag": "0263_hosted_dns_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 264,
+      "version": "7",
+      "when": 1795223452994,
+      "tag": "0264_hosted_dns_ownership",
+      "breakpoints": true
+    },
+    {
+      "idx": 265,
+      "version": "7",
+      "when": 1795223452995,
+      "tag": "0265_reconcile_provider_preview",
+      "breakpoints": true
+    },
+    {
+      "idx": 266,
+      "version": "7",
+      "when": 1795223452996,
+      "tag": "0266_operator_managed_origin",
       "breakpoints": true
     }
   ]

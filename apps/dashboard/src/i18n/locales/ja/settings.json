@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "チーム",
       "notifications": "通知",
-      "credentials": "接続",
+      "credentials": "インテグレーション",
       "cloud": "クラウド",
       "infrastructure": "インフラ",
       "instance": "インスタンス",
@@ -519,6 +519,7 @@
         "stopped": "停止中",
         "pauseTitle": "すべて一時停止",
         "pauseBody": "すべてのプロジェクトを停止しますが、ワークスペースは保持します — いつでも再開できます。",
+        "pauseManagedUnavailable": "このワークスペースには、現在の状態では一時停止できないプロジェクトがあります。",
         "pauseButton": "すべてのプロジェクトを停止",
         "deleteTitle": "ワークスペースを削除",
         "deleteBody": "すべての {count} 個のプロジェクト（コンテナとルート）を破棄し、ワークスペースを削除します。ボリュームデータは復旧可能な状態で残ります。元に戻すことはできません。",
@@ -1610,7 +1611,7 @@
       "connectionName": "接続名（任意）"
     },
     "verifyNote": "保存する前に、OpenShip がプロバイダーへ認証情報を確認します。",
-    "confirmDelete": "「{name}」を削除しますか？これに依存しているものは動作しなくなります。",
+    "confirmDelete": "OpenShip はこのワークスペースに保存されている認証情報を削除します。プロバイダー上のリソースはそのまま残ります。",
     "toast": {
       "loadFailed": "認証情報を読み込めませんでした",
       "created": "認証情報を追加しました",
@@ -1626,7 +1627,8 @@
         "summary": "Gitea インスタンスのリポジトリをデプロイします。",
         "createToken": "Gitea でトークンを作成",
         "selector": {
-          "label": "Gitea の URL"
+          "label": "Gitea の URL",
+          "help": "ポートやリポジトリのパスを含まない公開 HTTPS アドレスを入力してください。"
         },
         "fields": {
           "apiToken": {
@@ -1666,11 +1668,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "カスタムドメインに必要なDNSレコードを手動で貼り付ける代わりに、OpenShipが自動登録します。",
+        "summary": "1 つの Cloudflare 接続で DNS の管理と Workers の公開ができます。",
         "fields": {
           "apiToken": {
             "label": "APIトークン",
-            "help": "OpenShipに管理させたいゾーンのZone:ReadおよびDNS:Edit権限を持つトークン。My Profile → API Tokens で作成してください。"
+            "help": "ドメインには Zone Read と DNS Edit、Workers アカウントには Workers Scripts Write の権限を持つトークンを使用してください。"
+          },
+          "manageDns": {
+            "label": "DNS レコードを管理"
+          },
+          "manageWorkers": {
+            "label": "Workers をデプロイ"
+          },
+          "accountId": {
+            "label": "Workers アカウント ID",
+            "help": "OpenShip が Workers を公開する Cloudflare アカウントです。"
           }
         }
       },
@@ -1683,8 +1695,33 @@
             "help": "domainの読み取り・作成・更新・削除のカスタムスコープを持つトークン。API → Tokens で作成してください。"
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Azure サブスクリプションの Owner",
+            "help": "選択したサブスクリプションで、アクセス管理を含む Owner ロールをアプリに付与します。オフにすると、選択したリソース グループの Contributor ロールを付与します。"
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Google Cloud プロジェクトの Owner",
+            "help": "選択したプロジェクトで、アクセス管理を含む Owner ロールをサービス アカウントに付与します。オフにすると Compute Admin ロールを付与します。"
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "クラウド",
+    "otherConnections": "その他の接続",
+    "notConnected": "未接続",
+    "addAccount": "アカウントを追加",
+    "connectionName": "接続名",
+    "connectionType": "接続の種類",
+    "integrationUnavailable": "このワークスペースではこの連携を利用できません。",
+    "cloudAccounts": "クラウドアカウント",
+    "disconnectTitle": "「{name}」の接続を解除しますか？"
   },
   "accountSecurity": {
     "title": "二要素認証",

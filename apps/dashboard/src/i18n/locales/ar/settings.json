@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "الفريق",
       "notifications": "الإشعارات",
-      "credentials": "الاتصالات",
+      "credentials": "التكاملات",
       "cloud": "السحابة",
       "infrastructure": "البنية التحتية",
       "instance": "النسخة",
@@ -519,6 +519,7 @@
         "stopped": "متوقف",
         "pauseTitle": "إيقاف كل شيء مؤقتاً",
         "pauseBody": "إيقاف كل مشروع مع الاحتفاظ بمساحة العمل — استأنف في أي وقت.",
+        "pauseManagedUnavailable": "يتعذر إيقاف أحد مشاريع مساحة العمل مؤقتًا في حالته الحالية.",
         "pauseButton": "إيقاف جميع المشاريع",
         "deleteTitle": "حذف مساحة العمل",
         "deleteBody": "يقوم بإزالة جميع المشاريع الـ {count} (الحاويات والمسارات) وحذف مساحة العمل. تظل بيانات وحدة التخزين قابلة للاسترداد. لا يمكن التراجع عن هذا الإجراء.",
@@ -1610,7 +1611,7 @@
       "connectionName": "اسم الاتصال (اختياري)"
     },
     "verifyNote": "يتحقق OpenShip من بيانات الاعتماد مع المزوّد قبل حفظها.",
-    "confirmDelete": "حذف \"{name}\"؟ سيتوقف كل ما يعتمد عليها عن العمل.",
+    "confirmDelete": "سيزيل OpenShip بيانات الاعتماد المحفوظة من مساحة العمل هذه. ستبقى الموارد لدى المزوّد.",
     "toast": {
       "loadFailed": "تعذّر تحميل بيانات الاعتماد",
       "created": "تمت إضافة بيانات الاعتماد",
@@ -1626,7 +1627,8 @@
         "summary": "انشر المستودعات من خادم Gitea.",
         "createToken": "إنشاء رمز وصول على Gitea",
         "selector": {
-          "label": "رابط Gitea"
+          "label": "رابط Gitea",
+          "help": "استخدم عنوان HTTPS العام بدون منفذ أو مسار مستودع."
         },
         "fields": {
           "apiToken": {
@@ -1666,11 +1668,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "دع OpenShip يكتب سجلات DNS التي يحتاجها النطاق المخصص بدلاً من لصقها يدوياً.",
+        "summary": "أدِر DNS وانشر Workers من اتصال Cloudflare واحد.",
         "fields": {
           "apiToken": {
             "label": "رمز API",
-            "help": "رمز وصول مع صلاحيات Zone:Read و DNS:Edit على النطاقات التي تريد إدارتها بواسطة OpenShip. أنشئه من My Profile → API Tokens."
+            "help": "استخدم رمزًا يملك Zone Read وDNS Edit لنطاقاتك، أو Workers Scripts Write لحساب Workers."
+          },
+          "manageDns": {
+            "label": "إدارة سجلات DNS"
+          },
+          "manageWorkers": {
+            "label": "نشر Workers"
+          },
+          "accountId": {
+            "label": "معرّف حساب Workers",
+            "help": "حساب Cloudflare الذي ينشر فيه OpenShip خدمات Workers."
           }
         }
       },
@@ -1683,8 +1695,33 @@
             "help": "رمز بصلاحيات مخصصة تشمل قراءة النطاقات وإنشاءها وتحديثها وحذفها (domain). أنشئه من API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "دور Owner في اشتراك Azure",
+            "help": "امنح التطبيق دور Owner في الاشتراك المحدد، بما في ذلك إدارة الوصول. أوقف هذا الخيار لمنح دور Contributor في مجموعة الموارد المحددة."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "دور Owner في مشروع Google Cloud",
+            "help": "امنح حساب الخدمة دور Owner في المشروع المحدد، بما في ذلك إدارة الوصول. أوقف هذا الخيار لمنح دور Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "السحابة",
+    "otherConnections": "اتصالات أخرى",
+    "notConnected": "غير متصل",
+    "addAccount": "إضافة حساب",
+    "connectionName": "اسم الاتصال",
+    "connectionType": "نوع الاتصال",
+    "integrationUnavailable": "هذا التكامل غير متاح في مساحة العمل هذه.",
+    "cloudAccounts": "الحسابات السحابية",
+    "disconnectTitle": "هل تريد قطع الاتصال بـ «{name}»؟"
   },
   "accountSecurity": {
     "title": "المصادقة الثنائية",

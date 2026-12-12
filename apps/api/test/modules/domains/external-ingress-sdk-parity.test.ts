@@ -4,6 +4,7 @@ import { repos, seedOwner } from "../jobs/_harness";
 import { seedProject } from "../../helpers/seed";
 import { createShip } from "@repo/sdk/native";
 import { OpenshipClient } from "@repo/sdk/client";
+import { assertProjectRoutingTarget } from "@repo/platform/engine/modules/projects/project-routing-capabilities";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { domainRoutes } from "../../../src/modules/domains/domain.routes";
 import { healthRoutes } from "../../../src/modules/health/health.routes";
@@ -99,7 +100,12 @@ describe("self-hosted external ingress (#706)", () => {
     expect((await repos.deployment.findById(deployment.id))?.meta).toMatchObject({
       deployTarget: "local", edgeUnsynced: true, deployWarning: other,
     });
+    await expect(assertProjectRoutingTarget(project, "server")).resolves.toBeUndefined();
+    for (const target of ["cloud", "cluster", "aws", "cloudflare"] as const) {
+      await expect(assertProjectRoutingTarget(project, target)).rejects.toMatchObject({ code: "OPERATOR_ORIGIN_UNSUPPORTED" });
+    }
     await client.domains.create(project.id, { ...input, operatorManagedOrigin: false });
+    await expect(assertProjectRoutingTarget(project, "cloud")).resolves.toBeUndefined();
     expect(await repos.domain.findById(domain.id)).toMatchObject({ operatorManagedOrigin: false, externalIngress: true });
   });
 

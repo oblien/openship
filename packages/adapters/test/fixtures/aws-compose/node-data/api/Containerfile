@@ -1,0 +1,9 @@
+FROM node:22-alpine
+WORKDIR /app
+RUN npm install --ignore-scripts --no-audit --no-fund postgres@3.4.7 ioredis@5.6.1
+COPY server.mjs ./
+ARG LABEL
+ENV LABEL=${LABEL}
+USER node
+EXPOSE 3000
+CMD ["node", "server.mjs"]

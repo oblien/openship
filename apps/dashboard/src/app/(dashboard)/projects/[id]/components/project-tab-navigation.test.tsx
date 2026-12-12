@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { simulateProjectHistory, useTestPathname } from "../../../../../../test/helpers/project-navigation";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +21,10 @@ vi.mock("@/hooks/useProjectEndpoints", () => ({
   useProjectInfo: () => ({ isLoading: false }),
   PROJECT_INFO_NOT_FOUND: "missing",
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => useTestPathname(),
+  useRouter: () => ({ replace: vi.fn() }),
+}));
 vi.mock("@/context/PlatformContext", () => ({
   usePlatform: () => ({ isServerHost: platform.selfHosted, selfHosted: platform.selfHosted }),
 }));
@@ -58,9 +62,10 @@ function Navigation() {
 
 async function render(
   slug: string,
-  deployTarget: "cloud" | "server" | "local" = "server",
+  deployTarget: "cloud" | "server" | "local" | "aws" = "server",
   project: Partial<NonNullable<ComponentProps<typeof ProjectSettingsProvider>["initialProjectData"]>> = {},
 ) {
+  await act(async () => window.history.replaceState(null, "", `/projects/${project.id ?? "project"}/${slug}`));
   await act(async () =>
     root.render(
       <ProjectSettingsProvider
@@ -105,6 +110,7 @@ function expectSelected(group: string, section: string, hasSections = true) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  simulateProjectHistory();
   platform.selfHosted = true;
   showReleaseSource = false;
   platform.commitStatus.mockReset().mockResolvedValue({ data: { supported: false } });
@@ -117,10 +123,48 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("merged project navigation", () => {
+  it.each(["desktop", "mobile"])("keeps Domains & Routes selected through AWS refreshes on %s", async (layout) => {
+    await render("overview", "aws", {
+      awsRelease: {
+        credentialId: "aws",
+        region: "us-east-1",
+        kind: "compose",
+        compose: { confirmed: true, services: { web: { target: "fargate" } } },
+      },
+    });
+    const open = (tab: string) => act(async () => {
+      host.querySelector<HTMLAnchorElement>(`[data-layout="${layout}"] a[href="/projects/project/${tab}"]`)!.click();
+    });
+    await open("domains");
+    for (const progress of ["Connecting the load balancer", "Activating HTTPS", null]) {
+      await act(async () => settings.setProjectData((prev) => ({
+        ...prev,
+        awsRelease: { ...prev.awsRelease! },
+        lifecycleOperation: progress ? { kind: "routing", status: "running", progress } : null,
+      })));
+      expectSelected("Domains & Routes", "domains", false);
+      expect(window.location.pathname).toBe("/projects/project/domains");
+      if (progress) {
+        await open("overview");
+        await open("domains");
+      }
+    }
+  });
+
+  it("clears nested service selection when returning via the top-level link", async () => {
+    await render("services/web/logs");
+    expect(settings.slug).toEqual(["services", "web", "logs"]);
+    await act(async () => settings.setActiveTab("domains"));
+    await act(async () => settings.setActiveTab("services"));
+    expect(settings.slug).toEqual(["services"]);
+    expect(window.location.pathname).toBe("/projects/project/services");
+  });
+
   it.each(["server", "local"] as const)(
     "opens Health links under Monitoring & Logs and switches sections on %s",
     async (deployTarget) => {

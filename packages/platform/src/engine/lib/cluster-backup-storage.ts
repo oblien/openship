@@ -12,6 +12,12 @@ export async function resolveClusterBackupStorage(
 ): Promise<ClusterDatabaseBackupStorage> {
   const destination = await repos.backupDestination.findById(destinationId);
   assertResourceInOrg(destination, "Backup destination", ctx.organizationId, destinationId);
+  if (destination.managedCredentialId)
+    throw new AppError(
+      "Cluster storage runs independently and needs persistent S3 credentials. Choose a manually configured destination.",
+      422,
+      "CLUSTER_DATABASE_BACKUP_DESTINATION",
+    );
   const accessKeyId = decryptSecretField(destination.accessKeyIdEnc),
     secretAccessKey = decryptSecretField(destination.secretAccessKeyEnc);
   if (

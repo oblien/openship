@@ -1,11 +1,16 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { Header, type HeaderData } from "tar";
 import { archiveSourceDirectory, MAX_SOURCE_BYTES, validateSourceDirectory } from "../src/source-files";
 import { extractSourceArchive } from "../src/source-archive";
+import { fetchAndExtractRelease } from "../src/engine/lib/release-download";
+
+const download = vi.hoisted(() => vi.fn());
+vi.mock("../src/engine/lib/safe-fetch", () => ({ safeFetch: download }));
 
 const owned: string[] = [];
 async function directory() {
@@ -109,6 +114,19 @@ describe("owned source archives", () => {
     expect(await readdir(destination)).toEqual([]);
   });
 
+  it("checks the gzip trailer even after the last valid tar header", async () => {
+    const root = await directory(), destination = join(root, "source"), path = join(root, "archive.tar.gz");
+    await mkdir(destination);
+    const content = "abcdefghij".repeat(16_384);
+    const packed = archive([{ path: "bundle.js", content }]);
+    await writeFile(path, packed.subarray(0, -4));
+    await expect(extractSourceArchive(path, destination)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(await readdir(destination)).toEqual([]);
+    await writeFile(path, packed);
+    await extractSourceArchive(path, destination);
+    expect(await readFile(join(destination, "bundle.js"), "utf8")).toBe(content);
+  });
+
   it("accepts hard links only to a regular file within the same archive", async () => {
     const root = await directory(), destination = join(root, "source"), path = join(root, "archive.tar.gz");
     await mkdir(destination);
@@ -122,5 +140,30 @@ describe("owned source archives", () => {
     await mkdir(join(source, "inner"));
     await symlink("..", join(source, "inner/loop"));
     await expect(validateSourceDirectory(source)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+});
+
+describe("release archives", () => {
+  it("validates every member before publishing and reuses the verified cache", async () => {
+    const cacheDir = await directory();
+    const fetchRelease = async (contents: Buffer) => {
+      download.mockResolvedValue({ ok: true, bytes: async () => contents });
+      return fetchAndExtractRelease({
+        cacheDir, tag: "v1", assetUrl: "https://downloads.example.org/release.tar.gz",
+        sha256: createHash("sha256").update(contents).digest("hex"),
+      });
+    };
+    const code = { path: "server.js", content: "start()" };
+    await expect(fetchRelease(archive([
+      code, { path: "link", type: "SymbolicLink", linkpath: "../outside" },
+    ]))).rejects.toThrow(/Refusing tarball/);
+    expect(await readdir(cacheDir)).toEqual([]);
+    const valid = archive([code]);
+    const release = await fetchRelease(valid);
+    expect(release.downloaded).toBe(true);
+    expect(await readFile(join(release.path, code.path), "utf8")).toBe(code.content);
+    download.mockClear();
+    expect((await fetchRelease(valid)).downloaded).toBe(false);
+    expect(download).not.toHaveBeenCalled();
   });
 });

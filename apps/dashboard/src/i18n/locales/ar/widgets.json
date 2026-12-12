@@ -73,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "الخادم",
       "loadingServers": "جارٍ تحميل الخوادم…",
+      "loadFailed": "تعذّر تحميل الخوادم",
       "noServerConnected": "لا يوجد خادم متصل",
       "connectServerFirst": "أضف خادمًا الآن دون مغادرة هذه الصفحة.",
       "addServer": "إضافة خادم",

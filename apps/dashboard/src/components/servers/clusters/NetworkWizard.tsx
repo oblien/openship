@@ -1,5 +1,6 @@
 "use client";
 
+import { WizardSteps } from "@/components/ui/WizardSteps";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { observedAllSettled, reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
@@ -182,7 +183,7 @@ export function NetworkWizard({
     void Promise.all([systemApi.listServers(), privateNetworksApi.list()])
       .then(([rows, clusters]) => {
         if (!active) return;
-        setServers(rows);
+        setServers(capabilities.serverIds ? rows.filter(row => capabilities.serverIds!.includes(row.id)) : rows);
         setOccupied(
           new Set(
             clusters
@@ -212,7 +213,7 @@ export function NetworkWizard({
     return () => {
       active = false;
     };
-  }, [baseline?.id]);
+  }, [baseline?.id, capabilities.serverIds]);
 
   const memberName = (id: string) => {
     const server = servers.find((s) => s.id === id);
@@ -636,7 +637,7 @@ export function NetworkWizard({
                     {draft.members.length}/{capabilities.maxMembers}
                   </span>
                 </p>
-                <Button
+                {!capabilities.serverIds && <Button
                   type="button"
                   variant="outline"
                   size="sm"
@@ -649,7 +650,7 @@ export function NetworkWizard({
                 >
                   <UiIcon name="plus" className="size-3.5" />
                   {t.servers.list.addServer}
-                </Button>
+                </Button>}
               </div>
               {loading ? (
                 <UiIcon name="spinner" className="mx-auto my-8 size-5 animate-spin" />
@@ -1108,28 +1109,16 @@ export function NetworkWizard({
           <div className="px-5 py-4">
             <h2 className="text-sm font-semibold">{c.setupSteps}</h2>
           </div>
-          <ol className="space-y-1 p-3" aria-label={c.setupSteps}>
-            {steps.map((label, index) => (
-              <li key={label} aria-current={index === step ? "step" : undefined}>
-                <button
-                  type="button"
-                  disabled={index >= step || saving || inspecting !== null}
-                  onClick={() => {
-                    setError(null);
-                    setStep(index);
-                  }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-start text-sm transition-colors enabled:hover:bg-muted/60 ${index === step ? "bg-primary/5 font-medium text-foreground" : "text-muted-foreground"}`}
-                >
-                  <span
-                    className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-medium ${index === step ? "bg-primary text-primary-foreground" : index < step ? "bg-primary/10 text-primary" : "bg-muted"}`}
-                  >
-                    {index < step ? <UiIcon name="check" className="size-3.5" /> : index + 1}
-                  </span>
-                  <span className="min-w-0 break-words">{label}</span>
-                </button>
-              </li>
-            ))}
-          </ol>
+          <WizardSteps
+            label={c.setupSteps}
+            steps={steps}
+            current={step}
+            disabled={saving || inspecting !== null}
+            onBackTo={(index) => {
+              setError(null);
+              setStep(index);
+            }}
+          />
           <div className="space-y-3 p-5">
             <Button
               type="button"

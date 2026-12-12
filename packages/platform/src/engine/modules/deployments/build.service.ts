@@ -1,7 +1,6 @@
 import { assertServiceRedirects } from "../../lib/service-redirects";
 import { nativeJobsEnabled } from "../../native/execution-policy";
-import { assertRouteProtectionTarget } from "../../lib/route-protection";
-import { assertProjectEdgePagesTarget } from "../projects/project-routing-capabilities";
+import { assertProjectRoutingTarget } from "../projects/project-routing-capabilities";
 /**
  * Build service — build session LIFECYCLE + config/snapshot helpers.
  *
@@ -18,7 +17,7 @@ import { assertProjectEdgePagesTarget } from "../projects/project-routing-capabi
  * pipeline owns the deploy↔rollback cycle (a deliberate dynamic import).
  */
 
-import { DEFAULT_GIT_PROVIDER, assertRuntimeVersionTarget, getRuntimeVersionPolicy, resolveRuntimeImages } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, isHostedTarget, managedDestination, managedReleaseTarget, assertRuntimeVersionTarget, getRuntimeVersionPolicy, isManagedReleasePublishing, resolveRuntimeImages } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { assertNotControlPlane } from "@repo/platform/engine/lib/resource-access";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
@@ -34,6 +33,7 @@ import {
 } from "@repo/db";
 import {
   AppError,
+  awsPageCacheEnabled,
   NotFoundError,
   ValidationError,
   ForbiddenError,
@@ -67,8 +67,10 @@ import { decodeResources } from "../../lib/resources";
 import { resolveEnvDirtyServiceIds } from "./env-drift";
 import { withProjectStateLock } from "../../lib/project-runtime-lock";
 import { resolveDeploymentEnvironment } from "./deployment-environment";
-import type { TBuildAccessBody } from "@repo/contracts";
+import type { DeploymentHostingDomain, HostingDomainSetupPhase, HostingValidationRecord, TBuildAccessBody } from "@repo/contracts";
+import type { DeploymentDnsPlan } from "./deployment-dns";
 import { platform } from "../../lib/platform-config";
+import { captureProjectEnv, envForPhase, type EnvPhases } from "@repo/core";
 import { decryptEnvMap, encrypt } from "../../lib/encryption";
 import { projectRepository, hasProjectRepository, assertProjectRepositoryAccess } from "../git/provider";
 import { resolveSmartRoute } from "./smart-route";
@@ -197,10 +199,19 @@ export async function runDeploymentPreflight(
     /** Project id — passed to the remote-clone-token preflight check so
      *  project-scoped clone tokens are considered. */
     projectId?: string;
+    needsDomainAccess?: boolean;
     /** Catalog app whose recommendations are checked against the target machine. */
     appTemplateId?: string | null;
   },
 ): Promise<void> {
+  if (isHostedTarget(snapshot.deployTarget)) {
+    const { validateManagedRelease, requireManagedReleaseAccount } = await import("./managed-release");
+    if (routeState.publicEndpoints.length || routeState.primaryCustomDomain)
+      throw new ValidationError("Set provider custom domains with hostingDomains, and leave server endpoints empty.");
+    validateManagedRelease(snapshot, opts.multiService);
+    await requireManagedReleaseAccount(opts.ctx.organizationId, managedDestination(snapshot)!, opts.needsDomainAccess);
+    return;
+  }
   assertRuntimeVersionTarget({ runtimeVersion: snapshot.runtimeVersion, runtimeImage: snapshot.runtimeImageOverride ? snapshot.runtimeImage : undefined, framework: snapshot.framework, runtimeMode: snapshot.runtimeMode, workloadType: snapshot.workload, buildKind: snapshot.build, sourceKind: snapshot.source, projectType: opts.multiService ? "compose" : null });
   const preflight = await runPreflightChecks(snapshot, {
     customDomain: routeState.primaryCustomDomain,
@@ -223,6 +234,19 @@ export async function runDeploymentPreflight(
   }
 }
 
+export interface HostingDomainSetup {
+  phase: HostingDomainSetupPhase;
+  access?: { enabled: boolean; revision: string; primary?: string };
+  removeDefaultAfter?: string;
+  events?: { at: number; message: string }[];
+  routes: DeploymentHostingDomain[];
+  detail?: string;
+  validationRecords?: HostingValidationRecord[];
+  /** The first successful hostname in this batch already became primary. */
+  preservePrimary?: boolean;
+  lease?: { owner: string; until: number };
+}
+
 /** Config snapshot stored in deployment.meta - self-contained build+deploy config. */
 export interface DeploymentConfigSnapshot {
   /** Frozen source identity for history and provider-specific links. */
@@ -233,6 +257,7 @@ export interface DeploymentConfigSnapshot {
   securityApproval?: SecurityUpdateApproval;
   /** Worker-authored completed-image receipt and one-shot retry provenance. */
   completedBuildArtifacts?: import("./deployment-artifacts").DeploymentArtifacts;
+  rollbackSecretSourceId?: string;
   retryBuildFromDeploymentId?: string;
   /** Set by lifecycle persistence after encrypted configuration bypasses log redaction. */
   configurationSecretsPreserved?: boolean;
@@ -320,6 +345,27 @@ export interface DeploymentConfigSnapshot {
   buildStrategy?: BuildStrategy;
   /** Deploy target: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget?: DeployTarget;
+  cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
+  cloudflarePublication?: { url: string; resource: string; revision: string; primaryHostname: string | null };
+  awsRelease?: import("@repo/core").AwsReleaseDestination;
+  hostingDomains?: DeploymentHostingDomain[];
+  routingDnsPlan?: DeploymentDnsPlan;
+  routingDnsWarning?: string;
+  hostingHostname?: string;
+  hostingDnsCredentialId?: string;
+  hostingDnsReplacement?: string;
+  buildPhaseStartedAt?: string | null;
+  /** AWS-assigned job id, written only by the executing worker. */
+  awsBuildId?: string;
+  awsPublication?: {
+    private?: boolean;
+    images?: Record<string,string>;
+    url: string;
+    resource: string;
+    revision: string;
+    primaryHostname?: string | null;
+    domainSetup?: HostingDomainSetup;
+  };
   clusterId?: string;
   clusterRuntimeId?: string;
   clusterProjectId?: string;
@@ -430,6 +476,7 @@ export interface DeploymentConfigSnapshot {
    * capture can be told apart without guessing.
    */
   envCapture?: "flat-v1";
+  envPhases?: EnvPhases;
   /**
    * Smart per-service target list. When set, only these service ids
    * are (re)built; others are recorded as `service_deployment` rows
@@ -552,7 +599,12 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
     localPath: !env.CLOUD_MODE && deploymentClass.source === "upload" ? project.localPath || undefined : undefined,
     // Both a managed owner and a direct provider binding identify Cloud.
     // Resolve the full execution identity below, independently of UI input.
-    deployTarget: project.workspaceId ? "cloud" : project.clusterId ? "cluster" : undefined,
+    // Freeze the cache choice so resumed builds publish with the policy they were packaged for.
+    ...(project.awsRelease && {
+      awsRelease: { ...project.awsRelease, pageCache: awsPageCacheEnabled(project.awsRelease) },
+    }),
+    ...(project.cloudflareRelease && { cloudflareRelease: project.cloudflareRelease }),
+    deployTarget: managedReleaseTarget(project) ?? (project.workspaceId ? "cloud" : project.clusterId ? "cluster" : undefined),
     ...(project.workspaceId ? { managedWorkspaceId: project.workspaceId } : {}),
     ...(project.clusterId ? { clusterId: project.clusterId, clusterProjectId: project.id, clusterConfig: project.clusterConfig ?? { replicas: 1 } } : {}),
     // Runtime isolation mode persisted on the project (editable in the Runtime
@@ -1195,6 +1247,14 @@ export async function resolveSnapshotTarget(
   project: Project,
   override?: { deployTarget?: DeployTarget; serverId?: string; runtimeMode?: "bare" | "docker" },
 ): Promise<{ deployTarget?: DeployTarget; serverId?: string; runtimeMode?: "bare" | "docker"; clusterId?: string; clusterRuntimeId?: string; clusterProjectId?: string; clusterConfig?: import("@repo/core").ClusterWorkloadConfig }> {
+  const managed = managedReleaseTarget(project);
+  if (managed || isHostedTarget(override?.deployTarget)) {
+    if (!managed || project.serverId || project.workspaceId || project.clusterId || override?.serverId ||
+        (override?.deployTarget && override.deployTarget !== managed))
+      throw new AppError("This project is bound to a different deployment destination.", 409, "MANAGED_RELEASE_TARGET");
+    await assertProjectRoutingTarget(project, managed);
+    return { deployTarget: managed };
+  }
   const activeMeta = project.activeDeploymentId
     ? ((await findActiveDeployment(project).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build.service"); return null; }))
         ?.meta as DeploymentConfigSnapshot | null)
@@ -1213,8 +1273,7 @@ export async function resolveSnapshotTarget(
   else if (activeMeta?.deployTarget) deployTarget = activeMeta.deployTarget === "cluster" ? "local" : activeMeta.deployTarget;
   else if (activeMeta?.serverId) deployTarget = "server";
 
-  await assertRouteProtectionTarget(project, deployTarget);
-  assertProjectEdgePagesTarget(project, deployTarget);
+  await assertProjectRoutingTarget(project, deployTarget);
 
   if (project.clusterId && override?.deployTarget && override.deployTarget !== "cluster")
     throw new AppError("Change this project's cluster target in Topology before deploying to a different target.", 409, "CLUSTER_TARGET_CONFLICT");
@@ -1299,6 +1358,7 @@ export function encryptEnvVars(envVars?: Record<string, string>): Record<string,
 }
 
 type StoredProjectEnv = {
+  externalSecret?: unknown;
   key: string;
   value: string;
   isSecret: boolean;
@@ -1315,15 +1375,13 @@ type StoredProjectEnv = {
 function resolveSubmittedProjectEnv(
   submitted: Record<string, string>,
   storedRows: StoredProjectEnv[],
-): {
-  encrypted: Record<string, string> | null;
-  rows: Array<{ key: string; value: string; isSecret: boolean }>;
-} {
+): PersistableProjectEnv[] {
   const storedByKey = new Map(storedRows.map((row) => [row.key, row]));
-  const rows: Array<{ key: string; value: string; isSecret: boolean }> = [];
+  const rows: PersistableProjectEnv[] = [];
 
   for (const [key, submittedValue] of Object.entries(submitted)) {
     const stored = storedByKey.get(key);
+    if (stored?.externalSecret) continue;
     const preservesUnreadableSecret = stored?.isSecret === true && isMaskedValue(submittedValue);
 
     if (isMaskedValue(submittedValue) && !preservesUnreadableSecret) {
@@ -1339,12 +1397,7 @@ function resolveSubmittedProjectEnv(
     });
   }
 
-  // Deploy input is an overlay, not an environment deletion command. An older
-  // wizard or a CLI request may submit only one changed key.
-  const encrypted = Object.fromEntries(
-    [...storedRows, ...rows].map(({ key, value }) => [key, value]),
-  );
-  return { encrypted: Object.keys(encrypted).length > 0 ? encrypted : null, rows };
+  return rows;
 }
 
 type PersistableProjectEnv = { key: string; value: string; isSecret: boolean };
@@ -1365,15 +1418,17 @@ function openshipEnvValue(value: OpenshipEnv[string]): { value: string; isSecret
  * project rows win. Newly inherited values are returned separately so callers
  * can persist them without replacing unrelated project-owned rows.
  */
-function mergeSourceEnvDefaults(
+async function mergeSourceEnvDefaults(
+  projectId: string,
+  environment: string,
   encryptedProjectEnv: Record<string, string> | null,
   sourceInfo: SourceEnvInfo | undefined,
   submitted?: Record<string, string>,
   selectedSourceEnvKeys: readonly string[] = [],
-): {
+): Promise<{
   encrypted: Record<string, string> | null;
   additions: PersistableProjectEnv[];
-} {
+}> {
   const encrypted = { ...(encryptedProjectEnv ?? {}) };
   const sourceDefaults = new Map<string, { value: string; isSecret: boolean }>();
 
@@ -1398,9 +1453,12 @@ function mergeSourceEnvDefaults(
     }
   }
 
+  const linkedKeys = new Set(sourceDefaults.size
+    ? (await repos.project.listEnvVars(projectId, environment, null)).filter(row => row.externalSecret).map(row => row.key)
+    : []);
   const additions: PersistableProjectEnv[] = [];
   for (const [key, source] of sourceDefaults) {
-    if (Object.hasOwn(encrypted, key)) continue;
+    if (Object.hasOwn(encrypted, key) || linkedKeys.has(key)) continue;
     const row = { key, value: encrypt(source.value), isSecret: source.isSecret };
     encrypted[key] = row.value;
     additions.push(row);
@@ -1464,6 +1522,9 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
 }
 
 async function createQueuedDeploymentUnlocked(opts: {
+  /** Explicit domain attachment belongs only to this deployment request. */
+  hostingDomains?: DeploymentHostingDomain[];
+  routingDnsPlan?: DeploymentDnsPlan;
   actionRequestId?: string;
   actionLeaseOwner?: string;
   previewAdmission?: { id: string; token: string };
@@ -1515,7 +1576,24 @@ async function createQueuedDeploymentUnlocked(opts: {
 }) {
   // Persist the smart-deploy serviceIds onto the snapshot so the
   // executor can find them without re-resolving from request scope.
-  let meta: DeploymentConfigSnapshot = opts.meta;
+  // Historical snapshots are configuration inputs for NEW releases. A worker receipt
+  // belongs exclusively to the deployment that started that job.
+  const { awsBuildId: _oldJob, awsPublication: _oldPublication, cloudflarePublication: _oldWorker, hostingDomains: _oldDomains, hostingHostname: _oldHostname, hostingDnsCredentialId: _oldDns, hostingDnsReplacement: _oldReview, ...requestedMeta } = opts.meta;
+  let meta: DeploymentConfigSnapshot = { ...requestedMeta, buildPhaseStartedAt: null };
+  // A retry, rollback or redeploy must never reuse an earlier DNS approval.
+  delete meta.routingDnsPlan;
+  delete meta.routingDnsWarning;
+  if (opts.routingDnsPlan) meta.routingDnsPlan = opts.routingDnsPlan;
+  if (opts.hostingDomains?.length) meta.hostingDomains = opts.hostingDomains;
+  if (isHostedTarget(meta.deployTarget)) {
+    delete meta.deployWarning;
+    const { validateManagedRelease, assertReleaseCanPublish } = await import("./managed-release");
+    const owner = await repos.project.findByIdInOrganization(opts.projectId, opts.organizationId);
+    if (!owner) throw new NotFoundError("Project", opts.projectId);
+    assertReleaseCanPublish(owner);
+    validateManagedRelease(meta, !!opts.serviceIds?.length);
+    if ((meta.awsRelease?.kind!=="compose" || meta.composeServices?.some(s=>s.enabled!==false && !!s.build)) && !/^[a-f0-9]{40}$/i.test(opts.commitSha ?? "")) throw new ValidationError("Select a resolved Git commit for this managed release.");
+  }
   if (opts.serviceIds && opts.serviceIds.length > 0) {
     meta = { ...meta, targetServiceIds: opts.serviceIds };
   }
@@ -1608,6 +1686,7 @@ async function createQueuedDeploymentUnlocked(opts: {
     // or a queued/building one already exists). Surface the same conflict as the
     // early-rejection path, so automatic admissions can wait for the slot.
     const admission: Parameters<typeof repos.deployment.create> = [{
+      ...(opts.routingDnsPlan && { id: opts.routingDnsPlan.deploymentId }),
       projectId: opts.projectId,
       organizationId: opts.organizationId,
       branch: opts.branch,
@@ -1761,6 +1840,27 @@ export async function requestBuildAccess(
   if (project.organizationId !== ctx.organizationId) throw new NotFoundError("Project", projectId);
   const deployEnvironment = resolveDeploymentEnvironment(project, environment);
   const resolvedTarget = await resolveSnapshotTarget(project, { deployTarget, serverId, runtimeMode });
+  if (input.hostingDomain && input.hostingDomains)
+    throw new ValidationError("Submit custom domains in one list.");
+  const requestedDomains = input.hostingDomains ?? (input.hostingDomain ? [input.hostingDomain] : []);
+  const hostingDomains: DeploymentHostingDomain[] = [];
+  if (requestedDomains.some(route => route.dnsCredentialId) || input.routingDns?.length) {
+    const { requireRoutingDnsAccess } = await import("../projects/hosting-domain-access");
+    await requireRoutingDnsAccess(ctx);
+  }
+  if (requestedDomains.length) {
+    const destination = managedDestination(project);
+    if (!destination || destination.provider !== resolvedTarget.deployTarget)
+      throw new ValidationError("Choose a managed hosting destination for these custom domains.");
+    const { reviewHostingDomain } = await import("../projects/hosting-domain-access");
+    const seen = new Set<string>();
+    for (const route of requestedDomains) {
+      const reviewed = await reviewHostingDomain(ctx.organizationId, project.id, destination, route);
+      if (seen.has(reviewed.hostname)) throw new ValidationError(`The hostname ${reviewed.hostname} is listed twice.`);
+      seen.add(reviewed.hostname);
+      hostingDomains.push(reviewed);
+    }
+  }
   if (resolvedTarget.deployTarget === "cloud" && buildStrategy === "local")
     throw new AppError("Managed servers build on the selected server. Choose a server build to continue.", 400, "MANAGED_SERVER_BUILD_STRATEGY");
   if (process.env.OPENSHIP_NATIVE === "true" && process.env.OPENSHIP_NATIVE_ALLOW_HOST_EXECUTION !== "true") {
@@ -1803,23 +1903,16 @@ export async function requestBuildAccess(
   // and the eventual build must see the exact same values. Keep the encrypted
   // map for the deployment row and decrypt only the in-memory interpolation copy.
   const connectedEnv = await (await import("../projects/project-connection.service")).refreshConnectionEnv(ctx, project.id, deployEnvironment);
-  let deploymentEnvVars: Record<string, string> | null;
-  let submittedProjectEnv: Array<{ key: string; value: string; isSecret: boolean }> | undefined;
-  if (envVars && Object.keys(envVars).length > 0) {
-    const storedRows = await repos.project.listEnvVars(project.id, deployEnvironment, null);
-    // Connection-owned values follow their source, even if the wizard submits
-    // an older environment snapshot or omits the connected key.
-    const resolved = resolveSubmittedProjectEnv({ ...envVars, ...connectedEnv }, storedRows);
-    deploymentEnvVars = resolved.encrypted;
-    submittedProjectEnv = resolved.rows;
-  } else {
-    // A deployment snapshot is project-scoped. Service-scoped rows are loaded
-    // live, per service, by the compose deployer and must not enter image
-    // interpolation or leak into sibling services.
-    const rawEnvMap = await repos.project.getEnvMap(project.id, deployEnvironment, null);
-    deploymentEnvVars = Object.keys(rawEnvMap).length > 0 ? rawEnvMap : null;
-  }
-  const composeInterpolationEnv = decryptEnvMap(deploymentEnvVars ?? {});
+  const storedRows = await repos.project.listEnvVars(project.id, deployEnvironment, null);
+  const savedEnv = captureProjectEnv(storedRows);
+  const envPhases = { ...savedEnv.phases, ...input.envPhases };
+  // The wizard may submit only edited values. Connections take precedence over its cached copy.
+  const submittedProjectEnv = envVars && Object.keys(envVars).length
+    ? resolveSubmittedProjectEnv({ ...envVars, ...connectedEnv }, storedRows)
+    : [];
+  const values = { ...savedEnv.values, ...Object.fromEntries(submittedProjectEnv.map(row => [row.key, row.value])) };
+  let deploymentEnvVars = Object.keys(values).length ? values : null;
+  const composeInterpolationEnv = decryptEnvMap(envForPhase(deploymentEnvVars ?? {}, envPhases, "build"));
 
   // A folder scan happens before the wizard collects project env. Re-read the
   // exact staged source now, against the deployment's frozen env, so Compose's
@@ -1898,12 +1991,14 @@ export async function requestBuildAccess(
   const initialComposeServices = !uploadSession && effectiveServices?.length && serviceDeploymentMode !== "single"
     ? projectServicesToDeployableServices(await listProjectComposeServices(project.id))
     : [];
+  let scannedServices: ProjectInfo["services"];
   if (serviceDeploymentMode !== "single") {
     const reconciled = await reconcileComposeSource(ctx, project, commitSha ?? resolvedBranch, {
       composeRevision: input.composeRevision,
       interpolationEnv: composeInterpolationEnv,
     });
     sourceInfo ??= reconciled;
+    scannedServices = reconciled?.services;
   }
 
   if (!sourceInfo) {
@@ -1932,13 +2027,18 @@ export async function requestBuildAccess(
   // this deployment. This is the missing link in #795: the downstream Docker
   // adapter already consumes deployment env as build args, but the declared
   // values previously never entered that snapshot.
-  const sourceEnv = mergeSourceEnvDefaults(
-    deploymentEnvVars,
+  const sourceEnv = await mergeSourceEnvDefaults(
+    project.id, deployEnvironment, deploymentEnvVars,
     sourceInfo,
     envVars,
     sourceEnvKeys,
   );
   deploymentEnvVars = sourceEnv.encrypted;
+  for (const key of Object.keys(input.envPhases ?? {})) {
+    if (!Object.hasOwn(deploymentEnvVars ?? {}, key)) {
+      throw new AppError(`Unknown deployment variable "${key}"`, 400);
+    }
+  }
 
   // Source interpolation and the wizard payload have different ownership. The
   // source owns `image` + its raw expression; the wizard owns routing/runtime
@@ -2019,6 +2119,7 @@ export async function requestBuildAccess(
   // variables. Recover masked values and retain unsubmitted saved values before
   // freezing the snapshot. The stored row outranks a stale upload preview.
   if (effectiveServices?.length) {
+    const previews = new Map(scannedServices?.map(service => [service.name, service]));
     const sourceByName = new Map<string, ReturnType<typeof toComposeSpec>>();
     const realArgsByName = new Map<string, Record<string, string | null>>();
     for (const s of uploadSession?.services ?? []) {
@@ -2034,16 +2135,17 @@ export async function requestBuildAccess(
     effectiveServices = effectiveServices.map((s) => {
       const source = serviceKind(s) === "compose" ? sourceByName.get(s.name) : undefined;
       const environment = mergeServiceEnv(source?.environment, s.environment);
+      const preview = previews.get(s.name);
       const templateKeys = new Set(s.advanced?.environmentTemplateKeys ?? []);
       for (const key of source?.advanced?.environmentTemplateKeys ?? []) {
-        // Retained values retain their interpolation semantics. A real edit
-        // replaces both the source value and its old template marker.
-        if (
-          s.environment?.[key] === undefined ||
-          isMaskedValue(s.environment[key]) ||
-          s.environment[key] === source?.environment?.[key]
-        )
-          templateKeys.add(key);
+        // The wizard echoes the scan's resolved preview. Restore the expression
+        // only when both the submitted preview and the canonical source match.
+        const expression = preview?.environmentTemplates?.[key];
+        if (expression !== undefined && expression === source?.environment?.[key] &&
+            s.environment?.[key] === preview?.environment?.[key]) {
+          environment[key] = expression;
+        }
+        if (environment[key] === source?.environment?.[key]) templateKeys.add(key);
         else templateKeys.delete(key);
       }
       const hasTemplateMarker =
@@ -2074,6 +2176,7 @@ export async function requestBuildAccess(
   const projectDomains = await listProjectRouteRows(project.id);
   let routeState = await resolveProjectRouteState(project, { projectDomains });
   const snapshot = buildConfigSnapshot(project, resolvedBranch);
+  snapshot.envPhases = envPhases;
 
   // Release/dist source: resolve version → prebuilt dist dir → snapshot.localPath
   // (no build). Runs here, not in the sync buildConfigSnapshot, because the
@@ -2102,7 +2205,7 @@ export async function requestBuildAccess(
     (serviceDeploymentMode !== "single" && isMultiServiceProject(project));
   let nextPublicEndpoints = publicEndpoints;
   if (
-    nextPublicEndpoints === undefined &&
+    !managedReleaseTarget(project) && nextPublicEndpoints === undefined &&
     routeState.publicEndpoints.length === 0 &&
     !isServicesDeploy &&
     // A worker is reached by nothing — it gets no default free subdomain (#538-B).
@@ -2282,6 +2385,7 @@ export async function requestBuildAccess(
   // ── Preflight: validate config + domain before creating any resources ──
   await runDeploymentPreflight(snapshot, routeState, {
     ctx,
+    needsDomainAccess: hostingDomains.length > 0,
     composeServices: servicePreflightServices,
     multiService: useServicePipeline,
     gitProvider: project.gitProvider,
@@ -2297,7 +2401,16 @@ export async function requestBuildAccess(
     snapshot.branch,
   );
 
+  let routingDnsPlan: DeploymentDnsPlan | undefined;
+  if (input.routingDns?.length) {
+    if (managedReleaseTarget(project)) throw new ValidationError("Use the hosting domain for managed hosting DNS.");
+    const { reviewDeploymentDns } = await import("./deployment-dns");
+    routingDnsPlan = await reviewDeploymentDns(ctx, project, input.routingDns, snapshot.serverId);
+  }
+
   const dep = await createQueuedDeployment({
+    hostingDomains,
+    routingDnsPlan,
     projectId: project.id,
     organizationId: project.organizationId,
     branch: snapshot.branch,
@@ -2319,17 +2432,19 @@ export async function requestBuildAccess(
   });
 
   // Store env vars on project as "latest defaults"
-  if (submittedProjectEnv) {
-    // These arrive as a flat map with no per-variable flag. New keys therefore
-    // use the name heuristic, while resolveSubmittedProjectEnv keeps an existing
-    // row's explicit flag and (for an unreadable secret) its exact ciphertext.
-    await repos.project.mergeEnvVars(project.id, deployEnvironment, submittedProjectEnv, []);
+  if (submittedProjectEnv.length || Object.keys(input.envPhases ?? {}).length) {
+    // Imported .env defaults receive their phase in the insert below.
+    const additions = new Set(sourceEnv.additions.map(row => row.key));
+    const editedPhases = Object.fromEntries(Object.entries(input.envPhases ?? {}).filter(([key]) => !additions.has(key)));
+    await repos.project.mergeEnvVars(project.id, deployEnvironment, submittedProjectEnv, [], null, editedPhases);
   }
   if (sourceEnv.additions.length > 0) {
     // Add only missing source defaults after the optional wizard overlay.
     // This preserves the ownership rule: a saved/operator value always wins,
     // while headless and folder deploys gain newly declared defaults.
-    await repos.project.mergeEnvVars(project.id, deployEnvironment, sourceEnv.additions, []);
+    await repos.project.fillMissingEnvVars(project.id, deployEnvironment, sourceEnv.additions.map(row => ({
+      ...row, phase: Object.hasOwn(envPhases, row.key) ? envPhases[row.key] : "both",
+    })));
   }
 
   // Kick off the build BEFORE returning so the dashboard can attach via the
@@ -2365,6 +2480,9 @@ export async function cancelBuildSession(
 ) {
   const { dep, project } = await loadDeployment(deploymentId);
 
+  if (isManagedReleasePublishing((dep.meta as DeploymentConfigSnapshot | null)?.deployTarget, dep.status))
+    throw new AppError("The provider has started publishing this release. Wait for the endpoint update to finish.", 409, "MANAGED_RELEASE_PUBLISHING");
+
   if (opts.automaticRequest && !["queued", "building"].includes(dep.status))
     return { success: false, pending: false, status: "cancelled" as const, message: "This deployment has already left the cancellable build phase." };
 
@@ -2382,12 +2500,7 @@ export async function cancelBuildSession(
   // while this handler was still collecting its cleanup manifest. The repo
   // transition only accepts queued/building/deploying; a release that became
   // ready first is left untouched.
-  const cancellationMeta = keepProvisioned
-    ? {
-        ...((dep.meta as Record<string, unknown> | null) ?? {}),
-        cancellation: { keepProvisioned: true },
-      }
-    : undefined;
+  const cancellationMeta = keepProvisioned ? { cancellation: { keepProvisioned: true } } : undefined;
   if (
     !retryingCancellation && !(opts.automaticRequest
       ? await repos.deployment.cancelObsoleteAutomaticBuild(dep.id, opts.automaticRequest)
@@ -2421,7 +2534,7 @@ export async function cancelBuildSession(
   //    delete, and the user may retry.
   if (keepProvisioned) {
     console.log(`[CANCEL] ${dep.id}: keeping provisioned resources (record-only delete)`);
-  } else if (!buildSession?.startedAt) {
+  } else if (!buildSession?.startedAt && !managedReleaseTarget(project)) {
     // protectRetained: a cancelled compose deploy carries the LIVE release's
     // containerId/imageRef onto its own service rows for every service it hadn't
     // replaced yet, so an unprotected manifest tears down the running app.
@@ -2628,7 +2741,8 @@ export async function redeployBuildSession(
   // an explicitly frozen single-app deployment must remain single and must not
   // materialize compose rows as a side effect of redeploying it.
   await (await import("../projects/project-connection.service")).refreshConnectionEnv(ctx, project.id, oldDep.environment);
-  let currentProjectEnv = await repos.project.getEnvMap(project.id, oldDep.environment, null);
+  const savedEnv = captureProjectEnv(await repos.project.listEnvVars(project.id, oldDep.environment, null));
+  let currentProjectEnv = savedEnv.values;
   // Configuration and code must come from the same selected revision. A branch
   // may have moved or removed Compose since an exact-commit retry was requested.
   const sourceRef = commitSha ?? branch;
@@ -2636,14 +2750,14 @@ export async function redeployBuildSession(
   if (meta.serviceDeploymentMode !== "single") {
     currentSourceInfo = await reconcileComposeSource(ctx, project, sourceRef, {
       composeRevision: opts?.composeRevision,
-      interpolationEnv: decryptEnvMap(currentProjectEnv),
+      interpolationEnv: decryptEnvMap(envForPhase(currentProjectEnv, savedEnv.phases, "build")),
     });
   }
   currentSourceInfo ??= await resolveLifecycleSourceEnv(ctx, project, sourceRef);
-  const sourceEnv = mergeSourceEnvDefaults(currentProjectEnv, currentSourceInfo);
+  const sourceEnv = await mergeSourceEnvDefaults(project.id, oldDep.environment, currentProjectEnv, currentSourceInfo);
   currentProjectEnv = sourceEnv.encrypted ?? {};
   if (sourceEnv.additions.length > 0) {
-    await repos.project.mergeEnvVars(project.id, oldDep.environment, sourceEnv.additions, []);
+    await repos.project.fillMissingEnvVars(project.id, oldDep.environment, sourceEnv.additions);
   }
 
   const currentComposeRows = await listProjectComposeServices(project.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build.service"); return []; });
@@ -2658,6 +2772,7 @@ export async function redeployBuildSession(
   const forwardedMeta = withoutPinnedArtifacts(meta);
   const refreshedMeta: DeploymentConfigSnapshot = {
     ...forwardedMeta,
+    envPhases: savedEnv.phases,
     composeServices: currentComposeServices.length > 0 ? currentComposeServices : undefined,
   };
 
@@ -3008,12 +3123,14 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // Freeze the project env before source reconciliation. This same encrypted
   // map is attached to the deployment below, so Compose image interpolation
   // and the worker cannot observe two different configuration revisions.
+  let envPhases = data.reuseSnapshot?.meta.envPhases;
   let encryptedEnvVars: Record<string, string> | null;
   if (data.reuseSnapshot) {
     encryptedEnvVars = data.reuseSnapshot.envVars;
   } else {
     await (await import("../projects/project-connection.service")).refreshConnectionEnv(ctx, project.id, environment);
-    const rawEnvMap = await repos.project.getEnvMap(project.id, environment, null);
+    const { values: rawEnvMap, phases } = captureProjectEnv(await repos.project.listEnvVars(project.id, environment, null));
+    envPhases = phases;
     encryptedEnvVars = Object.keys(rawEnvMap).length > 0 ? rawEnvMap : null;
   }
 
@@ -3025,13 +3142,13 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
       changedPaths: data.changedPaths,
       acceptComposeChanges: data.acceptComposeChanges,
       composeRevision: data.composeRevision,
-      interpolationEnv: decryptEnvMap(encryptedEnvVars ?? {}),
+      interpolationEnv: decryptEnvMap(envForPhase(encryptedEnvVars ?? {}, envPhases, "build")),
     });
     sourceInfo ??= await resolveLifecycleSourceEnv(ctx, project, sourceRef);
-    const sourceEnv = mergeSourceEnvDefaults(encryptedEnvVars, sourceInfo);
+    const sourceEnv = await mergeSourceEnvDefaults(project.id, environment, encryptedEnvVars, sourceInfo);
     encryptedEnvVars = sourceEnv.encrypted;
     if (sourceEnv.additions.length > 0) {
-      await repos.project.mergeEnvVars(project.id, environment, sourceEnv.additions, []);
+      await repos.project.fillMissingEnvVars(project.id, environment, sourceEnv.additions);
     }
   }
 
@@ -3060,6 +3177,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   const snapshot = reuse
     ? ({ ...reuse.meta } as DeploymentConfigSnapshot)
     : buildConfigSnapshot(project, branch);
+  snapshot.envPhases = envPhases;
   // This is an instruction for THIS run, not release configuration. In
   // particular, a rollback that reuses a snapshot from an incoming webhook
   // must not inherit its force-pull behavior.

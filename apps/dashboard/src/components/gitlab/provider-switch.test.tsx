@@ -3,11 +3,14 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { GITHUB_PROVIDER } from "@repo/core";
-import * as gitContext from "@/context/GitContext";
+import { GitConnectionsProvider, useGit } from "@/context/GitContext";
 import { useLibraryRepos } from "@/app/(dashboard)/library/useLibraryRepos";
+import { RepositoryList } from "@/app/(dashboard)/library/components/RepositoryList";
+import { decodeSlug } from "@/utils/repoSlug";
 import { GitProviderSelect } from "@/components/git/GitProviderSelect";
-const { GitConnectionsProvider, useGit } = gitContext;
 const list = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 const workspace = vi.hoisted(() => ({ id: "first" }));
 vi.mock("@/hooks/use-scoped-resource", async (original) => ({
   ...(await original<typeof import("@/hooks/use-scoped-resource")>()),
@@ -25,12 +28,25 @@ vi.mock("@/lib/api/git", () => ({
   gitApi: (provider: string) => ({ getUserRepos: () => list(provider) }),
   gitSourcesChangedEvent: (provider: string) => "test:" + provider,
 }));
-function Picker() {
+function Picker({ browse = false }: { browse?: boolean }) {
   const git = useGit();
   const page = useLibraryRepos(git.selectedOwner, git.connected, git.definition.id, git.catalog);
   return (
     <>
       <GitProviderSelect />
+      {browse && git.connected && (
+        <RepositoryList
+          provider={git.definition.id}
+          repos={page.repos}
+          accounts={git.accounts}
+          selectedOwner={git.selectedOwner}
+          setSelectedOwner={git.setSelectedOwner}
+          loading={git.loading}
+          loadingRepos={page.loading}
+          onInstall={git.connectMore}
+          installing={git.connecting}
+        />
+      )}
       <button onClick={() => git.setSelectedOwner("team/other")}>Other namespace</button>
       <button onClick={() => page.setVisibility("private")}>Private repos</button>
       <button onClick={page.refresh}>Refresh catalog</button>
@@ -132,14 +148,11 @@ it("switches back and forth while keeping each provider's namespace and loading 
 
 it("keeps all registered providers directly accessible in the sidebar switch", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const onSelect = vi.fn();
-  const mock = vi.spyOn(gitContext, "useGit").mockImplementation(() => {
-    const git = useGit();
-    const additional = {
-      ...git.connections[0],
-      definition: { ...git.definition, id: "self-hosted", name: "Self-hosted Git" },
-    };
-    return { ...git, connections: [...git.connections, additional], selectProvider: onSelect };
+  list.mockReset().mockResolvedValue({
+    data: [
+      { owner: "first.example/team", full_name: "first.example/team/app", name: "app", private: true },
+      { owner: "other.example/team", full_name: "other.example/team/app", name: "app", private: true },
+    ],
   });
   const node = document.body.appendChild(document.createElement("div"));
   const root = createRoot(node);
@@ -148,6 +161,7 @@ it("keeps all registered providers directly accessible in the sidebar switch", a
       root.render(
         <GitConnectionsProvider>
           <GitProviderSelect segmented />
+          <Picker browse />
         </GitConnectionsProvider>,
       ),
     );
@@ -155,15 +169,28 @@ it("keeps all registered providers directly accessible in the sidebar switch", a
     expect(buttons.map((button) => button.textContent)).toEqual([
       "GitHub",
       "GitLab",
-      "Gitea",
-      "Self-hosted Git",
+      "Self-hosted",
     ]);
-    await act(async () => buttons[3].click());
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith("self-hosted");
+    await act(async () => buttons[2].click());
+    expect(list).toHaveBeenCalledExactlyOnceWith("gitea");
+    expect(buttons[2].getAttribute("aria-pressed")).toBe("true");
+    expect(node.querySelector("output")?.textContent).toBe("Gitea/first.example/team");
+    expect(node.querySelector("[data-list]")?.textContent).toBe("1/1");
+    const otherHost = [...node.querySelectorAll("button")].find(b => b.textContent === "other.example/team")!;
+    await act(async () => otherHost.click());
+    const repository = [...node.querySelectorAll("p")].find(p => p.textContent === "app")!;
+    await act(async () => repository.click());
+    expect(decodeSlug(push.mock.calls[0][0].split("/").at(-1))).toEqual({
+      kind: "repo", provider: "gitea", owner: "other.example/team", repo: "app",
+    });
+    await act(async () => buttons[0].click());
+    expect(node.querySelector("output")?.textContent).toBe("GitHub/octocat");
+    await select("Gitea");
+    expect(node.querySelector("output")?.textContent).toBe("Gitea/other.example/team");
+    expect(list).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
     node.remove();
-    mock.mockRestore();
     vi.unstubAllGlobals();
   }
 });

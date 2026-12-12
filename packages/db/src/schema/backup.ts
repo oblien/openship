@@ -13,8 +13,7 @@
  *   backup_restore     — restore history. Sibling to backup_run so the
  *                        status FSM stays clean.
  *
- * Schema-wise we deliberately add NO columns to existing tables. All
- * cross-references are FKs that cascade or set-null sensibly.
+ * Managed storage references the owning organization’s cloud credential.
  */
 
 import {
@@ -22,6 +21,7 @@ import {
   text,
   timestamp,
   boolean,
+  check,
   integer,
   jsonb,
   bigint,
@@ -29,7 +29,8 @@ import {
   index,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { DEFAULT_RETAIN_COUNT } from "@repo/core";
+import { credential } from "./credential";
+import { DEFAULT_RETAIN_COUNT, type CloudBackupProvider } from "@repo/core";
 import { user } from "./auth";
 import { project } from "./project";
 import { service } from "./service";
@@ -62,6 +63,9 @@ export const backupDestination = pgTable(
     serverId: text("server_id").references(() => servers.id, { onDelete: "set null" }),
 
     /* ── Public connection identity (never encrypted) ───────────────── */
+    // Managed destinations keep a connection reference, never a copy of its keys.
+    managedProvider: text("managed_provider").$type<CloudBackupProvider>(),
+    managedCredentialId: text("managed_credential_id").references(() => credential.id),
     endpoint: text("endpoint"),
     region: text("region"),
     bucket: text("bucket"),
@@ -93,6 +97,15 @@ export const backupDestination = pgTable(
     uniqueIndex("uq_backup_destination_org_name_active")
       .on(table.organizationId, table.name)
       .where(sql`${table.deletedAt} IS NULL`),
+    check("backup_managed_storage", sql`
+      (${table.managedProvider} IS NULL AND ${table.managedCredentialId} IS NULL) OR
+      (${table.managedProvider} IS NOT NULL AND ${table.managedCredentialId} IS NOT NULL
+       AND ${table.kind} = 's3_compatible' AND ${table.bucket} IS NOT NULL AND ${table.region} IS NOT NULL
+       AND ${table.accessKeyIdEnc} IS NULL AND ${table.secretAccessKeyEnc} IS NULL)
+    `),
+    uniqueIndex("uq_backup_managed_connection_region")
+      .on(table.organizationId, table.managedCredentialId, table.region)
+      .where(sql`${table.deletedAt} IS NULL AND ${table.managedCredentialId} IS NOT NULL`),
     index("idx_backup_destination_org").on(table.organizationId),
   ],
 );

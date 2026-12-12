@@ -1,5 +1,4 @@
-import { assertRouteProtectionTarget } from "../../lib/route-protection";
-import { assertProjectEdgePagesTarget } from "./project-routing-capabilities";
+import { assertProjectRoutingTarget } from "./project-routing-capabilities";
 /**
  * Project transfer service — local <-> Openship Cloud mobility.
  *
@@ -39,7 +38,7 @@ import {
   type SubgraphScope,
 } from "@repo/db";
 import { cloudClient } from "@repo/platform/engine/lib/cloud/client";
-import { DEFAULT_GIT_PROVIDER, AppError, type RoutingConfig } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, AppError, managedReleaseTarget, type RoutingConfig } from "@repo/core";
 import { randomUUID } from "node:crypto";
 import { teardownProject, getActiveProjectState } from "@repo/platform/engine/modules/projects/project-teardown";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
@@ -97,6 +96,8 @@ export class TransferProjectNotFoundError extends Error {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 interface ProjectRow {
+  awsRelease: typeof schema.project.$inferSelect.awsRelease;
+  cloudflareRelease: typeof schema.project.$inferSelect.cloudflareRelease;
   id: string;
   slug: string;
   organizationId: string;
@@ -113,6 +114,8 @@ async function loadProject(projectId: string, organizationId: string): Promise<P
       id: schema.project.id,
       slug: schema.project.slug,
       organizationId: schema.project.organizationId,
+      awsRelease: schema.project.awsRelease,
+      cloudflareRelease: schema.project.cloudflareRelease,
       workspaceId: schema.project.workspaceId,
       clusterId: schema.project.clusterId,
       cloudPromotion: schema.project.cloudPromotion,
@@ -159,8 +162,13 @@ async function transferProjectToCloudLocked(input: TransferToCloudInput): Promis
   // 1) Pre-flight: project exists in this org and isn't already on cloud.
   const project = await loadProject(input.projectId, input.organizationId);
   if (!project) throw new TransferProjectNotFoundError(input.projectId);
-  await assertRouteProtectionTarget(project, "cloud");
-  assertProjectEdgePagesTarget(project, "cloud");
+  if (managedReleaseTarget(project))
+    throw new AppError(
+      "Hosted projects require their original cloud connection. Create a new project on the target and reconnect the provider there.",
+      409,
+      "TRANSFER_MANAGED_HOSTING_UNSUPPORTED",
+    );
+  await assertProjectRoutingTarget(project, "cloud");
   assertNotControlPlane(project);
   if (project.workspaceId) {
     throw new TransferAlreadyOnTargetError("cloud");

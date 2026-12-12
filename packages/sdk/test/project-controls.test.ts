@@ -54,6 +54,30 @@ const cases: Array<{
   envelope?: string;
 }> = [
   {
+    name: "retryHostingDomainVerification",
+    method: "POST",
+    path: "/hosting/domains/verify",
+    input: { hostname: "app.example.org" },
+    output: { queued: true },
+  },
+  {
+    name: "externalSecretOptions",
+    method: "GET",
+    path: "/env/external-secrets?environment=production",
+    input: { environment: "production" },
+    output: { stores: [] },
+    envelope: "data",
+  },
+  {
+    name: "linkExternalSecret",
+    method: "PUT",
+    path: "/env/external-secrets",
+    input: { environment: "production", key: "TOKEN", previousId: null,
+      reference: { connectionId: "cred", path: "backend", field: "token" } },
+    output: { success: true },
+    envelope: "data",
+  },
+  {
     name: "remove",
     method: "DELETE",
     path: "",

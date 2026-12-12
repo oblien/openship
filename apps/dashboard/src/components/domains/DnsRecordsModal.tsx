@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonList } from "@/components/ui/Skeleton";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React, { useCallback, useEffect, useId, useState } from "react";
@@ -144,9 +145,7 @@ export default function DnsRecordsModal({
       <p className="mb-4 shrink-0 text-xs leading-relaxed text-muted-foreground">{d.modalSubtitle}</p>
 
       {loading ? (
-        <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-          <UiIcon name="spinner" className="size-4 animate-spin" /> {d.loadingRecords}
-        </div>
+        <SkeletonList label={d.loadingRecords} />
       ) : (
         <div className="max-h-[60vh] min-h-0 space-y-4 overflow-y-auto pe-1">
           {sections.map((section) =>

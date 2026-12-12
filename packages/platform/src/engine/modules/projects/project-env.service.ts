@@ -31,9 +31,11 @@ export async function listEnvVars(projectId: string, organizationId: string, env
     return {
       id: v.id,
       key: v.key,
+      ...(v.externalSecret && { externalSecret: v.externalSecret }),
       value: v.isSecret ? ENV_MASK : plainValue,
       environment: v.environment,
       isSecret: v.isSecret,
+      phase: v.externalSecret ? "runtime" as const : v.phase,
       createdAt: v.createdAt,
       updatedAt: v.updatedAt,
     };
@@ -57,7 +59,7 @@ export async function revealEnvVars(
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
   const vars = await repos.project.listEnvVars(projectId, environment, null);
-  return decryptEnvMap(Object.fromEntries(vars.map((v) => [v.key, v.value])));
+  return decryptEnvMap(Object.fromEntries(vars.filter(v => !v.externalSecret).map((v) => [v.key, v.value])));
 }
 
 // ─── Set env vars ────────────────────────────────────────────────────────────
@@ -103,11 +105,15 @@ export async function mergeEnvVars(
 
   // Read diagnostics before committing: a failed diagnostic read must not make
   // a successful write look failed to a caller retrying a credential rotation.
-  const changedKeys = new Set([...upsertKeys, ...data.deletes]);
+  const changedKeys = new Set([...upsertKeys, ...data.deletes, ...Object.keys(data.envPhases ?? {})]);
   const [services, stored] = await Promise.all([
     repos.service.listByProject(projectId),
     repos.project.listEnvVars(projectId, data.environment),
   ]);
+  if (stored.some(row => !row.serviceId && row.externalSecret &&
+      (dupInUpserts.has(row.key) || Object.hasOwn(data.envPhases ?? {}, row.key)))) {
+    throw new ValidationError("Manage this variable through its external secret connection");
+  }
   const projectValues = decryptEnvMap(
     Object.fromEntries(stored.filter((row) => !row.serviceId).map((row) => [row.key, row.value])),
   );
@@ -140,6 +146,6 @@ export async function mergeEnvVars(
       );
     }
   }
-  await repos.project.mergeEnvVars(projectId, data.environment, encrypted, data.deletes);
+  await repos.project.mergeEnvVars(projectId, data.environment, encrypted, data.deletes, null, data.envPhases);
   return { upserted: data.upserts.length, deleted: data.deletes.length, warnings };
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/components/i18n-provider";
 import { baseDictionary } from "@/i18n";
 import { DraftProjectView } from "./DraftProjectView";
+import { encodeProjectSlug } from "@/utils/repoSlug";
 
 const h = vi.hoisted(() => ({
   remove: vi.fn(),
@@ -72,6 +73,29 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+});
+
+it("keeps settings separate from deploying the saved stack and shows its actual services", async () => {
+  const original = h.project;
+  h.project = { ...original, deployTarget: "aws", ...{
+    awsRelease: { kind: "compose", region: "us-east-1", compose: { services: {
+      web: { target: "fargate" }, db: { target: "postgres" },
+    } } },
+  } };
+  try {
+    await act(async () => root.render(<I18nProvider><DraftProjectView onDeleteProject={h.remove} /></I18nProvider>));
+    expect(host.textContent).toContain("us-east-1");
+    expect(host.textContent).toContain("acme/demo");
+    expect(host.querySelector('[aria-labelledby="draft-services"]')?.textContent).toContain("Managed PostgreSQL");
+    expect(host.querySelector('[aria-labelledby="draft-deployment-history"]')).toBeNull();
+    await act(async () => button(baseDictionary.projects.draft.settings).click());
+    expect(h.navigate).toHaveBeenLastCalledWith(expect.stringContaining("?projectId=draft-a&mode=config"));
+    await act(async () => button(baseDictionary.projects.draft.deployNow).click());
+    expect(h.navigate).toHaveBeenLastCalledWith("/deploy/" + encodeProjectSlug("draft-a"));
+    expect(h.remove).not.toHaveBeenCalled();
+  } finally {
+    h.project = original;
+  }
 });
 
 describe("draft project deletion", () => {

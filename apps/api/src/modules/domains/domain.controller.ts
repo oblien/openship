@@ -66,10 +66,16 @@ export async function records(c: Context) {
   return c.json({ data: await operationData(c, operations().records(operationContext(c), param(c, "id"), target(c))) });
 }
 export async function dnsPlan(c: Context) {
+  c.header("Cache-Control", "no-store");
   return c.json({ data: await operationData(c, operations().dnsPlan(operationContext(c), param(c, "id"), target(c))) });
 }
 export async function dnsApply(c: Context) {
-  return c.json({ data: await operationData(c, operations().dnsApply(operationContext(c), param(c, "id"), target(c))) });
+  return c.json({
+    data: await operationData(
+      c,
+      operations().dnsApply(operationContext(c), param(c, "id"), await c.req.json()),
+    ),
+  });
 }
 export async function dnsChallenge(c: Context) {
   return c.json({ data: await operationData(c, operations().dnsChallenge(operationContext(c), param(c, "id"))) });

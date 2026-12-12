@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   authorize: vi.fn(),
   permission: vi.fn(),
   server: vi.fn(),
+  clusterHosts: vi.fn(),
   get: vi.fn(),
   create: vi.fn(),
   start: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("@repo/platform/engine/config/env", () => ({ env: h.env }));
 vi.mock("@repo/db", () => ({
   withAdvisoryLock: async (_key: string, fn: () => Promise<unknown>) => fn(),
   repos: {
+    computeDestination: {clusterHosts: h.clusterHosts},
     server: { getInOrganization: h.server },
     serverCluster: {
       get: h.get,
@@ -118,6 +120,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.work.length = 0;
   h.env.CLOUD_MODE = false;
+  h.clusterHosts.mockResolvedValue([]);
   h.env.DEPLOY_MODE = "docker";
   h.authorize.mockImplementation(async (context) => context);
   h.permission.mockResolvedValue(true);
@@ -346,6 +349,13 @@ describe("infrastructure ownership and network verification", () => {
     expect(report.throughput[0].message).toBe("Sample interrupted");
     expect(success).toBe(false);
     expect(h.stop).toHaveBeenCalledTimes(2);
+  });
+  it("limits the hosted capability inventory to readable destinations", async () => {
+    h.env.CLOUD_MODE = true;
+    h.clusterHosts.mockResolvedValue(["allowed", "private"]);
+    h.permission.mockImplementation(async (_ctx, permission) => permission.resourceId === "allowed" && permission.action === "read");
+    expect(await operations.clusterCapabilities(ctx)).toMatchObject({available:true, canManage:false, serverIds:["allowed"]});
+    expect(h.withExecutor).not.toHaveBeenCalled();
   });
   it.each(["cloud-mode", "cloud"])(
     "rejects %s before inventory, credentials, or SSH access",

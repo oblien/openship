@@ -55,6 +55,7 @@
     "appsEmptyDesc": "En un clic, entièrement auto-hébergé — bases de données, automatisation, analytique, coffres de mots de passe et plus encore, sur vos propres serveurs."
   },
   "nav": {
+    "providers": "Fournisseurs cloud",
     "referrals": "Parrainage",
     "resources": "Espaces Cloud",
     "support": "Assistance",

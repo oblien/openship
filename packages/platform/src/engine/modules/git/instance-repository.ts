@@ -37,6 +37,7 @@ export interface InstanceRepositoryReader extends Pick<
 
 export interface InstanceProtocol {
   definition: GitProviderDefinition;
+  cloneUsername?(request: InstanceRequest): Promise<string>;
   list(request: InstanceRequest, connection: InstanceConnection): Promise<GitRepositorySummary[]>;
   info(request: InstanceRequest, ref: GitRepositoryRef): Promise<GitRepositoryInfo>;
   reader(request: InstanceRequest, ref: GitRepositoryRef): InstanceRepositoryReader;

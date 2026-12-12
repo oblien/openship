@@ -165,6 +165,22 @@ describe("addDomain retries", () => {
       expect(domainRepo.update).toHaveBeenCalledExactlyOnceWith(row.id, { operatorManagedOrigin: false });
     });
 
+    it.each([{ awsRelease: { kind: "static" } }, { cloudflareRelease: { kind: "node" } }])(
+      "keeps provider-hosted routing under its own adapter (%o)", async (release) => {
+        projectRepo.findById.mockResolvedValue({ ...project, ...release });
+        await expect(addDomain(context as any, input)).rejects.toThrow(/hosting provider/);
+        expect(domainRepo.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([{ workspaceId: "ws_1" }, { clusterId: "cl_1" }])(
+      "requires a self-hosted edge even before the first deployment (%o)", async (destination) => {
+        projectRepo.findById.mockResolvedValue({ ...project, ...destination });
+        await expect(addDomain(context as any, input)).rejects.toThrow(/OpenShip manages/);
+        expect(domainRepo.update).not.toHaveBeenCalled();
+      },
+    );
+
     it("rejects Cloud, local TLS, managed tunnels and another project's hostname", async () => {
       infra.target = "cloud";
       await expect(addDomain(context as any, input)).rejects.toThrow(/self-hosted/);

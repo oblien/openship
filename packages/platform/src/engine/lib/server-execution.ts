@@ -1,10 +1,10 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { AppError, NotFoundError } from "@repo/core";
-import { repos, tryAcquireAdvisoryLock } from "@repo/db";
+import { AppError, NotFoundError, safeErrorMessage } from "@repo/core";
+import { repos, tryAcquireAdvisoryLock, type Server } from "@repo/db";
 import type { CommandExecutor, ShellOptions } from "@repo/adapters";
 import { assertServerExecution, assertDeploymentServer } from "../modules/system/server-access";
 import { openCloudWorkspaceExecutor } from "./cloud-workspace-host";
-import { sshManager } from "./ssh-manager";
+import { sshManager, type ReachabilityDiagnosis } from "./ssh-manager";
 import { withCloudWorkspaceActivity, holdCloudWorkspaceActivity } from "./cloud-workspace-lock";
 
 /** One connection boundary for host commands, monitoring and terminals. Callers
@@ -18,6 +18,12 @@ export async function acquireServerExecution(organizationId: string, serverId: s
   if (server.workspaceId) {
     executor = await openCloudWorkspaceExecutor(organizationId, server.workspaceId);
     dispose = () => executor.dispose();
+  } else if (server.oblienCredentialId && server.oblienVmId) {
+    await assertServerExecution(server);
+    const { connectedOblienVm } = await import("./connected-oblien-vm");
+    const connection = await connectedOblienVm(organizationId, server.oblienCredentialId, server.oblienVmId);
+    executor = connection.executor;
+    dispose = () => connection.dispose();
   } else {
     if (!(options?.migration && server.purpose === "migration_source")) {
       await assertServerExecution(server);
@@ -36,7 +42,7 @@ export async function acquireServerExecution(organizationId: string, serverId: s
     server,
     executor,
     run<T>(work: (executor: CommandExecutor) => Promise<T>): Promise<T> {
-      return server.workspaceId ? work(executor) : sshManager.withExecutor(serverId, work);
+      return server.workspaceId || server.oblienCredentialId ? work(executor) : sshManager.withExecutor(serverId, work);
     },
     async release() {
       if (released) return;
@@ -66,6 +72,23 @@ export async function withServerExecution<T>(
   return withCloudWorkspaceActivity(server.workspaceId, run, undefined, { scope: options.scope ?? "server" });
 }
 
+type ServerDiagnosis = Omit<ReachabilityDiagnosis, "code"> & {
+  code: ReachabilityDiagnosis["code"] | "managed_unavailable";
+};
+
+export async function diagnoseServerConnection(organizationId: string, server: Server): Promise<ServerDiagnosis> {
+  try {
+    if (!server.workspaceId && !server.oblienCredentialId)
+      return await sshManager.diagnoseReachability(server.id);
+    await withServerExecution(organizationId, server.id, executor =>
+      executor.exec("true", { timeout: 10_000 }));
+    return { reachable: true, code: "ok" };
+  } catch (error) {
+    observeCaughtError(error, "platform/engine/lib/server-execution");
+    return { reachable: false, code: "unknown", hint: safeErrorMessage(error) };
+  }
+}
+
 /** The terminal registry owns release until final close, including park/resume. */
 const managedShells = new Set<string>();
 
@@ -75,6 +98,7 @@ export async function openServerShell(
   options?: ShellOptions,
 ) {
   const connection = await acquireServerExecution(organizationId, serverId);
+  const terminalId = connection.server.oblienVmId ?? serverId;
   let slot: Awaited<ReturnType<typeof tryAcquireAdvisoryLock>>;
   let ownsSlot = false;
   let released = false;
@@ -94,7 +118,7 @@ export async function openServerShell(
         await slot?.release();
       } finally {
         try { await releaseActivity?.(); }
-        finally { if (ownsSlot) managedShells.delete(serverId); }
+        finally { if (ownsSlot) managedShells.delete(terminalId); }
       }
     }
   };
@@ -105,7 +129,7 @@ export async function openServerShell(
         409,
         "SERVER_TERMINAL_UNAVAILABLE",
       );
-    if (connection.server.workspaceId) {
+    if (connection.server.workspaceId || connection.server.oblienVmId) {
       // The provider accepts one terminal socket per VM. Refuse a second host
       // session across replicas instead of disconnecting another user's terminal.
       const busy = () =>
@@ -114,14 +138,16 @@ export async function openServerShell(
           409,
           "SERVER_TERMINAL_BUSY",
         );
-      if (managedShells.has(serverId)) throw busy();
-      managedShells.add(serverId);
+      if (managedShells.has(terminalId)) throw busy();
+      managedShells.add(terminalId);
       ownsSlot = true;
-      slot = await tryAcquireAdvisoryLock(`cloud:server-terminal:${serverId}`);
+      slot = await tryAcquireAdvisoryLock(`cloud:server-terminal:${terminalId}`);
       if (!slot) throw busy();
-      const activity = await holdCloudWorkspaceActivity(connection.server.workspaceId, "terminal");
-      releaseActivity = activity.release;
-      shell = await activity.run(() => connection.executor.openShell!(options));
+      if (connection.server.workspaceId) {
+        const activity = await holdCloudWorkspaceActivity(connection.server.workspaceId, "terminal");
+        releaseActivity = activity.release;
+        shell = await activity.run(() => connection.executor.openShell!(options));
+      } else shell = await connection.executor.openShell(options);
     } else {
       shell = await connection.executor.openShell(options);
     }

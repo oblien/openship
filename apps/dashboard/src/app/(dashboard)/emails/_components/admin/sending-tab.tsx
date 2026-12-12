@@ -1,5 +1,7 @@
 "use client";
 
+import { RegionSelect } from "@/components/ui/RegionSelect";
+import { AWS_SMTP_REGIONS } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -467,7 +469,9 @@ export function SendingTab({ serverId, primaryDomain, relay: current, onChanged 
                 {preset.hint && <p className="text-xs text-muted-foreground/80">{preset.hint}</p>}
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {spec.regional ? (
+                  {spec.id === "ses" ? (
+                  <RegionSelect regions={AWS_SMTP_REGIONS} value={region} onChange={setRegion} label={interpolate(s.regionFor, { provider: spec.label })} />
+                ) : spec.regional ? (
                     <Field
                       label={interpolate(s.regionFor, { provider: spec.label })}
                       value={region}

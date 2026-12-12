@@ -45,6 +45,8 @@
     "appBadge": "تطبيق"
   },
   "hosting": {
+    "aws": "بإدارة AWS",
+    "cluster": "مجموعة خوادم",
     "cloud": "السحابة",
     "server": "خادم",
     "local": "محلي"
@@ -234,12 +236,13 @@
   },
   "stats": {
     "serverRequests": "طلبات الخادم",
-    "uniqueIPs": "عناوين IP الفريدة",
+    "providerRequests": "طلبات {provider}",
+    "pageRequests": "طلبات الصفحات",
     "avgResponse": "متوسط الاستجابة",
     "bandwidthOut": "النطاق الصادر",
     "bandwidth": "النطاق الترددي",
     "requestsSubtext": "{total} إجمالاً، {avg}/ساعة متوسط",
-    "uniqueIPsSubtext": "{pct}% من الإجمالي",
+    "pageRequestsSubtext": "{pct}% من الإجمالي",
     "responseTime": "زمن الاستجابة",
     "bandwidthInSubtext": "{value} وارد",
     "loading": "جارٍ التحميل...",
@@ -256,6 +259,7 @@
   },
   "monitoring": {
     "noDataTitle": "لا توجد بيانات مراقبة بعد",
+    "trafficUnsupported": "إحصاءات حركة البيانات غير متاحة لهذا النشر.",
     "noDataDescription": "ستظهر التحليلات هنا بعد أن يبدأ التطبيق المنشور في استقبال حركة المرور.",
     "resourcesTitle": "استخدام الموارد",
     "resourcesSubtitle": "مباشر، يُحدَّث كل بضع ثوانٍ",
@@ -272,6 +276,7 @@
     "reconnect": "إعادة الاتصال",
     "live": "مباشر",
     "offline": "غير متصل",
+    "visits": "الزيارات",
     "visitorsTitle": "الزوار حسب البلد",
     "visitorsSubtitle": "{total} طلب من {countries} بلدًا",
     "visitors": "الزوار",

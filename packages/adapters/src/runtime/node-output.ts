@@ -4,17 +4,14 @@ import { createHash } from "node:crypto";
 import { shellQuote, STACKS, type StackDefinition } from "@repo/core";
 import type { BuildConfig } from "../types";
 
-export interface NodeOutputOptions {
-  kind: "nextjs" | "node";
-  directory: string;
-  entry: string;
+export type NodeOutputOptions = NonNullable<StackDefinition["serverOutput"]> & {
   projectDir: string;
   rootDirectory?: string;
   startCommand?: string;
   defaultStartCommand?: string;
   writeLauncher?: boolean;
   runtime?: "node" | "bun";
-}
+};
 
 // Embedded JavaScript is deliberate: serializing Function.toString() breaks
 // when release/test bundlers rewrite imports or inject module-scoped helpers.
@@ -34,11 +31,15 @@ export const NODE_OUTPUT_PREPARER = String.raw`async function prepareNodeOutput(
   const output = confined(projectDir, options.directory);
   const bundleDir = options.kind === "nextjs" ? path.join(output, "standalone") : output;
   let entry = options.entry;
+  let base = "";
   if (options.kind === "nextjs") {
     const manifest = path.join(output, "required-server-files.json");
     let appPath = options.rootDirectory ?? "";
     if (await exists(manifest)) {
       const metadata = JSON.parse(await fs.readFile(manifest, "utf8"));
+      // Next emits chunk URLs under assetPrefix (or basePath when no prefix is set).
+      const prefix = metadata.config?.assetPrefix || metadata.config?.basePath || "/";
+      base = new URL(prefix, "https://localhost").pathname.replace(/\/+$/, "");
       if (typeof metadata.relativeAppDir === "string") appPath = metadata.relativeAppDir;
     }
     const nested = path.join(appPath, "server.js");
@@ -70,7 +71,10 @@ export const NODE_OUTPUT_PREPARER = String.raw`async function prepareNodeOutput(
       if (explicit && !(await exists(confined(projectDir, explicit[1]))))
         throw new Error("The configured standalone start command points to a missing server. Clear the override to use automatic output detection.");
     }
-    if (auto) plan = { bundleDir, startCommand: (options.runtime || "node") + " " + quote(entry) };
+    if (auto) {
+      plan = { bundleDir, entrypoint: entry, startCommand: (options.runtime || "node") + " " + quote(entry) };
+      if (options.immutableAssets) plan.assets = { directory: confined(output, options.immutableAssets.directory), base };
+    }
   }
   if (options.writeLauncher) {
     const command = plan
@@ -86,7 +90,12 @@ const prepare = new Function("return (" + NODE_OUTPUT_PREPARER + ")")() as (
   options: NodeOutputOptions,
   fs: typeof outputFs,
   path: typeof outputPath,
-) => Promise<{ bundleDir: string; startCommand: string } | null>;
+) => Promise<{
+  bundleDir: string;
+  entrypoint: string;
+  startCommand: string;
+  assets?: { directory: string; base: string };
+} | null>;
 export const prepareNodeOutput = (options: NodeOutputOptions) =>
   prepare(options, outputFs, outputPath);
 

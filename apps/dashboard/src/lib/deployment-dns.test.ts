@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_CONFIG } from "@/context/deployment/types";
 import { readFileSync } from "node:fs";
 
 import {
+  selectedHostingDomains,
+  updateHostingRoutes,
   appInstallDnsTargets,
+  selectedDeploymentDns,
+  deploymentRoutingIssue,
   attachDeploymentDomainIds,
   deploymentDnsTargets,
 } from "./deployment-dns";
@@ -23,6 +28,22 @@ describe("deploymentDnsTargets", () => {
     activeDeploymentId: "active-deployment",
     domains: [{ id: "domain-api", hostname: "API.EXAMPLE.COM" }],
   };
+
+  it("leaves DNS setup to the hosting provider when switching from a server to AWS", () => {
+    expect(deploymentDnsTargets({
+      deployTarget: "aws",
+      publicEndpoints: [endpoint("previous-server.example.com")],
+      services: [],
+    }, deployed)).toEqual([]);
+  });
+
+  it("checks custom aliases only for the hosting destination that will publish them", () => {
+    const config = { ...DEFAULT_CONFIG, hostingRoutes: [{ id: "first" }, { id: "second", hostname: "" }] };
+    expect(deploymentRoutingIssue({ ...config, ...destination })).toBeUndefined();
+    expect(deploymentRoutingIssue({ ...config, deployTarget: "aws", awsRelease: {
+      kind: "static", credentialId: "hosting-account", region: "us-east-1",
+    } })).toBe("invalid");
+  });
 
   it("skips existing hostnames on the same deployed destination", () => {
     expect(
@@ -91,6 +112,28 @@ describe("deploymentDnsTargets", () => {
     };
     expect(deploymentDnsTargets(config, project)).toEqual([]);
     expect(deploymentDnsTargets({ ...config, workspaceId: "workspace-2" }, project)).toHaveLength(1);
+  });
+
+  it("sends DNS selections only for the routes owned by the active deployment mode", () => {
+    const config = {
+      publicEndpoints: [endpoint("www.example.com"), endpoint("example.com")],
+      services: [{ exposed: true, domainType: "custom", customDomain: "svc.example.com" }],
+      monorepoApps: [{ enabled: true, publicEndpoints: [endpoint("app.example.com")] }],
+      routingDnsConnections: {
+        "example.com": "project-dns",
+        "svc.example.com": "service-dns",
+        "app.example.com": "app-dns",
+        "removed.example.com": "stale-dns",
+      },
+    };
+    const selected = (projectType: string, serviceDeploymentMode: string, noPublicRoute: boolean) =>
+      selectedDeploymentDns({ ...config, projectType, serviceDeploymentMode, noPublicRoute } as never);
+    expect(selected("monorepo", "single", false)).toEqual([
+      { hostname: "example.com", credentialId: "project-dns" },
+    ]);
+    expect(selected("app", "single", true)).toEqual([]);
+    expect(selected("monorepo", "services", true)).toEqual([{ hostname: "app.example.com", credentialId: "app-dns" }]);
+    expect(selected("services", "services", true)).toEqual([{ hostname: "svc.example.com", credentialId: "service-dns" }]);
   });
 
   it("finds a Docker single-app custom domain", () => {
@@ -227,4 +270,38 @@ describe("deploymentDnsTargets", () => {
     expect(installPage).toContain("appInstallDnsTargets(routes ?? [])");
     expect(installPage).toContain("<DnsRecordsModal");
   });
+});
+
+it("keeps per-service DNS grants out of the AWS plan and detects shared alias collisions", () => {
+  const initial: typeof DEFAULT_CONFIG = {
+    ...DEFAULT_CONFIG, deployTarget: "aws",
+    hostingRoutes: [{ id: "primary", hostname: "example.com" }],
+    awsRelease: { kind: "compose", region: "us-east-1", credentialId: "aws",
+      compose: { confirmed: true, services: {
+        web: { target: "fargate", path: "/", port: 80 },
+        api: { target: "fargate", path: "/", port: 4000, hostnames: [""] },
+      } } },
+  };
+  const config = { ...initial, ...updateHostingRoutes(initial, [
+    {id: "api1", hostname: "api.example.com", dnsCredentialId: "dns", replacement: "approval"},
+    {id: "api2", hostname: "v2.example.com"},
+  ], "api") };
+  expect(config.awsRelease?.compose?.services.api).toEqual({
+    target: "fargate", path: "/", port: 4000, hostnames: ["api.example.com", "v2.example.com"],
+  });
+  expect(config.awsRelease?.compose?.confirmed).toBe(false);
+  expect(selectedHostingDomains(config)).toEqual([
+    {hostname: "example.com"},
+    {hostname: "api.example.com", dnsCredentialId: "dns", replacement: "approval"},
+    {hostname: "v2.example.com"},
+  ]);
+  expect(deploymentRoutingIssue({ ...config, hostingRoutes: [{ id: "primary", hostname: "API.EXAMPLE.COM" }] })).toBe("duplicate");
+  expect(selectedHostingDomains({ ...config, projectId: "saved", hostingRoutes: [] })).toEqual([]);
+  expect(selectedHostingDomains({
+    ...config, projectId: "saved", hostingRoutes: [],
+    activeAwsRoutes: [{ name: "api", path: "/", port: 4000, hostnames: ["v2.example.com"] }],
+  })).toEqual([{ hostname: "api.example.com", dnsCredentialId: "dns", replacement: "approval" }]);
+  expect(selectedHostingDomains({ ...config, awsRelease: { ...config.awsRelease!, compose: {
+    confirmed: true, services: {web: {target: "fargate"}, api: {target: "fargate"}},
+  } } })).toEqual([]);
 });

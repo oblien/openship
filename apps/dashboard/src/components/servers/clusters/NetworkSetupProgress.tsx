@@ -4,6 +4,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SetupLog, SetupStepProgress, ManagedNetworkStepId } from "@repo/core";
+import { ServerProgressSteps } from "../ServerProgressSteps";
 import { BlurIp } from "@/components/BlurIp";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 
@@ -150,53 +151,8 @@ export function NetworkSetupProgress<Id extends string = ManagedNetworkStepId>({
               </p>
             )}
             {open && (
-              <ol id={`network-steps-${host.serverId}`} className="mt-5 space-y-1">
-                {host.steps.map((step) => {
-                  const effective =
-                    step.status === "running" && !running ? "interrupted" : step.status;
-                  const StepIcon =
-                    effective === "completed"
-                      ? "check-circle"
-                      : effective === "failed"
-                        ? "alert-circle"
-                        : effective === "running"
-                          ? "spinner"
-                          : effective === "interrupted"
-                            ? "pause-circle"
-                            : effective === "skipped"
-                              ? "minus"
-                              : "circle";
-                  return (
-                    <li
-                      key={step.id}
-                      className={`rounded-xl px-3 py-2.5 ${effective === "running" ? "bg-primary/5" : effective === "failed" ? "bg-danger/5" : ""}`}
-                      aria-current={effective === "running" ? "step" : undefined}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <UiIcon name={StepIcon}
-                          aria-hidden="true"
-                          className={`size-4 shrink-0 ${effective === "completed" ? "text-success" : effective === "failed" ? "text-danger" : effective === "running" ? "animate-spin text-primary" : "text-muted-foreground/45"}`}
-                        />
-                        <span
-                          className={`min-w-0 flex-1 text-sm ${effective === "pending" || effective === "skipped" ? "text-muted-foreground" : "text-foreground"}`}
-                        >
-                          {labels[step.id] ?? step.id}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {m.stepStatus[effective]}
-                        </span>
-                      </div>
-                      {step.message && (
-                        <p
-                          className={`mt-1.5 break-words ps-[26px] text-xs leading-relaxed ${effective === "failed" ? "text-danger" : "text-muted-foreground"}`}
-                        >
-                          <NetworkDiagnosticText value={step.message} />
-                        </p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
+              <ServerProgressSteps id={`network-steps-${host.serverId}`} steps={host.steps}
+                labels={labels} running={running} renderMessage={value => <NetworkDiagnosticText value={value} />} />
             )}
           </section>
         );

@@ -163,10 +163,11 @@ export const domainDependencies: DomainDependencies = {
       await targetServer(ctx, input.serverId);
       return service.planDomainDns(ctx, id, input.serverId);
     },
-    async dnsApply(ctx, id, input = {}) {
+    async dnsApply(ctx, id, input) {
       await targetServer(ctx, input.serverId);
-      const result = await service.applyDomainDns(ctx, id, input.serverId);
+      const result = await service.applyDomainDns(ctx, id, input.planId, input.serverId);
       record(ctx, id, "domain.dns_provisioned", {
+        planId: input.planId,
         provisioned: result.provisioned,
         applied: result.records.filter(r => r.outcome === "applied").length,
         failed: result.records.filter(r => r.outcome === "failed").length,

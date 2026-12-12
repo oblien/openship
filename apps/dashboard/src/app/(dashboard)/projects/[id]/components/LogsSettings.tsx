@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React, { useState, useCallback, useEffect, useId, useRef, useMemo } from "react";
@@ -34,6 +35,7 @@ export const LogsSettings = ({ applicationOnly = false }: { applicationOnly?: bo
     servicesData,
   } = useProjectSettings();
   const { t } = useI18n();
+  const aws = projectData?.awsRelease?.kind === "compose" ? projectData.awsRelease.compose : undefined;
   const tabsId = useId();
   const hasProjectId = Boolean(id && id !== "undefined");
   const hasResolvedServerMode =
@@ -56,7 +58,7 @@ export const LogsSettings = ({ applicationOnly = false }: { applicationOnly?: bo
   const roleFromUrl = searchParams.get("role");
   const roleReplicaFromUrl = Number(searchParams.get("replica") ?? 1);
   const roleDeploymentFromUrl = searchParams.get("deploymentId");
-  const rolesRuntime = useRuntimeRoles(id, projectData?.activeDeploymentId);
+  const rolesRuntime = useRuntimeRoles(id, projectData?.activeDeploymentId, !aws);
   const roleTargets = useMemo(() => runtimeRoleLogTargets(rolesRuntime.data), [rolesRuntime.data]);
   const [selectedTab, setActiveTab] = useState<LogsTab>("server");
   const hasSelectedTabRef = useRef(false);
@@ -92,15 +94,20 @@ export const LogsSettings = ({ applicationOnly = false }: { applicationOnly?: bo
   }, [requestedTarget, urlSelectionChanged]);
   // Public (exposed) services lead the target picker — the ones users browse to.
   const services = useMemo(
-    () => applicationOnly ? [] : sortServicesByPublicFirst(servicesData.services),
-    [servicesData.services, applicationOnly],
+    () => applicationOnly ? [] : sortServicesByPublicFirst(aws
+      ? servicesData.services.filter(service => {
+        const target = aws.services[service.name]?.target;
+        return target === "fargate" || target === "job" || target === "schedule";
+      })
+      : servicesData.services),
+    [servicesData.services, applicationOnly, aws],
   );
   const servicesLoading = servicesData.isLoading;
   const servicesLoaded = !servicesData.isLoading;
   const hasServices = services.length > 0;
   // The shared application model distinguishes companion services from a
   // Compose/monorepo app whose primary runtime already has a service row.
-  const hasProjectRuntime = effectiveHasServer && (applicationOnly || hasSeparateApplication(projectData, services));
+  const hasProjectRuntime = !!aws || effectiveHasServer && (applicationOnly || hasSeparateApplication(projectData, services));
   // Request logs come from the EDGE, not from a runtime process — so anything
   // served through an edge has them, whether or not it has a container to stream
   // stdout from. That's every project with a domain: cloud (Oblien's edge proxy)
@@ -114,16 +121,16 @@ export const LogsSettings = ({ applicationOnly = false }: { applicationOnly?: bo
   // this gate said no.
   const deployTarget = projectData?.deployTarget as string | null | undefined;
   const hasDomain = (projectData?.domains?.length ?? 0) > 0;
-  const canShowRequestLogs = deployTarget !== "cloud" && hasDomain;
+  const canShowRequestLogs = !aws && deployTarget !== "cloud" && hasDomain;
   const activeTab = canShowRequestLogs ? selectedTab : "terminal";
-  const canShowRuntimeLogs = effectiveHasServer || hasServices;
+  const canShowRuntimeLogs = hasProjectRuntime || effectiveHasServer || hasServices;
   const hasLogTabs = canShowRuntimeLogs && canShowRequestLogs;
   const canShowLogs = canShowRuntimeLogs || canShowRequestLogs;
   // Terminal (container stdout) still requires an actual runtime —
   // no terminal output exists for static pages.
   const canShowTerminal = canShowRuntimeLogs;
   const hasResolvedLogTargets =
-    hasResolvedServerMode && (effectiveHasServer || servicesLoaded || canShowRequestLogs);
+    !!aws || hasResolvedServerMode && (effectiveHasServer || servicesLoaded || canShowRequestLogs);
   // True when there's more than one runtime to stream from - used to gate
   // the switcher UI. A "target" is the project's own runtime OR a service.
   // Previously this was `hasMultipleServices` (services count > 1) which
@@ -203,7 +210,7 @@ export const LogsSettings = ({ applicationOnly = false }: { applicationOnly?: bo
       query.set("deploymentId", role.deploymentId);
     } else if (selectedTarget) query.set("service", selectedTarget);
     if (query.toString() === searchParams.toString()) return;
-    router.replace(`/projects/${id}/logs${query.size ? `?${query}` : ""}`, { scroll: false });
+    router.replace(projectEnvironmentHref(id, "logs") + (query.size ? `?${query}` : ""), { scroll: false });
   }, [
     selectedTarget,
     servicesLoading,
@@ -296,7 +303,7 @@ export const LogsSettings = ({ applicationOnly = false }: { applicationOnly?: bo
           ? [
               {
                 value: "",
-                label: t.projectSettings.logs.projectRuntime,
+                label: aws ? "All ECS tasks" : t.projectSettings.logs.projectRuntime,
                 icon: <UiIcon name="server" className="size-4" />,
               },
             ]
@@ -400,6 +407,7 @@ export const LogsSettings = ({ applicationOnly = false }: { applicationOnly?: bo
     <div className="flex min-w-0 flex-col h-full gap-4">
       {/* Tabs + Actions */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        {aws && <span className="text-sm font-medium">Amazon CloudWatch · ECS runtime logs</span>}
         {hasLogTabs && (
           <Tabs<LogsTab>
             idPrefix={tabsId}

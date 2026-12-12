@@ -45,7 +45,7 @@ export interface UseAutoDns {
  */
 export function useAutoDns(
   planFn: () => Promise<DnsPlanResult>,
-  applyFn: (() => Promise<DnsProvisionResult>) | undefined,
+  applyFn: ((plan: DnsPlanResult) => Promise<DnsProvisionResult>) | undefined,
   reloadKey?: string,
   refreshKey?: number,
 ): UseAutoDns {
@@ -111,17 +111,20 @@ export function useAutoDns(
     const activeScope = scope.current;
     setApplying(true);
     setApplyError(null);
-    applyFn()
+    applyFn(plan)
       .then((r) => {
         if (scope.current !== activeScope) return;
         setResult(r);
         // Re-plan so the rows show the post-apply truth (in-sync, or the
         // conflict that survived) without a manual refresh.
-        setNonce((n) => n + 1);
+        // Keep the provider's failure visible until the operator checks again.
+        if (!plan.planId || r.provisioned) setNonce((n) => n + 1);
       })
       .catch((err) => {
-        if (scope.current === activeScope)
+        if (scope.current === activeScope) {
           setApplyError(getApiErrorMessage(err, t.autoDns.applyFailed));
+          if (plan.planId) setNonce((n) => n + 1);
+        }
       })
       .finally(() => {
         if (scope.current !== activeScope) return;
@@ -296,6 +299,12 @@ export function AutoDnsView({
         </p>
       </div>
 
+      {plan.credentialName && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t.autoDns.connection.connection} · {plan.credentialName}
+        </p>
+      )}
+
       {!canConfigure && <p className="mt-2 text-xs text-muted-foreground">{c.preDeployHint}</p>}
 
       {/* Before apply: the plan. After apply: the outcome log. */}
@@ -385,7 +394,7 @@ export function AutoDnsView({
             <UiIcon name="check-circle" className="size-3.5" />
             {c.allInPlace}
           </span>
-        ) : canConfigure && writable.length > 0 ? (
+        ) : canConfigure && writable.length > 0 && !(result && plan.planId) ? (
           <Button type="button" onClick={onApply} disabled={!canApply}>
             {applying ? (
               <UiIcon name="spinner" className="size-3.5 animate-spin" />
@@ -465,7 +474,7 @@ function RetryButton({ onClick, label }: { onClick: () => void; label: string })
 
 export interface AutoDnsPanelProps {
   plan: () => Promise<DnsPlanResult>;
-  apply?: () => Promise<DnsProvisionResult>;
+  apply?: (plan: DnsPlanResult) => Promise<DnsProvisionResult>;
   /** Re-plan when this changes (e.g. the selected mail domain). */
   reloadKey?: string;
   /** Refresh the plan without resetting an in-flight write for this domain. */

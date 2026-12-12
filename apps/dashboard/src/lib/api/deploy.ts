@@ -1,5 +1,5 @@
 import { api, type RequestOptions } from "./client";
-import type { ComposeChanges, DeploymentPage, ListDeploymentsInput } from "@repo/contracts";
+import type { DeploymentHostingDomain, ComposeChanges, DeploymentPage, ListDeploymentsInput } from "@repo/contracts";
 import { endpoints } from "./endpoints";
 import type {
   StackId,
@@ -100,6 +100,7 @@ export interface PrepareComposeService {
   environmentMeta?: Record<string, ComposeEnvironmentMeta>;
   volumes: string[];
   command?: string;
+  commandArgv?: string[] | null;
   restart?: string;
   advanced?: ComposeAdvanced;
   exposed?: boolean;
@@ -350,12 +351,15 @@ export const deployApi = {
   /** Create deployment + build session for an existing project */
   buildAccess: (payload: {
     projectId: string;
+    hostingDomains?: DeploymentHostingDomain[];
+    routingDns?: Array<{ hostname: string; credentialId: string; replacement?: string }>;
     composeRevision?: string;
     branch?: string;
     environment?: string;
     envVars?: Record<string, string>;
     /** Masked root .env rows explicitly selected for trusted server-side import. */
     sourceEnvKeys?: string[];
+    envPhases?: import("@repo/core").EnvPhases;
     publicEndpoints?: Array<{
       port?: string;
       targetPath?: string;
@@ -364,7 +368,7 @@ export const deployApi = {
       domainType: "free" | "custom";
     }>;
     buildStrategy?: "server" | "local";
-    deployTarget?: "local" | "server" | "cloud" | "cluster";
+    deployTarget?: import("@repo/core").DeployTarget;
     serverId?: string;
     /** Folder-upload deploy: adopt the uploaded source (workspace / staging dir). */
     uploadSessionId?: string;
@@ -382,6 +386,7 @@ export const deployApi = {
       environment?: Record<string, string>;
       volumes?: string[];
       command?: string;
+      commandArgv?: string[];
       restart?: string;
       exposed?: boolean;
       exposedPort?: string;

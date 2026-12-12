@@ -135,6 +135,7 @@ async function run(
   imageRefFor?: (item: Captured) => string,
   composeInterpolationEnv: Record<string, string> = buildEnvVars,
   options: { cloud?: boolean; targetServiceIds?: Set<string>; refreshServiceIds?: Set<string>;
+    clone?: Pick<BuildConfig, "gitToken" | "gitTokenIdentity" | "gitTokenRepositories">;
     buildResources?: BuildConfig["resources"]; onBuildMeasured?: (durationMs: number) => void } = {},
 ) {
   listByProjectMock.mockResolvedValue(services);
@@ -179,6 +180,7 @@ async function run(
     composeInterpolationEnv,
     buildEnvVars,
     buildResources: options.buildResources ?? DEFAULT_RESOURCE_CONFIG,
+    ...options.clone,
     targetServiceIds: options.targetServiceIds,
     refreshServiceIds: options.refreshServiceIds,
     onBuildMeasured: options.onBuildMeasured,
@@ -240,6 +242,20 @@ describe("shared host build budget", () => {
 });
 
 describe("Cloud Docker uses the shared Compose source planner", () => {
+  it("keeps the authorized repository and account on shared and per-service clones", async () => {
+    const repoUrl = "https://git.example.com/team/private.git";
+    const clone = {
+      gitToken: "fixture-token",
+      gitTokenIdentity: { username: "deploy-bot", repoUrl },
+      gitTokenRepositories: ["private"],
+    };
+    const { captured, prepareSource } = await run(
+      [repoService()], undefined, { repoUrl }, {}, undefined, {}, { cloud: true, clone },
+    );
+    expect(prepareSource.mock.calls[0]![0]).toMatchObject({ repoUrl, ...clone });
+    expect(captured[0]!.config).toMatchObject({ repoUrl, ...clone });
+  });
+
   it("sends inline files into one shared workspace context without an API-host source path", async () => {
     const before = catalogTempRoots();
     const { captured, prepareSource } = await runCloud([

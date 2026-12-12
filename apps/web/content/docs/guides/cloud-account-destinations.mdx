@@ -1,0 +1,108 @@
+---
+title: Cloud account destinations
+description: Deploy to EC2, Azure VMs, Google Compute Engine or Cloudflare Workers from a connected account.
+---
+
+In **Settings → Integrations**, choose a provider under **Cloud** to view its accounts. Organization owners and admins can select **Add account**, verify an existing connection or rotate its credentials. Each named connection belongs to its workspace. Connecting an account does not create a resource.
+
+To add a server, open **Infrastructure → Cloud providers**, choose AWS, Azure or Google Cloud, select an account and choose **Add Server**, or open **Servers → Add Server** and select the provider and account. Create a VM or select an existing instance. Provider charges go to the connected account. On OpenShip Cloud, a provider VM also uses a server-management slot.
+
+## Amazon Web Services
+
+Select **Amazon Web Services → Add account → Copy command and open Cloud Shell** in the destination AWS account. Run the command in Bash. It creates or updates the workspace’s IAM access stack. Rerunning setup on an existing stack preserves its deployment role ARN.
+
+- **With a configured OpenShip controller role**, paste the deployment role ARN from CloudShell into OpenShip. The controller uses its own AWS credentials.
+- **Without a configured controller role**, the command creates a dedicated IAM user and issues a key restricted to assuming this workspace’s deployment role. Paste the single JSON line from CloudShell into **Credentials** and select **Verify and connect**. AWS shows the secret only when it issues the key. On a repeat run, the command asks before issuing a second key. After verifying a replacement in OpenShip, remove the old key from the workspace user in IAM. Remove its issued keys before deleting the access stack.
+
+Provisioning starts when you submit **Create a VM**. To use an existing deployment role, choose **Manual entry**.
+
+1. Copy the external ID shown under **Deployment role ARN**.
+2. Create an IAM role in the destination AWS account. Grant your source IAM principal permission to call `sts:AssumeRole` on this role. In the destination role's trust policy, allow that exact principal and require `sts:ExternalId` to equal the copied value. You can use the controller role shown in the form, your local AWS credential chain on Desktop or self-hosted, or source credentials you enter yourself. An operator can display the controller's public role ARN by setting `OPENSHIP_AWS_PROVISIONER_ROLE_ARN`. Rotating the controller's `BETTER_AUTH_SECRET` also changes each organization's external ID. Update the trusted value on affected roles after rotation. [AWS guidance on external IDs](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-user_externalid.html).
+3. Give the role permission to create, describe, update and delete the destination’s `os-*` CloudFormation stacks and read stack events. The role also needs to manage the EC2 instance, encrypted EBS root disk, network interface, security group, VPC, subnet, route table, internet gateway and Elastic IP created by the stack. Allow EC2 describe operations, `ec2:GetConsoleOutput` and `ssm:GetParameter` for the Canonical Ubuntu public AMI parameter. A dedicated deployment account makes it easier to bound these permissions.
+4. Enter the role ARN. Choose a commercial AWS region and a compatible x86-64 EC2 instance size. The default is a Nitro-based `t3.small`. The controller reads the guest's first SSH host key from EC2 console output over the authenticated AWS API.
+5. To manage public DNS in Route 53, enable **Custom-domain DNS** on the connection. Allow `route53:ListHostedZonesByName`, plus `route53:ListResourceRecordSets` and `route53:ChangeResourceRecordSets` on the chosen hosted zones. DNS is optional. OpenShip preserves other values at the same record name.
+
+### Custom domains on AWS managed deployments
+
+Static sites and Node.js or Next.js apps deployed to Lambda receive a CloudFront HTTPS address. In **Routing**, select a DNS provider to pick one of your domains, or choose **Manual DNS setup** to enter a hostname. For a live project, open **Domains & Routes → Add domain**. You can add a hostname there without rebuilding the app.
+
+With a DNS provider selected in the wizard, OpenShip handles certificate validation records and routing for the chosen hostname. For manual setup, OpenShip looks for an issued AWS Certificate Manager certificate in **US East (N. Virginia, us-east-1)** that covers the new hostname and the distribution’s existing aliases. If a certificate is missing, the CloudFront address stays available. Request and validate the certificate, then attach the hostname from **Domains & Routes**. [CloudFront certificate requirements](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cnames-and-https-requirements.html)
+
+On an existing distribution, the release can go live while AWS verifies a new hostname. Follow its progress in **Domains & Routes**. OpenShip keeps the current production link until CloudFront activates the hostname and the connected DNS provider confirms the traffic record. If setup fails, use **Retry routing** to retry the unfinished domains without rebuilding the app.
+
+If a deployment mixes automatic and manual DNS, open **DNS records** for each manual hostname. Add any certificate validation CNAME shown there with proxying off, and leave it in place for renewals. Once CloudFront activates the hostname, add the separate traffic record at your DNS provider or choose **Create DNS record** if your connected zone supports it. For a root domain, use an alias or a flattened CNAME.
+
+## Microsoft Azure
+
+Select **Microsoft Azure → Add account → Copy command and open Cloud Shell**. Paste the command in Bash in the intended subscription and press Enter. It uses the only available resource group or lets you choose from the list when there are several. If Azure cannot list groups, enter the group name. By default the command grants the new service principal **Owner** on the current subscription. The selected group is the destination for VM deployments. Turn off **Azure subscription Owner** before copying the command to grant **Contributor** on that group instead. Paste the generated JSON into **Credentials** and select **Verify and connect**. The JSON contains the new client secret. Each run creates a new identity. Connecting an account and creating a billable VM are separate actions. [Azure role assignment scopes](https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments).
+
+To use an existing service principal, choose **Enter credentials manually**.
+
+1. Create a resource group for these destinations. Register the Compute and Network resource providers in the subscription. Create an Entra application and service principal. Enter the tenant ID, subscription ID, resource group, application ID and client secret in OpenShip.
+2. For full access, assign Owner on the subscription. For limited access, turn off **Azure subscription Owner** and assign Contributor on the selected resource group. The principal needs to read the group, manage deployment stacks and ARM deployments, and manage their VMs, disks, VM run commands, virtual networks, interfaces, security groups and public IP addresses. Contributor scoped to a dedicated group supports this flow. OpenShip uses deployment stacks with deny settings disabled and retains the resource group when removing a destination. [Azure deployment stacks and permissions](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deployment-stacks).
+3. Choose a supported Azure region and x86-64 VM size. OpenShip reads the SSH host key through an authenticated Azure run command.
+4. To manage Azure DNS, enable **Custom-domain DNS** and grant DNS write access on the public DNS zones in the selected group. DNS record changes use the record set's current ETag to detect concurrent edits.
+
+## Google Cloud
+
+Select **Google Cloud → Add account → Copy command and open Cloud Shell**. Check that Cloud Shell is in the project you want to connect, paste the command and press Enter. If no project is active, enter its project ID when prompted. The command enables the required APIs, creates a dedicated service account, and grants it **Owner** on that project by default. Turn off **Google Cloud project Owner** before copying the command to grant **Compute Admin** instead. Wait for the **Google Cloud credentials** heading, copy the single private JSON line into **Credentials** in OpenShip, and select **Verify and connect**.
+
+Each successful run creates a separate service account and key. If Google is still applying access, retry verification with the JSON you already have. For an existing service account, **Manual entry** accepts the target project ID and an approved service account JSON key. The project must have the Compute Engine API enabled. Managed VM creation requires a project that permits SSH keys. OpenShip checks project OS Login settings before provisioning. [Project IAM roles and service account ownership](https://docs.cloud.google.com/resource-manager/reference/rest/v1/projects/setIamPolicy) · [Compute Engine IAM roles](https://docs.cloud.google.com/compute/docs/access/iam)
+
+Choose a region and an available E2, N1, N2 or N2D size. OpenShip creates an Ubuntu VM with a balanced persistent boot disk, a dedicated network and a reserved external IPv4 address. Review links to the Google Cloud Pricing Calculator. Stopping the VM retains its disk and reserved address. Deleting it through OpenShip releases both along with its managed networking.
+
+## Connect an existing VM
+
+After verification, OpenShip shows existing Linux VMs as cards with their names, regions and sizes. If the first inventory read finds no VMs, **Create a VM** opens automatically. You can switch between the two options or choose a different account from the menu in the header. AWS lists EC2 instances in the selected region. Azure lists Linux VMs in the connected resource group. Google Cloud shows instances from the selected region. Select a machine to open the normal SSH form, review its address and login user, and supply an SSH credential. A private address must be reachable from the OpenShip controller. Saving continues to the usual server component setup. The VM, its disk and its provider networking stay under your account’s management.
+
+AWS inventory requires direct `ec2:DescribeInstances` access. If you connected the account with an older OpenShip CloudShell command, rerun the current command in the same account to update the existing access stack. For a manually managed role, grant that read permission on `*`.
+
+## Create a VM
+
+1. Enter a name and region in **Server details**.
+2. In **Resources**, open **Machine size** to compare regional sizes. Filter by workload or search by SKU, CPU count, or memory. Select **Choose size**, then set the root disk capacity. AWS uses `ec2:DescribeInstanceTypes`. If the role lacks this read permission, OpenShip reads AWS’s public regional catalog. Azure reads the subscription’s Compute SKU catalog. Google Cloud reads machine types from the zones in the selected region. If a catalog request fails, you can retry or enter a custom SKU. The provider checks availability when you provision.
+3. In **Review**, check your account, region, size and disk. For AWS and Azure, OpenShip shows the estimated monthly cost for 720 hours at public Linux on-demand rates in USD, including the boot disk and one public IPv4 address. Usage charges, discounts and taxes can change the bill. If pricing is unavailable, you can retry the estimate. Select **Create a VM** to provision in your account.
+
+## Deploy and manage workloads
+
+Once Linux starts and OpenShip verifies SSH, the new VM appears in **Servers**. OpenShip opens the standard server setup. Choose **Automatic Setup** to check and install missing deployment requirements, or **Skip for Now** to configure the server later.
+
+After setup, select the server by name in a project deployment. Repository apps, images, Compose services, volumes, Edge, custom domains, backups and monitoring use the same controls as other SSH servers. Use the existing project or cluster scaling workflow for replicas. Changing the VM size on its **Cloud providers** resource page changes its capacity and can interrupt workloads.
+
+To scale across machines, create the destinations, then open **Servers → Networking** and connect them with a private network. For a WireGuard overlay, allow the selected UDP port from each peer’s public IP on the other destination. Create a cluster from those hosts, prepare its runtime, and select it in the project’s scaling settings. On OpenShip Cloud the cluster can contain ready provider VMs owned by the current organization.
+
+The managed firewall allows HTTP and HTTPS to the public Edge. SSH is limited to the controller's public outbound IPv4 address. For a NAT gateway or a controller with multiple interfaces, set `OPENSHIP_COMPUTE_MANAGEMENT_IP` to the actual egress address. Use the destination’s management-address refresh after an egress change. Add a TCP or UDP port and source network only when a workload needs a direct listener. Provider quotas and regional restrictions can still apply, including outbound SMTP limits.
+
+Use **Retry** after correcting a failed operation. OpenShip resumes against the original destination. Move workloads, back up persistent data and detach domain bindings before removal. Removing a VM destroys its provider resources, including the root disk. Keep the provider connection available until removal finishes. To recover management of these provider resources on a replacement controller, restore the original control-plane database and its encryption configuration. Instance JSON exports omit provider provisioning ownership and pending operations.
+
+## Cloudflare Workers and static sites
+
+Open **Settings → Integrations → Cloudflare**. Choose **Add account → Cloudflare Workers** to connect an account for Workers, or **DNS** to manage DNS records. Open its account resources and choose **Manage Workers**.
+
+1. Select a Cloudflare account with a configured `workers.dev` subdomain. Enter the account ID and an account-scoped API token with Workers Scripts Write. The same permission covers attaching Workers custom domains for zones in the account. [Cloudflare Workers API permissions](https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/update/).
+2. Create a Workers destination. Publish a bundled JavaScript module, a directory of static assets, or both. The upload limit is 3 MB and 512 assets per publication. Modules can use the `ASSETS` binding when assets are included. OpenShip returns the published `workers.dev` address. [Cloudflare static asset uploads](https://developers.cloudflare.com/workers/static-assets/direct-upload/).
+3. To attach a custom hostname, enter the hostname and its Cloudflare zone ID on the destination. Detach hostnames before removing the Worker.
+
+Workers run Cloudflare-compatible JavaScript and serve static files. For Docker, Compose, persistent disks, background processes and VM-level management, choose a server from a connected VM provider.
+
+## Cloud account resources and bills
+
+Open **Infrastructure → Cloud providers**, choose a provider, and select a connection to see its registered servers, Workers and provisioning history. A VM created by OpenShip can be deleted from its server menu or its account resource page. Confirm its name after moving workloads. Its disk and managed public IP are removed with the VM. The deploy target retires immediately and the resource stays in the account until the provider confirms deletion. If cleanup fails, correct the reported issue and retry on the same resource. Disconnecting a server discovered in an existing provider account leaves the VM in that account.
+
+## Connected provider billing
+
+Open **Billing → Connected providers**, select an account, and choose the current month or one of the previous twelve months. An administrator can enable **Provider billing** in the connection settings and select **Check access and import**. Opening a saved report makes no new billing request to the provider.
+
+Reports include activity outside OpenShip in the selected account or scope. **Overview** separates currencies and shows daily charges and service costs when available. **Usage** groups quantities by service and unit. **Invoices** lists statement references and available totals. Select **Open provider billing** for original documents.
+
+| Provider | Access and coverage |
+| --- | --- |
+| AWS | Grant `ce:GetCostAndUsage` for [cost and usage data](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_GetCostAndUsage.html) and `invoicing:ListInvoiceSummaries` for [invoices](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_invoicing_ListInvoiceSummaries.html). Imports include only invoices attributable solely to the connected account. Review consolidated invoices in AWS. [Cost Explorer requests can incur charges](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/). |
+| Azure | Choose a resource group or the subscription. Grant [Cost Management access](https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/assign-access-acm-data) at that scope. Subscription invoices need separate billing access and depend on the billing agreement. The subscription total already includes its resource groups. |
+| Cloudflare | Supply the account ID and a token with Billing Read. [Metered costs](https://developers.cloudflare.com/api/billing/usage/methods/get-v1/) cover supported usage only. Fixed fees can appear on the invoice. [Account history](https://developers.cloudflare.com/api/accounts/billing/history/methods/list/) shows charges, credits and invoice references separately. |
+| DigitalOcean | Use a team token with [account:read](https://docs.digitalocean.com/reference/api/reference/account/) and [billing:read](https://docs.digitalocean.com/reference/api/reference/billing/). Current-month estimates use the invoice preview when there is no issued invoice. Usage comes from invoice line items. |
+| Google Cloud and Oblien | Open the provider billing portal from the account. |
+
+Cloudflare and DigitalOcean DNS OAuth connections open the provider portal. For imports, add a token connection with billing access. You can turn off DNS access for a billing-only token.
+
+Select **Refresh report** to check access again. A failed section keeps its last successful values and shows their original date. The current month can change. Disconnecting a credential stops new imports through it and leaves its saved reports in the workspace.

@@ -19,7 +19,7 @@ import { routeIssuesWarning } from "@repo/platform/engine/modules/deployments/de
  * Two halves, both pinned: the server SAYS when it is holding a decision, and the client believes
  * only that.
  */
-const pipeline = readFileSync(new URL("../../../../../packages/platform/src/engine/modules/deployments/build-pipeline.ts", import.meta.url), "utf8");
+const pipeline = readFileSync(new URL("../../../../../packages/platform/src/engine/modules/deployments/runtime-release/deploy.ts", import.meta.url), "utf8");
 const lifecycle = readFileSync(new URL("../../../../../packages/platform/src/engine/modules/deployments/deployment-lifecycle.ts", import.meta.url), "utf8");
 const deploymentService = readFileSync(new URL("../../../../../packages/platform/src/engine/modules/deployments/deployment.service.ts", import.meta.url), "utf8");
 

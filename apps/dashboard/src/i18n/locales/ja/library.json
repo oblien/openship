@@ -171,6 +171,10 @@
     }
   },
   "sidebar": {
+    "selfHosted": "セルフホスト",
+    "customGit": "カスタム Git",
+    "importClone": "クローンしたフォルダーをインポート",
+    "giteaSetup": "HTTPS アドレスとアクセストークンを使って Gitea サーバーを接続します。",
     "overview": "概要",
     "total": "合計",
     "public": "公開",

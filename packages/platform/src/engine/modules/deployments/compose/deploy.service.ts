@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { activeServiceSecrets, type RuntimeSecrets } from "../../external-secrets/runtime";
 import { serviceRuntimeCommand } from "../../services/service-runtime-command";
 /**
  * Compose deploy service - deploys multi-service projects.
@@ -260,6 +262,8 @@ export interface ComposeDeployResult {
    *  optional — a routing failure never fails a compose deploy). Surfaced as the
    *  project "routing action required" signal. Empty/absent = all routes OK. */
   routeWarnings?: string[];
+  /** Hosts actually registered by this rollout, for deferred DNS cutover. */
+  routedHostnames?: string[];
   /**
    * Domains that ARE routed but hold no certificate — `registerRoute` succeeds
    * without one (the edge keeps a bootstrap self-signed cert on :443), so these
@@ -887,6 +891,7 @@ async function prepareServiceRoutes(opts: {
 }
 
 export interface ComposeDeployOptions {
+  runtimeSecrets?: RuntimeSecrets;
   builtImages?: Map<string, string>;
   imagePreparation?: ComposeImagePreparation;
   /** Internal strict-refresh proof; image reuse does not need a build machine. */
@@ -1327,7 +1332,7 @@ async function deployComposeServicesCore(
 
   // Service-scoped rows are loaded separately below and must not leak into the
   // project layer or another service.
-  const projectEnvMap = await repos.project.getEnvMap(project.id, dep.environment, null);
+  const projectEnvMap = await repos.project.getEnvMap(project.id, dep.environment, null, "runtime");
   const decryptedProjectEnv = decryptEnvMap(projectEnvMap, (key) => {
     logger.log(`Warning: failed to decrypt project env var "${key}", skipping.\n`, "warn");
   });
@@ -1676,6 +1681,9 @@ async function deployComposeServicesCore(
     // guards against from the other direction.
     if (replaysFrozenDeployment(dep)) return false;
     if (opts?.targetServiceIds && !opts.keepUnchanged) return false; // explicit refresh targets recreate
+    const previousPins = carryAnchorDep?.externalSecretPins?.filter(pin => pin.consumerId === svc.id) ?? [];
+    const nextPins = dep.externalSecretPins?.filter(pin => pin.consumerId === svc.id) ?? [];
+    if (!isDeepStrictEqual(previousPins, nextPins)) return false;
     if (!carryAnchor) return false; // never deployed → deploy it
     if (previousReplicas !== nextReplicas) return false; // Replica settings are project-level, not service edits.
     if (svc.build || !svc.image) return false; // must be image-only (external); buildables always rebuild
@@ -1835,6 +1843,7 @@ async function deployComposeServicesCore(
    * the per-domain failures the pipeline DOES report while its other routes land.
    */
   const registeredRoutes: PlannedRouteDomain[] = [];
+  const routedHostnames = new Set<string>();
   const verificationUrls = new Set<string>();
   const unavailableServiceNames = new Set<string>();
   const dependencyChecks = new Map<string, Promise<void>>();
@@ -1902,10 +1911,17 @@ async function deployComposeServicesCore(
     const cached = resolvedEnvironmentByServiceId.get(service.id);
     if (cached) return cached;
 
+    // A non-strict partial deploy may have to revive a missing sibling. That
+    // container belongs to its carried release and must get that release's pins.
+    const revivingSibling = opts?.targetServiceIds && !opts.targetServiceIds.has(service.id);
+    const runtimeSecrets = revivingSibling ? await activeServiceSecrets(dep, service) : opts?.runtimeSecrets;
+    if (revivingSibling && runtimeSecrets) logger.protectSecrets(runtimeSecrets.values());
+
     const layered = await loadServiceDeployEnvironment({
       projectId: project.id,
       dep,
       service,
+      runtimeSecrets,
       projectEnv: decryptedProjectEnv,
       frozenEnv: depEnv,
       logger,
@@ -1932,7 +1948,7 @@ async function deployComposeServicesCore(
       );
     }
 
-    const { env: mergedEnv, unresolved: unresolvedEnvUrls } = resolveEnvPublicUrls(
+    const { env: templatedEnv, unresolved: unresolvedEnvUrls } = resolveEnvPublicUrls(
       layered.env,
       urlForPublicUrlToken,
     );
@@ -1947,6 +1963,7 @@ async function deployComposeServicesCore(
       );
     }
 
+    const mergedEnv = runtimeSecrets?.materialize(templatedEnv) ?? templatedEnv;
     assertSecurityUpdateEnvironment(project.id, securitySnapshot?.securityApproval, service, mergedEnv);
     const resolved = {
       mergedEnv,
@@ -3093,6 +3110,7 @@ async function deployComposeServicesCore(
             // Past the register: this route really is on the edge, so the TLS audit
             // and the output audit may both ask about it.
             registeredRoutes.push(route);
+            routedHostnames.add(route.hostname);
             staticAuditRoutes.push({
               targetPath: route.targetPath ?? "/",
               hostname: route.hostname,
@@ -3622,7 +3640,9 @@ async function deployComposeServicesCore(
             config: serviceDeployConfig,
             previousContainerId: previous?.containerId ?? undefined,
             domains: routeDomains,
-            routing: routeDomains.length ? createProjectRouteRegistrar(project, routeContext?.routing) : undefined,
+            routing: routeDomains.length
+              ? createProjectRouteRegistrar(project, routeContext?.routing, hostname => routedHostnames.add(hostname))
+              : undefined,
             ssl: routeDomains.length ? routeContext?.trackedSsl : undefined,
             routeOptions: routeDomains.length ? routeContext?.routeOptions : undefined,
             signal: opts?.signal,
@@ -4574,6 +4594,7 @@ async function deployComposeServicesCore(
             `(port ${route.targetPort}, matched by ${resolved.owner.via}).\n`,
         );
         registeredRoutes.push(route);
+        routedHostnames.add(route.hostname);
         // A free *.opsh.io hostname resolves ONLY through Openship Cloud's edge, so the
         // local vhost above is half of it — the same pairing the per-service loop does
         // for its own free routes. Without this the project's free URL would have a
@@ -4729,6 +4750,7 @@ async function deployComposeServicesCore(
           ...(r.trailingSlash === undefined ? {} : { trailingSlash: r.trailingSlash }),
           ...(routeContext.proxy ? { proxy: routeContext.proxy } : {}),
         });
+        routedHostnames.add(r.hostname);
         logger.log(
           `Composed single domain ${r.hostname}: frontend at "/", backend proxied per vercel.json.\n`,
         );
@@ -4766,6 +4788,7 @@ async function deployComposeServicesCore(
           ...(proxyLocations.length ? { proxyLocations } : {}),
           ...(routeContext.proxy ? { proxy: routeContext.proxy } : {}),
         });
+        routedHostnames.add(reg.hostname);
         logger.log(
           `Composed path-routed domain ${reg.hostname}: ${reg.proxyLocations?.length ?? 0} extra path location(s).\n`,
         );
@@ -5032,6 +5055,9 @@ async function deployComposeServicesCore(
     primaryContainerId,
     warning,
     ...(composeRouteWarnings.length ? { routeWarnings: composeRouteWarnings } : {}),
+    ...(!composeRouteWarnings.length && !failed.length && {
+      routedHostnames: [...routedHostnames],
+    }),
     ...(tlsPendingDomains.length ? { tlsPendingDomains } : {}),
     // `skipNotice` before the generic: when a scoped deploy named no enabled service, every
     // service is out of scope and nothing failed — so "No services deployed successfully"

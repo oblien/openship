@@ -1177,6 +1177,7 @@ it("creates an OpenShip domain API key and copies its masked secret once", async
     const request = String(copy.mock.calls.at(-1)?.[0]);
     expect(request).toMatch(/^curl https:\/\/api\.cloud\.example\.test\/api\/mail\/send /);
     expect(request).toContain("hello@notify.test");
+    expect(request).toContain('"fromName": "Acme"');
     expect(request).toContain("$OPENSHIP_MAIL_API_KEY");
     expect(request).not.toContain(credential.key);
     await act(async () => buttonNamed("Create API key").click());

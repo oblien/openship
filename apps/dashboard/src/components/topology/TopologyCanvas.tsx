@@ -1,5 +1,7 @@
 "use client";
 
+import type { TopologyRelation } from "./model";
+import { AppLogo } from "@/components/AppLogo";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { TopologyNodeCard } from "@repo/ui/topology-node";
 
@@ -29,6 +31,7 @@ import { ResourceIcon } from "@/components/scale/ResourceIcon";
 import { TrafficEdge, type ScaleFlowEdge } from "@/components/scale/TrafficEdge";
 import { ServiceIcon } from "@/components/services/ServiceIcon";
 import {
+  deliveryPresentation,
   topologyPositions,
   DEFAULT_TOPOLOGY_NODE_LAYOUT,
   type TopologyNodeLayout,
@@ -44,7 +47,8 @@ import "./topology.css";
 export type TopologySelection = { kind: "node" | "edge"; id: string } | null;
 /** An optional selection action for unsaved resources, such as an import scan. */
 export interface TopologyNodeAction {
-  kind?: "select" | "open";
+  /** Preview nodes open details on selection without a separate action row. */
+  kind?: "select" | "open" | "preview";
   label: string;
   ariaLabel: string;
   selected: boolean;
@@ -69,11 +73,16 @@ const stateLabels: Record<TopologyState, string> = {
   unknown: "Status unavailable",
   disabled: "Disabled",
   configured: "Configured",
+  restricted: "IAM restricted",
   pending: "Pending",
   succeeded: "Succeeded",
   cancelled: "Cancelled",
   skipped: "Skipped",
 };
+
+function inspectableRelation(relation?: TopologyRelation) {
+  return !relation?.readOnly || relation.scope === "delivery";
+}
 
 export function TopologyResourceIcon({
   resource,
@@ -82,6 +91,10 @@ export function TopologyResourceIcon({
   resource: TopologyResource;
   className?: string;
 }) {
+  const logo = resource.deliveryService && deliveryPresentation[resource.deliveryService].logo;
+  if (logo) {
+    return <AppLogo src={`/provider-logos/${logo}.svg`} className={className} icon="globe" />;
+  }
   if (resource.service || resource.kind === "service")
     return (
       <ServiceIcon
@@ -89,6 +102,7 @@ export function TopologyResourceIcon({
         className={className}
       />
     );
+  if (resource.deliveryService === "external") return <UiIcon name="database" className={className} />;
   if (resource.volume) return <UiIcon name="hard-drive" className={className} />;
   if (resource.role)
     return (
@@ -190,12 +204,13 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
     !resource.replicaStatus &&
     resource.state !== "disabled" &&
     resource.version;
+  const preview = action?.kind === "preview";
   return (
     <TopologyNodeCard
-      name={resource.name}
-      description={resource.description}
+      name={preview ? action.label : resource.name}
+      description={preview ? action.hint ?? resource.description : resource.description}
       icon={<TopologyResourceIcon resource={resource} />}
-      className={`scale-resource-tone w-[250px] ${action?.selected ? `border ${optionCardSurface(true)}` : ""}`}
+      className={`scale-resource-tone ${preview ? "topology-preview-node w-full" : "w-[250px]"} ${action?.selected ? `border ${optionCardSurface(true)}` : ""}`}
       data-kind={resource.tone}
       data-pending={resource.pending}
       data-picked={action?.selected || undefined}
@@ -221,7 +236,7 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
           )}
         </div>
       )}
-      {action?.readOnly ? (
+      {preview ? null : action?.readOnly ? (
         <div className="px-4 pb-3 text-xs topology-status" data-state={resource.state}>
           {action.statusLabel}
         </div>
@@ -245,7 +260,7 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
                   ? `View instances of ${resource.name}`
                   : resource.role
                     ? `Inspect role ${resource.name}`
-                    : resource.clusterPod
+                    : resource.clusterPod || resource.deliveryService
                       ? `Inspect ${resource.name}`
                       : `Configure ${resource.name}`
             }
@@ -266,7 +281,7 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
                         ? "View traffic"
                         : resource.kind === "linked"
                           ? "View connection"
-                          : "Configuration"}
+                          : resource.deliveryService ? "View details" : "Configuration"}
             </span>
             <span className="flex shrink-0 items-center gap-2">
               {applicationRelease ? (
@@ -404,6 +419,8 @@ interface TopologyCanvasProps {
   ariaLabel?: string;
   nodeDescription?: string;
   arrangeLabel?: string;
+  /** Crowded embedded graphs can show connection labels only on selection. */
+  showEdgeLabels?: boolean;
 }
 
 function Canvas({
@@ -421,6 +438,7 @@ function Canvas({
   ariaLabel = "Project topology",
   nodeDescription,
   arrangeLabel = "Arrange services",
+  showEdgeLabels = true,
 }: TopologyCanvasProps) {
   const fitOptions = nodeActions ? selectionFitViewOptions : fitViewOptions;
   const positions = useMemo(() => topologyPositions(graph, nodeLayout), [graph, nodeLayout]);
@@ -519,18 +537,21 @@ function Canvas({
         target: relation.target,
         sourceHandle: relation.sourceHandle,
         targetHandle: relation.targetHandle,
-        focusable: !relation.readOnly,
+        focusable: inspectableRelation(relation),
         type: "traffic",
+        className: selection?.kind === "node" && nodeActions?.[selection.id]?.kind === "preview"
+          && (relation.source === selection.id || relation.target === selection.id)
+          ? "topology-related" : undefined,
         selected: selection?.kind === "edge" && selection.id === relation.id,
         data: {
           label: relation.label,
-          showLabel: relation.kind === "binding",
+          showLabel: showEdgeLabels && (relation.kind === "binding" || relation.scope === "delivery"),
           enabled: !relation.pending && relation.enabled !== false,
           targetGutter: relation.targetGutter,
         },
         ariaLabel: `${relation.kind}: ${relation.label || relation.description}`,
       })),
-    [graph.edges, selection],
+    [graph.edges, selection, nodeActions, showEdgeLabels],
   );
 
   return (
@@ -546,7 +567,7 @@ function Canvas({
         if (!id || nodeActions?.[id]?.disabled || nodeActions?.[id]?.readOnly) return;
         if (
           target.classList.contains("react-flow__edge") &&
-          graph.edges.find((edge) => edge.id === id)?.readOnly
+          !inspectableRelation(graph.edges.find((edge) => edge.id === id))
         )
           return;
         event.preventDefault();
@@ -572,7 +593,7 @@ function Canvas({
           onSelect({ kind: "node", id: node.id });
         }}
         onEdgeClick={(event, edge) => {
-          if (graph.edges.find((relation) => relation.id === edge.id)?.readOnly) return;
+          if (!inspectableRelation(graph.edges.find((relation) => relation.id === edge.id))) return;
           (event.currentTarget as SVGElement).focus({ preventScroll: true });
           onSelect({ kind: "edge", id: edge.id });
         }}

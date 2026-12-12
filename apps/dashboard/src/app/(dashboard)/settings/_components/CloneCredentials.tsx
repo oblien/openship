@@ -1,5 +1,7 @@
 "use client";
 
+import { FormSkeleton } from "@/components/ui/Skeleton";
+
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -160,10 +162,7 @@ function CloneCredentialEditor() {
   return (
     <>
       {loading ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground py-2">
-          <UiIcon name="spinner" className="size-4 animate-spin" />
-          {copy.loading}
-        </div>
+        <FormSkeleton label={copy.loading} />
       ) : (
         <div className="space-y-5">
           {!state?.hasToken || editing ? (

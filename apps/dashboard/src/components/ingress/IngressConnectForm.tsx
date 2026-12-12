@@ -1,4 +1,6 @@
 "use client";
+import { cloudflareDnsEnabled } from "@repo/core";
+import { SkeletonList } from "@/components/ui/Skeleton";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { useCallback, useEffect, useId, useState } from "react";
 import type { IngressConnectInput } from "@repo/contracts";
@@ -9,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Switch } from "@/components/ui/Switch";
 import { CredentialForm } from "@/components/credentials/CredentialForm";
+import { accountOption } from "@/components/credentials/AccountIdentity";
 import { credentialsApi } from "@/lib/api/credentials";
 import { ingressApi } from "@/lib/api/ingress";
 import { useScopedResource, useScopedMutation } from "@/hooks/use-scoped-resource";
@@ -35,7 +38,13 @@ export function IngressConnectForm({
   const held = useScopedResource(
     useCallback(async () => {
       const [p, c] = await Promise.all([credentialsApi.providers(), credentialsApi.list()]);
-      return { providers: p.data, credentials: c.data.filter((c) => c.provider === "cloudflare") };
+      return {
+        providers: p.data,
+        credentials: c.data.filter(
+          (c) =>
+            c.provider === "cloudflare" && cloudflareDnsEnabled(c.publicFields),
+        ),
+      };
     }, []),
   );
   const [newCredential, setNewCredential] = useState(false),
@@ -162,7 +171,7 @@ export function IngressConnectForm({
         </div>
       ) : newCredential && provider ? (
         <CredentialForm
-          provider={provider}
+          provider={{ ...provider, authorization: undefined }}
           existing={held.data?.credentials.find((c) => c.id === editingCredential)}
           onBusyChange={setCredentialBusy}
           onCancel={() => setNewCredential(false)}
@@ -191,9 +200,8 @@ export function IngressConnectForm({
                 setPolicyId("");
               }}
               options={(held.data?.credentials ?? []).map((c) => ({
-                value: c.id,
-                label: c.name,
-                description: c.status === "invalid" ? copy.reconnect : undefined,
+                ...accountOption(c),
+                ...(c.status === "invalid" && { description: copy.reconnect }),
               }))}
               placeholder={copy.choose}
               footerAction={
@@ -262,10 +270,7 @@ export function IngressConnectForm({
                   </Button>
                 </p>
               ) : discovery.loading ? (
-                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Icon name="spinner" className="size-4 animate-spin" />
-                  {copy.loading}
-                </p>
+                <SkeletonList label={copy.loading} count={2} />
               ) : (
                 accountId && (
                   <>

@@ -1,7 +1,8 @@
-import { eq, and, inArray, isNull, sql } from "drizzle-orm";
-import { AppError } from "@repo/core";
-import type { Database } from "../client";
-import { servers, serviceIncident } from "../schema";
+import { eq, and, or, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { AppError, VM_COMPUTE_PROVIDERS } from "@repo/core";
+import type { Database, DatabaseTransaction } from "../client";
+import { servers, serviceIncident, credential, resourceGrant, computeDestination } from "../schema";
+import { lockOrganizationAdmin } from "./member.repo";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -11,12 +12,46 @@ export type NewServer = typeof servers.$inferInsert;
 
 // ─── Repository ──────────────────────────────────────────────────────────────
 
+export async function insertServer(db: Database | DatabaseTransaction, data: NewServer): Promise<Server> {
+  const [server] = await db.insert(servers).values(data).returning();
+  return server;
+}
+
+/** Remove grants in the same transaction as the host, including its mail-server alias. */
+export async function deleteConnectedServer(tx: DatabaseTransaction, id: string, organizationId?: string) {
+  const [owned] = await tx.select({ id: servers.id }).from(servers)
+    .where(and(eq(servers.id, id), isNull(servers.workspaceId),
+      organizationId ? eq(servers.organizationId, organizationId) : undefined))
+    .for("update");
+  if (!owned) return;
+  // The FK clears serverId on deletion. Resolve incidents while the owner is
+  // known and roll the change back if a dependency prevents removing the server.
+  const now = new Date();
+  await tx.update(serviceIncident)
+    .set({ status: "resolved", resolvedAt: now, lastSeenAt: now, updatedAt: now })
+    .where(and(eq(serviceIncident.serverId, id), eq(serviceIncident.status, "open")));
+  const [removed] = await tx.delete(servers)
+    .where(and(
+      eq(servers.id, id),
+      isNull(servers.workspaceId),
+      organizationId ? eq(servers.organizationId, organizationId) : undefined,
+    ))
+    .returning();
+  if (removed?.organizationId) {
+    await tx.delete(resourceGrant).where(and(
+      eq(resourceGrant.organizationId, removed.organizationId),
+      eq(resourceGrant.resourceId, id),
+      inArray(resourceGrant.resourceType, ["server", "mail_server"]),
+    ));
+  }
+}
+
 export function createServerRepo(db: Database) {
   return {
     /** Connected-host inventory for SSH maintenance and infrastructure jobs. */
     async list(): Promise<ConnectedServer[]> {
       return db.query.servers.findMany({
-        where: and(isNull(servers.workspaceId), eq(servers.purpose, "deployment")),
+        where: and(isNull(servers.workspaceId), isNull(servers.oblienCredentialId), eq(servers.purpose, "deployment")),
         orderBy: (s, { asc }) => [asc(s.createdAt)],
       }) as Promise<ConnectedServer[]>;
     },
@@ -62,11 +97,24 @@ export function createServerRepo(db: Database) {
         where: and(
           eq(servers.organizationId, organizationId),
           eq(servers.purpose, "deployment"),
-          includeManaged ? undefined : isNull(servers.workspaceId),
+          includeManaged ? undefined : and(isNull(servers.workspaceId), isNull(servers.oblienCredentialId)),
         ),
         orderBy: (s, { asc }) => [asc(s.createdAt)],
       });
       return rows as IncludeManaged extends true ? Server[] : ConnectedServer[];
+    },
+
+    /** Local deployment targets attached to a provider account. No SSH secrets or host probes. */
+    listProviderAttachments(organizationId: string) {
+      return db.select({
+        id: servers.id, name: servers.name, sshHost: servers.sshHost,
+        sourceMachine: servers.sourceMachine, oblienCredentialId: servers.oblienCredentialId,
+      }).from(servers)
+        .leftJoin(computeDestination, and(eq(computeDestination.serverId, servers.id), eq(computeDestination.organizationId, servers.organizationId)))
+        .where(and(eq(servers.organizationId, organizationId), eq(servers.purpose, "deployment"),
+          eq(servers.isLocal, false), isNull(servers.workspaceId), isNull(computeDestination.id),
+          or(isNotNull(servers.sourceMachine), isNotNull(servers.oblienCredentialId))))
+        .orderBy(servers.createdAt);
     },
 
     /** Sources live only in the import flow, never in host maintenance or defaults. */
@@ -130,13 +178,68 @@ export function createServerRepo(db: Database) {
       return out;
     },
 
+    /** Registering a provisioned VM transfers its pending Manage slot to its SSH server. */
+    async listManagementSlots(organizationId: string) {
+      return db
+        .select({ id: servers.id, createdAt: servers.createdAt })
+        .from(servers)
+        .where(and(
+          eq(servers.organizationId, organizationId),
+          eq(servers.purpose, "deployment"),
+          eq(servers.isLocal, false),
+          isNull(servers.workspaceId),
+          isNotNull(servers.sshHost),
+        ))
+        .unionAll(
+          db.select({ id: computeDestination.id, createdAt: computeDestination.createdAt })
+            .from(computeDestination)
+            .where(and(
+              eq(computeDestination.organizationId, organizationId),
+              inArray(computeDestination.provider, VM_COMPUTE_PROVIDERS),
+              ne(computeDestination.state, "deleted"),
+              isNull(computeDestination.serverId),
+            )),
+        );
+    },
+
+    async hasOblienBinding(organizationId: string, serverId: string): Promise<boolean> {
+      const [binding] = await db
+        .select({ id: servers.id })
+        .from(servers)
+        .where(and(
+          eq(servers.organizationId, organizationId),
+          eq(servers.id, serverId),
+          isNotNull(servers.oblienCredentialId),
+          isNotNull(servers.oblienVmId),
+        ));
+      return !!binding;
+    },
+
+    async getByOblienCredential(organizationId: string, credentialId: string) {
+      return db.query.servers.findFirst({ where: and(eq(servers.organizationId, organizationId), eq(servers.oblienCredentialId, credentialId)) });
+    },
+
+    async attachOblienVm(organizationId: string, userId: string, credentialId: string, vmId: string, name: string) {
+      return db.transaction(async (tx) => {
+        await lockOrganizationAdmin(tx, organizationId, userId);
+        const [grant] = await tx.select({ fields: credential.publicFields }).from(credential)
+          .where(and(eq(credential.organizationId, organizationId), eq(credential.id, credentialId),
+            eq(credential.provider, "oblien"), eq(credential.status, "active"))).for("share");
+        if (grant?.fields.authorization !== "oauth" || grant.fields.vmId !== vmId)
+          throw new AppError("Reconnect this VM through Oblien.", 409, "CONNECTION_RECONNECT_REQUIRED");
+        const [added] = await tx.insert(servers)
+          .values({ organizationId, oblienCredentialId: credentialId, oblienVmId: vmId, name })
+          .onConflictDoNothing().returning();
+        if (added) return added;
+        const existing = await tx.query.servers.findFirst({ where: and(eq(servers.organizationId, organizationId),
+          eq(servers.oblienVmId, vmId), eq(servers.oblienCredentialId, credentialId)) });
+        if (!existing) throw new AppError("This VM is already attached.", 409, "SERVER_ALREADY_CONNECTED");
+        return existing;
+      });
+    },
     /** Create a new server */
     async create(data: Omit<NewServer, "createdAt" | "updatedAt">): Promise<Server> {
-      const [row] = await db
-        .insert(servers)
-        .values(data)
-        .returning();
-      return row;
+      return insertServer(db, data);
     },
 
     /** Only write a renewed credential if this row still belongs to the same SSH destination. */
@@ -173,13 +276,7 @@ export function createServerRepo(db: Database) {
         if (!server) return;
         if (server.workspaceId) throw new AppError(
           "Delete this managed host through its Cloud workspace", 409, "MANAGED_SERVER_LIFECYCLE_REQUIRED");
-        // The FK clears serverId on deletion. Resolve incidents while the owner is
-        // known and roll the change back if a dependency prevents removing the server.
-        const now = new Date();
-        await tx.update(serviceIncident)
-          .set({ status: "resolved", resolvedAt: now, lastSeenAt: now, updatedAt: now })
-          .where(and(eq(serviceIncident.serverId, id), eq(serviceIncident.status, "open")));
-        await tx.delete(servers).where(eq(servers.id, id));
+        await deleteConnectedServer(tx, id);
       });
     },
   };

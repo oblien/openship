@@ -20,7 +20,7 @@ export function ManagementServers({
   const copy = t.billing.managementDetail;
   const inventory = useServerDestinations();
   const rows = (inventory.data?.servers ?? []).filter(
-    (server) => !server.managed && !server.isLocal && server.purpose !== "migration_source",
+    (server) => !server.managed && !server.isLocal && server.connection !== "oblien" && server.purpose !== "migration_source",
   );
   const loading = inventory.loading;
   const error = inventory.error;

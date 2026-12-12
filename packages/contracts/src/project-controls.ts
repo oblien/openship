@@ -1,3 +1,4 @@
+import { EnvPhaseSchema } from "./environment-scope";
 import { Type, type Static } from "@sinclair/typebox";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
@@ -20,6 +21,7 @@ import {
 import { AppError } from "@repo/core";
 import { ProjectSchema } from "./projects";
 import { EnvRevealKeysSchema } from "./env-reveal";
+import { ExternalSecretSchemas, ExternalSecretRefSchema } from "./external-secrets";
 import { EnvironmentScopeSchema } from "./environment-scope";
 import type { ResourceOperationSchema, ResourceOperations } from "./resource-operations";
 import { ProjectIntegrationSchemas } from "./project-integrations";
@@ -54,6 +56,8 @@ export const ProjectEnvironmentSchema = Type.Object({
 });
 export type ProjectEnvironment = Static<typeof ProjectEnvironmentSchema>;
 export const EnvironmentVariableSchema = Type.Object({
+  phase: Type.Optional(EnvPhaseSchema),
+  externalSecret: Type.Optional(ExternalSecretRefSchema),
   id: Type.String({ minLength: 1 }),
   key: Type.String(),
   value: Type.String(),
@@ -329,6 +333,7 @@ export const ProjectDriftSchema = Type.Union([
 ]);
 
 export const ProjectControlSchemas = {
+  ...ExternalSecretSchemas,
   ...ProjectDatabaseSchemas,
   ...ProjectVolumeSchemas,
   ...AppProjectSchemas,

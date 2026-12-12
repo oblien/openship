@@ -7,6 +7,7 @@ import { DEFAULT_CONFIG, INITIAL_STATE, createPublicEndpoint, normalizeComposeSe
 import { decodeSlug, encodeProjectSlug } from "@/utils/repoSlug";
 import { DeploymentActions, DeploymentConfigurationAction } from "./DeploymentActions";
 import { DeploymentHeader } from "./DeploymentHeader";
+import DeploymentDetails from "./DeploymentDetails";
 import { getDeploymentSites } from "./deployment-sites";
 
 const mocks = vi.hoisted(() => ({ push: vi.fn(), invalidate: vi.fn(), stop: vi.fn(), baseDomain: "apps.example.test", scopeReady: true }));
@@ -64,6 +65,17 @@ function compose() {
 }
 
 describe("deployment destinations", () => {
+  it("offers Stop during an AWS build and Open project once AWS publication starts", async () => {
+    deployment.config.deployTarget = "aws";
+    deployment.deploymentStatus = "building";
+    await render();
+    expect(button(copy.stopDeployment)).toBeDefined();
+    deployment.deploymentStatus = "deploying";
+    await render();
+    expect(button(copy.stopDeployment)).toBeUndefined();
+    expect(button(copy.redeploy)).toBeUndefined();
+    expect(button(copy.openProject)).toBeDefined();
+  });
   it.each(["fixture", "release"])("reopens configuration by project for a %s source", async (provider) => {
     Object.assign(deployment.config, { gitProvider: provider, owner: "group/team", repo: "app" });
     await act(async () => root.render(<DeploymentConfigurationAction />));
@@ -180,6 +192,16 @@ describe("deployment destinations", () => {
     expect(getDeploymentSites(deployment.config, deployment.state.serviceStatuses, mocks.baseDomain).map(site => site.hostname)).toEqual(["www.example.com", "legacy.example.com"]);
   });
 
+  it("opens the published AWS URL and never falls back to a configured server hostname", async () => {
+    deployment.config.deployTarget = "aws";
+    deployment.config.publicEndpoints = [endpoint("old.example.com")];
+    expect(getDeploymentSites(deployment.config, [], mocks.baseDomain)).toEqual([]);
+    deployment.state.publishedUrl = "https://release.cloudfront.net/";
+    await render();
+    expect(host.querySelector('a[href="https://release.cloudfront.net/"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("old.example.com");
+  });
+
   it("does not manufacture a free hostname without a base domain", async () => {
     mocks.baseDomain = "";
     deployment.config.publicEndpoints = [createPublicEndpoint({ domain: "example", domainType: "free" }), endpoint("custom.example.com")];
@@ -287,4 +309,70 @@ describe("shared deployment controls", () => {
     await act(async () => root.render(<DeploymentConfigurationAction />));
     expect(host.querySelector(`a[href^="/deploy/${encodeProjectSlug("project")}"]`)).not.toBeNull();
   });
+});
+
+it("keeps AWS Compose resource details in a keyboard-accessible dialog as the build publishes", async () => {
+  deployment.deploymentStatus = "building";
+  deployment.state.deploymentSuccess = false;
+  deployment.config.deployTarget = "aws";
+  deployment.config.awsRelease = {
+    kind: "compose", credentialId: "private-credential", region: "eu-west-1",
+    compose: { confirmed: true, services: {
+      website: { target: "fargate", port: 3000, path: "/", efs: true },
+      worker: { target: "fargate" },
+      migrate: { target: "job" },
+      orders: { target: "postgres", storageGiB: 30 },
+      cache: { target: "valkey" },
+    } },
+  };
+  await act(async () => root.render(<DeploymentDetails />));
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+  expect(trigger.textContent).toContain("5 services");
+  expect(trigger.textContent).toContain(copy.viewResources);
+  expect(trigger.querySelectorAll("img")).toHaveLength(3);
+  expect(host.textContent).toContain("eu-west-1");
+  expect(host.textContent).toContain(copy.totalTime);
+  expect(host.textContent).not.toContain("30 GiB");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  trigger.focus();
+  await act(async () => trigger.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(document.activeElement).toBe(dialog);
+  expect(dialog.textContent).toContain("ECS Fargate");
+  expect(dialog.textContent).toContain("30 GiB");
+  expect(dialog.textContent).toContain("Shared files");
+  expect(dialog.textContent).toContain("Application Load Balancer");
+  expect(dialog.textContent).not.toContain("private-credential");
+  expect(dialog.querySelector("a")).toBeNull();
+  deployment.state.publishedUrl = "https://app.example.org";
+  await act(async () => root.render(<DeploymentDetails key="published" />));
+  // A different deployment starts with its resource dialog closed.
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const published = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+  published.focus();
+  await act(async () => published.click());
+  const publishedDialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(publishedDialog.querySelector("a")?.href).toBe("https://app.example.org/");
+  await act(async () => {
+    publishedDialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(published);
+});
+
+it("shows each AWS Compose service on the correct host and path after publication", () => {
+  const config = { ...DEFAULT_CONFIG, deployTarget: "aws" as const,
+    awsRelease: { kind: "compose" as const, credentialId: "aws", region: "us-east-1",
+      compose: { confirmed: true, services: {
+        web: { target: "fargate" as const, path: "/", port: 80 },
+        api: { target: "fargate" as const, path: "/v2", port: 4000 },
+        admin: { target: "fargate" as const, path: "/", port: 5000, hostnames: ["admin.example.org", "admin.example.net"] },
+        db: { target: "postgres" as const },
+      } },
+    },
+  };
+  expect(getDeploymentSites(config, [], "test")).toEqual([]);
+  expect(getDeploymentSites(config, [], "test", "https://app.example.org").map(site => site.url)).toEqual([
+    "https://app.example.org/", "https://app.example.org/v2", "https://admin.example.org/", "https://admin.example.net/",
+  ]);
 });

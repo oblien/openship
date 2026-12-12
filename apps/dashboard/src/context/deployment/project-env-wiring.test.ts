@@ -13,10 +13,13 @@ function section(source: string, start: string, end: string): string {
 }
 
 describe("project env persistence wiring", () => {
-  it("persists the env diff before reporting a config-only save as successful", () => {
-    const saveOnly = section(buildSource, "if (saveConfigOnly)", "const isServiceDeployment");
-    const mergeIndex = saveOnly.indexOf("persistProjectEnvDiff");
-    const successIndex = saveOnly.indexOf('showToast("Configuration saved"');
+  it.each([
+    ["project options", "if (saveConfigOnly && !compose", "return projectId;"],
+    ["AWS Compose", "let resolvedEnvPlan = envPlan", "return projectData.project_id;"],
+  ])("persists the env diff before reporting a config-only save as successful for %s", (_, start, end) => {
+    const saveOnly = section(buildSource, start, end);
+    const mergeIndex = saveOnly.indexOf("await persistProjectEnvDiff(");
+    const successIndex = saveOnly.indexOf('showToast("Configuration saved');
 
     expect(mergeIndex).toBeGreaterThan(-1);
     expect(successIndex).toBeGreaterThan(mergeIndex);

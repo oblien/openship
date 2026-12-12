@@ -1,5 +1,6 @@
 import {
   clusterDatabasePodCount,
+  isProviderManagedRelease,
   resolveWorkload,
   type ClusterWorkloadStatus,
   type ClusterWorkloadConfig,
@@ -7,7 +8,7 @@ import {
 } from "@repo/core";
 import type { Service, ServiceContainer } from "@/lib/api/services";
 import type { ProjectConnection } from "@/lib/api/connections";
-import type { ClusterDatabase } from "@repo/contracts";
+import type { DeliveryTopology, ClusterDatabase } from "@repo/contracts";
 import { hasSeparateApplication } from "@/lib/project-application";
 import { runtimeRoleState, type RuntimeRole, type ProjectRuntimeRoles } from "@/lib/runtime-roles";
 export { hasSeparateApplication } from "@/lib/project-application";
@@ -25,7 +26,9 @@ export interface TopologyProject {
   activeDeploymentStatus?: string | null;
   latestDeploymentStatus?: string | null;
   enabled?: boolean | null;
-  deployTarget?: "cloud" | "server" | "local" | "cluster";
+  awsRelease?: unknown;
+  cloudflareRelease?: unknown;
+  deployTarget?: import("@repo/core").DeployTarget;
   clusterId?: string | null;
   clusterConfig?: ClusterWorkloadConfig | null;
   serverName?: string | null;
@@ -46,15 +49,40 @@ export type TopologyState =
   | "failed"
   | "unknown"
   | "disabled"
+  | "restricted"
   | "configured"
   | "pending"
   | "succeeded"
   | "cancelled"
   | "skipped";
 
+type DeliveryService = DeliveryTopology["nodes"][number]["service"] | "oblien";
+
+export const deliveryPresentation: Record<DeliveryService, {
+  logo: string | null;
+  detail: string;
+  tone: "edge" | "service";
+}> = {
+  cloudflare: { logo: "cloudflare", detail: "Proxied hostnames", tone: "edge" },
+  worker: { logo: "cloudflare", detail: "Worker name", tone: "service" },
+  cloudfront: { logo: "aws-cloudfront", detail: "Distribution hostname", tone: "edge" },
+  lambda: { logo: "aws-lambda", detail: "Origin hostname", tone: "service" },
+  s3: { logo: "aws-s3", detail: "Origin hostname", tone: "service" },
+  alb: { logo: "aws-elb", detail: "Application Load Balancer", tone: "edge" },
+  ecs: { logo: "aws-ecs", detail: "ECS on Fargate", tone: "service" },
+  rds: { logo: "aws-rds", detail: "Amazon RDS", tone: "service" },
+  elasticache: { logo: "aws-elasticache", detail: "Amazon ElastiCache", tone: "service" },
+  efs: { logo: "aws-efs", detail: "Elastic File System", tone: "service" },
+  eventbridge: { logo: "aws-eventbridge", detail: "EventBridge schedule", tone: "service" },
+  external: { logo: null, detail: "Existing endpoint", tone: "service" },
+  origin: { logo: null, detail: "Origin hostname", tone: "service" },
+  oblien: { logo: "oblien", detail: "Public routing", tone: "edge" },
+};
+
 export interface TopologyResource {
   id: string;
   kind:
+    | "delivery"
     | "application"
     | "role"
     | "service"
@@ -67,6 +95,7 @@ export interface TopologyResource {
     | "volume"
     | "workflow-job"
     | "workflow-step";
+  deliveryService?: DeliveryService;
   role?: RuntimeRole;
   deploymentId?: string;
   name: string;
@@ -113,7 +142,7 @@ export interface TopologyRelation {
   targetGutter?: number;
   readOnly?: boolean;
   /** A runtime service route is not an editable public domain. */
-  scope?: "instances" | "database" | "storage" | "roles";
+  scope?: "instances" | "database" | "storage" | "roles" | "delivery";
   databaseId?: string;
   volumeName?: string;
   label: string;
@@ -481,14 +510,16 @@ function containerState(
 
 export function buildProjectTopology({
   project,
-  services,
+  services: configuredServices,
   containers,
   connections,
+  delivery,
   cluster,
   roles,
 }: {
   project: TopologyProject;
   services: readonly Service[];
+  delivery?: DeliveryTopology | null;
   /** null means the host query has not succeeded; it does not mean zero instances. */
   containers: readonly ServiceContainer[] | null;
   connections: readonly ProjectConnection[];
@@ -497,9 +528,11 @@ export function buildProjectTopology({
 }): ProjectTopologyGraph {
   const nodes: TopologyResource[] = [];
   const edges: TopologyRelation[] = [];
+  const managed = isProviderManagedRelease(project);
+  const services = managed ? [] : configuredServices;
   const serviceByName = new Map(services.map((service) => [service.name, service]));
   const liveById = new Map(containers?.map((container) => [container.serviceId, container]));
-  const hasPrimaryApplication = hasSeparateApplication(project, services);
+  const hasPrimaryApplication = !managed && hasSeparateApplication(project, services);
   const version = project.activeVersion != null ? `v${project.activeVersion}` : undefined;
 
   if (hasPrimaryApplication) {
@@ -534,7 +567,7 @@ export function buildProjectTopology({
     });
   }
 
-  if (roles?.deploymentId && roles.deploymentId === project.activeDeploymentId) {
+  if (!managed && roles?.deploymentId && roles.deploymentId === project.activeDeploymentId) {
     for (const role of roles.roles) {
       const state = runtimeRoleState(role);
       const id = `role:${project.id}:${role.name}`;
@@ -618,7 +651,8 @@ export function buildProjectTopology({
       id: edgeId,
       kind: "edge",
       projectId: project.id,
-      name: "OpenShip Edge",
+      name: project.deployTarget === "cloud" ? "Oblien Edge" : "OpenShip Edge",
+      ...(project.deployTarget === "cloud" && { deliveryService: "oblien" as const }),
       tone: "edge",
       state: "configured",
       description: "Public routing",
@@ -643,6 +677,28 @@ export function buildProjectTopology({
         label: mainDomains[0]?.domain || project.access?.host || "Public route",
         description: "Public routing for this application.",
       });
+  }
+
+  if (delivery) {
+    const nodeId = (id: string) => id === "server-edge" ? `edge:${project.id}` : `delivery:${project.id}:${id}`;
+    const serverEdge = nodes.find(n => n.id === nodeId("server-edge"));
+    for (const item of delivery.nodes) {
+      if (!managed && !serverEdge) continue;
+      nodes.push({ id: nodeId(item.id), kind: "delivery", projectId: project.id,
+        deliveryService: item.service, name: item.name, description: item.description,
+        state: item.state, tone: deliveryPresentation[item.service].tone,
+        layoutColumn: !managed && item.service === "cloudflare" ? -1 : item.column });
+    }
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    for (const route of delivery.routes) {
+      const source = nodeId(route.source), target = nodeId(route.target);
+      const from = byId.get(source), to = byId.get(target);
+      if (!from || !to) continue;
+      const kind = from.deliveryService === "eventbridge" ? "sequence"
+        : from.deliveryService === "ecs" ? "binding" : "route";
+      edges.push({ id: JSON.stringify([source, target, route.label]), source, target,
+        kind, scope: "delivery", readOnly: true, label: route.label, description: route.label });
+    }
   }
 
   // A project connection injects an ENVIRONMENT-scoped variable. Drawing it to

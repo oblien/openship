@@ -18,7 +18,7 @@ const h = vi.hoisted(() => ({
   checkouts: vi.fn(),
   replace: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: h.replace }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname, useRouter: () => ({ replace: h.replace }) }));
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: { user: { id: h.user }, session: { activeOrganizationId: h.org } } }),
 }));
@@ -144,15 +144,13 @@ it("does not invent a separate purchased subscription for included Basic managem
   expect(h.replace).not.toHaveBeenCalled();
 });
 
-it("replaces the empty billing overview with the plans route, including when only unpaid drafts exist", async () => {
+it("keeps connected provider billing accessible even with only unpaid drafts", async () => {
   h.list.mockResolvedValue({ servers: [space("draft", "Unpaid draft", "free")] });
   await render();
-  expect(h.replace).toHaveBeenCalledExactlyOnceWith(
-    "/billing/plans?newServer=1&organizationId=org-a",
-  );
+  expect(h.replace).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain("Unpaid draft");
-  expect(host.querySelector('[role="status"]')).not.toBeNull();
-  expect(host.querySelector('a[href*="/billing/plans"]')).toBeNull();
+  expect(host.querySelector('a[href="/billing/providers"]')).not.toBeNull();
+  expect(host.querySelector('a[href="/billing/plans?newServer=1&organizationId=org-a"]')).not.toBeNull();
 });
 
 it("waits for both inventories before deciding an account has no purchased plans", async () => {
@@ -170,7 +168,7 @@ it("waits for both inventories before deciding an account has no purchased plans
   expect(h.replace).not.toHaveBeenCalled();
 });
 
-it("waits for the Cloud inventory before redirecting an empty account", async () => {
+it("waits for the Cloud inventory before showing plan and provider options", async () => {
   let finish!: (value: { servers: ServerDetail[] }) => void;
   h.list.mockReturnValue(
     new Promise((resolve) => {
@@ -180,9 +178,9 @@ it("waits for the Cloud inventory before redirecting an empty account", async ()
   await render();
   expect(h.replace).not.toHaveBeenCalled();
   await act(async () => finish({ servers: [] }));
-  expect(h.replace).toHaveBeenCalledExactlyOnceWith(
-    "/billing/plans?newServer=1&organizationId=org-a",
-  );
+  expect(h.replace).not.toHaveBeenCalled();
+  expect(host.querySelector('a[href="/billing/plans?newServer=1&organizationId=org-a"]')).not.toBeNull();
+  expect(host.querySelector('a[href="/billing/providers"]')).not.toBeNull();
 });
 
 it("keeps inventory failures distinct from an empty account and retries the same reads", async () => {
@@ -192,9 +190,9 @@ it("keeps inventory failures distinct from an empty account and retries the same
   expect(h.replace).not.toHaveBeenCalled();
   await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
   expect(h.list).toHaveBeenCalledTimes(2);
-  expect(h.replace).toHaveBeenCalledExactlyOnceWith(
-    "/billing/plans?newServer=1&organizationId=org-a",
-  );
+  expect(h.replace).not.toHaveBeenCalled();
+  expect(host.querySelector('a[href="/billing/plans?newServer=1&organizationId=org-a"]')).not.toBeNull();
+  expect(host.querySelector('a[href="/billing/providers"]')).not.toBeNull();
 });
 
 it("discards the previous account's cards immediately and ignores late inventory responses", async () => {

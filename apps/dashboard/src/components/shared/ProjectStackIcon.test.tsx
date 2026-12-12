@@ -14,6 +14,14 @@ vi.mock("@/app/(dashboard)/deployments/components/CommitDetailsModal", () => ({
 }));
 
 describe("project and deployment icon identity", () => {
+  it("colors generic card artwork consistently and keeps framework logos intact", () => {
+    const tile = (fallbackSeed: string, framework?: string) =>
+      renderToStaticMarkup(<ProjectStackIcon fallbackSeed={fallbackSeed} framework={framework} />);
+    expect(tile("a")).toContain("project-icon-tile");
+    expect(tile("a")).toEqual(tile("a"));
+    expect(tile("a")).not.toEqual(tile("b"));
+    expect(tile("a", "nextjs")).not.toContain("project-icon-tile");
+  });
   it.each([undefined, null, "", "unknown", "unsupported-stack", "constructor", "__proto__"])(
     "does not label %s as HTML5",
     (framework) => {

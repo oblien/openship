@@ -495,6 +495,19 @@ export type DestinationKind =
   | "local"
   | "http_upload";
 
+/** Managed object storage control plane. Only setup may create a bucket. */
+export interface ManagedBackupStorage {
+  readonly region: string;
+  readonly endpoint: string | null;
+  provision(bucket: string): Promise<void>;
+  credentials(bucket: string): Promise<{
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken: string;
+    expiration?: Date;
+  }>;
+}
+
 /** Validated row shape passed to a DestinationFactory. The destination
  *  module decrypts its own secrets at construction time and discards
  *  the plaintext immediately. */
@@ -520,8 +533,9 @@ export interface BackupDestinationRow {
    *  apps/api layer hydrates SSH creds from that server BEFORE handing
    *  the row to resolveDestination — the adapter never queries the DB. */
   serverId?: string | null;
-  /** Encrypted credential ciphertexts. Adapter calls decryptSecretField
-   *  on construction; nothing else touches these. */
+  /** Server-only, refreshable bucket credentials for a linked cloud account. */
+  s3Credentials?: () => ReturnType<ManagedBackupStorage["credentials"]>;
+  /** Manual credential ciphertexts are decrypted by the destination adapter. */
   accessKeyIdEnc: string | null;
   secretAccessKeyEnc: string | null;
   sftpPasswordEnc: string | null;

@@ -55,6 +55,7 @@
     }
   },
   "nav": {
+    "providers": "Cloud providers",
     "referrals": "Referral",
     "resources": "Cloud spaces",
     "support": "Support",

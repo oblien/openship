@@ -8,6 +8,8 @@ export function withRetentionLock<T>(
   action: (project: Project) => Promise<T>,
 ): Promise<T | undefined> {
   return withLiveProjectRuntimeMutation(projectId, async (project) => {
+    // Hosted release packages and revisions belong to their destination adapter.
+    if (project.awsRelease || project.cloudflareRelease) return undefined;
     const inFlight = await repos.deployment.listInFlightByProject(projectId);
     if (inFlight.length > 0) return undefined;
     if ((await repos.deployment.listPendingRoleHandovers(projectId)).length > 0) return undefined;

@@ -126,6 +126,17 @@ afterEach(() => {
 });
 
 describe("project promotion recovery", () => {
+  it("keeps an operator-managed project local until the route is handed back", async () => {
+    await repos.domain.create({
+      projectId, hostname: "private.example.com", domainType: "custom",
+      externalIngress: true, operatorManagedOrigin: true,
+    });
+    await expect(promoteProjectToCloud(context, projectId)).rejects.toMatchObject({ code: "OPERATOR_ORIGIN_UNSUPPORTED" });
+    expect(remote.calls).toEqual([]);
+    expect(remote.cleanup).not.toHaveBeenCalled();
+    expect(await repos.project.findById(projectId)).toBeDefined();
+  });
+
   it("retries real local teardown after a failed cleanup, preserving the original import receipt", async () => {
     remote.cleanup.mockResolvedValueOnce({
       total: 1,

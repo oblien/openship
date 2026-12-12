@@ -135,6 +135,7 @@ export const oblienOfferSchema = z.object({
   currency: z.literal("usd"),
   billingMode: z.enum(["monthly", "payg", "service"]).optional(),
   capacity: oblienCapacityPoolSchema.optional(),
+  region: z.string().min(1).max(80).optional(),
   tariffId: z.string().min(1).optional(),
   credits: amount.int().min(0).max(1_000_000_000),
   policy: z

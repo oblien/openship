@@ -1,11 +1,69 @@
-import { AppError, cloudProjectActivityScope } from "@repo/core";
+import { AppError, cloudProjectActivityScope, managedReleaseTarget, matchingManagedDestination } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { repos, type Deployment, type Project } from "@repo/db";
 import { tryWithCloudWorkspaceActivity } from "../../lib/cloud-workspace-lock";
 import { recoverCloudBuildActivity } from "../../lib/cloud-build-activity";
 import { env } from "../../config/env";
 import { collectDeploymentManifest, executeCleanup } from "../projects/project-cleanup.service";
+import { trackBackgroundWork } from "../../lib/background-work";
+import type { DeploymentConfigSnapshot } from "./build.service";
 import { tryWithDeploymentExecutionOwnership } from "../../lib/deployment-execution-ownership";
+
+/** Exclusive API/native startup. Sweep process-local work before admitting new
+ * builds, then attach watchers to surviving provider jobs without blocking boot. */
+export async function recoverDeploymentsAfterRestart(reason: string): Promise<number> {
+  const swept = await repos.deployment.sweepStaleInFlight(reason);
+  await recoverUnfinishedDeploymentExecutions("managedRestart");
+  return swept;
+}
+
+/** Called under the exact execution fence. Re-read all identities, including the
+ * original session. A stale candidate must never fall through to generic cleanup. */
+async function resumeManagedRelease(candidate: {
+  deploymentId: string; projectId: string; organizationId: string; buildSessionId: string;
+}, recoverInterrupted: boolean) {
+  const [dep, project, session] = await Promise.all([
+    repos.deployment.findById(candidate.deploymentId),
+    repos.project.findByIdInOrganization(candidate.projectId, candidate.organizationId),
+    repos.deployment.findBuildSession(candidate.buildSessionId),
+  ]);
+  if (!dep || !project || project.workspaceId || dep.projectId !== project.id ||
+      dep.organizationId !== project.organizationId || session?.deploymentId !== dep.id ||
+      session.projectId !== project.id || !session.executionFenced || !session.startedAt || session.finishedAt)
+    return false;
+  const snapshot = dep.meta as DeploymentConfigSnapshot | null;
+  const saved = matchingManagedDestination(project, snapshot);
+  if (!snapshot || !saved) return false;
+
+  const { releaseExecutorFor, finishReleaseExecution } = await import("./release-executor");
+  const executor = releaseExecutorFor(saved.provider);
+  const interrupted = ["building", "deploying"].includes(dep.status);
+  if (interrupted && !recoverInterrupted) return false;
+  // Workers builds use a local container. After process loss only a completed
+  // upload can be recovered. Stop the exact container before failing the build.
+  const cleanup = dep.status === "cancelled" || (saved.provider === "cloudflare" && dep.status === "building");
+  if (cleanup || !interrupted) {
+    if (cleanup) await executor.cleanupCancelled(dep, project);
+    return repos.deployment.recoverFencedBuildExecution({
+      ...candidate, recoverInterrupted, reconciledProviderStatus: dep.status,
+    });
+  }
+
+  const lifecycle = await import("./deployment-cancellation");
+  const sessions = await import("./session-manager");
+  const previousLogs = Array.isArray(session.logs) ? session.logs : [];
+  if (!sessions.getSession(dep.id)) sessions.createSession(dep.id, project.id, previousLogs);
+  if (snapshot.buildPhaseStartedAt)
+    sessions.broadcastBuildTiming(dep.id, snapshot.buildPhaseStartedAt, dep.buildDurationMs);
+  const signal = lifecycle.registerDeploymentExecution(dep.id);
+  try {
+    await executor.execute({ project, dep, buildSessionId: session.id, initialLogs: previousLogs,
+      cancellationSignal: signal, recovering: true, onBuildFinished: async () => {} });
+  } finally {
+    await finishReleaseExecution(dep, project, session.id, signal);
+  }
+  return !(await repos.deployment.hasLiveBuildExecution(dep.id, project.id));
+}
 
 /** Recover a worker's durable completion acknowledgement without touching its
  * target host. A terminal status or missing local SSE session proves nothing:
@@ -23,10 +81,12 @@ export async function recoverDeploymentExecution(
     // those untracked workers died during a rolling upgrade.
     const session = await repos.deployment.findBuildSessionByDeploymentId(dep.id);
     if (!session?.executionFenced || !session.startedAt || session.finishedAt) return false;
-    const recovered = await repos.deployment.recoverFencedBuildExecution({
-      deploymentId: dep.id, buildSessionId: session.id, projectId: project.id,
-      organizationId: dep.organizationId, recoverInterrupted: options.recoverInterrupted,
-    });
+    const candidate = {
+      deploymentId: dep.id, buildSessionId: session.id, projectId: project.id, organizationId: dep.organizationId,
+    };
+    const recovered = managedReleaseTarget(project)
+      ? await resumeManagedRelease(candidate, options.recoverInterrupted === true)
+      : await repos.deployment.recoverFencedBuildExecution({ ...candidate, recoverInterrupted: options.recoverInterrupted });
     // A deployment can have older session records. Closing one must not claim
     // quiescence while another execution acknowledgement is still outstanding.
     return recovered && !(await repos.deployment.hasLiveBuildExecution(dep.id, project.id));
@@ -35,20 +95,30 @@ export async function recoverDeploymentExecution(
 
 /** Reuse the scheduled Cloud recovery job for SSH-connected projects too.
  * Busy workers are skipped immediately; each row is revalidated under its fence. */
-export async function recoverUnfinishedDeploymentExecutions(): Promise<number> {
+export async function recoverUnfinishedDeploymentExecutions(
+  scope: "all" | "managed" | "managedRestart" = "all",
+): Promise<number> {
   let afterId: string | undefined;
   let recovered = 0;
   for (;;) {
-    const page = await repos.deployment.listUnfinishedFencedBuildExecutions(afterId);
+    const page = scope === "all"
+      ? await repos.deployment.listUnfinishedFencedBuildExecutions(afterId)
+      : await repos.deployment.listUnfinishedFencedBuildExecutions(afterId, 200, scope);
     for (const candidate of page) {
       try {
         // Recover this exact candidate, not the deployment's latest session:
         // a later finished session must not hide an older orphan indefinitely.
         // The repository rechecks the candidate's full identity under row locks.
-        if (await tryWithDeploymentExecutionOwnership(candidate.deploymentId, () =>
-          repos.deployment.recoverFencedBuildExecution({ ...candidate, recoverInterrupted: true }),
-        ))
-          recovered++;
+        const recovery = tryWithDeploymentExecutionOwnership(candidate.deploymentId, async () => {
+          if (candidate.providerManaged) return resumeManagedRelease(candidate, true);
+          return repos.deployment.recoverFencedBuildExecution({ ...candidate, recoverInterrupted: true });
+        });
+        if (candidate.providerManaged) {
+          // A resumed external job can outlive the sweep. Its execution fence prevents
+          // later sweeps from starting another watcher and leaves other queues free to drain.
+          void trackBackgroundWork(recovery.catch(error => diagnostics.error("deployment-recovery",
+            `Managed release recovery remains pending for ${candidate.deploymentId}`, error)));
+        } else if (await recovery) recovered++;
       } catch (error) {
         diagnostics.error("deployment-recovery", `Recovery remains pending for ${candidate.deploymentId}`, error);
       }

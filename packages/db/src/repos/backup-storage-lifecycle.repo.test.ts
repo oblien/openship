@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { eq } from "drizzle-orm";
 import * as schema from "../schema";
+import { createActionsRepo } from "./actions.repo";
+import { createActionStorageRepo } from "./action-storage.repo";
 import {
   createBackupDestinationRepo,
   createBackupPolicyRepo,
@@ -199,6 +201,137 @@ describe("exclusive restore targets", () => {
     await restores.claimApply(first.id, null, "org");
     const second = await prepare("same-target", { mailServerId: "mail-a" });
     await expect(restores.claimApply(second.id, null, "org")).resolves.toBe("target_busy");
+  });
+});
+
+describe("Actions storage ownership", () => {
+  const actions = createActionsRepo(db);
+  const storage = createActionStorageRepo(db);
+  const organizationId = "org";
+  const destinationId = "actions-storage";
+  const workflow = {
+    id: "workflow", organizationId, name: "CI", ref: "main", path: "ci.yml", source: "test",
+    owner: null, repo: null,
+    definition: { name: "CI", jobs: [], triggers: {} },
+    runnerIds: [], storageDestinationId: destinationId,
+    authority: { version: 1 as const, userId: "test", organizationId, token: null, restrictions: null },
+  };
+
+  beforeEach(async () => {
+    await db.insert(schema.credential).values({
+      id: "account", organizationId, name: "AWS", provider: "aws-compute", secretsEnc: "encrypted",
+    });
+    await destinations.create({
+      id: destinationId, organizationId, kind: "s3_compatible", name: "Actions",
+      bucket: "openship-backup-" + "a".repeat(32), region: "us-east-1",
+      managedProvider: "aws", managedCredentialId: "account",
+    });
+    await actions.saveWorkflow(workflow);
+  });
+
+  afterEach(async () => {
+    await db.delete(schema.actionStorageObject);
+    await db.delete(schema.actionRun);
+    await db.delete(schema.actionWorkflow);
+    await db.delete(schema.backupDestination).where(eq(schema.backupDestination.id, destinationId));
+    await db.delete(schema.credential).where(eq(schema.credential.id, "account"));
+  });
+
+  const dispatch = () => actions.createRun({
+    id: "run", organizationId, workflowId: workflow.id, idempotencyKey: "dispatch",
+    source: workflow.source, plan: workflow.definition, authority: workflow.authority,
+    revision: "abc", ref: workflow.ref, eventName: "push", event: {}, actor: "test",
+    configuration: {
+      owner: null, repo: null, path: workflow.path, defaultBranch: workflow.ref,
+      runnerIds: [], variables: {}, secrets: {}, storageDestinationId: destinationId,
+    },
+  });
+
+  it("preserves enabled workflows without blocking unrelated destinations or disabled workflows", async () => {
+    expect(await destinations.softDelete("next")).toEqual({ ok: true });
+    expect(await destinations.softDelete(destinationId)).toMatchObject({
+      ok: false, reason: expect.stringMatching(/Actions workflow/),
+    });
+    expect(await destinations.findById(destinationId)).toMatchObject({ managedCredentialId: "account" });
+    await actions.disableWorkflow(organizationId, workflow.id);
+    expect(await destinations.softDelete(destinationId)).toEqual({ ok: true });
+  });
+
+  it("rejects a batch with missing, foreign or deleted storage and leaves workflows unchanged", async () => {
+    expect(await destinations.softDelete("next")).toEqual({ ok: true });
+    for (const storageDestinationId of ["missing", "foreign", "next"]) {
+      await expect(actions.saveWorkflows([
+        { value: { ...workflow, name: "Changed" } },
+        { value: { ...workflow, id: "other", storageDestinationId }, createOnly: true },
+      ])).rejects.toMatchObject({ code: "ACTIONS_STORAGE_UNAVAILABLE" });
+      expect(await actions.workflow(organizationId, workflow.id)).toMatchObject({ name: "CI" });
+      expect(await actions.workflow(organizationId, "other")).toBeUndefined();
+    }
+  });
+
+  it("cannot re-enable a workflow with an inherited reference to deleted storage", async () => {
+    await actions.disableWorkflow(organizationId, workflow.id);
+    expect(await destinations.softDelete(destinationId)).toEqual({ ok: true });
+    await expect(actions.saveWorkflow({
+      ...workflow, enabled: true, storageDestinationId: undefined,
+    })).rejects.toMatchObject({ code: "ACTIONS_STORAGE_UNAVAILABLE" });
+    expect(await actions.workflow(organizationId, workflow.id)).toMatchObject({ enabled: false });
+    expect(await actions.saveWorkflow({
+      ...workflow, enabled: true, storageDestinationId: "next",
+    })).toMatchObject({ enabled: true, storageDestinationId: "next" });
+  });
+
+  it("serializes a workflow storage change with destination deletion", async () => {
+    const [saved, removed] = await Promise.allSettled([
+      actions.saveWorkflow({ ...workflow, storageDestinationId: "next" }),
+      destinations.softDelete("next"),
+    ]);
+    if (saved.status === "fulfilled") {
+      expect(removed).toMatchObject({ status: "fulfilled", value: { ok: false } });
+      expect(await destinations.findById("next")).toBeDefined();
+    } else {
+      expect(saved.reason).toMatchObject({ code: "ACTIONS_STORAGE_UNAVAILABLE" });
+      expect(removed).toMatchObject({ status: "fulfilled", value: { ok: true } });
+      expect(await actions.workflow(organizationId, workflow.id)).toMatchObject({
+        storageDestinationId: destinationId,
+      });
+    }
+  });
+
+  it("keeps the dispatched destination until the run settles after a workflow edit", async () => {
+    const run = await dispatch();
+    await actions.saveWorkflow({ ...workflow, storageDestinationId: "next" });
+    const current = eq(schema.actionRun.id, run.id);
+    await db.update(schema.actionRun).set({ status: "success", finishedAt: new Date() }).where(current);
+    expect(await destinations.softDelete(destinationId)).toMatchObject({
+      ok: false, reason: expect.stringMatching(/Actions run/),
+    });
+    await db.update(schema.actionRun).set({ settledAt: new Date() }).where(current);
+    expect(await destinations.softDelete(destinationId)).toEqual({ ok: true });
+  });
+
+  it.each(["artifact", "cache"] as const)("keeps the binding through %s cleanup", async (kind) => {
+    const run = await dispatch();
+    await db.insert(schema.actionJob).values({
+      id: "job", organizationId, runId: run.id, jobKey: "build", matrixIndex: 0,
+    });
+    const object = await storage.reserve({
+      organizationId, runId: run.id, jobId: "job", destinationId, kind, repository: "app",
+      ref: "main", name: "build", key: "build", reservedBytes: 1, maxBytes: 1,
+      state: "complete", expiresAt: new Date(Date.now() - 1000),
+    }, 10, 10);
+    await actions.disableWorkflow(organizationId, workflow.id);
+    await db.update(schema.actionRun).set({ status: "success", settledAt: new Date() })
+      .where(eq(schema.actionRun.id, run.id));
+    expect(await destinations.softDelete(destinationId)).toMatchObject({
+      ok: false, reason: expect.stringMatching(/Actions artifacts or caches/),
+    });
+    await storage.markDeleting(organizationId, object.id);
+    expect(await destinations.softDelete(destinationId)).toMatchObject({ ok: false });
+    expect(await destinations.managedBindings(organizationId, "account")).toHaveLength(1);
+    await storage.remove(organizationId, object.id);
+    expect(await destinations.softDelete(destinationId)).toEqual({ ok: true });
+    expect(await destinations.managedBindings(organizationId, "account")).toHaveLength(0);
   });
 });
 

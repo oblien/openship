@@ -17,7 +17,7 @@ For a two-way address such as `support@example.com`, create a mailbox or an alia
 
 In **Settings → General → Sender name**, enter the name recipients should see and choose **Save changes**. For example, the composer shows `Alex from Support <alex@example.com>`. Leave the field blank to use just the address. Each mailbox has its own setting on shared, dedicated, and self-hosted webmail. To change the name for one message, click the pen beside **From** in Compose. **Recipients will see** previews the result. Choose **Use mailbox default** to restore your usual name. A one-message edit leaves your default in place for the next message. Scheduled messages keep the name chosen when they were queued.
 
-To check a delivered message in Gmail, open **More → Show original** and look at the `From` header. Apps can set the same name using the [sending API or SDK](/docs/api/mail).
+To check a delivered message in Gmail, open **More → Show original** and look at the `From` header. For mail sent by your app, set `fromName` in the API request. Keep a default in your app if you want the same name on every send. [SDK example](/docs/api/mail#sdk-example)
 
 ## Self-hosted mail servers
 

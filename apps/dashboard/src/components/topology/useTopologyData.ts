@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { servicesApi, type ServiceContainer } from "@/lib/api/services";
 import { CONNECTIONS_CHANGED, connectionsApi, type ProjectConnection } from "@/lib/api/connections";
-import type { ProjectCluster } from "@repo/contracts";
+import { projectsApi } from "@/lib/api/projects";
+import type { DeliveryTopology, ProjectCluster } from "@repo/contracts";
 import { projectClusterApi } from "@/lib/api/project-cluster";
 import { useRuntimeRoles } from "@/hooks/useRuntimeRoles";
 
@@ -16,28 +17,33 @@ export function useTopologyData(
   deployed: boolean,
   clusterTarget = false,
   activeDeploymentId?: string | null,
+  managed = false,
+  hasPublicRoutes = false,
 ) {
-  const roles = useRuntimeRoles(projectId, activeDeploymentId, deployed && !clusterTarget);
+  const roles = useRuntimeRoles(projectId, activeDeploymentId, deployed && !clusterTarget && !managed);
   const [containers, setContainers] = useState<ServiceContainer[] | null>(null);
   const [connections, setConnections] = useState<ProjectConnection[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [ready, setReady] = useState(false);
   const [cluster, setCluster] = useState<ProjectCluster | null>(null);
+  const [delivery, setDelivery] = useState<DeliveryTopology | null>(null);
+  const [deliveryError, setDeliveryError] = useState<string | null>(null);
   const request = useRef(0);
   const inFlight = useRef(false);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (inspectDelivery = true) => {
     const revision = ++request.current;
     inFlight.current = true;
     setLoading(true);
     const results = await observedAllSettled([
-      deployed && !clusterTarget
+      deployed && !clusterTarget && !managed
         ? servicesApi.containers(projectId)
         : Promise.resolve({ success: true, containers: [] as ServiceContainer[] }),
       connectionsApi.list(projectId),
-      refreshServices(),
+      managed ? Promise.resolve() : refreshServices(),
       clusterTarget ? projectClusterApi.get(projectId) : Promise.resolve(null),
+      deployed && (managed || hasPublicRoutes) && inspectDelivery ? projectsApi.deliveryTopology(projectId) : Promise.resolve(null),
     ], "dashboard/components/topology/useTopologyData");
     if (revision !== request.current) return;
     const problems: string[] = [];
@@ -66,18 +72,24 @@ export function useTopologyData(
       setCluster(null);
       problems.push(getApiErrorMessage(workload.reason, "Cluster status could not be loaded."));
     }
+    if (inspectDelivery) {
+      const observed = results[4];
+      setDelivery(observed.status === "fulfilled" ? observed.value : null);
+      setDeliveryError(observed.status === "rejected" ? getApiErrorMessage(observed.reason, "Could not load the delivery topology.") : null);
+    }
     setErrors(problems);
     setLoading(false);
     setReady(true);
     inFlight.current = false;
-  }, [projectId, refreshServices, deployed, clusterTarget, activeDeploymentId]);
+  }, [projectId, refreshServices, deployed, clusterTarget, activeDeploymentId, managed, hasPublicRoutes]);
 
   useEffect(() => {
+    setDelivery(null);
     void refresh();
-    const timer = clusterTarget
+    const timer = clusterTarget || managed
       ? null
       : window.setInterval(() => {
-          if (document.visibilityState === "visible" && !inFlight.current) void refresh();
+          if (document.visibilityState === "visible" && !inFlight.current) void refresh(false);
         }, 15_000);
     const changed = () => {
       void refresh();
@@ -88,7 +100,7 @@ export function useTopologyData(
       if (timer !== null) window.clearInterval(timer);
       window.removeEventListener(CONNECTIONS_CHANGED, changed);
     };
-  }, [refresh, clusterTarget]);
+  }, [refresh, clusterTarget, managed]);
   const refreshAll = useCallback(
     () => Promise.all([refresh(), roles.refresh()]),
     [refresh, roles.refresh],
@@ -96,7 +108,8 @@ export function useTopologyData(
   return {
     containers,
     connections,
-    errors: [...errors, ...(roles.error ? [roles.error] : [])],
+    delivery,
+    errors: [...errors, ...(deliveryError ? [deliveryError] : []), ...(delivery?.warnings ?? []), ...(roles.error ? [roles.error] : [])],
     loading: loading || roles.loading,
     ready,
     refresh: refreshAll,

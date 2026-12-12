@@ -12,8 +12,14 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos, type BackupDestination } from "@repo/db";
-import type { BackupDestinationStats, BackupDestinationHistory, ListBackupDestinationRunsInput } from "@repo/contracts";
-import { type DestinationKind, type BackupDestinationRow } from "@repo/adapters";
+import type {
+  BackupDestination as PublicBackupDestination,
+  BackupDestinationHistory,
+  CreateBackupDestinationInput,
+  ListBackupDestinationRunsInput,
+  UpdateBackupDestinationInput,
+} from "@repo/contracts";
+import type { BackupDestinationRow } from "@repo/adapters";
 import crypto from "node:crypto";
 import { encryptSecretField } from "@repo/platform/engine/lib/credential-encryption";
 import { assertResourceInOrg } from "@repo/platform/engine/lib/resource-access";
@@ -41,75 +47,9 @@ async function validateLocalEndpoint(endpoint: string): Promise<void> {
 
 // ─── Public shapes ───────────────────────────────────────────────────────────
 
-export interface CreateDestinationInput {
-  name: string;
-  kind: DestinationKind;
-  endpoint?: string | null;
-  region?: string | null;
-  bucket?: string | null;
-  pathPrefix?: string | null;
-  sshHost?: string | null;
-  sshPort?: number | null;
-  sshUser?: string | null;
-  /** When kind="openship_server", the user's servers.id to reuse. */
-  serverId?: string | null;
-  accessKeyId?: string | null;
-  secretAccessKey?: string | null;
-  sftpPassword?: string | null;
-  sftpPrivateKey?: string | null;
-  sftpKeyPassphrase?: string | null;
-  isDefault?: boolean;
-}
-
-export interface UpdateDestinationInput {
-  name?: string;
-  endpoint?: string | null;
-  region?: string | null;
-  bucket?: string | null;
-  pathPrefix?: string | null;
-  sshHost?: string | null;
-  sshPort?: number | null;
-  sshUser?: string | null;
-  /** Retarget an openship_server destination at a different box. */
-  serverId?: string | null;
-  /** Pass undefined to leave unchanged; null to clear; string to replace. */
-  accessKeyId?: string | null;
-  secretAccessKey?: string | null;
-  sftpPassword?: string | null;
-  sftpPrivateKey?: string | null;
-  sftpKeyPassphrase?: string | null;
-  isDefault?: boolean;
-}
-
-/** Safe-to-display destination shape — strips every ciphertext, exposes
- *  only `hasX` flags so the UI can render "credentials configured"
- *  without ever seeing the secret. */
-export interface SerializedDestination {
-  id: string;
-  name: string;
-  kind: string;
-  endpoint: string | null;
-  region: string | null;
-  bucket: string | null;
-  pathPrefix: string | null;
-  sshHost: string | null;
-  sshPort: number | null;
-  sshUser: string | null;
-  serverId: string | null;
-  hasAccessKeyId: boolean;
-  hasSecretAccessKey: boolean;
-  hasSftpPassword: boolean;
-  hasSftpPrivateKey: boolean;
-  hasSftpKeyPassphrase: boolean;
-  lastVerifiedAt: string | null;
-  lastVerifyError: string | null;
-  isDefault: boolean;
-  createdAt: string;
-  updatedAt: string;
-  /** Storage rollup (bytes stored, backup count, last run). Populated by the
-   *  list endpoint; null on single-destination fetches. */
-  stats: BackupDestinationStats | null;
-}
+export type CreateDestinationInput = CreateBackupDestinationInput;
+export type UpdateDestinationInput = UpdateBackupDestinationInput;
+export type SerializedDestination = PublicBackupDestination;
 
 export function serializeDestination(
   row: BackupDestination,
@@ -117,6 +57,9 @@ export function serializeDestination(
 ): SerializedDestination {
   return {
     id: row.id,
+    ...(row.managedProvider && row.managedCredentialId && {
+      managed: { provider: row.managedProvider, credentialId: row.managedCredentialId },
+    }),
     name: row.name,
     kind: row.kind,
     endpoint: row.endpoint,
@@ -325,6 +268,10 @@ export async function createDestination(
   input: CreateDestinationInput,
 ): Promise<SerializedDestination> {
   await validateInput(input);
+  if (input.managed) {
+    const { createManagedDestination } = await import("./managed-storage");
+    return serializeDestination(await createManagedDestination(ctx, input, input.managed));
+  }
 
   if (input.kind === "openship_server") {
     await assertServerUsable(ctx, input.serverId);
@@ -371,6 +318,10 @@ export async function updateDestination(
 ): Promise<SerializedDestination> {
   const existing = await repos.backupDestination.findById(id);
   assertResourceInOrg(existing, "Destination", ctx.organizationId, id);
+
+  if ((existing.managedProvider || existing.managedCredentialId) &&
+      Object.keys(patch).some(key => key !== "name" && key !== "isDefault"))
+    throw new Error("Only the name and default setting can change for managed backup storage.");
 
   // Re-validate on PATCH: for the `local` kind, every endpoint change
   // must clear validateLocalEndpoint() so the path stays inside BACKUP_LOCAL_ROOT.
@@ -501,6 +452,9 @@ export async function preflightDraft(
     assertResourceInOrg(stored, "Destination", ctx.organizationId, existingId);
   }
 
+  if (input.managed || stored?.managedProvider || stored?.managedCredentialId)
+    throw new Error("Use the saved destination to test managed storage.");
+
   // SaaS SSRF guard — before the connectivity check touches the network.
   await assertDestinationTargetPublic(input);
 
@@ -583,6 +537,12 @@ async function assertDestinationTargetPublic(input: {
 async function validateInput(input: CreateDestinationInput): Promise<void> {
   if (!input.name?.trim()) throw new Error("Name is required");
   if (input.name.length > 80) throw new Error("Name is too long (max 80 chars)");
+  if (input.managed) {
+    if (input.kind !== "s3_compatible" ||
+        Object.keys(input).some(key => !["name", "kind", "managed", "region", "isDefault"].includes(key)))
+      throw new Error("The cloud connection supplies the bucket, endpoint and credentials.");
+    return;
+  }
   await assertDestinationTargetPublic(input);
 
   switch (input.kind) {

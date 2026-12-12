@@ -43,7 +43,6 @@ export default function SignaturesPage() {
   async function onSave() {
     try {
       const result = await save.mutateAsync({
-        ...data?.settings,
         signature: sanitizeSignatureHtml(htmlMode ? htmlInput : (editor?.getHTML() ?? "")),
         signatureEnabled: enabled,
       });

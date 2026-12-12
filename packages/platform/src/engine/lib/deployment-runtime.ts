@@ -10,6 +10,7 @@ import {
   resolveStaticOutputPath,
   unavailableExecutor,
   type CommandExecutor,
+  type CloudServerConnection,
   type DockerConnectionOptions,
   type Platform,
   type RuntimeAdapter,
@@ -19,6 +20,7 @@ import type { Deployment } from "@repo/db";
 import { repos } from "@repo/db";
 import {
   AppError,
+  isHostedTarget,
   HOST_CHANNEL_UNAFFECTED,
   HostUnreachableError,
   resolveWorkload,
@@ -37,7 +39,7 @@ import { buildSshConfig, sshManager } from "./ssh-manager";
 import { createProvisionLock } from "./provision-lock";
 import { boxOwningOrgId, isLocalHostRow } from "./box-org";
 import { isConnectionLoss } from "./remote-state";
-import { edgeProviderOptions } from "./edge-provider-options";
+import { edgeProviderOptions, resolveEdgeProviderOptions } from "./edge-provider-options";
 import { findLocalServer } from "./startup/self-server";
 import { assertServerWorkspaceMatchesDeployment, requireOrgServer } from "./server-target";
 import { registryAuthResolver } from "../modules/credentials/registry-auth";
@@ -58,6 +60,7 @@ import {
  * info the build pipeline needs to remember.
  */
 export interface DeploymentMeta {
+  routingDnsPlan?: import("../modules/deployments/deployment-dns").DeploymentDnsPlan;
   deployTarget?: DeployTarget;
   runtimeMode?: RuntimeMode;
   serviceDeploymentMode?: "single" | "services";
@@ -260,13 +263,13 @@ async function resolveOrgServer(
     return requireOrgServer(serverId, organizationId);
   }
 
-  const servers = await repos.server.listByOrganization(organizationId);
+  const servers = (await repos.server.listByOrganization(organizationId, true)).filter(server => !server.workspaceId);
   if (servers.length === 1 && servers[0]) {
     return servers[0];
   }
 
   if (servers.length === 0) {
-    throw new Error("No server configured. Add your SSH server in Settings.");
+    throw new Error("No server configured. Connect a server in Settings.");
   }
 
   throw new Error(
@@ -285,6 +288,12 @@ async function resolveServerTargetTopology(
 async function serverTargetTopology(server: OrgServer, organizationId?: string) {
   if (server.workspaceId) throw new AppError(
     "Resolve this managed server through its deployment destination", 409, "MANAGED_SERVER_CONTEXT_REQUIRED");
+  if (server.oblienCredentialId) {
+    if (!organizationId || server.organizationId !== organizationId || !server.oblienVmId || server.isLocal)
+      throw new AppError("Invalid connected VM binding", 409, "OBLIEN_VM_BINDING_INVALID");
+    if (env.CLOUD_MODE) await assertManagementAccess(organizationId, server.id);
+    return { server, isLocal: false };
+  }
   if (!server.sshHost) throw new AppError("Server connection is missing", 409, "SERVER_CONNECTION_MISSING");
   const isLocal = await isLocalHostRow(server);
   if (env.CLOUD_MODE && !isLocal) await assertManagementAccess(organizationId!, server.id);
@@ -327,14 +336,14 @@ export async function resolvePlannedTargetTopology(
   organizationId: string | undefined,
 ): Promise<{
   serverId: string | null;
-  dockerTransport: "socket" | "ssh" | undefined;
+  dockerTransport: "socket" | "ssh" | "cloud" | undefined;
 }> {
   if (target === "local") return { serverId: null, dockerTransport: "socket" };
   if (target !== "server") return { serverId: null, dockerTransport: undefined };
   const { server, isLocal } = await resolveServerTargetTopology(serverId, organizationId);
   return {
     serverId: server.id,
-    dockerTransport: isLocal ? "socket" : "ssh",
+    dockerTransport: server.oblienCredentialId ? "cloud" : isLocal ? "socket" : "ssh",
   };
 }
 
@@ -349,8 +358,13 @@ export function resolveEffectiveTarget(
   base: Platform["target"],
   snapshot: DeploymentMeta,
 ): DeployTarget {
+  if (isHostedTarget(snapshot.deployTarget)) {
+    if (snapshot.serverId || snapshot.managedWorkspaceId || snapshot.clusterId || snapshot.managedServer)
+      throw new AppError("Hosted destination conflicts with a server binding.", 409, "MANAGED_RELEASE_TARGET");
+    return snapshot.deployTarget;
+  }
   if (snapshot.deployTarget === "cluster" || snapshot.clusterId) {
-    if (base === "cloud" || env.CLOUD_MODE || snapshot.serverId || snapshot.managedServer || snapshot.managedWorkspaceId || (snapshot.deployTarget && snapshot.deployTarget !== "cluster"))
+    if (((base === "cloud" || env.CLOUD_MODE) && (!snapshot.clusterId || !snapshot.clusterRuntimeId || !snapshot.clusterProjectId)) || snapshot.serverId || snapshot.managedServer || snapshot.managedWorkspaceId || (snapshot.deployTarget && snapshot.deployTarget !== "cluster"))
       throw new AppError("Cluster metadata conflicts with the deployment target.", 409, "CLUSTER_TARGET_CONFLICT");
     return "cluster";
   }
@@ -498,6 +512,7 @@ function resolveServerHostPortTarget(
   target: ResolvedServerTarget,
 ): Promise<HostPortTargetIdentity> {
   return resolveHostPortTargetIdentity({
+    requireStable: !!target.provider,
     localHost: target.isLocal,
     serverId: target.id,
     executor: target.executor,
@@ -554,6 +569,7 @@ async function createDeploymentPlatform(
   const { snapshot } = destination;
   const basePlatform = opts?.basePlatform ?? platform();
   const effectiveTarget = resolveEffectiveTarget(basePlatform.target, snapshot);
+  if (isHostedTarget(effectiveTarget)) throw new AppError("The provider manages this release without a server runtime.", 409, "PROVIDER_MANAGED_RELEASE");
   if (effectiveTarget === "cluster") {
     const { resolveClusterDeploymentPlatform } = await import("./cluster-deployment-target");
     return resolveClusterDeploymentPlatform(snapshot, opts?.organizationId);
@@ -598,8 +614,8 @@ async function createDeploymentPlatform(
 async function createWithRetainedConnection<T extends Platform | RuntimeAdapter>(
   executor: CommandExecutor,
   create: () => Promise<T>,
+  releaseConnection: () => void | Promise<void> = sshManager.retainExecutor(executor),
 ): Promise<T> {
-  const releaseConnection = sshManager.retainExecutor(executor);
   try {
     const value = await create();
     const runtime = "runtime" in value ? value.runtime : value as RuntimeAdapter;
@@ -609,11 +625,11 @@ async function createWithRetainedConnection<T extends Platform | RuntimeAdapter>
     // must outlive the same work, including slow construction and cleanup.
     runtime.dispose = () => disposal ??= (async () => {
       try { await dispose?.(); }
-      finally { releaseConnection(); }
+      finally { await releaseConnection(); }
     })();
     return value;
   } catch (error) {
-    releaseConnection();
+    await releaseConnection();
     throw error;
   }
 }
@@ -660,11 +676,12 @@ async function createPlatformForResolvedServer(
     }));
   }
 
-  return createWithRetainedConnection(executor, () => createPlatform({
+  return createWithRetainedConnection(executor, async () => createPlatform({
     target: "selfhosted",
     runtime: runtimeMode,
     executor,
-    ssh: ssh!,
+    localHost: false,
+    ssh: ssh ?? undefined,
     bare: { allowHostBuild: !env.CLOUD_MODE, ...(env.CLOUD_MODE ? { prepareSource: async (build, directory, logger) => {
       const { prepareRemoteSource } = await import("@repo/adapters");
       return prepareRemoteSource({ executor }, build, directory, logger);
@@ -672,17 +689,17 @@ async function createPlatformForResolvedServer(
     docker:
       runtimeMode === "docker"
         ? {
-            ...toDockerSshTransport(ssh!, executor),
+            ...serverDockerTransport(resolved),
             resolveRegistryAuth,
             buildCacheBudgetBytes: serverBuildCacheBudget(id),
             nativeBuilds: !env.CLOUD_MODE && process.env.OPENSHIP_DOCKER_BUILD_DRIVER === "docker",
           }
         : undefined,
-    nginx: edgeProviderOptions(id),
+    nginx: await resolveEdgeProviderOptions(resolved.server),
     // Serialize provisioning per target server, so concurrent deploys (across
     // projects / single-app + compose) never race apt/openresty/networks/state.
     provisionLock: createProvisionLock(`provision:server:${id}`),
-  }));
+  }), resolved.provider && (() => resolved.provider!.dispose()));
 }
 
 export async function resolveTargetPlatform(
@@ -792,11 +809,19 @@ function serverBuildCacheBudget(
   return async () => (await repos.server.get(serverId))?.buildCacheBudgetBytes ?? null;
 }
 
+function serverDockerTransport(target: Pick<ServerExecution, "executor" | "provider" | "ssh">): DockerConnectionOptions {
+  if (target.provider) {
+    const connection = target.provider;
+    return { transport: "cloud", executor: target.executor, cloudConnection: () => connection.connectDocker() };
+  }
+  return toDockerSshTransport(target.ssh!, target.executor);
+}
+
 async function createDockerRuntimeForResolvedServer(
-  resolved: Pick<Awaited<ReturnType<typeof resolveServerExecutor>>, "id" | "executor" | "isLocal" | "ssh">,
+  resolved: Pick<Awaited<ReturnType<typeof resolveServerExecutor>>, "id" | "executor" | "isLocal" | "ssh" | "provider">,
   organizationId: string,
 ): Promise<DockerRuntime> {
-  const { id, executor, isLocal, ssh } = resolved;
+  const { id, executor, isLocal } = resolved;
   // Registry credentials for every pull this runtime makes, bound to THIS org. Injected
   // rather than read from the host's docker config: it is the only source that works on
   // every install shape, and binding the org here means no later call site can resolve
@@ -810,11 +835,11 @@ async function createDockerRuntimeForResolvedServer(
   }
   return createWithRetainedConnection(executor, () =>
     DockerRuntime.create({
-      ...toDockerSshTransport(ssh!, executor),
+      ...serverDockerTransport(resolved),
       resolveRegistryAuth,
       buildCacheBudgetBytes: serverBuildCacheBudget(id),
       nativeBuilds: !env.CLOUD_MODE && process.env.OPENSHIP_DOCKER_BUILD_DRIVER === "docker",
-    }),
+    }), resolved.provider && (() => resolved.provider!.dispose()),
   );
 }
 
@@ -947,12 +972,14 @@ export async function acquireLocalHostExecutor(serverId?: string): Promise<Comma
  * making the local box the initiator).
  */
 type ServerExecution = {
+  server: OrgServer;
   id: string;
   executor: CommandExecutor;
-  conn: { host: string; port: number; user: string };
+  provider?: CloudServerConnection;
+  conn: { host: string; port: number; user: string } | null;
   isLocal: boolean;
   ssh: SshConfig | null;
-  hostPortConnection: HostPortConnectionLocator;
+  hostPortConnection: HostPortConnectionLocator | null;
 };
 
 export async function resolveServerExecutor(
@@ -963,6 +990,11 @@ export async function resolveServerExecutor(
 }
 
 async function createServerExecutor({ server, isLocal }: { server: OrgServer; isLocal: boolean }): Promise<ServerExecution> {
+  if (server.oblienCredentialId && server.organizationId && server.oblienVmId) {
+    const { connectedOblienVm } = await import("./connected-oblien-vm");
+    const provider = await connectedOblienVm(server.organizationId, server.oblienCredentialId, server.oblienVmId);
+    return { server, id: server.id, executor: provider.executor, provider, conn: null, isLocal: false, ssh: null, hostPortConnection: null };
+  }
   // resolveServerTargetTopology has rejected managed/missing connections.
   const sshHost = server.sshHost!;
   const conn = {
@@ -997,6 +1029,7 @@ async function createServerExecutor({ server, isLocal }: { server: OrgServer; is
     // `acquire` returns the shared host channel for a local row, which is what
     // stops one deploy from leaving behind an sshd session (#291).
     return {
+      server,
       id: server.id,
       executor: await acquireLocalHostExecutor(server.id),
       conn,
@@ -1010,7 +1043,7 @@ async function createServerExecutor({ server, isLocal }: { server: OrgServer; is
   if (!ssh) {
     throw new Error("Invalid SSH configuration. Check host, auth method, and credentials.");
   }
-  return { id: server.id, executor, conn, isLocal: false, ssh, hostPortConnection };
+  return { server, id: server.id, executor, conn, isLocal: false, ssh, hostPortConnection };
 }
 
 /**
@@ -1025,7 +1058,11 @@ export async function createServerCommandExecutor(
   conn: { host: string; port: number; user: string };
   isLocal: boolean;
 }> {
-  const { executor, conn, isLocal } = await resolveServerExecutor(serverId, organizationId);
+  const { executor, conn, isLocal, provider } = await resolveServerExecutor(serverId, organizationId);
+  if (!conn) {
+    await provider?.dispose();
+    throw new AppError("Direct SSH transfers require an SSH server connection.", 409, "SSH_CONNECTION_REQUIRED");
+  }
   return { executor, conn, isLocal };
 }
 
@@ -1390,6 +1427,7 @@ export async function resolveDeploymentRuntimeForRead(
   }
   const effectiveTarget = resolveEffectiveTarget(platform().target, snapshot);
 
+  if (isHostedTarget(effectiveTarget)) throw new AppError("The provider manages this release without a server runtime.", 409, "PROVIDER_MANAGED_RELEASE");
   if (effectiveTarget === "cluster") {
     const { resolveClusterDeploymentRuntime } = await import("./cluster-deployment-target");
     return resolveClusterDeploymentRuntime(snapshot, dep.organizationId);
@@ -1403,7 +1441,7 @@ export async function resolveDeploymentRuntimeForRead(
       : await resolveServerExecutor(snapshot.serverId, dep.organizationId);
     const runtime = runtimeMode === "docker"
       ? await createDockerRuntimeForResolvedServer(target, dep.organizationId)
-      : await createWithRetainedConnection(target.executor, async () => new BareRuntime({ executor: target.executor }));
+      : await createWithRetainedConnection(target.executor, async () => new BareRuntime({ executor: target.executor }), target.provider && (() => target.provider!.dispose()));
     try {
       return {
         runtime,

@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { BillingSections } from "./BillingSections";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { PlanCard } from "./PlanCard";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { emailPlansHref } from "@repo/core/managed-mail";
@@ -35,7 +34,6 @@ export function BillingHome() {
 
 function BillingHomeContent() {
   const { t } = useI18n();
-  const router = useRouter();
   const inventory = useServerDestinations();
   const management = useManagementPlan({ refreshIdle: false });
   const pending = usePendingCheckouts()!;
@@ -57,11 +55,6 @@ function BillingHomeContent() {
     Boolean(management.data?.pendingCheckout);
   const loading = inventory.loading || management.loading || pending.loading || mail.loading;
   const error = inventory.error || management.error || pending.error;
-  const openingPlans = !loading && !error && !mail.error && !hasPlans;
-  const plansHref = newServerBillingHref(inventory.organizationId);
-  useEffect(() => {
-    if (openingPlans) router.replace(plansHref);
-  }, [openingPlans, plansHref, router]);
   const refresh = () => {
     inventory.refresh();
     management.refresh();
@@ -72,6 +65,7 @@ function BillingHomeContent() {
   return (
     <PageContainer className="@container/billing-home space-y-6">
       <BillingHeader />
+      <BillingSections view="plans" />
       {(error || mail.error) && (
         <div
           role="alert"
@@ -83,7 +77,7 @@ function BillingHomeContent() {
           </Button>
         </div>
       )}
-      {(loading || openingPlans) && !hasPlans ? (
+      {loading && !hasPlans ? (
         <div
           role="status"
           aria-label={t.billing.workspaces.loading}

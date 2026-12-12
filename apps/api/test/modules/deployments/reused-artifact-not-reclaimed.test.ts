@@ -152,7 +152,7 @@ describe("a reused artifact is not on the failure reclaim list", () => {
 
   it("the pipeline records ONLY an artifact this deploy produced", () => {
     const src = readFileSync(
-      resolve(import.meta.dirname, "../../../../../packages/platform/src/engine/modules/deployments/build-pipeline.ts"),
+      resolve(import.meta.dirname, "../../../../../packages/platform/src/engine/modules/deployments/runtime-release/execute.ts"),
       "utf8",
     );
     // The one assignment, gated on the reuse. An ungated `provisioned.imageRef =`
@@ -166,7 +166,7 @@ describe("a reused artifact is not on the failure reclaim list", () => {
 
   it("a refresh fails closed when its active artifact is gone", () => {
     const src = readFileSync(
-      resolve(import.meta.dirname, "../../../../../packages/platform/src/engine/modules/deployments/build-pipeline.ts"),
+      resolve(import.meta.dirname, "../../../../../packages/platform/src/engine/modules/deployments/runtime-release/build.ts"),
       "utf8",
     );
     const refreshStart = src.indexOf("const refreshFrom = refreshAppDeploymentId(snapshot)");

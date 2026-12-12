@@ -1,6 +1,25 @@
 import { sortJsonKeys } from "@repo/core";
 import { redirectPayloadFields } from "@/lib/public-endpoint-payload";
 import type { ComposeServiceInfo } from "./types";
+import type { AwsComposeOptions } from "@repo/core";
+
+/** CloudFront owns all aliases on ECS. An OpenShip server hostname left in the
+ * source draft must never be sent to the managed release. */
+export function serializeAwsComposeService(service: ComposeServiceInfo, options: AwsComposeOptions) {
+  const target = options.services[service.name];
+  const exposed = target.target === "fargate" && !!target.path;
+  const input = serializeComposeService({
+    ...service, exposed, exposedPort: exposed ? String(target.port) : undefined,
+    domain: undefined, customDomain: undefined, domainType: undefined, publicEndpoints: undefined,
+  });
+  return {
+    ...input,
+    publicEndpoints: undefined,
+    // ECS opens both published and internal TCP ports for service discovery.
+    ports: [...new Set([...service.ports, ...(service.expose ?? [])])],
+    commandArgv: service.commandArgv ?? undefined,
+  };
+}
 
 /** One service wire shape for saving configuration and starting a deployment. */
 export function serializeComposeService(service: ComposeServiceInfo) {

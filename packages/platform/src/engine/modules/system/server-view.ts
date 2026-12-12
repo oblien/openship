@@ -1,6 +1,6 @@
 import type { CloudWorkspaceSummary, ServerGpu } from "@repo/contracts";
-import { effectiveGpu, type HostCapacity } from "@repo/core";
-import { repos } from "@repo/db";
+import { effectiveGpu, type ComputeProvider, type HostCapacity } from "@repo/core";
+import { repos, type Server } from "@repo/db";
 import { env } from "../../config";
 import { countryForIp } from "../../lib/geo-ip";
 
@@ -28,11 +28,17 @@ export function serverGpu(
   };
 }
 
+export function attachedProviderAccount(server: Pick<Server, "oblienCredentialId" | "sourceMachine">) {
+  if (server.oblienCredentialId) return { provider: "oblien" as const, credentialId: server.oblienCredentialId };
+  if (server.sourceMachine) return { provider: server.sourceMachine.provider, credentialId: server.sourceMachine.credentialId };
+}
+
 /** Public shape - what the controller returns to clients (no SSH secrets). */
 export function serializeServer(
   s: Awaited<ReturnType<typeof repos.server.get>>,
   cloud: CloudWorkspaceSummary | null = null,
   capacity: HostCapacity | null = null,
+  destination?: { id: string; provider: ComputeProvider; credentialId: string | null },
 ) {
   if (!s) return null;
   return {
@@ -59,20 +65,23 @@ export function serializeServer(
     // ISO country for the row's flag; null for hostnames/private IPs or until
     // the geo DB is warmed (callers prime it via primeGeo before serializing).
     country: s.sshHost ? countryForIp(s.sshHost) : null,
-    connection: s.workspaceId ? "cloud" as const : s.isLocal ? "local" as const : "ssh" as const,
+    cloudResource: destination?.credentialId ? { provider: destination.provider, credentialId: destination.credentialId, destinationId: destination.id }
+      : attachedProviderAccount(s),
+    connection: s.oblienCredentialId ? "oblien" as const : s.workspaceId ? "cloud" as const : s.isLocal ? "local" as const : "ssh" as const,
+    ...(s.oblienCredentialId && s.oblienVmId && !s.workspaceId && s.purpose !== "migration_source" ? { providerConsole: { vmId: s.oblienVmId } } : {}),
     managed: cloud,
     // Managed (cloud) servers have no GPU model; everything else gets the annotation.
     ...(cloud || s.workspaceId ? {} : { gpu: serverGpu(s.gpuOverride, capacity) }),
     // Only remote deployment servers build in managed BuildKit workers; the local row builds
     // through the host daemon's native cache, so a budget there would have no effect.
     ...(supportsBuildCacheBudget(s) ? { buildCacheBudgetBytes: s.buildCacheBudgetBytes ?? null } : {}),
-    terminalSessionLimit: cloud ? 1 : env.TERMINAL_MAX_SESSIONS_PER_USER,
+    terminalSessionLimit: cloud || s.oblienCredentialId ? 1 : env.TERMINAL_MAX_SESSIONS_PER_USER,
     capabilities: {
       monitor: s.purpose !== "migration_source",
       terminal: s.purpose !== "migration_source",
       exec: s.purpose !== "migration_source",
-      hostConfiguration: !s.workspaceId && s.purpose !== "migration_source",
-      ssh: !s.workspaceId && !s.isLocal && s.purpose !== "migration_source",
+      hostConfiguration: !s.oblienCredentialId && !s.workspaceId && s.purpose !== "migration_source",
+      ssh: !s.oblienCredentialId && !s.workspaceId && !s.isLocal && s.purpose !== "migration_source",
       networkSettings: !!cloud,
     },
   };
@@ -80,7 +89,7 @@ export function serializeServer(
 
 /** Servers whose builds use managed BuildKit caches, so a per-server budget applies. */
 export function supportsBuildCacheBudget(
-  s: Pick<NonNullable<Awaited<ReturnType<typeof repos.server.get>>>, "isLocal" | "workspaceId" | "purpose">,
+  s: Pick<NonNullable<Awaited<ReturnType<typeof repos.server.get>>>, "isLocal" | "workspaceId" | "purpose"> & { oblienCredentialId?: string | null },
 ): boolean {
-  return !s.isLocal && !s.workspaceId && s.purpose !== "migration_source";
+  return !s.oblienCredentialId && !s.isLocal && !s.workspaceId && s.purpose !== "migration_source";
 }

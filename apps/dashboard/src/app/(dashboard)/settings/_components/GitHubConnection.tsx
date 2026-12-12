@@ -1,5 +1,7 @@
 "use client";
 
+import { SkeletonBlock, SkeletonList } from "@/components/ui/Skeleton";
+
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
@@ -21,7 +23,7 @@ import {
 } from "@/lib/api";
 
 import { GITHUB_PROVIDER, gitProviderSettingsHref } from "@repo/core";
-import { GitConnectionManageButton, GitConnectionPrompt, GitConnectionStatusRow } from "@/components/git/GitConnectionStatusRow";
+import { ConnectionManageButton, GitConnectionPrompt, GitConnectionStatusRow } from "@/components/git/GitConnectionStatusRow";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { Button } from "@/components/ui/button";
 import { SettingsSection } from "./SettingsSection";
@@ -285,7 +287,7 @@ export function GitHubConnection({ embedded = false, onManageClone }: {
 
   const managing = !embedded || showChangeMethod;
   const manageButton = (
-    <GitConnectionManageButton
+    <ConnectionManageButton
       expanded={showChangeMethod}
       label={embedded ? undefined : t.settings.github.changeMethod}
       onClick={() => setShowChangeMethod((open) => !open)}
@@ -339,10 +341,7 @@ export function GitHubConnection({ embedded = false, onManageClone }: {
           onCancel={() => setShowTokenForm(false)}
         />
       ) : loading ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground py-2">
-          <UiIcon name="spinner" className="size-4 animate-spin text-muted-foreground" />
-          {t.settings.github.checkingConnection}
-        </div>
+        <SkeletonList label={t.settings.github.checkingConnection} count={2} />
       ) : statusError ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p role="alert" className="text-sm text-muted-foreground">{statusError}</p>
@@ -365,7 +364,7 @@ export function GitHubConnection({ embedded = false, onManageClone }: {
           {ghConnected && (
             <div className="space-y-2">
               <GitConnectionStatusRow
-                icon={"terminal"}
+                icon={ghMethod === "host-cli" ? "terminal-prompt" : ghMethod === "token" ? "key" : "github"}
                 login={ghLogin}
                 avatarUrl={state.sources.ghCli.avatarUrl}
                 label={ghMethodLabel} connected status={activeIsGh ? primaryBadge : undefined}
@@ -544,7 +543,7 @@ export function GitHubConnection({ embedded = false, onManageClone }: {
       title={t.settings.github.title}
       description={
         loading
-          ? t.settings.github.checkingConnection
+          ? <SkeletonBlock className="my-1 h-3 w-32 max-w-full" />
           : anyConnected
             ? interpolate(t.settings.github.activeVia, {
                 method: activeIsPersonal ? t.settings.github.methodToken : activeIsGh ? ghMethodLabel : t.settings.github.methodApp,
@@ -813,7 +812,7 @@ function MethodChooser(props: {
       ? [
           row(
             "host-cli",
-            "terminal",
+            "terminal-prompt",
             t.settings.github.ghCli.use,
             interpolate(t.settings.github.ghCli.loggedInAs, { login: hostCliLogin }),
             onSignIn,

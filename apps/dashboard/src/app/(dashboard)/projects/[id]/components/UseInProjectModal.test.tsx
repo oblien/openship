@@ -17,6 +17,8 @@ import { ProjectConnectionForm, UseInProjectModal } from "./UseInProjectModal";
  */
 
 const h = vi.hoisted(() => ({
+  managed: false,
+  getEnvironment: vi.fn(),
   getConnection: vi.fn(),
   candidates: vi.fn(),
   bundle: vi.fn(),
@@ -37,7 +39,20 @@ vi.mock("@/lib/api", () => ({
   deployApi: { trigger: h.trigger },
 }));
 vi.mock("@/context/ProjectSettingsContext", () => ({
-  useProjectSettings: () => ({ id: "web", projectData: { framework: "node", activeDeploymentId: "active", workspaceId: null }, servicesData: { services: [] } }),
+  useProjectSettings: () => ({
+    id: "web",
+    projectData: {
+      framework: "node", activeDeploymentId: "active", workspaceId: null,
+      awsRelease: h.managed ? { kind: "compose", compose: { services: {
+        worker: { target: "fargate" }, db: { target: "postgres" },
+      } } } : undefined,
+    },
+    servicesData: { services: h.managed ? [{ id: "s1", name: "worker" }, { id: "s2", name: "db" }] : [] },
+  }),
+}));
+vi.mock("@/lib/api/services", async (original) => ({
+  ...await original<typeof import("@/lib/api/services")>(),
+  servicesApi: { getEnvironment: h.getEnvironment },
 }));
 vi.mock("@/context/ModalContext", () => ({ useModal: () => ({ showModal: vi.fn(), hideModal: vi.fn() }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -72,6 +87,8 @@ let host: HTMLDivElement;
 const onClose = vi.fn();
 
 beforeEach(() => {
+  h.managed = false;
+  h.getEnvironment.mockReset();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   h.getConnection.mockReset().mockResolvedValue({ data: { outputs: [outputs[0]] } });
   h.candidates.mockReset();
@@ -106,6 +123,37 @@ async function choose(scope: ParentNode, name: string) {
   expect(option, name).toBeDefined();
   await click(option!);
 }
+
+it("switches from shared to task variables without inspecting Docker or offering a managed database", async () => {
+  h.managed = true;
+  h.getEnvironment.mockResolvedValue({
+    success: true,
+    environment: { environment: "production", status: "unchecked", variables: [], changedKeys: [], recoverableKeys: [] },
+  });
+  await act(async () => root.render(<EnvVarsEditor projectId="web" isOpen onClose={onClose} />));
+  expect(document.body.textContent).toContain("Shared variables");
+  await click(document.querySelector<HTMLElement>('[aria-label="Environment scope"]')!);
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(options.map(option => option.textContent)).toEqual(["Shared variables", "worker"]);
+  await click(options[1]!);
+  expect(h.getEnvironment).toHaveBeenCalledExactlyOnceWith("web", "s1");
+  expect(document.body.textContent).toContain("Overrides for worker");
+  expect(document.body.textContent).toContain("next deployment");
+  expect(document.body.textContent).not.toContain("Apply to project");
+  await click(button(document, "Add Variable"));
+  const input = document.querySelector<HTMLInputElement>('input[placeholder="KEY"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "QUEUE_NAME");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Environment scope"]')?.disabled).toBe(true);
+  await click(button(document, "Discard"));
+  await click(button(document, "Discard changes"));
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Environment scope"]')?.disabled).toBe(false);
+  await choose(document, "Shared variables");
+  expect(document.body.textContent).not.toContain("Overrides for worker");
+});
 
 it("shows the saved project icon in the connection picker", async () => {
   vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);

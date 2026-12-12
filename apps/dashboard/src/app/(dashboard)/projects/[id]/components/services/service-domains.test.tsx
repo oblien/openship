@@ -114,8 +114,16 @@ function button(label: string) {
   return match!;
 }
 async function click(label: string) { await act(async () => button(label).click()); }
+async function selectManualDns() {
+  await act(async () => host.querySelector<HTMLInputElement>('input[type="radio"][value="manual"]')!.click());
+}
+function field(label: string) {
+  const linked = [...host.querySelectorAll("label")].find(item => item.textContent?.trim() === label)?.htmlFor;
+  return [...host.querySelectorAll("input")].find(item =>
+    (linked && item.id === linked) || item.getAttribute("aria-label") === label || item.placeholder === label);
+}
 async function input(label: string, value: string) {
-  const element = [...host.querySelectorAll("input")].find((item) => item.getAttribute("aria-label") === label || item.placeholder === label)!;
+  const element = field(label)!;
   expect(element, `input ${label}`).toBeDefined();
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value);
@@ -151,6 +159,7 @@ describe("service domain controls", () => {
       context.projectData.deployTarget = target;
       await render({ serviceId: service.id, port: 3000, add: true });
       await click(domains.addRoute.custom);
+      await selectManualDns();
       await input(domains.add.domainName, "www.example.com");
       expect(host.querySelector('input[aria-label="Exposed port"]')).toBeNull();
       expect(host.textContent).toContain("3000");
@@ -184,6 +193,7 @@ describe("service domain controls", () => {
     ];
     await render({ serviceId: service.id, port: 3000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, "first.example.com");
     await submitAdd();
     expect(mocks.update.mock.calls[0][2].publicEndpoints).toEqual([
@@ -261,6 +271,7 @@ describe("service domain controls", () => {
     context.projectData.activeDeploymentId = null;
     await render({ serviceId: service.id, port: 3000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, "later.example.com");
     await submitAdd();
     expect(mocks.update).toHaveBeenCalledOnce();
@@ -284,6 +295,7 @@ describe("service domain controls", () => {
   it("rejects an existing service hostname without saving or retrying HTTPS", async () => {
     await render({ serviceId: service.id, port: 3000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, primary.customDomain);
     await submitAdd();
     expect(mocks.update).not.toHaveBeenCalled();
@@ -299,6 +311,7 @@ describe("service domain controls", () => {
     mocks.listDomains.mockResolvedValue({ data: [...context.domainsData.domains, wildcard] });
     await render({ serviceId: service.id, port: 3000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, wildcard.hostname);
     await submitAdd();
     expect(mocks.update.mock.calls[0][2].publicEndpoints).toEqual([primary, secondary, { ...primary, customDomain: wildcard.hostname }]);
@@ -340,10 +353,11 @@ describe("service domain controls", () => {
     mocks.update.mockRejectedValue(new Error("Domain is already in use"));
     await render({ serviceId: service.id, port: 9000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, "new.example.com");
     await submitAdd();
     expect(host.querySelector("form")).not.toBeNull();
-    expect(host.querySelector<HTMLInputElement>(`input[aria-label="${domains.add.domainName}"]`)?.value).toBe("new.example.com");
+    expect(field(domains.add.domainName)?.value).toBe("new.example.com");
     expect(mocks.toast).toHaveBeenCalledWith("Domain is already in use", "error");
     expect(mocks.changed).not.toHaveBeenCalled();
     expect(mocks.edge).not.toHaveBeenCalled();
@@ -417,6 +431,7 @@ describe("service domain controls", () => {
     const port = () => host.querySelector<HTMLInputElement>('input[aria-label="Exposed port"]')?.value;
     expect(port()).toBe("4080");
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, "mail.example.com");
     await render(null);
     expect(port()).toBe("4080");
@@ -434,6 +449,7 @@ describe("service domain controls", () => {
     expect(host.textContent).toContain("other.example.com");
     await click(domains.actions.addDomain);
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, "another.example.com");
     await input(baseDictionary.widgets.routing.settingsCard.exposedPort, "3000");
     await submitAdd();
@@ -504,6 +520,7 @@ it.each(["cloud", "server"] as const)("adds apex and www together on %s through 
   context.projectData.deployTarget = target;
   await render({ serviceId: service.id, port: 3000, add: true });
   await click(domains.addRoute.custom);
+  await selectManualDns();
   await input(domains.add.domainName, "example.com");
   await click(domains.add.includeWww);
   expect(host.textContent).toContain("www.example.com → example.com");

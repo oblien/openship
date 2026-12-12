@@ -1,5 +1,7 @@
 import { getLocale } from "next-intl/server";
 import { ArrowRight, ChevronDown } from "lucide-react";
+import { FeatureIllustration } from "@repo/ui/illustrations";
+import { Icon } from "@repo/ui/icons";
 import { Footer, Navbar } from "@/components/landing";
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
@@ -92,77 +94,37 @@ function ManagementPlans({ pricing }: { pricing: CloudPricing }) {
 
 function MailPlans({ pricing }: { pricing: CloudPricing }) {
   const copy = useCopy();
+  const compareLink = (
+    <Link className="pp-text-link pp-mail-compare-link" href={pricing.mail ? "/email#compare-features" : "/email#mail-pricing"}>
+      {copy("Compare features")} <Icon name="arrow-right" size={16} className="rtl:rotate-180" />
+    </Link>
+  );
   return (
     <section
       id="email-plans"
-      className="pp-offering-section scroll-mt-24"
+      className="site-container pp-mail-offering scroll-mt-24"
       aria-labelledby="email-plans-title"
     >
-      <div className="site-container">
-        <header className="pp-section-heading">
-          <div>
-            <h2 id="email-plans-title">{copy("OpenShip Mail plans")}</h2>
-            <p>{copy("Choose where your messages live and how much mail you send.")}</p>
-          </div>
-          <Link className="pp-text-link" href={pricing.mail ? "/email#compare-features" : "/email#mail-pricing"}>
-            {copy("Compare features")} <ArrowRight className="size-4" />
-          </Link>
+      <div className="pp-mail-panel">
+        <header className="pp-mail-header">
+          <FeatureIllustration name="mail" aria-hidden="true" className="pp-mail-mark" />
+          <h2 id="email-plans-title">{copy("OpenShip Mail plans")}</h2>
         </header>
         {pricing.mail ? (
-          <PublicMailPlans catalog={pricing.mail} />
+          <PublicMailPlans catalog={pricing.mail}>{compareLink}</PublicMailPlans>
         ) : (
-          <div className="pp-unavailable" role="status">
-            <p>{copy("Current plans are temporarily unavailable.")}</p>
-            <a href={cloudEmailPlanHref()} className="pp-solid-cta">
-              {copy("View dashboard plans")}
-            </a>
-          </div>
+          <>
+            <div className="pp-unavailable" role="status">
+              <p>{copy("Current plans are temporarily unavailable.")}</p>
+              <a href={cloudEmailPlanHref()} className="pp-solid-cta">
+                {copy("View dashboard plans")}
+              </a>
+            </div>
+            <div className="pp-mail-plan-footer">{compareLink}</div>
+          </>
         )}
       </div>
     </section>
-  );
-}
-
-function InfrastructurePlans() {
-  const copy = useCopy();
-
-  return (
-    <div className="pp-plans pp-plans--alternative">
-      <PlanCard
-        name="Self-hosted"
-        description={copy("Run the full platform on your infrastructure.")}
-        amount="Free"
-        billingNote="Open source · Apache 2.0"
-        href={SELF_HOST_CTA_HREF}
-        cta="Start self-hosting"
-        support="Community support"
-      >
-        <PlanFacts
-          facts={[
-            { label: "Platform subscription", value: "None" },
-            { label: "Control plane", value: "Self-managed" },
-            { label: "Compute & storage", value: "Your infrastructure" },
-          ]}
-        />
-      </PlanCard>
-      <PlanCard
-        name="Dedicated"
-        description={copy("Dedicated hardware for your capacity and support needs.")}
-        amount="Custom"
-        billingNote="Quoted for your requirements"
-        href="/contact"
-        cta="Request a quote"
-        support="Support agreed in your quote"
-      >
-        <PlanFacts
-          facts={[
-            { label: "Hardware", value: "Dedicated" },
-            { label: "Region & capacity", value: "By agreement" },
-            { label: "Setup & support", value: "Tailored to your team" },
-          ]}
-        />
-      </PlanCard>
-    </div>
   );
 }
 
@@ -173,8 +135,11 @@ export default async function PricingPage() {
   return (
     <>
       <Navbar />
-      <main className="pp-root site-container-wide">
-        <CloudPricingSection showHeadline />
+      <main className="pp-root">
+        <div className="site-container-wide">
+          <CloudPricingSection showHeadline />
+          <MailPlans pricing={pricing} />
+        </div>
         <section className="pp-offering-section" aria-labelledby="management-title">
           <div className="site-container">
             <header className="pp-section-heading">
@@ -184,18 +149,14 @@ export default async function PricingPage() {
               </div>
             </header>
             <ManagementPlans pricing={pricing} />
-          </div>
-        </section>
-        <MailPlans pricing={pricing} />
-        <section className="pp-offering-section" aria-labelledby="infrastructure-title">
-          <div className="site-container">
-            <header className="pp-section-heading">
-              <div>
-                <h2 id="infrastructure-title">{copy("Self-hosted or dedicated")}</h2>
-                <p>{copy("Run the platform yourself, or arrange dedicated infrastructure.")}</p>
-              </div>
-            </header>
-            <InfrastructurePlans />
+            <nav className="pp-infrastructure-links" aria-label={copy("Self-hosted or dedicated")}>
+              <Link className="pp-text-link" href={SELF_HOST_CTA_HREF}>
+                {copy("Self-host for free")} <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+              <Link className="pp-text-link" href="/contact">
+                {copy("Get a dedicated server quote")} <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </nav>
           </div>
         </section>
         <section className="pp-faq-section">

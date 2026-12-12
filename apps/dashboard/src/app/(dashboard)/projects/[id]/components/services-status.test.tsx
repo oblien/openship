@@ -6,6 +6,7 @@ import { I18nProvider } from "@/components/i18n-provider";
 import { ModalProvider } from "@/context/ModalContext";
 import { baseDictionary } from "@/i18n";
 import type { Service, ServiceContainer } from "@/lib/api/services";
+import { projectsApi } from "@/lib/api/projects";
 import { ServicesTab } from "./ServicesTab";
 
 const mocks = vi.hoisted(() => ({
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
       slug: "stack",
       projectType: "services",
       activeDeploymentId: "deployment-a",
+      awsRelease: undefined as import("@repo/core").AwsReleaseDestination | undefined,
       deployTarget: "server",
       framework: "nextjs",
       runtimeMode: "bare",
@@ -146,6 +148,7 @@ beforeEach(() => {
   mocks.context.id = "project-a";
   mocks.context.slug = ["services"];
   mocks.context.projectData.framework = "nextjs";
+  mocks.context.projectData.awsRelease = undefined;
   mocks.context.servicesData.services = [service];
   mocks.refresh.mockResolvedValue(undefined);
   mocks.loadRuntimeRoles.mockResolvedValue({ data: { deploymentId: "deployment-a", roles: [], error: null } });
@@ -185,6 +188,40 @@ async function click(label: string) {
 }
 
 describe("service runtime status", () => {
+  it("opens managed service details, inspects the selected AWS resource and keeps Docker actions out", async () => {
+    mocks.context.projectData.awsRelease = {
+      kind: "compose", region: "us-east-1", credentialId: "aws",
+      compose: { confirmed: true, services: { api: { target: "fargate" }, db: { target: "postgres" } } },
+    };
+    const db = { ...service, id: "db-1", name: "db" };
+    mocks.context.servicesData.services = [service, db];
+    const inspect = vi.spyOn(projectsApi, "deliveryTopology").mockResolvedValue({
+      nodes: [
+        { id: "service:db", name: "db", service: "rds", state: "configured", column: 4, description: "postgres.internal" },
+        { id: "service:api", name: "api", service: "ecs", state: "configured", column: 3, description: "Fargate · 1/1 running" },
+      ], routes: [], warnings: [],
+    });
+    await render();
+    expect(host.querySelector('[aria-label="Inspect api"]')?.getAttribute("href")).toBe("/projects/project-a/services/service-a");
+    await render("detail");
+    for (const tab of ["env", "logs", "domains"])
+      expect(host.querySelector(`a[href$="/service-a/${tab}"]`)).not.toBeNull();
+    expect(inspect).not.toHaveBeenCalled();
+    await click("Inspect live");
+    expect(inspect).toHaveBeenCalledWith("project-a");
+    expect(host.textContent).toContain("1/1 running");
+    expect(host.textContent).not.toContain("postgres.internal");
+    await render("detail", "domains");
+    expect(host.querySelector('a[href*="domains?edit=routing"]')?.getAttribute("href")).toContain("service=api");
+    mocks.context.servicesData.services = [db, service];
+    await render("detail", "logs");
+    expect(host.querySelector('a[href$="/logs"], a[href$="/env"], a[href$="/domains"]')).toBeNull();
+    await click("Inspect live");
+    expect(host.textContent).toContain("postgres.internal");
+    expect(mocks.containers).not.toHaveBeenCalled();
+    expect(mocks.terminalMount).not.toHaveBeenCalled();
+  });
+
   it("keeps the app environment shortcut usable when runtime status cannot be read", async () => {
     mocks.context.servicesData.services = [];
     mocks.containers.mockRejectedValueOnce(new Error("Runtime unavailable"));

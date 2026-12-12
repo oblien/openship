@@ -107,7 +107,7 @@ export function MailApiQuickstart({ domain }: { domain?: string }) {
   const endpoint = getCloudApiOrigin(cloudApiUrl) + "/api" + MAIL_SEND_PATH;
   const docs = getMarketingOrigin(cloudAuthUrl) + "/docs/api/mail";
   const payload = JSON.stringify({
-    from: "hello@" + (domain ?? "example.com"), to: ["reader@example.org"],
+    from: "hello@" + (domain ?? "example.com"), fromName: "Acme", to: ["reader@example.org"],
     subject: "Hello", text: "Hello from OpenShip Mail.", idempotencyKey: "hello-001",
   }, null, 2);
   const request = [

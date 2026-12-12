@@ -129,7 +129,7 @@ const IP_ECHO_PROVIDERS = [
   "https://api.ipify.org",
 ];
 
-async function detectPublicIp(): Promise<string | null> {
+export async function detectPublicIp(): Promise<string | null> {
   for (const url of IP_ECHO_PROVIDERS) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 4000);

@@ -1,6 +1,5 @@
 /**
- * Translate an `openship_server` backup_destination row into a row
- * the SFTP adapter can consume.
+ * Resolve saved server and cloud account references for the backup adapters.
  *
  * Cleanly separates concerns: the adapter doesn't know about the
  * `servers` table; this module bridges between the user's saved
@@ -35,13 +34,17 @@ import { assertOperatorSshAccess } from "../../lib/operator-ssh-access";
 /**
  * Take a raw backup_destination DB row and produce a BackupDestinationRow
  * suitable for `resolveDestination`. For most kinds this is a 1:1 mapping;
- * `openship_server` is the special case that needs server-table lookup.
+ * server and managed destinations resolve their linked connection at use time.
  */
 export async function toAdapterRow(row: BackupDestination): Promise<BackupDestinationRow> {
   // The consumer-side gate. Every path that USES a destination funnels through here
   // (a backup run, the retention prune, both restore phases), so this is the one
   // place that can speak for all of them — the create/update gate only ever
   // constrained rows that took the write path. See ./local-gate.ts.
+  if (row.managedProvider || row.managedCredentialId) {
+    const { managedAdapterRow } = await import("./managed-storage");
+    return managedAdapterRow(row);
+  }
   if (row.kind === "local") {
     await assertLocalDestinationAllowed(row.endpoint);
   }

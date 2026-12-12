@@ -107,6 +107,10 @@ export async function ingestSubgraph(input: IngestSubgraphInput): Promise<Ingest
     throw new IngestValidationError("Instance-scope dumps cannot be ingested on the SaaS.");
   }
 
+  if (input.dump.tables.domain?.some(row => row.operatorManagedOrigin != null && row.operatorManagedOrigin !== false)) {
+    throw new IngestValidationError("Return operator-managed routes to OpenShip in Domains & Routes before transferring to Cloud.");
+  }
+
   // ── 2. Safety check (org-scope only; project-scope handled by caller) ────
   if (input.dump.scope.kind === "organization" && !input.allowNonEmptyTarget) {
     const existing = await db

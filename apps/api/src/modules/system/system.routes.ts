@@ -3,7 +3,7 @@ import { systemManagementRoutes } from "./system-management.routes";
 /**
  * System routes - mounted at /api/system in app.ts.
  *
- * Self-hosted only (gated by localOnly in app.ts).
+ * Self-hosted only. Cloud never imports this module.
  *
  * Auth strategies:
  *   - /setup routes use internalAuth (Electron → API, no user session)
@@ -23,7 +23,6 @@ import {
 } from "../auth/invitation-signup.controller";
 import * as selfApp from "./self-app.controller";
 import * as serverCheck from "./server-check.controller";
-import { serverManagementRoutes } from "./server-management.routes";
 import * as serverGithub from "../github/server-github.controller";
 import * as migration from "./migration/migration.controller";
 import * as dataTransfer from "./data-transfer/data-transfer.controller";
@@ -96,9 +95,6 @@ r.public(
   setup.upgradeToAuth,
 );
 
-/* ── Servers CRUD ───────────────────────────────────────────────── */
-r.hono.route("/", serverManagementRoutes);
-
 // ── Per-server GitHub auth (self-hosted): device-login token / PAT / SSH
 //    server-key / per-repo deploy-key. The `:id` server is the permission
 //    resource; handlers hard-guard cloud + org-scope the server. ──
@@ -109,21 +105,6 @@ r.put("/servers/:id/github/token", { tag: "server:write", authorizationHandledBy
 r.post("/servers/:id/github/ssh-key", { tag: "server:write", authorizationHandledByOperation: true, auditHandledByOperation: true, mcpExcluded: "Changes a deployment server’s GitHub credential mode. Configure tokens and deploy keys in the server’s GitHub settings." }, serverGithub.generateSshKey);
 r.put("/servers/:id/github/deploy-key-mode", { tag: "server:write", authorizationHandledByOperation: true, auditHandledByOperation: true, mcpExcluded: "Changes a deployment server’s GitHub credential mode. Configure tokens and deploy keys in the server’s GitHub settings." }, serverGithub.useDeployKeyMode);
 r.delete("/servers/:id/github", { tag: "server:write", authorizationHandledByOperation: true, auditHandledByOperation: true, mcpExcluded: "Disconnects the server-wide clone identity. Manage credential ownership in the server’s GitHub settings." }, serverGithub.disconnect);
-
-/* ── Server check & install (dashboard setup wizard) ─────────────
- * These endpoints target a server identified by `serverId` in the
- * request BODY (POST) or QUERY string (GET), not a URL :id param. The
- * route-permission middleware only resolves ids from path params, so
- * each is marked `collection: true` to org-scope the route-level check;
- * every handler then runs its own
- * `permission.assert({ resourceType: "server", resourceId: <body/query id> })`
- * for the precise per-server authorization. Without this flag the
- * middleware 400s with "Missing route param :id" before the handler runs.
- */
-
-/* ── Server monitoring (live stats via SSE) ─────────────────────── */
-
-/* ── Filesystem browse ──────────────────────────────────────────── */
 
 /* ── Team-mode migration ─────────────────────────────────────────
  * Path A (single_user → self_hosted_remote): preflight + start

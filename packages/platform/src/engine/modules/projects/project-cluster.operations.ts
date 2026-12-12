@@ -1,3 +1,4 @@
+import { assertProjectClusterAccess } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import {
@@ -23,12 +24,10 @@ import { withDeploymentRuntime, type DeploymentMeta } from "../../lib/deployment
 import { findActiveDeployment } from "../../lib/active-deployment";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { assertProjectStorageEmpty } from "../../lib/project-storage-guard";
-import { assertRouteProtectionTarget } from "../../lib/route-protection";
-import { assertProjectEdgePagesTarget } from "./project-routing-capabilities";
+import { assertProjectRoutingTarget } from "./project-routing-capabilities";
 import { fleetAdmin } from "../system/managed-network.operations";
 import {
   authorizeMember,
-  assertClusterManagementAvailable,
 } from "../system/server-cluster.operations";
 import { projectToClass, snapshotToClass } from "../deployments/deployment-class";
 
@@ -36,15 +35,17 @@ export function createProjectClusterOperations(
   recordAudit: ProjectDependencies["recordAudit"],
 ): ResourceServices<typeof ProjectClusterSchemas> {
   async function read(ctx: ExecutionContext, id: string): Promise<ProjectCluster> {
-    assertClusterManagementAvailable();
     const project = await repos.project.findById(id);
     assertResourceInOrg(project, "Project", ctx.organizationId, id);
+    await assertProjectClusterAccess(ctx.organizationId, project.clusterId);
     const services = (await repos.service.listByProject(id)).filter((service) => service.enabled);
     const selectedRuntime = project.clusterId
       ? await repos.clusterRuntime.get(ctx.organizationId, project.clusterId)
       : null;
     const active = await findActiveDeployment(project);
     const meta = active?.meta as DeploymentMeta | null;
+    if (meta?.clusterId && meta.clusterId !== project.clusterId)
+      await assertProjectClusterAccess(ctx.organizationId, meta.clusterId);
     const result: ProjectCluster = {
       unavailableReason:
         project.appTemplateId === "openship"
@@ -129,8 +130,9 @@ export function createProjectClusterOperations(
       await fleetAdmin(ctx);
       const changed = await withLiveProjectRuntimeMutation(id, async (project) => {
         assertResourceInOrg(project, "Project", ctx.organizationId, id);
-        if (input.clusterId) await assertRouteProtectionTarget(project, "cluster");
-        if (input.clusterId) assertProjectEdgePagesTarget(project, "cluster");
+        if (!input.clusterId || (project.clusterId && project.clusterId !== input.clusterId))
+          await assertProjectClusterAccess(ctx.organizationId, project.clusterId);
+        if (input.clusterId) await assertProjectRoutingTarget(project, "cluster");
         if (
           input.clusterId !== project.clusterId &&
           (await repos.clusterDatabase.list(ctx.organizationId, id)).some(
@@ -220,7 +222,6 @@ export function createProjectClusterOperations(
       return read(ctx, id);
     },
     async scaleClusterWorkload(ctx, id, input) {
-      assertClusterManagementAvailable();
       const result = await withLiveProjectRuntimeMutation(id, async (project) => {
         assertResourceInOrg(project, "Project", ctx.organizationId, id);
         if (
@@ -234,6 +235,7 @@ export function createProjectClusterOperations(
             409,
             "CLUSTER_WORKLOAD_CONFLICT",
           );
+        await assertProjectClusterAccess(ctx.organizationId, project.clusterId);
         const active = await findActiveDeployment(project);
         const meta = active?.meta as DeploymentMeta | null;
         if (!meta?.clusterId || meta.clusterId !== project.clusterId)

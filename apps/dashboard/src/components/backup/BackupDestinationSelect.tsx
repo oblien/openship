@@ -13,6 +13,7 @@ export function BackupDestinationSelect({
   disabled = false,
   optional = true,
   kinds = DEFAULT_KINDS,
+  requiresStaticKeys = false,
   label = "Backup destination",
 }: {
   value: string;
@@ -20,6 +21,7 @@ export function BackupDestinationSelect({
   disabled?: boolean;
   optional?: boolean;
   kinds?: readonly string[];
+  requiresStaticKeys?: boolean;
   label?: string;
 }) {
   const [destinations, setDestinations] = useState<BackupDestinationSummary[]>([]);
@@ -30,7 +32,7 @@ export function BackupDestinationSelect({
     void backupDestinationsApi
       .list()
       .then((result) => {
-        if (active) setDestinations(result.data.filter((item) => kinds.includes(item.kind)));
+        if (active) setDestinations(result.data.filter((item) => kinds.includes(item.kind) && (!requiresStaticKeys || !item.managed)));
       })
       .catch((reason) => {
         if (active) setError(getApiErrorMessage(reason));
@@ -41,7 +43,7 @@ export function BackupDestinationSelect({
     return () => {
       active = false;
     };
-  }, [kinds]);
+  }, [kinds, requiresStaticKeys]);
   return (
     <div className="space-y-2">
       <CustomSelect

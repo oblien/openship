@@ -9,11 +9,11 @@ import { encodeRepoSlug } from "@/utils/repoSlug";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { GIT_PROVIDERS, parseDeploySource } from "@repo/core";
+import { PUBLIC_GIT_PROVIDERS, parseDeploySource } from "@repo/core";
 
 export function UrlImport({ header }: { header?: React.ReactNode }) {
   const { t, locale } = useI18n();
-  const providers = new Intl.ListFormat(locale, { type: "disjunction" }).format(GIT_PROVIDERS.map(p => p.name));
+  const providers = new Intl.ListFormat(locale, { type: "disjunction" }).format(PUBLIC_GIT_PROVIDERS.map(p => p.name));
   const router = useRouter();
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");

@@ -43,6 +43,34 @@ async function seed(id: string, startedAt: Date | null = START) {
 }
 
 describe("cancelled build timing (#919)", () => {
+  it("pins the matching job's measured phase through replay and cancellation", async () => {
+    const id = "provider-phase";
+    await seed(id);
+    await repo.updateStatus(id, "building", { meta: { deployTarget: "aws", buildPhaseStartedAt: null } });
+    expect(await repo.recordAwsBuildId(id, "org1", "job")).toBe(true);
+    expect(await repo.recordAwsBuildId(id, "org1", "job")).toBe(true);
+    expect(await repo.recordAwsBuildId(id, "org1", "different-job")).toBe(false);
+    const start = new Date(START.getTime() + 9000).toISOString();
+    expect(await repo.recordBuildPhase(id, "org1", start, 111, "other")).toBe(false);
+    expect(await repo.recordBuildPhase(id, "org1", start, null, "job")).toBe(true);
+    expect(await repo.recordBuildPhase(id, "org1", start, 2123, "job")).toBe(true);
+    expect(await repo.recordBuildPhase(id, "org1", start, null, "job")).toBe(false);
+    await repo.cancelInFlight(id);
+    expect((await repo.findById(id))?.buildDurationMs).toBe(2123);
+    expect((await repo.findBuildSessionByDeploymentId(id))?.durationMs).toBe(2123);
+  });
+
+  it("excludes provisioning on cancellation before and during actual build work", async () => {
+    for (const started of [false, true]) {
+      const id = "cancel-phase-" + started;
+      await seed(id);
+      await repo.updateStatus(id, "building", { meta: { deployTarget: "aws", buildPhaseStartedAt: null } });
+      if (started) await repo.recordBuildPhase(id, "org1", new Date(START.getTime() + 12000).toISOString(), null);
+      await repo.cancelInFlight(id);
+      expect((await repo.findBuildSessionByDeploymentId(id))?.durationMs).toBe(started ? 3000 : 0);
+    }
+  });
+
   it.each(["cancelInFlight", "updateStatus"] as const)(
     "%s records cancellation and its duration together without releasing the worker",
     async (method) => {

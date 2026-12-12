@@ -5,6 +5,7 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
+    "./bounded-response": "./src/bounded-response.ts",
     "./locale": {
       "types": "./src/locale.ts",
       "import": "./src/locale.ts"

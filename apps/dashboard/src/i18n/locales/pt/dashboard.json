@@ -55,6 +55,7 @@
     "appsEmptyDesc": "Um clique, totalmente auto-hospedado — bancos de dados, automação, analytics, cofres de senhas e mais, rodando nos seus servidores."
   },
   "nav": {
+    "providers": "Provedores de nuvem",
     "referrals": "Indicações",
     "resources": "Espaços Cloud",
     "support": "Suporte",

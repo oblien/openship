@@ -17,8 +17,11 @@ import { Hono } from "hono";
 import { secureRouter } from "../../lib/secure-router";
 import { requireRole } from "../../middleware";
 import * as ctrl from "./credential.controller";
-import { CreateCredentialBody, UpdateCredentialBody ,
+import {
+  CreateCredentialBody,
+  UpdateCredentialBody,
   CredentialCollectionSchemas,
+  CredentialResourceSchemas,
 } from "@repo/contracts";
 
 const r = secureRouter(new Hono(), {
@@ -103,7 +106,12 @@ r.patch(
 );
 r.delete(
   "/:id",
-  { tag: "settings:admin", auditHandledByOperation: true, mcp: { description: "Delete a stored credential." } },
+  {
+    tag: "settings:admin",
+    auditHandledByOperation: true,
+    mcp: { description: "Delete a stored credential." },
+    query: CredentialResourceSchemas.remove.input,
+  },
   requireRole("admin"),
   ctrl.deleteCredential,
 );

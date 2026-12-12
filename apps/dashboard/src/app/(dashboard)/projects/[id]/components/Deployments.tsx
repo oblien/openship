@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { useComposeReview } from "@/hooks/useComposeReview";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
@@ -135,7 +136,7 @@ export const Deployments = () => {
             "success",
             t.projects.redeploy.deployingTitle,
           );
-          router.push(`/projects/${projectData.id}/deployments`);
+          router.push(projectEnvironmentHref(projectData.id, "deployments"));
           return;
         }
         errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/Deployments", "Redeploy failed:", error);
