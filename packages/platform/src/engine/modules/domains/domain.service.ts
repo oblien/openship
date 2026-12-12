@@ -48,6 +48,7 @@ import {
 } from "../../lib/domain-ssl";
 import { getRoutingBaseDomain, resolveServiceRouteEndpoints } from "../../lib/routing-domains";
 import { resolveRecords } from "../../lib/dns-resolver";
+import { inspectCloudProjectHostname } from "../../lib/cloud-route.service";
 import { checkCloudDomainDns } from "../../lib/cloud-domain-dns";
 import { cloudBillingOwner, requireCloudWorkspace, workspaceForServer } from "../../lib/cloud-workspace-scope";
 import { getNamespaceClient } from "../../lib/openship-cloud";
@@ -1121,9 +1122,39 @@ async function checkDomain(
   // ── Cloud (Oblien-managed): CNAME via Oblien + ownership TXT ───────────────
   const { client } = await getNamespaceClient(ctx.organizationId, destination.workspaceId);
   const cloudDns = await checkCloudDomainDns(client, domain.hostname);
-  if (cloudDns.verified) {
+  let diagnostic = cloudDns.message;
+  let verifiedRouting = cloudDns.verified;
+  let sslStatus: "active" | "provisioning" = domain.sslStatus === "active" ? "active" : "provisioning";
+  const targetRecord = cloudDns.requiredRecords.cname;
+  if (!cloudDns.cname && cloudDns.ownership === true && targetRecord?.target && project.activeDeploymentId) {
+    // A proxy can hide the CNAME. Only inspect an existing binding for this
+    // project's VM and route directory. A public certificate alone proves neither.
+    const cert = await inspectCloudProjectHostname(project, destination.workspaceId, domain.hostname);
+    if (cert && cert.reason !== "not_local") {
+      const expected = { type: "CNAME" as const, name: domain.hostname, content: targetRecord.target, proxied: true };
+      const dns = await planRecords(ctx.organizationId, domain.hostname, [expected]);
+      verifiedRouting = dns.status === "matched" && dns.provider === "cloudflare" &&
+        dns.records.length === 1 && dns.records[0].action === "in-sync";
+      if (verifiedRouting && cert.verified && cert.expiresAt) {
+        await markDomainVerifiedActive(domain, domainId, cert);
+        return {
+          verified: true, cnameVerified: true, recordVerified: true, txtVerified: true,
+          sslStatus: "active", message: "Cloudflare confirms the proxied CNAME. The project route and HTTPS are verified.",
+        };
+      }
+      if (verifiedRouting) sslStatus = "provisioning";
+      const tls = cert.verified ? "HTTPS is verified." : cert.reason === "pending"
+        ? "The origin certificate is pending." : "HTTPS could not be verified.";
+      diagnostic = `Ownership is verified and this project has a route for ${domain.hostname}. ${tls} ` +
+        `Public DNS does not show the expected target ${targetRecord.target}. A proxy can hide it. ` +
+        (dns.status === "matched" && dns.provider === "cloudflare"
+          ? "Check the CNAME target and proxy setting in the connected Cloudflare zone."
+          : "If you use Cloudflare, check the existing record or connect the zone so OpenShip can read its target.");
+    }
+  }
+  if (verifiedRouting) {
     await markDomainVerifiedActive(domain, domainId, {
-      sslStatus: domain.sslStatus === "active" ? "active" : "provisioning",
+      sslStatus,
     });
 
     // The automatic sweep already owns the project lock and completes TLS in
@@ -1135,7 +1166,7 @@ async function checkDomain(
         cnameVerified: true,
         txtVerified: true,
         message: "Domain verified",
-        sslStatus: domain.sslStatus === "active" ? "active" : "provisioning",
+        sslStatus,
       };
     }
 
@@ -1183,7 +1214,7 @@ async function checkDomain(
   // Persist the failed attempt so the UI can distinguish never-tried /
   // propagating / persistently-failing, and so the auto-verify cron records
   // progress instead of leaving the row an eternal "pending".
-  const message = cloudDns.message ?? `DNS is not configured for ${domain.hostname}.`;
+  const message = diagnostic ?? `DNS is not configured for ${domain.hostname}.`;
   const attempts = await repos.domain.recordVerifyFailure(domainId, message);
 
   return {

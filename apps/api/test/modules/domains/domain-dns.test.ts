@@ -18,13 +18,14 @@ const serverTarget = vi.hoisted(() => ({
 }));
 
 const cloud = vi.hoisted(() => ({
-  enabled: false, getClient: vi.fn(), verify: vi.fn(), workspaceForServer: vi.fn(),
+  enabled: false, inspectHostname: vi.fn(), getClient: vi.fn(), verify: vi.fn(), workspaceForServer: vi.fn(),
   findDeployment: vi.fn(), authorize: vi.fn(), requireAdmin: vi.fn(),
 }));
 const edge = vi.hoisted(() => ({
   resolveRecords: vi.fn(), verifyCert: vi.fn(), issueCert: vi.fn(),
   resolveServer: vi.fn(), probeReachable: vi.fn(),
 }));
+vi.mock("@repo/platform/engine/lib/cloud-route.service", () => ({ inspectCloudProjectHostname: cloud.inspectHostname }));
 vi.mock("@repo/platform/engine/lib/dns-resolver", async (original) => ({
   ...(await original<typeof import("@repo/platform/engine/lib/dns-resolver")>()),
   resolveRecords: edge.resolveRecords,
@@ -360,6 +361,52 @@ describe("managed Cloud domain records", () => {
     expect(await verifyDomain(ctx, domain.id)).toMatchObject({
       verified: false, cnameVerified: false, txtVerified: true,
       message: "Add CNAME www.example.com → edge.example.com to verify www.example.com.",
+    });
+  });
+
+  describe("an existing project behind a DNS proxy", () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+      projectRepo.findById.mockResolvedValue({ ...project, workspaceId: "workspace-1", activeDeploymentId: "dep-live" });
+      cloud.findDeployment.mockResolvedValue({ id: "dep-live", projectId: project.id, organizationId: ctx.organizationId,
+        meta: { deployTarget: "cloud", managedWorkspaceId: "workspace-1" } });
+      cloud.verify.mockResolvedValue({ verified: false, cname: false, ownership: true, required_records: { cname: route } });
+      cloud.inspectHostname.mockReset().mockResolvedValue({ verified: true, expiresAt: "2030-01-01T00:00:00Z", issuer: "Test CA" });
+    });
+
+    it("accepts the proxied CNAME read from the organization's connected zone and the scoped certificate", async () => {
+      planRecords.mockResolvedValueOnce({ status: "matched", provider: "cloudflare", records: [{ action: "in-sync" }] });
+      expect(await verifyDomain(ctx, domain.id)).toMatchObject({ verified: true, sslStatus: "active" });
+      expect(cloud.inspectHostname).toHaveBeenCalledWith(expect.objectContaining({ id: project.id }), "workspace-1", route.host);
+      expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, route.host, [
+        { type: "CNAME", name: route.host, content: route.target, proxied: true },
+      ]);
+      expect(provisionRecords).not.toHaveBeenCalled();
+    });
+
+    it("accepts the routing record while issuance is still pending", async () => {
+      domainRepo.findById.mockResolvedValue({ ...domain, hostname: route.host, sslStatus: "active" });
+      cloud.inspectHostname.mockResolvedValueOnce({ verified: false, reason: "pending" });
+      planRecords.mockResolvedValueOnce({ status: "matched", provider: "cloudflare", records: [{ action: "in-sync" }] });
+      expect(await verifyDomain(ctx, domain.id, { deferSsl: true })).toMatchObject({ verified: true, sslStatus: "provisioning" });
+    });
+
+    it.each(["none", "conflict"])("explains an opaque target without accepting unconfirmed DNS (%s)", async status => {
+      planRecords.mockResolvedValueOnce(status === "none" ? { status, records: [] }
+        : { status: "matched", provider: "cloudflare", records: [{ action: "conflict" }] });
+      expect(await verifyDomain(ctx, domain.id)).toMatchObject({ verified: false, cnameVerified: false, txtVerified: true,
+        message: expect.stringContaining("this project has a route") });
+      expect(domainRepo.markVerifiedActive).not.toHaveBeenCalled();
+    });
+
+    it("requires both a current ownership proof and a published project binding", async () => {
+      cloud.verify.mockResolvedValueOnce({ verified: false, cname: false, ownership: false, required_records: { cname: route, txt: parentProof } });
+      expect((await verifyDomain(ctx, domain.id)).verified).toBe(false);
+      expect(cloud.inspectHostname).not.toHaveBeenCalled();
+      cloud.inspectHostname.mockResolvedValueOnce(undefined);
+      expect((await verifyDomain(ctx, domain.id)).verified).toBe(false);
+      expect(planRecords).not.toHaveBeenCalled();
+      expect(domainRepo.markVerifiedActive).not.toHaveBeenCalled();
     });
   });
 
