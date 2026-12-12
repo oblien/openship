@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ManagedMailSummary, PaidMailPlan } from "@repo/contracts/managed-mail";
 import { useCheckoutNavigation } from "@/components/billing/useCheckoutNavigation";
 import { Icon } from "@repo/ui/icons";
+import { FeatureIllustration } from "@repo/ui/illustrations";
 import { MailTierCard } from "@/components/billing/EmailPlans";
 import { PricingCardRow } from "@/components/billing/PricingCard";
 import { useCloudPlans } from "@/components/billing/useCloudBilling";
@@ -143,14 +144,18 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
           ))}
         </PricingCardRow>
         <div className="grid gap-4 pt-2 text-sm @3xl/pricing:grid-cols-2 @3xl/pricing:gap-8">
-          <div>
-            <h3 className="font-medium">{relay.whyManaged}</h3>
-            <p className="mt-1 leading-relaxed text-muted-foreground">{relay.reputation}</p>
-          </div>
-          <div>
-            <h3 className="font-medium">{relay.afterCheckout}</h3>
-            <p className="mt-1 leading-relaxed text-muted-foreground">{relay.automaticKey}</p>
-          </div>
+          {([
+            { art: "mail", title: relay.whyManaged, description: relay.reputation },
+            { art: "domains-ssl", title: relay.afterCheckout, description: relay.automaticKey },
+          ] as const).map(({ art, title, description }) => (
+            <div key={art} className="flex items-start gap-3">
+              <FeatureIllustration name={art} className="illustration-color h-auto w-10 shrink-0 @3xl/pricing:w-12" />
+              <div className="min-w-0">
+                <h3 className="font-medium">{title}</h3>
+                <p className="mt-1 leading-relaxed text-muted-foreground">{description}</p>
+              </div>
+            </div>
+          ))}
         </div>
       </>
     );
