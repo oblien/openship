@@ -1,14 +1,132 @@
 # Changelog
 
-All notable changes to OpenShip. Versions follow [semver](https://semver.org);
-the in-app updater surfaces critical advisories from `release-advisories.json`.
+All notable changes to OpenShip. Versions follow [semver](https://semver.org).
+The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
-## Unreleased
+## 2.0.0
 
-- Fix the Monitoring badge staying stuck after removing an unreachable server:
-  deleting a server now resolves its open incidents, and the health watch closes
-  incidents already orphaned by an earlier removal.
+**Recommended update.** OpenShip can now deploy applications directly into
+your cloud accounts. Choose a destination, review resources and estimated costs,
+and manage the release from the same project dashboard you use for a VPS.
+
+**Already running on a server?** Your projects stay on their current servers.
+Updating OpenShip does not move your workloads, change your proxy owner, or
+provision new cloud resources.
+
+### Deployment destinations
+
+- **AWS Compose** — run web apps and workers on ECS Fargate, migrations as
+  one-off tasks, and scheduled jobs through EventBridge Scheduler. CodeBuild
+  builds Dockerfiles and publishes images to private ECR repositories. Stacks
+  using prebuilt images can skip the build.
+- **Data and storage** — choose RDS or Aurora for PostgreSQL and MySQL,
+  ElastiCache for Valkey, existing endpoints, and EFS for shared files.
+  New managed databases start empty. Import existing data separately.
+- **AWS sites and applications** — publish static assets through S3 and
+  CloudFront or run supported server applications on Lambda. Follow builds,
+  certificate validation, DNS setup and distribution changes in OpenShip.
+- **Cloudflare** — publish static sites, supported Node.js HTTP apps and
+  Next.js projects to Workers and Static Assets. OpenShip checks Next.js
+  compatibility in a temporary checkout and respects existing OpenNext setups.
+  Test dynamic routes and image handling before switching a production domain.
+- **Virtual machines** — create and manage supported machines on AWS, Azure,
+  Google Cloud and Oblien. Connected VMs use the standard server workflow.
+  Review the region, machine size and estimated charges before provisioning.
+
+[Deploy Compose on AWS](https://github.com/oblien/openship/blob/v2.0.0/docs/aws-compose.md) · [Deploy to Cloudflare](https://github.com/oblien/openship/blob/v2.0.0/docs/cloudflare-deployments.md) · [Connect an Oblien VM](https://github.com/oblien/openship/blob/v2.0.0/docs/oblien-connected-servers.md)
+
+### Building and operating projects
+
+- **Deploy wizard** — save a draft, configure each service, choose public
+  routes and review the topology and costs. Compare managed AWS containers
+  with running the stack on a VM. Estimates depend on usage and region.
+- **Sources** — connect self-hosted GitLab and Gitea instances or deploy a
+  local folder from the browser, desktop app or CLI. Private GitHub image
+  releases use repository authorization (#1970, #1890, #1967).
+- **Compose** — import `env_file` variables, respect multi-stage Dockerfile
+  `build.target` selections and include `docker-compose.override.yml` in CLI
+  runs. Review service changes while keeping saved overrides (#1878, #1933, #2002).
+- **Builds and rollbacks** — configure a runtime install command, scope
+  variables to build or runtime, and link external secrets. Fix protected
+  builds on OrbStack and clean up pulled images outside the rollback window
+  (#1899, #1943, #1956).
+- **Server compatibility** — align PHP upload limits with the web edge, fix
+  MinIO S3 redirect loops and check dashboard readiness before routing traffic
+  (#1885, #1958, #1963).
+- **Operations** — inspect service resources, task logs, traffic and health
+  from the project dashboard. Review usage, charges and invoices where the
+  connected provider and account permissions support them.
+
+### Networking, domains and backups
+
+- **Live routing** — change public paths and ports on AWS Compose projects
+  without rebuilding images. Choose a primary hostname and follow DNS,
+  certificate and routing retries from Domains & Routes. Routing uses the
+  active deployment's provider and account (#2027).
+- **Self-hosted proxies** — external TLS can still forward to OpenShip.
+  If your own proxy manages the origin too, opt in per hostname. Deploy,
+  retry and removal leave that proxy configuration to you. Disconnect an
+  OpenShip-managed tunnel and remove local password protection before handing
+  off a route. You handle cleanup of existing proxy files. Other hostnames
+  keep their existing settings (#2026).
+- **Server networking** — add IPv6 support on the web edge, honor real IP
+  headers, return rate-limit headers on route-rule rejections, and diagnose
+  stale container addresses. DNS and TLS use the serving server. Fix HTTP-01
+  and DNS-01 challenges on containerized edges (#1999, #1975, #1813, #1881,
+  #1931, #1965, #1983).
+- **DNS cleanup** — track records created by OpenShip and verify ownership
+  before removing them during project cleanup. Tunnel settings identify the
+  connected Cloudflare account responsible for DNS (#1887, #1964, #2027).
+- **Backups** — create private S3 or R2 destinations from connected accounts
+  and estimate storage costs. Reuse SFTP sessions for incremental transfers.
+  When pause-while-copying is enabled, Docker stays paused across all selected
+  volumes (#2016, #2025).
+
+### Mail, Cloud and integrations
+
+- **Mail** — add shared and dedicated Cloud mail plans, guided DNS and mailbox
+  setup, usage and recipient allowances, and plan upgrades. Self-hosted mail
+  setup remains available. Manage SMTP passwords per mailbox, edit sender
+  display names and find incoming and outgoing settings together (#1891,
+  #1908, #1959, #2019, #2020, #2024).
+- **Webmail and billing** — improve dark mode and sender selection, show
+  usage per mailbox and send invoices for paid mail subscriptions (#1937,
+  #1947, #2010).
+- **Cloud** — recover abandoned workspace locks, report proxied DNS correctly,
+  honor renewal grace for existing VMs, and prevent competing subscription
+  checkouts (#1888, #2014, #2011, #2000).
+- **Security** — patch the OpenResty edge, scope provider operations and
+  cluster access to the owning organization, and improve credential masking
+  and error reporting. Runtime security advisories now appear in Monitoring
+  (#1961, #1973, #2027).
+- **Dashboard and desktop** — close stale monitoring incidents when servers
+  are removed, improve mobile and translated screens, and restore the desktop
+  window after a renderer crash. Make project recovery easier to find after
+  reinstalling the desktop app and improve navigation for restricted accounts
+  (#1882, #1957, #1962).
+- **Integrations** — send notifications to X and Telegram topics. Improve MCP
+  authorization and action review, and refresh HTTP, SDK, CLI and MCP references
+  (#1986, #2023, #1918, #1883).
+- **Documentation** — refresh installation instructions, provider comparisons,
+  pricing, mail setup, migration and deployment guides (#1974, #2004, #2006,
+  #2008).
+
+### Upgrading from 1.x
+
+- Back up the database and configuration. Keep the existing encryption secret
+  so saved credentials remain readable. Update the API and dashboard together.
+  For a manual installation, apply the included migrations before serving traffic.
+- If you ran a managed mail preview, check that existing mail assignments have
+  a verified hostname before migrating.
+- Direct DNS API clients must send the plan ID returned by preview in the
+  apply request body, along with the selected server ID when applicable.
+  The dashboard supplies these fields automatically.
+- Managed hosting and backup destinations are optional. Your provider bills
+  the resources you create. For AWS Compose, use a dedicated account for
+  trusted workloads and review the requested administrator access.
+
+[All changes since v1.0.2](https://github.com/oblien/openship/compare/v1.0.2...v2.0.0)
 
 ## 1.0.2
 
