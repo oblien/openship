@@ -90,12 +90,12 @@ const h = vi.hoisted(() => ({
   transitionBackupRun: vi.fn(async () => {}),
   deleteGitHubWebhook: vi.fn(async () => {}),
   cleanupWebmailInstall: vi.fn(async (): Promise<string | null> => null),
-  domains: [] as Array<{ hostname: string }>,
+  domains: [] as Array<{ hostname: string; domainType: string }>,
   releaseRecords: vi.fn(
     async (
       _org: string,
       _hostname: string,
-      _names: string[],
+      _domainId: string | null,
     ): Promise<{ deleted: number; reason?: string }> => ({ deleted: 2 }),
   ),
 }));
@@ -149,7 +149,8 @@ vi.mock("@repo/platform/engine/modules/projects/project-connection.service", () 
   unlinkConsumersOfSource: h.unlinkConsumersOfSource,
 }));
 
-vi.mock("@repo/platform/engine/modules/projects/project-cleanup.service", () => ({
+vi.mock("@repo/platform/engine/modules/projects/project-cleanup.service", async (original) => ({
+  ...(await original<typeof import("@repo/platform/engine/modules/projects/project-cleanup.service")>()),
   collectProjectManifest: h.collectProjectManifest,
   executeCleanup: h.executeCleanup,
   disposeManifestRuntimes: h.disposeManifestRuntimes,
@@ -1065,7 +1066,12 @@ it.each(["partial", "awaiting_cutover", "cutover"])(
 
 describe("teardownProject — DNS records of the project's domains", () => {
   it("releases only Openship-managed records for every domain after the row drops", async () => {
-    h.domains = [{ hostname: "App.Example.com" }, { hostname: "api.example.com" }];
+    h.domains = [
+      { hostname: "App.Example.com", domainType: "custom" },
+      { hostname: "app.example.com", domainType: "custom" },
+      { hostname: "api.example.com", domainType: "custom" },
+      { hostname: "free.opsh.io", domainType: "auto" },
+    ];
     h.deleteHard.mockImplementationOnce(async () => {
       // Records must not be released while the project could still be kept.
       expect(h.releaseRecords).not.toHaveBeenCalled();
@@ -1074,20 +1080,15 @@ describe("teardownProject — DNS records of the project's domains", () => {
     const res = await teardownProject(ctx, "p1", { force: true, deleteDnsRecords: true });
 
     expect(res.rowDeleted).toBe(true);
-    expect(h.releaseRecords).toHaveBeenCalledWith("org1", "app.example.com", [
-      "app.example.com",
-      "_openship-challenge.app.example.com",
-    ]);
-    expect(h.releaseRecords).toHaveBeenCalledWith("org1", "api.example.com", [
-      "api.example.com",
-      "_openship-challenge.api.example.com",
-    ]);
+    expect(h.releaseRecords).toHaveBeenCalledTimes(2);
+    expect(h.releaseRecords).toHaveBeenCalledWith("org1", "app.example.com", null);
+    expect(h.releaseRecords).toHaveBeenCalledWith("org1", "api.example.com", null);
     expect(stepOf(res.steps, "dns_records")).toMatchObject({ status: "ok", details: "4 record(s) deleted" });
     expect(res.ok).toBe(true);
   });
 
   it("leaves DNS untouched when the caller opts out", async () => {
-    h.domains = [{ hostname: "app.example.com" }];
+    h.domains = [{ hostname: "app.example.com", domainType: "custom" }];
     const res = await teardownProject(ctx, "p1", { force: true, deleteDnsRecords: false });
     expect(res.rowDeleted).toBe(true);
     expect(h.releaseRecords).not.toHaveBeenCalled();
@@ -1095,7 +1096,7 @@ describe("teardownProject — DNS records of the project's domains", () => {
   });
 
   it("keeps DNS for a record-only delete: the workload still serves", async () => {
-    h.domains = [{ hostname: "app.example.com" }];
+    h.domains = [{ hostname: "app.example.com", domainType: "custom" }];
     const res = await teardownProject(ctx, "p1", {
       force: true,
       recordOnly: true,
@@ -1107,7 +1108,7 @@ describe("teardownProject — DNS records of the project's domains", () => {
   });
 
   it("never releases records when the row is kept", async () => {
-    h.domains = [{ hostname: "app.example.com" }];
+    h.domains = [{ hostname: "app.example.com", domainType: "custom" }];
     h.deleteHard.mockRejectedValueOnce(new Error("db down"));
     const res = await teardownProject(ctx, "p1", { force: true, deleteDnsRecords: true });
     expect(res.rowDeleted).toBe(false);
@@ -1115,7 +1116,7 @@ describe("teardownProject — DNS records of the project's domains", () => {
   });
 
   it("reports a provider failure without blocking the delete", async () => {
-    h.domains = [{ hostname: "app.example.com" }];
+    h.domains = [{ hostname: "app.example.com", domainType: "custom" }];
     h.releaseRecords.mockResolvedValueOnce({ deleted: 0, reason: "Cloudflare unreachable" });
     const res = await teardownProject(ctx, "p1", { force: true, deleteDnsRecords: true });
     expect(res.rowDeleted).toBe(true);

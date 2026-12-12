@@ -26,7 +26,6 @@ function parseDeleteBoolean(
   name: DeleteOptionName,
   queryValue: string | undefined,
   bodyValue: unknown,
-  fallback = false,
 ): boolean {
   // An explicitly supplied query parameter is authoritative, including false.
   // This keeps old query-based clients deterministic when they also send a body.
@@ -40,7 +39,7 @@ function parseDeleteBoolean(
     );
   }
 
-  if (bodyValue === undefined) return fallback;
+  if (bodyValue === undefined) return false;
   if (typeof bodyValue === "boolean") return bodyValue;
   throw new AppError(
     `${name} in the request body must be a boolean`,
@@ -75,7 +74,6 @@ export function parseProjectDeleteOptions(
       "deleteDnsRecords",
       query.deleteDnsRecords,
       record.deleteDnsRecords,
-      true,
     ),
   };
   return normalizeProjectDeleteOptions(options);

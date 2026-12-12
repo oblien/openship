@@ -391,7 +391,7 @@ r.delete(
     tag: "project:admin",
     mcp: {
       description:
-        "Delete this project and its owned deployment resources. Inspect deletion-preview first. Volumes are preserved unless query.wipeVolumes is explicitly true; force-orphan and record-only options can leave remote resources behind. Openship-managed DNS records of the project's domains are deleted unless deleteDnsRecords is false.",
+        "Delete this project and its owned deployment resources. Inspect deletion-preview first. Volumes are preserved unless query.wipeVolumes is explicitly true; force-orphan and record-only options can leave remote resources behind. Set deleteDnsRecords to true to remove Openship-managed routing and verification records for custom domains. Record-only deletion preserves DNS.",
     },
     query: RemoveProjectSchema,
   },

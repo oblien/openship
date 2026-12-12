@@ -401,7 +401,7 @@ export const projectsApi = {
       forceOrphan?: boolean;
       /** Record-only: drop the OpenShip row, keep the server workload (self-hosted). */
       recordOnly?: boolean;
-      /** Delete Openship-managed DNS records of the project's domains (API default true). */
+      /** Delete Openship-managed DNS records of the project's custom domains when requested. */
       deleteDnsRecords?: boolean;
     } = {},
   ) => {

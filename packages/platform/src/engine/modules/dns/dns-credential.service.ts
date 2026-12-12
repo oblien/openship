@@ -509,16 +509,14 @@ export async function provisionRecords(
 }
 
 /**
- * Delete the records Openship created for `names`, and only those.
- *
- * Ownership is read off the provider-side comment marker. Name matching alone is
- * not enough: for an apex domain these names ARE the zone apex, where the
- * operator's MX, SPF TXT and CAA also live.
+ * Release a route and its verification TXT. Mail records may use the same
+ * hostname and ownership marker. Single-domain removal still owns its row,
+ * while project teardown expects the row to have been deleted (null).
  */
 export async function releaseRecords(
   organizationId: string,
   hostname: string,
-  names: string[],
+  expectedDomainId: string | null,
 ): Promise<{ deleted: number; reason?: string }> {
   const lookup = await resolveDnsManager(organizationId, hostname, { allowInactiveZone: true });
   if (lookup.status === "unauthorized") {
@@ -534,10 +532,16 @@ export async function releaseRecords(
   const { provider, zone, credentials } = lookup.manager;
   let deleted = 0;
 
-  for (const name of new Set(names)) {
+  const host = hostname.toLowerCase();
+  for (const name of [host, `_openship-challenge.${host}`]) {
     try {
       const found = await provider.listRecords(credentials, zone.id, { name });
-      for (const record of found.filter(isOpenshipManaged)) {
+      for (const record of found) {
+        if (!isOpenshipManaged(record) || record.name.toLowerCase() !== name) continue;
+        if (name === host ? !["A", "AAAA", "CNAME"].includes(record.type) : record.type !== "TXT") continue;
+        // A new project may already have claimed this name during provider I/O.
+        const domain = await repos.domain.findByHostname(host);
+        if ((domain?.id ?? null) !== expectedDomainId) return { deleted };
         await provider.deleteRecord(credentials, zone.id, record.id);
         deleted++;
       }

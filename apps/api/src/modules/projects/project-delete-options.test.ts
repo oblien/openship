@@ -14,7 +14,7 @@ describe("parseProjectDeleteOptions", () => {
       forceOrphan: false,
       wipeVolumes: true,
       recordOnly: false,
-      deleteDnsRecords: true,
+      deleteDnsRecords: false,
     });
   });
 
@@ -29,7 +29,7 @@ describe("parseProjectDeleteOptions", () => {
       forceOrphan: false,
       wipeVolumes: true,
       recordOnly: false,
-      deleteDnsRecords: true,
+      deleteDnsRecords: false,
     });
   });
 
@@ -54,17 +54,23 @@ describe("parseProjectDeleteOptions", () => {
     });
   });
 
-  it("defaults an absent optional body to no destructive flags and DNS cleanup on", () => {
+  it("defaults an absent optional body to no destructive flags", () => {
     expect(parseProjectDeleteOptions({}, undefined)).toEqual({
       force: false,
       forceOrphan: false,
       wipeVolumes: false,
       recordOnly: false,
-      deleteDnsRecords: true,
+      deleteDnsRecords: false,
     });
   });
 
-  it("lets clients opt out of DNS record cleanup via body or query", () => {
+  it("lets clients opt into DNS cleanup by body or query", () => {
+    expect(parseProjectDeleteOptions({}, { deleteDnsRecords: true })).toMatchObject({
+      deleteDnsRecords: true,
+    });
+    expect(parseProjectDeleteOptions({}, { recordOnly: true, deleteDnsRecords: true })).toMatchObject({
+      deleteDnsRecords: false,
+    });
     expect(parseProjectDeleteOptions({}, { deleteDnsRecords: false })).toMatchObject({
       deleteDnsRecords: false,
     });

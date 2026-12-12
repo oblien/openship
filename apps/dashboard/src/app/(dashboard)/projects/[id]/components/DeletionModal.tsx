@@ -57,7 +57,7 @@ const DeletionModalContent = ({
   const [recordOnly, setRecordOnly] = useState(false);
   // Release the Openship-managed DNS records (Cloudflare / DigitalOcean) of the
   // project's custom domains. Default on — same as removing a single domain.
-  const [deleteDnsRecords, setDeleteDnsRecords] = useState(true);
+  const [deleteDnsRecords, setDeleteDnsRecords] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   // Projects this app is linked into. Deleting it unlinks them automatically
@@ -76,7 +76,7 @@ const DeletionModalContent = ({
     setInputValue("");
     setWipeVolumes(false);
     setRecordOnly(false);
-    setDeleteDnsRecords(true);
+    setDeleteDnsRecords(false);
     setPreview(null);
     setLinkedProjects([]);
 
@@ -135,11 +135,10 @@ const DeletionModalContent = ({
   const handleConfirm = () => {
     if (isConfirmDisabled) return;
     // Record-only keeps the workload serving, so its DNS must keep resolving.
-    // With no preview (failed/loading) fall back to the API default (true).
     onConfirm(
       showWipeBlock ? wipeVolumes : false,
       recordOnly,
-      recordOnly ? false : showDnsBlock ? deleteDnsRecords : true,
+      showDnsBlock && deleteDnsRecords,
     );
     onClose();
   };

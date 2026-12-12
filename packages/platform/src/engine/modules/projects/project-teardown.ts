@@ -36,6 +36,7 @@ import { repos, type Project } from "@repo/db";
 import { AppError, safeErrorMessage } from "@repo/core";
 import {
   collectProjectManifest,
+  projectCustomHostnames,
   disposeManifestRuntimes,
   executeCleanup,
 } from "./project-cleanup.service";
@@ -1315,8 +1316,7 @@ async function readDnsHostnames(
   push: (s: TeardownStep) => void,
 ): Promise<string[] | null> {
   try {
-    const domains = await repos.domain.listByProject(projectId);
-    return [...new Set(domains.map((d) => d.hostname.toLowerCase()))];
+    return await projectCustomHostnames(projectId);
   } catch (err) {
     observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
     push({ step: "dns_records", status: "failed", error: safeErrorMessage(err) });
@@ -1344,10 +1344,7 @@ async function stepReleaseDnsRecords(
   let deleted = 0;
   const failures: string[] = [];
   for (const hostname of hostnames) {
-    const released = await releaseRecords(organizationId, hostname, [
-      hostname,
-      `_openship-challenge.${hostname}`,
-    ]).catch((err: unknown) => {
+    const released = await releaseRecords(organizationId, hostname, null).catch((err: unknown) => {
       observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
       return { deleted: 0, reason: safeErrorMessage(err) };
     });

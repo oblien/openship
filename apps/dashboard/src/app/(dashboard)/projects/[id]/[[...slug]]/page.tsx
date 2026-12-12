@@ -682,7 +682,7 @@ const ProjectSettingsContent = () => {
     recordOnly = false,
     // Release the Openship-managed DNS records of the project's domains. Also
     // positional from the modal, and carried through the retries below.
-    deleteDnsRecords = true,
+    deleteDnsRecords = false,
     force = false,
     forceOrphan = false,
   ) => {

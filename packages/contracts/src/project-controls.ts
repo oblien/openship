@@ -116,7 +116,7 @@ export const RemoveProjectSchema = Type.Object({
   forceOrphan: Type.Optional(Type.Boolean()),
   wipeVolumes: Type.Optional(Type.Boolean()),
   recordOnly: Type.Optional(Type.Boolean()),
-  /** Delete the Openship-managed DNS records of the project's domains. Default true. */
+  /** Delete the Openship-managed DNS records of the project's custom domains. Opt-in. */
   deleteDnsRecords: Type.Optional(Type.Boolean()),
 });
 export type RemoveProjectInput = Static<typeof RemoveProjectSchema>;
@@ -126,7 +126,7 @@ export function normalizeProjectDeleteOptions(input: RemoveProjectInput) {
     forceOrphan: !!input.forceOrphan,
     wipeVolumes: !!input.wipeVolumes,
     recordOnly: !!input.recordOnly,
-    deleteDnsRecords: input.deleteDnsRecords !== false,
+    deleteDnsRecords: !input.recordOnly && input.deleteDnsRecords === true,
   };
   if (options.recordOnly && (options.wipeVolumes || options.forceOrphan))
     throw new AppError(

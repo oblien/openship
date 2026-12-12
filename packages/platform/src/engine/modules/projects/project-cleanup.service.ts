@@ -903,6 +903,11 @@ export async function collectProjectManifest(
   };
 }
 
+export async function projectCustomHostnames(projectId: string): Promise<string[]> {
+  const domains = await repos.domain.listByProject(projectId);
+  return [...new Set(domains.filter(d => d.domainType === "custom").map(d => d.hostname.toLowerCase()))];
+}
+
 /**
  * Build a deletion-preview snapshot for the UI to render before the user
  * confirms. Returns the list of services and their named volumes, plus
@@ -1036,17 +1041,10 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
     if (!attachedVolumes.has(name)) deploymentVolumes.push(name);
   }
   const totalVolumes = new Set([...attachedVolumes, ...ownedVolumes]).size;
-  const customDomains = await repos.domain
-    .listByProject(project.id)
-    .then((rows) => [
-      ...new Set(
-        rows.filter((d) => d.domainType === "custom").map((d) => d.hostname.toLowerCase()),
-      ),
-    ])
-    .catch((diagnosticFailure) => {
-      observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service");
-      return [] as string[];
-    });
+  const customDomains = await projectCustomHostnames(project.id).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service");
+    return [] as string[];
+  });
 
   return {
     projectId: project.id,
