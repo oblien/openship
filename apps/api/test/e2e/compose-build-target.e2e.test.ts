@@ -79,7 +79,9 @@ describeDockerE2E("Compose Dockerfile targets", () => {
       expect(image.Config.Labels?.stage).toBe("web");
     } finally {
       try {
-        await Promise.all([...refs].map((ref) => runtime.docker.getImage(ref).remove()));
+        // Docker prunes shared parent layers when it removes each stage.
+        // Match the deployment image collector and remove one tag at a time.
+        for (const ref of refs) await runtime.removeImage(ref);
       } finally {
         await runtime.dispose();
         await rm(directory, { recursive: true, force: true });
