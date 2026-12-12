@@ -384,10 +384,6 @@
     "generateTitle": "Générer un mot de passe aléatoire fort",
     "generate": "Générer",
     "relay": {
-      "returnTitle": "Paiement terminé",
-      "cancelTitle": "Paiement annulé",
-      "returnBrowser": "Si cet onglet reste ouvert, revenez à celui de la configuration du serveur mail. OpenShip y vérifiera votre offre.",
-      "returnDesktop": "Revenez dans OpenShip Desktop pour vérifier votre offre et poursuivre la configuration.",
       "managed": "Envoi géré par OpenShip",
       "custom": "SMTP personnalisé",
       "usePlan": "Utiliser cette offre",

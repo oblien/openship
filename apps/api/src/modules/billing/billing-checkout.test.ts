@@ -304,6 +304,13 @@ describe("Cloud customer checkout", () => {
       .rejects.toMatchObject({ code: "CLOUD_WORKSPACE_CHECKOUT_PENDING" });
     expect(h.checkout).toHaveBeenCalledOnce();
   });
+  it.each(["tab", "desktop"] as const)("returns embedded compute checkout to the fixed %s page", async (returnMode) => {
+    await createCheckoutSession(ctx(), "starter", "monthly", "embedded-attempt-01", undefined, undefined, undefined, returnMode);
+    const input = h.checkout.mock.calls[0]![0];
+    const back = "https://app.openship.io/cloud-billing/return" + (returnMode === "desktop" ? "?desktop=1" : "");
+    expect(input.successUrl).toBe(back);
+    expect(input.cancelUrl).toBe(back);
+  });
   it("rejects customer-supplied price, credit, namespace and payment-customer overrides", () => {
     for (const field of [
       "namespace",
@@ -317,6 +324,8 @@ describe("Cloud customer checkout", () => {
       "capacity",
       "computeCovered",
       "tariffId",
+      "returnUrl",
+      "returnMode",
     ]) {
       expect(() =>
         parseInput(CreateSubscriptionBody, {

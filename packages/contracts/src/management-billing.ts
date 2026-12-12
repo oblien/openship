@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { CheckoutReturnModeSchema } from "./billing-inputs";
 import type { ResourceOperationSchema } from "./resource-operations";
 
 export const ManagementPlanSchema = Type.Union([Type.Literal("basic"), Type.Literal("priority")]);
@@ -44,6 +45,7 @@ export const ManagementStateSchema = Type.Object({
 export const ManagementPurchaseSchema = Type.Object(
   {
     servers: Type.Integer({ minimum: 2, maximum: 100 }),
+    returnMode: Type.Optional(CheckoutReturnModeSchema),
     plan: Type.Optional(ManagementPlanSchema),
     idempotencyKey: Type.String({ minLength: 16, maxLength: 128, pattern: "^[a-zA-Z0-9_-]+$" }),
   },

@@ -362,10 +362,6 @@
     "passwordPlaceholder": "Güçlü şifre",
     "passwordHint": "En az 12 karakter girin. Bu, postmaster posta kutunuzun parolasıdır.",
     "relay": {
-      "returnTitle": "Ödeme tamamlandı",
-      "cancelTitle": "Ödeme iptal edildi",
-      "returnBrowser": "Bu sekme açık kalırsa posta kurulum sekmesine dönün. OpenShip planınızı orada kontrol edecek.",
-      "returnDesktop": "Planınızı kontrol etmek ve kuruluma devam etmek için OpenShip Desktop'a dönün.",
       "managed": "OpenShip yönetimli gönderim",
       "custom": "Özel SMTP",
       "usePlan": "Bu planı kullan",

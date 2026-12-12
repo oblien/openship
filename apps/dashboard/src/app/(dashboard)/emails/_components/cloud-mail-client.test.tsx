@@ -1860,10 +1860,10 @@ it("starts with managed sending and keeps setup open while connecting and paying
   expect(h.checkout).not.toHaveBeenCalled();
   h.linked = true;
   await renderSelfHostedSetup();
-  h.checkout.mockResolvedValueOnce({ url: "https://checkout.example.test/mail" });
+  h.checkout.mockResolvedValueOnce({ url: "https://checkout.stripe.com/mail" });
   await act(async () => buttonNamed("Choose Team", dialog()).click());
-  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending", { setupClient: "browser" });
-  expect(open).toHaveBeenCalledWith("https://checkout.example.test/mail", "_blank", "noopener,noreferrer");
+  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending", { returnMode: "tab" });
+  expect(open).toHaveBeenCalledWith("https://checkout.stripe.com/mail", "_blank", "noopener,noreferrer");
   expect(h.setup).not.toHaveBeenCalled();
   h.summary.mockResolvedValue({ plan: "included", service: null });
   await act(async () => window.dispatchEvent(new Event("focus")));
@@ -1897,11 +1897,11 @@ it("requests a Desktop return and never advances on a different subscription", a
   h.linked = true;
   vi.stubGlobal("desktop", { isDesktop: true });
   vi.stubGlobal("open", vi.fn());
-  h.checkout.mockResolvedValueOnce({ url: "https://checkout.example.test/mail" });
+  h.checkout.mockResolvedValueOnce({ url: "https://checkout.stripe.com/mail" });
   await renderSelfHostedSetup();
   await act(async () => buttonNamed("Continue").click());
   await act(async () => buttonNamed("Choose Team", document).click());
-  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending", { setupClient: "desktop" });
+  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending", { returnMode: "desktop" });
   for (const [plan, product] of [["team", "mailboxes"], ["solo", "sending"]]) {
     h.summary.mockResolvedValue({ plan, service: null, subscriptionPlan: { product, plan } });
     await act(async () => window.dispatchEvent(new Event("focus")));
@@ -1946,7 +1946,7 @@ it("keeps the self-hosted domain upgrade on Sending API plans when included doma
   expect(dialog.textContent).not.toContain("Use this plan");
   expect(dialog.textContent).not.toContain("Mailboxes");
   await act(async () => buttonNamed("Choose Team", dialog).click());
-  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending", { setupClient: "browser" });
+  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending", { returnMode: "tab" });
   expect(h.setup).not.toHaveBeenCalled();
 });
 

@@ -384,10 +384,6 @@
     "generateTitle": "Gerar uma palavra-passe aleatória forte",
     "generate": "Gerar",
     "relay": {
-      "returnTitle": "Pagamento concluído",
-      "cancelTitle": "Pagamento cancelado",
-      "returnBrowser": "Se esta aba continuar aberta, volte à aba de configuração do e-mail. O OpenShip verificará seu plano lá.",
-      "returnDesktop": "Volte ao OpenShip Desktop para verificar seu plano e continuar a configuração.",
       "managed": "Envio gerenciado pela OpenShip",
       "custom": "SMTP personalizado",
       "usePlan": "Usar este plano",

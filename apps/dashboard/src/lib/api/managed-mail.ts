@@ -1,4 +1,4 @@
-import type { MailSetupClient } from "@repo/core/managed-mail";
+import type { CheckoutReturnMode } from "@repo/core";
 import { mailSendingPath } from "@repo/contracts/managed-mail";
 import type {
   BillingPlanChange,
@@ -55,7 +55,7 @@ export function createManagedMailApi(serviceId?: string) {
     checkout: (
       plan: PaidMailPlan,
       product: MailProduct = "mailboxes",
-      options?: { storageGB: number; purchaseId: string; expectedMonthlyCents: number } | { setupClient: MailSetupClient },
+      options?: { storageGB: number; purchaseId: string; expectedMonthlyCents: number } | { returnMode: CheckoutReturnMode },
     ) => api.post<{ url: string }>("mail/managed/checkout", { plan, product, ...options }),
     portal: () => api.post<{ url: string }>("mail/managed/portal"),
     cancelCheckout: () => api.post("mail/managed/checkout/cancel"),

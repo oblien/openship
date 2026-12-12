@@ -243,9 +243,9 @@ cloudRoute(
   "/managed/checkout",
   { tag: "billing:admin", rateLimit: "billing-portal", body: MailCheckoutInput },
   async (org, c) => {
-    const { plan, product, setupClient, storageGB, purchaseId, expectedMonthlyCents } =
+    const { plan, product, returnMode, storageGB, purchaseId, expectedMonthlyCents } =
       await c.req.json<Static<typeof MailCheckoutInput>>();
-    if (setupClient && product !== "sending")
+    if (returnMode && returnMode !== "service" && product !== "sending")
       throw new AppError("Mail setup requires a Sending API plan.", 400);
     if (product === "dedicated") {
       if (!storageGB || !purchaseId || !expectedMonthlyCents)
@@ -254,7 +254,7 @@ cloudRoute(
     }
     if (storageGB !== undefined || purchaseId !== undefined || expectedMonthlyCents !== undefined)
       throw new AppError("VM options require a dedicated mail plan.", 400);
-    return emailCheckout(org, plan, product, setupClient);
+    return emailCheckout(org, plan, product, returnMode);
   },
 );
 cloudRoute(

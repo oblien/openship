@@ -384,10 +384,6 @@
     "generateTitle": "Ein starkes, zufälliges Passwort generieren",
     "generate": "Generieren",
     "relay": {
-      "returnTitle": "Zahlung abgeschlossen",
-      "cancelTitle": "Zahlung abgebrochen",
-      "returnBrowser": "Falls dieser Tab offen bleibt, wechsle zurück zur E-Mail-Einrichtung. OpenShip prüft dort deinen Tarif.",
-      "returnDesktop": "Kehre zu OpenShip Desktop zurück, um deinen Tarif zu prüfen und die Einrichtung fortzusetzen.",
       "managed": "Versand über OpenShip",
       "custom": "Eigenes SMTP",
       "usePlan": "Diesen Tarif nutzen",

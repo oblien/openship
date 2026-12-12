@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "返回 OpenShip",
+    "browser": "如果此标签页未关闭，请返回原来的标签页，查看套餐并继续。",
+    "desktop": "请返回 OpenShip Desktop，查看套餐并继续。"
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "准备好上线了吗？",

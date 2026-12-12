@@ -7,7 +7,7 @@ import type { PlanTierId } from "@repo/core";
 import type { BillingPlans, CustomSubscriptionSelection } from "@repo/contracts";
 import { useI18n } from "@/components/i18n-provider";
 import { api, ApiError, getApiErrorCode, getApiErrorMessage } from "@/lib/api/client";
-import { navigateToCheckout } from "@/lib/checkout-navigation";
+import { navigateToCheckout, preservedCheckoutMode } from "@/lib/checkout-navigation";
 import { invalidatePayments } from "@/lib/billing-events";
 import { endpoints } from "@/lib/api/endpoints";
 import { randomUUID } from "@/lib/random-uuid";
@@ -106,6 +106,7 @@ export function useCloudCheckout({ enabled, preserveProject = false, onCheckoutS
       const res = await api.post<{ data: { checkoutUrl: string } }>(endpoints.billing.subscription, {
         planTierId, interval, workspaceId: targetWorkspaceId, custom, idempotencyKey: requestId,
         ...(referralCode ? { referralCode } : {}),
+        ...(preserveProject && { returnMode: preservedCheckoutMode() }),
       });
       if (version !== generation.current) return;
       const url = navigateToCheckout(res.data.checkoutUrl, preserveProject);

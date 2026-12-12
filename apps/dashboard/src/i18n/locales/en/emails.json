@@ -352,10 +352,6 @@
     "passwordPlaceholder": "Strong password",
     "passwordHint": "At least 12 characters. This is the password for your postmaster mailbox.",
     "relay": {
-      "returnTitle": "Checkout complete",
-      "cancelTitle": "Checkout canceled",
-      "returnBrowser": "If this tab stays open, switch back to your mail setup tab. OpenShip will check your plan there.",
-      "returnDesktop": "Return to OpenShip Desktop to check your plan and continue setup.",
       "managed": "OpenShip managed sending",
       "custom": "Custom SMTP",
       "usePlan": "Use this plan",

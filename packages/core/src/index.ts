@@ -105,6 +105,7 @@ export * from "./network";
 export * from "./sse-terminal";
 export * from "./data-transfer";
 export * from "./instance-address";
+export * from "./checkout";
 export * from "./analytics-domain";
 export * from "./deployment-events";
 export * from "./deployment-resource-issue";

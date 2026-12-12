@@ -16,6 +16,7 @@ import { getActiveOrganizationId } from "@/lib/api/client";
 import { mailDashboardHref } from "@/lib/billing-links";
 import { mailAccountProduct, mailPlanFacts, mailPlanLabel } from "./plan-presentation";
 import { useOptionalCloudPurchase } from "./CloudPurchaseContext";
+import { useCheckoutNavigation } from "./useCheckoutNavigation";
 import { useCloudPlans } from "./useCloudBilling";
 import {
   useScopedResource,
@@ -75,6 +76,7 @@ function EmailPlanCatalog({
   const account = useScopedResource(upgrading ? accountMailPlans : managedMailApi.summary);
   const catalog = useCloudPlans();
   const mutation = useScopedMutation();
+  const navigate = useCheckoutNavigation(mutation.setError);
   const setPurchaseBusy = useOptionalCloudPurchase()?.setBusy;
   const [selection, setMode] = useState<MailProduct>();
   const data = account.data;
@@ -157,7 +159,7 @@ function EmailPlanCatalog({
   const money = mailCurrency(locale);
   async function open(work: () => Promise<{ url: string }>) {
     const result = await mutation.execute(work);
-    if (result) window.location.assign(result.url);
+    if (result) navigate(result.url);
     else account.refresh();
   }
   return (

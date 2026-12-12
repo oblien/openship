@@ -384,10 +384,6 @@
     "generateTitle": "生成一个强随机密码",
     "generate": "生成",
     "relay": {
-      "returnTitle": "结账完成",
-      "cancelTitle": "已取消结账",
-      "returnBrowser": "如果此标签页未自动关闭，请切回邮件设置标签页。OpenShip 会在那里检查你的套餐。",
-      "returnDesktop": "请返回 OpenShip 桌面应用检查套餐并继续设置。",
       "managed": "OpenShip 托管发信",
       "custom": "自定义 SMTP",
       "usePlan": "使用此套餐",

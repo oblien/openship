@@ -384,10 +384,6 @@
     "generateTitle": "強力なランダムパスワードを生成",
     "generate": "生成",
     "relay": {
-      "returnTitle": "決済が完了しました",
-      "cancelTitle": "決済がキャンセルされました",
-      "returnBrowser": "このタブが閉じない場合は、メール設定のタブに戻ってください。そこで OpenShip がプランを確認します。",
-      "returnDesktop": "OpenShip Desktop に戻り、プランを確認して設定を続けてください。",
       "managed": "OpenShip による送信管理",
       "custom": "カスタム SMTP",
       "usePlan": "このプランを使う",

@@ -5,7 +5,8 @@ import { z } from "zod";
 import { computeMailCoverage } from "../billing/compute-coverage";
 import type { MailPlan } from "@repo/contracts/managed-mail";
 import { mailTierRecipients, PAID_MAIL_PLANS, type MailProduct, type PaidMailPlan } from "@repo/core/managed-mail";
-import { env, runtimeTarget } from "../../config/env";
+import { mailReturnUrl, subscriptionReturnUrls } from "../billing/billing-return-url";
+import { env } from "../../config/env";
 import { getOblienBillingApi } from "../../lib/oblien-client";
 import { ensureCloudNamespace } from "../../lib/oblien-namespace";
 import { isExpiredCheckout } from "../billing/workspace-checkout";
@@ -199,36 +200,18 @@ export function reservedMailGrant(org: string) {
   return configuredGrant(org, true);
 }
 
-function emailReturnUrl(org: string) {
-  const url = new URL("/emails", runtimeTarget.dashboard);
-  url.searchParams.set("organizationId", org);
-  return url.href;
-}
-
 type Account = NonNullable<Awaited<ReturnType<typeof repos.managedMail.account>>>;
 type Intent = NonNullable<Account["checkout"]>;
 
 async function checkoutSession(row: Account, intent: Intent) {
   const product = intent.product ?? "mailboxes";
-  const back = emailReturnUrl(row.organizationId);
-  let successUrl = product === "sending" ? back + "&mailView=sending&tab=sending" : back;
-  let cancelUrl = back;
-  // Reuse the original destination on retries with the same checkout key.
-  if (product === "sending" && intent.setupClient) {
-    const url = new URL("/cloud-billing/mail-setup", runtimeTarget.dashboard);
-    if (intent.setupClient === "desktop") url.searchParams.set("desktop", "1");
-    successUrl = url.href;
-    url.searchParams.set("canceled", "1");
-    cancelUrl = url.href;
-  }
   const result = await getOblienBillingApi().createCheckout({
     kind: "subscription",
     billingInterval: "monthly",
     namespace: row.namespace,
     offer: mailServiceOffer(intent.plan, product),
     idempotencyKey: intent.key,
-    successUrl,
-    cancelUrl,
+    ...subscriptionReturnUrls(row.organizationId, { service: product }, intent.returnMode),
     metadata: {
       openship_product: "mail",
       openship_namespace: row.namespace,
@@ -292,7 +275,7 @@ export async function emailCheckout(
   org: string,
   plan: PaidMailPlan,
   product: Exclude<MailProduct, "dedicated"> = "mailboxes",
-  setupClient?: Intent["setupClient"],
+  returnMode: Intent["returnMode"] = "service",
 ) {
   return createProvisionLock("managed-mail:checkout:" + org).run(async () => {
     if (product === "mailboxes") assertHostedMailEnrollment();
@@ -321,7 +304,7 @@ export async function emailCheckout(
     if (!intent) {
       if (!PRICING.mail.plans[plan].checkoutAvailable)
         throw new AppError("This email plan is unavailable for checkout.", 409);
-      intent = { key: randomUUID(), plan, product, setupClient };
+      intent = { key: randomUUID(), plan, product, returnMode };
       await repos.managedMail.updateAccount(org, { checkout: intent });
     }
     return { url: (await checkoutSession(row, intent)).url };
@@ -358,7 +341,7 @@ export async function emailPortal(org: string) {
     throw new AppError("No email billing account exists.", 404);
   const { url } = await getOblienBillingApi().createPortal({
     namespace: row.namespace,
-    returnUrl: emailReturnUrl(org),
+    returnUrl: mailReturnUrl(org),
   });
   return { url };
 }

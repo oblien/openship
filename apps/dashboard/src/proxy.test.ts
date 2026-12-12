@@ -99,8 +99,8 @@ describe("dashboard proxy middleware", () => {
     },
   );
 
-  it("allows checkout to return to mail setup without a Cloud session cookie", () => {
-    const response = proxy(new NextRequest("https://app.openship.io/cloud-billing/mail-setup?desktop=1"));
+  it("allows checkout to return to the original form without a Cloud session cookie", () => {
+    const response = proxy(new NextRequest("https://app.openship.io/cloud-billing/return?desktop=1"));
     expect(response.headers.get("location")).toBeNull();
   });
 

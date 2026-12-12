@@ -1,4 +1,5 @@
 import { isValidCustomHostname, mailHostname } from "@repo/core";
+import { CheckoutReturnModeSchema } from "./billing-inputs";
 import type { BillingPlanChangeQuote } from "./billing";
 import { Type, type Static } from "@sinclair/typebox";
 
@@ -6,7 +7,6 @@ import {
   PAID_MAIL_PLANS,
   MAIL_PLACEMENTS,
   MAIL_PRODUCTS,
-  MAIL_SETUP_CLIENTS,
   type WebmailAddress,
   type MailProduct,
   type MailPlacement,
@@ -156,7 +156,7 @@ export interface ManagedMailSummary {
 export const MailCheckoutInput = Type.Object(
   {
     plan: paidPlan,
-    setupClient: Type.Optional(Type.Union(MAIL_SETUP_CLIENTS.map((client) => Type.Literal(client)))),
+    returnMode: Type.Optional(CheckoutReturnModeSchema),
     product: Type.Optional(Type.Union(MAIL_PRODUCTS.map((product) => Type.Literal(product)))),
     storageGB: Type.Optional(count),
     expectedMonthlyCents: Type.Optional(cents),

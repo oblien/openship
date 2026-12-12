@@ -362,10 +362,6 @@
     "passwordPlaceholder": "Надежный пароль",
     "passwordHint": "Не менее 12 символов. Это пароль для почтового ящика postmaster.",
     "relay": {
-      "returnTitle": "Оплата завершена",
-      "cancelTitle": "Оплата отменена",
-      "returnBrowser": "Если вкладка осталась открытой, вернитесь на вкладку настройки почты. OpenShip проверит там ваш тариф.",
-      "returnDesktop": "Вернитесь в OpenShip Desktop, чтобы проверить тариф и продолжить настройку.",
       "managed": "Отправка через OpenShip",
       "custom": "Свой SMTP",
       "usePlan": "Использовать тариф",

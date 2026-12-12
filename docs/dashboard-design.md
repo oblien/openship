@@ -853,6 +853,11 @@ check retryable before starting the move.
   fee. Use existing theme fills, selected checkmarks and controls, with no new product switch.
   Show the infrastructure summary once an allowance is active; an unpaid first visit does
   not need an empty server-usage card. Adapt comparison columns to the available container.
+- Return Cloud, Manage and Mail subscribers to the purchased service in the original
+  workspace. When checkout starts inside a form, open a separate tab and leave the
+  form in place. Desktop offers a fixed link back to the app. Keep credentials and
+  form data out of return links. Refresh the signed-in workspace on return and wait
+  for its confirmed subscription before continuing.
 - Add Server reuses Billing's Manage purchase component inline when a Cloud workspace has
   no active allowance or all its slots are used. Share pricing, payment recovery and
   subscription changes; do not send users elsewhere just to start checkout. Keep the

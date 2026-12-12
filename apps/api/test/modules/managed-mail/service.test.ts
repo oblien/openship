@@ -492,6 +492,12 @@ it("recovers a lost checkout with its original key and grants only the verified 
     ),
   ).toBe(true);
   expect(request).toMatchObject({ namespace, offer: { billingMode: "service", unitAmount: 900 } });
+  for (const value of [request.successUrl, request.cancelUrl]) {
+    const back = new URL(value);
+    expect(back.pathname).toBe("/emails");
+    expect(back.searchParams.get("organizationId")).toBe(org);
+    expect(back.searchParams.get("mailProduct")).toBe("mailboxes");
+  }
   const periodStart = new Date(Date.now() - 10000).toISOString(),
     periodEnd = new Date(Date.now() + 86400000).toISOString();
   const subscription = { ...request, status: "active", periodStart, periodEnd };
@@ -1264,21 +1270,20 @@ it("reports disabled checkout before any provider payment request", async () => 
   expect(h.prepare).not.toHaveBeenCalled();
 });
 
-it.each(["browser", "desktop"])("keeps the original %s setup return on payment retries", async setupClient => {
+it.each(["tab", "desktop"])("keeps the original %s setup return on payment retries", async returnMode => {
   const owner = await seedOwner();
   const path = "/managed/checkout";
-  const input = { plan: "team", product: "sending", setupClient };
+  const input = { plan: "team", product: "sending", returnMode };
   h.provider.createCheckout.mockResolvedValue({ checkoutId: "setup", url: "https://checkout.example.test" });
   h.provider.getCheckout.mockResolvedValue({ checkout: { status: "open" } });
   expect((await call(owner, path, { ...input, product: "mailboxes" })).status).toBe(400);
-  expect((await call(owner, path, { ...input, setupClient: "https://example.test" })).status).toBe(400);
+  expect((await call(owner, path, { ...input, returnMode: "https://example.test" })).status).toBe(400);
   expect(h.provider.createCheckout).not.toHaveBeenCalled();
   expect((await call(owner, path, input)).status).toBe(200);
   const first = h.provider.createCheckout.mock.calls[0][0];
   const back = new URL(first.successUrl);
-  expect(back.pathname).toBe("/cloud-billing/mail-setup");
-  expect(back.search).toBe(setupClient === "desktop" ? "?desktop=1" : "");
-  back.searchParams.set("canceled", "1");
+  expect(back.pathname).toBe("/cloud-billing/return");
+  expect(back.search).toBe(returnMode === "desktop" ? "?desktop=1" : "");
   expect(first.cancelUrl).toBe(back.href);
   expect((await call(owner, path, { plan: "team", product: "sending" })).status).toBe(200);
   expect(h.provider.createCheckout.mock.lastCall?.[0]).toMatchObject({
@@ -1300,6 +1305,10 @@ it("sells the sender API at its own price, enforces its quota, and preserves com
   const request = h.provider.createCheckout.mock.calls[0][0];
   expect(new URL(request.successUrl).pathname).toBe("/emails");
   expect(new URL(request.successUrl).searchParams.get("mailView")).toBe("sending");
+  for (const url of [request.successUrl, request.cancelUrl]) {
+    expect(new URL(url).searchParams.get("organizationId")).toBe(owner.orgId);
+    expect(new URL(url).searchParams.get("mailProduct")).toBe("sending");
+  }
   expect(request).toMatchObject({
     namespace,
     offer: { reference: "openship:mail:v1:sending:scale", unitAmount: 4000 },
@@ -1496,6 +1505,12 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
   if (mode !== "operator-dns")
     await repos.managedMail.updateOrder(org, row!.id, { order: { ...row!.order!, webmailOwner: undefined } });
   const checkout = h.provider.createCheckout.mock.calls[0]![0];
+  for (const value of [checkout.successUrl, checkout.cancelUrl]) {
+    const back = new URL(value);
+    expect(back.pathname).toBe("/emails");
+    expect(back.searchParams.get("organizationId")).toBe(org);
+    expect(back.searchParams.get("serviceId")).toBe(row!.id);
+  }
   expect(checkout).toMatchObject({
     namespace: row!.billingNamespace,
     idempotencyKey: row!.id,

@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "Back to OpenShip",
+    "browser": "If this tab stays open, switch back to the original tab to check your plan and continue.",
+    "desktop": "Return to OpenShip Desktop to check your plan and continue."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "Ready to ship?",

@@ -384,10 +384,6 @@
     "generateTitle": "Generar una contraseña aleatoria segura",
     "generate": "Generar",
     "relay": {
-      "returnTitle": "Pago completado",
-      "cancelTitle": "Pago cancelado",
-      "returnBrowser": "Si esta pestaña sigue abierta, vuelve a la de configuración del correo. OpenShip comprobará tu plan allí.",
-      "returnDesktop": "Vuelve a OpenShip Desktop para comprobar tu plan y continuar con la configuración.",
       "managed": "Envío gestionado por OpenShip",
       "custom": "SMTP personalizado",
       "usePlan": "Usar este plan",

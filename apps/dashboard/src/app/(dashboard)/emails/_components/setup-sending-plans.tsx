@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { ManagedMailSummary, PaidMailPlan } from "@repo/contracts/managed-mail";
-import { reportCaughtError } from "@repo/core/diagnostics";
+import { useCheckoutNavigation } from "@/components/billing/useCheckoutNavigation";
 import { Icon } from "@repo/ui/icons";
 import { MailTierCard } from "@/components/billing/EmailPlans";
 import { PricingCardRow } from "@/components/billing/PricingCard";
@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { useCloud } from "@/context/CloudContext";
 import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
-import { navigateToCheckout } from "@/lib/checkout-navigation";
+import { preservedCheckoutMode } from "@/lib/checkout-navigation";
 import { sendingPlanOptions } from "./cloud-mail-plans";
 import { MailPricingDialog } from "./mail-pricing-dialog";
 
@@ -36,6 +36,7 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
   const [checkout, setCheckout] = useState<{ url: string; plan: PaidMailPlan }>();
   const checkoutUrl = checkout?.url;
   const { busy, error, execute, setError } = useScopedMutation();
+  const navigate = useCheckoutNavigation(setError);
   const account = useScopedResource(cloud.connected ? readPlans : disconnected, checkoutUrl ? pollCheckout : 0);
   const data = account.data;
   const paid = hasAccountPlan(data);
@@ -69,16 +70,11 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
       return;
     }
     const result = await execute(() => managedMailApi.checkout(plan, "sending", {
-      setupClient: window.desktop?.isDesktop ? "desktop" : "browser",
+      returnMode: preservedCheckoutMode(),
     }));
     if (result) {
-      try {
-        setCheckout({ url: navigateToCheckout(result.url, true), plan });
-      } catch {
-        // The original error can include a private checkout URL.
-        reportCaughtError(new Error("Invalid mail checkout URL"), "dashboard/emails/setup-sending-plans");
-        setError(t.billing.checkoutUnavailable.checkoutTitle);
-      }
+      const url = navigate(result.url, true);
+      if (url) setCheckout({ url, plan });
     }
     account.refresh();
   }

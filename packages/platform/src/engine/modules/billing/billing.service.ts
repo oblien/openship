@@ -3,7 +3,7 @@ import { repos } from "@repo/db";
 import { referralCheckoutBinding } from "../referrals/referral-checkout";
 import { createHash } from "node:crypto";
 import type { CustomSubscriptionSelection } from "@repo/contracts";
-import { AppError, PRICING, type PlanTierId } from "@repo/core";
+import { AppError, PRICING, type CheckoutReturnMode, type PlanTierId } from "@repo/core";
 import { env } from "../../config/env";
 import type { ExecutionContext as RequestContext } from "../../../context";
 import { getOblienBillingApi } from "../../lib/oblien-client";
@@ -22,7 +22,7 @@ import { fromOblienCredits } from "./billing-credit-units";
 import { cloudBillingOwner, type CloudWorkspaceScope } from "../../lib/cloud-workspace-scope";
 import { readCloudWorkspaceHost } from "../../lib/cloud-workspace-host";
 import { createTrackedWorkspaceCheckout } from "./workspace-checkout";
-import { billingReturnUrl } from "./billing-return-url";
+import { billingReturnUrl, subscriptionReturnUrls } from "./billing-return-url";
 
 export function assertBillingEnabled(): void {
   if (!env.BILLING_ENABLED) {
@@ -59,6 +59,7 @@ export async function createCheckoutSession(
   workspaceId?: CloudWorkspaceScope,
   custom?: CustomSubscriptionSelection,
   referralCode?: string,
+  returnMode?: CheckoutReturnMode,
 ): Promise<{ checkoutUrl: string }> {
   assertBillingEnabled();
   const { offer, customLimits } = await resolveSubscriptionSelection(planTierId, interval, custom);
@@ -97,8 +98,9 @@ export async function createCheckoutSession(
       offer,
       metadata: { ...subscriptionMetadata(planTierId, ctx.organizationId, namespace, customLimits), ...(owner.workspaceId ? { openship_workspace: owner.workspaceId } : {}) },
       billingInterval: interval === "annual" ? "yearly" : "monthly",
-      successUrl: `${billingReturnUrl("overview", ctx.organizationId, owner.workspaceId)}&checkout=success&tier=${planTierId}&interval=${interval}&offer=${encodeURIComponent(offer.reference!)}&session_id={CHECKOUT_SESSION_ID}`,
-      cancelUrl: `${billingReturnUrl("plans", ctx.organizationId, owner.workspaceId)}&checkout=cancelled`,
+      ...subscriptionReturnUrls(ctx.organizationId, {
+        service: "compute", workspaceId: owner.workspaceId, tier: planTierId, interval, offer: offer.reference!,
+      }, returnMode),
       idempotencyKey: checkoutKey(
         ctx.organizationId,
         `subscription:${owner.workspaceId ? `${namespace}:` : ""}${offer.reference}:${interval}`,
