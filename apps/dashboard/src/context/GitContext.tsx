@@ -9,7 +9,7 @@ import {
 } from "@repo/core";
 import type { IconName } from "@repo/ui/icons";
 import type { RepositorySummary } from "@/lib/git-types";
-import { useInstanceConnection } from "@/components/git/useInstanceConnection";
+import { useCredentialGitConnection } from "@/components/git/useCredentialGitConnection";
 import { useGitHubConnection } from "@/components/github/useGitHubConnection";
 
 export interface GitCredentialRecoveryProps {
@@ -68,8 +68,8 @@ export function GitConnectionsProvider({ children }: { children: ReactNode }) {
   // Each adapter owns its hooks and existing auth state. New providers register
   // their own connection here; consumers never interpret their auth protocol.
   const github = useGitHubConnection();
-  const gitlab = useInstanceConnection(GITLAB_PROVIDER);
-  const gitea = useInstanceConnection(GITEA_PROVIDER);
+  const gitlab = useCredentialGitConnection(GITLAB_PROVIDER);
+  const gitea = useCredentialGitConnection(GITEA_PROVIDER);
   const connections = [github, gitlab, gitea];
   const [selected, setSelected] = useState(DEFAULT_GIT_PROVIDER);
   const select = (id: string) => {

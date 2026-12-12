@@ -42,7 +42,22 @@ export function giteaReader(api: InstanceRequest, ref: GitRepositoryRef): Instan
     return encodeURIComponent(value);
   }
   const commitOptions = { stat: "false", verification: "false", files: "false" };
-  const getCommit = (rev: string) => request<Commit>("/git/commits/" + segment(rev), commitOptions);
+  const invalidResponse = () =>
+    new AppError(
+      "Gitea returned incomplete or inconsistent repository data.",
+      502,
+      "GITEA_RESPONSE_INVALID",
+    );
+  const fullSha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+  async function getCommit(rev: string, signal?: AbortSignal) {
+    const row = await request<Commit>("/git/commits/" + segment(rev), commitOptions, signal);
+    if (
+      !fullSha.test(row?.sha) ||
+      (fullSha.test(rev) && row.sha.toLowerCase() !== rev.toLowerCase())
+    )
+      throw invalidResponse();
+    return row;
+  }
   const branchInfo = (row: Branch) => ({
     name: row.name,
     protected: row.protected,
@@ -125,24 +140,38 @@ export function giteaReader(api: InstanceRequest, ref: GitRepositoryRef): Instan
       };
     },
     async tree(branch, options) {
-      const sha = (await getCommit(branch ?? "HEAD")).sha;
+      const sha =
+        branch && fullSha.test(branch)
+          ? branch
+          : (await getCommit(branch ?? "HEAD", options?.signal)).sha;
       const rows: Array<{ path: string; type: "file" | "dir" }> = [];
       for (let page = 1; page <= 100; page++) {
         const data = await request<{
           tree: Array<{ path: string; type: string }>;
           truncated: boolean;
+          page?: number;
+          total_count?: number;
         }>(
           "/git/trees/" + segment(sha),
           { recursive: "true", per_page: "1000", page: String(page) },
           options?.signal,
         );
-        rows.push(
-          ...data.tree.map((row) => ({
-            path: row.path,
-            type: row.type === "tree" ? ("dir" as const) : ("file" as const),
-          })),
-        );
-        if (!data.truncated) return rows;
+        if (
+          !Array.isArray(data?.tree) ||
+          typeof data.truncated !== "boolean" ||
+          (data.page !== undefined && data.page !== page) ||
+          (data.truncated && !data.tree.length)
+        )
+          throw invalidResponse();
+        for (const entry of data.tree) {
+          if (!entry.path || normalizeRepoPath(entry.path) !== entry.path) throw invalidResponse();
+          rows.push({ path: entry.path, type: entry.type === "tree" ? "dir" : "file" });
+        }
+        if (!data.truncated) {
+          if (data.total_count !== undefined && data.total_count !== rows.length)
+            throw invalidResponse();
+          return rows;
+        }
       }
       throw new AppError("Repository tree exceeded the page limit.", 422);
     },

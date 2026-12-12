@@ -435,9 +435,9 @@ export interface ProviderCredential {
 export async function listProviderCredentials(
   organizationId: string,
   provider: string,
-  selector?: string | null,
+  filter: { selector?: string | null } = {},
 ): Promise<ProviderCredential[]> {
-  const rows = await repos.credential.listActiveByProvider(organizationId, provider, selector);
+  const rows = await repos.credential.listActiveByProvider(organizationId, provider, filter.selector);
   return rows.map((row) => {
     const secrets = readCredentialSecrets(row);
     const readable = Object.keys(secrets).length > 0;

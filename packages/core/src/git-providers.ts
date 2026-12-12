@@ -16,6 +16,8 @@ export interface GitProviderDefinition {
   /** Optional unauthenticated, fixed-origin raw file endpoint for deploy-link branding. */
   publicFiles?: { baseUrl: string; defaultRef: string };
   capabilities: {
+    /** Workspace token connections may select an HTTPS origin other than webBaseUrl. */
+    customOrigins?: boolean;
     webhooks: boolean;
     checks: boolean;
     pullRequests: boolean;
@@ -58,6 +60,7 @@ export const GITHUB_PROVIDER = {
 } as const satisfies GitProviderDefinition;
 
 const pushDeployCapabilities = {
+  customOrigins: true,
   webhooks: true,
   checks: false,
   pullRequests: false,
@@ -104,6 +107,7 @@ export function gitProviderSettingsHref(provider: string) {
 }
 
 export type RegisteredGitProvider = (typeof GIT_PROVIDERS)[number];
+export type InstanceGitProvider = Extract<RegisteredGitProvider, { capabilities: { customOrigins: true } }>;
 
 export function gitProviderForRoot(type: string) {
   return GIT_PROVIDERS.find(({ grantTypes }) => grantTypes.root === type);
@@ -134,9 +138,13 @@ export function gitProviderDefinition(
   return GIT_PROVIDERS.find((provider) => provider.id === (id ?? DEFAULT_GIT_PROVIDER));
 }
 
+function isGitNamespace(provider: GitProviderDefinition, namespace: string) {
+  return typeof namespace === "string" && new RegExp(provider.namespacePattern).test(namespace);
+}
+
 export function isGitRepositoryPath(provider: GitProviderDefinition, namespace: string, name: string) {
   return (
-    typeof namespace === "string" && new RegExp(provider.namespacePattern).test(namespace) &&
+    isGitNamespace(provider, namespace) &&
     typeof name === "string" && /^[\w.-]+$/.test(name) && name !== "." && name !== ".."
   );
 }
@@ -162,10 +170,11 @@ export function gitInstanceLocation(provider: GitProviderDefinition, owner: stri
   const separator = owner.indexOf("/");
   if (!owner.startsWith("@"))
     return { origin: provider.webBaseUrl, namespace: owner };
-  if (separator < 2 || (provider.id !== GITLAB_PROVIDER.id && provider.id !== GITEA_PROVIDER.id)) return null;
+  if (separator < 2 || !provider.capabilities.customOrigins) return null;
   const origin = normalizeGitInstanceUrl("https://" + owner.slice(1, separator));
   const namespace = owner.slice(separator + 1);
-  if (!origin || gitInstanceNamespace(provider, origin, namespace) !== owner) return null;
+  if (!origin || !isGitNamespace(provider, namespace)) return null;
+  if (gitInstanceNamespace(provider, origin, namespace) !== owner) return null;
   return { origin, namespace };
 }
 

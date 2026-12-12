@@ -550,6 +550,15 @@ it("isolates tokens, protected clone access and signed subgroup pushes across tw
       selector: origin,
       values: { apiToken },
     });
+  const request = vi.mocked(transport.safeFetch);
+  request.mockClear();
+  for (const invalid of ["@one.example:8443/", "@one.example:8443/../team", "@gitlab.com/team"]) {
+    expect(await adapter.listRepositories(ctx, invalid)).toEqual([]);
+  }
+  expect(request).not.toHaveBeenCalled();
+  const scoped = await adapter.listRepositories(ctx, "@two.example/acme/platform");
+  expect(scoped?.map((row) => row.owner)).toEqual(["@two.example/acme/platform"]);
+  expect(request.mock.calls.map(([url]) => new URL(url).origin)).toEqual(["https://two.example"]);
   const listed = await adapter.listRepositories(ctx);
   expect(listed?.map((row) => row.owner).sort()).toEqual([
     "@one.example:8443/acme/platform",

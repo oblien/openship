@@ -141,7 +141,7 @@ export async function instanceCredentials(
   const { listProviderCredentials } = await import("../credentials/credential.service");
   const selector =
     origin === GITLAB_PROVIDER.webBaseUrl && provider.id === GITLAB_PROVIDER.id ? null : origin;
-  const credentials = await listProviderCredentials(org, provider.id, selector);
+  const credentials = await listProviderCredentials(org, provider.id, { selector });
   const connections: InstanceConnection[] = [];
   let failure: unknown;
   for (const row of credentials) {

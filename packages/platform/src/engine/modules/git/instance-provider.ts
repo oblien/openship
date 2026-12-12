@@ -42,10 +42,13 @@ export function createInstanceProvider(protocol: InstanceProtocol): GitProvider 
 
   const listRepositories: GitProvider["listRepositories"] = async (ctx, namespace) => {
     if (!ctx.organizationId) return null;
+    const location = namespace ? gitInstanceLocation(definition, namespace) : undefined;
+    // An invalid instance selector must never fall back to querying every connection.
+    if (location === null) return [];
     const tokens = await instanceCredentials(
       definition,
       ctx.organizationId,
-      namespace ? gitInstanceLocation(definition, namespace)?.origin : undefined,
+      location?.origin,
     ).catch((error: unknown) => {
       if (isInstanceCredentialError(error))
         throw new AppError(error.message, error.statusCode, "GIT_CONNECTION_REQUIRED");

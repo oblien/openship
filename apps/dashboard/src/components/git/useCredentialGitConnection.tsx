@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { type GITLAB_PROVIDER, type GITEA_PROVIDER, gitProviderSettingsHref } from "@repo/core";
+import { type InstanceGitProvider, gitProviderSettingsHref } from "@repo/core";
 import type { GitRepositorySummary } from "@repo/contracts";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { credentialsApi } from "@/lib/api/credentials";
@@ -19,13 +19,11 @@ import { repositorySummary } from "@/lib/git-types";
 import { Modal } from "@/components/ui/Modal";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 
-type InstanceProvider = typeof GITLAB_PROVIDER | typeof GITEA_PROVIDER;
-
 function ConnectionForm({
   definition,
   onClose,
 }: {
-  definition: InstanceProvider;
+  definition: InstanceGitProvider;
   onClose(): void;
 }) {
   const { t } = useI18n();
@@ -59,7 +57,7 @@ function ConnectionDialog({
   title,
   onClose,
 }: {
-  definition: InstanceProvider;
+  definition: InstanceGitProvider;
   title: string;
   onClose(): void;
 }) {
@@ -103,7 +101,8 @@ function ConnectionDialog({
   );
 }
 
-export function useInstanceConnection(definition: InstanceProvider): GitConnection {
+/** The credential catalog supplies each provider's token, OAuth and CLI options. */
+export function useCredentialGitConnection(definition: InstanceGitProvider): GitConnection {
   const { t } = useI18n();
   const connectLabel = () =>
     interpolate(t.projectSettings.git.connectFirst.connect, { provider: definition.name });
