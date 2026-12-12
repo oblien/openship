@@ -4,7 +4,7 @@ import { monthlyCloudBilling } from "../../helpers/monthly-cloud-offer";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { createHmac, randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import type { OblienSubscription, OblienPlanChange, OblienPlanChangeQuote, OblienPlanChangeInput } from "@repo/platform/engine/lib/oblien-billing-api";
+import { oblienEntitlementSchema, type OblienSubscription, type OblienPlanChange, type OblienPlanChangeQuote, type OblienPlanChangeInput } from "@repo/platform/engine/lib/oblien-billing-api";
 
 const h = vi.hoisted(() => ({
   client: {} as any,
@@ -66,6 +66,7 @@ import { handleApiError } from "../../../src/middleware/error-handler";
 import { scanRoutes } from "../../../src/lib/route-scanner";
 import { ensureCloudDockerWorkspace } from "@repo/platform/engine/lib/cloud-docker-workspace";
 import { ensureNamespace } from "@repo/platform/engine/lib/openship-cloud";
+import { createTenantCloudAdmin } from "@repo/platform/engine/lib/cloud-tenant-admin";
 import { cloudBillingOwner } from "@repo/platform/engine/lib/cloud-workspace-scope";
 import { withCloudWorkspaceActivity } from "@repo/platform/engine/lib/cloud-workspace-lock";
 import { drainBackgroundWork } from "@repo/platform/engine/lib/background-work";
@@ -526,6 +527,52 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
       targets[0]?.workspaceId,
     );
     expect(h.client.delete).not.toHaveBeenCalled();
+  });
+  it("reuses the paid host through the renewal grace period without creating or resizing a VM", async () => {
+    const binding = await provision();
+    const project = await addProject("Renewing project");
+    const namespace = workspace.namespace!;
+    const subscription = subscriptions.get(namespace)!;
+    const previousStart = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const start = new Date(Date.now() - 15 * 60_000).toISOString();
+    const deadline = new Date(Date.now() + 45 * 60_000).toISOString();
+    const { entitlement } = monthlyCloudBilling(owner.orgId, namespace);
+    h.billing.getEntitlement.mockResolvedValue(oblienEntitlementSchema.parse({
+      ...entitlement, status: "canceled", computeCovered: false, periodStart: previousStart, periodEnd: start,
+      capacity: {
+        ...entitlement.capacity, capacity: subscription.offer!.capacity,
+        status: "expired", computeCovered: false, periodStart: previousStart, periodEnd: start,
+        renewalGrace: {
+          version: 1, state: "grace", eligible: true, namespace, contractId: entitlement.capacity!.id,
+          fundedPeriodId: "funded-period", startsAt: start, deadline, capabilities: { redeployExistingVm: true },
+        },
+      },
+    }));
+    subscriptions.set(namespace, {
+      ...subscription, periodStart: start, periodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    });
+    h.billing.getBalance.mockResolvedValue({ namespace, billingMode: "monthly", computeCovered: false, blocking: false });
+
+    expect(await ensureCloudDockerWorkspace({ organizationId: owner.orgId, projectId: project.id }))
+      .toMatchObject({ workspaceId: binding.workspaceId });
+    expect((await request("POST", `/${workspace.id}/ensure`)).status).toBe(202);
+    await drainBackgroundWork();
+    expect((await repos.cloudWorkspace.findById(workspace.id))?.operation?.status).toBe("succeeded");
+    h.client.pages = {
+      get: async () => ({ page: { namespace, source_vm_id: binding.workspaceId } }),
+      deploy: vi.fn(), enable: vi.fn(), create: vi.fn(),
+    };
+    const pages = createTenantCloudAdmin(owner.orgId, namespace, workspace.id).pages!;
+    const source = { vm_id: binding.workspaceId!, path: "/app/dist" };
+    await pages.deploy("existing-route", source);
+    await pages.enable("existing-route");
+    expect(h.client.pages.deploy).toHaveBeenCalledWith("existing-route", source);
+    expect(h.client.pages.enable).toHaveBeenCalledWith("existing-route");
+    await expect(pages.create({ ...source, name: "New page" })).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+    expect(h.client.pages.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).toHaveBeenCalledTimes(1);
+    expect(h.client.resize).not.toHaveBeenCalled();
+    await expect(assertCloudCanSpend(owner.orgId, workspace.id)).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
   });
   it("creates projects through the public server selector and pins their Cloud owner", async () => {
     const sdk = await nativeShip();

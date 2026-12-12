@@ -153,6 +153,31 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
           </div>
         </section>
 
+        {feature.faq?.length ? (
+          <section className="site-container">
+            <StructuredData
+              data={{
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                mainEntity: feature.faq.map((item) => ({
+                  "@type": "Question",
+                  name: copy(item.q),
+                  acceptedAnswer: { "@type": "Answer", text: copy(item.a) },
+                })),
+              }}
+            />
+            <div className="ft-faq">
+              <h2>{copy("Common questions")}</h2>
+              {feature.faq.map((item) => (
+                <div key={item.q}>
+                  <h3>{copy(item.q)}</h3>
+                  <p>{copy(item.a)}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
         <section className="site-container ft-related">
           <header>
             <h2>{copy("Keep exploring")}</h2>

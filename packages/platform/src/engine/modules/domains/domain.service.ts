@@ -2,7 +2,7 @@
  * Domain service - custom domains, DNS verification, SSL certificates.
  *
  * Cloud mode  → CNAME (target from Oblien) + TXT (verification hash)
- * Self-hosted → A record (server IP)       + TXT (verification hash)
+ * Self-hosted → A and optional AAAA records for the serving edge
  *
  * verifyDomain checks DNS and, on success, kicks off SSL provisioning
  * + promotes the domain to primary if no other custom primary exists.
@@ -16,7 +16,7 @@
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
-import { repos, normalizeRoutingFields, type Domain, type Project } from "@repo/db";
+import { repos, normalizeRoutingFields, type Domain, type Project, type Server } from "@repo/db";
 import {
   AppError,
   NotFoundError,
@@ -48,16 +48,16 @@ import {
 } from "../../lib/domain-ssl";
 import { getRoutingBaseDomain, resolveServiceRouteEndpoints } from "../../lib/routing-domains";
 import { resolveRecords } from "../../lib/dns-resolver";
+import { inspectCloudProjectHostname } from "../../lib/cloud-route.service";
 import { checkCloudDomainDns } from "../../lib/cloud-domain-dns";
 import { cloudBillingOwner, requireCloudWorkspace, workspaceForServer } from "../../lib/cloud-workspace-scope";
 import { getNamespaceClient } from "../../lib/openship-cloud";
 import type { DeploymentMeta } from "../../lib/deployment-runtime";
 import {
   assertServerWorkspaceMatchesDeployment,
-  resolveProjectServerHost,
-  resolveLocalServerHost,
+  localServerAddress,
+  requireOrgServer,
   resolveInstancePublicIp,
-  resolveServerHost,
   isLoopbackHost,
 } from "../../lib/server-target";
 import { reconcileProjectRoutes } from "../../lib/route-apply.service";
@@ -95,6 +95,8 @@ import type { DnsRecordInput } from "../dns/types";
 import { normalizeName, zoneCandidates } from "../dns/names";
 import { assertServerExecutionTarget } from "../system/server-access";
 import { withDomainDiagnostics } from "./domain-diagnostics";
+import { readDeployMeta, resolveProjectLiveDeployTarget } from "../projects/project-deploy-target";
+import { resolveDomainEdgeIpv6 } from "./domain-edge-ipv6";
 
 // ─── List ────────────────────────────────────────────────────────────────────
 
@@ -518,9 +520,17 @@ export async function previewRecords(
   organizationId?: string,
   includeWww = false,
   serverId?: string,
+  projectId?: string,
 ) {
+  let project: Project | undefined;
+  if (projectId) {
+    if (!organizationId) throw new NotFoundError("Project", projectId);
+    const row = await repos.project.findById(projectId);
+    assertResourceInOrg(row, "Project", organizationId, projectId);
+    project = row;
+  }
   const token = generateToken(hostname);
-  return buildRecords(hostname, token, undefined, false, organizationId, includeWww, serverId);
+  return buildRecords(hostname, token, project, false, organizationId, includeWww, serverId);
 }
 
 // ─── Get DNS records (existing domain) ───────────────────────────────────────
@@ -988,7 +998,7 @@ async function checkDomain(
     // Fast-fail a dead/slow REMOTE server (~2.5s TCP probe) with a clear message
     // + immediate "connecting" feedback, instead of hanging on the full SSH
     // connect timeout while the modal sits on a blank "Connecting…".
-    const serverId = destination?.serverId ?? await resolveServerIdForProject(project);
+    const serverId = destination?.server.id ?? await resolveServerIdForProject(project);
     if (serverId) {
       const server = await repos.server
         .getInOrganization(serverId, ctx.organizationId)
@@ -1112,9 +1122,39 @@ async function checkDomain(
   // ── Cloud (Oblien-managed): CNAME via Oblien + ownership TXT ───────────────
   const { client } = await getNamespaceClient(ctx.organizationId, destination.workspaceId);
   const cloudDns = await checkCloudDomainDns(client, domain.hostname);
-  if (cloudDns.verified) {
+  let diagnostic = cloudDns.message;
+  let verifiedRouting = cloudDns.verified;
+  let sslStatus: "active" | "provisioning" = domain.sslStatus === "active" ? "active" : "provisioning";
+  const targetRecord = cloudDns.requiredRecords.cname;
+  if (!cloudDns.cname && cloudDns.ownership === true && targetRecord?.target && project.activeDeploymentId) {
+    // A proxy can hide the CNAME. Only inspect an existing binding for this
+    // project's VM and route directory. A public certificate alone proves neither.
+    const cert = await inspectCloudProjectHostname(project, destination.workspaceId, domain.hostname);
+    if (cert && cert.reason !== "not_local") {
+      const expected = { type: "CNAME" as const, name: domain.hostname, content: targetRecord.target, proxied: true };
+      const dns = await planRecords(ctx.organizationId, domain.hostname, [expected]);
+      verifiedRouting = dns.status === "matched" && dns.provider === "cloudflare" &&
+        dns.records.length === 1 && dns.records[0].action === "in-sync";
+      if (verifiedRouting && cert.verified && cert.expiresAt) {
+        await markDomainVerifiedActive(domain, domainId, cert);
+        return {
+          verified: true, cnameVerified: true, recordVerified: true, txtVerified: true,
+          sslStatus: "active", message: "Cloudflare confirms the proxied CNAME. The project route and HTTPS are verified.",
+        };
+      }
+      if (verifiedRouting) sslStatus = "provisioning";
+      const tls = cert.verified ? "HTTPS is verified." : cert.reason === "pending"
+        ? "The origin certificate is pending." : "HTTPS could not be verified.";
+      diagnostic = `Ownership is verified and this project has a route for ${domain.hostname}. ${tls} ` +
+        `Public DNS does not show the expected target ${targetRecord.target}. A proxy can hide it. ` +
+        (dns.status === "matched" && dns.provider === "cloudflare"
+          ? "Check the CNAME target and proxy setting in the connected Cloudflare zone."
+          : "If you use Cloudflare, check the existing record or connect the zone so OpenShip can read its target.");
+    }
+  }
+  if (verifiedRouting) {
     await markDomainVerifiedActive(domain, domainId, {
-      sslStatus: domain.sslStatus === "active" ? "active" : "provisioning",
+      sslStatus,
     });
 
     // The automatic sweep already owns the project lock and completes TLS in
@@ -1126,7 +1166,7 @@ async function checkDomain(
         cnameVerified: true,
         txtVerified: true,
         message: "Domain verified",
-        sslStatus: domain.sslStatus === "active" ? "active" : "provisioning",
+        sslStatus,
       };
     }
 
@@ -1174,7 +1214,7 @@ async function checkDomain(
   // Persist the failed attempt so the UI can distinguish never-tried /
   // propagating / persistently-failing, and so the auto-verify cron records
   // progress instead of leaving the row an eternal "pending".
-  const message = cloudDns.message ?? `DNS is not configured for ${domain.hostname}.`;
+  const message = diagnostic ?? `DNS is not configured for ${domain.hostname}.`;
   const attempts = await repos.domain.recordVerifyFailure(domainId, message);
 
   return {
@@ -1679,7 +1719,7 @@ async function getDomainWithAuth(
  */
 type DnsRecord =
   | { type: "CNAME"; host: string; name: string; value: string }
-  | { type: "A"; host: string; name: string; value: string }
+  | { type: "A" | "AAAA"; host: string; name: string; value: string }
   | { type: "TXT"; host: string; name: string; value: string; append?: true };
 
 /**
@@ -1724,7 +1764,7 @@ function organizationDomainProof(hostname: string, organizationId: string): Extr
 
 type CloudDnsDestination =
   | { kind: "managed"; workspaceId: string }
-  | { kind: "connected"; serverId: string };
+  | { kind: "connected"; server: Server };
 
 async function resolveCloudDnsDestination(
   organizationId: string,
@@ -1736,7 +1776,7 @@ async function resolveCloudDnsDestination(
     assertServerWorkspaceMatchesDeployment(workspace?.id ?? null, snapshot);
     if (workspace) return { kind: "managed", workspaceId: workspace.id };
     await assertServerExecutionTarget(server);
-    return { kind: "connected", serverId: id };
+    return { kind: "connected", server };
   }
 
   if (serverId) {
@@ -1811,11 +1851,40 @@ async function recordsAfterDomainSave(domain: Domain, project: Project, organiza
       includeWww,
     );
   } catch (error) {
-    if (platform().target !== "cloud") throw error;
     observeCaughtError(error, "platform/engine/modules/domains/domain.service");
-    // The domain is already saved. A dedicated records read can be retried.
-    return { mode: "cloud" as const, records: [] };
+    // The domain is already saved. A missing destination must not make that
+    // write appear to have failed. Explicit records reads and DNS writes still fail closed.
+    return { mode: platform().target === "cloud" ? "cloud" as const : "selfhosted" as const, records: [] };
   }
+}
+
+/**
+ * Resolve both addresses from one destination. An explicit deployment selection
+ * wins. Otherwise use the live release, then the draft binding before first deploy.
+ * Only a local target may use the controller's own public address.
+ */
+async function selfHostedDnsTarget(organizationId?: string, project?: Project, serverId?: string) {
+  if (!serverId && project) {
+    const target = project.activeDeploymentId
+      ? await resolveProjectLiveDeployTarget(project)
+      : readDeployMeta(project, null);
+    if (target.deployTarget === "cloud" || (!target.deployTarget && project.activeDeploymentId)) return null;
+    if (target.deployTarget === "server" || target.deployTarget === "cluster") {
+      if (!target.serverId) return null;
+      serverId = target.serverId;
+    }
+  }
+  if (serverId && !organizationId) return null;
+  const server = !organizationId ? null : serverId
+    ? await requireOrgServer(serverId, organizationId)
+    : await repos.server.findLocal(organizationId);
+  if (server?.workspaceId) return null;
+  if (server && !server.isLocal) return { server, host: server.sshHost };
+  const host = localServerAddress(server) ?? await resolveInstancePublicIp().catch((error) => {
+    observeCaughtError(error, "platform/engine/modules/domains/domain.service");
+    return null;
+  });
+  return { server, host };
 }
 
 /**
@@ -1824,7 +1893,7 @@ async function recordsAfterDomainSave(domain: Domain, project: Project, organiza
  * verify: the record was added at the apex while verify checked the subdomain).
  *
  * Cloud       → CNAME <host> → <target from Oblien>
- * Self-hosted → A     <host> → <server public IP>
+ * Self-hosted → A / AAAA <host> → <server public addresses>
  * Both        → TXT _openship-challenge[.<sub>] → <verification hash>
  */
 async function buildRecords(
@@ -1905,43 +1974,30 @@ async function buildRecords(
     // there's nothing for us to hand them.
     return { mode: "external", records: [] };
   }
-  // A record is GUIDANCE only ("point it here"). We never resolve it — a CDN in
-  // front would answer with its own IP — so it's a hint, not a gate. Read the
-  // box's public address (resolved once at ensure-server): the deployed project's
-  // server, else this org's "This Server" row for the pre-deploy preview.
   const connected = destination?.kind === "connected";
-  const serverId = connected ? destination.serverId : targetServerId;
-  let serverIp =
-    serverId && organizationId
-      ? await resolveServerHost(organizationId, serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; })
-      : ((await resolveProjectServerHost(project)) ??
-        (organizationId ? await resolveLocalServerHost(organizationId) : null));
-  // A loopback is the local row's display host when no public IP was known at
-  // registration — useless as "point your domain here". Re-detect live for this
-  // (user-initiated, off-hot-path) preview; leave EMPTY so the UI shows a
-  // placeholder rather than a dead `127.0.0.1` the operator would copy verbatim.
-  if ((!serverIp || isLoopbackHost(serverIp)) && !serverId) {
-    const detected = await resolveInstancePublicIp().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; });
-    serverIp = detected && !isLoopbackHost(detected) ? detected : null;
+  const edge = connected
+    ? { server: destination.server, host: destination.server.sshHost }
+    : await selfHostedDnsTarget(organizationId, project, targetServerId);
+  const serverIp = edge?.host;
+  const ipv6 = edge?.server ? await resolveDomainEdgeIpv6(edge.server, serverIp) : null;
+  // A connected server's SSH address may be private or a hostname for a tunnel.
+  const ipv4 =
+    serverIp && ipAddressVersion(serverIp) === 4 && !isLoopbackHost(serverIp) &&
+    (!connected || !isPrivateIp(serverIp))
+      ? serverIp
+      : null;
+
+  const records: DnsRecord[] = [];
+  for (const name of wwwHostname ? [hostname, wwwHostname] : [hostname]) {
+    const { routeHost, routeName } = dnsRecordHosts(name);
+    // Keep the placeholder for installations where neither address is known.
+    if (ipv4 || !ipv6)
+      records.push({ type: "A", host: routeHost, name: routeName, value: ipv4 ?? "" });
+    if (ipv6)
+      records.push({ type: "AAAA", host: routeHost, name: routeName, value: ipv6 });
+    // A SaaS SSH connection is not proof of ownership of a public hostname.
+    if (connected && organizationId) records.push(organizationDomainProof(name, organizationId));
   }
-  // A connected server's SSH address may be a private IP or a tunnel hostname.
-  // Only suggest an A record when that address is a public IPv4 literal.
-  if (connected && serverIp && (ipAddressVersion(serverIp) !== 4 || isPrivateIp(serverIp)))
-    serverIp = null;
-  if (isLoopbackHost(serverIp)) serverIp = null;
-  const records: DnsRecord[] = [
-    { type: "A", host: routeHost, name: routeName, value: serverIp ?? "" },
-  ];
-  // On SaaS an SSH connection is not proof of ownership of a public hostname.
-  if (connected && organizationId) records.push(organizationDomainProof(hostname, organizationId));
-  if (wwwHostname) {
-    // Same box, so the same A value — a CNAME to the apex would also work, but an
-    // A keeps both rows identical and independent of apex-CNAME restrictions.
-    const www = dnsRecordHosts(wwwHostname);
-    records.push({ type: "A", host: www.routeHost, name: www.routeName, value: serverIp ?? "" });
-    if (connected && organizationId) {
-      records.push(organizationDomainProof(wwwHostname, organizationId));
-    }
-  }
+
   return { mode: "selfhosted", records };
 }

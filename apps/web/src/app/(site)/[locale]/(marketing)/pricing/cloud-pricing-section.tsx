@@ -13,6 +13,7 @@ import {
   getCloudPricing,
   money,
   cloudPlanSummary,
+  annualSavingsBadge,
   type PricedPlan,
   type CloudPricing,
 } from "@/lib/pricing";
@@ -151,10 +152,11 @@ async function CloudPlans({
       <div className="pp-plans">
         {plans.map((plan) => {
           const price = priceParts(plan, interval);
+          const annualPrice = plan.price.annual;
           const billing =
             interval === "annual"
-              ? pricing.annual.monthsFree > 0
-                ? copy("{months} months free", { months: pricing.annual.monthsFree })
+              ? annualPrice != null
+                ? copy("{price}/mo, billed yearly", { price: money(Math.round(annualPrice / 12)) })
                 : copy("Billed yearly")
               : copy("Billed monthly");
           return (
@@ -245,6 +247,7 @@ export async function CloudPricingSection({ showHeadline = false }: { showHeadli
   const copy = await getCopy();
 
   const pricing = await getCloudPricing(await getLocale());
+  const annualBadge = annualSavingsBadge(pricing, copy);
   const billingView = (interval: "monthly" | "annual") => {
     const startingPlan = startingCloudPlan(pricing, interval);
     const yearly = interval === "annual";
@@ -262,9 +265,7 @@ export async function CloudPricingSection({ showHeadline = false }: { showHeadli
       note: !startingPlan
         ? null
         : yearly
-          ? pricing.annual.monthsFree > 0
-            ? copy("{months} months free", { months: pricing.annual.monthsFree })
-            : copy("Billed yearly")
+          ? (annualBadge ?? copy("Billed yearly"))
           : copy("Billed monthly"),
     };
   };
@@ -277,7 +278,7 @@ export async function CloudPricingSection({ showHeadline = false }: { showHeadli
           ? billingView("annual")
           : undefined
       }
-      monthsFree={pricing.annual.monthsFree}
+      annualBadge={annualBadge}
     >
       <div
         className="pp-cloud-benefits"

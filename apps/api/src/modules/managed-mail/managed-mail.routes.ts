@@ -6,6 +6,7 @@ import {
   cancelMailChange,
 } from "@repo/platform/engine/modules/managed-mail/plan-change";
 import { configureInboxDomain, inboxDnsRecords } from "./inbox-domain";
+import { requireMailboxSmtpAdmin, listMailboxPasswords, createMailboxPassword, revokeMailboxPassword } from "./mailbox-smtp.controller";
 import { openCustomerWebmail } from "@repo/platform/engine/modules/managed-mail/customer-webmail";
 import { senderDnsRecords } from "./sender-dns";
 import { planRecords, provisionRecords } from "@repo/platform/engine/modules/dns/dns-credential.service";
@@ -28,6 +29,7 @@ import {
   ManagedTestEmailInput,
   MailSendInput,
   MailRelayKeyInput,
+  MailboxSmtpPasswordInput,
   sendingCapInput,
 } from "@repo/contracts";
 import type { Static } from "@sinclair/typebox";
@@ -72,7 +74,7 @@ import { checkPermissionOnResource, permission } from "../../lib/permission";
 import type { PermissionSpec } from "../../lib/route-permission";
 import { secureRouter } from "../../lib/secure-router";
 import { linkedMailRequest, resolveMailAccountTarget } from "../mail/account-target";
-import { mailRoutePath } from "../mail/account-path";
+import { mailRoutePath, providerId } from "../mail/account-path";
 
 const r = secureRouter(new Hono(), {
   module: "mail",
@@ -91,12 +93,13 @@ r.public("get", "/discovery", { reason: "Find a hosted mailbox login before sign
 function cloudRoute(
   method: "get" | "post" | "put" | "delete",
   path: string,
-  spec: PermissionSpec,
+  { authorize, ...spec }: PermissionSpec & { authorize?: (c: Context) => Promise<void> },
   handle: (org: string, c: Context) => Promise<object>,
 ) {
   r[method](path, spec, async (c) => {
     const ctx = getRequestContext(c);
     c.header("Cache-Control", "no-store");
+    if (authorize) await authorize(c);
     if (env.CLOUD_MODE) return c.json(await handle(ctx.organizationId, c));
     const request = await linkedMailRequest(ctx, c.req.query("serviceId"));
     if (c.req.param("id") !== undefined) providerId(c);
@@ -295,13 +298,6 @@ cloudRoute("delete", "/managed/:serverId/reservation", { tag: "billing:admin" },
   return { canceled: true };
 });
 
-function providerId(c: Context) {
-  const id = c.req.param("id");
-  if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id))
-    throw new AppError("Invalid mail resource ID.", 400);
-  return id;
-}
-
 async function requestSendingOwner(org: string, c: Context) {
   const serviceId = c.req.query("serviceId");
   const owner = await sendingOwner(org, serviceId);
@@ -360,6 +356,13 @@ cloudRoute("get", "/sending/keys", { tag: "billing:admin" }, async (org, c) => {
   const owner = await requestSendingOwner(org, c);
   return owner.serviceId && !owner.enabled ? { data: [] } : listMailApiKeys(owner);
 });
+const mailboxPasswords = "/managed/services/:serverId/mailboxes/:email/smtp-passwords";
+const mailboxPasswordAccess = { tag: "billing:admin", authorize: requireMailboxSmtpAdmin } as const;
+cloudRoute("get", mailboxPasswords, mailboxPasswordAccess, listMailboxPasswords);
+cloudRoute("post", mailboxPasswords, {
+  ...mailboxPasswordAccess, body: MailboxSmtpPasswordInput, rateLimit: "billing-portal",
+}, createMailboxPassword);
+cloudRoute("delete", mailboxPasswords + "/:id", mailboxPasswordAccess, revokeMailboxPassword);
 // Consumed by the local control plane when an administrator opts a domain into SMTP routing.
 r.post("/sending/domains/:id/smtp-key", { tag: "billing:admin", body: MailRelayKeyInput, rateLimit: "billing-portal" }, async (c) => {
   if (!env.CLOUD_MODE) throw new AppError("Configure the relay from this server’s Sending settings.", 404);

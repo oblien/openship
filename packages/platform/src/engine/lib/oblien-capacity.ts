@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { OblienSubscription } from "./oblien-billing-api";
 
 // USD cents on tariffs; USD dollars on recorded savings and retained storage.
 // Keep these units at the provider boundary instead of treating them as credits.
@@ -69,6 +70,15 @@ export const oblienNamespaceCapacitySchema = z.object({
   provider: z.enum(["wallet", "stripe"]), capacity: oblienCapacityPoolSchema,
   tariffId: z.string().min(1), currency: z.literal("usd"), monthlyAmount: cents, paygCapAmount: cents,
   periodStart: date, periodEnd: date, autoRenew: z.boolean(), computeCovered: z.boolean(),
+  // Continuity is optional. An unsupported proof cannot authorize a deployment
+  // or invalidate otherwise valid paid capacity.
+  renewalGrace: z.object({
+    version: z.literal(1), namespace: z.string().nullable(), contractId: z.string(),
+    fundedPeriodId: z.string().nullable(),
+    state: z.enum(["scheduled", "grace", "expired", "ineligible"]),
+    eligible: z.boolean(), startsAt: date.nullable(), deadline: date.nullable(),
+    capabilities: z.object({ redeployExistingVm: z.boolean() }),
+  }).optional().catch(undefined),
   retention: z.object({
     minimumDays: amount, automaticDeletion: z.literal(false), reviewAt: date,
     storagePerGiBMonth: amount, amountDue: amount, currency: z.literal("usd"),
@@ -83,3 +93,19 @@ export const oblienNamespaceCapacitySchema = z.object({
 
 export type OblienCapacityCatalog = z.infer<typeof oblienCapacityCatalogSchema>;
 export type OblienNamespaceCapacity = z.infer<typeof oblienNamespaceCapacitySchema>;
+
+/** A grace window preserves deployments on existing capacity without funding another period. */
+export function redeployGraceDeadline(capacity: OblienNamespaceCapacity | null | undefined, subscription: OblienSubscription): string | undefined {
+  const grace = capacity?.renewalGrace;
+  if (!subscription || subscription.cancelAtPeriodEnd || subscription.canceledAt ||
+      !["active", "past_due", "unpaid"].includes(subscription.status)) return undefined;
+  if (capacity?.billingMode !== "monthly" || capacity.provider !== "stripe" || capacity.computeCovered ||
+      !capacity.autoRenew || capacity.status !== "expired" || grace?.state !== "grace" ||
+      !grace.eligible || !grace.capabilities.redeployExistingVm || grace.namespace !== capacity.namespace ||
+      grace.contractId !== capacity.id || !grace.fundedPeriodId || !grace.startsAt || !grace.deadline)
+    return undefined;
+  const now = Date.now();
+  const start = Date.parse(grace.startsAt);
+  const end = Date.parse(grace.deadline);
+  return start === Date.parse(capacity.periodEnd) && start <= now && now < end ? grace.deadline : undefined;
+}

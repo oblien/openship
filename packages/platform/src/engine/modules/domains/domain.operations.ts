@@ -223,7 +223,14 @@ export const domainDependencies: DomainDependencies = {
       const hostname = input.hostname.trim().toLowerCase();
       if (!hostname) throw new ValidationError("hostname is required");
       await targetServer(ctx, input.serverId);
-      return service.previewRecords(hostname, ctx.organizationId, input.includeWww === true, input.serverId);
+      if (input.projectId && !input.serverId) {
+        await authorization.authorize({ ...ctx, scopeMode: "fixed" }, {
+          resourceType: "project", resourceId: input.projectId, action: "read",
+        });
+        await projectAuthority(ctx, input.projectId);
+      }
+      return service.previewRecords(hostname, ctx.organizationId, input.includeWww === true, input.serverId,
+        input.serverId ? undefined : input.projectId);
     },
     async renewAllSsl(ctx) {
       const result = await service.renewOrgCerts(ctx, batchContext(ctx));

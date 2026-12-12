@@ -117,7 +117,9 @@ export function useCloudCheckout({ enabled, preserveProject = false, onCheckoutS
     } catch (err) {
       if (version !== generation.current) return;
       const kind = checkoutFailureKind(err);
-      if (getApiErrorCode(err) === "CLOUD_WORKSPACE_CHECKOUT_PENDING") setPending({ workspaceId: targetWorkspaceId });
+      const code = getApiErrorCode(err);
+      if (code === "CLOUD_ORGANIZATION_CHECKOUT_PENDING") setPending({});
+      else if (code === "CLOUD_WORKSPACE_CHECKOUT_PENDING") setPending({ workspaceId: targetWorkspaceId });
       else if (kind) setUnavailable({ kind, requestId: requestId ?? randomUUID(), planTierId, interval, workspaceId: targetWorkspaceId, custom });
       else setError(getApiErrorMessage(err, t.billing.plansRoute.checkoutError));
       if (err instanceof ApiError && (err.body as { code?: string } | undefined)?.code === "BILLING_QUOTE_CHANGED") {
