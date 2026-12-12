@@ -1,4 +1,10 @@
+import type { BillingPendingCheckout } from "@repo/contracts";
 import type { BillingState } from "./api/billing";
+
+/** Keep unreadable receipts in recovery without presenting a charge. */
+export function hasCheckoutStatus(item: BillingPendingCheckout): boolean {
+  return item.state !== "unavailable";
+}
 
 /** Provider subscription states that require payment recovery, including renewals. */
 export function subscriptionNeedsPayment(status?: string | null): boolean {

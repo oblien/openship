@@ -19,7 +19,7 @@ import { ManagedServerStatus } from "@/components/servers/managed/ManagedServerS
 import { useServerDestinations } from "@/hooks/useServerDestinations";
 import { cloudSpacePlanLabel } from "@/lib/cloud-spaces";
 import { mailDashboardHref, planResourceHref, newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
-import { subscriptionNeedsPayment } from "@/lib/billing-presentation";
+import { hasCheckoutStatus, subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
 import { useManagementPlan } from "./useManagementPlan";
 import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
@@ -138,7 +138,11 @@ export function BillingPlanCards({
   const cards = new Map(
     spaces.map((server) => [server.cloudReference?.workspaceId ?? server.managed!.id, server]),
   );
+  const receipts = new Map<string, BillingPendingCheckout>();
   for (const item of pending) {
+    const previous = receipts.get(item.server.id);
+    if (!previous || (!hasCheckoutStatus(previous) && hasCheckoutStatus(item)))
+      receipts.set(item.server.id, item);
     if (!cards.has(item.server.id))
       cards.set(item.server.id, {
         id: item.server.serverId,
@@ -148,23 +152,21 @@ export function BillingPlanCards({
   }
   return (
     <div className="grid items-stretch gap-5 @min-[36rem]/billing-home:grid-cols-2 @min-[66rem]/billing-home:grid-cols-3">
-      {[...cards.values()].map((server) => {
+      {[...cards].map(([workspaceId, server]) => {
         const space = server.managed!;
-        const payment = pending.find(
-          (item) => item.server.id === (server.cloudReference?.workspaceId ?? space.id),
-        );
-        const paymentRequired = Boolean(
-          payment || subscriptionNeedsPayment(space.subscriptionStatus),
-        );
+        const receipt = receipts.get(workspaceId);
+        const payment = receipt && hasCheckoutStatus(receipt) ? receipt : undefined;
+        const paymentRequired = Boolean(payment || subscriptionNeedsPayment(space.subscriptionStatus));
+        const showPayments = paymentRequired || Boolean(receipt);
         return (
           <PlanCard
             key={server.id}
-            href={planResourceHref({ pool: server.id }, paymentRequired ? "payment" : undefined)}
+            href={planResourceHref({ pool: server.id }, showPayments ? "payment" : undefined)}
             illustration="deploy-anywhere"
             kind={t.servers.resources.space}
             title={
               space.planTierId === "free"
-                ? (payment?.name ?? t.servers.resources.space)
+                ? (receipt?.name ?? t.servers.resources.space)
                 : cloudSpacePlanLabel(space.planTierId, locale, t.servers.resources.customPlan)
             }
             status={
@@ -172,12 +174,16 @@ export function BillingPlanCards({
                 <span className="rounded-full bg-danger/10 px-2 py-1 text-xs text-danger">
                   {t.billing.hub.paymentPending}
                 </span>
+              ) : receipt ? (
+                <span className="text-xs text-muted-foreground">
+                  {t.billing.pendingPayments.states.unavailable}
+                </span>
               ) : (
                 <ManagedServerStatus workspace={space} />
               )
             }
             footer={
-              paymentRequired
+              showPayments
                 ? t.billing.hub.reviewPayment
                 : interpolate(t.billing.workspaces.projectCount, {
                     count: String(space.projectCount),

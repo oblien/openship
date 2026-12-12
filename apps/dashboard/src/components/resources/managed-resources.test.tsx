@@ -485,6 +485,35 @@ it("keeps recovery available when the plan's billing snapshot is temporarily una
   expect(host.textContent).toContain("Pro monthly");
   expect(host.textContent).toContain(baseDictionary.billing.pendingPayments.resume);
 });
+it("keeps invoice access on the selected paid space when provider reads are unavailable", async () => {
+  h.params = new URLSearchParams("pool=a&tab=payment");
+  h.billing.mockRejectedValue(new Error("Billing unavailable"));
+  h.checkouts.mockResolvedValue({
+    items: [{ ...pendingPayment(), state: "unavailable", canResume: false, canCancel: false }],
+  });
+  h.apiPost.mockRejectedValueOnce(new Error("Portal temporarily unavailable"));
+
+  await render();
+  expect(host.textContent).toContain(baseDictionary.billing.pendingPayments.states.unavailable);
+  expect(host.textContent).not.toContain(baseDictionary.billing.hub.paymentRequired);
+  expect(host.textContent).not.toContain("$47.00");
+  await act(async () => button(baseDictionary.billing.paymentPanel.openStripe).click());
+  expect(h.apiPost).toHaveBeenCalledExactlyOnceWith("billing/portal", { workspaceId: "workspace-a" });
+  expect(host.textContent).toContain("Portal temporarily unavailable");
+});
+
+it("does not offer invoices for a free space when billing is unavailable", async () => {
+  const server = pool("a", "Production");
+  server.managed!.planTierId = "free";
+  server.managed!.resources = null;
+  h.list.mockResolvedValue([server]);
+  h.get.mockResolvedValue(server);
+  h.params = new URLSearchParams("pool=a&tab=payment");
+  h.billing.mockRejectedValue(new Error("Billing unavailable"));
+  await render();
+  expect(host.textContent).not.toContain(baseDictionary.billing.paymentPanel.openStripe);
+});
+
 it("only clears the plan warning after confirmed cancellation", async () => {
   h.params = new URLSearchParams("pool=a&tab=payment");
   h.checkouts.mockResolvedValue({ items: [pendingPayment()] });
