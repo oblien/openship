@@ -58,5 +58,27 @@ export function createProjectTransferOperations(recordAudit: ProjectDependencies
       } catch (error) {
         observeCaughtError(error, "platform/engine/modules/projects/project-transfer.operations"); return transferFailure(error, "Project transfer to self-hosted failed"); }
     },
+    async previewWorkspaceMove(ctx, id, input) {
+      assertTransferScope(ctx);
+      return (await import("./workspace-move.service")).planProjectWorkspaceMove(ctx, id, input);
+    },
+    async moveToWorkspace(ctx, id, input) {
+      assertTransferScope(ctx);
+      const service = await import("./workspace-move.service");
+      try {
+        const result = await service.moveProjectToWorkspace(ctx, id, input);
+        const event = { action: "move-workspace", from: ctx.organizationId, to: result.organizationId, moved: result.moved };
+        // One record in each workspace: the source sees where it went, the destination where it came from.
+        record(ctx, id, "workspace", event);
+        recordAudit({ ...ctx, organizationId: result.organizationId }, {
+          eventType: "project.updated", resourceType: "project", resourceId: id, after: { action: "transfer", direction: "workspace", result: event },
+        });
+        return result;
+      } catch (error) {
+        if (error instanceof service.WorkspaceMoveBlockedError)
+          throw new OperationError(error.message, 409, error.code, { blockers: error.blockers });
+        throw error;
+      }
+    },
   };
 }

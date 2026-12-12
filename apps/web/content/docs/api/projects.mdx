@@ -417,6 +417,50 @@ curl -X POST "$OPENSHIP_URL/api/projects/proj_123/transfer/to-cloud" \
 </Tab>
 </Tabs>
 
+## Move to another workspace
+
+```
+POST /api/projects/:id/transfer/workspace/preview   † self-hosted only
+POST /api/projects/:id/transfer/workspace           † self-hosted only
+```
+
+Move a project and all of its environments to another workspace on the same instance. The project
+keeps its ids, deployments, domains, environment variables and history; containers, volumes and
+databases stay on their servers. You must be an owner or admin of both workspaces, and a token
+limited to one workspace cannot move projects out of it.
+
+Servers belong to a workspace, so each server the project runs on must already be added to the
+destination workspace for the same host. The move then points the project at that server. When the
+destination has the host registered more than once, pass `serverMappings` (source server id →
+destination server id).
+
+Preview first. The move refuses with `409 WORKSPACE_MOVE_BLOCKED` and the same `blockers` list
+while anything would still point back into the source workspace: managed Cloud servers, clusters,
+provider release credentials, Actions links, cluster databases, backup policies, hosted DNS
+records, connections to other projects, webmail, or a running deployment, backup, restore or
+migration. Access granted to individual members of the source workspace is removed.
+
+<Tabs items={['SDK', 'REST API']} groupId="api-transport" persist>
+<Tab value="SDK">
+
+```ts
+const plan = await ship.projects.previewWorkspaceMove("proj_123", { targetOrganizationId: "org_456" });
+if (plan.ok) await ship.projects.moveToWorkspace("proj_123", { targetOrganizationId: "org_456" });
+```
+
+</Tab>
+<Tab value="REST API">
+
+```bash
+curl -X POST "$OPENSHIP_URL/api/projects/proj_123/transfer/workspace" \
+  -H "Authorization: Bearer $OPENSHIP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"targetOrganizationId":"org_456"}'
+```
+
+</Tab>
+</Tabs>
+
 ## Retry routing with logs
 
 Routing repair can include SSH and certificate issuance. Use the streaming operation to follow its
@@ -617,6 +661,13 @@ IDs.
 | --- | --- | --- |
 | Request a Cloud transfer; fixed scopes currently require unavailable tenant mapping. | `projects.transferToCloud(id)` | `POST /api/projects/:id/transfer/to-cloud`<br />`project:admin` · Self-hosted |
 | Request a transfer from Cloud; fixed-scope Cloud mapping limits apply. | `projects.transferToSelfHosted(id)` | `POST /api/projects/:id/transfer/to-self-hosted`<br />`project:admin` · Self-hosted |
+
+### Workspace move
+
+| Operation | SDK | REST API |
+| --- | --- | --- |
+| Preview moving a project and all its environments to another workspace: blockers, warnings and server mapping. | `projects.previewWorkspaceMove(id, input)` | `POST /api/projects/:id/transfer/workspace/preview`<br />`project:admin` · Self-hosted |
+| Move a project and all its environments to another workspace on this instance; workloads stay on their servers. | `projects.moveToWorkspace(id, input)` | `POST /api/projects/:id/transfer/workspace`<br />`project:admin` · Self-hosted |
 
 ### Resource methods
 

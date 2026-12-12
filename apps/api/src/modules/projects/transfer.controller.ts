@@ -9,6 +9,16 @@ export async function transferToCloud(c: Context) {
   return c.json(result, !result.ok || result.warning ? 207 : 200);
 }
 
+export async function previewWorkspaceMove(c: Context) {
+  const body = await c.req.json().catch(() => ({}));
+  return c.json(await operationData(c, getPlatformKernel().projects.previewWorkspaceMove(operationContext(c), param(c, "id"), body)));
+}
+
+export async function moveToWorkspace(c: Context) {
+  const body = await c.req.json().catch(() => ({}));
+  return c.json(await operationData(c, getPlatformKernel().projects.moveToWorkspace(operationContext(c), param(c, "id"), body)));
+}
+
 export async function transferToSelfHosted(c: Context) {
   return c.json(await operationData(c, getPlatformKernel().projects.transferToSelfHosted(operationContext(c), param(c, "id"))));
 }

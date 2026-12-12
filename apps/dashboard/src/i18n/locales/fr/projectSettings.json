@@ -303,6 +303,31 @@
         "failed": "Échec du renommage du projet"
       }
     },
+    "moveWorkspace": {
+      "open": "Déplacer vers un autre espace de travail",
+      "title": "Déplacer vers un autre espace de travail",
+      "summary": "Confier ce projet et tous ses environnements à un autre espace de travail de cette instance.",
+      "description": "Le projet conserve ses déploiements, domaines, variables et son historique. Les conteneurs, volumes et bases de données restent sur leurs serveurs.",
+      "destination": "Espace de travail de destination",
+      "choose": "Choisir…",
+      "loading": "Chargement des espaces de travail…",
+      "noWorkspaces": "Vous n'avez aucun autre espace de travail sur cette instance.",
+      "loadFailed": "Impossible de charger vos espaces de travail.",
+      "checking": "Vérification de ce qui peut être déplacé…",
+      "previewFailed": "Impossible de vérifier ce déplacement.",
+      "environments": "{count} environnements sont déplacés ensemble.",
+      "serverFor": "Serveur de destination pour {server}",
+      "blockersTitle": "À corriger avant le déplacement",
+      "warningsTitle": "Après le déplacement",
+      "workloadNote": "Chaque serveur sur lequel tourne ce projet doit déjà être ajouté à l'espace de travail de destination pour le même hôte. Rien n'est redéployé.",
+      "cancel": "Annuler",
+      "move": "Déplacer le projet",
+      "moving": "Déplacement…",
+      "toast": {
+        "moved": "Déplacé vers {workspace}",
+        "failed": "Impossible de déplacer le projet"
+      }
+    },
     "statusActive": "Actif",
     "statusDisabled": "Désactivé",
     "hostedCloud": "OpenShip Cloud",
