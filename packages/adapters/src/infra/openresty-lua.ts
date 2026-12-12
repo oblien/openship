@@ -31,7 +31,7 @@
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { answered, refused, safeErrorMessage } from "@repo/core";
+import { answered, EDGE_CLIENT_MAX_BODY_SIZE, refused, safeErrorMessage } from "@repo/core";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -44,6 +44,7 @@ import { EDGE_REAL_IP_CONF_NAME, edgeRealIpConf } from "./edge-real-ip";
 import { EDGE_NOT_FOUND_LOCATION } from "./edge-not-found";
 import { sq } from "../system/local-shell";
 import { reloadBareOpenResty } from "./openresty-reload";
+import { configureEdgeIpv6Command, edgeIpv6Include } from "./edge-ipv6";
 
 // ── Paths & constants ────────────────────────────────────────────────────────
 
@@ -97,7 +98,7 @@ export const EDGE_SERVER_NAMES_HASH_BUCKET_SIZE = 128;
  * is what stops a single unbounded request from filling the disk of a box whose whole job
  * is proxying. A project that needs more sets its own.
  */
-export const EDGE_CLIENT_MAX_BODY_SIZE = "50m";
+export { EDGE_CLIENT_MAX_BODY_SIZE };
 
 /**
  * Shared-memory zones the openship Lua depends on, and the ONE definition of
@@ -470,6 +471,7 @@ export async function ensureOpenRestyConfig(
   paths: OpenRestyPaths,
 ): Promise<void> {
   await executor.mkdir(paths.sitesDir);
+  await executor.exec(configureEdgeIpv6Command(paths.confDir));
   await executor.mkdir("/var/www/acme");
   // Ensure the logs/PID directory exists - OpenResty refuses to start without it.
   const pidDir = paths.pidPath.replace(/\/[^/]+$/, "");
@@ -674,6 +676,9 @@ ${EDGE_MGMT_SERVER_BLOCK}
  * netns), since certbot runs on the same executor/netns as the edge.
  */
 export const ACME_HTTP01_PORT = 49180;
+export const ACME_HTTP01_ADDRESS = "127.0.0.1";
+export const ACME_CHALLENGE_URL_PREFIX = "/.well-known/acme-challenge/";
+export const WEBHOOK_LOCATION_PREFIX = "/_openship/hooks/";
 
 /**
  * The `/.well-known/acme-challenge/` location block — proxies the HTTP-01
@@ -687,8 +692,8 @@ export const ACME_HTTP01_PORT = 49180;
  * prefix and never try the regexes.
  */
 export const ACME_CHALLENGE_LOCATION = `\
-    location ^~ /.well-known/acme-challenge/ {
-        proxy_pass http://127.0.0.1:${ACME_HTTP01_PORT};
+    location ^~ ${ACME_CHALLENGE_URL_PREFIX} {
+        proxy_pass http://${ACME_HTTP01_ADDRESS}:${ACME_HTTP01_PORT};
         proxy_set_header Host $host;
     }`;
 
@@ -796,6 +801,7 @@ export function edgeChallengeVhostConf(host: string): string {
 # scaffolding, not a site.
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${host};
 
 ${EDGE_CHALLENGE_LOCATION}
@@ -834,6 +840,7 @@ export const EDGE_HTTPS_REJECT_BLOCK = `\
 # installer pulls the newest LTS) needs no certificate.
 server {
     listen 443 ssl default_server;
+    ${edgeIpv6Include("https-default")}
     ssl_reject_handshake on;
 }`;
 
@@ -891,6 +898,7 @@ export function edgeHttpsDefaultBlock(cert?: { certPath: string; keyPath: string
 # ssl_certificate at http scope: this block would inherit a real domain's cert.
 server {
     listen 443 ssl default_server;
+    ${edgeIpv6Include("https-default")}
     server_name _;
 
     ssl_certificate ${cert.certPath};
@@ -929,6 +937,7 @@ export function edgeDefaultCatchAllConf(
 # Auto-generated - do not edit manually
 server {
     listen 80 default_server;
+    ${edgeIpv6Include("http-default")}
     server_name _;
 
 ${ACME_CHALLENGE_LOCATION}

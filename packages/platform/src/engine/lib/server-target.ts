@@ -4,9 +4,25 @@ import { repos, type Project } from "@repo/db";
 import { AppError, isLoopbackHost as isCoreLoopbackHost } from "@repo/core";
 import { env } from "../config/env";
 import { assertDeploymentServer } from "../modules/system/server-access";
+import type { DeploymentMeta } from "./deployment-runtime";
 
 interface DeploymentSnapshotLike {
   serverId?: string;
+}
+
+/** The serving server must agree with the release before either DNS or runtime operations use it. */
+export function assertServerWorkspaceMatchesDeployment(workspaceId: string | null, snapshot: DeploymentMeta): void {
+  if (workspaceId) {
+    if (
+      (snapshot.managedWorkspaceId && snapshot.managedWorkspaceId !== workspaceId) ||
+      snapshot.clusterId ||
+      snapshot.deployTarget === "cluster" ||
+      snapshot.deployTarget === "local" ||
+      (snapshot.managedServer?.ownerWorkspaceId && snapshot.managedServer.ownerWorkspaceId !== workspaceId)
+    ) throw new AppError("Managed server conflicts with the deployment destination", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+  } else if (snapshot.managedWorkspaceId || snapshot.managedServer || snapshot.deployTarget === "cloud") {
+    throw new AppError("This server is not owned by the selected Cloud workspace", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+  }
 }
 
 /**
@@ -162,8 +178,12 @@ export async function resolveInstancePublicIp(): Promise<string | null> {
  */
 export async function resolveLocalServerHost(organizationId: string): Promise<string | null> {
   if (env.SERVER_IP) return env.SERVER_IP;
-  const local = await repos.server.findLocal(organizationId);
-  const host = local?.sshHost ?? null;
+  return localServerAddress(await repos.server.findLocal(organizationId));
+}
+
+/** Use an already resolved local row when both address families are needed. */
+export function localServerAddress(local?: { sshHost: string | null } | null): string | null {
+  const host = env.SERVER_IP || local?.sshHost;
   // The display host is `127.0.0.1` when no public IP was known at registration;
   // never hand that back as a real target (callers re-detect / show a placeholder).
   return host && !isLoopbackHost(host) ? host : null;

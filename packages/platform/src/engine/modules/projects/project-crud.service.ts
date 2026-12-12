@@ -784,6 +784,7 @@ function buildProductionProjectInput(
     framework: normalizeFramework(data.framework),
     packageManager: data.packageManager ?? "npm",
     installCommand: data.installCommand,
+    runtimeInstallCommand: data.runtimeInstallCommand?.trim() || null,
     buildCommand: data.buildCommand,
     outputDirectory: data.outputDirectory,
     productionPaths: data.productionPaths,
@@ -875,6 +876,7 @@ async function persistMonorepoApps(projectId: string, data: TCreateProjectBody):
       packageManager: app.packageManager ?? null,
       buildImage: app.buildImage ?? null,
       installCommand: app.installCommand ?? null,
+      runtimeInstallCommand: app.runtimeInstallCommand?.trim() || null,
       buildCommand: app.buildCommand ?? null,
       startCommand: app.startCommand ?? null,
       outputDirectory: app.outputDirectory ?? null,
@@ -1610,6 +1612,7 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     if (data.framework !== undefined) update.framework = normalizeFramework(data.framework);
     if (data.packageManager !== undefined) update.packageManager = data.packageManager;
     if (data.installCommand !== undefined) update.installCommand = data.installCommand;
+    if (data.runtimeInstallCommand !== undefined) update.runtimeInstallCommand = data.runtimeInstallCommand?.trim() || null;
     if (data.buildCommand !== undefined) update.buildCommand = data.buildCommand;
     if (data.outputDirectory !== undefined) update.outputDirectory = data.outputDirectory;
     if (data.productionPaths !== undefined) update.productionPaths = data.productionPaths;
@@ -1914,6 +1917,7 @@ async function updateProjectUnlocked(
   Object.assign(update, runtimeProjectUpdate(p, update));
   assertRuntimeVersionTarget({ ...p, ...update });
   await assertBuildCommandUpdate(p, update);
+  if (data.runtimeInstallCommand !== undefined) update.runtimeInstallCommand = data.runtimeInstallCommand?.trim() || null;
   // A rename changes the DISPLAY NAME only — `slug` is deliberately NOT
   // recomputed. The slug is this project's infrastructure identity, not a label:
   // it names the `openship-<slug>` docker network, the `openship-<slug>-<svc>`
@@ -2230,6 +2234,7 @@ export async function createProjectEnvironment(
     framework: base.framework,
     packageManager: base.packageManager,
     installCommand: base.installCommand,
+    runtimeInstallCommand: base.runtimeInstallCommand,
     buildCommand: base.buildCommand,
     outputDirectory: base.outputDirectory,
     productionPaths: base.productionPaths,
@@ -2827,6 +2832,9 @@ export async function updateOptions(
   if (options.githubChecks !== undefined) update.githubChecks = options.githubChecks;
   if (options.buildCommand !== undefined) update.buildCommand = options.buildCommand;
   if (options.installCommand !== undefined) update.installCommand = options.installCommand;
+  if (typeof options.runtimeInstallCommand === "string" || options.runtimeInstallCommand === null) {
+    update.runtimeInstallCommand = options.runtimeInstallCommand?.trim() || null;
+  }
   if (options.outputDirectory !== undefined) update.outputDirectory = options.outputDirectory;
   if (options.productionPaths !== undefined) update.productionPaths = options.productionPaths;
   // Array-or-null only: the column feeds container mounts, and a string here

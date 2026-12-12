@@ -986,6 +986,8 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   // creates claims from its own resolved target and live edge state.
   host_port_claim:
     "physical-target port reservations; never export, clone, or transfer across instances",
+  deployment_registry_cleanup:
+    "pending removal of images on the source Docker host; never replay cleanup on a transfer destination",
 
   // Caches / host-derived — the host, not the DB, is the source of truth.
   advisory_feed: "public feed cache and polling leases; re-fetch and verify on the destination",

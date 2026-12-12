@@ -1,4 +1,5 @@
 import { ProjectEdgePagesSchema } from "./edge-pages";
+import { GitNamespace } from "./git-inputs";
 /**
  * Project validation schemas - Shared TypeBox operation contracts.
  * Framework & PackageManager enums are derived from the STACKS registry
@@ -22,6 +23,8 @@ import {
 } from "@repo/core";
 
 // ─── Shared enums (derived from registry) ────────────────────────────────────
+
+const RuntimeInstallCommandSchema = Type.String({ maxLength: 1000 });
 
 export const RuntimeVersionSchema = Type.String({
   pattern: RUNTIME_VERSION_PATTERN,
@@ -93,6 +96,7 @@ export const MonorepoSubAppFieldsSchema = {
     Type.String({ minLength: 1, maxLength: 200, pattern: NO_TRAVERSAL_PATTERN }),
   ),
   installCommand: Type.Optional(Type.String({ maxLength: 1000 })),
+  runtimeInstallCommand: Type.Optional(RuntimeInstallCommandSchema),
   buildCommand: Type.Optional(Type.String({ maxLength: 1000 })),
   startCommand: Type.Optional(Type.String({ maxLength: 1000 })),
   // `*` not `+`: an empty string is the pipeline's own "serve from root / unset"
@@ -407,7 +411,7 @@ export const CreateProjectBody = Type.Object({
   localPath: Type.Optional(Type.String({ maxLength: 1000 })),
   // Git source
   gitProvider: Type.Optional(Type.String({ default: DEFAULT_GIT_PROVIDER })),
-  gitOwner: Type.Optional(Type.String({ maxLength: 100 })),
+  gitOwner: Type.Optional(Type.String({ maxLength: GitNamespace.maxLength })),
   gitRepo: Type.Optional(Type.String({ maxLength: 100 })),
   gitBranch: Type.Optional(Type.String({ default: "main" })),
   installationId: Type.Optional(Type.Number()),
@@ -417,6 +421,7 @@ export const CreateProjectBody = Type.Object({
   framework: Type.Optional(FrameworkEnum),
   packageManager: Type.Optional(PackageManagerEnum),
   installCommand: Type.Optional(Type.String({ maxLength: 500 })),
+  runtimeInstallCommand: Type.Optional(Type.Union([RuntimeInstallCommandSchema, Type.Null()])),
   buildCommand: Type.Optional(Type.String({ maxLength: 500 })),
   // `*` not `+`: an empty string is the pipeline's own "serve from root / unset"
   // value (build-config default, `!outputDirectory` checks), so `""` must be a
@@ -729,6 +734,7 @@ export const SetOptionsBody = Type.Object(
     gitBranch: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     buildCommand: Type.Optional(Type.String()),
     installCommand: Type.Optional(Type.String()),
+    runtimeInstallCommand: CreateProjectBody.properties.runtimeInstallCommand,
     outputDirectory: Type.Optional(Type.String()),
     productionPaths: Type.Optional(Type.String()),
     /** Persistent mounts; `null` restores the stack's defaults. */

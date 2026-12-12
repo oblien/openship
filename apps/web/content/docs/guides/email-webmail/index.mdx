@@ -1,22 +1,24 @@
 ---
 title: Email & webmail
-description: Connect existing IMAP/SMTP mailboxes through webmail on Cloud, or run and manage your own mail server with Desktop and self-hosted Openship.
+description: Run and manage your own mail server with Desktop and self-hosted Openship, or connect existing IMAP/SMTP mailboxes through webmail on Cloud. OpenShip Cloud also offers hosted mailboxes and a Sending API.
 ---
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
 On self-hosted OpenShip and Desktop, provision and manage mail servers on connected hosts. Each server
-has its own domain, mailbox, sending, DNS, and health configuration. Cloud connects existing IMAP/SMTP
-accounts through webmail rather than exposing self-hosted mail-server administration.
+has its own domain, mailbox, sending, DNS, and health configuration. On Cloud, you can also connect
+existing IMAP/SMTP accounts through webmail.
 
 This guide follows setup, DNS verification, and mailbox access. Review deliverability and reverse DNS
 before relying on a server for production email.
 
-<Callout title="Cloud webmail and self-hosted mail servers">
-**Emails** is available on Cloud, Desktop and self-hosted Openship. On Cloud, it connects your existing
-IMAP/SMTP mailboxes through the webmail app. **Managed email is coming soon**: Cloud application plans
-do not provision SMTP/IMAP servers or mailboxes. Mail-server setup and administration remain available
-through Desktop and self-hosted Openship. See [Installation](/docs/getting-started/installation).
+<Callout title="Hosted mail on OpenShip Cloud">
+**Emails** is available on Cloud, Desktop and self-hosted Openship. OpenShip Cloud also hosts mail for you:
+shared mailboxes, a dedicated mail VM, and the Sending API for apps. Paid Cloud compute plans include
+mailboxes and a monthly sending allowance on one domain. See [OpenShip Mail plans](/email#mail-pricing)
+and [Mail API](/docs/api/mail). This guide covers your own mail server and connecting existing mailboxes.
+Mail-server setup and administration on your own hosts are available through Desktop and self-hosted
+Openship. See [Installation](/docs/getting-started/installation).
 </Callout>
 
 ## Connect existing mailboxes on Cloud
@@ -37,7 +39,7 @@ The remaining steps in this guide apply to mail-server setup on Desktop and self
 - Openship running self-hosted, with at least one **connected server** (a clean Ubuntu or Debian machine is
   recommended). See [Connect your own server](/docs/guides/custom-servers) if you don't have one yet.
 - A **domain name** you control, where you can edit DNS records.
-- **Port 25 open** for outbound mail — some hosting providers block it by default, so check before you start.
+- **Inbound TCP port 25** for receiving mail. Only **Direct delivery** needs outbound TCP port 25.
 - Access to your **VPS provider's panel** (for the reverse-DNS step near the end).
 </Callout>
 
@@ -79,9 +81,25 @@ Then fill in two things:
   after setup. Don't want to think one up? Click **Generate** for a strong random one, then copy it somewhere
   safe.
 
-The right-hand panel lists exactly what gets installed — the mail stack, an automatic **Let's Encrypt** SSL
-certificate, the DNS records you'll need, and the admin panel — plus the prerequisites (a domain with DNS
-access, port 25 open, a clean server).
+</Step>
+
+<Step>
+
+### Choose outbound sending
+
+**OpenShip managed sending** is selected by default. Click **Continue** to compare Sending API plans.
+Connect OpenShip Cloud if prompted. If you already have a sending allowance, click **Use this plan**.
+Otherwise, keep setup open and choose a plan. After checkout, click **Back to setup** if you use
+OpenShip Desktop. If you use a browser and the checkout tab stays open, switch back to the setup tab.
+Setup selects your plan once Cloud confirms payment. Click **Check plan** to refresh.
+
+Click **Connect domain**, publish the requested DNS records, then click **Verify**.
+Once you finish installation, OpenShip automatically installs a send-only key for that domain
+using your linked Cloud account. You can check the relay in **Sending**. Your inboxes stay on
+your server. The API relay sends text and HTML over HTTPS, even when outbound port 25 is blocked.
+
+You can also choose **Custom SMTP** to enter your own provider's credentials, including for messages
+with attachments, or **Direct delivery** to send from your server's IP. Both work without a Cloud account.
 
 </Step>
 
@@ -90,7 +108,8 @@ access, port 25 open, a clean server).
 ### Press Start Setup and watch it run
 
 Click **Start Setup**. Openship connects to your server and works through the install one step at a time
-(system update, mail stack, SSL, and so on), streaming the logs live. You don't have to do anything while it runs.
+(system update, mail stack, SSL, and so on), streaming the logs live. Keep the setup tab open until
+the server is ready so OpenShip can finish configuring outbound sending.
 
 Partway through, it pauses twice to wait for you. Those two pauses are the next two steps.
 
@@ -116,10 +135,13 @@ records for you. Otherwise, copy them in by hand. For a gentler intro to DNS, se
 
 <Step>
 
-### Set reverse DNS (PTR)
+### Set reverse DNS (PTR) for direct delivery
 
-Next comes a second banner: **Set reverse DNS (PTR) before continuing**. This one is different — you set it at
-your **VPS provider's panel** (Hostinger, DigitalOcean, AWS, and so on), **not** at your DNS provider.
+Skip this step if you selected a relay. OpenShip managed sending handles the sending IPs
+and their reputation. Your domain and message content also affect inbox placement.
+
+For **Direct delivery**, setup displays **Set reverse DNS (PTR) before continuing**.
+Set the record in your **VPS provider's panel** (Hostinger, DigitalOcean, AWS, and so on).
 
 The banner shows your server's IP address and the value to point it at (`mail.yourdomain`). Set it there, wait
 a few minutes for it to take effect, then click **I've set the PTRs - continue**.
@@ -286,15 +308,14 @@ connection stalls, the form shows “Sign in timed out” and allows another att
 </Callout>
 
 <Callout title="I don't see an “Emails” item in the sidebar" type="warn">
-Email is self-hosted only. It appears when Openship is running on your own infrastructure. On a managed/cloud
-plan it's hidden on purpose.
+The self-hosted setup wizard is available on Desktop and self-hosted instances. In OpenShip Cloud,
+open **Emails** to manage hosted mailboxes, dedicated mail servers and Sending API plans.
 </Callout>
 
 <Callout title="The “Check Port 25” step warns that port 25 is blocked" type="warn">
-This step is a check, not a wall — the install keeps going even when it warns. Direct-to-MX sending needs
-outbound port 25. Many hosting providers block it by default, including AWS. You can
-finish setup and route sending through an SMTP provider from the **Sending** tab (Amazon SES, and similar),
-then use **Sending → Send test email** to confirm mail flows.
+Installation can continue. Only **Direct delivery** needs outbound TCP port 25. Use **OpenShip managed
+sending** or **Custom SMTP** if your provider blocks that port. After installation, use
+**Sending → Send test email** to confirm delivery.
 </Callout>
 
 <Callout title="“Verify Public Mail Ports” warns about TCP 25 but 465/587/993 are open" type="warn">

@@ -93,11 +93,14 @@ export async function reclaimAutomaticRollbackArtifacts(
     // Automatic cleanup never stops/removes a container. A stopped container
     // still referencing an image makes Docker refuse removal; keep it retryable.
     // Only project-label-verified images and managed release files are candidates.
+    // Use the full inventory so a Compose service's digest and its tag have
+    // the same ownership check, including aliases and inherited images.
+    for (const image of inventory.images) {
+      if (!isArtifactRef(image) && !ownedImages.has(image)) refs.images.add(image);
+    }
     for (const dep of inventory.retained) {
       for (const artifact of [dep, ...(inventory.services.get(dep.id) ?? [])]) {
-        const image = usableRef(artifact.imageRef);
         const container = usableRef(artifact.containerId);
-        if (image && !isArtifactRef(image) && !ownedImages.has(image)) refs.images.add(image);
         if (container && !isArtifactRef(container)) refs.containers.add(container);
       }
       for (const role of dep.roleContainers ?? []) {

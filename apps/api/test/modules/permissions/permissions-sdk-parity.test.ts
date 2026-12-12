@@ -31,6 +31,13 @@ async function project(owner: SeededOwner, name: string) {
 }
 
 describe("permissions and invitations shared by native SDK and HTTP", () => {
+  it("accepts instance-qualified subgroup paths in both repository pickers", async () => {
+    const owner = await seedOwner();
+    const c = await clients(owner);
+    const namespace = "@git.engineering.example.com/platform/infrastructure/deployment-automation/customer-applications/production-services";
+    for (const client of [c.native, c.remote])
+      expect(await client.listResources({ type: "gitlab_repository", owner: namespace })).toEqual([]);
+  });
   it("allows restricted readers to request access without changing authority in either SDK", async () => {
     const owner = await seedOwner(), member = await seedOwner({ bound: false });
     await addMember(owner, member);

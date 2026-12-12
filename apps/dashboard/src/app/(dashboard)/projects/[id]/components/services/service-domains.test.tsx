@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 let context: ReturnType<typeof import("@/context/ProjectSettingsContext").useProjectSettings>;
 vi.mock("@/context/ProjectSettingsContext", () => ({ useProjectSettings: () => context }));
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: mocks.toast }) }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ baseDomain: "opsh.test", selfHosted: mocks.selfHosted }) }));

@@ -876,13 +876,20 @@
       "enabled": "Включено",
       "disabled": "Отключено",
       "edit": "Редактировать",
-      "updated": "Канал обновлен"
+      "updated": "Канал обновлен",
+      "connectX": "Подключить X",
+      "reconnectX": "Переподключить X",
+      "xConnected": "Аккаунт X подключён. Отправьте тест, чтобы проверить доставку.",
+      "xCancelled": "Подключение X отменено",
+      "xExpired": "Срок подключения X истёк. Попробуйте снова.",
+      "xFailed": "Не удалось подключить X. Попробуйте снова."
     },
     "describe": {
       "slackWebhook": "Вебхук Slack",
       "discordWebhook": "Вебхук Discord",
       "msteamsWebhook": "Вебхук Microsoft Teams",
-      "inApp": "Значок колокольчика в панели"
+      "inApp": "Значок колокольчика в панели",
+      "xNotConnected": "Аккаунт X не подключён"
     },
     "kinds": {
       "email": "Email",
@@ -891,7 +898,8 @@
       "discord": "Discord",
       "msteams": "MS Teams",
       "telegram": "Telegram",
-      "in_app": "В приложении"
+      "in_app": "В приложении",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Метка (например, Email дежурного)",
@@ -902,6 +910,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "Токен бота от @BotFather",
       "telegramChatPlaceholder": "Chat ID (например, -1001234567890)",
+      "telegramTopicPlaceholder": "Необязательно: ID темы форума (например, 42)",
       "telegramHint": "Создайте бота с помощью @BotFather, затем напишите боту (или добавьте его в группу), чтобы разрешить ему отвечать.",
       "adding": "Добавление…",
       "addChannel": "Добавить канал",
@@ -915,12 +924,14 @@
         "address": "Адрес электронной почты",
         "url": "URL вебхука",
         "botToken": "Токен бота",
-        "chatId": "ID чата"
+        "chatId": "ID чата",
+        "topicId": "ID темы"
       },
       "saving": "Сохранение…",
       "editHint": "Оставьте поля учетных данных пустыми, чтобы сохранить секреты. Изменение назначения требует новой проверки доставки.",
       "signingSecret": "Секрет подписи",
-      "secretHint": "Скопируйте этот секрет сейчас для проверки подписей вебхука. Он отображается только один раз."
+      "secretHint": "Скопируйте этот секрет сейчас для проверки подписей вебхука. Он отображается только один раз.",
+      "xHint": "Публикации в X общедоступны. Сохраните канал, затем подключите аккаунт X. Публикуются только заголовки, названия проектов и ссылки — никогда не детали ошибок или логи."
     },
     "subscriptions": {
       "title": "О чем уведомлять",
@@ -1697,7 +1708,24 @@
       "verifyFailed": "Провайдер отклонил эти учетные данные"
     },
     "providers": {
+      "gitea": {
+        "summary": "Развёртывайте репозитории из своего экземпляра Gitea.",
+        "createToken": "Создать токен в Gitea",
+        "selector": {
+          "label": "URL Gitea"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Токен доступа",
+            "help": "Выберите read:user и read:repository. Для развёртывания при push также нужны write:repository и права администратора репозитория."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "URL GitLab",
+          "help": "Оставьте поле пустым для GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "Токен доступа",

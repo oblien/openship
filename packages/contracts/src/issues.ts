@@ -4,7 +4,7 @@ import type { ResourceOperationSchema, ScopedOperations } from "./resource-opera
 
 const scope = Type.Union((["platform", "server", "project", "domain"] as const).map(value => Type.Literal(value)));
 const nullableString = Type.Union([Type.String(), Type.Null()]);
-export const IssueCountsSchema = Type.Object({ outage: Type.Number(), actionRequired: Type.Number(), advisory: Type.Number(), total: Type.Number() });
+export const IssueCountsSchema = Type.Object({ outage: Type.Number(), actionRequired: Type.Number(), advisory: Type.Number(), total: Type.Number(), partial: Type.Optional(Type.Boolean()) });
 export const SystemIssueSchema = Type.Object({
   id: Type.String(), kind: Type.String(), severity: Type.Union((["outage", "action_required", "advisory"] as const).map(value => Type.Literal(value))), scope,
   source: Type.Union((["incident", "component", "deploy", "domain", "update"] as const).map(value => Type.Literal(value))), title: Type.String(), message: Type.String(),

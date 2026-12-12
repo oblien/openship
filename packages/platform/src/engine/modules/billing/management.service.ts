@@ -15,7 +15,7 @@ import { ensureCloudNamespace } from "../../lib/oblien-namespace";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { isExpiredCheckout } from "./workspace-checkout";
-import { billingReturnUrl, preserveCheckoutReturnUrls } from "./billing-return-url";
+import { billingReturnUrl, preserveCheckoutReturnUrls, subscriptionReturnUrls } from "./billing-return-url";
 import {
   managementOffer,
   managementPlan,
@@ -279,8 +279,7 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
         kind: "subscription" as const,
         billingInterval: "monthly" as const,
         idempotencyKey: key(org, input.idempotencyKey),
-        successUrl: `${billingReturnUrl("manage", ctx.organizationId)}&checkout=success`,
-        cancelUrl: `${billingReturnUrl("manage", ctx.organizationId)}&checkout=cancelled`,
+        ...subscriptionReturnUrls(org, { service: "manage" }, input.returnMode),
       }, row.checkout?.request, org);
       if (row.checkout && !isDeepStrictEqual(row.checkout.request, request))
         throw new AppError(

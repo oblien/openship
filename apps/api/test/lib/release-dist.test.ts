@@ -14,6 +14,8 @@ vi.mock("@repo/platform/engine/lib/release-download", () => ({
 // pinned safe client. Mock the transport, then assert the security policy the
 // resolver hands it rather than touching the network.
 vi.mock("@repo/platform/engine/lib/safe-fetch", () => ({ safeFetch: vi.fn() }));
+vi.mock("@repo/platform/engine/modules/github/github-access", () => ({ canUseGitHubRepo: vi.fn() }));
+vi.mock("@repo/platform/engine/modules/github/github.auth", () => ({ githubFetch: vi.fn() }));
 
 import {
   resolveReleaseDist,
@@ -27,6 +29,9 @@ import {
 import { fetchAndExtractRelease } from "@repo/platform/engine/lib/release-download";
 import { safeFetch } from "@repo/platform/engine/lib/safe-fetch";
 import { env } from "@repo/platform/engine/config/env";
+import { canUseGitHubRepo } from "@repo/platform/engine/modules/github/github-access";
+import { githubFetch } from "@repo/platform/engine/modules/github/github.auth";
+import type { ExecutionContext } from "@repo/platform";
 import type { ReleaseSource } from "@repo/core";
 
 const fetchMock = fetchAndExtractRelease as unknown as ReturnType<typeof vi.fn>;
@@ -39,6 +44,8 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "release-dist-"));
   fetchMock.mockReset();
   safeFetchMock.mockReset();
+  vi.mocked(canUseGitHubRepo).mockReset();
+  vi.mocked(githubFetch).mockReset();
   delete process.env[ENV_KEY];
 });
 
@@ -294,6 +301,44 @@ describe("resolveLatestVersion", () => {
 });
 
 describe("resolveReleaseVersion", () => {
+  const privateImage: ReleaseSource = {
+    mode: "github", artifactKind: "image", repo: "example/private-app", imageTemplate: "ghcr.io/example/private-app:{tag}",
+  };
+  const actor = { organizationId: "org-1", userId: "member-1" } as ExecutionContext;
+
+  it("discovers a private image release with the caller's grant on the exact repository", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
+    try {
+      vi.mocked(canUseGitHubRepo).mockResolvedValue(true);
+      vi.mocked(githubFetch).mockResolvedValue({ tag_name: "v3.4.5" });
+      await expect(resolveReleaseVersion(privateImage, { ctx: actor })).resolves.toEqual({ version: "3.4.5", tag: "v3.4.5" });
+      expect(canUseGitHubRepo).toHaveBeenCalledWith(actor, { owner: "example", repo: "private-app" }, "read");
+      expect(githubFetch).toHaveBeenCalledWith(expect.objectContaining({
+        ctx: actor,
+        owner: "example",
+        repo: "private-app",
+        url: "https://api.github.com/repos/example/private-app/releases/latest",
+      }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps private discovery behind the repository grant and skips pinned versions", async () => {
+    const anonymousFetch = vi.fn().mockResolvedValue({ ok: false, status: 404 });
+    vi.stubGlobal("fetch", anonymousFetch);
+    try {
+      vi.mocked(canUseGitHubRepo).mockResolvedValue(false);
+      await expect(resolveReleaseVersion({ ...privateImage, pinnedVersion: "v2.0.0" }, { ctx: actor })).resolves.toEqual({ version: "2.0.0", tag: "v2.0.0" });
+      expect(anonymousFetch).not.toHaveBeenCalled();
+      expect(canUseGitHubRepo).not.toHaveBeenCalled();
+      await expect(resolveReleaseVersion(privateImage, { ctx: actor })).rejects.toMatchObject({ code: "RELEASE_VERSION_UNAVAILABLE" });
+      expect(githubFetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("uses explicit input, then pinnedVersion, without consulting upstream", async () => {
     const source: ReleaseSource = {
       mode: "url",
@@ -301,7 +346,7 @@ describe("resolveReleaseVersion", () => {
       pinnedVersion: "v2.0.0",
     };
 
-    await expect(resolveReleaseVersion(source, { version: "v1.4.0" })).resolves.toEqual({
+    await expect(resolveReleaseVersion(source, { version: "v1.4.0", ctx: actor })).resolves.toEqual({
       version: "1.4.0",
       tag: "v1.4.0",
     });
@@ -319,11 +364,13 @@ describe("resolveReleaseVersion", () => {
       versionUrl: "https://cdn.example.com/latest.txt",
     };
 
-    const failure = resolveReleaseVersion(source);
+    const failure = resolveReleaseVersion(source, { ctx: actor });
     await expect(failure).rejects.toBeInstanceOf(ReleaseVersionUnavailableError);
     await expect(resolveReleaseVersion(source)).rejects.toMatchObject({
       code: "RELEASE_VERSION_UNAVAILABLE",
       message: expect.stringContaining("Set pinnedVersion"),
     });
+    expect(canUseGitHubRepo).not.toHaveBeenCalled();
+    expect(githubFetch).not.toHaveBeenCalled();
   });
 });

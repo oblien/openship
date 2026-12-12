@@ -259,6 +259,10 @@ export class CloudDockerRuntime extends DockerRuntime {
   protected override async inspectDeploymentImage(ref: string) {
     return this.accessibleImage(ref);
   }
+  // Registry pulls on a shared Cloud daemon are host-owned. Project retention
+  // still removes its own labelled build tags through removeImage below.
+  override async collectUnusedRegistryDigest(_ref: string) { return true; }
+
   override async removeImage(ref: string) {
     try {
       if ((await this.accessibleImage(ref)).Config?.Labels?.["openship.project"] !== this.projectId)

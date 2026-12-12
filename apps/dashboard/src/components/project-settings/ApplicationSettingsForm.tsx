@@ -23,8 +23,10 @@ function optionsOf(config: Config): ProjectOptionsBody {
   const options = config.options ?? {};
   return {
     installCommand: options.installCommand ?? "",
+    runtimeInstallCommand: options.runtimeInstallCommand ?? "",
     buildCommand: options.buildCommand ?? "",
     startCommand: options.startCommand ?? "",
+    releaseCommands: config.releaseCommands ?? null,
     outputDirectory: options.outputDirectory ?? "",
     productionPaths: options.productionPaths ?? "",
     rootDirectory: options.rootDirectory ?? "",

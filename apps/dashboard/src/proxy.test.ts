@@ -99,6 +99,11 @@ describe("dashboard proxy middleware", () => {
     },
   );
 
+  it("allows checkout to return to the original form without a Cloud session cookie", () => {
+    const response = proxy(new NextRequest("https://app.openship.io/cloud-billing/return?desktop=1"));
+    expect(response.headers.get("location")).toBeNull();
+  });
+
   it.each([
     "/auth/callback/install?state=install-nonce",
     "/auth/callback/close?error=unable_to_link_account",

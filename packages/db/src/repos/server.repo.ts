@@ -1,7 +1,7 @@
 import { eq, and, inArray, isNull, sql } from "drizzle-orm";
 import { AppError } from "@repo/core";
 import type { Database } from "../client";
-import { servers } from "../schema";
+import { servers, serviceIncident } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -167,10 +167,20 @@ export function createServerRepo(db: Database) {
 
     /** Delete a server by ID */
     async delete(id: string): Promise<void> {
-      const server = await db.query.servers.findFirst({ where: eq(servers.id, id) });
-      if (server?.workspaceId) throw new AppError(
-        "Delete this managed host through its Cloud workspace", 409, "MANAGED_SERVER_LIFECYCLE_REQUIRED");
-      await db.delete(servers).where(and(eq(servers.id, id), isNull(servers.workspaceId)));
+      await db.transaction(async tx => {
+        const [server] = await tx.select({ workspaceId: servers.workspaceId }).from(servers)
+          .where(eq(servers.id, id)).for("update");
+        if (!server) return;
+        if (server.workspaceId) throw new AppError(
+          "Delete this managed host through its Cloud workspace", 409, "MANAGED_SERVER_LIFECYCLE_REQUIRED");
+        // The FK clears serverId on deletion. Resolve incidents while the owner is
+        // known and roll the change back if a dependency prevents removing the server.
+        const now = new Date();
+        await tx.update(serviceIncident)
+          .set({ status: "resolved", resolvedAt: now, lastSeenAt: now, updatedAt: now })
+          .where(and(eq(serviceIncident.serverId, id), eq(serviceIncident.status, "open")));
+        await tx.delete(servers).where(eq(servers.id, id));
+      });
     },
   };
 }

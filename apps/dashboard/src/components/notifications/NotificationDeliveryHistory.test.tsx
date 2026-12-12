@@ -137,7 +137,7 @@ describe("NotificationDeliveryHistory", () => {
   });
 
   it("reads a page across channel kinds, shows registry labels, statuses, provider marks and timestamps without mutations", async () => {
-    const kinds = ["slack", "discord", "msteams", "telegram", "email", "webhook", "in_app"];
+    const kinds = ["slack", "discord", "msteams", "telegram", "x", "email", "webhook", "in_app"];
     const statuses = ["sent", "queued", "sending", "failed", "seen"] as const;
     mocks.listDeliveries.mockResolvedValue({
       deliveries: kinds.map((kind, index) =>

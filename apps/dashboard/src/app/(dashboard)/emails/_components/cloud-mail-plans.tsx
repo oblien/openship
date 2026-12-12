@@ -1,5 +1,6 @@
 import type { MailPlan, MailProduct, ManagedMailSummary } from "@repo/contracts/managed-mail";
 import Link from "next/link";
+import type { Dictionary } from "@/i18n";
 import { Icon } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { PageContainer } from "@/components/ui/PageContainer";
@@ -53,6 +54,22 @@ export function mailPlanChoices(data: ManagedMailSummary): MailPlanChoice[] {
   if (data.pendingPlan && !choices.some(choice => choice.product === pendingProduct))
     choices.push({ product: pendingProduct, tier: data.pendingPlan, state: "payment" });
   return choices;
+}
+
+export function sendingPlanOptions(data: ManagedMailSummary, copy: Dictionary["emails"]["cloudClient"]) {
+  const allowance = data.sendingAllowance ?? data.limits?.recipients;
+  const plans = mailPlanChoices(data);
+  const accountId = data.accountPlans?.mailboxServiceId;
+  const options = plans.filter(plan => plan.product === "dedicated" && plan.state !== "payment" && (!plan.serviceId || plan.serviceId !== accountId)).map(plan => ({
+    value: plan.serviceId ?? "reservation",
+    label: [copy.dedicatedTitle, mailPlanLabel(plan.tier, copy.included), plan.hostname ||
+      (plans.filter(other => other.product === "dedicated" && other.tier === plan.tier).length > 1 ? plan.serviceId : undefined)].filter(Boolean).join(" · "),
+  }));
+  if (data.plan || allowance) {
+    const title = data.defaultProduct === "sending" ? copy.apiTitle : copy.sharedTitle;
+    options.unshift({ value: "account", label: title + " · " + mailPlanLabel(data.plan, copy.included) });
+  }
+  return options;
 }
 
 export function CloudMailPlans({ choices, href, browseHref, instanceHref, billingUnavailable, sendingConfigured }: {

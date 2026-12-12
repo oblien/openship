@@ -1,7 +1,6 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
-import { hasProjectRepository } from "@repo/core";
 
 import { useId, useRef, useState } from "react";
 import Link from "next/link";
@@ -13,7 +12,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { useDeployment } from "@/context/DeploymentContext";
 import { usePlatform } from "@/context/PlatformContext";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
-import { encodeLocalSlug, encodeProjectSlug, encodeRepoSlug } from "@/utils/repoSlug";
+import { projectConfigurationHref } from "@/utils/repoSlug";
 import { getDeploymentSites, getVerifyingSites, type DeploymentSite } from "./deployment-sites";
 
 function OpenDeploymentSite({ sites }: { sites: DeploymentSite[] }) {
@@ -221,16 +220,9 @@ export function DeploymentConfigurationAction({ className }: { className?: strin
   const projectId = state.projectId || config.projectId;
   if (!projectId) return null;
 
-  const slug = config.localPath
-    ? encodeLocalSlug(config.localPath)
-    : config.owner && config.repo && hasProjectRepository({ gitProvider: config.gitProvider, gitOwner: config.owner, gitRepo: config.repo })
-      ? encodeRepoSlug(config.owner, config.repo, config.gitProvider)
-      : encodeProjectSlug(projectId);
-  const params = new URLSearchParams({ projectId, mode: "config" });
-
   return (
     <Button asChild variant="ghost" className={className}>
-      <Link href={`/deploy/${slug}?${params.toString()}`}>
+      <Link href={projectConfigurationHref(projectId)}>
         <UiIcon name="sliders" />
         {t.importProject.composeDeployment.editConfiguration}
       </Link>

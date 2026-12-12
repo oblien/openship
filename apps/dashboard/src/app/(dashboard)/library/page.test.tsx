@@ -521,7 +521,7 @@ describe("New Project source actions", () => {
     await submitUrl("https://example.com/github.com/alice/app");
     expect(h.push).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "valid GitHub or GitLab repository URL",
+      "valid GitHub, GitLab, or Gitea repository URL",
     );
   });
 

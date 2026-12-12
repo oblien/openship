@@ -137,6 +137,8 @@ export interface BuildConfig {
   refreshBaseImages?: boolean;
   /** Shell command to install dependencies */
   installCommand: string;
+  /** Shell command baked into the generated runtime image before application files are copied. */
+  runtimeInstallCommand?: string;
   /**
    * Monorepo-only: shell command run ONCE at the workspace root after
    * the repo is cloned, before any per-service build runs. Use for any
@@ -225,6 +227,7 @@ export interface BuildConfig {
   /** Explicit image-build arguments. Kept separate from runtime/container env;
    * compose services sharing one Dockerfile may carry different values. */
   buildArgs?: Record<string, string>;
+  buildTarget?: string;
   /** Resources allocated for the build container */
   resources: ResourceConfig;
   /** Ephemeral token for cloning private repos - never persisted */
@@ -681,6 +684,8 @@ interface BaseRouteConfig {
 }
 
 export interface ProxyRouteConfig extends BaseRouteConfig {
+  /** Retry one reset on dashboard page reads at the control plane’s loopback listener. */
+  controlPlaneDashboard?: boolean;
   /** Target container IP + port */
   targetUrl: string;
   staticRoot?: never;
@@ -911,8 +916,8 @@ export interface CommandExecutor extends ExecOnly {
    */
   lstat?(path: string): Promise<FileStat | null>;
 
-  /** Create a directory (recursive). */
-  mkdir(path: string): Promise<void>;
+  /** Create a directory (recursive), applying mode when requested. */
+  mkdir(path: string, opts?: { mode?: number }): Promise<void>;
 
   /** Remove a file or directory recursively. Silently succeeds if already gone. */
   rm(path: string): Promise<void>;

@@ -26,6 +26,8 @@ export * from "./mail-image-ref";
 export {
   buildImageRef,
   isMutableImageRef,
+  imageRepository,
+  canonicalRegistryDigest,
   type BaseImageReceipt,
   type RuntimeImageReceipts,
   DOCKER_HUB_REGISTRY,
@@ -89,6 +91,7 @@ export * from "./app-settings";
 export * from "./project-source";
 export * from "./deployment-class";
 export * from "./build-commands";
+export * from "./sub-app-recipe";
 export * from "./deployment-ownership";
 export * from "./updates";
 export * from "./proxy-settings";
@@ -103,6 +106,7 @@ export * from "./network";
 export * from "./sse-terminal";
 export * from "./data-transfer";
 export * from "./instance-address";
+export * from "./checkout";
 export * from "./analytics-domain";
 export * from "./deployment-events";
 export * from "./deployment-resource-issue";

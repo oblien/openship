@@ -32,6 +32,7 @@
   "managedConnector": "Conector de servidor gerido",
   "autoDomains": "Ligar novos domínios personalizados",
   "autoDomainsHint": "Os novos domínios personalizados deste servidor usam o túnel. Os existentes não são alterados.",
+  "tunnelDnsCredential": "O DNS do túnel usa a credencial da Cloudflare salva em {name}, mesmo que você selecione outra conexão DNS para este domínio.",
   "autoEnabled": "Os novos domínios personalizados usam este túnel.",
   "autoDisabled": "Ligue os domínios existentes nas definições de domínios do projeto.",
   "defaultProtected": "Os novos domínios exigem a política Access selecionada.",

@@ -121,6 +121,7 @@ jobs:
               RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
               test/e2e/mail-fail2ban-db.e2e.test.ts
               test/e2e/mail-dovecot-security.e2e.test.ts
+              test/e2e/mail-alias-senders.e2e.test.ts
               test/e2e/mail-state-upgrade.e2e.test.ts
               test/e2e/mail-backup-roundtrip.e2e.test.ts
           # Separate API processes and databases exercise both move directions,
@@ -163,6 +164,7 @@ jobs:
               test/e2e/deployment-artifact-retry.e2e.test.ts
               test/e2e/buildkit-session-health.e2e.test.ts
               test/e2e/native-compose-build.e2e.test.ts
+              test/e2e/compose-build-target.e2e.test.ts
               test/e2e/compose-port-preflight-atomic.e2e.test.ts
               test/e2e/rollback-compose-cycle.e2e.test.ts
               test/e2e/service-swap.e2e.test.ts

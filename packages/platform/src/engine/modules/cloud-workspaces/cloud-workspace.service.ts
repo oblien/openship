@@ -25,6 +25,7 @@ import {
 import { getNamespaceClient } from "../../lib/openship-cloud";
 import { getOblienClient } from "../../lib/oblien-client";
 import {
+  assertCloudCanDeploy,
   assertCloudCanSpend,
   syncOblienEntitlement,
   withCloudBillingLock,
@@ -304,7 +305,7 @@ export async function ensure(ctx: ExecutionContext, id: string) {
   if (!env.CLOUD_MODE) return linkedSummaryOperation(ctx, id, "/ensure");
   requireSaas();
   const row = await requireCloudWorkspace(ctx.organizationId, id);
-  await assertCloudCanSpend(ctx.organizationId, id);
+  await assertCloudCanDeploy(ctx.organizationId, id);
   const requested = await repos.cloudWorkspace.requestOperation(
     id,
     ctx.organizationId,

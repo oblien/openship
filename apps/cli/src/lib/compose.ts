@@ -31,6 +31,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import {
   LocalExecutor,
+  recordComponentImage,
   DEFAULT_DOCKER_SOCKET_PATH,
   EDGE_CONTAINER_MOUNTS,
   EDGE_HOST_STATE_DIR,
@@ -181,6 +182,12 @@ declare const __CLI_VERSION__: string;
 const INSTALL_METHOD_FILE = join(OS_DIR, "install-method");
 /** From-source override: BUILDs api/dashboard/edge instead of pulling them. */
 const BUILD_FILE = join(COMPOSE_DIR, "docker-compose.build.yml");
+/**
+ * Operator-owned override, never written by the CLI. `docker-compose.yml` is
+ * regenerated on every run, so anything an operator customises (extra volumes,
+ * env) can only live here. Layered last so it wins over the generated files.
+ */
+const USER_OVERRIDE_FILE = join(COMPOSE_DIR, "docker-compose.override.yml");
 /** The `.env` this run replaced. See writeEnvFile — recovery for #488. */
 const ENV_BACKUP_FILE = join(COMPOSE_DIR, ".env.bak");
 const ENV_TMP_FILE = join(COMPOSE_DIR, ".env.tmp");
@@ -626,10 +633,10 @@ ${edgeVolumeYaml("      ")}
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
-      interval: 5s
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/login',{redirect:'manual'}).then(async r=>{await r.arrayBuffer();process.exit(r.status===200?0:1)}).catch(()=>process.exit(1))"]
+      interval: 15s
       timeout: 5s
-      retries: 24
+      retries: 8
       start_period: 20s
 
   edge:
@@ -3297,10 +3304,18 @@ function dbVolumeExists(project: string): boolean {
   );
 }
 
-/** Run `docker compose <args>` in the compose dir, inheriting stdio. */
-function compose(args: string[], opts?: { quiet?: boolean; withBuildOverride?: boolean }): number {
+/** The `-f` flags for a compose run: generated file, optional build override,
+ *  then the operator's own override when one exists. */
+export function composeFileFlags(opts?: { withBuildOverride?: boolean }): string[] {
   const files = ["-f", COMPOSE_FILE];
   if (opts?.withBuildOverride) files.push("-f", BUILD_FILE);
+  if (existsSync(USER_OVERRIDE_FILE)) files.push("-f", USER_OVERRIDE_FILE);
+  return files;
+}
+
+/** Run `docker compose <args>` in the compose dir, inheriting stdio. */
+function compose(args: string[], opts?: { quiet?: boolean; withBuildOverride?: boolean }): number {
+  const files = composeFileFlags(opts);
   const r = spawnSync("docker", ["compose", ...files, ...args], {
     cwd: COMPOSE_DIR,
     stdio: opts?.quiet ? "ignore" : "inherit",
@@ -3697,8 +3712,24 @@ export async function composeUpdate(
   version?: string,
 ): Promise<{ applied: boolean; refused: boolean }> {
   if (!existsSync(COMPOSE_FILE)) return { applied: false, refused: false };
+  const project = readEnvFile().COMPOSE_PROJECT_NAME || "openship";
+  await recordComposeComponentImages(project);
   const r = await composeUp({ forceRecreate: true, ...(version ? { version } : {}) });
+  if (r.ok) await recordComposeComponentImages(project);
   return { applied: r.ok, refused: !!r.refused };
+}
+
+/** Only the release components in this Compose project can create retirement receipts. */
+async function recordComposeComponentImages(project: string): Promise<void> {
+  const result = spawnSync("docker", ["ps", "--filter", `label=com.docker.compose.project=${project}`,
+    "--format", '{{.ID}} {{.Label "com.docker.compose.service"}}'], { encoding: "utf8", timeout: 5_000 });
+  if (result.status !== 0 || !result.stdout) return;
+  const executor = new LocalExecutor();
+  for (const line of result.stdout.trim().split("\n")) {
+    const [id, service] = line.split(" ");
+    if (id && /^[a-f0-9]{12,64}$/.test(id) && (service === "api" || service === "dashboard" || service === "edge"))
+      await recordComponentImage(executor, service, id);
+  }
 }
 
 export function composePs(): number {

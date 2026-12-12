@@ -1,4 +1,5 @@
 "use client";
+import { gitRepositoryLink } from "@repo/core";
 import { useGit } from "@/context/GitContext";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
@@ -425,7 +426,7 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
     t,
   ]);
 
-  // Edit mode (opened from project Settings with ?mode=config): the
+  // Edit mode (?mode=config from Compose project Settings or a deployment result): the
   // finish button SAVES the config to the project and returns — no deploy, no
   // deploy gates (cloud/clone/domain checks are deploy concerns). Deploying is
   // the separate "Redeploy" action on the project page.
@@ -472,7 +473,7 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
             <div className="flex-1 min-w-0">
               {config.owner && config.owner !== "local" && config.repo ? (
                 <a
-                  href={`${definition.webBaseUrl}/${config.owner.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(config.repo)}`}
+                  href={gitRepositoryLink(definition.id, config.owner, config.repo)}
                   target="_blank"
                   rel="noopener noreferrer"
                   title={`${config.owner}/${config.repo}`}

@@ -11,6 +11,7 @@
 import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
   DockerRuntime,
+  collectComponentImages,
   DEFAULT_BUILD_CACHE_KEEP_BYTES,
   getPlatform,
   type BuildCachePruneOptions,
@@ -152,11 +153,22 @@ async function pruneTarget(
   target: BuildCacheTarget,
   options: BuildCachePruneOptions,
   deps: BuildCacheGcDependencies,
-): Promise<BuildCachePruneResult> {
+): Promise<BuildCachePruneResult & { componentCleanupFailed?: boolean }> {
   return deps.runLocked(target.key, async () => {
     const runtime = await deps.createRuntime(target);
     try {
-      return await runtime.pruneBuildCache(options);
+      const result = await runtime.pruneBuildCache(options);
+      if (options.automaticRetention && !target.workspaceId && runtime instanceof DockerRuntime && runtime.transport.kind !== "cloud") {
+        try {
+          const removed = await collectComponentImages(runtime.docker, repos.deployment.hasRecordedComponentImage);
+          if (removed) console.log(`[build-cache-gc] ${target.key}: retired ${removed} OpenShip component image(s)`);
+        } catch (error) {
+          errorDiagnostics.error("platform/engine/modules/deployments/build-cache-gc",
+            `[build-cache-gc] ${target.key}: component image collection failed`, error);
+          return { ...result, componentCleanupFailed: true };
+        }
+      }
+      return result;
     } finally {
       await runtime.dispose?.();
     }
@@ -250,6 +262,7 @@ export async function runBuildCacheGcSweep(
         { all: true, keepStorageBytes: AUTOMATIC_BUILD_CACHE_KEEP_BYTES, automaticRetention: true },
         deps,
       );
+      if (result.componentCleanupFailed) summary.errors++;
       summary.cachesDeleted += result.cachesDeleted.length;
       summary.bytesReclaimed += result.spaceReclaimed;
       if (result.spaceReclaimed > 0) {

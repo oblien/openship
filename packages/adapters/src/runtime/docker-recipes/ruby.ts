@@ -6,6 +6,7 @@ import {
   workspacePrepareRunLine,
   installBuildRunLine,
   runtimeCopyDirectives,
+  runtimeInstallLines,
 } from "./shared";
 
 /** Builder-only. `ruby:*-slim` installs gcc/make to compile Ruby and then
@@ -94,6 +95,7 @@ export function generateRubyDockerfile(config: BuildConfig): string {
     `ENV RAILS_ENV=production RACK_ENV=production RAILS_LOG_TO_STDOUT=1 RAILS_SERVE_STATIC_FILES=1`,
     rubyPackagesRunLine("runtime"),
     ...runtimeCompatibilityLines(config),
+    ...runtimeInstallLines(config),
     `COPY --from=builder /usr/local/bundle /usr/local/bundle`,
     ...runtimeCopyDirectives(config, sourceDir),
     `WORKDIR /app`,

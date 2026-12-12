@@ -2694,6 +2694,12 @@
       "description": "Test the channel’s delivery configuration.",
       "route": "POST /api/notifications/channels/:id/test"
     },
+    "notifications.authorizeX": {
+      "page": "notifications",
+      "section": "Operations",
+      "description": "Start connecting an X account to an X channel; returns the X consent URL.",
+      "route": "POST /api/notifications/channels/:id/x/authorize"
+    },
     "notifications.removeChannel": {
       "page": "notifications",
       "section": "Operations",
@@ -4988,6 +4994,11 @@
       "availability": "Desktop, self-hosted, Cloud",
       "description": "Complete consent after validating PKCE, state, account and workspace."
     },
+    "GET /api/notifications/x/callback": {
+      "page": "notifications",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Complete X account consent as the signed-in channel owner with single-use state and PKCE."
+    },
     "POST /api/assistant/disable": {
       "page": "assistant",
       "availability": "Desktop, self-hosted, Cloud",
@@ -5566,6 +5577,21 @@
       "page": "mail",
       "section": "Managed sending",
       "description": "Apply the sender domain’s DNS records using the workspace’s connected provider."
+    },
+    "GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "List device labels and IDs for this hosted mailbox, its SMTP settings, and issuance availability. Requires a signed-in mail service and billing administrator."
+    },
+    "POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Supply a device label to issue a send-only password for this mailbox. The response includes the secret once."
+    },
+    "DELETE /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Revoke the named device credential after checking that its sender and domain belong to this mailbox."
     },
     "POST /api/mail/sending/domains/:id/smtp-key": {
       "page": "mail",

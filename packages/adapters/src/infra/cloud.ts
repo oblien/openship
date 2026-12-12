@@ -674,21 +674,27 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     };
   }
 
-  private async certificateStatus(domain: string): Promise<SslResult> {
+  private async activeCertificateBinding(domain: string) {
     const owner = await this.owner(domain);
     if (!owner) throw disconnected();
-    if (!owner.is_custom)
-      return { domain, expiresAt: "", issuer: "oblien", verified: false, reason: "not_local" };
-    if (owner.owner_type === "page") {
-      const page = await this.certificatePage(domain);
-      const info = await this.pageDomain(page.slug, domain);
-      return this.certificate(
-        domain,
-        info.ssl?.status ?? info.sslStatus,
-        info.ssl?.expiresAt ?? info.sslExpiry,
-      );
-    }
-    throw new Error("Certificate is not owned by this project's route");
+    if (!owner.is_custom) return undefined;
+    // The registry can disable a hostname independently of its backing Page.
+    if (owner.status !== "active") throw disconnected();
+    if (owner.owner_type !== "page") throw new Error("Certificate is not owned by this project's route");
+    const page = await this.certificatePage(domain);
+    if (page.status !== "active") throw disconnected();
+    return { slug: page.slug, info: await this.pageDomain(page.slug, domain) };
+  }
+
+  private async certificateStatus(domain: string): Promise<SslResult> {
+    const binding = await this.activeCertificateBinding(domain);
+    if (!binding) return { domain, expiresAt: "", issuer: "oblien", verified: false, reason: "not_local" };
+    const { info } = binding;
+    return this.certificate(
+      domain,
+      info.ssl?.status ?? info.sslStatus,
+      info.ssl?.expiresAt ?? info.sslExpiry,
+    );
   }
 
   async verifyCert(domain: string): Promise<SslResult> {
@@ -706,15 +712,10 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
   }
 
   async renewCert(domain: string): Promise<SslResult> {
-    const owner = await this.owner(domain);
-    if (!owner) throw disconnected();
-    if (!owner.is_custom) return this.verifyCert(domain);
-    if (owner.owner_type === "page") {
-      const page = await this.certificatePage(domain);
-      await this.pageDomain(page.slug, domain);
-      const accepted = await this.pages.renewSSL(page.slug);
-      if (accepted?.success === false) throw new Error("The provider did not accept certificate renewal");
-    } else throw new Error("Certificate is not owned by this project's route");
+    const binding = await this.activeCertificateBinding(domain);
+    if (!binding) return this.verifyCert(domain);
+    const accepted = await this.pages.renewSSL(binding.slug);
+    if (accepted?.success === false) throw new Error("The provider did not accept certificate renewal");
     const result = await this.verifyCert(domain);
     return result.verified ? { ...result, reason: "renewed" } : {
       ...result, reason: "pending",

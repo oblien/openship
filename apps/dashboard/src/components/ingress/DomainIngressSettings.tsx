@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@repo/ui/icons";
-import { useI18n } from "@/components/i18n-provider";
+import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Switch } from "@/components/ui/Switch";
@@ -262,6 +262,7 @@ function DomainIngressForm({
                 ? ` · ${copy.phase[current.phase as keyof typeof copy.phase] ?? copy.phase.tunnel}`
                 : ""}
             </p>
+            <p className="text-xs text-muted-foreground">{interpolate(copy.tunnelDnsCredential, { name: c.name })}</p>
             {current?.error && (
               <p role="alert" className="text-sm text-warning break-words">
                 {current.error}
@@ -390,7 +391,7 @@ export function IngressDestinationNotice({ serverId }: { serverId?: string | nul
       <div>
         <p className="font-medium">{t.ingress.title}</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          {t.ingress.autoEnabled}
+          {t.ingress.autoEnabled} {interpolate(t.ingress.tunnelDnsCredential, { name: connection.name })}
           {connection.defaultAccessPolicyId ? ` ${t.ingress.defaultProtected}` : ""}
         </p>
         <Link

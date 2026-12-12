@@ -198,7 +198,7 @@ Choose how to work with OpenShip:
 An **MCP** endpoint (for AI agents) and a **REST API** round it out for automation. Only routes that opt in are exposed as MCP tools, every call re-checks your permissions, and credential/token routes can never become tools. Full reference at [openship.io/docs](https://openship.io/docs).
 
 > [!NOTE]
-> The docs are actively being filled out. If something's missing or unclear, [contributions](CONTRIBUTING.md) are hugely welcome.
+> Full documentation is at [openship.io/docs](https://openship.io/docs). If something's missing or unclear, [contributions](CONTRIBUTING.md) are hugely welcome.
 
 ---
 
@@ -235,7 +235,9 @@ Same interface regardless of where you deploy.
 
 Production-ready core, actively developed. Self-hosting is **free** (no billing).
 
-**Coming next:** multi-node clusters, load-balancing UI, private networking, advanced monitoring, and visual CI/CD pipelines.
+**Now available:** Kubernetes (k3s) clusters with replica scaling, and Docker Swarm deployments, from self-hosted and desktop controllers. See [clusters and scaling](https://openship.io/docs/guides/mcp-clusters-and-scaling).
+
+**Coming next:** load-balancing UI, private networking, advanced monitoring, and visual CI/CD pipelines.
 
 ---
 

@@ -47,6 +47,7 @@ import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { resolveOrgOwner } from "@repo/platform/engine/lib/org-actor";
 import { assertResourceInOrg } from "@repo/platform/engine/lib/resource-access";
 import { mapWithLimit } from "@repo/platform/engine/lib/map-with-limit";
+import { resolvePrivateGitHubImageRelease } from "@repo/platform/engine/lib/release-dist";
 import {
   driftMode,
   evaluateDrift,
@@ -466,6 +467,14 @@ async function currentDrift(
   upstream: UpstreamDrift,
   deadline: number,
 ): Promise<DriftStatus> {
+  // Only read private releases for the current requester, after the shared poll.
+  // A tag retrieved with their credentials must never enter the shared cache.
+  const source = project.releaseSource;
+  if (actor && source && upstream.supported && upstream.mode === "release" &&
+    !upstream.pinned && upstream.latestVersion === null && Date.now() < deadline - RESPONSE_MARGIN_MS) {
+    const release = await resolvePrivateGitHubImageRelease(source, actor);
+    if (release) upstream = { ...upstream, latestVersion: release.version };
+  }
   const status = await evaluateDrift(project, upstream, actor);
   if (status.supported && status.mode === "image") {
     await verifyUnknownImageDrift(project, status, deadline - RESPONSE_MARGIN_MS);

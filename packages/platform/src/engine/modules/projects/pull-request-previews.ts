@@ -83,10 +83,11 @@ export function previewEnvironmentInput(
   };
   const commands = (row: {
     installCommand?: string | null;
+    runtimeInstallCommand?: string | null;
     buildCommand?: string | null;
     startCommand?: string | null;
   }) => {
-    for (const command of [row.installCommand, row.buildCommand, row.startCommand])
+    for (const command of [row.installCommand, row.runtimeInstallCommand, row.buildCommand, row.startCommand])
       if (inspectCommandEnvironment(command ?? "").keys.length)
         throw new AppError(
           "Move embedded command variables to Environment before enabling previews. Configure preview values separately.",
@@ -106,6 +107,7 @@ export function previewEnvironmentInput(
     "framework",
     "packageManager",
     "installCommand",
+    "runtimeInstallCommand",
     "buildCommand",
     "outputDirectory",
     "productionPaths",

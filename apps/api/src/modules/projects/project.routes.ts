@@ -316,6 +316,7 @@ r.get(
   "/home",
   {
     tag: "project:list",
+    filteredProjectList: true,
     mcp: {
       description:
         "Read the combined local and connected-Cloud project overview, including project groups and hosting location. Individual operations still enforce each project’s scope.",
@@ -342,6 +343,7 @@ r.get(
   "/",
   {
     tag: "project:list",
+    filteredProjectList: true,
     mcp: { description: "List projects in the org." },
     query: ListProjectsSchema,
   },

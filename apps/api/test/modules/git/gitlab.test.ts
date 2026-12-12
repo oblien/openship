@@ -8,7 +8,7 @@ import { seedOrg, seedProject } from "../../helpers/seed";
 import { getGitProvider } from "@repo/platform/engine/modules/git/provider";
 import { ensureSharedWebhook } from "@repo/platform/engine/modules/projects/project-git-webhook";
 import { createProjectGitOperations } from "@repo/platform/engine/modules/projects/project-git.operations";
-import { createCredential } from "@repo/platform/engine/modules/credentials/credential.service";
+import { createCredential, verifyCredential } from "@repo/platform/engine/modules/credentials/credential.service";
 import { registerWebhookProvider } from "@repo/platform/engine/modules/webhooks/webhook.service";
 import { gitlabWebhookProvider } from "../../../src/modules/gitlab/gitlab.webhook";
 import { webhookRoutes } from "../../../src/modules/webhooks/webhook.routes";
@@ -46,7 +46,12 @@ it("verifies and encrypts a GitLab connection and uses it only for its workspace
     expect(init.redirect).toBe("error");
     const authenticated = new Headers(init.headers).get("Authorization") === `Bearer ${token}`;
     if (!authenticated) return Response.json({}, { status: 404 });
-    if (input.pathname === "/api/v4/projects") return Response.json([repo]);
+    if (input.pathname === "/api/v4/projects") {
+      return Response.json([repo, {
+        ...repo, id: 2, path: "retired", path_with_namespace: "acme/platform/retired",
+        marked_for_deletion_on: "2026-12-01",
+      }]);
+    }
     if (input.pathname === "/api/v4/projects/acme%2Fplatform%2Fwidgets") return Response.json(repo);
     throw new Error("Unexpected GitLab request");
   });
@@ -498,4 +503,188 @@ it("uses the host CLI only after operator consent, binds its account and never c
   } finally {
     env.CLOUD_MODE = previous;
   }
+});
+
+const response = (status: number, body: unknown) => ({
+  ok: status === 200, status, headers: {},
+  text: async () => JSON.stringify(body),
+  json: async () => body,
+  bytes: async () => Buffer.from(JSON.stringify(body)),
+});
+
+it.each(["gitea", "gitlab"])("rejects a %s repository moved outside the authorized namespace", async (provider) => {
+  const owner = await seedOrg();
+  const ctx = buildBackgroundContext({ ...owner, label: "moved-repository" });
+  const transport = await import("@repo/platform/engine/lib/safe-fetch");
+  const fetch = vi.spyOn(transport, "safeFetch");
+  fetch.mockResolvedValueOnce(response(200, []));
+  await createCredential(owner.organizationId, {
+    provider, name: "Team", selector: "https://git.example", values: { apiToken: randomUUID() },
+  });
+  const moved = provider === "gitlab"
+    ? { ...repo, path_with_namespace: "other/widgets" }
+    : { owner: { login: "other" }, name: "widgets", private: true };
+  fetch.mockResolvedValueOnce(response(200, moved));
+  await expect(getGitProvider(provider).resolveCloneCredentials({
+    ctx,
+    owner: "@git.example/team",
+    repo: "widgets",
+    projectId: "test",
+    buildStrategy: "server",
+  })).rejects.toMatchObject({ code: provider.toUpperCase() + "_RESPONSE_INVALID" });
+});
+
+it.each(["gitea", "gitlab"])("preserves a working %s connection through an outage but records an access denial", async (provider) => {
+  const { organizationId } = await seedOrg();
+  const transport = await import("@repo/platform/engine/lib/safe-fetch");
+  const token = randomUUID();
+  vi.spyOn(transport, "safeFetch")
+    .mockResolvedValueOnce(response(200, []))
+    .mockResolvedValueOnce(response(503, { message: token }))
+    .mockResolvedValueOnce(response(200, { error: token }))
+    .mockResolvedValueOnce(response(401, { message: token }));
+  const saved = await createCredential(organizationId, {
+    provider, name: "Team", selector: "https://git.example", values: { apiToken: token },
+  });
+  for (const failure of ["unavailable", "invalid response"]) {
+    await expect(verifyCredential(organizationId, saved.id), failure).rejects.toThrow("Could not verify");
+    expect((await repos.credential.findById(organizationId, saved.id))?.status).toBe("active");
+  }
+  const denied = await verifyCredential(organizationId, saved.id);
+  expect(denied.status).toBe("invalid");
+  expect(JSON.stringify(denied)).not.toContain(token);
+});
+
+it("isolates tokens, protected clone access and signed subgroup pushes across two GitLab instances", async () => {
+  const { organizationId, userId } = await seedOrg();
+  const ctx = buildBackgroundContext({ organizationId, userId, label: "instances" });
+  vi.stubGlobal("fetch", () => {
+    throw new Error("A custom GitLab connection contacted the default transport");
+  });
+  const transport = await import("@repo/platform/engine/lib/safe-fetch");
+  const connections = new Map([
+    ["https://one.example:8443", randomUUID()],
+    ["https://two.example", randomUUID()],
+  ]);
+  const signingKeys = new Map<string, string>();
+  let version = "18.6.0";
+  vi.spyOn(transport, "safeFetch").mockImplementation(async (input, options) => {
+    const { origin, pathname } = new URL(input);
+    expect(options?.headers?.Authorization).toBe("Bearer " + connections.get(origin));
+    // A self-managed instance may require sign-in for a public repository.
+    const instanceRepo = origin === "https://two.example" ? { ...repo, visibility: "public" } : repo;
+    let result: unknown;
+    if (pathname.endsWith("/hooks") && options?.method === "POST") {
+      signingKeys.set(origin, JSON.parse(options.body!).signing_token.slice(6));
+      result = { id: 12 };
+    } else if (pathname.endsWith("/hooks")) result = [];
+    else if (pathname.endsWith("/version")) result = { version };
+    else if (pathname.endsWith("/projects")) result = [instanceRepo];
+    else if (pathname.endsWith("/repository/branches"))
+      result = [{ name: "main", commit: { id: "abc" } }];
+    else if (pathname.endsWith(encodeURIComponent(repo.path_with_namespace))) result = instanceRepo;
+    else throw new Error("Unexpected GitLab path: " + pathname);
+    return {
+      ok: true,
+      status: 200,
+      headers: {},
+      json: async () => result,
+      text: async () => JSON.stringify(result),
+      bytes: async () => Buffer.from(JSON.stringify(result)),
+    };
+  });
+  for (const [origin, apiToken] of connections)
+    await createCredential(organizationId, {
+      provider: ref.provider,
+      name: "Team",
+      selector: origin,
+      values: { apiToken },
+    });
+  const request = vi.mocked(transport.safeFetch);
+  request.mockClear();
+  for (const invalid of ["@one.example:8443/", "@one.example:8443/../team", "@gitlab.com/team"]) {
+    expect(await adapter.listRepositories(ctx, invalid)).toEqual([]);
+  }
+  expect(request).not.toHaveBeenCalled();
+  const scoped = await adapter.listRepositories(ctx, "@two.example/acme/platform");
+  expect(scoped?.map((row) => row.owner)).toEqual(["@two.example/acme/platform"]);
+  expect(request.mock.calls.map(([url]) => new URL(url).origin)).toEqual(["https://two.example"]);
+  const listed = await adapter.listRepositories(ctx);
+  expect(listed?.map((row) => row.owner).sort()).toEqual([
+    "@one.example:8443/acme/platform",
+    "@two.example/acme/platform",
+  ]);
+  const projects = [];
+  for (const { owner, html_url } of listed!) {
+    const origin = new URL(html_url).origin;
+    const binding = { ...ref, namespace: owner };
+    const project = await seedProject(organizationId, {
+      gitProvider: ref.provider,
+      gitOwner: owner,
+      gitRepo: ref.name,
+      gitBranch: "main",
+      gitUrl: html_url + ".git",
+      autoDeploy: true,
+    });
+    const repository = adapter.repository(ctx, binding);
+    expect(await repository.info({ withBranches: true })).toMatchObject({
+      html_url,
+      branches: [{ name: "main" }],
+    });
+    const clone = {
+      ctx,
+      projectId: project.id,
+      owner,
+      repo: ref.name,
+      buildStrategy: "local" as const,
+    };
+    expect(await adapter.resolveCloneCredentials({ ...clone, repoUrl: html_url })).toMatchObject({
+      token: connections.get(origin),
+    });
+    expect(await adapter.resolveCloneCredentials({
+      ...clone, buildStrategy: "server", allowApiHostFallback: true,
+    })).toEqual({ token: connections.get(origin), tokenRepositories: [ref.name] });
+    await expect(
+      adapter.resolveCloneCredentials({ ...clone, repoUrl: repo.web_url }),
+    ).rejects.toMatchObject({ code: "GIT_CLONE_ORIGIN_INVALID" });
+    const options = { projectId: project.id, url: "https://ship.example/api/webhooks/gitlab" };
+    if (!projects.length) {
+      vi.spyOn(adapter.connections, "strategy").mockResolvedValue("repo");
+      await expect(createProjectGitOperations(vi.fn()).setAutoDeploy(ctx, project.id, { enabled: true })).rejects.toMatchObject({
+        code: "GIT_CAPABILITY_UNAVAILABLE", message: expect.stringContaining("GitLab 19.1"),
+      });
+      version = "19.1.0-ee";
+    }
+    await repository.webhooks!.register(options);
+    projects.push({ project, origin, html_url });
+  }
+  const [first, second] = projects;
+  expect(signingKeys.get(first.origin)).not.toBe(signingKeys.get(second.origin));
+  const stamp = String(Math.floor(Date.now() / 1000));
+  const id = randomUUID();
+  const push = (web_url: string) => ({
+    object_kind: "push",
+    project: { path_with_namespace: repo.path_with_namespace, web_url },
+    ref: "refs/heads/main",
+    after: "a".repeat(40),
+  });
+  const sign = (body: string) => ({
+    "webhook-id": id,
+    "webhook-timestamp": stamp,
+    "webhook-signature":
+      "v1," +
+      createHmac("sha256", Buffer.from(signingKeys.get(first.origin)!, "base64"))
+        .update(id + "." + stamp + "." + body)
+        .digest("base64"),
+  });
+  const wrong = JSON.stringify(push(second.html_url));
+  expect((await gitlabWebhookProvider.verify(wrong, sign(wrong))).valid).toBe(false);
+  const payload = push(first.html_url);
+  const body = JSON.stringify(payload);
+  const verified = await gitlabWebhookProvider.verify(body, sign(body));
+  expect(verified.valid).toBe(true);
+  deploy.mockReset().mockResolvedValue({ skipped: true });
+  await gitlabWebhookProvider.handle(payload, sign(body), verified);
+  expect(deploy).toHaveBeenCalledTimes(1);
+  expect(deploy.mock.calls[0][1].projectId).toBe(first.project.id);
 });

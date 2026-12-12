@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "Service",
+    "serviceDescription": "Déployez une application, un worker ou un service sur le serveur de ce projet.",
+    "database": "Base de données",
+    "databaseDescription": "PostgreSQL ou Redis sur un cluster, avec réplication et sauvegardes.",
+    "sharedFiles": "Fichiers partagés",
+    "sharedFilesDescription": "Un dossier partagé pour chaque instance de l’application.",
+    "addResource": "Ajouter une ressource",
+    "closeAddResource": "Fermer l’ajout de ressource",
+    "chooseResource": "Choisissez ce que vous souhaitez ajouter à ce projet."
+  },
+  "placement": {
+    "loadingMigration": "Chargement de la migration…",
+    "duplicateService": "Dupliquer {name}",
+    "duplicateEnvironment": "Dupliquer l’environnement",
+    "moveEnvironment": "Déplacer l’environnement",
+    "production": "Production"
+  },
+  "scalingSetup": {
+    "unavailable": "La mise à l’échelle n’est pas disponible sur cette instance.",
+    "readinessChanged": "L’état de préparation de la mise à l’échelle a changé. Actualisez la configuration avant de continuer."
+  }
+}

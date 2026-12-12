@@ -1,8 +1,11 @@
+import type { CheckoutReturnMode } from "@repo/core";
 import { mailSendingPath } from "@repo/contracts/managed-mail";
 import type {
   BillingPlanChange,
   MailPlanChangeQuote,
   MailChangeSelection,
+  MailboxSmtpPasswords,
+  MailboxSmtpSettings,
   ManagedMailSummary,
   InboxDnsRequest,
   ManagedMailReceipt,
@@ -25,6 +28,17 @@ const changePath = (target: string) =>
 
 const inboxDomainPath = (id: string) => "mail/managed/services/" + encodeURIComponent(id) + "/inbox-domain";
 
+const mailboxPasswordsPath = (serverId: string, email: string) =>
+  `mail/managed/services/${encodeURIComponent(serverId)}/mailboxes/${encodeURIComponent(email)}/smtp-passwords`;
+
+export const mailboxSmtpApi = {
+  list: (serverId: string, email: string) => api.get<MailboxSmtpPasswords>(mailboxPasswordsPath(serverId, email)),
+  generate: (serverId: string, email: string, label: string) =>
+    api.post<{ settings: MailboxSmtpSettings; secret: string }>(mailboxPasswordsPath(serverId, email), { label }),
+  revoke: (serverId: string, email: string, id: string) =>
+    api.delete(mailboxPasswordsPath(serverId, email) + "/" + encodeURIComponent(id)),
+};
+
 export function createManagedMailApi(serviceId?: string) {
   const scoped = (path: string) => mailSendingPath(path, serviceId);
   return {
@@ -41,8 +55,8 @@ export function createManagedMailApi(serviceId?: string) {
     checkout: (
       plan: PaidMailPlan,
       product: MailProduct = "mailboxes",
-      dedicated?: { storageGB: number; purchaseId: string; expectedMonthlyCents: number },
-    ) => api.post<{ url: string }>("mail/managed/checkout", { plan, product, ...dedicated }),
+      options?: { storageGB: number; purchaseId: string; expectedMonthlyCents: number } | { returnMode: CheckoutReturnMode },
+    ) => api.post<{ url: string }>("mail/managed/checkout", { plan, product, ...options }),
     portal: () => api.post<{ url: string }>("mail/managed/portal"),
     cancelCheckout: () => api.post("mail/managed/checkout/cancel"),
     domains: () =>

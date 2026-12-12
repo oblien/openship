@@ -1,7 +1,7 @@
 import { diagnosticTraceparent, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { withDiagnosticSpan } from "@repo/core/diagnostics/node";
 import { z } from "zod";
-import { AppError } from "@repo/core";
+import { AppError, hostedCheckoutUrl } from "@repo/core";
 import { OperationError } from "@repo/contracts";
 import { Oblien, oblienApiBaseUrl, oblienApiUrl, toOblienVmOffer, toOblienVmPolicy, cloudBillingContract } from "@repo/adapters";
 import { isDeepStrictEqual } from "node:util";
@@ -235,7 +235,7 @@ export function assertOblienEntitlementMatchesSubscription(entitlement: OblienEn
   // is still a draft, before attempting payment. An overdue renewal has the same
   // period split: expired capacity describes the last funded month. Accept this
   // uncovered state for billing/management reads without granting compute or
-  // inventing a grace period; billable work still requires provider coverage.
+  // inventing a grace period. The deployment guard checks continuity separately.
   const unpaidRenewal = monthly && subscription &&
     ["active", "past_due", "unpaid", "paused", "canceled"].includes(subscription.status) &&
     entitlement.status !== "active" && entitlement.computeCovered === false &&
@@ -701,14 +701,8 @@ export class OblienBillingApi {
   }
 
   private validateCheckoutUrl(value: string): void {
-    const url = new URL(value);
-    if (url.hostname === "api.oblien.com") {
-      this.validateHostedUrl(value, "api.oblien.com");
-      // This is the hosted browser page, not a versioned control-plane endpoint.
-      if (url.pathname === "/billing/pay" && !url.search && /^#[A-Za-z0-9_-]{43}$/.test(url.hash)) return;
+    if (!hostedCheckoutUrl(value))
       throw new AppError("Cloud billing returned an invalid hosted URL", 502, "OBLIEN_BILLING_INVALID_RESPONSE");
-    }
-    this.validateHostedUrl(value, "checkout.stripe.com");
   }
 
   private validateHostedUrl(value: string, hostname: string): void {

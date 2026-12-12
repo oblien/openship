@@ -36,11 +36,15 @@ const deploymentRepo = vi.hoisted(() => ({
 }));
 const serviceRepo = vi.hoisted(() => ({ listByProject: vi.fn(), listByDeployment: vi.fn() }));
 const resolveUpstreamDrift = vi.hoisted(() => vi.fn());
+const resolvePrivateGitHubImageRelease = vi.hoisted(() => vi.fn());
 const redeployBuildSession = vi.hoisted(() => vi.fn());
 const triggerDeployment = vi.hoisted(() => vi.fn());
 const withRuntime = vi.hoisted(() => vi.fn());
 vi.mock("@repo/platform/engine/lib/deployment-runtime", async original => ({
   ...await original<object>(), withDeploymentRuntime: withRuntime,
+}));
+vi.mock("@repo/platform/engine/lib/release-dist", async original => ({
+  ...await original<object>(), resolvePrivateGitHubImageRelease,
 }));
 
 vi.mock("@repo/db", async (importOriginal) => {
@@ -81,6 +85,7 @@ import {
 } from "@repo/platform/engine/modules/updates/updates.service";
 import {
   commitSourceKey,
+  releaseSourceKey,
   type UpstreamDrift,
 } from "@repo/platform/engine/modules/projects/project-crud.service";
 import type { RequestContext } from "../../../src/lib/request-context";
@@ -156,6 +161,7 @@ beforeEach(() => {
     fn.mockReset();
   }
   resolveUpstreamDrift.mockReset();
+  resolvePrivateGitHubImageRelease.mockReset();
   withRuntime.mockReset().mockRejectedValue(new Error("runtime unavailable"));
   redeployBuildSession.mockReset();
   triggerDeployment.mockReset().mockResolvedValue({ deployment: { id: "dep_updated" } });
@@ -165,6 +171,29 @@ beforeEach(() => {
   deploymentRepo.listInFlightByProject.mockResolvedValue([]);
   serviceRepo.listByProject.mockResolvedValue([]);
   serviceRepo.listByDeployment.mockResolvedValue([]);
+});
+
+it.each(["project", "updates feed"] as const)("scopes private release discovery to the viewer of the %s", async (surface) => {
+  const p = project({ gitProvider: "release", releaseSource: {
+    mode: "github", artifactKind: "image", repo: "example/private-image", imageTemplate: "ghcr.io/example/private-image:{tag}",
+  } });
+  setup([p], []);
+  deploymentRepo.findById.mockResolvedValue({ id: p.activeDeploymentId, projectId: p.id, organizationId: p.organizationId, releaseVersion: "1.0.0" });
+  resolveUpstreamDrift.mockResolvedValue({ supported: true, mode: "release", key: releaseSourceKey(p), latestVersion: null, pinned: false });
+  resolvePrivateGitHubImageRelease.mockResolvedValueOnce({ version: "1.1.0", tag: "v1.1.0" }).mockResolvedValueOnce(null);
+
+  const other = { ...ctx, userId: "member-without-repo" };
+  if (surface === "project") {
+    expect(await getProjectDrift(ctx, p.id)).toMatchObject({ mode: "release", latestVersion: "1.1.0", behind: true });
+    expect(await getProjectDrift(other, p.id)).toMatchObject({ mode: "release", latestVersion: null, behind: false });
+  } else {
+    expect(await listOrganizationUpdates(ctx, { behindOnly: true })).toEqual([
+      expect.objectContaining({ projectId: p.id, kind: "release", latestLabel: expect.stringContaining("1.1.0"), behind: true }),
+    ]);
+    expect(await listOrganizationUpdates(other, { behindOnly: true })).toEqual([]);
+  }
+  expect(resolvePrivateGitHubImageRelease).toHaveBeenNthCalledWith(2, p.releaseSource, other);
+  expect(updateStatusRepo.upsert.mock.calls.map(([row]) => row.detail.latestVersion)).toEqual([null, null]);
 });
 
 describe("a project with no cached row", () => {

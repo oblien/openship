@@ -21,7 +21,7 @@
  * that's easy to forget — so a new routing field is added in ONE place.
  */
 
-import { normalizeCustomHostname } from "@repo/core";
+import { normalizeCustomHostname, resolveRedirectStatus, type RedirectStatus } from "@repo/core";
 
 import type { PublicEndpoint } from "@/context/deployment/types";
 
@@ -71,9 +71,9 @@ export function resolvePublicEndpointHostname(
  */
 export function redirectPayloadFields(
   endpoint: Pick<PublicEndpoint, "redirectTo" | "redirectStatus">,
-): { redirectTo?: string; redirectStatus?: number } {
+): { redirectTo?: string; redirectStatus?: RedirectStatus } {
   return endpoint.redirectTo
-    ? { redirectTo: endpoint.redirectTo, redirectStatus: endpoint.redirectStatus ?? 301 }
+    ? { redirectTo: endpoint.redirectTo, redirectStatus: resolveRedirectStatus(endpoint.redirectStatus) }
     : {};
 }
 
