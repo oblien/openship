@@ -17,9 +17,7 @@ export function createProjectLifecycleOperations(
     async remove(ctx, id, input) {
       const { organizationId } = ctx;
       const { force, forceOrphan, wipeVolumes, recordOnly, deleteDnsRecords } =
-        normalizeProjectDeleteOptions(
-        input ?? {},
-      );
+        normalizeProjectDeleteOptions(input ?? {});
       // Verify project exists in this org BEFORE the gate so we don't
       // leak "active work" details for a project that isn't ours.
       const proj = await repos.project.findById(id);

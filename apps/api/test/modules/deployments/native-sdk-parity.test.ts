@@ -1627,6 +1627,17 @@ describe("project controls HTTP/native parity", () => {
     },
   );
 
+  it("passes explicit DNS cleanup consent through both project deletion facades", async () => {
+    h.projectTeardown.mockResolvedValue({ ...teardown, ok: true, rowDeleted: true });
+    const options = { deleteDnsRecords: true };
+    const result = await (await native()).projects.remove("project-a", options);
+    expect(await remote().projects.remove("project-a", options)).toEqual(result);
+    expect(h.projectTeardown).toHaveBeenCalledTimes(2);
+    for (const [, , input] of h.projectTeardown.mock.calls) {
+      expect(input).toMatchObject(options);
+    }
+  });
+
   it("retains partial deletion cleanup as a result and normalizes force-orphan for the engine", async () => {
     const failure = { step: "webmail", status: "failed", error: "Cannot clean directory" };
     h.projectTeardown.mockResolvedValue({
@@ -1651,6 +1662,7 @@ describe("project controls HTTP/native parity", () => {
         forceOrphan: true,
         wipeVolumes: false,
         recordOnly: false,
+        deleteDnsRecords: false,
       });
     }
     expect(h.audit).toHaveBeenCalledTimes(2);
