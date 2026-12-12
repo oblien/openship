@@ -1,5 +1,6 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { MigrationRequestSchemas } from "./migration";
+import { ProviderImportSchemas } from "./provider-import";
 import { PlatformMigrationScopedSchemas } from "./platform-migration";
 import { ResourceIdSchema, type DeploymentEvent } from "./deployment-resources";
 import { ServerDetailSchema } from "./servers";
@@ -196,6 +197,7 @@ export const MigrationRevealEnvSchema = Type.Object(
 );
 export const MigrationScopedSchemas = {
   ...PlatformMigrationScopedSchemas,
+  ...ProviderImportSchemas,
   listSources: { action: "read", output: Type.Array(ServerDetailSchema) },
   createSource: {
     action: "write",

@@ -13,6 +13,41 @@ export function createRemoteMigrationOperations(http: HttpClient): MigrationOper
   const run = (id: string) => `/migration/migrations/${encodeURIComponent(id)}`;
   return Object.freeze({
     ...createRemoteScopedOperations(http, MigrationScopedSchemas, {
+      providerInventory: {
+        method: "POST",
+        path: () => "/migration/providers/inventory",
+        redactInvalidResponse: true,
+      },
+      reviewProvider: {
+        method: "POST",
+        path: () => "/migration/providers/review",
+        redactInvalidResponse: true,
+      },
+      importProvider: {
+        method: "POST",
+        path: () => "/migration/providers/import",
+        redactInvalidResponse: true,
+      },
+      providerControls: {
+        method: "POST",
+        path: () => "/migration/providers/controls",
+        redactInvalidResponse: true,
+      },
+      changeProvider: {
+        method: "POST",
+        path: () => "/migration/providers/change",
+        redactInvalidResponse: true,
+      },
+      refreshProvider: {
+        method: "POST",
+        path: () => "/migration/providers/refresh",
+        redactInvalidResponse: true,
+      },
+      unlinkProvider: {
+        method: "POST",
+        path: () => "/migration/providers/unlink",
+        redactInvalidResponse: true,
+      },
       platformProjects: {
         method: "GET",
         path: () => "/migration/platforms/projects",

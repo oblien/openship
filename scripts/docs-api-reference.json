@@ -3543,6 +3543,41 @@
       "description": "Test a public SSH source without saving it and return its host fingerprint.",
       "route": "POST /api/migration/sources/test"
     },
+    "migrations.providerInventory": {
+      "page": "migration",
+      "description": "List deployments visible to an AWS or Cloudflare connection and identify projects already linked in this workspace.",
+      "route": "POST /api/migration/providers/inventory"
+    },
+    "migrations.reviewProvider": {
+      "page": "migration",
+      "description": "Inspect a deployment. For ECS, discover the cluster first and review the selected services and resources for a proof.",
+      "route": "POST /api/migration/providers/review"
+    },
+    "migrations.importProvider": {
+      "page": "migration",
+      "description": "Link a reviewed deployment in place or create a separate private Compose draft for selected ECS services.",
+      "route": "POST /api/migration/providers/import"
+    },
+    "migrations.providerControls": {
+      "page": "migration",
+      "description": "Review live targets and available operations on a linked deployment.",
+      "route": "POST /api/migration/providers/controls"
+    },
+    "migrations.changeProvider": {
+      "page": "migration",
+      "description": "Apply a confirmed operation to the original provider deployment with a fresh review proof.",
+      "route": "POST /api/migration/providers/change"
+    },
+    "migrations.refreshProvider": {
+      "page": "migration",
+      "description": "Refresh the linked project’s details from the same provider account.",
+      "route": "POST /api/migration/providers/refresh"
+    },
+    "migrations.unlinkProvider": {
+      "page": "migration",
+      "description": "Remove a project link from OpenShip and leave the original deployment in place.",
+      "route": "POST /api/migration/providers/unlink"
+    },
     "migrations.platformProjects": {
       "page": "migration",
       "description": "List projects and environments accessible through a selected Railway or Vercel connection.",

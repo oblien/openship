@@ -13,7 +13,7 @@ import type { DeploymentMeta } from "../../lib/deployment-runtime";
  * a Cloud-bound project back into a server project in the dashboard/API.
  */
 export function readDeployMeta(
-  project: Pick<Project, "activeDeploymentId"> & Partial<Pick<Project, "serverId" | "clusterId" | "workspaceId" | "awsRelease" | "cloudflareRelease">>,
+  project: Pick<Project, "activeDeploymentId"> & Partial<Pick<Project, "serverId" | "clusterId" | "workspaceId" | "awsRelease" | "cloudflareRelease" | "providerImport">>,
   activeDeployment: Deployment | null | undefined,
 ): { deployTarget: DeployTarget | null; serverId: string | null } {
   const meta = (activeDeployment?.meta ?? null) as {
@@ -27,6 +27,7 @@ export function readDeployMeta(
       ? meta.deployTarget
       : null;
 
+  if (project.providerImport) return { deployTarget: project.providerImport.provider, serverId: null };
   const managed = managedReleaseTarget(project);
   if (managed) return { deployTarget: managed, serverId: null };
   if (project.workspaceId) {

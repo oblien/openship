@@ -46,7 +46,9 @@ export default function ProjectGridCard({ project, updateAvailable }: {
       label: card.services, value: serviceCount,
     });
   }
-  if (!setup) {
+  if (project.providerImport) {
+    shortcuts.push({ tab: "overview", label: t.migration.linked.details });
+  } else if (!setup) {
     shortcuts.push({
       tab: "deployments", label: sidebar.tabs.deployments,
       value: activeVersion != null ? `v${activeVersion}` : undefined,
@@ -94,7 +96,7 @@ export default function ProjectGridCard({ project, updateAvailable }: {
         ) : (
           <ProjectStatusBadge project={project} className="max-w-[39%] rounded-lg px-2 py-1 text-xs font-medium leading-tight @min-[19rem]/tile:max-w-[46%]" />
         )}
-        <DropdownMenu
+        {!project.providerImport && <DropdownMenu
           className="z-20 -me-1.5"
           triggerLabel={`${project.name}: ${card.more}`}
           triggerClassName="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted aria-expanded:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -109,7 +111,7 @@ export default function ProjectGridCard({ project, updateAvailable }: {
               action("settings", "settings", sidebar.tabs.advanced, `${base}/advanced`),
             ]),
           ]}
-        />
+        />}
       </div>
 
       <div className="mx-4 mt-auto flex min-w-0 items-center gap-2 py-2 text-xs text-muted-foreground @min-[18rem]/tile:gap-5">

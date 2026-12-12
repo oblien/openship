@@ -1,3 +1,4 @@
+import { ProviderImportSchema } from "./provider-import";
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { EnsureProjectBody, type TCreateProjectBody, type TEnsureProjectBody, type TUpdateProjectBody } from "./project-inputs";
@@ -29,6 +30,7 @@ export const ProjectSchema = Type.Object({
   runtimeImage: EnsureProjectBody.properties.runtimeImage,
   packageManager: Type.Optional(nullableString()),
   localPath: Type.Optional(nullableString()),
+  providerImport: Type.Optional(Type.Union([ProviderImportSchema, Type.Null()])),
   serverId: Type.Optional(nullableString()),
   serverName: Type.Optional(nullableString()),
   serverProvider: Type.Optional(nullableString()),

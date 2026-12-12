@@ -110,6 +110,8 @@ interface BasicProjectData extends ProjectGitSource {
    * session — a run is part of the project's state, not something a panel fetches.
    */
   activeMigration?: ActiveMigration | null;
+  canManageProviderImport?: boolean;
+  providerImport?: import("@repo/core").ProviderImport | null;
   awsRelease?: import("@repo/core").AwsReleaseDestination | null;
   lifecycleOperation?: import("@repo/core").ProjectLifecycleOperation | null;
   activeAwsRoutes?: import("@repo/core").AwsComposeRoute[];
@@ -501,7 +503,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
   // One check for the whole project page: desktop/mobile navigation and the
   // Deployments banner share its result. A source or deployment change must
   // discard the old result, including while the new check is still in flight.
-  const updateKey = projectData.id === id && projectData.appTemplateId !== "openship"
+  const updateKey = projectData.id === id && !projectData.providerImport && projectData.appTemplateId !== "openship"
     ? JSON.stringify([
         id,
         projectData.activeDeploymentId,

@@ -11,6 +11,8 @@ import { dockerMigrationApi } from "@/lib/api/server-migration";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
 import { ServerMigrationWizard } from "./ServerMigrationWizard";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
+import { ProviderImportWizard } from "./ProviderImportWizard";
 import { PlatformMigrationWizard } from "./PlatformMigrationWizard";
 
 type Props = ComponentProps<typeof ServerMigrationWizard> & {
@@ -36,25 +38,23 @@ function ScopedMigrationWizard(props: Props) {
     id: MigrationSourceKind;
     name: string;
     description: string;
-    detail: string;
   }> = [
     {
       id: "server",
       name: copy.serverName,
       description: copy.serverDesc,
-      detail: copy.serverDetail,
     },
+    { id: "cloudflare", name: "Cloudflare", description: t.migration.linked.cfDesc },
+    { id: "aws", name: "Amazon Web Services", description: t.migration.linked.awsDesc },
     {
       id: "railway",
       name: "Railway",
       description: copy.railwayDesc,
-      detail: copy.railwayDetail,
     },
     {
       id: "vercel",
       name: "Vercel",
       description: copy.vercelDesc,
-      detail: copy.vercelDetail,
     },
   ];
   const [localSource, setLocalSource] = useState<MigrationSourceKind | null>(
@@ -102,77 +102,82 @@ function ScopedMigrationWizard(props: Props) {
       />
     );
   const back = props.initialRunId ? (props.onBack ?? props.onClose) : () => selectSource(null);
-  const content = source ? (
-    <PlatformMigrationWizard
-      key={source}
-      provider={source}
-      onBack={back}
-      initialRunId={props.initialRunId}
-      initialTargetId={props.serverId}
-    />
-  ) : props.initialRunId ? (
-    <div className="rounded-2xl bg-card p-5">
-      {error ? (
-        <>
-          <p role="alert" className="text-sm text-danger">
-            {error}
+  const content =
+    source === "aws" || source === "cloudflare" ? (
+      <ProviderImportWizard key={source} provider={source} onBack={back} />
+    ) : source ? (
+      <PlatformMigrationWizard
+        key={source}
+        provider={source}
+        onBack={back}
+        initialRunId={props.initialRunId}
+        initialTargetId={props.serverId}
+      />
+    ) : props.initialRunId ? (
+      <div className="rounded-2xl bg-card p-5">
+        {error ? (
+          <>
+            <p role="alert" className="text-sm text-danger">
+              {error}
+            </p>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setError("");
+                setRetry((value) => value + 1);
+              }}
+            >
+              {copy.retry}
+            </Button>
+          </>
+        ) : (
+          <p role="status" className="text-sm text-muted-foreground">
+            {copy.loading}
           </p>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setError("");
-              setRetry((value) => value + 1);
-            }}
-          >
-            {copy.retry}
-          </Button>
-        </>
-      ) : (
-        <p role="status" className="text-sm text-muted-foreground">
-          {copy.loading}
-        </p>
-      )}
-    </div>
-  ) : (
-    <div className="w-full space-y-7 py-3">
-      <div className="space-y-2">
-        <h2 className="text-xl font-semibold">{copy.heading}</h2>
-        <p className="text-sm text-muted-foreground">{copy.intro}</p>
+        )}
       </div>
-      <div className="grid gap-4 md:grid-cols-3">
-        {sources.map((item) => (
-          <button
-            type="button"
-            key={item.id}
-            onClick={() => selectSource(item.id)}
-            className="group flex h-full flex-col rounded-2xl bg-card p-6 text-start transition-colors hover:bg-muted/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <div className="flex w-full items-center gap-3">
-              <span className="flex size-12 items-center justify-center">
+    ) : (
+      <div className="w-full space-y-7 py-3">
+        <div className="space-y-2">
+          <h2 className="text-xl font-semibold">{copy.heading}</h2>
+          <p className="text-sm text-muted-foreground">{copy.intro}</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {sources.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              onClick={() => selectSource(item.id)}
+              className={`group flex h-full items-center gap-4 rounded-2xl bg-card p-5 text-start transition-colors hover:bg-muted/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${item.id === "server" ? "sm:col-span-2" : ""}`}
+            >
+              <span className="flex size-11 shrink-0 items-center justify-center">
                 {item.id === "server" ? (
-                  <Icon name="docker" className="size-9" />
+                  <Icon name="docker" className="size-8" />
+                ) : item.id === "aws" || item.id === "cloudflare" ? (
+                  <InfrastructureProviderLogo providerId={item.id} className="size-10 rounded-xl" />
                 ) : (
                   <AppLogo slug={item.id} className="size-9" />
                 )}
               </span>
-              <span className="flex-1 text-lg font-semibold">{item.name}</span>
-            </div>
-            <p className="mb-8 mt-5 text-sm leading-relaxed text-muted-foreground">
-              {item.description}
-            </p>
-            <div className="mt-auto flex items-center gap-4 text-xs">
-              <span className="flex-1 text-muted-foreground">{item.detail}</span>
-              <Icon name="arrow-right" className="size-4" />
-            </div>
-          </button>
-        ))}
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold">{item.name}</span>
+                <span className="mt-1 block text-sm leading-relaxed text-muted-foreground">
+                  {item.description}
+                </span>
+              </span>
+              <Icon
+                name="arrow-right"
+                className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground rtl:rotate-180"
+              />
+            </button>
+          ))}
+        </div>
+        <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Icon name="shield" className="size-4" />
+          {copy.safety}
+        </p>
       </div>
-      <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-        <Icon name="shield" className="size-4" />
-        {copy.safety}
-      </p>
-    </div>
-  );
+    );
   return props.variant === "tab" ? (
     content
   ) : (

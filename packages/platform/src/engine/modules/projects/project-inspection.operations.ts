@@ -7,6 +7,7 @@ import { repos } from "@repo/db";
 import { resolveProjectVolumes } from "@repo/core";
 import { presentProject } from "../../../projects";
 import { authorization } from "../../lib/authorization";
+import { isOrganizationAdmin } from "../../lib/organization-authorization";
 import * as projectService from "./project.service";
 import { deploymentWorkload } from "../deployments/deployment-class";
 import { serviceKind } from "../../lib/deployable-service";
@@ -151,6 +152,12 @@ export function createProjectInspectionOperations(
       return {
         project: {
           ...presentProject(project),
+          ...(project.providerImport && {
+            canManageProviderImport: await isOrganizationAdmin(ctx) &&
+              await authorization.checkPermissionOnResource(ctx, {
+                resourceType: "project", resourceId: "*", action: "admin",
+              }),
+          }),
           ...(showManagedMail && { managedMailServiceId: mailServiceId }),
           publicEndpoints,
           access,

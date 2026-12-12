@@ -1,6 +1,7 @@
 import { AppError } from "@repo/core";
 import {
   cloudflareManagedReleases,
+  cloudflareImports,
   buildCloudflare,
   cancelCloudflareBuild,
 } from "@repo/adapters/compute";
@@ -14,6 +15,7 @@ export function cloudflareAccount({ fields, secrets, billingAccess }: AccountOpt
   return {
     verify: workers.verify,
     compute: workers,
+    imports: () => cloudflareImports(fields.accountId, secrets.apiToken),
     backups: () => cloudflareBackupStorage(fields.accountId, secrets.apiToken),
     delivery: workers.managed.delivery,
     hostingDomains: workers.managed.domains,

@@ -1,20 +1,121 @@
 ---
 title: Migration
-description: Discover, adopt, and move services between servers.
+description: Link existing AWS or Cloudflare deployments and migrate services between servers.
 ---
 
 import { TypeTable } from 'fumadocs-ui/components/type-table';
 
-The Migration API brings workloads you deployed to a server by hand — Compose stacks and stray containers —
-under Openship management. It inspects a server's Docker over SSH, returns the stacks it can adopt, and then
-creates an Openship `services` project from the ones you pick. In the dashboard this is the **migration
-wizard**; there is no CLI equivalent.
+## Link a deployment in place
 
-<Callout title="Self-hosted only" type="info">
-This module is mounted only when your instance runs in self-hosted mode — adopting a deployment requires SSH
-into a server you manage, which Openship Cloud has no notion of. On a cloud instance these routes are not
-mounted and return `404`.
-</Callout>
+In **Import an existing project**, choose Cloudflare or AWS. Select a saved connection or add one,
+then choose the deployment type and region if applicable. You need workspace administrator access
+and permission to administer all projects. The provider connection needs read access to the
+selected resources.
+
+- **Cloudflare** supports Workers, including static assets, and Pages projects. Enable Workers
+  on the connection and select the account. Pages also needs permission to read Pages projects.
+- **AWS** supports CloudFront distributions, Lambda functions, Lambda Web Functions, ECS clusters,
+  S3 websites, EC2 instances, RDS databases, ElastiCache replication groups and serverless caches,
+  and EFS file systems. CloudFront is global. You can select a subset of services in an ECS cluster.
+
+Choose a deployment to review its details, give it a name, then select **Import project**.
+The project appears in OpenShip with a **Linked** badge. OpenShip stores a snapshot
+and a reference to the connection. It saves variable names only. Code, traffic, DNS and data
+stay in place. Select **Refresh** to read the latest details. **Unlink project** removes the local project and leaves the deployment
+running. Unlink projects before removing their connection.
+
+### Manage the original deployment
+
+Choose **Manage deployment** on a linked project and review the live target before
+selecting **Apply to production**. This needs workspace-wide project and server administration
+and provider write permission. The import itself only reads provider data.
+
+- **ECS** lets you scale an imported service to 1–100 replicas, redeploy its current
+  task definition, or choose another active revision in its family. Select a single service.
+  These controls require an administrator connection and a stable ECS rolling deployment.
+  New revisions can change task configuration and costs. Check health and compatibility first.
+- **Workers** can switch to another deployable version. **Pages** can roll back to an earlier
+  successful production deployment. **Lambda** can move an existing alias to a published version.
+  **Lambda Web** supports switching a manually managed endpoint to an active revision.
+  Split traffic stays under provider control.
+- **CloudFront** can invalidate all paths. Other linked resources support inspection and refresh.
+
+These actions leave the original resource under its existing provider ID. OpenShip does
+not take over the infrastructure stack, copy credentials or enable automatic builds.
+A new Compose draft is separate. Coordinate changes with any external deployment automation.
+
+Call `providerControls` with `projectId`, `identity` and, for ECS, `service`. Select a returned
+`kind` and `target`. Send those fields with the same scope, the five-minute `proof` and
+`confirmed: true` to `changeProvider`. Use a decimal string for the replica count or a
+returned version ID as `value` when required. A submission receipt records provider acceptance.
+Refresh to check rollout progress. If a response is lost, check live state before retrying.
+A pending submission can take up to two minutes to unlock after a controller interruption.
+
+### Import API
+
+For the API, send `connectionId`, `provider`, `kind` and the applicable `region` to
+`POST /api/migration/providers/inventory`. For Cloudflare, use `worker` or `pages`.
+For AWS, use `cloudfront`, `lambda`, `lambda-web`, `ecs`, `s3`, `ec2`, `rds`, `elasticache`
+or `efs`. Add the selected `resourceId` for review. Send the same selection with `name` and
+the returned `proof` to import. The proof expires after 15 minutes. Review again if the
+deployment or connection changes. Refresh and unlink both take `projectId` and the
+`identity` from the project's `providerImport` field.
+
+### Import services from a shared ECS cluster
+
+Open **AWS → ECS applications** and choose the cluster. Filter by name or container image and select
+the services that belong to one application. **Select all** applies to the visible, available rows.
+Each service can belong to one linked project in a workspace. Different applications in the same
+cluster can share data resources.
+
+**Data & storage** suggests RDS, Aurora and ElastiCache connections from exact endpoint matches
+in container environment values, and EFS connections from mounted volumes. Only variable names are
+saved. Expand a resource to add or remove service associations. Check connections that use a
+secret, a proxy or custom DNS manually. **Topology** shows your choices, detected Service Connect
+links and load balancer targets. Inspect a service for its container ports and listener rules.
+OpenShip reads metadata only. Changing these associations does not reconfigure AWS networking.
+
+The connection needs permission to list ECS clusters and services and describe services and task
+definitions. Additional read permissions for RDS, ElastiCache, EFS and Elastic Load Balancing
+enable discovery of those resources. Refresh keeps the selected services and associations.
+If a selected service disappears or is replaced, the last snapshot is kept.
+
+**Convert to Compose** creates a separate private draft using the selected container images, TCP
+ports, variable names and supported task sizes. This requires an AWS connection with administrator
+access and permission to administer servers. The normal deployment wizard opens without authorizing
+a deployment. Review copy-specific settings, fill in the required variables, check image access
+and configure connections, storage, startup commands and routing before deploying. The estimate
+covers the proposed draft. Existing resources, data, DNS, credentials and traffic stay with the
+original application. For a multi-container task, explicitly select the application container. Sidecars remain in
+AWS and are excluded from the draft. Database images can be linked for inspection. Conversion
+requires one supported application image per service and up to 32 services.
+
+For the API, call `review` with `kind: "ecs"` and the cluster `resourceId` to discover services
+and resources. This first response is for selection only. Call `review` again with an `ecs` field
+such as the following, using IDs from the same account, region and cluster.
+
+```json
+{
+  "ecs": {
+    "services": ["shop-web", "shop-worker"],
+    "resources": [
+      { "kind": "rds", "id": "db-EXAMPLE", "services": ["shop-web"] },
+      { "kind": "efs", "id": "fs-example", "services": ["shop-web", "shop-worker"] }
+    ]
+  }
+}
+```
+
+Send that same selection and the new proof to `import`. Use `resources: []` for services only.
+Add `asDraft: true` to create a separate Compose draft. For multi-container tasks, include
+`containers` with one entry per such service, for example `[{"service":"shop-web","container":"app"}]`. A link accepts up to 100 services and
+100 associated resources.
+
+## Server migrations
+
+The server migration flow inspects Docker over SSH and creates an OpenShip `services` project
+from the Compose stacks or individual containers you select. Server scanning requires a
+self-hosted instance.
 
 ## Scan a server
 
@@ -128,6 +229,13 @@ its Docker is accessible, then retry.
 | List the active organization's migration-only SSH connections. | `migrations.listSources()`<br />Remote client | `GET /api/migration/sources`<br />`server:read` |
 | Verify and save a public SSH source with encrypted credentials and a pinned host key. Does not enable external Cloud deployment destinations. | `migrations.createSource(input)`<br />Remote client | `POST /api/migration/sources`<br />`server:write` |
 | Test a public SSH source without saving it and return its host fingerprint. | `migrations.testSource(input)`<br />Remote client | `POST /api/migration/sources/test`<br />`server:write` |
+| List deployments visible to an AWS or Cloudflare connection and identify projects already linked in this workspace. | `migrations.providerInventory(input)`<br />Remote client | `POST /api/migration/providers/inventory`<br />`settings:admin` |
+| Inspect a deployment. For ECS, discover the cluster first and review the selected services and resources for a proof. | `migrations.reviewProvider(input)`<br />Remote client | `POST /api/migration/providers/review`<br />`settings:admin` |
+| Link a reviewed deployment in place or create a separate private Compose draft for selected ECS services. | `migrations.importProvider(input)`<br />Remote client | `POST /api/migration/providers/import`<br />`settings:admin` |
+| Review live targets and available operations on a linked deployment. | `migrations.providerControls(input)`<br />Remote client | `POST /api/migration/providers/controls`<br />`settings:admin` |
+| Apply a confirmed operation to the original provider deployment with a fresh review proof. | `migrations.changeProvider(input)`<br />Remote client | `POST /api/migration/providers/change`<br />`settings:admin` |
+| Refresh the linked project’s details from the same provider account. | `migrations.refreshProvider(input)`<br />Remote client | `POST /api/migration/providers/refresh`<br />`settings:admin` |
+| Remove a project link from OpenShip and leave the original deployment in place. | `migrations.unlinkProvider(input)`<br />Remote client | `POST /api/migration/providers/unlink`<br />`settings:admin` |
 | List projects and environments accessible through a selected Railway or Vercel connection. | `migrations.platformProjects(input)`<br />Remote client | `GET /api/migration/platforms/projects`<br />`settings:admin` |
 | Discover provider services, source revisions, variable names, storage and domains in an encrypted import draft. Does not change source resources or return secrets. | `migrations.discoverPlatform(input)`<br />Remote client | `POST /api/migration/platforms/discover`<br />`settings:admin` |
 | Review selected services, target, missing secrets and data choices before deployment. Unsupported source configuration remains an explicit blocker. | `migrations.reviewPlatform(input)`<br />Remote client | `POST /api/migration/platforms/review`<br />`settings:admin` |

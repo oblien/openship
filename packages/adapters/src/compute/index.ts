@@ -51,3 +51,6 @@ import { awsReleasePricing } from "./aws/release/pricing";
 export const releasePricingAdapters: Partial<
   Record<CloudAccountProvider, (region: string, kind: HostingKind) => Promise<ReleasePricing>>
 > = { aws: awsReleasePricing };
+export { cloudflareImports } from "./cloudflare/import";
+export { awsImports } from "./aws/import";
+export type { ProviderImportDriver } from "./provider-import";

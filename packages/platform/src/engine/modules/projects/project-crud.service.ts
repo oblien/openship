@@ -1656,6 +1656,8 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
   if (project && project.organizationId !== organizationId) {
     throw new NotFoundError("Project", data.projectId ?? desiredSlug);
   }
+  if (project?.providerImport)
+    throw new ConflictError("This project is linked to a provider. Choose a different project name.");
   if (project && (managedDestination(data) || (managedDestination(project) && data.serverId))) {
     const existing = managedDestination(project);
     const next = managedDestination(data);
@@ -1981,6 +1983,7 @@ async function updateProjectUnlocked(
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
+  if (p.providerImport) throw new ConflictError("Linked projects are read-only.");
   // Shared route validation covers custom hostnames and scoped free-domain
   // allowances before any accompanying project fields are written.
   await assertProjectRoutingCapabilities(p, data.routingConfig);
@@ -2251,6 +2254,7 @@ export async function createProjectEnvironment(
   const { userId, organizationId } = ctx;
   const base = await repos.project.findById(projectId);
   assertResourceInOrg(base, "Project", organizationId, projectId);
+  if (base.providerImport) throw new ConflictError("Linked projects are read-only.");
   await authorizeHostingPlacement(ctx, organizationId, base);
   if (base.workspaceId) {
     const { authorization } = await import("../../lib/authorization");
@@ -2916,6 +2920,7 @@ export async function updateOptions(
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
+  if (p.providerImport) throw new ConflictError("Linked projects are read-only.");
   const update: Record<string, unknown> = {};
   if (options.awsBuildSize !== undefined || options.awsBuildCache !== undefined || options.awsPageCache !== undefined) {
     if (!p.awsRelease) throw new ValidationError("Choose an AWS destination.");

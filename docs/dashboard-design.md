@@ -1277,7 +1277,22 @@ Migration retries reuse the shared destination picker after a fresh scan, even w
 from an existing run. Keep loading, fetch errors and empty inventory distinct, and preserve
 the selected destination's validation and transfer review before enabling Migrate.
 
-Platform imports share three steps: Connect, Select services, and Review & import. Show
+Cloudflare and AWS share the **Import an existing project** entry point and the saved
+connection form. Let the user filter deployments by account, type and applicable region.
+Open an existing link directly. For a new link, show the same deployment details in review
+and on the linked project. Explain that refresh reads provider metadata and unlink removes
+the local project only. Offer **Manage deployment** for supported resources. Load live
+actions for one target, show the current setting and impact, and require explicit confirmation.
+Keep provider changes separate from creating a new Compose draft.
+
+For shared ECS clusters, start with an empty selection. Keep service search, bulk selection and
+resource assignments together. Let users adjust detected matches and inspect the selection with
+the shared topology viewer. Use the same service details in review and on a linked project.
+Offer **Convert to Compose** separately. Show the proposed task sizes, price estimate and settings
+to review before opening the private draft in the normal configuration wizard. Never imply that
+creating the draft moves traffic or copies a database.
+
+Railway and Vercel imports share the Connect, Select services and Review & import steps. Show
 one destination project when the source services share a compatible Git checkout. Environments
 with multiple repositories, branches or revisions create a project per service, connected privately
 on the same destination server. Show each destination name in review and the project count in its
