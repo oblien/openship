@@ -416,6 +416,10 @@ Automatic repair is optional; leave it off until you have reviewed those results
 
 ## Availability and troubleshooting
 
+OpenShip gets its matching daemon from the public `mindwire` npm package and
+checks its SHA-256 checksum before installation. Self-hosted installations
+can start the daemon with a cold cache using the installed package.
+
 - If **AI connections** says an agent is unavailable, install or update its native CLI
   on the selected host, then select **Refresh** in that dialog. OpenShip checks the
   required tool restrictions before making it available.
