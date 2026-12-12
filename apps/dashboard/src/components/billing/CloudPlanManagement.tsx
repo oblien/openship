@@ -25,6 +25,7 @@ import { BillingUsage } from "./BillingUsage";
 import { BillingTopups } from "./BillingTopups";
 import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
 import {
+  hasCheckoutStatus,
   isMonthlyCloudPlan,
   isNewCloudCustomer,
   subscriptionNeedsPayment,
@@ -86,7 +87,7 @@ function PlanContent({
   const billing = useScopedResource(load, 60_000);
   const state = billing.data;
   const pendingPurchase = pending.attentionCount > 0
-    ? pending.items.find((item) => item.kind === "subscription" && item.state !== "unavailable")
+    ? pending.items.find((item) => item.kind === "subscription" && hasCheckoutStatus(item))
     : undefined;
   const hasBillingHistory = state
     ? !isNewCloudCustomer(state)
@@ -123,7 +124,7 @@ function PlanContent({
       <PlanDetailTabs
         value={tab}
         href={href}
-        pending={pending.count}
+        pending={pending.attentionCount}
         extra={[
           { key: "activity", label: t.servers.detail.tabs.activity, icon: "clock" },
           { key: "topups", label: t.billing.tabs.topups, icon: "coins", hidden: !topups },
@@ -146,7 +147,7 @@ function PlanContent({
         />
       )}
       {(pending.attentionCount > 0 ||
-        subscriptionNeedsPayment(state?.subscription?.status ?? state?.status)) && (
+        subscriptionNeedsPayment(state?.subscription?.status ?? state?.status ?? server.subscriptionStatus)) && (
         <section
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-danger/10 p-4 text-sm text-danger"

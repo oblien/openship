@@ -1,9 +1,10 @@
 import { AppError } from "@repo/core";
+import { reportCaughtError } from "@repo/core/diagnostics";
 import { OperationError } from "@repo/contracts";
 import { isDeepStrictEqual } from "node:util";
 import { repos, type CloudWorkspace } from "@repo/db";
 import { getOblienBillingApi } from "../../lib/oblien-client";
-import { oblienCheckoutInputSchema, type OblienCheckout } from "../../lib/oblien-billing-api";
+import { oblienCheckoutInputSchema, type OblienBillingApi, type OblienCheckout } from "../../lib/oblien-billing-api";
 import { hasPendingSubscriptionChange } from "./billing-subscription";
 import { preserveCheckoutReturnUrls } from "./billing-return-url";
 
@@ -11,8 +12,26 @@ export function isExpiredCheckout(error: unknown): boolean {
   return error instanceof OperationError && error.details?.checkoutExpired === true;
 }
 
-export function isSettledWorkspaceCheckout(checkout: { status: string; fulfilled: boolean }): boolean {
+export type WorkspaceCheckout = Awaited<ReturnType<OblienBillingApi["getCheckout"]>>["checkout"];
+
+export function isSettledWorkspaceCheckout(checkout: WorkspaceCheckout): boolean {
   return checkout.status === "expired" || (checkout.status === "complete" && checkout.fulfilled);
+}
+
+/** Read-only checks never replay an intent. Missing or unavailable status
+ * keeps the receipt in recovery until the provider confirms settlement. */
+export async function readWorkspaceCheckoutStatus(
+  billing: OblienBillingApi,
+  namespace: string,
+  checkoutId?: string | null,
+) {
+  if (!checkoutId) return null;
+  try {
+    return (await billing.getCheckout(namespace, checkoutId)).checkout;
+  } catch (error) {
+    reportCaughtError(error, "platform/engine/modules/billing/workspace-checkout");
+    return null;
+  }
 }
 
 export function workspaceCheckoutRequest(owner: CloudWorkspace, intent: CloudWorkspace["pendingCheckouts"][number]) {
@@ -31,10 +50,8 @@ export async function assertNoOtherSubscriptionCheckout(organizationId: string, 
     for (const intent of owner.pendingCheckouts) {
       if (intent.request.kind !== "subscription") continue;
       const request = workspaceCheckoutRequest(owner, intent);
-      if (intent.checkoutId) {
-        const { checkout } = await billing.getCheckout(request.namespace, intent.checkoutId);
-        if (isSettledWorkspaceCheckout(checkout)) continue;
-      }
+      const checkout = await readWorkspaceCheckoutStatus(billing, request.namespace, intent.checkoutId);
+      if (checkout && isSettledWorkspaceCheckout(checkout)) continue;
       throw new AppError(
         "There is already an unfinished Cloud payment. Open Billing to review it before starting another purchase.",
         409,

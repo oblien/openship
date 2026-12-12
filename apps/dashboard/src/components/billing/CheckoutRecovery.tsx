@@ -17,6 +17,7 @@ import { useCloudResourceKey } from "@/context/CloudResourceContext";
 import { newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
 import { navigateToCheckout } from "@/lib/checkout-navigation";
 import { invalidatePayments } from "@/lib/billing-events";
+import { hasCheckoutStatus } from "@/lib/billing-presentation";
 import { ManagedServerActionFeedback } from "@/components/servers/managed/ManagedServerActionFeedback";
 import { useManagedServerActions } from "@/components/servers/managed/useManagedServerActions";
 import { useBillingScope } from "./BillingWorkspaceContext";
@@ -297,7 +298,7 @@ function CheckoutRow({
             {item.server.name}
           </Link>
         </div>
-        {item.state !== "unavailable" && (
+        {hasCheckoutStatus(item) && (
           <div className="shrink-0 text-end">
             <p className="text-lg font-semibold tabular-nums">
               <bdi>

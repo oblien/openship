@@ -17,13 +17,12 @@ import {
   createTrackedWorkspaceCheckout,
   isExpiredCheckout,
   isSettledWorkspaceCheckout,
+  readWorkspaceCheckoutStatus,
   workspaceCheckoutRequest,
+  type WorkspaceCheckout as Checkout,
 } from "./workspace-checkout";
 
 type Intent = CloudWorkspace["pendingCheckouts"][number];
-type Checkout = Awaited<
-  ReturnType<ReturnType<typeof getOblienBillingApi>["getCheckout"]>
->["checkout"];
 const identity = (owner: CloudWorkspace, intent: Intent) =>
   createHash("sha256")
     .update(JSON.stringify([owner.id, intent.request.idempotencyKey]))
@@ -79,12 +78,7 @@ export async function listCheckouts(ctx: ExecutionContext, input: BillingScopeIn
         3,
         async (intent): Promise<BillingPendingCheckout | null> => {
           const request = workspaceCheckoutRequest(owner, intent);
-          const checkout = intent.checkoutId
-            ? await billing
-                .getCheckout(owner.namespace!, intent.checkoutId)
-                .then((result) => result.checkout)
-                .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/billing/billing-checkout-recovery"); return null; })
-            : null;
+          const checkout = await readWorkspaceCheckoutStatus(billing, request.namespace, intent.checkoutId);
           if (checkout && isSettledWorkspaceCheckout(checkout)) return null;
           const canResume =
             !intent.cancellation && (!intent.checkoutId || Boolean(checkout && payable(checkout)));
