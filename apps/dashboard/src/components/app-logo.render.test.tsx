@@ -48,6 +48,17 @@ describe("shared app logo", () => {
   });
 
   it.each([
+    ["alertmanager", "prometheus"],
+    ["uptime-kuma", "uptimekuma"],
+    ["otel-collector", "opentelemetry"],
+    ["kafka", "apachekafka"],
+  ])("resolves the %s catalog slug to the %s brand mark", async (slug, mark) => {
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+    await act(async () => root.render(<AppLogo slug={slug} />));
+    expect(host.querySelector("img")?.getAttribute("src")).toBe(`https://cdn.simpleicons.org/${mark}`);
+  });
+
+  it.each([
     ["an https URL", "https://example.com/logo.png"],
     ["an image data URI", "data:image/svg+xml;base64,PHN2Zy8+"],
   ])("renders a custom logo given as %s (#1507)", async (_label, logo) => {
