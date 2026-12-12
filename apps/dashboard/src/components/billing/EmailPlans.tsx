@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import type { MailPricing } from "@repo/contracts/managed-mail";
 import Link from "next/link";
 import {
   MAIL_PRODUCTS,
@@ -15,6 +16,7 @@ import { getActiveOrganizationId } from "@/lib/api/client";
 import { mailDashboardHref } from "@/lib/billing-links";
 import { mailAccountProduct, mailPlanFacts, mailPlanLabel } from "./plan-presentation";
 import { useOptionalCloudPurchase } from "./CloudPurchaseContext";
+import { useCheckoutNavigation } from "./useCheckoutNavigation";
 import { useCloudPlans } from "./useCloudBilling";
 import {
   useScopedResource,
@@ -74,6 +76,7 @@ function EmailPlanCatalog({
   const account = useScopedResource(upgrading ? accountMailPlans : managedMailApi.summary);
   const catalog = useCloudPlans();
   const mutation = useScopedMutation();
+  const navigate = useCheckoutNavigation(mutation.setError);
   const setPurchaseBusy = useOptionalCloudPurchase()?.setBusy;
   const [selection, setMode] = useState<MailProduct>();
   const data = account.data;
@@ -153,15 +156,10 @@ function EmailPlanCatalog({
   const productName = (product?: MailProduct) =>
     (product && mail?.products?.[product]?.name) ??
     (product === "sending" ? c.apiTitle : c.mailboxesLabel);
-  const money = new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
+  const money = mailCurrency(locale);
   async function open(work: () => Promise<{ url: string }>) {
     const result = await mutation.execute(work);
-    if (result) window.location.assign(result.url);
+    if (result) navigate(result.url);
     else account.refresh();
   }
   return (
@@ -267,42 +265,15 @@ function EmailPlanCatalog({
               : target === "account" && data?.subscriptionPlan
                 ? data.subscriptionPlan.product === mode && data.subscriptionPlan.plan === tier.id
                 : subscribed && activeProduct === mode && data.plan === tier.id;
-            const facts = mailPlanFacts({
-              recipients: mailTierRecipients(tier, mode), domains: tier.domains,
-              mailboxes: mode === "mailboxes" ? tier.mailboxes : undefined,
-              storageGB: mode === "dedicated" ? baseStorage!.storageGB : sending ? undefined : tier.storageMB / 1024,
-            }, c, locale);
             return (
-              <PricingCard
+              <MailTierCard
                 key={tier.id}
-                name={tier.name}
-                icon={<Icon name={MAIL_PRODUCT_ICONS[mode]} className="size-5" />}
-                popularLabel={tier.popular ? t.billing.pricing.mostPopular : undefined}
-                selected={
-                  target
-                    ? current
-                    : tier.id === requestedPlan && mode === (requestedProduct ?? "mailboxes")
-                }
+                tier={tier}
+                mode={mode}
+                baseStorage={baseStorage}
+                sendingName={mail?.products.sending.name}
+                selected={target ? current : tier.id === requestedPlan && mode === (requestedProduct ?? "mailboxes")}
               >
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="text-2xl font-medium tracking-tight tabular-nums">
-                    {money.format(mailTierPrice(tier, mode, baseStorage) / 100)}
-                  </span>
-                  <span className="text-sm font-medium text-muted-foreground">{c.perMonth}</span>
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {mode === "dedicated" && baseStorage ? (
-                    <>
-                      {money.format(baseStorage.vmMonthlyCents / 100)} VM ·{" "}
-                      {money.format(tier.sendingMonthlyCents / 100)} {mail?.products.sending.name}
-                    </>
-                  ) : (
-                    t.billing.subscription.billedMonthly
-                  )}
-                </p>
-                <p className="mb-4 mt-2 min-h-10 text-sm leading-5 text-muted-foreground">
-                  {tier.description}
-                </p>
                 <Button
                   className="w-full"
                   variant={tier.popular ? "default" : "secondary"}
@@ -333,26 +304,7 @@ function EmailPlanCatalog({
                       : interpolate(c.choosePlan, { plan: tier.name })}
                   {!current && <Icon name="arrow-right" className="size-3.5 rtl:rotate-180" />}
                 </Button>
-                <dl className="mt-5 space-y-2 border-t border-border/60 pt-4 text-sm">
-                  {facts.map(([label, value]) => (
-                    <div key={label} className="flex justify-between gap-3">
-                      <dt className="flex items-start gap-2 text-muted-foreground">
-                        <Icon
-                          name="check"
-                          aria-hidden="true"
-                          className="mt-0.5 size-4 shrink-0 text-foreground"
-                        />
-                        {label}
-                      </dt>
-                      <dd className="tabular-nums">{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <p className="mt-4 flex items-start gap-2 text-sm">
-                  <Icon name="check" aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                  {sending ? c.domainKeys : c.relayIncluded}
-                </p>
-              </PricingCard>
+              </MailTierCard>
             );
           })}
         </TierCards>
@@ -472,5 +424,81 @@ function EmailPlanCatalog({
         </Modal>
       )}
     </section>
+  );
+}
+
+function mailCurrency(locale: string) {
+  return new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+export function MailTierCard({ tier, mode, baseStorage, sendingName, selected, children }: {
+  tier: MailPricing["tiers"][number];
+  mode: MailProduct;
+  baseStorage?: MailPricing["dedicatedStorage"][number];
+  sendingName?: string;
+  selected?: boolean;
+  children: ReactNode;
+}) {
+  const { t, locale } = useI18n();
+  const c = t.emails.cloudClient;
+  const sending = mode === "sending";
+  const money = mailCurrency(locale);
+  const facts = mailPlanFacts({
+    recipients: mailTierRecipients(tier, mode), domains: tier.domains,
+    mailboxes: mode === "mailboxes" ? tier.mailboxes : undefined,
+    storageGB: mode === "dedicated" ? baseStorage?.storageGB : sending ? undefined : tier.storageMB / 1024,
+  }, c, locale);
+  return (
+    <PricingCard
+      name={tier.name}
+      icon={<Icon name={MAIL_PRODUCT_ICONS[mode]} className="size-5" />}
+      popularLabel={tier.popular ? t.billing.pricing.mostPopular : undefined}
+      selected={selected}
+    >
+      <div className="flex flex-wrap items-baseline gap-2">
+        <span className="text-2xl font-medium tracking-tight tabular-nums">
+          {money.format(mailTierPrice(tier, mode, baseStorage) / 100)}
+        </span>
+        <span className="text-sm font-medium text-muted-foreground">{c.perMonth}</span>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {mode === "dedicated" && baseStorage ? (
+          <>
+            {money.format(baseStorage.vmMonthlyCents / 100)} VM ·{" "}
+            {money.format(tier.sendingMonthlyCents / 100)} {sendingName}
+          </>
+        ) : (
+          t.billing.subscription.billedMonthly
+        )}
+      </p>
+      <p className="mb-4 mt-2 min-h-10 text-sm leading-5 text-muted-foreground">
+        {tier.description}
+      </p>
+      {children}
+      <dl className="mt-5 space-y-2 border-t border-border/60 pt-4 text-sm">
+        {facts.map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-3">
+            <dt className="flex items-start gap-2 text-muted-foreground">
+              <Icon
+                name="check"
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-foreground"
+              />
+              {label}
+            </dt>
+            <dd className="tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-4 flex items-start gap-2 text-sm">
+        <Icon name="check" aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+        {sending ? c.domainKeys : c.relayIncluded}
+      </p>
+    </PricingCard>
   );
 }

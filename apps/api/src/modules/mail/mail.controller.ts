@@ -1,4 +1,6 @@
 import { observedAllSettled, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { Value } from "@sinclair/typebox/value";
+import { ManagedSetupRelayInput } from "@repo/contracts/managed-mail";
 import { refreshMailCertificate } from "@repo/platform/engine/modules/mail/mail-certificate.service";
 /**
  * Mail setup controller - HTTP endpoints for the iRedMail setup wizard.
@@ -700,7 +702,7 @@ function validateSetupConfig(config: IRedMailConfig | undefined): string | null 
 /**
  * POST /mail/setup - start (or resume) the mail setup wizard.
  *
- * Body: { serverId, domain, startStep?, config?, outboundDelivery?: "direct" | "relay" }
+ * Body: { serverId, domain, startStep?, config?, outboundDelivery?: "direct" | "relay", managedRelay? }
  *
  * Returns an SSE stream with events:
  *   - step_start    { stepId, key, label }
@@ -723,7 +725,9 @@ export async function startSetup(c: Context) {
   const outboundDelivery = body.outboundDelivery ?? "direct";
   if (outboundDelivery !== "direct" && outboundDelivery !== "relay")
     return c.json({ error: "Invalid outbound delivery mode" }, 400);
-
+  const managedRelay: unknown = body.managedRelay;
+  if (managedRelay !== undefined && (outboundDelivery !== "relay" || !Value.Check(ManagedSetupRelayInput, managedRelay)))
+    return c.json({ error: "Invalid managed sending selection" }, 400);
 
   if (!serverId) {
     return c.json({ error: "serverId is required" }, 400);
@@ -753,6 +757,12 @@ export async function startSetup(c: Context) {
   // the caller's org — this is full root-level reach into the box.
   if (!(await isServerInOrg(ctx, serverId))) {
     return c.json({ error: "Server not found" }, 404);
+  }
+
+  let installRelay: (() => Promise<{ configured: boolean }>) | undefined;
+  if (managedRelay) {
+    const { prepareSetupRelay } = await import("../managed-mail/connect-sending");
+    installRelay = await prepareSetupRelay(c, serverId, domain, managedRelay);
   }
 
   if (active) {
@@ -1126,10 +1136,23 @@ export async function startSetup(c: Context) {
         });
       }
 
+      // The setup request owns the relay install, including when the browser
+      // disconnects before it can receive the completion event.
+      let relayConfigured: boolean | undefined;
+      if (installRelay) {
+        try {
+          relayConfigured = (await installRelay()).configured;
+        } catch {
+          // Never forward Cloud response details or a credential into setup logs.
+          observeCaughtError(new Error("Managed relay installation failed"), "api/modules/mail/mail.controller");
+          relayConfigured = false;
+        }
+      }
       await stream.writeSSE({
         event: "complete",
         data: JSON.stringify({
           success: true,
+          relayConfigured,
           domain,
           mailDomain: mailHostname(domain),
           finishedAt: Date.parse(finishedAt),

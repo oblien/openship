@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "OpenShip’e dön",
+    "browser": "Bu sekme açık kalırsa planınızı kontrol etmek ve devam etmek için ilk sekmeye dönün.",
+    "desktop": "Planınızı kontrol etmek ve devam etmek için OpenShip Desktop’a dönün."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "Yayına hazır mısınız?",

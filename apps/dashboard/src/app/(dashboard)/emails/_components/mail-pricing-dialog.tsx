@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
 import { Icon } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,11 @@ export function MailPricingDialog({
   const titleId = useId();
   const dismiss = () => { if (!busy) onClose(); };
   const { dialog, onKeyDown } = useDialogFocus(dismiss);
+
+  // Switching between plan cards and checkout can remove the focused button.
+  useEffect(() => {
+    if (document.activeElement === document.body) dialog.current?.focus({ preventScroll: true });
+  });
 
   return (
     <Modal isOpen onClose={dismiss} closable={!busy} showCloseButton={false} width={width} maxWidth="100%">

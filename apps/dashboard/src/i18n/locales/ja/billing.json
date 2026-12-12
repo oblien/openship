@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "OpenShip に戻る",
+    "browser": "このタブが閉じない場合は、元のタブに戻ってプランを確認し、続行してください。",
+    "desktop": "OpenShip Desktop に戻ってプランを確認し、続行してください。"
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "公開の準備はできましたか？",

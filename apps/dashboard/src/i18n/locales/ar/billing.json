@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "العودة إلى OpenShip",
+    "browser": "إذا بقيت هذه الصفحة مفتوحة، عُد إلى علامة التبويب الأصلية للتحقق من خطتك والمتابعة.",
+    "desktop": "عُد إلى OpenShip Desktop للتحقق من خطتك والمتابعة."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "جاهز للانطلاق؟",

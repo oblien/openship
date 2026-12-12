@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "Retour à OpenShip",
+    "browser": "Si cet onglet reste ouvert, revenez à l’onglet d’origine pour vérifier votre offre et continuer.",
+    "desktop": "Revenez à OpenShip Desktop pour vérifier votre offre et continuer."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "Prêt à lancer ?",

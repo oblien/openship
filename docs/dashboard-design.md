@@ -853,6 +853,11 @@ check retryable before starting the move.
   fee. Use existing theme fills, selected checkmarks and controls, with no new product switch.
   Show the infrastructure summary once an allowance is active; an unpaid first visit does
   not need an empty server-usage card. Adapt comparison columns to the available container.
+- Return Cloud, Manage and Mail subscribers to the purchased service in the original
+  workspace. When checkout starts inside a form, open a separate tab and leave the
+  form in place. Desktop offers a fixed link back to the app. Keep credentials and
+  form data out of return links. Refresh the signed-in workspace on return and wait
+  for its confirmed subscription before continuing.
 - Add Server reuses Billing's Manage purchase component inline when a Cloud workspace has
   no active allowance or all its slots are used. Share pricing, payment recovery and
   subscription changes; do not send users elsewhere just to start checkout. Keep the
@@ -1250,6 +1255,16 @@ beside Monthly sending. The Sending tab shows those details inline.
 Keep **Extra recipients** and the plan upgrade action compact beside the sending allowance.
 Each opens the mail pricing dialog. Show one-time pack prices and expiry before checkout.
 Use a single row of pricing cards on wide screens and wrap the cards as space narrows.
+
+In self-hosted Mail Server Setup, default to **OpenShip managed sending**. **Continue** opens the
+Sending API tier cards in the mail pricing dialog. Keep the form open during checkout and offer
+existing sending plans before asking for payment. Select the new plan once the linked workspace
+confirms the matching Sending API subscription. Below the pricing cards, explain who manages
+sending IP reputation and when the installer creates a domain-specific key. Keep domain setup
+and installation user-initiated. Show the reverse DNS prompt only for direct delivery.
+Use filled inputs without borders and a compact server summary with the next action on the right.
+Stack the summary below the form on narrow screens. Show provider credentials only for **Custom SMTP**.
+Keep **Direct delivery** available without linking a Cloud account.
 
 Use three product cards in Billing and on the public pricing pages. Shared mailboxes, dedicated
 mail servers and the Sending API use the compute pricing-card layout and the catalog’s popular tier.

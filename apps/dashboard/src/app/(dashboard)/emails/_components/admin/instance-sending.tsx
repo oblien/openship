@@ -4,9 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
 import { CustomSelect } from "@/components/ui/CustomSelect";
-import { mailPlanLabel } from "@/components/billing/plan-presentation";
 import { MailPlanScope } from "../mail-sending-context";
-import { mailPlanChoices } from "../cloud-mail-plans";
+import { sendingPlanOptions } from "../cloud-mail-plans";
 import { useCallback, useState } from "react";
 import { emailPlansHref } from "@repo/core/managed-mail";
 import { Icon } from "@repo/ui/icons";
@@ -115,18 +114,7 @@ function LinkedSending({
       </div>
     );
   if (!account.data) return <ConnectionSkeleton />;
-  const allowance = account.data.sendingAllowance ?? account.data.limits?.recipients;
-  const plans = mailPlanChoices(account.data);
-  const accountId = account.data.accountPlans?.mailboxServiceId;
-  const options = plans.filter(plan => plan.product === "dedicated" && plan.state !== "payment" && (!plan.serviceId || plan.serviceId !== accountId)).map(plan => ({
-    value: plan.serviceId ?? "reservation",
-    label: [copy.dedicatedTitle, mailPlanLabel(plan.tier, copy.included), plan.hostname ||
-      (plans.filter(other => other.product === "dedicated" && other.tier === plan.tier).length > 1 ? plan.serviceId : undefined)].filter(Boolean).join(" · "),
-  }));
-  if (account.data.plan || allowance) {
-    const title = account.data.defaultProduct === "sending" ? copy.apiTitle : copy.sharedTitle;
-    options.unshift({ value: "account", label: title + " · " + mailPlanLabel(account.data.plan, copy.included) });
-  }
+  const options = sendingPlanOptions(account.data, copy);
   if (!options.length)
     return (
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card p-5">

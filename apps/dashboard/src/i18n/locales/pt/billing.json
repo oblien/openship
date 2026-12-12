@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "Voltar ao OpenShip",
+    "browser": "Se este separador continuar aberto, volte ao separador original para verificar o seu plano e continuar.",
+    "desktop": "Volte ao OpenShip Desktop para verificar o seu plano e continuar."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "Pronto para lançar?",

@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "Zurück zu OpenShip",
+    "browser": "Falls dieser Tab offen bleibt, wechsle zum ursprünglichen Tab, um deinen Tarif zu prüfen und fortzufahren.",
+    "desktop": "Kehre zu OpenShip Desktop zurück, um deinen Tarif zu prüfen und fortzufahren."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "Bereit zum Start?",

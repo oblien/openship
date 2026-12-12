@@ -216,6 +216,16 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     h.paid = false;
     expect(await getManagement(ctx)).toMatchObject({ active: false, support: null });
   });
+  it("keeps embedded Manage checkout separate from access to the connection form", async () => {
+    const ctx = await fixture();
+    await purchaseManagement(ctx, { servers: 2, idempotencyKey: "embedded-manage-plan", returnMode: "tab" });
+    const request = [...h.checkouts.values()][0]!.request;
+    const back = new URL(request.successUrl!);
+    expect(back.pathname).toBe("/cloud-billing/return");
+    expect(back.search).toBe("");
+    expect(request.cancelUrl).toBe(back.href);
+    expect(await getManagement(ctx)).toMatchObject({ active: false, pendingCheckout: true });
+  });
   it("releases a definitively refused fresh checkout so a later purchase can proceed", async () => {
     const ctx = await fixture();
     h.provider.createCheckout.mockRejectedValueOnce(
@@ -267,7 +277,7 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     });
     const native = await ship.scope({ identity: "verified", organizationId: actor.orgId });
     expect(await remote.billing.getManagement()).toEqual(await native.billing.getManagement());
-    for (const override of [{ plan: "admin" }, { monthlyCents: 1 }, { supportMonthlyCents: 0 }, { namespace: managementNamespace("other-org") }]) {
+    for (const override of [{ returnMode: "https://outside.test" }, { returnUrl: "https://outside.test" }, { plan: "admin" }, { monthlyCents: 1 }, { supportMonthlyCents: 0 }, { namespace: managementNamespace("other-org") }]) {
       const rejected = await app.request("/api/billing/manage/checkout", { method: "POST",
         headers: { Authorization: `Bearer ${actor.token}`, "X-Organization-Id": actor.orgId, "Content-Type": "application/json" },
         body: JSON.stringify({ servers: 2, plan: "priority", idempotencyKey: "invalid-support-checkout-key", ...override }) });
