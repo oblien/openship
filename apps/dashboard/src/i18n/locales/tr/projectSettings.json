@@ -912,6 +912,8 @@
     "delete": "Projeyi Sil"
   },
   "deletion": {
+    "expiredCloudPlan": "Cloud planınız sona erdi ve sunucu durduruldu. Bu ortamı silmeyi tamamlamak için planı yenileyin. Ödeme yapmadan önce fiyatı ve yenileme koşullarını inceleyin. Ortamı sildikten sonra abonelik etkin kalır.",
+    "reviewCloudPlan": "Cloud planını incele",
     "title": "Projeyi sil",
     "cannotUndo": "Bu işlem geri alınamaz.",
     "aboutToPrefix": "Şunu silmek üzeresiniz: ",

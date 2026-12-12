@@ -862,6 +862,8 @@
     "delete": "Projekt löschen"
   },
   "deletion": {
+    "expiredCloudPlan": "Dein Cloud-Tarif ist abgelaufen und der Server wurde gestoppt. Verlängere den Tarif, um diese Umgebung zu löschen. Prüfe vor der Zahlung den Preis und die Verlängerungsbedingungen. Das Abonnement bleibt nach dem Löschen der Umgebung aktiv.",
+    "reviewCloudPlan": "Cloud-Tarif prüfen",
     "title": "Projekt löschen",
     "cannotUndo": "Diese Aktion kann nicht rückgängig gemacht werden.",
     "aboutToPrefix": "Sie sind dabei, ",
