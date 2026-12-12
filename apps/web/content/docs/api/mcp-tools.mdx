@@ -1054,7 +1054,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/notices` | Operator status-notice push — internalAuth shared token |
 | `DELETE /api/notices/:id` | Operator status-notice deactivate — internalAuth shared token |
 | `GET /api/notices/all` | Operator notice listing (incl. inactive) — internalAuth shared token |
-| `GET /api/notifications/x/callback` | X OAuth client callback; single-use, expiring state bound to the channel row and PKCE are checked before tokens are stored |
+| `GET /api/notifications/x/callback` | Browser redirect from X requiring the channel owner’s OpenShip session. |
 | `POST /api/permissions/create-team-org` | Membership, invitations and grants change account authority. Manage these in Settings → Team; MCP may inspect access but cannot mint or widen its own permissions. |
 | `POST /api/permissions/grants` | Membership, invitations and grants change account authority. Manage these in Settings → Team; MCP may inspect access but cannot mint or widen its own permissions. |
 | `PUT /api/permissions/grants` | Membership, invitations and grants change account authority. Manage these in Settings → Team; MCP may inspect access but cannot mint or widen its own permissions. |

@@ -161,20 +161,19 @@ The `config` shape depends on `kind`:
 <Callout title="Connecting an X account" type="info">
   An `x` channel is created with an empty `config`; tokens never come from the request. Call
   `ship.notifications.authorizeX(channelId)` (`POST /api/notifications/channels/:id/x/authorize`)
-  and open the returned `authorizeUrl`. After the user approves, X redirects to
-  `/api/notifications/x/callback`, which checks the single-use, ten-minute state and the PKCE
+  and open the returned `authorizeUrl` in a browser signed in to OpenShip as the channel owner. After approval, X redirects to
+  `/api/notifications/x/callback`, which checks the owner, the single-use, ten-minute state and the PKCE
   verifier, stores the tokens encrypted and returns to Settings → Notifications. Responses report
-  `connected`, `username` and `accountId` only. Send a test to verify the channel.
+  the connection status and account identity. Send a test to verify the channel.
 
   The operator registers an X app with OAuth 2.0 enabled, read and write permission, and the
   callback URL `<public API URL>/api/notifications/x/callback`, then sets `X_CLIENT_ID` (and
   `X_CLIENT_SECRET` for a confidential "Web App" client). Posts are **public**: an X post carries
-  the headline, a short message, the project/service and its link, never error text, log
-  excerpts, commit SHAs or resource ids. X is never an organization default destination.
+  the event title and description, project and service names, and the site origin. Private messages, URL paths, query strings and log excerpts stay out of the post. X is never an organization default destination.
 </Callout>
 
 New channels start `enabled: true`. An `in_app` channel is `verified` immediately; every other kind starts
-unverified and must be verified (via a test send) before it will deliver — flip `verified` with `PATCH`.
+unverified. A successful test delivery verifies the channel. Only the server can set `verified`.
 
 ## Update a channel
 
@@ -377,6 +376,6 @@ means there are no older visible deliveries, or the cursor was removed by retent
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Complete X account consent after validating single-use state and PKCE. | HTTP only | `GET /api/notifications/x/callback`<br />`Handler authentication` · Desktop, self-hosted, Cloud |
+| Complete X account consent as the signed-in channel owner with single-use state and PKCE. | HTTP only | `GET /api/notifications/x/callback`<br />`notifications:write` · Desktop, self-hosted, Cloud |
 
 {/* api-operations:end */}

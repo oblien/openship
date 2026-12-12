@@ -31,7 +31,7 @@ r.post("/channels", { tag: "notifications:write", auditHandledByOperation: true,
 r.patch("/channels/:id", { tag: "notifications:write", auditHandledByOperation: true, body: UpdateChannelBody, mcp: { description: "Update a notification channel." } }, ctrl.updateChannel);
 r.post("/channels/:id/test", { tag: "notifications:write", auditHandledByOperation: true, mcp: { description: "Send a test delivery to a channel; marks it verified on success." } }, ctrl.testChannel);
 r.post("/channels/:id/x/authorize", { tag: "notifications:write", auditHandledByOperation: true, mcp: { description: "Start connecting an X account to an X notification channel; returns the X consent URL for the user to open." } }, ctrl.authorizeXChannel);
-r.public("get", "/x/callback", { reason: "X OAuth client callback; single-use, expiring state bound to the channel row and PKCE are checked before tokens are stored" }, ctrl.xCallback);
+r.get("/x/callback", { tag: "notifications:write", mcpExcluded: "Browser redirect from X requiring the channel owner’s OpenShip session." }, ctrl.xCallback);
 r.delete("/channels/:id", { tag: "notifications:write", auditHandledByOperation: true, mcp: { description: "Delete a notification channel." } }, ctrl.deleteChannel);
 
 // ── Subscriptions (per-user × org)

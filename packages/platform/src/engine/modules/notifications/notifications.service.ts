@@ -35,6 +35,7 @@ import {
   createXAuthorization,
   exchangeXCode,
   fetchXAccount,
+  xChannelLock,
   xOAuthConfigured,
   xStateMatches,
   type XChannelConfig,
@@ -96,6 +97,7 @@ export async function createChannel(ctx: ExecutionContext, body: Static<typeof C
     throw new ValidationError("label is required");
   }
 
+  if (body.kind === "x") requireXOAuth();
   const config = sanitizeChannelConfig(body.kind, body.config);
   if (!config.ok) throw new ValidationError(config.error);
 
@@ -141,7 +143,8 @@ export async function updateChannel(ctx: ExecutionContext, id: string, body: Sta
   // bypassing the dispatcher's enabled&&verified gate.
 
   let revealSecret: string | undefined;
-  if (body.config) {
+  // OAuth grants are server-managed. A label edit must never write a stale token or pending state.
+  if (body.config && existing.kind !== "x") {
     const config = sanitizeChannelConfig(
       existing.kind,
       body.config,
@@ -151,9 +154,8 @@ export async function updateChannel(ctx: ExecutionContext, id: string, body: Sta
     updates.config = config.value;
     revealSecret = config.revealSecret;
     // Config change re-requires verification (the user might have
-    // pointed it at a different webhook URL or email). An X channel's config
-    // only changes through the OAuth callback, so a PATCH carries it forward.
-    if (existing.kind !== "in_app" && existing.kind !== "x") updates.verified = false;
+    // pointed it at a different webhook URL or email).
+    if (existing.kind !== "in_app") updates.verified = false;
   }
 
   const before = { label: existing.label, enabled: existing.enabled, verified: existing.verified };
@@ -211,17 +213,25 @@ export async function testChannel(ctx: ExecutionContext, id: string) {
 /**
  * POST /channels/:id/x/authorize — start "Connect X" for an X channel the
  * caller owns. Returns the X consent URL; the browser comes back through the
- * public callback below. Existing tokens stay in place until the new grant
+ * authenticated callback below. Existing tokens stay in place until the new grant
  * succeeds, so a cancelled reconnect leaves the channel working.
  */
-export async function authorizeXChannel(ctx: ExecutionContext, id: string) {
+export function authorizeXChannel(ctx: ExecutionContext, id: string) {
+  return xChannelLock(id).run(() => startXAuthorization(ctx, id));
+}
+
+function requireXOAuth() {
+  if (!xOAuthConfigured()) {
+    throw new ValidationError("X is not configured on this OpenShip instance. Set X_CLIENT_ID to enable it");
+  }
+}
+
+async function startXAuthorization(ctx: ExecutionContext, id: string) {
   const channel = await repos.notificationChannel.findById(id);
   if (!channel || channel.userId !== ctx.userId || channel.kind !== "x") {
     throw new NotFoundError("Channel", id);
   }
-  if (!xOAuthConfigured()) {
-    throw new ValidationError("X is not configured on this OpenShip instance. Set X_CLIENT_ID to enable it");
-  }
+  requireXOAuth();
   const auth = createXAuthorization(channel.id);
   const config: XChannelConfig = {
     ...(channel.config as XChannelConfig),
@@ -242,47 +252,51 @@ export async function authorizeXChannel(ctx: ExecutionContext, id: string) {
 }
 
 /**
- * GET /api/notifications/x/callback (public) — finish "Connect X". The state
+ * GET /api/notifications/x/callback — require the signed-in channel owner. The state
  * is single-use, expires after ten minutes and is bound to the channel row it
  * was issued for. Returns the dashboard URL to redirect the browser to; the
  * `x` query parameter tells the settings page what happened.
  */
-export async function finishXAuthorization(state: string, code?: string, error?: string): Promise<string> {
+export async function finishXAuthorization(ctx: ExecutionContext, state: string, code?: string, error?: string): Promise<string> {
   const back = (result: "connected" | "cancelled" | "expired" | "failed") =>
     `${resolveDashboardPublicUrl()}/settings?tab=notifications&x=${result}`;
   const channelId = channelIdFromXState(state);
-  const channel = channelId ? await repos.notificationChannel.findById(channelId) : undefined;
-  const cfg = channel?.config as XChannelConfig | undefined;
-  if (!channel || channel.kind !== "x" || !cfg || !xStateMatches(state, cfg.pendingAuth)) return back("expired");
+  if (!channelId) return back("expired");
+  return xChannelLock(channelId).run(async () => {
+    const channel = await repos.notificationChannel.findById(channelId);
+    if (!channel || channel.userId !== ctx.userId || channel.kind !== "x") return back("expired");
+    const cfg = channel.config as XChannelConfig;
+    if (!cfg.pendingAuth || !xStateMatches(state, cfg.pendingAuth)) return back("expired");
 
-  // Consume the state before talking to X so a replayed callback cannot reuse it.
-  const { pendingAuth, ...rest } = cfg;
-  const consumed = await repos.notificationChannel.replaceConfigIfUnchanged(channel, rest as Record<string, unknown>);
-  if (!consumed) return back("expired");
-  if (error || !code) return back("cancelled");
+    // Consume the state before talking to X so a replayed callback cannot reuse it.
+    const { pendingAuth, ...rest } = cfg;
+    const consumed = await repos.notificationChannel.replaceConfigIfUnchanged(channel, rest as Record<string, unknown>);
+    if (!consumed) return back("expired");
+    if (error || !code) return back("cancelled");
 
-  try {
-    const tokens = await exchangeXCode(code, decrypt(pendingAuth!.verifier));
-    if (!tokens.refreshToken) throw new Error("X returned no refresh token (offline.access missing)");
-    const account = await fetchXAccount(tokens.accessToken);
-    const next: XChannelConfig = {
-      accessToken: encrypt(tokens.accessToken),
-      refreshToken: encrypt(tokens.refreshToken),
-      expiresAt: new Date(Date.now() + tokens.expiresInSeconds * 1000).toISOString(),
-      accountId: account.id,
-      username: account.username,
-    };
-    // A new account (or a reconnect) must pass a test post before deliveries flow.
-    const saved = await repos.notificationChannel.replaceConfigIfUnchanged(
-      consumed,
-      next as Record<string, unknown>,
-      { verified: false },
-    );
-    return back(saved ? "connected" : "expired");
-  } catch (err) {
-    observeCaughtError(err, "platform/engine/modules/notifications/notifications.service");
-    return back("failed");
-  }
+    try {
+      const tokens = await exchangeXCode(code, decrypt(pendingAuth.verifier));
+      if (!tokens.refreshToken) throw new Error("X returned no refresh token (offline.access missing)");
+      const account = await fetchXAccount(tokens.accessToken);
+      const next: XChannelConfig = {
+        accessToken: encrypt(tokens.accessToken),
+        refreshToken: encrypt(tokens.refreshToken),
+        expiresAt: new Date(Date.now() + tokens.expiresInSeconds * 1000).toISOString(),
+        accountId: account.id,
+        username: account.username,
+      };
+      // A new account (or a reconnect) must pass a test post before deliveries flow.
+      const saved = await repos.notificationChannel.replaceConfigIfUnchanged(
+        consumed,
+        next as Record<string, unknown>,
+        { verified: false },
+      );
+      return back(saved ? "connected" : "expired");
+    } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/notifications/notifications.service");
+      return back("failed");
+    }
+  });
 }
 
 /** DELETE /channels/:id — remove a channel the caller owns. */
@@ -586,9 +600,8 @@ function sanitizeChannelConfig(
       return { ok: true, value: out };
     }
     case "x": {
-      // Tokens arrive only through the OAuth callback; a client can never set
-      // them. Creation starts empty, edits carry the stored config forward.
-      return { ok: true, value: existing ?? {} };
+      // Only the OAuth callback may attach tokens.
+      return { ok: true, value: {} };
     }
     default:
       return { ok: false, error: `Unsupported channel kind: ${kind}` };

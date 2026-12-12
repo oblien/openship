@@ -4997,7 +4997,7 @@
     "GET /api/notifications/x/callback": {
       "page": "notifications",
       "availability": "Desktop, self-hosted, Cloud",
-      "description": "Complete X account consent after validating single-use state and PKCE."
+      "description": "Complete X account consent as the signed-in channel owner with single-use state and PKCE."
     },
     "POST /api/assistant/disable": {
       "page": "assistant",

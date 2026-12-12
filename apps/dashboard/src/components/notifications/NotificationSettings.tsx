@@ -440,11 +440,11 @@ function ChannelsCard({
       expired: [n.xExpired, "error"],
       failed: [n.xFailed, "error"],
     };
-    const [message, kind] = outcome[xResult] ?? outcome.failed!;
+    const [message, kind] = Object.hasOwn(outcome, xResult) ? outcome[xResult]! : outcome.failed!;
     showToast(message, kind, t.settings.common.toast.notifications);
     const url = new URL(window.location.href);
     url.searchParams.delete("x");
-    window.history.replaceState({}, "", url.toString());
+    window.history.replaceState(window.history.state, "", url.toString());
     void onChange();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [xResult]);

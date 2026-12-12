@@ -78,6 +78,11 @@ describe("X OAuth authorization", () => {
     expect(x.xStateMatches(state, undefined)).toBe(false);
   });
 
+  it("keeps malformed token responses out of error messages", async () => {
+    h.safeFetch.mockResolvedValueOnce(new Response("private-token", { status: 200 }));
+    await expect(x.refreshXTokens("refresh")).rejects.toThrow(/^X returned invalid JSON$/);
+  });
+
   it("rejects malformed state values", () => {
     expect(x.channelIdFromXState("")).toBeNull();
     expect(x.channelIdFromXState("nodot")).toBeNull();
@@ -171,7 +176,8 @@ describe("X post text", () => {
     const text = buildXPost(delivery({
       projectName: "shop",
       serviceName: "api",
-      url: "https://shop.example.com/deployments/1",
+      url: "https://shop.example.com/deployments/proj_secret?token=secret#private",
+      message: "Private incident details",
       errorMessage: "DATABASE_URL=postgres://user:pw@db/prod refused",
       logExcerpt: "stack trace with secrets",
       commitSha: "abcdef1234567890",
@@ -179,7 +185,8 @@ describe("X post text", () => {
       resourceId: "proj_secret",
     }));
     expect(text).toContain("shop / api");
-    expect(text.endsWith("https://shop.example.com/deployments/1")).toBe(true);
+    expect(text.endsWith("https://shop.example.com")).toBe(true);
+    expect(text).not.toMatch(/secret|Private incident|#private/);
     expect(text).not.toContain("postgres://");
     expect(text).not.toContain("stack trace");
     expect(text).not.toContain("abcdef12");

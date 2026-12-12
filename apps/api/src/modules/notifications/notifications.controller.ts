@@ -21,7 +21,9 @@ export async function authorizeXChannel(c: Context) { return c.json(await operat
 export async function xCallback(c: Context) {
   c.header("Cache-Control", "no-store");
   c.header("Referrer-Policy", "no-referrer");
-  return c.redirect(await finishXAuthorization(c.req.query("state") ?? "", c.req.query("code"), c.req.query("error")), 302);
+  return c.redirect(await finishXAuthorization(
+    operationContext(c), c.req.query("state") ?? "", c.req.query("code"), c.req.query("error"),
+  ), 302);
 }
 export async function testChannel(c: Context) {
   const result = await operationData(c, notifications().testChannel(operationContext(c), param(c, "id")));

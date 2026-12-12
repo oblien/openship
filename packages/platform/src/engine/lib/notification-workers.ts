@@ -30,9 +30,9 @@ import { findCategory, headlineForEventType } from "@repo/platform/engine/lib/no
 import { env } from "@repo/platform/engine/config/env";
 import { safeFetch } from "@repo/platform/engine/lib/safe-fetch";
 import { trackBackgroundWork } from "./background-work";
-import { createProvisionLock } from "@repo/platform/engine/lib/provision-lock";
 import {
   buildXPostText,
+  xChannelLock,
   postToX,
   refreshXTokens,
   X_REFRESH_SKEW_MS,
@@ -591,13 +591,15 @@ async function sendTelegram(
 export function buildXPost(delivery: NotificationDelivery): string {
   const { title, description, message } = notificationContent(delivery);
   const payload = (delivery.payload ?? {}) as Record<string, unknown>;
+  // Delivery messages and deep links can contain incident details, IDs or signed URLs.
+  const url = typeof payload.url === "string" && URL.canParse(payload.url) ? new URL(payload.url) : undefined;
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
   return buildXPostText({
     title,
-    message: message ?? description,
+    message: delivery.category === "test" ? message : description,
     project: str(payload.projectName),
     service: str(payload.serviceName),
-    url: str(payload.url),
+    url: url && (url.protocol === "https:" || url.protocol === "http:") ? url.origin : undefined,
   });
 }
 
@@ -626,11 +628,14 @@ async function xAccessToken(channel: NotificationChannel): Promise<string> {
     !!cfg.expiresAt && Date.parse(cfg.expiresAt) - Date.now() > X_REFRESH_SKEW_MS;
   if (fresh(current)) return decrypt(current.accessToken);
 
-  return createProvisionLock(`notification-x:${channel.id}`).run(async () => {
+  return xChannelLock(channel.id).run(async () => {
     const row = await repos.notificationChannel.findById(channel.id);
     const cfg = row?.config as XChannelConfig | undefined;
     if (!row || !cfg?.accessToken || !cfg.refreshToken) {
       throw new PermanentNotificationError("X channel is not connected to an account");
+    }
+    if (cfg.accountId !== current.accountId || (channel.verified && (!row.verified || !row.enabled))) {
+      throw new PermanentNotificationError("X channel changed before delivery");
     }
     if (fresh(cfg)) {
       channel.config = row.config;

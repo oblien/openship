@@ -19,9 +19,10 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createProvisionLock } from "./provision-lock";
 import { env } from "@repo/platform/engine/config/env";
 import { resolveApiPublicUrl } from "@repo/platform/engine/lib/public-url";
-import { safeFetch } from "@repo/platform/engine/lib/safe-fetch";
+import { safeFetch, type SafeFetchResponse } from "@repo/platform/engine/lib/safe-fetch";
 
 export const X_AUTHORIZE_URL = "https://x.com/i/oauth2/authorize";
 export const X_TOKEN_URL = "https://api.x.com/2/oauth2/token";
@@ -66,6 +67,9 @@ export class XProviderError extends Error {
   }
 }
 
+// Authorization and refresh both mutate the same rotating grant.
+export const xChannelLock = (id: string) => createProvisionLock(`notification-x:${id}`);
+
 export function xOAuthConfigured(): boolean {
   return !!env.X_CLIENT_ID?.trim();
 }
@@ -79,8 +83,7 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 
 /**
  * Start a PKCE round trip for one channel. The state carries the channel id
- * so the unauthenticated callback can find the row; the random half is the
- * credential and only its hash is stored.
+ * so the callback can locate the owner's channel. Persist only the hash.
  */
 export function createXAuthorization(channelId: string) {
   const state = `${channelId}.${randomBytes(32).toString("base64url")}`;
@@ -104,17 +107,27 @@ export function createXAuthorization(channelId: string) {
 
 /** Channel id half of a state value, or null when malformed. */
 export function channelIdFromXState(state: string): string | null {
-  const dot = state.lastIndexOf(".");
-  if (dot <= 0 || dot === state.length - 1) return null;
-  return state.slice(0, dot);
+  // Match the generated channel ID and 32-byte base64url nonce before acquiring a lock.
+  return /^([A-Za-z0-9_-]{1,128})\.[A-Za-z0-9_-]{43}$/.exec(state)?.[1] ?? null;
 }
 
 export function xStateMatches(state: string, pending: XPendingAuth | undefined): boolean {
   if (!pending?.stateHash || !pending.expiresAt) return false;
-  if (Date.parse(pending.expiresAt) <= Date.now()) return false;
+  if (!(Date.parse(pending.expiresAt) > Date.now())) return false;
   const a = Buffer.from(hash(state), "hex");
   const b = Buffer.from(pending.stateHash, "hex");
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+async function xResponseJson(res: SafeFetchResponse): Promise<Record<string, unknown>> {
+  // A JSON parser's error can quote the grant. Never propagate the raw response.
+  try {
+    const value = await res.json();
+    if (value && typeof value === "object") return value as Record<string, unknown>;
+  } catch {
+    throw new XProviderError("X returned invalid JSON", res.status);
+  }
+  throw new XProviderError("X returned an invalid response", res.status);
 }
 
 async function tokenRequest(params: Record<string, string>): Promise<XTokens> {
@@ -136,11 +149,7 @@ async function tokenRequest(params: Record<string, string>): Promise<XTokens> {
       permanent,
     );
   }
-  const data = (await res.json().catch(() => ({}))) as {
-    access_token?: unknown;
-    refresh_token?: unknown;
-    expires_in?: unknown;
-  };
+  const data = await xResponseJson(res);
   if (typeof data.access_token !== "string" || !data.access_token) {
     throw new XProviderError("X returned no access token", res.status);
   }
@@ -172,8 +181,9 @@ export async function fetchXAccount(accessToken: string): Promise<{ id: string; 
     timeoutMs: 10_000,
   });
   if (!res.ok) throw new XProviderError("The X account could not be read", res.status);
-  const body = (await res.json().catch(() => ({}))) as { data?: { id?: unknown; username?: unknown } };
-  const id = body.data?.id, username = body.data?.username;
+  const body = await xResponseJson(res);
+  const account = body.data as { id?: unknown; username?: unknown } | undefined;
+  const id = account?.id, username = account?.username;
   if (typeof id !== "string" || typeof username !== "string") {
     throw new XProviderError("X returned an unexpected account response", res.status);
   }
@@ -189,11 +199,10 @@ export async function postToX(accessToken: string, text: string): Promise<void> 
     timeoutMs: 10_000,
   });
   if (res.ok) return;
-  const raw = await res.text().catch(() => "");
   if (res.status === 401) {
     throw new XProviderError("X rejected the access token. Reconnect the X account", 401, true);
   }
-  if (res.status === 403 && /duplicate/i.test(raw)) {
+  if (res.status === 403 && /duplicate/i.test(await res.text())) {
     // X refuses an identical post from the same account; retrying the same text cannot succeed.
     throw new XProviderError("X rejected a duplicate post", 403, true);
   }
