@@ -56,6 +56,18 @@ Open the project and select **Backup**. Choose the service to protect and select
 | Post-hook | Cleanup after upload. |
 | Webhook trigger | Private trigger URL for an external scheduler or CI system. |
 
+Under **Advanced**, turn on **Pause while copying** for a Docker volume backup or an automatic
+policy (`payloadConfig.quiesce: true`). OpenShip pauses the service once before copying the first
+selected volume and resumes it after the last one, including cleanup if the capture fails or is
+cancelled. The service is unavailable during the copy, which can include time spent uploading.
+Live copies remain the default. A tar error fails the backup in either mode.
+
+Leave **Pause while copying** off for OpenShip’s own control plane. The backup worker needs
+its API and database to record progress and resume services. Use a database dump for PostgreSQL.
+
+The pause applies to one container at a time. It does not pause other writers to a shared volume
+or flush application buffers. Automatic policies use this option only for volume copies.
+
 For a database, verify that the backup method captures consistent data. Use the appropriate database dump
 or application-aware procedure; copying live database files is not automatically a valid logical backup.
 Protect webhook URLs and hook credentials as secrets.

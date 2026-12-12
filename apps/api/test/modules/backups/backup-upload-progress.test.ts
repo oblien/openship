@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   progressResponseGate: null as Promise<void> | null,
   releaseProgressResponse: null as (() => void) | null,
   progressWriteStarted: null as (() => void) | null,
+  controlPlane: false,
+  quiesce: false,
   pgDump: false,
   pgExit: null as Promise<{ code: number | null; stderr: string }> | null,
   recent: [] as Array<{ id: string; artifacts: unknown[] }>,
@@ -107,7 +109,7 @@ vi.mock("@repo/db", () => ({
         preHook: null,
         postHook: null,
         hookTimeoutSeconds: 30,
-        payloadConfig: {},
+        payloadConfig: { quiesce: h.quiesce },
       }),
     },
     backupDestination: {
@@ -135,6 +137,7 @@ vi.mock("@repo/db", () => ({
     project: {
       findById: async () => ({
         id: "prj_1",
+        appTemplateId: h.controlPlane ? "openship" : null,
         slug: "openship",
         name: "Openship",
         organizationId: "org_1",
@@ -261,10 +264,34 @@ beforeEach(() => {
   h.progressResponseGate = null;
   h.releaseProgressResponse = null;
   h.progressWriteStarted = null;
+  h.controlPlane = false;
+  h.quiesce = false;
   h.pgDump = false;
   h.pgExit = null;
   h.recent = [];
   h.historyReads = [];
+});
+
+describe("control plane backup progress", () => {
+  it("refuses an automatic volume fallback that would pause its own progress database", async () => {
+    h.controlPlane = true;
+    h.quiesce = true;
+    h.artifacts = [{ name: "volume-pgdata.tar.gz", chunks: [8192] }];
+    await new BackupOrchestrator().execute("bkr_live");
+    expect(h.row.status).toBe("failed");
+    expect(h.row.errorMessage).toContain("Pause while copying");
+    expect(h.writeLog).not.toContain("transition:snapshotting");
+    expect(h.puts).toEqual([]);
+  });
+
+  it.each([false, true])("allows live copies and logical dumps (pg_dump=%s)", async pgDump => {
+    h.controlPlane = true;
+    h.pgDump = pgDump;
+    h.quiesce = pgDump;
+    h.artifacts = [{ name: pgDump ? "pg-dump.dump" : "volume-pgdata.tar.gz", chunks: [8192] }];
+    await new BackupOrchestrator().execute("bkr_live");
+    expect(h.row.status).toBe("succeeded");
+  });
 });
 
 describe("PostgreSQL capture completion", () => {

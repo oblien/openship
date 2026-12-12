@@ -46,7 +46,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DockerRuntime, initPlatform, resetPlatform, scopedVolumeName } from "@repo/adapters";
+import { DockerRuntime, initPlatform, resetPlatform, resolveExecutor, resolveProducer, scopedVolumeName } from "@repo/adapters";
 import { env } from "@repo/platform/engine/config/index";
 import type { RequestContext } from "../../src/lib/request-context";
 import { resolvePlatformConfig } from "@repo/platform/engine/lib/platform-config";
@@ -78,6 +78,7 @@ describeDockerE2E("backup payload matrix — every way, round-tripped", () => {
   let ctx: RequestContext;
   let organizationId = "";
   let projectId = "";
+  const slug = `bk-mtx-${randomBytes(4).toString("hex")}`;
   let serviceId = "";
   let destinationId = "";
   let policyId = "";
@@ -149,7 +150,6 @@ describeDockerE2E("backup payload matrix — every way, round-tripped", () => {
 
     const org = await seedOrg({ ownsHost: true });
     organizationId = org.organizationId;
-    const slug = `bk-mtx-${randomBytes(4).toString("hex")}`;
     const project = await seedProject(organizationId, { slug, name: slug });
     projectId = project.id;
 
@@ -281,26 +281,39 @@ describeDockerE2E("backup payload matrix — every way, round-tripped", () => {
     expect(await readFile(join(folderPath, FOLDER_FILE), "utf8")).toBe(FOLDER_BODY);
   }, 900_000);
 
-  it("freezes the container for a consistent copy and leaves it running", async () => {
-    // What can actually go wrong here is not the archive — it is the container being left
-    // frozen, which is an outage caused by a backup. So the assertion is the container's
-    // state afterwards, plus the label the artifact carries so an operator can tell which
-    // kind of copy they have.
-    const { artifacts } = await capture("volume", {
-      sourceIds: [dataVolume],
+  it.each(["auto", "volume"])("pauses for both volumes in %s and leaves the service running", async kind => {
+    const { artifacts } = await capture(kind, {
+      sourceIds: [dataVolume, cacheVolume],
       quiesce: true,
       compression: "gzip",
     });
 
-    expect(artifacts[0].metadata.consistency).toBe("quiesced");
-
-    const state = (await runtime.docker.getContainer(containerId).inspect()).State as {
-      Running: boolean;
-      Paused: boolean;
-    };
-    expect(state.Paused).toBe(false);
-    expect(state.Running).toBe(true);
+    expect(artifacts.map(a => a.metadata.volumeSource)).toEqual([dataVolume, cacheVolume]);
+    expect(artifacts.map(a => a.metadata.consistency)).toEqual(["quiesced", "quiesced"]);
+    const { State } = await runtime.docker.getContainer(containerId).inspect();
+    expect(State).toMatchObject({ Running: true, Paused: false });
   }, 900_000);
+
+  it("resumes the service when the consumer cancels before the next volume", async () => {
+    const container = runtime.docker.getContainer(containerId);
+    const producer = resolveProducer("volume").produce(
+      {
+        id: serviceId, projectId, name: "app", image: IMAGE, containerId,
+        projectSlug: slug, namespaceVolumes: true, volumes: [], env: {},
+      },
+      resolveExecutor("docker", runtime),
+      { sourceIds: [dataVolume, cacheVolume], quiesce: true, compression: "gzip" },
+    );
+    let started = false;
+    for await (const artifact of producer) {
+      expect(artifact.metadata.volumeSource).toBe(dataVolume);
+      expect((await container.inspect()).State.Paused).toBe(true);
+      started = true;
+      break;
+    }
+    expect(started).toBe(true);
+    expect((await container.inspect()).State).toMatchObject({ Running: true, Paused: false });
+  }, 90_000);
 
   it("round-trips an arbitrary custom_command payload", async () => {
     // The generic escape hatch — anything an operator can express as a shell pipeline. Its
