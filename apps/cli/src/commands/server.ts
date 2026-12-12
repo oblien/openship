@@ -19,8 +19,7 @@ import { Command, Option } from "commander";
 import chalk from "chalk";
 import ora from "ora";
 import { getShipClient, ApiError, hasShipCredentials } from "../lib/ship-client";
-import type { CreateServerInput } from "@repo/sdk";
-import { AgentExecBody, ServerResourceSchemas, ServerInstallerConfigSchema, UpdateServerInputSchema, parseInput, type DeploymentEvent } from "@repo/contracts";
+import { AgentExecBody, ServerResourceSchemas, ServerInstallerConfigSchema, UpdateServerInputSchema, parseInput, type DeploymentEvent, type SshServerInput } from "@repo/contracts";
 import { isJsonMode, printJson, printJsonLine, printTable, ok, err, info } from "../lib/output";
 import { managedServerCommand } from "./server-managed";
 import { networkCommand, clusterCommand } from "./server-infrastructure";
@@ -58,7 +57,7 @@ interface ConnOpts {
   name?: string;
   port: string;
   user: string;
-  authMethod?: CreateServerInput["sshAuthMethod"];
+  authMethod?: SshServerInput["sshAuthMethod"];
   password?: string;
   passwordFile?: string;
   keyPath?: string;
@@ -66,11 +65,11 @@ interface ConnOpts {
   keyPassphrase?: string;
   jumpHost?: string;
   sshArgs?: string;
-  sshTransport?: CreateServerInput["sshTransport"];
+  sshTransport?: SshServerInput["sshTransport"];
 }
 
 /** Map CLI connection flags to the API's ssh* request body. */
-function connBody(o: ConnOpts): CreateServerInput {
+function connBody(o: ConnOpts): SshServerInput {
   if (o.privateKeyFile && o.authMethod && o.authMethod !== "key")
     throw new Error("--private-key-file requires key authentication.");
   return {

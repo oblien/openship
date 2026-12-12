@@ -69,6 +69,9 @@ jobs:
       - name: Typecheck SDK
         run: bun run --cwd packages/sdk lint
 
+      - name: Typecheck apps/cli
+        run: bun run --cwd apps/cli lint
+
       - name: Typecheck shared packages
         run: |
           bun run --cwd packages/contracts lint
