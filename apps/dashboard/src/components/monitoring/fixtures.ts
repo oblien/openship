@@ -281,12 +281,11 @@ export function mockAnalytics(): AnalyticsData {
     domain: "app.example.com",
     summary: {
       totalRequests,
-      uniqueIPs: 61_204,
       pageRequests: 61_204,
       uniqueVisitors: null, // self-hosted: the real figure comes from geo
       uniqueRequests: totalRequests,
       totalIPs: totalRequests,
-      uniqueIPsPercentage: "61.6",
+      pageRequestsPercentage: "61.6",
       firstRequest: trafficByHour[0].from,
       lastRequest: new Date(now).toISOString(),
       timeRangeHours: 24,
