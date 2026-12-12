@@ -408,6 +408,17 @@ const cases: Array<{
 ];
 
 describe("remote project controls", () => {
+  it("accepts custom domains in deletion previews and sends cleanup only on request", async () => {
+    const customDomains = ["api.example.com"];
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ preview: { ...preview, customDomains } }))
+      .mockResolvedValueOnce(Response.json({ ok: true, message: "Deleted", steps: [], unlinked: [] }));
+    const client = new OpenshipClient({ baseUrl: "https://ship.test", fetch: fetcher });
+    expect(await client.projects.deletionPreview("project/a")).toEqual({ ...preview, customDomains });
+    await client.projects.remove("project/a", { deleteDnsRecords: true });
+    expect(JSON.parse(fetcher.mock.calls[1]![1].body)).toEqual({ deleteDnsRecords: true });
+  });
+
   it("retains cleanup details in the shared error family and distinguishes partial success", async () => {
     const body = {
       error: "Cleanup needs a retry",

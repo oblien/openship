@@ -107,7 +107,8 @@ export const ProjectDeletionPreviewSchema = Type.Object({
   deploymentVolumes: Type.Array(Type.String()),
   networks: Type.Array(Type.String()),
   totalVolumes: Type.Number(),
-  customDomains: Type.Array(Type.String()),
+  /** Older installations omit this list. Clients must then keep DNS untouched. */
+  customDomains: Type.Optional(Type.Array(Type.String())),
 });
 const message = Type.Object({ success: Type.Boolean(), message: Type.String() });
 
