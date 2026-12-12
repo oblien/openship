@@ -16,14 +16,14 @@ const domainRepo = vi.hoisted(() => ({
   update: vi.fn(),
 }));
 
+const resolveSelectedServer = vi.hoisted(() => vi.fn());
 vi.mock("@repo/db", () => ({
-  repos: { domain: domainRepo, project: { findById: vi.fn() } },
+  repos: { domain: domainRepo, project: { findById: vi.fn() }, server: { findLocal: vi.fn(), getInOrganization: resolveSelectedServer } },
   normalizeRoutingFields: vi.fn(),
 }));
 
 let platformTarget: "local" | "cloud" = "local";
 const cloudVerifyDomain = vi.fn();
-const resolveSelectedServerHost = vi.fn();
 
 vi.mock("../../../src/lib/controller-helpers", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/lib/controller-helpers")>();
@@ -46,16 +46,13 @@ vi.mock("@repo/platform/engine/lib/openship-cloud", () => ({
   getNamespaceClient: vi.fn(async () => ({ client: { domain: { verify: managed.verify } } })),
 }));
 
-vi.mock("@repo/platform/engine/lib/server-target", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@repo/platform/engine/lib/server-target")>();
-  return {
-    ...actual,
-    resolveProjectServerHost: vi.fn().mockResolvedValue("203.0.113.10"),
-    resolveLocalServerHost: vi.fn().mockResolvedValue("203.0.113.10"),
-    resolveInstancePublicIp: vi.fn().mockResolvedValue("203.0.113.10"),
-    resolveServerHost: resolveSelectedServerHost,
-  };
-});
+vi.mock("@repo/platform/engine/modules/domains/domain-edge-ipv6", () => ({
+  resolveDomainEdgeIpv6: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("@repo/platform/engine/lib/server-target", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/platform/engine/lib/server-target")>()),
+  resolveInstancePublicIp: vi.fn().mockResolvedValue("203.0.113.10"),
+}));
 
 const { previewRecords } = await import("@repo/platform/engine/modules/domains/domain.service");
 
@@ -67,7 +64,7 @@ beforeEach(() => {
   cloudVerifyDomain.mockResolvedValue({
     requiredRecords: { cname: { target: "edge.opsh.io" } },
   });
-  resolveSelectedServerHost.mockResolvedValue("198.51.100.42");
+  resolveSelectedServer.mockResolvedValue({ id: "server_remote", sshHost: "198.51.100.42" });
 });
 
 describe("previewRecords — self-hosted", () => {
@@ -85,7 +82,7 @@ describe("previewRecords — self-hosted", () => {
       false,
       "server_remote",
     );
-    expect(resolveSelectedServerHost).toHaveBeenCalledWith("org_1", "server_remote");
+    expect(resolveSelectedServer).toHaveBeenCalledWith("server_remote", "org_1");
     expect(records[0]).toMatchObject({ type: "A", value: "198.51.100.42" });
   });
 
@@ -157,7 +154,7 @@ describe("previewRecords — cloud", () => {
 
   it("shows the selected connected server and each hostname's own proof in Cloud", async () => {
     platformTarget = "cloud";
-    resolveSelectedServerHost.mockResolvedValue("93.184.216.34");
+    managed.selected.mockResolvedValue({ workspace: null, server: { id: "ssh-server", sshHost: "93.184.216.34", purpose: "deployment" } });
     const result = await previewRecords("hekai.org", "org_1", true, "ssh-server");
     expect(result.mode).toBe("selfhosted");
     expect(result.records.map(({ type, name }) => [type, name])).toEqual([

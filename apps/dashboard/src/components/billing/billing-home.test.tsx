@@ -255,6 +255,42 @@ it("adds payment attention to the existing plan card without duplicating it", as
   expect(host.querySelectorAll('a[href^="/resources?pool=production"]')).toHaveLength(1);
   expect(host.querySelector('a[href="/resources?pool=production&tab=payment"]')).not.toBeNull();
 });
+it("does not show a charge or a pending-payment badge when the provider could not confirm payment status", async () => {
+  h.checkouts.mockResolvedValue({
+    items: [{ ...pendingPayment(), state: "unavailable", canResume: false, canCancel: false }],
+  });
+  await render();
+  const card = host.querySelector('a[href="/resources?pool=draft&tab=payment"]')!;
+  expect(card.textContent).toContain(baseDictionary.billing.pendingPayments.states.unavailable);
+  expect(card.textContent).not.toContain(baseDictionary.billing.hub.paymentPending);
+  expect(card.textContent).not.toContain("$47.00");
+});
+it("keeps a confirmed payment visible when another lookup for the same plan fails", async () => {
+  const first = pendingPayment();
+  h.checkouts.mockResolvedValue({
+    items: [
+      { ...first, state: "unavailable", canResume: false, canCancel: false },
+      { ...first, id: "payment-two", checkoutId: "cs-two", amountCents: 2400 },
+    ],
+  });
+  await render();
+  const card = host.querySelector('a[href="/resources?pool=draft&tab=payment"]')!;
+  expect(card.textContent).toContain(baseDictionary.billing.hub.paymentRequired);
+  expect(card.textContent).toContain("$24.00");
+  expect(card.textContent).not.toContain("$47.00");
+});
+it("keeps an overdue renewal visible without displaying an unconfirmed checkout amount", async () => {
+  const server = space("production", "Production");
+  server.managed!.subscriptionStatus = "past_due";
+  h.list.mockResolvedValue({ servers: [server] });
+  h.checkouts.mockResolvedValue({
+    items: [{ ...pendingPayment(server), state: "unavailable", canResume: false, canCancel: false }],
+  });
+  await render();
+  const card = host.querySelector('a[href="/resources?pool=production&tab=payment"]')!;
+  expect(card.textContent).toContain(baseDictionary.billing.hub.paymentRequired);
+  expect(card.textContent).not.toContain("$47.00");
+});
 it("waits for unfinished-payment inventory before deciding an account is empty", async () => {
   let finish!: (value: { items: BillingPendingCheckout[] }) => void;
   h.checkouts.mockReturnValue(

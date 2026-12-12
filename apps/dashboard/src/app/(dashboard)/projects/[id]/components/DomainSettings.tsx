@@ -1,5 +1,7 @@
 "use client";
 
+import type { DomainDnsRecord } from "@/lib/api/domains";
+
 import { RouteProtectionButton } from "@/components/routing/RouteProtectionButton";
 import { DomainIngressMenu, IngressDestinationNotice } from "@/components/ingress/DomainIngressSettings";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -51,15 +53,6 @@ import {
 import { buildOptimisticDomainRow, findLoadedDomainRow } from "./optimistic-domain-row";
 import { configuredServiceEndpoints, defaultServiceRoutePort, serviceEndpointsPatch, servicePortTargets, type ServiceEndpoint } from "@/lib/service-endpoints";
 import { getWwwDomainRouting } from "@/lib/www-domain-routing";
-
-interface DnsRecord {
-  type: "CNAME" | "A" | "TXT";
-  host: string;
-  /** Fully-qualified record name — always correct; shown as the fallback when
-   *  the provider won't take the relative host (multi-part TLDs like co.uk). */
-  name?: string;
-  value: string;
-}
 
 type RoutingEndpoint = Parameters<typeof resolvePublicEndpointHostname>[0];
 
@@ -527,16 +520,8 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   const [certPem, setCertPem] = useState("");
   const [keyPem, setKeyPem] = useState("");
   const [isUploadingCert, setIsUploadingCert] = useState(false);
-  const [dnsRecords, setDnsRecords] = useState<DnsRecord[]>([]);
-  // Live preview of the DNS records the user will need to apply, derived
-  // from the hostname they're typing. For self-hosted projects the
-  // records are fully deterministic (server's A record + HMAC-derived
-  // TXT challenge) so we can render them BEFORE Connect — the user can
-  // copy them into their DNS provider while we wait for them to commit
-  // the row. For cloud projects, preview is skipped: the CNAME target
-  // comes from Oblien, which requires a network round trip per keystroke,
-  // so we keep the "Connect first" flow there.
-  const [previewedRecords, setPreviewedRecords] = useState<DnsRecord[]>([]);
+  const [dnsRecords, setDnsRecords] = useState<DomainDnsRecord[]>([]);
+  const [previewedRecords, setPreviewedRecords] = useState<DomainDnsRecord[]>([]);
   // The domain row that the DNS Records panel below is currently showing
   // records for. Populated on successful connectDomain so the panel's
   // bottom CTA can re-run verify against the exact row the user just
@@ -965,29 +950,12 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingRouteTarget]);
 
-  // Live-preview DNS records as the user types — self-hosted only.
-  //
-  // For a self-hosted API the verification text is fully deterministic:
-  //   - A record points to env.SERVER_IP (no API call needed)
-  //   - TXT challenge is HMAC(hostname, BETTER_AUTH_SECRET) — also no
-  //     external call
-  //
-  // So we can show the records BEFORE the user clicks Connect — they
-  // can copy them into their DNS provider, propagation starts ticking,
-  // and Connect just commits the row to the DB. For cloud projects the
-  // CNAME target comes from Oblien (one network call per keystroke),
-  // so we keep the "Connect first" flow there to avoid hammering Oblien.
-  //
-  // Local validity guard mirrors the backend (addDomain): must have a
-  // dot, not end with the managed suffix, not be an IP literal. We
-  // skip preview for invalid input rather than firing a doomed request.
+  // Use the live project binding on the API. The next deployment may target
+  // a different server. Cloud-owned projects obtain records on connect.
   useEffect(() => {
-    // Only custom domains have records to preview — free subdomains are
-    // host-managed (no DNS to apply).
-    if (!showCustomDomainSection || !selfHosted || newDomainType !== "custom") {
-      setPreviewedRecords([]);
-      return;
-    }
+    // Hide the previous destination's records during the debounce and lookup.
+    setPreviewedRecords([]);
+    if (!showCustomDomainSection || !selfHosted || isCloudProject || !id || newDomainType !== "custom") return;
     const trimmed = newDomain.trim().toLowerCase();
     const baseLower = baseDomain.toLowerCase();
     const looksValid =
@@ -999,27 +967,15 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
       trimmed !== baseLower &&
       !trimmed.endsWith(`.${baseLower}`);
 
-    if (!looksValid) {
-      setPreviewedRecords([]);
-      return;
-    }
+    if (!looksValid) return;
 
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const result = await domainsApi.previewRecords(trimmed, effectiveIncludeWww);
-        if (cancelled) return;
-        if (result?.data?.records) {
-          setPreviewedRecords(result.data.records);
-        } else {
-          setPreviewedRecords([]);
-        }
+        const result = await domainsApi.previewRecords(trimmed, effectiveIncludeWww, undefined, id);
+        if (!cancelled && result?.data?.records) setPreviewedRecords(result.data.records);
       } catch (diagnosticFailure) {
         observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
-        // Preview is best-effort — a failed lookup just hides the panel.
-        // The user can still click Connect and see records via the
-        // canonical /connect path's response.
-        if (!cancelled) setPreviewedRecords([]);
       }
     }, 350);
 
@@ -1030,7 +986,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
     // `includeWww` is a real dependency: toggling it changes WHICH records the
     // user has to add, so the panel must re-fetch instead of showing the apex
     // record alone while the toggle says www is included.
-  }, [newDomain, newDomainType, selfHosted, showCustomDomainSection, baseDomain, effectiveIncludeWww]);
+  }, [id, projectData.activeDeploymentId, projectData.serverId, newDomain, newDomainType, selfHosted, isCloudProject, showCustomDomainSection, baseDomain, effectiveIncludeWww]);
 
   // Add a domain = add a ROUTE (the same model services use): pick free/custom,
   // the host, and the port (server) / path (static) it maps to. It lands in the
@@ -2605,6 +2561,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
 
             <fieldset className="min-h-0 min-w-0 overflow-y-auto px-5 py-5" disabled={isSavingPublicEndpoints}>
               <PublicEndpointsCard
+                projectId={id}
                 projectName={projectLabel}
                 endpoints={publicEndpoints}
                 hasServer={hasProjectServer}
@@ -2692,6 +2649,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
               )}
               <fieldset disabled={addRouteSaving || servicesLoading}>
                 <PublicEndpointsCard
+                  projectId={id}
                   projectName={projectLabel}
                   endpoints={addRouteDraft}
                   hasServer
@@ -2783,6 +2741,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
             <div className="min-h-0 overflow-y-auto px-5 py-5">
               <fieldset className="min-w-0" disabled={routeSaving}>
                 <PublicEndpointsCard
+                  projectId={id}
                   projectName={projectLabel}
                   endpoints={routeDraft}
                   hasServer
@@ -3151,7 +3110,7 @@ function DomainOverviewCard({
   /** Message naming the DNS record that still isn't resolving after a fail. */
   verifyHint?: string | null;
   /** Lazy-fetch the DNS records for this row (pending custom domains only). */
-  loadRecords?: () => Promise<DnsRecord[]>;
+  loadRecords?: () => Promise<DomainDnsRecord[]>;
   onCopy?: (text: string) => void | Promise<void>;
   /** Open the records section immediately (used right after a failed verify). */
   autoOpenRecords?: boolean;
@@ -3169,7 +3128,7 @@ function DomainOverviewCard({
     && !(canVerify && domain.diagnosis?.retryAction === "verify");
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [recordsOpen, setRecordsOpen] = useState(false);
-  const [records, setRecords] = useState<DnsRecord[] | null>(null);
+  const [records, setRecords] = useState<DomainDnsRecord[] | null>(null);
   const [recordsLoading, setRecordsLoading] = useState(false);
   /**
    * The fetch FAILED, as opposed to succeeding with nothing to add.
