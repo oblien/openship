@@ -2807,7 +2807,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     {
       config: deployConfig,
       previousContainerId: prevDep?.containerId ?? undefined,
-      domains: toRoutedDomainInputs(routableDomains),
+      domains: toRoutedDomainInputs(routableDomains, domainByHostname),
       routing: createProjectRouteRegistrar(project, routing),
       ssl: deploySsl,
       routeOptions: {

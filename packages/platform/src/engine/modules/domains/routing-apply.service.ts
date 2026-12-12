@@ -254,7 +254,7 @@ export async function applyProjectRouting(
     const routingFields = compileProjectRoutingFields(project.routingConfig);
     const serviceRegisters = serviceRoutePlans.flatMap(({ service, route }) => {
       if (!route.targetPort) return [];
-      const redirectHost = resolveRouteRedirect(route, liveServiceHostnames);
+      const redirectHost = resolveRouteRedirect(route, liveServiceHostnames, domainByHostname);
       const staticRoot = resolveStaticRoot(service.id);
       const targetUrl = staticRoot ? null : resolveTargetUrlForPort(service.id, route.targetPort);
       // A failed live inspection is not authority to replace a working vhost

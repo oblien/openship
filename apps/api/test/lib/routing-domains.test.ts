@@ -27,6 +27,7 @@ import { repos } from "@repo/db";
 import type { SslProvider, SslResult } from "@repo/adapters";
 import {
   buildProjectRouteDomains,
+  toRoutedDomainInputs,
   buildServiceRouteDomain,
   buildServiceRouteDomains,
   collectUncertifiedRouteWarnings,
@@ -424,6 +425,25 @@ describe("buildProjectRouteDomains", () => {
         verified: false,
       });
     }
+  });
+
+  it("keeps the managed www redirect when the operator takes over the apex", () => {
+    const domain = { domainType: "custom", externalIngress: true, verified: true, targetPort: 3000 };
+    const apex = { ...domain, hostname: "example.com", operatorManagedOrigin: true };
+    const www = { ...domain, hostname: "www.example.com", redirectTo: apex.hostname, redirectStatus: 301 };
+    const planned = buildProjectRouteDomains({
+      project: { slug: "my-app" } as never, projectDomains: [apex, www] as never,
+      runtimeName: "docker", usesManagedRouting: true,
+    });
+
+    const owners = new Map([[apex.hostname, apex]]);
+    expect(toRoutedDomainInputs(planned, owners)).toMatchObject([{
+      hostname: www.hostname, redirectHost: { target: apex.hostname, statusCode: 301 },
+    }]);
+    apex.verified = false;
+    expect(toRoutedDomainInputs(planned, owners)[0]).not.toHaveProperty("redirectHost");
+    owners.clear();
+    expect(toRoutedDomainInputs(planned, owners)[0]).not.toHaveProperty("redirectHost");
   });
 
   it("does not plan an operator-managed project vhost from either a row or a saved endpoint", () => {

@@ -16,7 +16,7 @@ import {
   type StoredPublicEndpoint,
 } from "./public-endpoints";
 import { acmeIssueLockKey, domainDnsProvisionOptions, LOCAL_ACME_SCOPE, persistSslResult, resolveSslPatch, sslIssueLockKey } from "./domain-ssl";
-import { normalizeRedirect, resolveRouteRedirect } from "./domain-redirect";
+import { normalizeRedirect, resolveRouteRedirect, type RedirectDomainIndex } from "./domain-redirect";
 import { createProvisionLock } from "./provision-lock";
 import { generateToken } from "./domain-token";
 import { routableWithoutOwnership } from "./domain-claims";
@@ -1166,13 +1166,13 @@ export async function auditRoutedDomainTls(opts: {
   return pending;
 }
 
-export function toRoutedDomainInputs(domains: PlannedRouteDomain[]): RoutedDomainInput[] {
-  // A redirect is only registered when its target is one of the hostnames being
-  // routed right now — see resolveRouteRedirect for why a stale target must fall
-  // back to serving rather than sending every visitor to a dead host.
+export function toRoutedDomainInputs(
+  domains: PlannedRouteDomain[],
+  domainByHostname?: RedirectDomainIndex,
+): RoutedDomainInput[] {
   const live = domains.map((domain) => domain.hostname);
   return domains.map((domain) => {
-    const redirect = resolveRouteRedirect(domain, live);
+    const redirect = resolveRouteRedirect(domain, live, domainByHostname);
     return {
       hostname: domain.hostname,
       tls: domain.tls,

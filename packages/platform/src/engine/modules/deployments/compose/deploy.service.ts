@@ -3483,7 +3483,7 @@ async function deployComposeServicesCore(
           logger.log(`Keeping normal service replacement for "${svc.name}": overlap requires one independent target.\n`, "info");
         }
         const serviceLogger = createServicePipelineLogger(logger, svc.name, svc.id);
-        const routeDomains = toRoutedDomainInputs(proxyRoutes);
+        const routeDomains = toRoutedDomainInputs(proxyRoutes, domainByHostname);
         const deployEnv: DeployEnvironment = {
           onRuntimeReady: (containerId) => {
             containerIdByServiceName.set(svc.name, containerId);
@@ -4531,6 +4531,7 @@ async function deployComposeServicesCore(
             redirectStatus: route.redirectStatus,
           },
           projectLevelHostnames,
+          domainByHostname,
         );
         seenRouteDomains.add(routeKey);
         try {

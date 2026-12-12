@@ -113,26 +113,28 @@ export function assertRedirectTargets(hosts: RedirectHost[]): void {
   }
 }
 
+export type RedirectDomainIndex = ReadonlyMap<string, { operatorManagedOrigin: boolean; verified: boolean }>;
+
 /**
- * The redirect a route should be REGISTERED with, or null.
- *
- * Returns null when the target isn't in the live set: a redirect to a hostname
- * that was since removed would send every visitor to a host this box no longer
- * answers for, so serving the app is the safe reading. Routing must never fail a
- * deploy (the golden rule), so this drops the redirect instead of throwing —
- * `assertRedirectTargets` is where a bad redirect is refused, at write time.
+ * Only redirect to a live route or a verified operator origin on this project.
+ * The latter has no local vhost by design. If a target disappears, serve the
+ * source app as before instead of redirecting visitors to a dead hostname.
  */
 export function resolveRouteRedirect(
   host: { hostname: string; redirectTo?: string | null; redirectStatus?: number | null },
   liveHostnames: Iterable<string>,
+  projectDomains?: RedirectDomainIndex,
 ): { target: string; statusCode: RedirectStatus } | null {
   if (!host.redirectTo) return null;
   const target = normalizeCustomHostname(host.redirectTo);
   const from = normalizeCustomHostname(host.hostname);
   if (!target || target === from) return null;
 
-  const live = new Set([...liveHostnames].map((h) => normalizeCustomHostname(h)));
-  if (!live.has(target)) return null;
+  const owner = projectDomains?.get(target);
+  const available = owner?.operatorManagedOrigin
+    ? owner.verified
+    : [...liveHostnames].some(hostname => normalizeCustomHostname(hostname) === target);
+  if (!available) return null;
 
   return { target, statusCode: resolveRedirectStatus(host.redirectStatus) };
 }
