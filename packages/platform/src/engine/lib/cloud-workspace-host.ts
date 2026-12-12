@@ -114,7 +114,8 @@ export async function cloudServiceTerminalHasExited(organizationId: string, id: 
     return false;
 
   const connection = await runningConnection(organizationId, id);
-  if (target.workspaceId !== connection.binding.workspaceId) return false;
+  if (target.workspaceId !== connection.binding.workspaceId ||
+      target.workspaceId !== connection.provider.workspace.id) return false;
   const executor = workspaceExecutor(connection);
   try {
     // Inspect all containers owned by the project, including retained releases

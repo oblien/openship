@@ -34,6 +34,7 @@ import { recordRuntimeImageReceipts, runtimeImageTrackingRef } from "../../lib/r
 import {
   DEFAULT_GIT_PROVIDER,
   BUILD_ENV_VARS,
+  cloudProjectActivityScope,
   AppError,
   DeployError,
   safeErrorMessage,
@@ -472,7 +473,7 @@ async function kickoffBuildNow(project: Project, dep: Deployment, reservedBuildR
           // acknowledgement rather than failing a deployment for temporary load.
         }
       } else {
-        await withCloudWorkspaceActivity(project.workspaceId, execute, cancellationSignal, { scope: `project:${project.id}` });
+        await withCloudWorkspaceActivity(project.workspaceId, execute, cancellationSignal, { scope: cloudProjectActivityScope(project.id) });
       }
     } catch (err) {
       // Once reset succeeds, presentation errors must not terminalize the newly

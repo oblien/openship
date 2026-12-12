@@ -1,4 +1,4 @@
-import { AppError } from "@repo/core";
+import { AppError, cloudProjectActivityScope } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { repos, type Deployment, type Project } from "@repo/db";
 import { tryWithCloudWorkspaceActivity } from "../../lib/cloud-workspace-lock";
@@ -201,7 +201,7 @@ export async function recoverManagedDeploymentExecution(
         await repos.deployment.acknowledgeBuildExecutionFinished(session.id);
         return true;
       },
-      `project:${project.id}`,
+      cloudProjectActivityScope(project.id),
     )) === true
   );
 }

@@ -87,7 +87,7 @@ beforeEach(() => {
     { id: "project-a", name: "API", slug: "api" },
     { id: "project-b", name: "Database", slug: "db" },
   ]);
-  h.allocation.mockResolvedValue({ workspace: { status: "running" }, allocation: capacity });
+  h.allocation.mockResolvedValue({ workspace: { id: "vm-test", status: "running" }, allocation: capacity });
   h.exec.mockImplementation(async (command) =>
     command.startsWith("for p in") ? "1024\n2048\n" : JSON.stringify(sample),
   );
@@ -265,6 +265,17 @@ describe("Cloud service terminal exit confirmation", () => {
       expect.stringContaining("--filter 'label=openship.project=project-a'"), { timeout: 10_000 },
     );
     expect(h.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("does not inspect a foreign project or a replacement provider VM", async () => {
+    h.project.mockResolvedValueOnce(null);
+    await expect(cloudServiceTerminalHasExited("org-test", "cws-test", "svc-a")).resolves.toBe(false);
+    expect(h.project).toHaveBeenCalledWith("project-a", "org-test");
+    expect(h.deployment).not.toHaveBeenCalled();
+
+    h.allocation.mockResolvedValueOnce({ workspace: { id: "other-vm", status: "running" } });
+    await expect(cloudServiceTerminalHasExited("org-test", "cws-test", "svc-a")).resolves.toBe(false);
+    expect(h.exec).not.toHaveBeenCalled();
   });
 
   it("does not inspect another VM when the active release's binding has changed", async () => {
