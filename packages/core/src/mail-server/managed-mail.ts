@@ -5,6 +5,10 @@ export type PaidMailPlan = (typeof PAID_MAIL_PLANS)[number];
 export const MAIL_PRODUCTS = ["mailboxes", "dedicated", "sending"] as const;
 export type MailProduct = (typeof MAIL_PRODUCTS)[number];
 
+/** Setup checkout always returns to a fixed Cloud page, never a supplied URL. */
+export const MAIL_SETUP_CLIENTS = ["browser", "desktop"] as const;
+export type MailSetupClient = (typeof MAIL_SETUP_CLIENTS)[number];
+
 export const MAIL_PLACEMENTS = ["standard", "dedicated"] as const;
 export type MailPlacement = (typeof MAIL_PLACEMENTS)[number];
 

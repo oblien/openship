@@ -1,5 +1,5 @@
 import type { CloudSubscriptionChangeIntent, CloudWorkspaceOperation } from "./cloud-workspace";
-import type { MailPlacement, MailProduct, PaidMailPlan, WebmailAddress } from "@repo/core/managed-mail";
+import type { MailPlacement, MailProduct, MailSetupClient, PaidMailPlan, WebmailAddress } from "@repo/core/managed-mail";
 import {
   index, integer, timestamp,
   pgTable,
@@ -144,6 +144,7 @@ export const managedMailAccount = pgTable("managed_mail_account", {
     key: string;
     plan: PaidMailPlan;
     product?: Exclude<MailProduct, "dedicated">;
+    setupClient?: MailSetupClient;
     id?: string;
   }>(),
 });

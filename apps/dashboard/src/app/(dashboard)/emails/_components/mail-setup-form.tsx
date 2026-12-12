@@ -2,7 +2,11 @@
 
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { useState } from "react";
+import { useId, useState } from "react";
+import { Input } from "@/components/ui/input";
+import { CustomSelect } from "@/components/ui/CustomSelect";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import { cn } from "@/lib/utils";
 import { isValidInboxDomain, type ManagedMailSummary, type SendingDomainStatus } from "@repo/contracts/managed-mail";
 import type { ConfigureRelayPayload } from "@/lib/api/mail-admin";
 import { Logo } from "@/components/logo";
@@ -14,7 +18,7 @@ import { SetupSendingPlans, type SendingPlanOption } from "./setup-sending-plans
 import { mailHostname, relayProvider } from "@repo/core";
 import ServerSelector, { type ServerOption } from "@/components/shared/ServerSelector";
 import { AdoptMailModal } from "./adopt-mail-modal";
-import { MAIL_PROVIDERS, mailProvider, type MailProviderId } from "@/lib/mail-providers";
+import { MAIL_PROVIDERS, mailProvider, type MailProvider, type MailProviderId } from "@/lib/mail-providers";
 import { AppLogo } from "@/components/AppLogo";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 
@@ -22,6 +26,8 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 // server. Same filter the Sending tab uses; Gmail/Fastmail are mailbox
 // providers, not smarthosts, so they never appear here.
 const RELAY_PRESETS = MAIL_PROVIDERS.filter((p) => p.sendOnly || p.id === "custom");
+
+const providerLabel = (provider: MailProvider) => provider.id === "oblien" ? "Oblien SMTP" : provider.label;
 
 // Mirror the backend floor (mailPasswordError, mail.controller.ts): a shorter
 // admin password is rejected 400 mid-SSE-stream, so block it at the button and
@@ -87,7 +93,7 @@ export function MailSetupForm({
   const [adoptOpen, setAdoptOpen] = useState(false);
   const rl = t.emails.setup.relay;
   const [mode, setMode] = useState<SetupRelay["kind"]>("managed");
-  const [relay, onRelayChange] = useState(() => smtpDefaults("custom"));
+  const [relay, setRelay] = useState(() => smtpDefaults("custom"));
   // Field labels for the shared relay fields come from the Sending tab's
   // namespace so the two surfaces read identically (and stay translated in one
   // place). English is the source of truth; other locales fall back to it.
@@ -117,251 +123,190 @@ export function MailSetupForm({
       password: relay.password,
     } });
   }
+  const copy = t.emails.setup;
+  const scope = useResourceScope();
+  const [dialog, setDialog] = useState<"plans" | "limit" | null>(null);
+  const [selection, setSelection] = useState<{
+    scope: string;
+    plan: SendingPlanOption;
+    summary: ManagedMailSummary;
+    sender?: SendingDomainStatus;
+  }>();
+  const managed = mode === "managed" && selection?.scope === scope ? selection : undefined;
+  const serviceId = managed?.plan.value === "account" ? undefined : managed?.plan.value;
+  const name = domain.trim().toLowerCase();
+  const sender = managed?.sender?.domain === name ? managed.sender : undefined;
+  const choices = [
+    { kind: "managed", label: rl.managed, icon: <Logo size={16} className="border-current" /> },
+    { kind: "smtp", label: rl.custom, icon: <UiIcon name="server" /> },
+    { kind: "direct", label: sa.modeDirectTitle, icon: <UiIcon name="send" /> },
+  ] as const;
+  const delivery = managed?.plan.label ?? (mode === "smtp" ? providerLabel(preset) : mode === "direct" ? sa.modeDirectTitle : rl.managed);
+
+  function updateSender(result: SendingDomainStatus) {
+    if (result.domain === name && managed) {
+      setSelection(current => current === managed ? { ...managed, sender: result } : current);
+    }
+  }
+
+  function setupAction() {
+    if (mode !== "managed") {
+      return (
+        <Button className="w-full" onClick={startManualSetup} disabled={!canStart || (mode === "smtp" && !smtpReady)}>
+          {copy.startSetup}<UiIcon name="arrow-right" className="rtl:rotate-180" />
+        </Button>
+      );
+    }
+    if (!managed) {
+      return (
+        <Button className="w-full" aria-haspopup="dialog" disabled={running} onClick={() => setDialog("plans")}>
+          {t.deploy.targetStep.continue}<UiIcon name="arrow-right" className="rtl:rotate-180" />
+        </Button>
+      );
+    }
+    if (!sender) return <ConnectSetupDomain key={name} domain={name} disabled={running} onConnected={updateSender} />;
+    if (sender.state !== "ready") return null;
+    return (
+      <Button className="w-full" disabled={!canStart} onClick={() => onStart({ kind: "managed", senderId: sender.id, serviceId })}>
+        {copy.startSetup}<UiIcon name="arrow-right" className="rtl:rotate-180" />
+      </Button>
+    );
+  }
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-6">
-      {/* Setup form */}
-      <div className="bg-card rounded-2xl border border-border/50 p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-violet-500/10 flex items-center justify-center">
-            <UiIcon name="mail" className="size-5 text-violet-500" />
-          </div>
-          <div>
-            <h2 className="text-lg font-medium text-foreground">{t.emails.setup.title}</h2>
-            <p className="text-sm text-muted-foreground">
-              {t.emails.setup.subtitle}
-            </p>
-          </div>
-        </div>
-
-        {/* Always show the server picker. Even when the page auto-selected the
-            sole server, the operator must be able to confirm WHICH server mail
-            installs on, switch to a different one, or add a new server (the
-            selector's built-in "Add server" opens the panel as a modal, so mail
-            setup survives). Auto-select is a convenient default, not a reason to
-            hide the choice. */}
-        <ServerSelector value={selectedServerId} onSelect={onServerSelect} />
-
-        <div className="space-y-4 mb-6">
-          <div>
-            <label className="block text-sm font-medium text-foreground mb-1.5">
-              {t.emails.setup.domainLabel}
+    <MailPlanScope
+      serviceId={serviceId}
+      summary={serviceId ? undefined : managed?.summary}
+      onSendingLimit={!serviceId && managed?.summary.plan === "included" ? () => setDialog("limit") : undefined}
+    >
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_22rem] xl:gap-6">
+        <div className="min-w-0 space-y-4">
+          <section className="space-y-5 rounded-2xl bg-card p-5 sm:p-6">
+            <h2 className="text-lg font-medium">{copy.title}</h2>
+            <ServerSelector value={selectedServerId} onSelect={onServerSelect} disabled={running} />
+            <label className="block space-y-2 text-sm font-medium">
+              <span className="block">{copy.domainLabel}</span>
+              <Input
+                variant="filled"
+                dir="ltr"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={domain}
+                onChange={event => {
+                  if (selection?.sender) setSelection({ ...selection, sender: undefined });
+                  onDomainChange(event.target.value);
+                }}
+                aria-label={copy.domainLabel}
+                placeholder={copy.domainPlaceholder}
+                className="bg-background font-normal"
+              />
             </label>
-            <input
-              type="text"
-              aria-label={t.emails.setup.domainLabel}
-              value={domain}
-              onChange={(e) => onDomainChange(e.target.value)}
-              placeholder={t.emails.setup.domainPlaceholder}
-              className="w-full px-3 py-2.5 rounded-xl border border-border bg-background text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
-            />
-            <p className="text-xs text-muted-foreground mt-1.5">
-              {t.emails.setup.willBeAtBefore}
-              <strong className="break-all">{mailHostname(domain || "example.com")}</strong>
-            </p>
-          </div>
-
-          <div>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2 mb-1.5">
-              <label className="block text-sm font-medium text-foreground">
-                {t.emails.setup.adminPasswordLabel}
-              </label>
-              <span className="min-w-0 break-all text-xs text-muted-foreground/70">
-                postmaster@{domain || "your-domain.com"}
-              </span>
+            <div className="space-y-2">
+              <RelayField label={copy.adminPasswordLabel} type="password" generate value={adminPassword} onChange={onPasswordChange} placeholder={copy.passwordPlaceholder} />
+              <p className="text-xs leading-relaxed text-muted-foreground">{copy.passwordHint}</p>
             </div>
-            <PasswordField
-              value={adminPassword}
-              onChange={onPasswordChange}
-              placeholder={t.emails.setup.passwordPlaceholder}
-            />
-            <p className="text-xs text-muted-foreground mt-1.5">
-              {t.emails.setup.passwordHint}
-            </p>
-          </div>
+          </section>
 
-          <section className="space-y-3 border-t border-border/60 pt-4">
-            <div>
-              <h3 className="text-sm font-medium">{sa.title}</h3>
-              <p className="mt-1 text-xs text-muted-foreground">{sa.subtitle}</p>
-            </div>
-            <div role="group" aria-label={sa.title} className="flex flex-wrap gap-2">
-              {(["managed", "smtp", "direct"] as const).map(choice => (
-                <Button key={choice} type="button" variant="secondary" aria-pressed={mode === choice}
-                  className="h-auto min-h-10 whitespace-normal border border-transparent aria-pressed:border-primary/40 aria-pressed:bg-primary/10"
-                  onClick={() => setMode(choice)} disabled={running}>
-                  {choice === "managed" ? <Logo size={16} /> : <UiIcon name={choice === "smtp" ? "server" : "send"} className="size-4" />}
-                  {choice === "managed" ? rl.managed : choice === "smtp" ? rl.custom : sa.modeDirectTitle}
+          <section className="space-y-4 rounded-2xl bg-card p-5 sm:p-6">
+            <h2 className="text-lg font-medium">{sa.title}</h2>
+            <div role="group" aria-label={sa.title} className="flex flex-wrap gap-1 rounded-2xl bg-background p-1">
+              {choices.map(choice => (
+                <Button
+                  key={choice.kind}
+                  variant="ghost"
+                  type="button"
+                  aria-pressed={mode === choice.kind}
+                  className="h-auto min-h-10 flex-auto whitespace-normal px-3 aria-pressed:bg-secondary aria-pressed:text-foreground"
+                  onClick={() => setMode(choice.kind)}
+                  disabled={running}
+                >
+                  {choice.icon}{choice.label}
                 </Button>
               ))}
             </div>
-            {mode === "managed" && <p className="text-xs leading-relaxed text-muted-foreground">{t.emails.cloudClient.apiRelayHint}</p>}
-            {mode === "direct" && <p className="text-xs text-muted-foreground">{sa.modeDirectDesc}</p>}
+            {mode === "managed" && <p className="text-sm leading-relaxed text-muted-foreground">{t.emails.cloudClient.apiRelayHint}</p>}
+            {mode === "direct" && <p className="text-sm leading-relaxed text-muted-foreground">{sa.modeDirectDesc}</p>}
             {mode === "smtp" && (
-              <div className="space-y-3">
-                {/* Provider picker */}
-                <div className="flex flex-wrap gap-2">
-                  {RELAY_PRESETS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => { if (relay.provider !== p.id) onRelayChange(smtpDefaults(p.id)); }}
-                      aria-pressed={relay.provider === p.id}
-                      className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition-all ${
-                        relay.provider === p.id
-                          ? "border-primary/40 bg-primary/[0.06] text-foreground"
-                          : "border-border/50 text-muted-foreground hover:bg-muted/30"
-                      }`}
-                    >
-                      {p.logo || p.logoSrc
-                        ? <AppLogo slug={p.logo} src={p.logoSrc} className="size-4" />
-                        : <UiIcon name="server" className="size-4" />}
-                      {p.id === "oblien" ? "Oblien SMTP" : p.label}
-                    </button>
-                  ))}
-                </div>
-                {preset.hint && <p className="text-xs text-muted-foreground/80">{preset.hint}</p>}
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {spec.regional ? (
-                    <RelayField
-                      label={interpolate(sa.regionFor, { provider: spec.label })}
-                      value={relay.region}
-                      onChange={(v) => onRelayChange({ ...relay, region: v })}
-                      placeholder="us-east-1"
-                    />
-                  ) : (
-                    <RelayField
-                      label={sa.host}
-                      value={relay.host}
-                      onChange={(v) => onRelayChange({ ...relay, host: v })}
-                      placeholder="smtp.example.com"
-                    />
-                  )}
-                  <RelayField
-                    label={sa.port}
-                    value={relay.port}
-                    onChange={(v) => onRelayChange({ ...relay, port: v })}
-                    placeholder="587"
-                    invalid={!relayPortOk}
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <p className="text-sm font-medium">{sa.provider}</p>
+                  <CustomSelect
+                    aria-label={sa.provider}
+                    variant="filled"
+                    triggerClassName="bg-muted/50 hover:bg-muted"
+                    value={relay.provider}
+                    options={RELAY_PRESETS.map(provider => ({
+                      value: provider.id,
+                      label: providerLabel(provider),
+                      icon: provider.logo || provider.logoSrc
+                        ? <AppLogo slug={provider.logo} src={provider.logoSrc} className="size-4" />
+                        : <UiIcon name="server" className="size-4" />,
+                    }))}
+                    onChange={id => { if (id !== relay.provider) setRelay(smtpDefaults(id)); }}
                   />
-                  <RelayField label={rl.username} value={relay.username} onChange={(v) => onRelayChange({ ...relay, username: v })} placeholder={spec.username || "smtp-user"} />
-                  <RelayField label={rl.password} value={relay.password} onChange={(v) => onRelayChange({ ...relay, password: v })} placeholder="" type="password" />
-                  <p className="sm:col-span-2 text-xs text-muted-foreground/80">{rl.perDomainNote}</p>
+                  {preset.hint && <p className="text-xs text-muted-foreground">{preset.hint}</p>}
                 </div>
+                <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]">
+                  {spec.regional ? (
+                    <RelayField label={interpolate(sa.regionFor, { provider: spec.label })} value={relay.region}
+                      onChange={region => setRelay({ ...relay, region })} placeholder="us-east-1" />
+                  ) : (
+                    <RelayField label={sa.host} value={relay.host}
+                      onChange={host => setRelay({ ...relay, host })} placeholder="smtp.example.com" />
+                  )}
+                  <RelayField label={sa.port} value={relay.port} onChange={port => setRelay({ ...relay, port })}
+                    placeholder="587" invalid={!relayPortOk} />
+                </div>
+                <div key={relay.provider} className="grid gap-4 sm:grid-cols-2">
+                  <RelayField label={rl.username} value={relay.username} onChange={username => setRelay({ ...relay, username })} placeholder={spec.username || "smtp-user"} />
+                  <RelayField label={rl.password} value={relay.password} onChange={password => setRelay({ ...relay, password })} type="password" />
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">{rl.perDomainNote}</p>
               </div>
             )}
           </section>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          {mode === "managed" ? (
-            <ManagedSetup domain={domain.trim().toLowerCase()} canStart={canStart} running={running} onStart={onStart} />
-          ) : (
-            <Button type="button" onClick={startManualSetup} disabled={!canStart || (mode === "smtp" && !smtpReady)}>
-              <UiIcon name="play" className="size-4" />
-              {t.emails.setup.startSetup}
-            </Button>
+          {sender && (
+            <section className="rounded-2xl bg-card p-5 sm:p-6">
+              <SenderDomainVerification key={sender.id} sender={sender} onVerified={updateSender} disabled={running} />
+            </section>
           )}
-          {/* Disaster recovery: re-adopt a mail server already installed on a
-              server (e.g. after losing the orchestrator PC) without reinstalling. */}
-          <button
-            type="button"
-            onClick={() => setAdoptOpen(true)}
-            disabled={running}
-            className="text-sm text-muted-foreground hover:text-foreground underline-offset-2 hover:underline disabled:opacity-50"
-          >
-            {t.emails.setup.adoptCta}
-          </button>
-        </div>
-      </div>
-
-      <AdoptMailModal
-        isOpen={adoptOpen}
-        onClose={() => setAdoptOpen(false)}
-        onAdopted={onAdopted}
-      />
-
-      {/* Info sidebar */}
-      <div className="space-y-4">
-        <div className="bg-card rounded-2xl border border-border/50 p-5">
-          <p className="text-xs text-muted-foreground/60 uppercase tracking-wider font-semibold mb-4">
-            {t.emails.setup.whatInstalled}
-          </p>
-          <div className="space-y-3">
-            {[
-              { icon: "server" as const, label: t.emails.setup.features.stackLabel, desc: t.emails.setup.features.stackDesc },
-              { icon: "shield" as const, label: t.emails.setup.features.sslLabel, desc: t.emails.setup.features.sslDesc },
-              { icon: "globe" as const, label: t.emails.setup.features.dnsLabel, desc: t.emails.setup.features.dnsDesc },
-              { icon: "key" as const, label: t.emails.setup.features.adminLabel, desc: t.emails.setup.features.adminDesc },
-            ].map((item) => (
-              <div key={item.label} className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center shrink-0">
-                  <UiIcon name={item.icon} className="size-4 text-muted-foreground" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-foreground">{item.label}</p>
-                  <p className="text-xs text-muted-foreground">{item.desc}</p>
-                </div>
-              </div>
-            ))}
-          </div>
         </div>
 
-        <div className="bg-warning-bg border border-warning-border rounded-2xl p-5">
-          <div className="flex items-start gap-3">
-            <UiIcon name="warning" className="size-4 text-warning mt-0.5 shrink-0" />
-            <div>
-              <p className="text-sm font-medium text-foreground">{t.emails.setup.prerequisites}</p>
-              <ul className="text-xs text-muted-foreground mt-1.5 space-y-1 list-disc list-inside">
-                <li>{t.emails.setup.prereq1}</li>
-                {/* With a relay, outbound never touches :25 (it goes through the
-                    provider's submission port), so the provider-block prereq no
-                    longer applies — but :25 is still how this server RECEIVES mail. */}
-                <li>{mode === "direct" ? t.emails.setup.prereq2 : t.emails.setup.prereq2Relay}</li>
-                <li>{t.emails.setup.prereq3}</li>
-              </ul>
+        <aside className="min-w-0 space-y-4 lg:sticky lg:top-6">
+          <section className="space-y-5 rounded-2xl bg-card p-5">
+            <h2 className="text-lg font-medium">{t.emailsAdmin.overview.mailServer}</h2>
+            <dl className="space-y-4">
+              {([
+                { icon: "globe", label: t.emailsAdmin.overview.hostname, value: mailHostname(name || copy.domainPlaceholder) },
+                { icon: "mail", label: t.emailsAdmin.mailboxes.postmaster, value: "postmaster@" + (name || copy.domainPlaceholder) },
+                { icon: "send", label: sa.title, value: delivery },
+              ] as const).map(item => (
+                <div key={item.label} className="space-y-1">
+                  <dt className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <UiIcon name={item.icon} className="size-4" />{item.label}
+                  </dt>
+                  <dd className="break-words ps-6 text-sm font-medium"><bdi>{item.value}</bdi></dd>
+                </div>
+              ))}
+            </dl>
+            <div className="space-y-2">
+              {setupAction()}
+              {managed && (
+                <Button variant="ghost" size="sm" className="w-full" onClick={() => setDialog("plans")}>{t.emails.cloudClient.browsePlans}</Button>
+              )}
             </div>
-          </div>
-        </div>
+          </section>
+          <SetupDetails direct={mode === "direct"} />
+          <Button variant="link" className="h-auto w-full whitespace-normal text-muted-foreground" onClick={() => setAdoptOpen(true)} disabled={running}>
+            {copy.adoptCta}
+          </Button>
+        </aside>
       </div>
-    </div>
-  );
-}
 
-type ManagedSetupProps = Pick<MailSetupFormProps, "domain" | "running" | "onStart"> & { canStart: boolean };
-
-function ManagedSetup(props: ManagedSetupProps) {
-  const { t } = useI18n();
-  const [dialog, setDialog] = useState<"plans" | "limit" | null>(null);
-  const scope = useResourceScope();
-  const [selection, setSelection] = useState<{ scope: string; plan: SendingPlanOption; summary: ManagedMailSummary }>();
-  const plan = selection?.scope === scope ? selection.plan : undefined;
-  const serviceId = plan?.value === "account" ? undefined : plan?.value;
-  return (
-    <>
-      {plan ? (
-        <div className="w-full space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span className="break-words">{plan.label}</span>
-            <Button variant="link" size="sm" onClick={() => setDialog("plans")}>{t.emails.cloudClient.browsePlans}</Button>
-          </div>
-          <MailPlanScope
-            serviceId={serviceId}
-            summary={serviceId ? undefined : selection?.summary}
-            onSendingLimit={!serviceId && selection?.summary.plan === "included" ? () => setDialog("limit") : undefined}
-          >
-            <SetupSender key={props.domain} {...props} serviceId={serviceId} />
-          </MailPlanScope>
-        </div>
-      ) : (
-        <Button type="button" aria-haspopup="dialog" disabled={props.running} onClick={() => setDialog("plans")}>
-          {t.deploy.targetStep.continue}<UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
-        </Button>
-      )}
       {dialog && (
         <SetupSendingPlans
           key={scope}
-          atLimit={dialog === "limit" && !!plan}
+          atLimit={dialog === "limit" && !!managed}
           onClose={() => setDialog(null)}
           onSelect={(plan, summary) => {
             setSelection({ scope, plan, summary });
@@ -369,144 +314,119 @@ function ManagedSetup(props: ManagedSetupProps) {
           }}
         />
       )}
-    </>
+      <AdoptMailModal isOpen={adoptOpen} onClose={() => setAdoptOpen(false)} onAdopted={onAdopted} />
+    </MailPlanScope>
   );
 }
 
-function SetupSender({ domain, running, canStart, serviceId, onStart }: ManagedSetupProps & { serviceId?: string }) {
+function SetupDetails({ direct }: { direct: boolean }) {
   const { t } = useI18n();
-  const api = useSendingApi();
-  const { busy, error, execute } = useScopedMutation();
-  const [sender, setSender] = useState<SendingDomainStatus>();
-  async function connect() {
-    const result = await execute(() => api.domain(domain));
-    if (result) setSender(result);
-  }
+  const copy = t.emails.setup;
+  const f = copy.features;
   return (
-    <>
-      {sender ? (
-        <SenderDomainVerification sender={sender} onVerified={setSender} disabled={running} />
-      ) : (
-        <Button type="button" disabled={running || busy || !isValidInboxDomain(domain)} onClick={connect}>
-          {t.emails.cloudClient.connectSender}
-        </Button>
-      )}
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      {sender?.state === "ready" && sender.domain === domain && (
-        <Button type="button" disabled={!canStart} onClick={() => onStart({ kind: "managed", senderId: sender.id, serviceId })}>
-          <UiIcon name="play" className="size-4" />{t.emails.setup.startSetup}
-        </Button>
-      )}
-    </>
-  );
-}
-
-// ─── Simple labeled field (relay setup) ─────────────────────────────────────
-
-function RelayField({
-  label,
-  value,
-  onChange,
-  placeholder,
-  type = "text",
-  invalid,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  type?: string;
-  invalid?: boolean;
-}) {
-  const { t } = useI18n();
-  const isPassword = type === "password";
-  const [revealed, setRevealed] = useState(false);
-  const inputType = isPassword ? (revealed ? "text" : "password") : type;
-  return (
-    <div className="space-y-1.5">
-      <label className="block text-xs font-medium text-foreground">{label}</label>
-      <div className="relative">
-        <input
-          type={inputType}
-          aria-label={label}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          className={`w-full rounded-lg border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary ${
-            invalid ? "border-danger/50" : "border-border/60"
-          } ${isPassword ? "pe-10" : ""}`}
-        />
-        {isPassword && (
-          <button
-            type="button"
-            onClick={() => setRevealed((v) => !v)}
-            tabIndex={-1}
-            className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground/70 transition-colors hover:text-foreground"
-            aria-label={revealed ? t.auth.hidePassword : t.auth.showPassword}
-          >
-            {revealed ? <UiIcon name="eye-off" className="size-4" /> : <UiIcon name="eye" className="size-4" />}
-          </button>
-        )}
-      </div>
+    <div className="space-y-3 rounded-2xl bg-card px-5 py-4 text-sm">
+      <details>
+        <DisclosureSummary className="font-medium">{copy.prerequisites}</DisclosureSummary>
+        <ul className="mt-3 list-disc space-y-2 ps-5 text-muted-foreground">
+          <li>{copy.prereq1}</li>
+          <li>{direct ? copy.prereq2 : copy.prereq2Relay}</li>
+          <li>{copy.prereq3}</li>
+        </ul>
+      </details>
+      <details>
+        <DisclosureSummary className="font-medium">{copy.whatInstalled}</DisclosureSummary>
+        <dl className="mt-3 space-y-3">
+          {[[f.stackLabel, f.stackDesc], [f.sslLabel, f.sslDesc], [f.dnsLabel, f.dnsDesc], [f.adminLabel, f.adminDesc]].map(([label, desc]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd className="text-xs text-muted-foreground">{desc}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
     </div>
   );
 }
 
-// ─── Password field with reveal + generate ───────────────────────────────────
+function ConnectSetupDomain({ domain, disabled, onConnected }: {
+  domain: string;
+  disabled: boolean;
+  onConnected: (sender: SendingDomainStatus) => void;
+}) {
+  const { t } = useI18n();
+  const api = useSendingApi();
+  const { busy, error, execute } = useScopedMutation();
+  async function connect() {
+    const result = await execute(() => api.domain(domain));
+    if (result) onConnected(result);
+  }
+  return (
+    <>
+      <Button className="w-full" disabled={disabled || busy || !isValidInboxDomain(domain)} onClick={connect}>
+        {t.emails.cloudClient.connectSender}<UiIcon name="arrow-right" className="rtl:rotate-180" />
+      </Button>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    </>
+  );
+}
 
-/**
- * Password input bundled with two affordances the user expects from a
- * "create credentials" form: a reveal toggle (so you can verify what you
- * typed) and a Generate button (so you can opt out of choosing one). The
- * generated value is auto-revealed so the user can read + copy it from
- * the field before submitting.
- */
-function PasswordField({
-  value,
-  onChange,
-  placeholder,
-}: {
+function RelayField({ label, value, onChange, placeholder, type = "text", invalid, generate }: {
+  label: string;
   value: string;
-  onChange: (v: string) => void;
+  onChange: (value: string) => void;
   placeholder?: string;
+  type?: "text" | "password";
+  invalid?: boolean;
+  generate?: boolean;
 }) {
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
-
-  const generate = () => {
-    onChange(generatePassword());
-    setRevealed(true);
-  };
-
+  const password = type === "password";
+  const id = useId();
   return (
-    <div className="relative flex items-stretch gap-2">
-      <div className="relative min-w-0 flex-1">
-        <input
-          type={revealed ? "text" : "password"}
-          aria-label={t.emails.setup.adminPasswordLabel}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          className="w-full px-3 py-2.5 pe-10 rounded-xl border border-border bg-background text-sm font-mono placeholder:font-sans placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
-        />
-        <button
-          type="button"
-          onClick={() => setRevealed((v) => !v)}
-          className="absolute end-2 top-1/2 -translate-y-1/2 p-1.5 text-muted-foreground/70 hover:text-foreground transition-colors"
-          title={revealed ? t.emails.setup.hide : t.emails.setup.reveal}
-        >
-          {revealed ? <UiIcon name="eye-off" className="size-4" /> : <UiIcon name="eye" className="size-4" />}
-        </button>
+    <div className="min-w-0 space-y-2">
+      <label htmlFor={id} className="block text-sm font-medium">{label}</label>
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Input
+            id={id}
+            variant="filled"
+            aria-label={label}
+            aria-invalid={invalid}
+            type={password && !revealed ? "password" : "text"}
+            dir="ltr"
+            autoComplete={password ? "new-password" : "off"}
+            spellCheck={false}
+            value={value}
+            onChange={event => onChange(event.target.value)}
+            placeholder={placeholder}
+            className={cn("bg-background aria-invalid:ring-2 aria-invalid:ring-danger/60", password && "pe-11")}
+          />
+          {password && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="absolute right-1 top-1/2 -translate-y-1/2"
+              onClick={() => setRevealed(current => !current)}
+              aria-label={revealed ? t.auth.hidePassword : t.auth.showPassword}
+            >
+              <UiIcon name={revealed ? "eye-off" : "eye"} />
+            </Button>
+          )}
+        </div>
+        {generate && (
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-11 px-3"
+            title={t.emails.setup.generateTitle}
+            onClick={() => { onChange(generatePassword()); setRevealed(true); }}
+          >
+            <UiIcon name="sparkles" />{t.emails.setup.generate}
+          </Button>
+        )}
       </div>
-      <button
-        type="button"
-        onClick={generate}
-        className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-border/60 bg-background text-xs font-medium text-foreground hover:bg-muted/40 transition-colors"
-        title={t.emails.setup.generateTitle}
-      >
-        <UiIcon name="sparkles" className="size-3.5" />
-        {t.emails.setup.generate}
-      </button>
     </div>
   );
 }

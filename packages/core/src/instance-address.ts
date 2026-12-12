@@ -1,6 +1,7 @@
 import { instanceOrigin } from "./instance-handoff";
 
 export const DESKTOP_INSTANCE_SCHEME = "openship";
+export const DESKTOP_MAIL_SETUP_LINK = `${DESKTOP_INSTANCE_SCHEME}://mail-setup`;
 
 export interface DesktopInstanceLinkRequest {
   id: number;

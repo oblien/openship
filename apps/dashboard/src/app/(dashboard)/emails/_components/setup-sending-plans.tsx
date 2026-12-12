@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ManagedMailSummary, PaidMailPlan } from "@repo/contracts/managed-mail";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { Icon } from "@repo/ui/icons";
@@ -33,7 +33,8 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
   const cloud = useCloud();
   const catalog = useCloudPlans();
   const mail = catalog.payload?.mail;
-  const [checkoutUrl, setCheckoutUrl] = useState<string>();
+  const [checkout, setCheckout] = useState<{ url: string; plan: PaidMailPlan }>();
+  const checkoutUrl = checkout?.url;
   const { busy, error, execute, setError } = useScopedMutation();
   const account = useScopedResource(cloud.connected ? readPlans : disconnected, checkoutUrl ? pollCheckout : 0);
   const data = account.data;
@@ -46,15 +47,33 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
     tier.checkoutPlan && (limit == null || tier.domains > limit) ? [{ tier, plan: tier.checkoutPlan }] : [],
   ) ?? [];
 
+  const refresh = account.refresh;
+  useEffect(() => {
+    if (!checkoutUrl || paid) return;
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [checkoutUrl, paid, refresh]);
+
+  // Only the linked workspace's confirmed subscription can advance this form.
+  // A checkout return page has no authority over the local setup.
+  useEffect(() => {
+    if (!checkout || !data || unavailable || data.pendingPlan || data.plan !== checkout.plan ||
+        data.subscriptionPlan?.product !== "sending" || data.subscriptionPlan.plan !== checkout.plan) return;
+    const option = sendingPlanOptions(data, c).find(item => item.value === "account");
+    if (option) onSelect(option, data);
+  }, [checkout, data, unavailable, c, onSelect]);
+
   async function choose(plan: PaidMailPlan) {
     if (!cloud.connected) {
       cloud.startConnect();
       return;
     }
-    const checkout = await execute(() => managedMailApi.checkout(plan, "sending"));
-    if (checkout) {
+    const result = await execute(() => managedMailApi.checkout(plan, "sending", {
+      setupClient: window.desktop?.isDesktop ? "desktop" : "browser",
+    }));
+    if (result) {
       try {
-        setCheckoutUrl(navigateToCheckout(checkout.url, true));
+        setCheckout({ url: navigateToCheckout(result.url, true), plan });
       } catch {
         // The original error can include a private checkout URL.
         reportCaughtError(new Error("Invalid mail checkout URL"), "dashboard/emails/setup-sending-plans");
@@ -62,6 +81,12 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
       }
     }
     account.refresh();
+  }
+
+  async function cancelCheckout() {
+    const canceled = await execute(() => managedMailApi.cancelCheckout());
+    if (canceled) setCheckout(undefined);
+    refresh();
   }
 
   function renderPlans() {
@@ -85,6 +110,12 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
           <Button variant="secondary" disabled={busy || account.refreshing} onClick={account.refresh}>
             {t.billing.deployGate.checkPlan}
           </Button>
+          {pending && data?.pendingProduct === "sending" && (
+            <Button variant="ghost" disabled={busy || account.refreshing} onClick={cancelCheckout}>{c.cancelCheckout}</Button>
+          )}
+          {!pending && checkout && (
+            <Button variant="ghost" disabled={busy || account.refreshing} onClick={() => setCheckout(undefined)}>{c.browsePlans}</Button>
+          )}
         </div>
       );
     }

@@ -1862,12 +1862,16 @@ it("starts with managed sending and keeps setup open while connecting and paying
   await renderSelfHostedSetup();
   h.checkout.mockResolvedValueOnce({ url: "https://checkout.example.test/mail" });
   await act(async () => buttonNamed("Choose Team", dialog()).click());
-  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending");
+  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending", { setupClient: "browser" });
   expect(open).toHaveBeenCalledWith("https://checkout.example.test/mail", "_blank", "noopener,noreferrer");
   expect(h.setup).not.toHaveBeenCalled();
-  h.summary.mockResolvedValue({ plan: "team", defaultProduct: "sending", service: null });
-  await act(async () => buttonNamed("Check plan", dialog()).click());
-  await act(async () => buttonNamed("Use this plan", dialog()).click());
+  h.summary.mockResolvedValue({ plan: "included", service: null });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(dialog()).not.toBeNull();
+  expect(h.connectDomain).not.toHaveBeenCalled();
+  h.summary.mockResolvedValue({ plan: "team", defaultProduct: "sending", service: null,
+    subscriptionPlan: { product: "sending", plan: "team" } });
+  await act(async () => window.dispatchEvent(new Event("focus")));
   expect(dialog()).toBeNull();
   expect(container.querySelector<HTMLInputElement>('input[placeholder*="Strong password"]')!.value).toBe(password);
   expect(h.connectDomain).not.toHaveBeenCalled();
@@ -1886,6 +1890,26 @@ it("starts with managed sending and keeps setup open while connecting and paying
   await act(async () => h.setup.mock.calls[0]![4]({ event: "complete", success: true, domain: "studio.test", mailDomain: "mail.studio.test" }));
   expect(h.enableApiRelay).toHaveBeenCalledExactlyOnceWith("my-vps", "sender-1");
   expect(h.saveRelay).not.toHaveBeenCalled();
+});
+
+it("requests a Desktop return and never advances on a different subscription", async () => {
+  mockMailPlans();
+  h.linked = true;
+  vi.stubGlobal("desktop", { isDesktop: true });
+  vi.stubGlobal("open", vi.fn());
+  h.checkout.mockResolvedValueOnce({ url: "https://checkout.example.test/mail" });
+  await renderSelfHostedSetup();
+  await act(async () => buttonNamed("Continue").click());
+  await act(async () => buttonNamed("Choose Team", document).click());
+  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending", { setupClient: "desktop" });
+  for (const [plan, product] of [["team", "mailboxes"], ["solo", "sending"]]) {
+    h.summary.mockResolvedValue({ plan, service: null, subscriptionPlan: { product, plan } });
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("Connect domain");
+  }
+  expect(h.setup).not.toHaveBeenCalled();
+  expect(h.connectDomain).not.toHaveBeenCalled();
 });
 
 it("can use existing sending capacity and invalidates verification after editing the domain", async () => {
@@ -1922,7 +1946,7 @@ it("keeps the self-hosted domain upgrade on Sending API plans when included doma
   expect(dialog.textContent).not.toContain("Use this plan");
   expect(dialog.textContent).not.toContain("Mailboxes");
   await act(async () => buttonNamed("Choose Team", dialog).click());
-  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending");
+  expect(h.checkout).toHaveBeenCalledExactlyOnceWith("team", "sending", { setupClient: "browser" });
   expect(h.setup).not.toHaveBeenCalled();
 });
 
@@ -1983,7 +2007,9 @@ it("keeps SMTP credentials provider-specific and avoids Cloud for manual deliver
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await edit("SMTP password", "first-service");
-  await act(async () => buttonNamed("Amazon SES").click());
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Provider"]')!.click());
+  const provider = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(el => el.textContent?.includes("Amazon SES"))!;
+  await act(async () => provider.click());
   expect(container.querySelector<HTMLInputElement>('input[aria-label="SMTP password"]')!.value).toBe("");
   await edit("SMTP username", "mail-user");
   await edit("SMTP password", "second-service");

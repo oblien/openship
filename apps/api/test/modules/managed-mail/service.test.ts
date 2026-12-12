@@ -1264,6 +1264,28 @@ it("reports disabled checkout before any provider payment request", async () => 
   expect(h.prepare).not.toHaveBeenCalled();
 });
 
+it.each(["browser", "desktop"])("keeps the original %s setup return on payment retries", async setupClient => {
+  const owner = await seedOwner();
+  const path = "/managed/checkout";
+  const input = { plan: "team", product: "sending", setupClient };
+  h.provider.createCheckout.mockResolvedValue({ checkoutId: "setup", url: "https://checkout.example.test" });
+  h.provider.getCheckout.mockResolvedValue({ checkout: { status: "open" } });
+  expect((await call(owner, path, { ...input, product: "mailboxes" })).status).toBe(400);
+  expect((await call(owner, path, { ...input, setupClient: "https://example.test" })).status).toBe(400);
+  expect(h.provider.createCheckout).not.toHaveBeenCalled();
+  expect((await call(owner, path, input)).status).toBe(200);
+  const first = h.provider.createCheckout.mock.calls[0][0];
+  const back = new URL(first.successUrl);
+  expect(back.pathname).toBe("/cloud-billing/mail-setup");
+  expect(back.search).toBe(setupClient === "desktop" ? "?desktop=1" : "");
+  back.searchParams.set("canceled", "1");
+  expect(first.cancelUrl).toBe(back.href);
+  expect((await call(owner, path, { plan: "team", product: "sending" })).status).toBe(200);
+  expect(h.provider.createCheckout.mock.lastCall?.[0]).toMatchObject({
+    successUrl: first.successUrl, cancelUrl: first.cancelUrl, idempotencyKey: first.idempotencyKey,
+  });
+});
+
 it("sells the sender API at its own price, enforces its quota, and preserves compute inboxes", async () => {
   const owner = await seedOwner();
   const namespace = sendingNamespace(owner.orgId);
@@ -1276,6 +1298,8 @@ it("sells the sender API at its own price, enforces its quota, and preserves com
   h.provider.getCheckout.mockResolvedValue({ checkout: { status: "open" } });
   expect((await purchase("sending")).status).toBe(200);
   const request = h.provider.createCheckout.mock.calls[0][0];
+  expect(new URL(request.successUrl).pathname).toBe("/emails");
+  expect(new URL(request.successUrl).searchParams.get("mailView")).toBe("sending");
   expect(request).toMatchObject({
     namespace,
     offer: { reference: "openship:mail:v1:sending:scale", unitAmount: 4000 },
