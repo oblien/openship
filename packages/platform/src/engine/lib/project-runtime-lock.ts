@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { repos, type Project } from "@repo/db";
-import { AppError } from "@repo/core";
+import { AppError, cloudProjectActivityScope } from "@repo/core";
 import { createProvisionLock } from "./provision-lock";
 import { withCloudWorkspaceActivity } from "./cloud-workspace-lock";
 
@@ -51,7 +51,7 @@ export async function withProjectRuntimeLock<T>(
     project?.workspaceId,
     () => runProjectLock(projectId, fn, true, signal),
     signal,
-    { scope: `project:${projectId}` },
+    { scope: cloudProjectActivityScope(projectId) },
   );
 }
 

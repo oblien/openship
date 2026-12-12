@@ -1,4 +1,4 @@
-import { AppError } from "@repo/core";
+import { AppError, cloudProjectActivityScope } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { repos, type Project, type Deployment } from "@repo/db";
 import type { PreDeployBackupPolicy } from "../backups/triggers/pre-deploy";
@@ -159,7 +159,7 @@ export async function admitCloudBuild(
               organizationId: dep.organizationId,
             }),
           undefined,
-          { scope: `project:${project.id}` },
+          { scope: cloudProjectActivityScope(project.id) },
         );
         sample = await sampleCloudWorkspaceResources(dep.organizationId, project.workspaceId!, sampleUsage);
       }
