@@ -842,6 +842,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "Token del bot de @BotFather",
       "telegramChatPlaceholder": "ID del chat (p. ej. -1001234567890)",
+      "telegramTopicPlaceholder": "Opcional: ID del tema del foro (p. ej. 42)",
       "telegramHint": "Crea un bot con @BotFather y luego envíale un mensaje (o añádelo a tu grupo) para que pueda responder.",
       "adding": "Añadiendo…",
       "addChannel": "Añadir canal",
@@ -852,7 +853,8 @@
         "address": "Dirección de correo",
         "url": "URL del webhook",
         "botToken": "Token del bot",
-        "chatId": "ID del chat"
+        "chatId": "ID del chat",
+        "topicId": "ID del tema"
       },
       "saving": "Guardando…",
       "editHint": "Deja las credenciales vacías para conservar los secretos guardados. Los cambios de destino requieren una nueva prueba de entrega.",

@@ -99,7 +99,7 @@ export async function connectHostedSending(
         .update(JSON.stringify([serviceId, domain.id])).digest("hex").slice(0, 32);
       if (!(await repos.managedMail.account(org))?.sendingBaseline) {
         for (const key of (await listSendingKeys(owner.namespace)).data) {
-          if (key.name === legacyName && key.domainId === domain.id)
+          if (!key.sender && key.name === legacyName && key.domainId === domain.id)
             await mail.keys.revoke(owner.namespace, key.id);
         }
       }

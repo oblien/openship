@@ -5567,6 +5567,21 @@
       "section": "Managed sending",
       "description": "Apply the sender domain’s DNS records using the workspace’s connected provider."
     },
+    "GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "List device labels and IDs for this hosted mailbox, its SMTP settings, and issuance availability. Requires a signed-in mail service and billing administrator."
+    },
+    "POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Supply a device label to issue a send-only password for this mailbox. The response includes the secret once."
+    },
+    "DELETE /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Revoke the named device credential after checking that its sender and domain belong to this mailbox."
+    },
     "POST /api/mail/sending/domains/:id/smtp-key": {
       "page": "mail",
       "section": "Managed sending",

@@ -1304,7 +1304,7 @@
     "bannerSettings": "Security banner settings",
     "hideBanners": "Hide security banners",
     "showBanners": "Show security banners",
-    "bannerDescription": "Show app and server security notices at the top of the dashboard in this browser and workspace. Advisory checks and notification channels are controlled separately.",
+    "bannerDescription": "Show app and server security notices in Monitoring in this browser and workspace. Advisory checks and notification channels are controlled separately.",
     "manualReviewRequired": "Review required",
     "manualReviewDescription": "Read the guidance to decide whether this advisory applies. Make changes only when its conditions are present.",
     "manualReviewUnverified": "Applicability is unverified. Configuration or application checks are needed to confirm whether this app is affected.",

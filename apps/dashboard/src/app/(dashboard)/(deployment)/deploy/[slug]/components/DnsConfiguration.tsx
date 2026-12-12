@@ -1,5 +1,7 @@
 "use client";
 
+import type { DomainDnsRecord } from "@/lib/api/domains";
+
 import React from "react";
 import { useI18n } from "@/components/i18n-provider";
 import DnsRecordCard from "@/components/domains/DnsRecordCard";
@@ -7,17 +9,9 @@ import { DnsSetup } from "@/components/shared/DnsSetup";
 import { domainsApi } from "@/lib/api";
 import { dnsApi } from "@/lib/api/dns";
 
-interface DnsRecord {
-  type: "CNAME" | "A" | "TXT";
-  host: string;
-  /** FQDN fallback for providers that reject the zone-relative host. */
-  name?: string;
-  value: string;
-}
-
 interface DnsConfigurationProps {
   domain: string;
-  records?: DnsRecord[];
+  records?: DomainDnsRecord[];
   mode?: "cloud" | "selfhosted";
   /** Hide the internal header when the container already titles the section. */
   showHeader?: boolean;

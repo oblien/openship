@@ -16,6 +16,7 @@ import { resolvePublicEndpointHostname } from "@/lib/public-endpoint-payload";
 
 interface PublicEndpointsCardProps {
   projectName: string;
+  projectId?: string;
   endpoints: PublicEndpoint[];
   hasServer: boolean;
   runtimePort: string;
@@ -63,6 +64,7 @@ interface PublicEndpointsCardProps {
 
 const PublicEndpointsCard: React.FC<PublicEndpointsCardProps> = ({
   projectName,
+  projectId,
   endpoints,
   hasServer,
   runtimePort,
@@ -250,6 +252,8 @@ const PublicEndpointsCard: React.FC<PublicEndpointsCardProps> = ({
 
     return (
       <RoutingSettingsCard
+        projectId={projectId ?? deployment?.config.projectId}
+        serverId={projectId ? undefined : deployment?.config.serverId}
         projectName={projectName}
         domain={endpoint.domain}
         customDomain={endpoint.customDomain}

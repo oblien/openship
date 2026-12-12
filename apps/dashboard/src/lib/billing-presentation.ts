@@ -1,4 +1,10 @@
+import type { BillingPendingCheckout } from "@repo/contracts";
 import type { BillingState } from "./api/billing";
+
+/** Keep unreadable receipts in recovery without presenting a charge. */
+export function hasCheckoutStatus(item: BillingPendingCheckout): boolean {
+  return item.state !== "unavailable";
+}
 
 /** Provider subscription states that require payment recovery, including renewals. */
 export function subscriptionNeedsPayment(status?: string | null): boolean {
@@ -19,6 +25,12 @@ export function hasUnlimitedCloudCredits(state: BillingState): boolean {
 /** A saved monthly plan remains monthly while live coverage is unavailable. */
 export function isMonthlyCloudPlan(state: Pick<BillingState, "compute" | "plan">): boolean {
   return (state.compute?.billingMode ?? state.plan?.billingMode) === "monthly";
+}
+
+export function monthlyCoverageStatus(compute: NonNullable<BillingState["compute"]>) {
+  if (compute.covered) return "covered";
+  if (compute.renewalGraceUntil && Date.parse(compute.renewalGraceUntil) > Date.now()) return "renewalPending";
+  return "needsAttention";
 }
 
 /** Usage has a percentage only when the provider supplies a finite allowance. */

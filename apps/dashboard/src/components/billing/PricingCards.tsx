@@ -58,6 +58,8 @@ export interface ApiPlan {
   annualCredits?: number | null;
   /** Namespace edge traffic allowance, supplied by the Cloud plan catalog. */
   edge?: { bandwidthGb: number | null };
+  /** Hosted mail included with the plan; the public pricing page shows the same block. */
+  includedMail?: { recipients: number; mailboxes: number; domains: number };
   /**
    * The tier's ceilings in CUSTOMER-FACING units, straight off the pricing
    * catalog — typed as the catalog's own `PlanLimits` so a limit added or
@@ -116,7 +118,6 @@ interface PricingCardsProps {
   subscribingPlan?: string | null;
   purchasesDisabled?: boolean;
   interval?: "monthly" | "annual";
-  annualSavings?: string;
   workspaceScoped?: boolean;
   selectionLabel?: string;
   referralOffer?: ReferralPublicOffer;
@@ -185,7 +186,6 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
   subscribingPlan,
   purchasesDisabled = false,
   interval = "monthly",
-  annualSavings,
   workspaceScoped = false,
   selectionLabel,
   referralOffer,
@@ -274,7 +274,11 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
               <p className="mt-1 min-h-5 text-xs text-muted-foreground">
                 {isPaid
                   ? interval === "annual"
-                    ? annualSavings ?? t.billing.pricing.billedAnnually
+                    ? chargedCents != null && chargedCents > 0
+                      ? interpolate(t.billing.pricing.perMonthBilledYearly, {
+                          price: formatPrice(Math.round(chargedCents / 12), ui).label,
+                        })
+                      : t.billing.pricing.billedAnnually
                     : ui.billedMonthly
                   : ""}
               </p>

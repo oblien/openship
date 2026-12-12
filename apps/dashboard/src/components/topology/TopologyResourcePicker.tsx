@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon, type IconName } from "@repo/ui/icons";
+import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 
 type ResourceKind = "service" | "database" | "volume";
@@ -14,29 +15,31 @@ export function TopologyResourcePicker({
   onSelect: (kind: ResourceKind) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
+  const text = t.topology.resourcePicker;
   const options: { kind: ResourceKind; title: string; description: string; icon: IconName }[] = [
     ...(!clusterTarget
       ? [
           {
             kind: "service" as const,
-            title: "Service",
-            description: "Deploy an app, worker or service on this project's server.",
+            title: text.service,
+            description: text.serviceDescription,
             icon: "server" as const,
           },
         ]
       : []),
     {
       kind: "database",
-      title: "Database",
-      description: "PostgreSQL or Redis on a cluster, with replication and backups.",
+      title: text.database,
+      description: text.databaseDescription,
       icon: "database",
     },
     ...(clusterTarget
       ? [
           {
             kind: "volume" as const,
-            title: "Shared files",
-            description: "A shared folder for every application instance.",
+            title: text.sharedFiles,
+            description: text.sharedFilesDescription,
             icon: "hard-drive" as const,
           },
         ]
@@ -49,15 +52,13 @@ export function TopologyResourcePicker({
         <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted/50 text-muted-foreground">
           <Icon name="plus" className="size-4" />
         </span>
-        <h2 className="min-w-0 flex-1 text-sm font-semibold text-foreground">Add resource</h2>
-        <Button variant="ghost" size="icon" aria-label="Close add resource" onClick={onClose}>
+        <h2 className="min-w-0 flex-1 text-sm font-semibold text-foreground">{text.addResource}</h2>
+        <Button variant="ghost" size="icon" aria-label={text.closeAddResource} onClick={onClose}>
           <Icon name="close" />
         </Button>
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Choose what to add to this project.
-        </p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{text.chooseResource}</p>
         <div className="space-y-2">
           {options.map((item) => (
             <button

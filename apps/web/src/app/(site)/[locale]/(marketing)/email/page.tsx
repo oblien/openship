@@ -7,10 +7,10 @@ import HomeContent from "./_components/home/HomeContent";
 
 const TITLE = "OpenShip Mail";
 const DESCRIPTION =
-  "Keep your team’s mail on your server and let OpenShip handle delivery. For a fully hosted inbox, choose OpenShip Cloud.";
+  "Send email from your app with the OpenShip Sending API, host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run mail on your own server. Paid Cloud plans include mailboxes and sending.";
 
 const metadata: Metadata = {
-  title: "Mail",
+  title: "OpenShip Mail: Sending API and hosted mailboxes",
   description: DESCRIPTION,
   alternates: { canonical: "/email" },
   keywords: [
@@ -18,7 +18,8 @@ const metadata: Metadata = {
     "transactional email",
     "open source SMTP",
     "team email",
-    "unlimited mailboxes",
+    "Resend alternative",
+    "email sending API",
     "custom domain email",
     "self host mail server",
     "Mailgun alternative",

@@ -916,8 +916,8 @@ export interface CommandExecutor extends ExecOnly {
    */
   lstat?(path: string): Promise<FileStat | null>;
 
-  /** Create a directory (recursive). */
-  mkdir(path: string): Promise<void>;
+  /** Create a directory (recursive), applying mode when requested. */
+  mkdir(path: string, opts?: { mode?: number }): Promise<void>;
 
   /** Remove a file or directory recursively. Silently succeeds if already gone. */
   rm(path: string): Promise<void>;

@@ -16,19 +16,17 @@ import { withCloudBillingLock } from "./billing-oblien-quota";
 import {
   createTrackedWorkspaceCheckout,
   isExpiredCheckout,
+  isSettledWorkspaceCheckout,
+  readWorkspaceCheckoutStatus,
   workspaceCheckoutRequest,
+  type WorkspaceCheckout as Checkout,
 } from "./workspace-checkout";
 
 type Intent = CloudWorkspace["pendingCheckouts"][number];
-type Checkout = Awaited<
-  ReturnType<ReturnType<typeof getOblienBillingApi>["getCheckout"]>
->["checkout"];
 const identity = (owner: CloudWorkspace, intent: Intent) =>
   createHash("sha256")
     .update(JSON.stringify([owner.id, intent.request.idempotencyKey]))
     .digest("hex");
-const settled = (checkout: Checkout) =>
-  checkout.status === "expired" || (checkout.status === "complete" && checkout.fulfilled);
 const payable = (checkout: Checkout) =>
   checkout.status === "open" && checkout.paymentStatus === "unpaid" && !checkout.fulfilled;
 
@@ -80,13 +78,8 @@ export async function listCheckouts(ctx: ExecutionContext, input: BillingScopeIn
         3,
         async (intent): Promise<BillingPendingCheckout | null> => {
           const request = workspaceCheckoutRequest(owner, intent);
-          const checkout = intent.checkoutId
-            ? await billing
-                .getCheckout(owner.namespace!, intent.checkoutId)
-                .then((result) => result.checkout)
-                .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/billing/billing-checkout-recovery"); return null; })
-            : null;
-          if (checkout && settled(checkout)) return null;
+          const checkout = await readWorkspaceCheckoutStatus(billing, request.namespace, intent.checkoutId);
+          if (checkout && isSettledWorkspaceCheckout(checkout)) return null;
           const canResume =
             !intent.cancellation && (!intent.checkoutId || Boolean(checkout && payable(checkout)));
           const matchingQuote =
@@ -153,7 +146,7 @@ async function target(orgId: string, input: BillingCheckoutActionInput) {
 }
 
 async function clearSettled(owner: CloudWorkspace, intent: Intent, checkout: Checkout) {
-  if (settled(checkout))
+  if (isSettledWorkspaceCheckout(checkout))
     await repos.cloudWorkspace.setPendingCheckouts(
       owner.id,
       owner.organizationId,

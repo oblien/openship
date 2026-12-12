@@ -23,7 +23,7 @@ vi.mock("@repo/db", () => {
     id: `workspace-${organizationId}`, organizationId, namespace: `ns-${organizationId}`,
     pendingCheckouts: h.pending.get(organizationId) ?? [],
   });
-  return { repos: {
+  return { withAdvisoryLock: async (_key: string, work: () => Promise<unknown>) => work(), repos: {
     organization: { findById: async (id: string) => ({ id }) },
     member: { listByOrganization: h.members },
     cloudWorkspace: {

@@ -1,0 +1,178 @@
+{
+  "introduction": {
+    "title": "Put your agents to work.",
+    "description": "Connect an agent and start a conversation about your apps, repositories, or servers.",
+    "setupTitle": "Build with your agent",
+    "setupDescription": "Use Codex or Claude Code in OpenShip, or Grok through a custom API.",
+    "mcpBefore": "Connect Antigravity and other tools through",
+    "mcpLink": "MCP setup",
+    "mcpAfter": "."
+  },
+  "preview": {
+    "explore": "Explore an example",
+    "tabsLabel": "What agents can do",
+    "actionsLabel": "Example actions",
+    "deploy": {
+      "label": "Deploy",
+      "title": "From repository to running app",
+      "prompt": "Deploy my API from GitHub and connect its domain.",
+      "stepInspect": "Inspect the repository",
+      "stepBuild": "Build and deploy the app",
+      "stepConnect": "Connect the domain and verify health",
+      "result": "Your API is live.",
+      "detail": "Build passed, domain connected, health checks passing."
+    },
+    "investigate": {
+      "label": "Investigate",
+      "title": "Find the cause. Review the fix.",
+      "prompt": "The latest deploy failed. Find the cause and fix it.",
+      "stepLogs": "Read the build logs",
+      "stepTrace": "Trace the failure to a code change",
+      "stepFix": "Prepare a fix in a pull request",
+      "result": "Fix ready to review.",
+      "detail": "A missing import broke the build. The patch is in a new branch."
+    },
+    "automate": {
+      "label": "Automate",
+      "title": "Give routine work a trigger",
+      "prompt": "When my app goes down, investigate and send me a report.",
+      "stepTrigger": "Unhealthy service triggers an investigation",
+      "stepCheck": "Agent checks logs and recent changes",
+      "stepReport": "Findings arrive in your chat",
+      "result": "An incident report, delivered to you.",
+      "detail": "Give it a scope, choose a trigger, and enable the automation.",
+      "caption": "Automations run while OpenShip and your agent host are online."
+    }
+  },
+  "copyButton": {
+    "copied": "Copied",
+    "failed": "Couldn’t copy"
+  },
+  "fields": {
+    "optional": "(optional)",
+    "advancedOptions": "Advanced options"
+  },
+  "accessRequest": {
+    "previousRequest": "Previous access request",
+    "requested": "Access requested",
+    "changed": "Access has changed",
+    "previousPermissions": "This request belongs to the previous permissions. Continue below with your current access.",
+    "reviewPermissions": "Review permissions",
+    "saveNotice": "Nothing changes until you save."
+  },
+  "composer": {
+    "composerLabel": "Message composer",
+    "dropImages": "Drop images here",
+    "attachedImages": "Attached images",
+    "removeImage": "Remove {name}",
+    "messageLabel": "Message your assistant",
+    "placeholder": "Ask about your apps, or describe what you want to do…",
+    "uploadImages": "Upload images",
+    "attachImages": "Attach images",
+    "attachImageTypes": "Attach images · PNG, JPEG, WebP",
+    "imagesUnavailable": "Images are unavailable for this agent",
+    "stopResponse": "Stop response",
+    "sendMessage": "Send message"
+  },
+  "questions": {
+    "agentQuestions": "Agent questions",
+    "hideQuestions": "Hide agent questions",
+    "showQuestions": "Show agent questions",
+    "waiting": "Waiting for your answer",
+    "requestsNeedAnswer": "{count} requests need your answer",
+    "hide": "Hide",
+    "answer": "Answer",
+    "answerQuestions": "Answer agent questions",
+    "questionNumber": "Question {number}",
+    "questionForYou": "A question for you",
+    "optional": " (optional)",
+    "answerTitle": "Answer: {title}",
+    "answerPlaceholder": "Your answer or more context",
+    "sending": "Sending…",
+    "sendAnswer": "Send answer"
+  },
+  "agentAvatar": {
+    "chooseAvatar": "Choose bot avatar",
+    "chooseCharacter": "Choose a character",
+    "avatars": "Bot avatars"
+  },
+  "conversationHistory": {
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "earlier": "Earlier",
+    "tryAgain": "Try again",
+    "loading": "Loading conversations",
+    "emptyTitle": "Room for your next idea",
+    "emptyDescription": "Your conversations will appear here, ready to pick up where you left off.",
+    "search": "Search conversations",
+    "searchPlaceholder": "Search conversations…",
+    "clearSearch": "Clear search",
+    "noMatches": "No matching conversations.",
+    "running": "Running",
+    "deleteChat": "Delete {title}"
+  },
+  "skeletons": {
+    "loadingAgents": "Loading agents",
+    "loadingConversation": "Loading conversation",
+    "loadingAiAgents": "Loading AI Agents",
+    "loadingNavigation": "Loading navigation",
+    "loadingAgentSettings": "Loading agent settings",
+    "loadingAgentAccess": "Loading agent access"
+  },
+  "markdown": {
+    "image": "Image",
+    "copyCode": "Copy code"
+  },
+  "toolResult": {
+    "failed": "The operation could not be completed",
+    "waiting": "Waiting for OpenShip…",
+    "noResult": "No result was received before this turn ended.",
+    "resultFrom": "Result from OpenShip",
+    "request": "Request",
+    "copyRequest": "Copy request",
+    "resultData": "Result data",
+    "copyResultData": "Copy result data",
+    "yes": "Yes",
+    "no": "No",
+    "noItems": "No items returned.",
+    "truncated": "Showing 20 of {count} items. Open the raw result for the complete response."
+  },
+  "toolResources": {
+    "fromTool": "{title} from tool",
+    "details": "Details",
+    "viewAll": "View all {count} returned items",
+    "returnedCount": "{shown} of {total} returned by this call."
+  },
+  "drawer": {
+    "closeAutomation": "Close automation",
+    "closeAgents": "Close agents",
+    "editAutomation": "Edit automation",
+    "createAutomation": "Create automation",
+    "editAgent": "Edit agent",
+    "createAgent": "Create agent",
+    "agents": "Agents"
+  },
+  "transcript": {
+    "instructions": "Investigation instructions",
+    "sending": "Sending",
+    "working": "Working"
+  },
+  "agentSetup": {
+    "setupOnHost": "Set up {name} on your assistant host to connect.",
+    "installOnHost": "Install {name} on your assistant host, then refresh this connection.",
+    "settingUp": "Setting up…",
+    "retrySetup": "Retry setup",
+    "setup": "Set up {name}"
+  },
+  "chatIdentity": {
+    "opening": "Opening conversation",
+    "agent": "Agent",
+    "openshipAssistant": "OpenShip assistant",
+    "automation": "Automation",
+    "general": "General",
+    "newChat": "New chat"
+  },
+  "dialog": {
+    "close": "Close {label}"
+  }
+}

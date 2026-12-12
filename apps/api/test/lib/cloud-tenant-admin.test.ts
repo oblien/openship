@@ -41,6 +41,14 @@ describe("admin-only cloud delegation", () => {
     expect(h.pageCreate).toHaveBeenCalledWith(expect.objectContaining({ namespace: "ns-own" }));
     expect(h.spend).toHaveBeenCalledWith("org-one", undefined);
   });
+  it("requires paid coverage to replace the source of a Page", async () => {
+    const pages = createTenantCloudAdmin("org-one", "ns-own", "workspace-one").pages!;
+    h.pageGet.mockResolvedValue({ page: { namespace: "ns-own", source_vm_id: "old-source" } });
+    h.spend.mockRejectedValue(new Error("payment required"));
+    await expect(pages.deploy("own-page", { vm_id: "ws-own", path: "/app/dist" })).rejects.toThrow("payment required");
+    expect(h.spend).toHaveBeenCalledWith("org-one", "workspace-one");
+    expect(h.pageDeploy).not.toHaveBeenCalled();
+  });
   it("cannot read, replace or delete another customer's page", async () => {
     const pages = createTenantCloudAdmin("org-one", "ns-own").pages!;
     await expect(pages.get("other-page")).rejects.toMatchObject({ statusCode: 404 });

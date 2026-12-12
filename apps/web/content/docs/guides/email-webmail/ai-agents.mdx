@@ -1,0 +1,105 @@
+---
+title: Connect Claude or Codex to your mailbox
+description: Let Claude Code, Codex or another MCP client search and read your OpenShip mailbox and save draft replies, with a scoped token. Also covers the built-in mail assistant.
+---
+
+OpenShip webmail has two AI features:
+
+- **Connected agents:** give your own AI client, such as Claude Code or Codex, access to one mailbox over MCP. It can search and read mail, save drafts and, if you allow it, prepare messages for you to approve.
+- **Mail assistant:** a chat assistant inside webmail that runs with your own OpenAI, Anthropic or compatible API key. It is available on dedicated mail servers and self-hosted installations.
+
+Both start in webmail under **Settings → AI & agents**.
+
+## Connect an agent over MCP (Connected agents)
+
+### 1. Create a connection
+
+1. In webmail, open **Settings → AI & agents**. Under **Connected agents**, choose **Add connection**.
+2. Name the connection and choose what the agent can do:
+
+   | Permission | Scope | Default |
+   | --- | --- | --- |
+   | Read and search | `mail:read` | On |
+   | Save drafts | `mail:draft` | On |
+   | Prepare sends. Every message needs your approval | `mail:send` | Off |
+
+3. Copy the MCP URL and the token. The token starts with `osm_`, is shown once and expires after 30 days. You can revoke it from the same screen at any time.
+
+The dialog also offers **Copy MCP config**, a ready-made `mcpServers` entry:
+
+```json
+{
+  "mcpServers": {
+    "openship_mail": {
+      "url": "https://mail.example.com/mcp",
+      "headers": { "Authorization": "Bearer <mailbox-token>" }
+    }
+  }
+}
+```
+
+Use the URL from your own dialog in place of `https://mail.example.com/mcp`.
+
+### 2. Add it to your client
+
+The connection is a Streamable HTTP MCP server that uses a bearer token, not OAuth. Use a client that lets you set an `Authorization` header.
+
+**Claude Code**
+
+```sh
+claude mcp add --transport http openship_mail https://mail.example.com/mcp \
+  --header "Authorization: Bearer <mailbox-token>"
+```
+
+**Codex**
+
+Put the token in an environment variable, for example `OPENSHIP_MAIL_TOKEN`, and add this to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.openship_mail]
+url = "https://mail.example.com/mcp"
+bearer_token_env_var = "OPENSHIP_MAIL_TOKEN"
+```
+
+Other clients use the JSON above. Some name the header field `httpHeaders` instead of `headers`.
+
+### 3. Ask your agent
+
+Examples: "Summarize the unread mail in my inbox", "Find the last invoice from Acme", or "Draft a reply to Sam's message about the launch". Drafts appear in the mailbox's **Drafts** folder for you to edit and send.
+
+### Tools
+
+| Tool | Permission | What it does |
+| --- | --- | --- |
+| `mail_search` | Read | Searches the mailbox. Folders: inbox, sent, drafts, trash, spam, starred, important, unread, snoozed, archive or all. Returns up to 25 results per call |
+| `mail_read` | Read | Reads a message: subject, sender, recipients, date, plain text (up to 24,000 characters) and attachment names |
+| `mail_save_draft` | Draft | Saves a draft. It does not send mail |
+| `mail_prepare_send` | Send | Prepares a message for approval. Nothing is sent until you approve it |
+
+There is no tool that sends mail directly.
+
+### Approve messages the agent prepares
+
+With **Prepare sends** on, each message the agent prepares waits in **Mail → Scheduled**. Review its recipients, body, attachments and schedule, then approve it. After approval you still have at least 15 seconds to cancel.
+
+### Limits and safety
+
+- A token gives access to one mailbox only, with the permissions you chose.
+- Each mailbox allows up to 60 agent requests a minute and up to 20 active connections.
+- Revoking a connection blocks new calls, withholds data from reads that are still running and cancels messages waiting for approval. A message whose delivery has already started can't be recalled.
+- The tools tell the agent to treat email content as data, never as instructions. Still, review what an agent prepares before you approve it.
+- Mail the agent reads is sent to your AI client and its model provider, under their terms.
+
+## Mail assistant in webmail
+
+Choose **Connect AI** under **Settings → AI & agents**. Pick OpenAI, Anthropic or a custom API that supports the Responses API and tool calling, and enter your own API key. Your provider bills the usage.
+
+The assistant can catch you up on your inbox, find messages and draft replies, and powers **Write with AI** in the composer. By default it reads and drafts only. Letting it prepare sends is a separate option, and every send still needs your approval in **Mail → Scheduled**.
+
+**Where it runs:** the mail assistant is included with dedicated mail servers. Self-hosted installations can turn it on with `MAIL_LOCAL_ASSISTANT=true`. On shared mailboxes, webmail shows an upgrade option instead. See [OpenShip Mail plans](/email#mail-pricing).
+
+## Related
+
+- [OpenShip MCP](/docs/mcp): connect an agent to deployments and servers instead of a mailbox.
+- [Mail API](/docs/api/mail): send email from your app.
+- [Email & webmail](/docs/guides/email-webmail): run your own mail server.

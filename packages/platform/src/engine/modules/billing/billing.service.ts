@@ -19,9 +19,10 @@ import { assertComputeBillingOwner } from "../managed-mail/dedicated-contract";
 import { listLiveSubscriptions } from "./billing.repository";
 import { canStartCloudSubscription, canTopUpCloudSubscription, hasPendingSubscriptionChange, presentCloudSubscription } from "./billing-subscription";
 import { fromOblienCredits } from "./billing-credit-units";
-import { cloudBillingOwner, type CloudWorkspaceScope } from "../../lib/cloud-workspace-scope";
+import { cloudBillingOwner, ensureDefaultCloudWorkspace, type CloudWorkspaceScope } from "../../lib/cloud-workspace-scope";
 import { readCloudWorkspaceHost } from "../../lib/cloud-workspace-host";
-import { createTrackedWorkspaceCheckout } from "./workspace-checkout";
+import { createProvisionLock } from "../../lib/provision-lock";
+import { assertNoOtherSubscriptionCheckout, createTrackedWorkspaceCheckout } from "./workspace-checkout";
 import { billingReturnUrl } from "./billing-return-url";
 
 export function assertBillingEnabled(): void {
@@ -44,6 +45,32 @@ function checkoutKey(orgId: string, resource: string, requestKey?: string): stri
   return "openship:" + createHash("sha256").update(JSON.stringify([orgId, resource, nonce])).digest("hex");
 }
 
+/** Serialize purchases across spaces, then recheck the selected workspace
+ * under the same lock used by entitlement updates and complimentary grants. */
+async function withSubscriptionCheckout<T>(
+  organizationId: string,
+  start: (owner: Awaited<ReturnType<typeof cloudBillingOwner>>, namespace: string) => Promise<T>,
+  workspaceId: string | null,
+): Promise<T> {
+  return createProvisionLock(`billing:subscription-checkout:${organizationId}`).run(async () => {
+    await assertNoOtherSubscriptionCheckout(organizationId, workspaceId);
+    const namespace = await ensureNamespace(organizationId, workspaceId);
+    return withCloudBillingLock(organizationId, async (sync) => {
+      const owner = await assertBillingOwnerAvailable(organizationId, workspaceId);
+      if (hasPendingSubscriptionChange(owner.workspace?.subscriptionChange))
+        throw new AppError("Finish or cancel this server's pending plan change first.", 409, "BILLING_PLAN_CHANGE_PENDING");
+      const { grant, subscription } = await sync({ syncResourceLimits: false });
+      if (grant) {
+        throw new AppError("This workspace has a complimentary plan. Contact support to change it.", 409, "BILLING_COMPLIMENTARY_PLAN");
+      }
+      if (!canStartCloudSubscription(subscription)) {
+        throw new AppError("Use Change plan to review the prorated price for this subscription. No new charge was created.", 409, "BILLING_PLAN_CHANGE_UNAVAILABLE");
+      }
+      return start(owner, namespace);
+    }, workspaceId);
+  });
+}
+
 async function assertBillingOwnerAvailable(orgId: string, workspaceId?: CloudWorkspaceScope) {
   const owner = await cloudBillingOwner(orgId, workspaceId);
   assertComputeBillingOwner(owner.namespace);
@@ -62,25 +89,11 @@ export async function createCheckoutSession(
 ): Promise<{ checkoutUrl: string }> {
   assertBillingEnabled();
   const { offer, customLimits } = await resolveSubscriptionSelection(planTierId, interval, custom);
-  await assertBillingOwnerAvailable(ctx.organizationId, workspaceId);
-  const namespace = await ensureNamespace(ctx.organizationId, workspaceId);
-  const owner = await cloudBillingOwner(ctx.organizationId, workspaceId);
-  return withCloudBillingLock(ctx.organizationId, async (sync) => {
-    await assertBillingOwnerAvailable(ctx.organizationId, owner.workspaceId);
-    const currentOwner = await cloudBillingOwner(ctx.organizationId, owner.workspaceId);
-    if (hasPendingSubscriptionChange(currentOwner.workspace?.subscriptionChange))
-      throw new AppError("Finish or cancel this server's pending plan change first.", 409, "BILLING_PLAN_CHANGE_PENDING");
-    // Provider-verified state is checked under the same lock as checkout and
-    // complimentary grants. A scheduled cancellation is still a paid contract.
-    const { grant, subscription } = await sync({ syncResourceLimits: false });
-    if (grant) {
-      throw new AppError("This workspace has a complimentary plan. Contact support to change it.", 409, "BILLING_COMPLIMENTARY_PLAN");
-    }
-    if (!canStartCloudSubscription(subscription)) {
-      throw new AppError("Use Change plan to review the prorated price for this subscription. No new charge was created.", 409, "BILLING_PLAN_CHANGE_UNAVAILABLE");
-    }
-    if (owner.workspace) {
-      const { provider } = await readCloudWorkspaceHost(ctx.organizationId, owner.workspace.id);
+  const selected = workspaceId ?? (await ensureDefaultCloudWorkspace(ctx.organizationId)).id;
+  const owner = await assertBillingOwnerAvailable(ctx.organizationId, selected);
+  return withSubscriptionCheckout(ctx.organizationId, async (currentOwner, namespace) => {
+    if (currentOwner.workspace) {
+      const { provider } = await readCloudWorkspaceHost(ctx.organizationId, currentOwner.workspace.id);
       const diskGb = offer.resourceLimits?.max_total_disk_gb;
       if (provider && diskGb != null && diskGb * 1024 < provider.allocation.diskMb) {
         throw new AppError("A workspace disk cannot be shrunk in place. Move its data to a smaller workspace before purchasing this plan.", 409, "CLOUD_WORKSPACE_DISK_SHRINK");
