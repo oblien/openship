@@ -19,7 +19,7 @@ import { deploymentUrl } from "../utils";
  *  which silently disabled rollback and hid Pin entirely. */
 type Deployment = Pick<
   DeploymentRow,
-  "id" | "status" | "domain" | "gitProvider" | "owner" | "repo" | "artifactRetainedAt" | "pinned" | "isActive"
+  "id" | "status" | "domain" | "gitProvider" | "owner" | "repo" | "artifactRetainedAt" | "pinned" | "isActive" | "publishingManagedRelease"
 >;
 
 interface DeploymentMenuProps {
@@ -229,7 +229,7 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
             {t.deployments.menu.copyBuildId}
           </button>
 
-          {isInFlight && (
+          {isInFlight && !deployment.publishingManagedRelease && (
             <>
               <div className="h-px bg-border/50 my-2" />
               <button

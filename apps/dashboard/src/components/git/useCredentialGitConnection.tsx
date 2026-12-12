@@ -1,5 +1,6 @@
 "use client";
 
+import { FormSkeleton } from "@/components/ui/Skeleton";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type InstanceGitProvider, gitProviderSettingsHref } from "@repo/core";
 import type { GitRepositorySummary } from "@repo/contracts";
@@ -30,7 +31,7 @@ function ConnectionForm({
   const { data, error, refresh } = useScopedResource(credentialsApi.providers);
   const provider = data?.data.find((item) => item.id === definition.id);
   if (!provider) {
-    if (!error && !data) return <p role="status">{t.settings.common.loading}</p>;
+    if (!error && !data) return <FormSkeleton label={t.settings.common.loading} />;
     return (
       <div className="space-y-3">
         <p role="alert">{error ?? t.settings.credentials.noProviders}</p>
@@ -202,7 +203,7 @@ export function useCredentialGitConnection(definition: InstanceGitProvider): Git
           current?.error ? (
             <span role="alert">{current.error}</span>
           ) : (
-            t.library.connect.default.descSelfHosted
+            definition.webBaseUrl ? t.library.connect.default.descSelfHosted : t.library.sidebar.giteaSetup
           )
         }
       >

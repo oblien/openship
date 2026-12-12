@@ -4,6 +4,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   computeProviderForCredential,
+  cloudflareDnsEnabled,
+  digitalOceanDnsEnabled,
+  AWS_REGIONS,
   normalizeCredentialSelector,
   supportsConnectionOAuth,
   type CredentialProvider,
@@ -12,11 +15,12 @@ import { Icon } from "@repo/ui/icons";
 import { credentialsApi, type Credential } from "@/lib/api/credentials";
 import { authorizeConnection } from "@/lib/authorize-connection";
 import { getApiErrorMessage } from "@/lib/api/client";
-import { useI18n } from "@/components/i18n-provider";
+import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/Switch";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import { RegionSelect } from "@/components/ui/RegionSelect";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { useToast } from "@/context/ToastContext";
 import { CreateGitTokenLink } from "@/components/git/CreateGitTokenLink";
@@ -26,6 +30,7 @@ import {
 } from "./compute-setup/ComputeConnectionFields";
 import { connectionShell } from "./compute-setup/cloud-shell";
 import { AccountPermissions } from "./compute-setup/AccountPermissions";
+import { CloudflareTokenLinks } from "./CloudflareTokenLinks";
 import { permissionFieldIcon } from "@/components/providers/provider-services";
 import { ProviderIconTile } from "@/components/providers/ProviderIconTile";
 import { AwsAccountPermissions } from "./compute-setup/AwsAccountPermissions";
@@ -39,7 +44,11 @@ export function CredentialForm({
   provider,
   existing,
   initialName = "",
+  cloudflareService,
+  cloudflareAccountId,
   discoveryOnly = false,
+  entry,
+  tokenCreationUrl,
   onCancel,
   onSaved,
   onBusyChange,
@@ -50,7 +59,12 @@ export function CredentialForm({
   provider: CredentialProvider;
   existing?: Credential;
   initialName?: string;
+  cloudflareService?: "workers" | "dns" | "backups";
+  cloudflareAccountId?: string;
   discoveryOnly?: boolean;
+  /** Routing starts the grant inline and opens this same form separately for token entry. */
+  entry?: { method: "oauth"; reconnect?: boolean; onUseToken: (name: string) => void } | { method: "token" };
+  tokenCreationUrl?: string;
   onCancel: () => void;
   onSaved: (credential: Credential) => void | Promise<void>;
   onBusyChange?: (busy: boolean) => void;
@@ -65,9 +79,11 @@ export function CredentialForm({
   const { showToast } = useToast();
   const id = useId();
   const submission = useRef<AbortController | null>(null);
-  const gitLabSetup = provider.id === "gitlab" && !existing;
+  const gitSetup = provider.capability === "git" && !existing;
   const accountProvider = computeProviderForCredential(provider.id);
-  const compute = existing ? undefined : accountProvider;
+  const cloudflare = provider.id === "cloudflare";
+  const compute = !existing && !cloudflare ? accountProvider : undefined;
+  const [useControllerIdentity, setUseControllerIdentity] = useState(false);
   const [computeMethod, setComputeMethod] = useState<ComputeEntryMethod>("shell");
   const shell = compute ? connectionShell(provider) : undefined;
   const inlineShellActions =
@@ -78,10 +94,12 @@ export function CredentialForm({
   const shellIntro = computeMethod === "shell" && !!shell;
   const missingOutput =
     computeMethod === "result" && !!shell?.parse && !pastedValues;
-  const [nameInput, setName] = useState(
-    existing?.name ?? (initialName || (compute ? provider.label : "")),
-  );
-  const name = gitLabSetup || compute ? nameInput.trim() || provider.label : nameInput;
+  const cloudConnection = provider.integration?.section === "cloud";
+  const [nameInput, setName] = useState(existing?.name ?? initialName);
+  const name = gitSetup
+    ? nameInput.trim() || provider.label
+    : cloudConnection ? nameInput.trim() : nameInput;
+  const missingName = cloudConnection && !name;
   const [selector, setSelector] = useState(existing?.selector ?? "");
   const [values, setValues] = useState<Record<string, string>>(() => {
     const seed: Record<string, string> = {};
@@ -91,6 +109,14 @@ export function CredentialForm({
         ? (existing.publicFields[field.key] ?? "")
         : (field.fullAccessValue ?? "");
     }
+    if (provider.id === "digitalocean") seed.manageDns = digitalOceanDnsEnabled(existing?.publicFields ?? {}) ? "on" : "off";
+    if (cloudflare) {
+      const useDns = existing ? cloudflareDnsEnabled(existing.publicFields) : !discoveryOnly && !cloudflareService;
+      seed.manageDns = useDns || (cloudflareService === "dns" && !discoveryOnly) ? "on" : "off";
+      seed.manageWorkers = cloudflareService === "workers" ? "on" : existing?.publicFields.manageWorkers ?? "off";
+      seed.verifyR2 = cloudflareService === "backups" ? "on" : existing?.publicFields.verifyR2 ?? "";
+      seed.readBilling = existing?.publicFields.readBilling ?? "off";
+    }
     return seed;
   });
   const credentialValues = pastedValues ? { ...values, ...pastedValues } : values;
@@ -99,35 +125,37 @@ export function CredentialForm({
   const linkedMethod = existing?.publicFields.authorization;
   const linked = linkedMethod === "oauth" || linkedMethod === "host-cli";
   const methods: { id: "oauth" | "token" | "host-cli"; label: string }[] = [];
-  const oauthLabel = gitLabSetup ? copy.gitlab.continue : `Connect ${provider.label}`;
+  const oauthLabel = provider.id === "gitlab"
+    ? copy.gitlab.continue
+    : interpolate(t.autoDns.connection.connectProvider, { provider: provider.label });
   const authorization = provider.authorization;
   const canAuthorize =
-    typeof window !== "undefined" && window.desktop?.isDesktop
+    entry?.method !== "token" &&
+    cloudflareService !== "workers" &&
+    cloudflareService !== "backups" &&
+    (typeof window !== "undefined" && window.desktop?.isDesktop
       ? (authorization?.desktopAvailable ?? authorization?.available)
-      : authorization?.available;
+      : authorization?.available);
   if (canAuthorize)
     methods.push({
       id: "oauth",
-      label:
-        provider.id === "cloudflare" && !discoveryOnly
-          ? t.autoDns.zonePicker.discovery
-          : oauthLabel,
+      label: oauthLabel,
     });
   if (provider.fields.length)
     methods.push({
       id: "token",
-      label: gitLabSetup ? copy.gitlab.useToken : "API token",
+      label: gitSetup ? copy.gitlab.useToken : "API token",
     });
   if (provider.authorization?.hostCli) methods.push({ id: "host-cli", label: copy.gitlab.useCli });
   const [method, setMethod] = useState<"oauth" | "token" | "host-cli">(
-    canAuthorize && !existing && (provider.id !== "cloudflare" || discoveryOnly)
+    canAuthorize && !existing
       ? "oauth"
       : "token",
   );
   const formRef = useRef<HTMLFormElement>(null);
   const previousMethod = useRef(method);
   useEffect(() => {
-    if (gitLabSetup && method !== previousMethod.current) {
+    if (gitSetup && method !== previousMethod.current) {
       // Switching removes the focused alternative from the footer.
       const form = formRef.current;
       const target =
@@ -137,7 +165,7 @@ export function CredentialForm({
       (target ?? form)?.focus();
     }
     previousMethod.current = method;
-  }, [gitLabSetup, method]);
+  }, [gitSetup, method]);
   const busyChange = useRef(onBusyChange);
   busyChange.current = onBusyChange;
   useEffect(
@@ -160,13 +188,14 @@ export function CredentialForm({
 
   async function saveCredential(selectedMethod: typeof method, signal: AbortSignal) {
     if (!existing && selectedMethod === "oauth" && supportsConnectionOAuth(provider.id))
-      return authorizeConnection(provider.id, name.trim(), signal, t.auth.security.expired);
+      return authorizeConnection(provider.id, name.trim(), signal, t.auth.security.expired, undefined, provider.id === "cloudflare" && !discoveryOnly ? "manage" : undefined);
     if (!existing && selectedMethod === "host-cli" && provider.id === "gitlab")
       return (await credentialsApi.connectCli({ provider: provider.id, name })).data;
 
     const fields = {
       name,
-      selector: provider.selector ? selector : null,
+      ...(useControllerIdentity && existing && accountProvider === "aws" && { useControllerIdentity: true }),
+      selector: normalizeCredentialSelector(provider, selector),
       values: Object.fromEntries(
         Object.entries(credentialValues).filter(
           ([key, value]) =>
@@ -176,6 +205,21 @@ export function CredentialForm({
         ),
       ),
     };
+    if (existing && (cloudflare || provider.id === "digitalocean")) {
+      // A token refresh must preserve implicit DNS access on older connections.
+      const dnsEnabled = cloudflare ? cloudflareDnsEnabled : digitalOceanDnsEnabled;
+      const previous = {
+        manageDns: dnsEnabled(existing.publicFields) ? "on" : "off",
+        readBilling: existing.publicFields.readBilling ?? "off",
+        ...(cloudflare && {
+          manageWorkers: existing.publicFields.manageWorkers ?? "off",
+          verifyR2: existing.publicFields.verifyR2 ?? "off",
+        }),
+      };
+      for (const [key, value] of Object.entries(previous)) {
+        if (fields.values[key] === value) delete fields.values[key];
+      }
+    }
     if (existing)
       return (await credentialsApi.update(existing.id, linked ? { name } : fields)).data;
     return (
@@ -188,7 +232,7 @@ export function CredentialForm({
   }
 
   async function submit(selectedMethod = method) {
-    if (submission.current || shellIntro || missingOutput) return;
+    if (submission.current || shellIntro || missingOutput || missingName) return;
     const controller = new AbortController();
     submission.current = controller;
     setSaving(true);
@@ -223,6 +267,63 @@ export function CredentialForm({
       {t.settings.common.cancel}
     </Button>
   );
+  const nameField = (
+    <Input
+      id={`${id}-name`}
+      variant="filled"
+      value={nameInput}
+      required={!gitSetup}
+      disabled={saving}
+      onChange={(event) => setName(event.target.value)}
+      placeholder={gitSetup ? provider.label : cloudConnection ? t.servers.form.serverNamePlaceholder : copy.namePlaceholder}
+      aria-label={gitSetup ? copy.gitlab.connectionName : undefined}
+    />
+  );
+  const labeledNameField = (
+    <div>
+      <label htmlFor={`${id}-name`} className="mb-1.5 block text-sm font-medium text-foreground">
+        {cloudConnection ? copy.connectionName : copy.fieldName}
+      </label>
+      {nameField}
+    </div>
+  );
+  if (entry?.method === "oauth") {
+    return (
+      <div className="space-y-2">
+        {canAuthorize && labeledNameField}
+        {!canAuthorize && !entry.reconnect && (
+          <p className="text-sm text-muted-foreground">{t.autoDns.zonePicker.oauthUnavailable}</p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {canAuthorize && (
+            <Button type="button" disabled={saving || missingName} aria-busy={saving} onClick={() => void submit("oauth")}>
+              {saving && <Icon aria-hidden name="spinner" className="size-4 motion-safe:animate-spin" />}
+              {entry.reconnect ? t.autoDns.reconnect : oauthLabel}
+            </Button>
+          )}
+          {saving ? (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                submission.current?.abort();
+                submission.current = null;
+                setSaving(false);
+                busyChange.current?.(false);
+              }}
+            >
+              {t.settings.common.cancel}
+            </Button>
+          ) : (
+            <Button type="button" variant={canAuthorize ? "ghost" : "secondary"} onClick={() => entry.onUseToken(nameInput)}>
+              {t.autoDns.connection.useToken}
+            </Button>
+          )}
+        </div>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      </div>
+    );
+  }
   if (!existing && methods.length === 0) {
     return (
       <div className="space-y-3">
@@ -233,22 +334,10 @@ export function CredentialForm({
       </div>
     );
   }
-  const nameField = (
-    <Input
-      id={`${id}-name`}
-      variant="filled"
-      value={nameInput}
-      required={!gitLabSetup && !compute}
-      disabled={saving}
-      onChange={(event) => setName(event.target.value)}
-      placeholder={gitLabSetup ? provider.label : copy.namePlaceholder}
-      aria-label={gitLabSetup ? copy.gitlab.connectionName : undefined}
-    />
-  );
   const connectLabel = compute ? t.servers.compute.setup.verify : copy.connect;
   const saveLabel = existing
     ? copy.save
-    : gitLabSetup
+    : gitSetup
       ? t.library.connect.token.connect
       : connectLabel;
   const submitButton = !shellIntro && (
@@ -258,18 +347,19 @@ export function CredentialForm({
       size={inlineShellActions ? "sm" : "default"}
       disabled={
         saving ||
+        missingName ||
         missingOutput ||
         (compute &&
           provider.fields.some(
             (field) => field.required && !credentialValues[field.key]?.trim(),
           )) ||
-        (gitLabSetup && method === "token" && !values.apiToken?.trim())
+        (gitSetup && method === "token" && !values.apiToken?.trim())
       }
     >
       {saving && (
         <Icon aria-hidden="true" name="spinner" className="size-4 motion-safe:animate-spin" />
       )}
-      {!saving && gitLabSetup && method === "oauth" && <Icon name="gitlab" aria-hidden="true" />}
+      {!saving && gitSetup && method === "oauth" && <Icon name="gitlab" aria-hidden="true" />}
       <span>{method === "oauth" ? oauthLabel : (submitLabel ?? saveLabel)}</span>
     </Button>
   );
@@ -299,34 +389,56 @@ export function CredentialForm({
       ? actions
       : actionsContainer && createPortal(actions, actionsContainer);
 
-  const labeledNameField = (
-    <div>
-      <label htmlFor={`${id}-name`} className="mb-1.5 block text-sm font-medium text-foreground">
-        {copy.fieldName}
-      </label>
-      {nameField}
-    </div>
-  );
   function renderField(field: CredentialProvider["fields"][number], hideHelp = false) {
-    const fieldLoc = pLoc?.fields?.[field.key];
+    if (cloudflare && (
+      (field.key === "accountId" && values.manageWorkers !== "on" && values.verifyR2 !== "on" && values.readBilling !== "on") ||
+      (discoveryOnly && field.permission) ||
+      (cloudflareService === "backups" && field.permission) ||
+      (cloudflareService === "workers" && (field.key === "manageWorkers" || field.key === "verifyR2")) ||
+      (cloudflareService === "dns" && (field.permission || field.key === "accountId"))
+    )) return null;
+    const fieldLoc = cloudflare && field.key === "accountId" && values.verifyR2 === "on"
+      ? { label: t.ingress.accountId, help: t.misc.backups.hintAccountId }
+      : cloudflare && field.key === "accountId" && values.readBilling === "on"
+        ? { label: t.ingress.accountId, help: field.help }
+        : pLoc?.fields?.[field.key];
     const awsAdministrator = accountProvider === "aws" && field.key === "administratorAccess";
     const fieldLabel = awsAdministrator
       ? t.servers.compute.setup.awsAdministrator
       : (fieldLoc?.label ?? field.label);
-    const gitLabToken = provider.id === "gitlab" && field.key === "apiToken";
-    const fieldHelp = hideHelp
-      ? undefined
-      : awsAdministrator
-        ? t.servers.compute.setup.awsAdministratorHelp
-        : provider.id === "cloudflare" &&
-            field.key === "apiToken" &&
-            (discoveryOnly || existing?.publicFields.dnsAccess === "discovery")
-          ? t.autoDns.zonePicker.tokenHelp
-          : (fieldLoc?.help ?? field.help);
+    const tokenProvider = (provider.id === "gitlab" || provider.id === "gitea") && field.key === "apiToken" ? provider.id : null;
+    let fieldHelp = awsAdministrator ? t.servers.compute.setup.awsAdministratorHelp : (fieldLoc?.help ?? field.help);
+    if (cloudflare && field.key === "apiToken") {
+      if (values.verifyR2 === "on") fieldHelp = t.misc.backups.r2TokenPermission;
+      else if (values.readBilling === "on" && values.manageDns === "off" && values.manageWorkers !== "on") {
+        fieldHelp = provider.fields.find(f => f.key === "readBilling")?.help;
+      } else if (discoveryOnly || values.manageWorkers !== "on") {
+        fieldHelp = values.manageDns === "on" && !discoveryOnly
+          ? t.autoDns.zonePicker.editZonePolicy
+          : t.autoDns.zonePicker.editListingPolicy;
+      }
+    }
+    if (provider.id === "digitalocean" && field.key === "apiToken" && !digitalOceanDnsEnabled(values)) fieldHelp = undefined;
+    if (hideHelp) fieldHelp = undefined;
     const inputType = field.inputType ?? (field.type === "secret" ? "password" : "text");
     const grantIcon = accountProvider && field.permission && (
       <ProviderIconTile icon={permissionFieldIcon(field.key)} />
     );
+    if (accountProvider === "aws" && field.key === "defaultRegion") {
+      return (
+        <RegionSelect
+          key={field.key}
+          label={fieldLabel}
+          regions={[
+            { id: "", label: `${fieldLabel} (${field.placeholder})` },
+            ...AWS_REGIONS,
+          ]}
+          disabled={saving}
+          value={values[field.key] ?? ""}
+          onChange={(region) => setValues((current) => ({ ...current, [field.key]: region }))}
+        />
+      );
+    }
     if (field.permission && field.options?.length === 2 && field.options[1].value === "on") {
       return (
         <div key={field.key} className="flex items-center gap-3">
@@ -353,7 +465,13 @@ export function CredentialForm({
             {grantIcon}
             {fieldLabel}
           </label>
-          {gitLabToken && <CreateGitTokenLink provider="gitlab" label={copy.gitlab.createToken} />}
+          {tokenProvider && (
+            <CreateGitTokenLink
+              provider={tokenProvider}
+              instanceUrl={selector}
+              label={tokenProvider === "gitlab" ? copy.gitlab.createToken : copy.providers.gitea.createToken}
+            />
+          )}
         </div>
         {provider.capability === "secret-store" && field.key === "grants" ? (
           <SecretStoreGrants
@@ -380,7 +498,7 @@ export function CredentialForm({
             disabled={saving}
             type={inputType}
             value={values[field.key] ?? ""}
-            required={field.required && !(existing && field.type === "secret" && !selectorChanged)}
+            required={(field.required || (cloudflare && field.key === "accountId")) && !(existing && field.type === "secret" && !selectorChanged)}
             onChange={(event) =>
               setValues((current) => ({ ...current, [field.key]: event.target.value }))
             }
@@ -421,7 +539,7 @@ export function CredentialForm({
     provider.fields.some(
       (field) => field.permission && values[field.key] !== (existing.publicFields[field.key] ?? ""),
     );
-  const permissionEditor = accountProvider && (administrator || permissions.length > 0) && (
+  const permissionEditor = accountProvider && !cloudflare && (administrator || permissions.length > 0) && (
     <>
       <AccountPermissions
         provider={accountProvider}
@@ -443,7 +561,7 @@ export function CredentialForm({
     <form
       ref={formRef}
       id={id}
-      tabIndex={gitLabSetup ? -1 : undefined}
+      tabIndex={gitSetup ? -1 : undefined}
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
@@ -451,7 +569,7 @@ export function CredentialForm({
       }}
       aria-busy={saving}
     >
-      {!existing && !gitLabSetup && methods.length > 1 && (
+      {!existing && !gitSetup && methods.length > 1 && (
         <div className="flex gap-1 rounded-xl bg-muted/40 p-1">
           {methods.map(({ id: value, label }) => (
             <button
@@ -467,9 +585,9 @@ export function CredentialForm({
           ))}
         </div>
       )}
-      {!gitLabSetup && !compute && labeledNameField}
+      {!gitSetup && !shellIntro && labeledNameField}
 
-      {provider.selector && (
+      {provider.selector && method === "token" && !linked && (
         <div>
           <label
             htmlFor={`${id}-selector`}
@@ -536,7 +654,6 @@ export function CredentialForm({
               ) : undefined
             }
             disabled={saving}
-            nameField={labeledNameField}
             renderField={renderField}
             onOutputChange={(parsed) => {
               setError(null);
@@ -546,13 +663,41 @@ export function CredentialForm({
         ) : (
           <>
             {permissionEditor}
+            {existing && accountProvider === "aws" && (
+              <div className="flex items-center justify-between gap-3 text-sm">
+                {t.servers.compute.setup.useControllerIdentity}
+                <Switch
+                  ariaLabel={t.servers.compute.setup.useControllerIdentity}
+                  disabled={saving}
+                  checked={useControllerIdentity}
+                  onChange={(checked) => {
+                    setUseControllerIdentity(checked);
+                    if (checked) setValues((current) => ({
+                      ...current, accessKeyId: "", secretAccessKey: "", sessionToken: "",
+                    }));
+                  }}
+                />
+              </div>
+            )}
             {provider.fields
-              .filter((field) => !accountProvider || !field.permission)
+              .filter((field) => !(accountProvider === "aws" && useControllerIdentity && field.type === "secret"))
+              .filter((field) => cloudflare || !accountProvider || !field.permission)
               .map((field) => renderField(field))}
+            {cloudflare ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <CloudflareTokenLinks accountId={cloudflareAccountId ?? values.accountId} />
+              </div>
+            ) : tokenCreationUrl && (
+              <a href={tokenCreationUrl} target="_blank" rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline">
+                {t.autoDns.connection.createToken}
+                <Icon name="arrow-up-right" className="size-3.5" />
+              </a>
+            )}
           </>
         ))}
 
-      {gitLabSetup ? (
+      {gitSetup ? (
         <>
           {method === "oauth" && (
             <p className="text-sm text-muted-foreground">{copy.gitlab.oauthHelp}</p>
@@ -573,7 +718,7 @@ export function CredentialForm({
           <p className="text-xs text-muted-foreground">
             {method === "oauth"
               ? provider.id === "cloudflare"
-                ? t.autoDns.zonePicker.consent
+                ? (discoveryOnly ? t.autoDns.zonePicker.consent : t.autoDns.zonePicker.management)
                 : "Choose the account and projects OpenShip can access in the provider's authorization window."
               : copy.verifyNote}
           </p>
@@ -584,7 +729,7 @@ export function CredentialForm({
           {error}
         </p>
       )}
-      {gitLabSetup ? (
+      {gitSetup ? (
         <footer className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/40 pt-4">
           {methods.length > 1 && (
             <div className="flex flex-wrap items-center gap-2">
@@ -609,7 +754,7 @@ export function CredentialForm({
                           ? "gitlab"
                           : option.id === "token"
                             ? "key"
-                            : "terminal"
+                            : "terminal-prompt"
                       }
                       aria-hidden="true"
                     />

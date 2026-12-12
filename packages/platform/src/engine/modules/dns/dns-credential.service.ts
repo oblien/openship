@@ -11,28 +11,35 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { isTrafficType, needsTrafficReplacement, reviewTrafficRecords, replaceReviewedTraffic } from "./route-review";
 import { cacheStore } from "../../lib/cache-store";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
   AppError,
   cloudflareDiscoveryOnly,
+  cloudflareCanListZones,
+  cloudflareDnsEnabled,
+  digitalOceanDnsEnabled,
+  isRoutingDnsProvider,
   cloudAccountDnsEnabled,
+  cloudBackupProviderForCredential,
   computeProviderForCredential,
   ConflictError,
   ENV_MASK,
   NotFoundError,
   safeErrorMessage,
+  type ApiTokenOwner,
 } from "@repo/core";
 import { repos, type DnsCredential } from "@repo/db";
 import { encryptSecretField, decryptSecretField } from "../../lib/credential-encryption";
 import { listDnsProviders, resolveDnsProvider } from "./registry";
-import { listCloudflareZones } from "./providers/cloudflare.provider";
-import { getConnectionAccess } from "../credentials/connection-authorization";
+import { getConnectionAccess, getLockedConnectionAccess } from "../credentials/connection-authorization";
 import * as credentialService from "../credentials/credential.service";
 import { listProviderCredentials } from "../credentials/credential.service";
 import {
   DnsApiError,
+  dnsReadDenied,
   DnsProviderNotReadyError,
   dnsRecordSnapshot,
   staleDnsPlan,
@@ -118,6 +125,8 @@ function isDnsProvider(provider: string): boolean {
 }
 
 function isDnsConnection(row: { provider: string; publicFields: Record<string, string> }) {
+  if (row.provider === "cloudflare") return cloudflareCanListZones(row.publicFields);
+  if (row.provider === "digitalocean") return digitalOceanDnsEnabled(row.publicFields);
   return isDnsProvider(row.provider) && (!computeProviderForCredential(row.provider) || cloudAccountDnsEnabled(row.publicFields));
 }
 
@@ -125,9 +134,24 @@ export async function listCredentialZones(organizationId: string, id: string) {
   const access = await getConnectionAccess(
     organizationId,
     id,
-    (provider): provider is "cloudflare" => provider === "cloudflare",
+    isRoutingDnsProvider,
   );
-  return listCloudflareZones(access.secrets.apiToken);
+  const provider = resolveDnsProvider(access.provider);
+  if (access.provider === "digitalocean" && !digitalOceanDnsEnabled(access.publicFields))
+    throw new AppError("Enable DNS on this DigitalOcean connection to see its zones.", 409, "DNS_SERVICE_DISABLED");
+  if (access.provider === "cloudflare" && !cloudflareCanListZones(access.publicFields))
+    throw new AppError("Enable DNS on this Cloudflare connection to see its zones.", 409, "DNS_SERVICE_DISABLED");
+  if (!provider.listZones) throw new AppError("This provider cannot list zones.", 400, "DNS_ZONES_UNAVAILABLE");
+  const credentials = { apiToken: access.secrets.apiToken };
+  try {
+    return await provider.listZones(credentials);
+  } catch (error) {
+    if (error instanceof DnsApiError && error.providerStatus === 401)
+      throw new AppError("The DNS provider rejected the credentials for this connection.", 409, "CONNECTION_RECONNECT_REQUIRED");
+    if (error instanceof DnsApiError && error.providerStatus === 403)
+      throw dnsReadDenied("zones", provider.tokenOwner?.(credentials));
+    throw error;
+  }
 }
 
 export async function listCredentials(organizationId: string): Promise<SanitizedDnsCredential[]> {
@@ -166,7 +190,9 @@ export async function addCredential(
 export async function removeCredential(organizationId: string, id: string): Promise<void> {
   const existing = await credentialService.getCredential(organizationId, id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/dns/dns-credential.service"); return null; });
   if (!existing || !isDnsConnection(existing)) throw new NotFoundError("DNS credential", id);
-  if (computeProviderForCredential(existing.provider)) {
+  if (computeProviderForCredential(existing.provider, existing.publicFields) ||
+      cloudBackupProviderForCredential(existing.provider, existing.publicFields) ||
+      existing.publicFields.readBilling === "on") {
     await credentialService.updateCredential(organizationId, id, { values: { manageDns: "off" } });
     return;
   }
@@ -189,10 +215,9 @@ export interface MatchedDnsManager {
  *
  *   none          → asked, and no connected provider hosts this zone. Normal:
  *                   the operator just hasn't delegated this domain to us.
- *   unauthorized  → a stored token was rejected (or can't be decrypted). The
- *                   operator has to act; plan/apply/release mark it invalid.
- *                   Carries the credential and its provider so the dashboard
- *                   reconnects THAT token rather than guessing.
+ *   unauthorized  → the provider rejected the request or the secret is unreadable.
+ *                   A scoped denial leaves the connection usable elsewhere.
+ *                   Only a credential-level failure calls for reconnection.
  *   unavailable   → the provider was rate-limited or down. Nothing is wrong with
  *                   the configuration and nothing should be marked invalid.
  */
@@ -200,13 +225,15 @@ export type DnsManagerLookup =
   | { status: "matched"; manager: MatchedDnsManager }
   | { status: "none" }
   | { status: "unavailable"; reason: string }
-  | { status: "unauthorized"; credentialId: string; provider: DnsProviderName; reason: string };
+  | { status: "unauthorized"; credentialId: string; provider: DnsProviderName; reason: string; reconnect: boolean; tokenOwner?: ApiTokenOwner };
 
 export async function resolveDnsManager(
   organizationId: string,
   hostname: string,
   options: {
     allowInactiveZone?: boolean;
+    credentialId?: string;
+    zoneId?: string;
     review?: Pick<ReviewedDnsPlan, "provider" | "credentialId" | "revision">;
   } = {},
 ): Promise<DnsManagerLookup> {
@@ -223,7 +250,7 @@ export async function resolveDnsManager(
   const credentials = (
     await Promise.all(
       (options.review ? [options.review.provider] : listDnsProviders()).map(async (name) =>
-        (await listProviderCredentials(organizationId, name, options.review?.credentialId)).map(
+        (await listProviderCredentials(organizationId, name, options.review?.credentialId ?? options.credentialId)).map(
           (cred) => ({
             ...cred,
             providerName: name,
@@ -238,21 +265,23 @@ export async function resolveDnsManager(
 
   // Remembered, not returned immediately: a second credential may still own this
   // zone, and one broken token shouldn't hide a working one.
-  let unauthorized: { credentialId: string; provider: DnsProviderName; reason: string } | null =
-    null;
+  let unauthorized: Extract<DnsManagerLookup, { status: "unauthorized" }> | undefined;
   let unavailable: string | null = null;
 
   for (const cred of credentials) {
     if (options.review && cred.revision !== options.review.revision) throw staleDnsPlan();
     // Discovery connections can list zones. A DNS writer requires an independent grant.
-    if (cloudflareDiscoveryOnly(cred.providerName, cred.publicFields)) continue;
-    const cloud = computeProviderForCredential(cred.providerName);
+    if (cred.providerName === "cloudflare" && !cloudflareDnsEnabled(cred.publicFields)) continue;
+    if (cred.providerName === "digitalocean" && !digitalOceanDnsEnabled(cred.publicFields)) continue;
+    // Cloudflare DNS uses the token's zones independently of its Workers account.
+    const cloud = isRoutingDnsProvider(cred.providerName) ? undefined : computeProviderForCredential(cred.providerName);
     if (cloud && !cloudAccountDnsEnabled(cred.publicFields)) continue;
     if (!cred.readable) {
       // Almost always a rotated BETTER_AUTH_SECRET, or a cross-instance restore that
       // blanked the envelope. Same operator action as a revoked token: re-paste it. Kept
       // as a REASON rather than skipped, so this does not read as "no DNS provider".
       unauthorized ??= {
+        status: "unauthorized", reconnect: true,
         credentialId: cred.id,
         provider: cred.providerName,
         reason: "Stored token could not be decrypted. Re-connect the credential.",
@@ -263,6 +292,7 @@ export async function resolveDnsManager(
     if (!apiToken && !cloud) {
       // A row without a token can only be re-entered; never send an empty bearer.
       unauthorized ??= {
+        status: "unauthorized", reconnect: true,
         credentialId: cred.id,
         provider: cred.providerName,
         reason: "Stored credential has no API token. Re-connect the credential.",
@@ -270,16 +300,21 @@ export async function resolveDnsManager(
       continue;
     }
 
+    const provider = resolveDnsProvider(cred.providerName);
     try {
-      const provider = resolveDnsProvider(cred.providerName);
       let access: DnsProviderCredentials;
       if (cloud) {
         const { cloudAccount } = await import("../credentials/cloud-account");
         const account = cloudAccount(cloud, organizationId, cred.publicFields, cred.secrets);
         if (!account.dns) continue;
         access = { cloudDns: { ...account.dns(), organizationId } };
+      } else if (cred.publicFields.authorization === "oauth" && isRoutingDnsProvider(cred.providerName)) {
+        const read = options.review ? getLockedConnectionAccess : getConnectionAccess;
+        const grant = await read(organizationId, cred.id, isRoutingDnsProvider);
+        access = { apiToken: grant.secrets.apiToken };
       } else access = { apiToken };
-      const zone = await provider.findZone(access, hostname);
+      const zone = await provider.findZone(access, hostname, options.zoneId);
+      if (options.zoneId && zone?.id !== options.zoneId) continue;
       // Writes require an active zone. Cleanup also needs access to owned records
       // left in a zone after the operator moved their nameservers elsewhere.
       if (zone && (zone.status === "active" || options.allowInactiveZone)) {
@@ -298,6 +333,8 @@ export async function resolveDnsManager(
     } catch (err) {
       if (err instanceof DnsApiError && err.isAuthFailure) {
         unauthorized ??= {
+          status: "unauthorized", reconnect: err.providerStatus === 401,
+          tokenOwner: provider.tokenOwner?.({ apiToken }),
           credentialId: cred.id,
           provider: cred.providerName,
           reason: safeErrorMessage(err),
@@ -312,7 +349,7 @@ export async function resolveDnsManager(
     }
   }
 
-  if (unauthorized) return { status: "unauthorized", ...unauthorized };
+  if (unauthorized) return unauthorized;
   if (unavailable) return { status: "unavailable", reason: unavailable };
   return { status: "none" };
 }
@@ -450,7 +487,7 @@ export interface DnsReviewScope {
   serverId?: string;
 }
 
-interface ReviewedDnsPlan {
+export interface ReviewedDnsPlan {
   credentialId: string;
   revision: string;
   zoneId: string;
@@ -485,13 +522,40 @@ export async function planRecords(
   hostname: string,
   desired: DnsRecordInput[],
   scope?: DnsReviewScope,
+  credentialId?: string,
 ): Promise<DnsPlanResult> {
+  const { review, ...result } = await inspectRecords(organizationId, hostname, desired, credentialId);
+  if (scope && review) {
+    const planId = randomUUID();
+    const store = await reviewStore();
+    await store.set(reviewKey(organizationId, scope, planId), review, 600);
+    return { ...result, credentialId: review.credentialId, zoneId: review.zoneId, planId };
+  }
+  delete result.credentialName;
+  return result;
+}
+
+/** A queued deployment may outlive the interactive preview cache. Keep its
+ * observations with the deployment, without capturing provider credentials. */
+export function reviewDeploymentRecords(
+  org: string, hostname: string, desired: DnsRecordInput[], credentialId: string,
+) {
+  return inspectRecords(org, hostname, desired, credentialId, true);
+}
+
+async function inspectRecords(
+  organizationId: string,
+  hostname: string,
+  desired: DnsRecordInput[],
+  credentialId?: string,
+  deployment = false,
+): Promise<DnsPlanResult & { review?: ReviewedDnsPlan }> {
   const provisionable = desired.filter((r) => r.content);
   if (provisionable.length === 0) return { status: "none", records: [] };
 
-  const lookup = await resolveDnsManager(organizationId, hostname);
+  const lookup = await resolveDnsManager(organizationId, hostname, { credentialId });
   if (lookup.status === "unauthorized") {
-    await markCredentialInvalid(organizationId, lookup.credentialId);
+    if (!deployment && lookup.reconnect) await markCredentialInvalid(organizationId, lookup.credentialId);
     return {
       status: "unauthorized",
       provider: lookup.provider,
@@ -519,12 +583,7 @@ export async function planRecords(
         zone,
         input,
       );
-      if (scope)
-        observations.push({
-          action,
-          snapshot,
-          contentHash: wireContentHash(provider, input),
-        });
+      observations.push({ action, snapshot, contentHash: wireContentHash(provider, input) });
       records.push({
         name: input.name,
         type: input.type,
@@ -538,7 +597,7 @@ export async function planRecords(
       // half-plan the operator might apply against — collapse to the lookup's
       // own vocabulary.
       if (err instanceof DnsApiError && err.isAuthFailure) {
-        await markCredentialInvalid(organizationId, lookup.manager.credentialId);
+        if (!deployment && err.providerStatus === 401) await markCredentialInvalid(organizationId, lookup.manager.credentialId);
         return {
           status: "unauthorized",
           provider: provider.name,
@@ -557,26 +616,20 @@ export async function planRecords(
     zoneName: zone.name,
     records,
   };
-  if (scope) {
-    const { credentialId, credentialName, revision } = lookup.manager;
-    const planId = randomUUID();
-    const store = await reviewStore();
-    await store.set(
-      reviewKey(organizationId, scope, planId),
-      {
-        credentialId,
-        revision,
-        zoneId: zone.id,
-        zoneName: zone.name,
-        provider: provider.name,
-        desiredHash: desiredHash(hostname, desired),
-        records: observations,
-      },
-      600,
-    );
-    Object.assign(result, { credentialId, credentialName, zoneId: zone.id, planId });
-  }
-  return result;
+  const { credentialName, revision } = lookup.manager;
+  return {
+    ...result,
+    credentialName,
+    review: {
+      credentialId: lookup.manager.credentialId,
+      revision,
+      zoneId: zone.id,
+      zoneName: zone.name,
+      provider: provider.name,
+      desiredHash: desiredHash(hostname, desired),
+      records: observations,
+    },
+  };
 }
 
 export async function applyReviewedRecords(
@@ -585,21 +638,34 @@ export async function applyReviewedRecords(
   desired: DnsRecordInput[],
   scope: DnsReviewScope,
   planId: string,
+  deploymentRoute?: { replacement?: string },
 ): Promise<DnsProvisionResult> {
   if (!planId) throw staleDnsPlan();
   const store = await reviewStore();
   const key = reviewKey(org, scope, planId);
   const review = await store.get(key);
   if (!review) throw staleDnsPlan();
-  // This is also the credential rotation/deletion lock. Two Apply requests cannot
-  // consume the same preview, or switch credentials while its writes are in flight.
-  return createProvisionLock(`connection:token:${org}:${review.credentialId}`).run(async () => {
+  return applyReviewedPlan(org, hostname, desired, review, deploymentRoute, async () => {
     if (!(await store.get(key))) throw staleDnsPlan();
     await store.delete(key);
+  });
+}
+
+export async function applyReviewedPlan(
+  org: string,
+  hostname: string,
+  desired: DnsRecordInput[],
+  review: ReviewedDnsPlan,
+  deploymentRoute?: { replacement?: string; beforeWrite?: () => Promise<void> },
+  consume?: () => Promise<void>,
+): Promise<DnsProvisionResult> {
+  // The same lock fences credential rotation/deletion and interactive previews.
+  return createProvisionLock(`connection:token:${org}:${review.credentialId}`).run(async () => {
+    await consume?.();
     if (review.desiredHash !== desiredHash(hostname, desired)) throw staleDnsPlan();
     const lookup = await resolveDnsManager(org, hostname, { review });
     if (lookup.status === "unauthorized") {
-      await markCredentialInvalid(org, lookup.credentialId);
+      if (lookup.reconnect) await markCredentialInvalid(org, lookup.credentialId);
       return { provisioned: false, reason: lookup.reason, records: [] };
     }
     if (lookup.status === "unavailable")
@@ -615,6 +681,7 @@ export async function applyReviewedRecords(
       throw staleDnsPlan();
     const inputs = desired.filter((input) => input.content);
     const checked = [];
+    let trafficChange: { index: number; approval: string; records: DnsRecord[] } | undefined;
     try {
       for (const [index, input] of inputs.entries()) {
         const record = await classifyRecord(provider, credentials, zone, input);
@@ -627,14 +694,22 @@ export async function applyReviewedRecords(
         ) {
           throw staleDnsPlan();
         }
+        if (deploymentRoute && normalizeName(input.name) === hostname && isTrafficType(input.type)) {
+          const records = await provider.listRecords(credentials, zone.id, { name: hostname });
+          const current = reviewTrafficRecords(lookup.manager, hostname, input.type, records);
+          if (needsTrafficReplacement(current, input.type, input.content, deploymentRoute.replacement)) {
+            trafficChange = { index, approval: deploymentRoute.replacement!, records };
+          }
+        }
         checked.push(record);
       }
     } catch (error) {
       if (!(error instanceof DnsApiError)) throw error;
-      if (error.isAuthFailure) await markCredentialInvalid(org, review.credentialId);
+      if (error.providerStatus === 401) await markCredentialInvalid(org, review.credentialId);
       return { provisioned: false, reason: safeErrorMessage(error), records: [] };
     }
-    return writeRecords(org, lookup.manager, inputs, checked);
+    await deploymentRoute?.beforeWrite?.();
+    return writeRecords(org, lookup.manager, inputs, checked, trafficChange);
   });
 }
 
@@ -658,7 +733,7 @@ export async function provisionRecords(
 
   const lookup = await resolveDnsManager(organizationId, hostname);
   if (lookup.status === "unauthorized") {
-    await markCredentialInvalid(organizationId, lookup.credentialId);
+    if (lookup.reconnect) await markCredentialInvalid(organizationId, lookup.credentialId);
     return { provisioned: false, reason: lookup.reason, records: [] };
   }
   if (lookup.status === "unavailable") {
@@ -676,6 +751,7 @@ async function writeRecords(
   manager: MatchedDnsManager,
   desired: DnsRecordInput[],
   reviewed?: Awaited<ReturnType<typeof classifyRecord>>[],
+  trafficChange?: { index: number; approval: string; records: DnsRecord[] },
 ): Promise<DnsProvisionResult> {
   const { provider, zone, credentials } = manager;
   const records: DnsRecordOutcome[] = [];
@@ -708,7 +784,9 @@ async function writeRecords(
         });
         continue;
       }
-      if (reviewed && appendBase) {
+      if (trafficChange?.index === index) {
+        await replaceReviewedTraffic(manager, input, trafficChange.records, trafficChange.approval);
+      } else if (reviewed && appendBase) {
         // Only our own successful appends may extend the reviewed record set.
         const key = JSON.stringify([normalizeName(input.name), input.type]);
         const added = appended.get(key) ?? [];
@@ -732,7 +810,7 @@ async function writeRecords(
         return { provisioned: false, reason: err.message, records };
       }
       observeCaughtError(err, "platform/engine/modules/dns/dns-credential.service");
-      if (err instanceof DnsApiError && err.isAuthFailure) {
+      if (err instanceof DnsApiError && err.providerStatus === 401) {
         await markCredentialInvalid(organizationId, manager.credentialId);
       }
       records.push({
@@ -760,19 +838,17 @@ async function writeRecords(
 }
 
 /**
- * Delete the records Openship created for `names`, and only those.
- *
- * Ownership is read off the provider-side comment marker. Name matching alone is
- * not enough: for an apex domain these names ARE the zone apex, where the
- * operator's MX, SPF TXT and CAA also live.
+ * Release a route and its verification TXT. Mail records may use the same
+ * hostname and ownership marker. Single-domain removal still owns its row,
+ * while project teardown expects the row to have been deleted (null).
  */
 export async function releaseRecords(
   organizationId: string,
   hostname: string,
-  names: string[],
+  expectedDomainId: string | null,
 ): Promise<{ deleted: number; reason?: string }> {
   const lookup = await resolveDnsManager(organizationId, hostname, { allowInactiveZone: true });
-  if (lookup.status === "unauthorized") {
+  if (lookup.status === "unauthorized" && lookup.reconnect) {
     await markCredentialInvalid(organizationId, lookup.credentialId);
   }
   if (lookup.status !== "matched") {
@@ -785,16 +861,22 @@ export async function releaseRecords(
   const { provider, zone, credentials } = lookup.manager;
   let deleted = 0;
 
-  for (const name of new Set(names)) {
+  const host = hostname.toLowerCase();
+  for (const name of [host, `_openship-challenge.${host}`]) {
     try {
       const found = await provider.listRecords(credentials, zone.id, { name });
-      for (const record of found.filter(isOpenshipManaged)) {
+      for (const record of found) {
+        if (!isOpenshipManaged(record) || record.name.toLowerCase() !== name) continue;
+        if (name === host ? !["A", "AAAA", "CNAME"].includes(record.type) : record.type !== "TXT") continue;
+        // A new project may already have claimed this name during provider I/O.
+        const domain = await repos.domain.findByHostname(host);
+        if ((domain?.id ?? null) !== expectedDomainId) return { deleted };
         await provider.deleteRecord(credentials, zone.id, record.id);
         deleted++;
       }
     } catch (err) {
       observeCaughtError(err, "platform/engine/modules/dns/dns-credential.service");
-      if (err instanceof DnsApiError && err.isAuthFailure) {
+      if (err instanceof DnsApiError && err.providerStatus === 401) {
         await markCredentialInvalid(organizationId, lookup.manager.credentialId);
       }
       // Best effort by design: a domain must still be removable from Openship

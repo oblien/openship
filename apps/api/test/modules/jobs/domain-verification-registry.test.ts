@@ -1,6 +1,11 @@
 import "../mail/_setup-env";
 import { describe, expect, it, vi } from "vitest";
 
+const recover = vi.hoisted(() => vi.fn().mockResolvedValue({ checked: 0 }));
+vi.mock("@repo/platform/engine/modules/projects/hosting-domain-verification", () => ({
+  recoverHostingDomainVerifications: recover,
+}));
+
 const verifyPendingDomains = vi.hoisted(() => vi.fn());
 
 vi.mock("@repo/platform/engine/modules/domains/domain.service", () => ({
@@ -33,6 +38,8 @@ describe("domains:verify-pending system job", () => {
     const result = await SYSTEM_JOB_BY_KEY.get("domains:verify-pending")!.run();
 
     expect(verifyPendingDomains).toHaveBeenCalledOnce();
+    expect(recover).toHaveBeenCalledOnce();
+    expect(SYSTEM_JOB_BY_KEY.has("domains:verify-hosting")).toBe(false);
     expect(result).toEqual({
       verified: 2,
       failed: 1,

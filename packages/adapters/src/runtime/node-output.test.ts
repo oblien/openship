@@ -5,6 +5,7 @@ import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import {
   prepareNodeOutput,
+  nodeOutputOptions,
   prepareNodeOutputCommand,
   imageStartCommand,
   START_SOURCE_LABEL,
@@ -44,6 +45,13 @@ const files = {
 };
 
 describe("shared application output", () => {
+  test("reports the public browser-asset mount independently of the app route", async () => {
+    const dir = await fixture({ ...files, ".next/required-server-files.json": JSON.stringify({
+      relativeAppDir: "apps/web", config: { basePath: "/shop", assetPrefix: "/site-assets/" },
+    }) });
+    const plan = await prepareNodeOutput(nodeOutputOptions(config, dir)!);
+    expect(plan?.assets).toEqual({ directory: join(dir, ".next/static"), base: "/site-assets" });
+  });
   test("preserves the complete traced monorepo and places both asset directories beside the selected app", async () => {
     const dir = await fixture(files);
     const plan = await prepareNodeOutput({
@@ -55,6 +63,7 @@ describe("shared application output", () => {
     });
     expect(plan).toEqual({
       bundleDir: join(dir, ".next/standalone"),
+      entrypoint: "apps/web/server.js",
       startCommand: "node 'apps/web/server.js'",
     });
     expect(await readFile(join(plan!.bundleDir, "apps/web/.next/static/asset.js"), "utf8")).toBe(

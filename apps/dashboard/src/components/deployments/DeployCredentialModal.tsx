@@ -103,7 +103,7 @@ export interface DeployCredentialModalProps {
   /** SSH deployment target. Only self-hosted controllers can configure a server credential. */
   serverId?: string | null;
   /** Where is the deploy headed? Affects copy. */
-  deployTarget: "local" | "server" | "cloud" | "cluster" | null | undefined;
+  deployTarget: import("@repo/core").DeployTarget | null | undefined;
   /** Current build strategy. We hide "Build locally" when it's already
    *  local (would be a no-op). */
   buildStrategy: "local" | "server" | null | undefined;

@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "Equipo",
       "notifications": "Notificaciones",
-      "credentials": "Conexiones",
+      "credentials": "Integraciones",
       "cloud": "Cloud",
       "infrastructure": "Infraestructura",
       "instance": "Instancia",
@@ -519,6 +519,7 @@
         "stopped": "Detenido",
         "pauseTitle": "Pausar todo",
         "pauseBody": "Detiene todos los proyectos pero conserva el espacio de trabajo — reanuda en cualquier momento.",
+        "pauseManagedUnavailable": "Uno de los proyectos de este espacio de trabajo no se puede pausar en su estado actual.",
         "pauseButton": "Detener todos los proyectos",
         "deleteTitle": "Eliminar espacio de trabajo",
         "deleteBody": "Elimina todos los {count} proyectos (contenedores y rutas) y borra el espacio de trabajo. Los datos de los volúmenes permanecen recuperables. No se puede deshacer.",
@@ -1610,7 +1611,7 @@
       "connectionName": "Nombre de la conexión (opcional)"
     },
     "verifyNote": "OpenShip comprueba la credencial con el proveedor antes de guardarla.",
-    "confirmDelete": "¿Eliminar \"{name}\"? Todo lo que dependa de ella dejará de funcionar.",
+    "confirmDelete": "OpenShip eliminará las credenciales guardadas en este espacio de trabajo. Los recursos se conservarán en el proveedor.",
     "toast": {
       "loadFailed": "No se pudieron cargar las credenciales",
       "created": "Credencial añadida",
@@ -1626,7 +1627,8 @@
         "summary": "Despliega repositorios desde una instancia de Gitea.",
         "createToken": "Crear token en Gitea",
         "selector": {
-          "label": "URL de Gitea"
+          "label": "URL de Gitea",
+          "help": "Usa la dirección HTTPS pública sin puerto ni ruta de repositorio."
         },
         "fields": {
           "apiToken": {
@@ -1666,11 +1668,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "Permite que OpenShip escriba los registros DNS necesarios en lugar de copiarlos manualmente.",
+        "summary": "Gestiona DNS y publica Workers con una conexión de Cloudflare.",
         "fields": {
           "apiToken": {
             "label": "Token de API",
-            "help": "Un token con Zone:Read y DNS:Edit en las zonas que desea que OpenShip administre. Créelo en My Profile → API Tokens."
+            "help": "Usa un token con Zone Read y DNS Edit para los dominios, o Workers Scripts Write para la cuenta de Workers."
+          },
+          "manageDns": {
+            "label": "Gestionar registros DNS"
+          },
+          "manageWorkers": {
+            "label": "Desplegar Workers"
+          },
+          "accountId": {
+            "label": "ID de la cuenta de Workers",
+            "help": "La cuenta de Cloudflare donde OpenShip publica los Workers."
           }
         }
       },
@@ -1683,8 +1695,33 @@
             "help": "Un token con permisos personalizados para leer, crear, actualizar y eliminar dominios. Créelo en API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Owner de la suscripción de Azure",
+            "help": "Otorga a la aplicación el rol Owner en la suscripción seleccionada, incluida la gestión del acceso. Desactívalo para otorgar Contributor en el grupo de recursos seleccionado."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Owner del proyecto de Google Cloud",
+            "help": "Otorga a la cuenta de servicio el rol Owner en el proyecto seleccionado, incluida la gestión del acceso. Desactívalo para otorgar Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Nube",
+    "otherConnections": "Otras conexiones",
+    "notConnected": "Sin conectar",
+    "addAccount": "Añadir cuenta",
+    "connectionName": "Nombre de la conexión",
+    "connectionType": "Tipo de conexión",
+    "integrationUnavailable": "Esta integración no está disponible en este espacio de trabajo.",
+    "cloudAccounts": "Cuentas en la nube",
+    "disconnectTitle": "¿Desconectar «{name}»?"
   },
   "accountSecurity": {
     "title": "Autenticación de dos factores",

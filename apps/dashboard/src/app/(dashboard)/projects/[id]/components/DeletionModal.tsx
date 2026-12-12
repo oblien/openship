@@ -18,6 +18,8 @@ interface Props {
    *  record-only option WITHOUT waiting on / trusting the live deletion preview,
    *  which can't resolve an unreachable or freshly-imported server. */
   selfHosted?: boolean;
+  managedProvider?: import("@repo/core").HostedTarget;
+  awsCompose?: import("@repo/core").AwsComposeOptions;
 }
 
 interface ServicePreview {
@@ -47,6 +49,8 @@ const DeletionModalContent = ({
   projectName,
   projectId,
   selfHosted,
+  managedProvider,
+  awsCompose,
 }: Props) => {
   const { t } = useI18n();
   const titleId = useId();
@@ -67,6 +71,7 @@ const DeletionModalContent = ({
   const [linkedProjects, setLinkedProjects] = useState<ConnectionConsumer[]>([]);
 
   const isConfirmDisabled = inputValue !== projectName;
+  const awsStoragePreview = !!awsCompose;
 
   // Reset state + fetch the deletion preview each time the modal opens.
   // Preview is a read-only snapshot of what teardown will touch - services
@@ -91,6 +96,11 @@ const DeletionModalContent = ({
       })
       .catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DeletionModal"); /* informational — a failed read just hides the notice */ });
+    // The Docker volume preview cannot describe AWS data retention.
+    if (awsStoragePreview) {
+      setPreviewLoading(false);
+      return () => { cancelled = true; };
+    }
     projectsApi
       .deletionPreview(projectId)
       .then((res) => {
@@ -110,7 +120,7 @@ const DeletionModalContent = ({
         observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DeletionModal"); /* preview is informational - silent on failure */ })
       .finally(() => { if (!cancelled) setPreviewLoading(false); });
     return () => { cancelled = true; };
-  }, [isOpen, projectId]);
+  }, [isOpen, projectId, awsStoragePreview]);
 
   if (!isOpen) return null;
 
@@ -131,8 +141,14 @@ const DeletionModalContent = ({
   // delete — the backend enforces this regardless of the UI). Gate on the
   // caller's static signal when given (so an imported/unreachable-server project
   // still shows it), else fall back to the live preview.
-  const canRecordOnly = selfHosted ?? (!previewLoading && !!preview?.selfHosted);
-  const showWipeBlock = !previewLoading && hasVolumes && !recordOnly;
+  const canRecordOnly = !managedProvider && (selfHosted ?? (!previewLoading && !!preview?.selfHosted));
+  const awsServices = Object.values(awsCompose?.services ?? {});
+  const storage = [
+    ...(awsServices.some(service => service.target === "postgres" || service.target === "mysql") ? ["RDS or Aurora"] : []),
+    ...(awsServices.some(service => service.target === "valkey") ? ["ElastiCache for Valkey"] : []),
+    ...(awsServices.some(service => service.efs) ? ["EFS"] : []),
+  ];
+  const showWipeBlock = awsCompose ? storage.length > 0 : !previewLoading && hasVolumes && !recordOnly;
 
   const handleConfirm = () => {
     if (isConfirmDisabled) return;
@@ -254,7 +270,26 @@ const DeletionModalContent = ({
           )}
 
           {/* Wipe-volumes block - only shows when there's actual data on disk */}
-          {previewLoading ? (
+          {awsCompose && showWipeBlock ? (
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/50 p-3">
+              <Checkbox
+                checked={wipeVolumes}
+                onCheckedChange={setWipeVolumes}
+                tone="destructive"
+                className="mt-0.5"
+                aria-label="Delete AWS data without a final snapshot"
+              />
+              <span className="min-w-0 flex-1 space-y-1 text-sm">
+                <span className="block font-medium">Delete persistent AWS data</span>
+                <span className="block text-xs text-muted-foreground">{storage.join(" · ")}</span>
+                <span className="block text-xs leading-relaxed text-muted-foreground">
+                  {wipeVolumes
+                    ? "AWS deletes these resources without a final snapshot. Back up anything you need before continuing."
+                    : "By default, AWS takes final database and cache snapshots and retains EFS file systems. AWS continues billing for retained data until you remove it in AWS."}
+                </span>
+              </span>
+            </label>
+          ) : previewLoading ? (
             <div className="flex items-center gap-2 rounded-xl border border-border/30 bg-muted/10 px-3 py-2.5 text-xs text-muted-foreground">
               <UiIcon name="spinner" className="size-3.5 animate-spin" />
               {t.projectSettings.deletion.scanning}
@@ -361,7 +396,13 @@ const DeletionModalContent = ({
           ) : (
             <div className="rounded-xl border border-warning-border bg-warning-bg px-3 py-2.5">
               <p className="text-xs text-warning leading-relaxed">
-                {wipeVolumes
+                {awsCompose
+                  ? "This removes the AWS services, schedules, routes, network and credentials created for this project. Existing external endpoints remain untouched."
+                  : managedProvider === "cloudflare"
+                  ? "This permanently removes the Worker, deployed assets, and custom domain bindings created for this project."
+                  : managedProvider === "aws"
+                  ? "This permanently removes the AWS endpoint, release files, and hosting resources created for this project."
+                  : wipeVolumes
                   ? t.projectSettings.deletion.amberWipe
                   : t.projectSettings.deletion.amberNoWipe}
               </p>

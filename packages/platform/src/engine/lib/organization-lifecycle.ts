@@ -180,6 +180,18 @@ export const organizationOptions = {
     },
 
     beforeDeleteOrganization: async ({ organization, user }) => {
+      if ((await repos.computeDestination.list(organization.id)).length)
+        throw new APIError("CONFLICT", { message: "Remove active compute destinations before deleting this organization.", code: "ORG_COMPUTE_DESTINATIONS_ACTIVE" });
+      if (await repos.project.hasHostedDestinations(organization.id))
+        throw new APIError("CONFLICT", {
+          message: "Delete hosted projects and finish provider cleanup before deleting this organization.",
+          code: "ORG_HOSTED_PROJECTS_ACTIVE",
+        });
+      if ((await repos.backupDestination.managedBindings(organization.id)).length)
+        throw new APIError("CONFLICT", {
+          message: "Disconnect managed backup destinations before deleting this organization. Buckets and backups stay in your provider account.",
+          code: "ORG_MANAGED_BACKUPS_ACTIVE",
+        });
       if ((await repos.ingress.list(organization.id)).length) {
         throw new APIError("CONFLICT", { message: "Disconnect the organization's Cloudflare tunnels and finish hostname cleanup before deleting the organization.", code: "ORG_DELETE_INGRESS_ACTIVE" });
       }

@@ -1,8 +1,19 @@
 "use client";
 
+import { AWS_REGIONS } from "@repo/core";
+import type { ManagedBackupBinding } from "@repo/contracts";
+import { ManagedDestinationPicker, ManagedDestinationSettings, type ManagedDraft } from "./ManagedDestination";
+import { kindLabel } from "./destinationDisplay";
+import { BackupPriceReview } from "./BackupPriceReview";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
+import { optionCardSurface } from "@/components/shared/OptionCard";
+import { useScopedMutation } from "@/hooks/use-scoped-resource";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { Input, inputVariants } from "@/components/ui/input";
+import { RegionSelect } from "@/components/ui/RegionSelect";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
 import ServerSelector from "@/components/shared/ServerSelector";
@@ -31,8 +42,7 @@ const KIND_OPTIONS: KindOption[] = [
 // ─── S3 providers ────────────────────────────────────────────────────────────
 // The provider is UI sugar: it decides how the canonical `endpoint`/`region`
 // stored on the destination are built, and which helper field the user fills.
-// Brand marks come from the simpleicons CDN (brand color by default), falling
-// back to a tinted catalog icon when a slug is missing / offline.
+// Reuse the local brand marks for integrated providers.
 
 type S3ProviderId = "aws" | "r2" | "b2" | "wasabi" | "do" | "minio";
 
@@ -43,7 +53,7 @@ interface S3Provider {
   id: S3ProviderId;
   /** Fallback label (i18n overrides via providerLabels). */
   label: string;
-  slug?: string;
+  brand?: "aws" | "cloudflare" | "digitalocean";
   color: string;
   icon: IconName;
   mode: S3Mode;
@@ -51,12 +61,12 @@ interface S3Provider {
 }
 
 const S3_PROVIDERS: S3Provider[] = [
-  { id: "aws", label: "AWS S3", slug: "amazons3", color: "#569A31", icon: "cloud", mode: "region", regionPlaceholder: "us-east-1" },
-  { id: "r2", label: "Cloudflare R2", slug: "cloudflare", color: "#F38020", icon: "cloud", mode: "accountId" },
-  { id: "b2", label: "Backblaze B2", slug: "backblaze", color: "#E21E29", icon: "hard-drive", mode: "region", regionPlaceholder: "us-west-004" },
+  { id: "aws", label: "AWS S3", brand: "aws", color: "#569A31", icon: "cloud", mode: "region", regionPlaceholder: "us-east-1" },
+  { id: "r2", label: "Cloudflare R2", brand: "cloudflare", color: "#F38020", icon: "cloud", mode: "accountId" },
+  { id: "b2", label: "Backblaze B2", color: "#E21E29", icon: "hard-drive", mode: "region", regionPlaceholder: "us-west-004" },
   { id: "wasabi", label: "Wasabi", color: "#01CD3E", icon: "database", mode: "region", regionPlaceholder: "us-east-1" },
-  { id: "do", label: "DigitalOcean Spaces", slug: "digitalocean", color: "#0080FF", icon: "cloud", mode: "region", regionPlaceholder: "nyc3" },
-  { id: "minio", label: "MinIO / Custom", slug: "minio", color: "#C72E49", icon: "server", mode: "endpoint" },
+  { id: "do", label: "DigitalOcean Spaces", brand: "digitalocean", color: "#0080FF", icon: "cloud", mode: "region", regionPlaceholder: "nyc3" },
+  { id: "minio", label: "MinIO / Custom", color: "#C72E49", icon: "server", mode: "endpoint" },
 ];
 
 /** provider id → misc.backups i18n key (the dict is flat string→string). */
@@ -128,221 +138,125 @@ function deriveS3Provider(
   return { provider: "minio", region: region ?? "", accountId: "", endpoint: ep };
 }
 
-/** Brand mark: simpleicons CDN (brand-colored) with a catalog icon fallback. */
-function ProviderMark({
-  slug,
-  color,
-  icon: Icon = "database",
-  className = "size-5",
-}: {
-  slug?: string;
-  color?: string;
-  icon?: IconName;
-  className?: string;
-}) {
-  const [failed, setFailed] = useState(false);
-  if (slug && !failed) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={`https://cdn.simpleicons.org/${slug}`}
-        alt=""
-        className={className}
-        onError={() => setFailed(true)}
-      />
-    );
-  }
-  return <UiIcon name={Icon} className={className} style={color ? { color } : undefined} />;
-}
-
-/** Translated display title for a destination kind. */
-function kindTitle(kind: Kind, m: Record<string, string>): string {
-  switch (kind) {
-    case "s3_compatible":
-      return m.kindS3;
-    case "sftp":
-      return m.kindSftp;
-    case "openship_server":
-      return m.kindServer;
-  }
-}
-
-/** Translated description + examples for a destination kind (picker cards). */
-function kindMeta(kind: Kind, m: Record<string, string>): { description: string; examples: string } {
-  switch (kind) {
-    case "s3_compatible":
-      return { description: m.s3Desc, examples: m.s3Examples };
-    case "sftp":
-      return { description: m.sftpDesc, examples: m.sftpExamples };
-    case "openship_server":
-      return { description: m.serverDesc, examples: m.serverExamples };
-  }
-}
-
 interface Props {
   isOpen: boolean;
   onClose: () => void;
   onSaved: (destination: BackupDestinationSummary) => void | Promise<void>;
-  /** When set, the modal edits this destination instead of creating one:
-   *  the kind picker is skipped, fields are pre-filled, and secrets are left
-   *  blank (blank = keep the stored value). */
   destination?: BackupDestinationSummary | null;
+  destinations?: readonly BackupDestinationSummary[];
+  initialManaged?: ManagedBackupBinding;
+  useExisting?: boolean;
 }
 
-type Step = "pick" | "configure";
+export function CreateDestinationModal({ isOpen, ...props }: Props) {
+  if (!isOpen) return null;
+  return <DestinationEditor key={props.destination?.id ?? props.initialManaged?.credentialId ?? "new"} {...props} />;
+}
 
-export function CreateDestinationModal({ isOpen, onClose, onSaved, destination }: Props) {
+function DestinationEditor({ onClose, onSaved, destination, destinations, initialManaged, useExisting }: Omit<Props, "isOpen">) {
   const { t } = useI18n();
   const m = t.misc.backups;
-  const editing = !!destination;
-  const [step, setStep] = useState<Step>("pick");
-  const [selectedKind, setSelectedKind] = useState<Kind | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { selfHosted } = usePlatform();
+  const titleId = useId();
+  const [kind, setKind] = useState<Kind | undefined>(
+    destination && destination.kind !== "http_upload" && destination.kind !== "local"
+      ? destination.kind
+      : undefined,
+  );
+  const { execute, busy: saving, error, setError } = useScopedMutation();
+  const [connecting, setConnecting] = useState(false);
+  const busy = saving || connecting;
+  const [draft, setDraft] = useState<ManagedDraft>({ isDefault: destination?.isDefault ?? false });
+  const managedForm = { draft, onDraftChange: setDraft, busy, error, onSubmit: submit };
+  const { dialog, onKeyDown } = useDialogFocus(() => { if (!busy) onClose(); });
+  const changeKind = (value?: Kind) => {
+    setError(null);
+    setKind(value);
+  };
 
-  // Reset state every time the modal opens. In edit mode jump straight to the
-  // configure step with the destination's (fixed) kind.
-  useEffect(() => {
-    if (!isOpen) return;
-    if (
-      destination &&
-      destination.kind !== "http_upload" &&
-      destination.kind !== "local"
-    ) {
-      setSelectedKind(destination.kind);
-      setStep("configure");
-    } else {
-      setSelectedKind(null);
-      setStep("pick");
-    }
-  }, [isOpen, destination]);
-
-  const selectedTitle = selectedKind ? kindTitle(selectedKind, m) : null;
+  async function submit(input: CreateDestinationInput) {
+    await execute(async () => {
+      // A managed bucket stays attached to its original cloud connection.
+      const { kind: _kind, managed: _managed, ...patch } = input;
+      const saved = destination
+        ? await backupDestinationsApi.update(destination.id, patch)
+        : await backupDestinationsApi.create(input);
+      await onSaved(saved.data);
+    });
+  }
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      closable={!busy}
-      showCloseButton={!busy}
-      maxWidth={step === "pick" ? "900px" : "760px"}
-      width="100%"
-      maxHeight="92vh"
-    >
-      <div className="flex max-h-[92vh] flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-border/40 px-6 py-5">
-          <div className="flex items-center gap-3 min-w-0">
-            {step === "configure" && !editing && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setStep("pick")}
-                className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                aria-label={m.backToPicker}
-              >
-                <UiIcon name="arrow-left" className="size-4 rtl:rotate-180" />
-              </button>
-            )}
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-foreground truncate">
-                {editing
-                  ? interpolate(m.modalEditTitle, { name: selectedTitle ?? m.destinationFallback })
-                  : step === "pick"
-                    ? m.modalAddTitle
-                    : interpolate(m.modalNewTitle, { name: selectedTitle ?? m.destinationFallback })}
-              </h2>
-              <p className="mt-0.5 text-sm text-muted-foreground truncate">
-                {step === "pick"
-                  ? m.modalPickSubtitle
-                  : m.modalConfigureSubtitle}
+    <Modal isOpen onClose={onClose} closable={!busy} showCloseButton={false}
+      maxWidth="680px" width="100%" maxHeight="92dvh" overflow="hidden">
+      <div ref={dialog} tabIndex={-1} onKeyDown={onKeyDown} role="dialog" aria-modal="true"
+        aria-labelledby={titleId} className="flex min-h-0 flex-col outline-none">
+        <div className="flex items-center gap-3 border-b border-border/50 px-5 py-4 sm:px-6">
+          {kind && !destination && (
+            <Button type="button" variant="ghost" size="icon" className="-ms-2 shrink-0"
+              disabled={busy} onClick={() => changeKind()} aria-label={m.backToPicker}>
+              <UiIcon name="arrow-left" className="rtl:rotate-180" />
+            </Button>
+          )}
+          <div className="min-w-0 flex-1">
+            <h2 id={titleId} className="text-lg font-semibold text-foreground">
+              {destination
+                ? interpolate(m.modalEditTitle, { name: kindLabel(destination, m) })
+                : kind
+                  ? kindLabel({ kind }, m)
+                  : m.modalAddTitle}
+            </h2>
+            {!destination?.managed && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                {kind === "openship_server" ? m.serverDesc : kind ? m.modalConfigureSubtitle : m.modalPickSubtitle}
               </p>
-            </div>
+            )}
           </div>
-          <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground shrink-0">
-            <UiIcon name="lock" className="size-3.5" />
-            {m.encryptedAtRest}
-          </div>
+          <Button type="button" size="icon" variant="ghost" className="-me-2 shrink-0"
+            disabled={busy} onClick={onClose} aria-label={t.settings.common.close}>
+            <UiIcon name="close" />
+          </Button>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-6 sm:px-8 sm:py-8">
-          {step === "pick" ? (
-            <KindPicker
-              onPick={(kind) => {
-                setSelectedKind(kind);
-                setStep("configure");
-              }}
-            />
-          ) : selectedKind ? (
+        <div key={kind ?? "pick"} className="min-h-0 overflow-y-auto px-5 py-5 sm:px-6">
+          {destination?.managed ? (
+            <ManagedDestinationSettings destination={destination} {...managedForm} />
+          ) : kind ? (
             <ConfigureForm
-              key={destination?.id ?? "new"}
-              kind={selectedKind}
+              kind={kind}
               destination={destination ?? null}
               onCancel={onClose}
-              onSaved={onSaved}
               busy={busy}
-              onBusyChange={setBusy}
+              error={error}
+              onSubmit={submit}
             />
-          ) : null}
+          ) : (
+            <div className="space-y-5">
+              <ManagedDestinationPicker
+                initialManaged={initialManaged}
+                onUseExisting={useExisting ? onSaved : undefined}
+                destinations={destinations}
+                onChange={() => setError(null)}
+                onConnecting={setConnecting}
+                {...managedForm}
+              />
+              <div className="space-y-3 border-t border-border/50 pt-4">
+                <h3 className="text-sm font-medium">{m.existingStorage}</h3>
+                <div className="grid grid-cols-1 gap-2 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none">
+                  {KIND_OPTIONS.filter(opt => selfHosted || opt.kind !== "openship_server").map((opt) => (
+                    <button key={opt.kind} type="button" disabled={busy} onClick={() => changeKind(opt.kind)}
+                      className="group flex min-w-0 items-center gap-2.5 rounded-xl bg-foreground/[0.04] px-3 py-3 text-start text-sm font-medium transition-colors hover:bg-foreground/[0.08] focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">
+                      <UiIcon name={opt.icon} className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">{kindLabel(opt, m)}</span>
+                      <UiIcon name="chevron-right" className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground rtl:rotate-180" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </Modal>
-  );
-}
-
-// ─── Kind picker (step 1) ────────────────────────────────────────────────────
-
-function KindPicker({ onPick }: { onPick: (kind: Kind) => void }) {
-  const { t } = useI18n();
-  const { selfHosted } = usePlatform();
-  const m = t.misc.backups;
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      {KIND_OPTIONS.filter(opt => selfHosted || opt.kind !== "openship_server").map((opt) => {
-        const Icon = opt.icon;
-        const meta = kindMeta(opt.kind, m);
-        return (
-          <button
-            key={opt.kind}
-            type="button"
-            onClick={() => onPick(opt.kind)}
-            className="group flex items-start gap-4 rounded-2xl border border-border/60 bg-card p-5 text-start transition-all hover:border-primary/40 hover:shadow-md hover:-translate-y-0.5"
-          >
-            <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground transition-transform group-hover:scale-105">
-              <UiIcon name={Icon} className="size-5" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-base font-semibold text-foreground">
-                {kindTitle(opt.kind, m)}
-              </p>
-              <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">
-                {meta.description}
-              </p>
-              {opt.kind === "s3_compatible" ? (
-                <div className="mt-3 flex items-center gap-2.5">
-                  {S3_PROVIDERS.filter((p) => p.id !== "minio").map((p) => (
-                    <ProviderMark
-                      key={p.id}
-                      slug={p.slug}
-                      color={p.color}
-                      icon={p.icon}
-                      className="size-4 opacity-90"
-                    />
-                  ))}
-                  <span className="text-xs text-muted-foreground/70 font-medium">
-                    {m.s3Examples}
-                  </span>
-                </div>
-              ) : (
-                <p className="mt-3 text-xs text-muted-foreground/70 uppercase tracking-wider font-medium">
-                  {meta.examples}
-                </p>
-              )}
-            </div>
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
@@ -352,16 +266,16 @@ function ConfigureForm({
   kind,
   destination,
   onCancel,
-  onSaved,
+  onSubmit,
   busy,
-  onBusyChange,
+  error,
 }: {
   kind: Kind;
   destination: BackupDestinationSummary | null;
   onCancel: () => void;
-  onSaved: Props["onSaved"];
+  onSubmit: (input: CreateDestinationInput) => void;
   busy: boolean;
-  onBusyChange: (busy: boolean) => void;
+  error: string | null;
 }) {
   const { t } = useI18n();
   const m = t.misc.backups;
@@ -392,8 +306,6 @@ function ConfigureForm({
   const [sftpPassword, setSftpPassword] = useState("");
   const [sftpPrivateKey, setSftpPrivateKey] = useState("");
   const [serverId, setServerId] = useState(destination?.serverId ?? "");
-  const submitting = useRef(false);
-  const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<{ status: "idle" | "testing" | "ok" | "fail"; reason?: string }>({
     status: "idle",
   });
@@ -444,7 +356,6 @@ function ConfigureForm({
   };
 
   const runTest = async () => {
-    setError(null);
     setTest({ status: "testing" });
     try {
       const res = await backupDestinationsApi.preflightDraft({
@@ -458,51 +369,21 @@ function ConfigureForm({
     }
   };
 
-  const submit = async () => {
-    if (submitting.current) return;
-    submitting.current = true;
-    setError(null);
-    const input = buildInput();
-    onBusyChange(true);
-    try {
-      let saved;
-      if (editing && destination) {
-        // Kind is immutable — never send it on update.
-        const { kind: _kind, ...patch } = input;
-        saved = await backupDestinationsApi.update(destination.id, patch);
-      } else {
-        saved = await backupDestinationsApi.create(input);
-      }
-      await onSaved(saved.data);
-    } catch (err) {
-      setError(
-        getApiErrorMessage(err, editing ? m.updateFailed : m.createFailed),
-      );
-    } finally {
-      submitting.current = false;
-      onBusyChange(false);
-    }
-  };
-
-  const inputClass =
-    "h-11 w-full rounded-xl border border-border/50 bg-muted/20 px-3 text-sm text-foreground outline-none transition-colors focus:border-primary/40";
+  const nameField = (
+    <Field label={m.fieldName}>
+      <Input variant="filled" value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
+    </Field>
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {error && (
-        <div className="rounded-xl border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger">
+        <div role="alert" className="rounded-xl bg-danger-bg px-4 py-3 text-sm text-danger">
           {error}
         </div>
       )}
 
-      <Field label={m.fieldName}>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Production R2"
-          className={inputClass}
-        />
-      </Field>
+      {kind !== "s3_compatible" && nameField}
 
       {kind === "s3_compatible" && (
         <>
@@ -518,15 +399,19 @@ function ConfigureForm({
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => setProvider(p.id)}
-                    className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-start transition-all ${
-                      on
-                        ? "border-primary/50 bg-primary/[0.06] shadow-sm"
-                        : "border-border/50 hover:border-border hover:bg-muted/30"
-                    }`}
+                    onClick={() => {
+                      if (p.id === "aws" && !AWS_REGIONS.some(r => r.id === region)) setRegion("us-east-1");
+                      setProvider(p.id);
+                    }}
+                    aria-pressed={on}
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-start transition-colors ${optionCardSurface(on)}`}
                   >
-                    <ProviderMark slug={p.slug} color={p.color} icon={p.icon} className="size-5 shrink-0" />
-                    <span className="min-w-0 truncate text-[13px] font-medium text-foreground">
+                    {p.brand ? <InfrastructureProviderLogo providerId={p.brand} /> : (
+                      <span className="inline-flex size-6 shrink-0 items-center justify-center">
+                        <UiIcon name={p.icon} className="size-5" style={{ color: p.color }} />
+                      </span>
+                    )}
+                    <span className="min-w-0 text-sm font-medium text-foreground">
                       {providerLabel(p.id)}
                     </span>
                   </button>
@@ -536,70 +421,76 @@ function ConfigureForm({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {nameField}
             {/* Provider-specific locator: account id (R2), endpoint (MinIO), region (rest). */}
             {activeProvider.mode === "accountId" && (
               <Field label={m.fieldAccountId} hint={m.hintAccountId}>
-                <input
+                <Input
+                  variant="filled"
                   value={accountId}
                   onChange={(e) => setAccountId(e.target.value)}
                   placeholder="a1b2c3d4e5f6…"
-                  className={`${inputClass} font-mono`}
+                  className="font-mono"
+                />
+              </Field>
+            )}
+            {provider === "aws" ? (
+              <RegionSelect regions={AWS_REGIONS} label={m.fieldRegion} value={region || "us-east-1"} onChange={setRegion} />
+            ) : (activeProvider.mode === "region" || activeProvider.mode === "endpoint") && (
+              <Field label={m.fieldRegion}>
+                <Input
+                  variant="filled"
+                  value={region}
+                  onChange={(e) => setRegion(e.target.value)}
+                  placeholder={activeProvider.regionPlaceholder ?? "us-east-1"}
                 />
               </Field>
             )}
             {activeProvider.mode === "endpoint" && (
-              <Field label={m.fieldEndpoint} hint={m.hintEndpointMinio}>
-                <input
+              <Field label={m.fieldEndpoint} hint={m.hintEndpointMinio} wide>
+                <Input
+                  variant="filled"
                   value={endpoint}
                   onChange={(e) => setEndpoint(e.target.value)}
                   placeholder="https://minio.example.com:9000"
-                  className={inputClass}
-                />
-              </Field>
-            )}
-            {(activeProvider.mode === "region" || activeProvider.mode === "endpoint") && (
-              <Field label={m.fieldRegion}>
-                <input
-                  value={region}
-                  onChange={(e) => setRegion(e.target.value)}
-                  placeholder={activeProvider.regionPlaceholder ?? "us-east-1"}
-                  className={inputClass}
                 />
               </Field>
             )}
             <Field label={m.fieldBucket}>
-              <input
+              <Input
+                variant="filled"
                 value={bucket}
                 onChange={(e) => setBucket(e.target.value)}
                 placeholder="my-backups"
-                className={inputClass}
               />
             </Field>
             <Field label={m.fieldPathPrefix} hint={m.hintPathPrefix}>
-              <input
+              <Input
+                variant="filled"
                 value={pathPrefix}
                 onChange={(e) => setPathPrefix(e.target.value)}
                 placeholder="openship/prod"
-                className={inputClass}
               />
             </Field>
             <Field label={m.fieldAccessKeyId}>
-              <input
+              <Input
+                variant="filled"
                 value={accessKeyId}
                 onChange={(e) => setAccessKeyId(e.target.value)}
                 autoComplete="off"
                 placeholder={secretPlaceholder(destination?.hasAccessKeyId ?? false)}
-                className={`${inputClass} font-mono`}
+                className="font-mono"
               />
             </Field>
             <Field label={m.fieldSecretAccessKey}>
-              <input
+              <Input
+                variant="filled"
                 value={secretAccessKey}
                 onChange={(e) => setSecretAccessKey(e.target.value)}
                 type="password"
                 autoComplete="new-password"
                 placeholder={secretPlaceholder(destination?.hasSecretAccessKey ?? false)}
-                className={`${inputClass} font-mono`}
+                className="font-mono"
               />
             </Field>
           </div>
@@ -609,48 +500,49 @@ function ConfigureForm({
       {kind === "sftp" && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label={m.fieldHost}>
-            <input
+            <Input
+              variant="filled"
               value={sshHost}
               onChange={(e) => setSshHost(e.target.value)}
               placeholder="backups.example.com"
-              className={inputClass}
             />
           </Field>
           <Field label={m.fieldPort}>
-            <input
+            <Input
+              variant="filled"
               type="number"
               value={sshPort}
               onChange={(e) =>
                 setSshPort(e.target.value === "" ? "" : Number(e.target.value))
               }
-              className={inputClass}
             />
           </Field>
           <Field label={m.fieldUser}>
-            <input
+            <Input
+              variant="filled"
               value={sshUser}
               onChange={(e) => setSshUser(e.target.value)}
               autoComplete="off"
               placeholder="backup"
-              className={inputClass}
             />
           </Field>
           <Field label={m.fieldPathPrefix}>
-            <input
+            <Input
+              variant="filled"
               value={pathPrefix}
               onChange={(e) => setPathPrefix(e.target.value)}
               placeholder="/backups/openship"
-              className={inputClass}
             />
           </Field>
           <Field label={m.fieldPassword} hint={m.hintPassword}>
-            <input
+            <Input
+              variant="filled"
               value={sftpPassword}
               onChange={(e) => setSftpPassword(e.target.value)}
               type="password"
               autoComplete="new-password"
               placeholder={secretPlaceholder(destination?.hasSftpPassword ?? false)}
-              className={`${inputClass} font-mono`}
+              className="font-mono"
             />
           </Field>
           <Field label={m.fieldPrivateKey} hint={m.hintPrivateKey}>
@@ -663,7 +555,7 @@ function ConfigureForm({
                 secretPlaceholder(destination?.hasSftpPrivateKey ?? false) ??
                 "-----BEGIN OPENSSH PRIVATE KEY-----"
               }
-              className="w-full rounded-xl border border-border/50 bg-muted/20 px-3 py-2.5 text-sm font-mono text-foreground outline-none transition-colors focus:border-primary/40"
+              className={`${inputVariants({ variant: "filled" })} h-auto font-mono text-xs`}
             />
           </Field>
         </div>
@@ -680,14 +572,23 @@ function ConfigureForm({
             />
           </Field>
           <Field label={m.fieldRemotePath} hint={m.hintRemotePath}>
-            <input
+            <Input
+              variant="filled"
               value={pathPrefix}
               onChange={(e) => setPathPrefix(e.target.value)}
               placeholder="/backups/openship"
-              className={`${inputClass} font-mono`}
+              className="font-mono"
             />
           </Field>
         </div>
+      )}
+
+      {!editing && kind === "s3_compatible" && (provider === "aws" || provider === "r2") && (
+        <BackupPriceReview
+          provider={provider === "aws" ? "aws" : "cloudflare"}
+          region={provider === "aws" ? region || "us-east-1" : undefined}
+          disabled={busy}
+        />
       )}
 
       {/* Test-connection result — the end-to-end probe (writes + deletes a
@@ -715,7 +616,7 @@ function ConfigureForm({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-6 border-t border-border/40 -mx-6 px-6 -mb-6 pb-6 sm:-mx-8 sm:px-8 sm:-mb-8 sm:pb-8 mt-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-5">
         <Button
           type="button"
           variant="outline"
@@ -733,7 +634,7 @@ function ConfigureForm({
           <Button variant="ghost" onClick={onCancel} disabled={busy}>
             {m.cancel}
           </Button>
-          <Button onClick={submit} disabled={busy || !name.trim()}>
+          <Button onClick={() => onSubmit(buildInput())} disabled={busy || test.status === "testing" || !name.trim()}>
             {busy ? m.saving : editing ? m.saveChanges : m.saveDestination}
           </Button>
         </div>
@@ -745,23 +646,25 @@ function ConfigureForm({
 function Field({
   label,
   hint,
+  wide,
   children,
 }: {
   label: string;
   hint?: string;
+  wide?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <label className="block">
+    <label className={wide ? "block min-w-0 sm:col-span-2" : "block min-w-0"}>
       <span className="block text-sm font-medium text-foreground mb-1.5">
         {label}
       </span>
+      {children}
       {hint && (
-        <span className="block text-xs text-muted-foreground mb-1.5">
+        <span className="mt-1.5 block text-xs text-muted-foreground">
           {hint}
         </span>
       )}
-      {children}
     </label>
   );
 }

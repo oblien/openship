@@ -24,6 +24,33 @@ function review(rows: Service[], source: SourceService[], revision?: string): Co
 }
 
 describe("Compose review details", () => {
+  it("reports only changed Compose settings without replaying the advanced JSON or parser metadata", () => {
+    const initial: SourceService = {
+      name: "site", environment: { TITLE: "Site" },
+      advanced: { environmentTemplateKeys: [], dependsOnConditions: { db: "service_healthy" },
+        healthcheck: { interval: "10s", retries: 3, test: ["node", "unchanged.js"] } },
+    };
+    const next: SourceService = {
+      ...initial, environmentTemplates: { TITLE: "${TITLE:-Site}" },
+      advanced: { ...initial.advanced, healthcheck: { ...initial.advanced?.healthcheck, interval: "20s" } },
+    };
+    const result = review([row("site", initial)], [next]);
+    expect(result.composeDiff[0]?.fields).toEqual([
+      { path: "environment.TITLE", before: "••••••••", after: "••••••••" },
+      { path: "healthcheck.interval", before: "10s", after: "20s" },
+    ]);
+  });
+
+  it("keeps inline files and interpolated probes out of the review", () => {
+    const service: SourceService = { name: "site", advanced: {
+      healthcheck: { test: ["curl", "secret-url"] }, interpolatedTaskFields: ["healthcheck"],
+      files: [{ path: "config", content: "secret-config" }],
+    } };
+    const result = review([row("site", { name: "site" })], [service]);
+    expect(JSON.stringify(result)).not.toContain("secret-");
+    expect(result.composeDiff[0]?.fields).toContainEqual({ path: "healthcheck.test", before: null, after: "••••••••" });
+  });
+
   it("shows changed fields, added and removed services from the import baseline", () => {
     const rows = [
       row("worker", { name: "worker", image: "worker:1", command: "node old.js" }),

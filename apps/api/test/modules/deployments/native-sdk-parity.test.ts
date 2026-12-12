@@ -54,6 +54,7 @@ const h = vi.hoisted(() => ({
   domains: new Map<string, { projectId: string; [key: string]: unknown }>(),
   manageSsl: vi.fn(),
   servers: new Map<string, { organizationId: string; [key: string]: unknown }>(),
+  computeBindings: new Map<string, { id: string; organizationId: string; serverId: string; credentialId: string; provider: "aws" | "azure" }>(),
   serverCreate: vi.fn(), serverUpdate: vi.fn(), serverRemove: vi.fn(), serverWorkloads: vi.fn(),
   serverInvalidate: vi.fn(),
   serverExec: vi.fn(), serverWithExecutor: vi.fn(), serverModuleScan: vi.fn(), serverModuleApply: vi.fn(),
@@ -97,6 +98,10 @@ vi.mock("@repo/db", () => ({
   schema: {},
   getDriver: () => "postgres",
   repos: {
+    computeDestination: {
+      boundServers: async (org: string) => [...h.computeBindings.values()].filter(row => row.organizationId === org),
+      forServer: async (org: string, serverId: string) => h.computeBindings.get(org + ":" + serverId),
+    },
     ingress: { byServer: async () => null },
     serverCluster: { membership: async () => null },
     clusterDatabase: { list: async () => [] },
@@ -1113,6 +1118,7 @@ beforeEach(() => {
   h.services.clear();
   h.domains.clear();
   h.servers.clear();
+  h.computeBindings.clear();
   h.containerRows.clear();
   h.instanceRoles.clear();
   h.tunnels.clear();
@@ -2459,6 +2465,19 @@ describe("server HTTP/native parity", () => {
       await expect(servers.create({ sshHost: "example.com", sshPort: 99999 })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     }
     expect(h.serverCreate).not.toHaveBeenCalled();
+  });
+
+  it("exposes the same provider ownership on list and detail, and guards the ordinary removal path", async () => {
+    h.computeBindings.set("org-a:server-a", { organizationId: "org-a", serverId: "server-a", id: "vm-a", provider: "aws", credentialId: "cred-a" });
+    const expected = { provider: "aws", destinationId: "vm-a", credentialId: "cred-a" };
+    const local = await native();
+    for (const servers of [local.servers, remote().servers]) {
+      expect((await servers.list())[0]?.cloudResource).toEqual(expected);
+      expect((await servers.get("server-a"))?.cloudResource).toEqual(expected);
+      expect((await servers.update("server-a", { name: "Production" }))?.cloudResource).toEqual(expected);
+      await expect(servers.remove("server-a")).rejects.toMatchObject({ code: "COMPUTE_LIFECYCLE_REQUIRED" });
+    }
+    expect(h.serverRemove).not.toHaveBeenCalled();
   });
 
   it("updates GPU metadata through HTTP/native without disconnecting retained SSH sessions", async () => {

@@ -104,8 +104,8 @@ export class DeployError extends AppError {
 export function safeErrorMessage(err: unknown): string {
   // Also strip URL userinfo / bare GitHub tokens: a failed clone's message can
   // quote the credentialed clone URL, and this is the logging/persisting path.
-  if (err instanceof Error) {
-    return redactUrlCredentials(err.message).slice(0, 2000);
-  }
-  return redactUrlCredentials(String(err)).slice(0, 2000);
+  const message = err instanceof Error ? err.message : String(err);
+  // Drizzle includes SQL and parameter values in the message itself.
+  if (/\bfailed query\s*:/i.test(message)) return "A database operation failed. Please retry.";
+  return redactUrlCredentials(message).slice(0, 2000);
 }

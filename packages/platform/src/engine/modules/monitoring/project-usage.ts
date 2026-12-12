@@ -24,6 +24,7 @@ import {
 } from "./usage-targets";
 import { systemDebug } from "@repo/platform/engine/lib/system-debug";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
+import { composeMonitor } from "./aws-compose";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -167,6 +168,45 @@ async function createSampler(
   project: Project,
   dep: Deployment,
 ): Promise<ProjectUsageSampler | { error: string }> {
+  const monitor = await composeMonitor(project, dep);
+  if (monitor) {
+    const ids = new Map((await repos.service.listByProject(project.id)).map(s => [s.name, s.id]));
+    // ECS publishes one value per minute. Reuse that sample across the
+    // faster dashboard ticks instead of billing for identical queries.
+    let cached: { minute: number; sample: ProjectUsage } | undefined;
+    return {
+      serverId: null,
+      async sample() {
+        const minute = Math.floor(Date.now() / 60_000);
+        if (cached?.minute === minute) return cached.sample;
+        const metrics = await monitor.metrics((minute - 5) * 60_000, minute * 60_000, 60, true);
+        let timestamp = 0;
+        const services: ServiceUsage[] = metrics.map(metric => {
+          const point = metric.points.filter(p => p.cpuPercent !== undefined && p.memoryMb !== undefined).at(-1);
+          if (point) timestamp = Math.max(timestamp, point.timestamp);
+          return {
+            name: metric.name, serviceId: ids.get(metric.name) ?? null, containerId: null,
+            status: metric.status ?? "unknown",
+            usage: point ? { ...ZERO, cpuPercent: point.cpuPercent!, memoryMb: point.memoryMb! } : null,
+          };
+        });
+        const sample = timestamp ? {
+          supported: true, services, overall: sum(services.map(s => s.usage)),
+          capacity: {
+            cpuCores: metrics.reduce((total, m) => total + m.cpuCores, 0),
+            memoryMb: metrics.reduce((total, m) => total + m.memoryMb, 0),
+          },
+          timestamp: new Date(timestamp).toISOString(),
+        } : emptyUsage("No recent ECS CPU and memory samples are available in CloudWatch.");
+        cached = { minute, sample };
+        return sample;
+      },
+      async close() { cached = undefined; },
+    };
+  }
+  if (["aws", "cloudflare"].includes((dep.meta as DeploymentMeta | null)?.deployTarget ?? "")) {
+    return { error: "This AWS deployment has no OpenShip server to sample." };
+  }
   const config = await loadUsageServiceConfig(project.id, dep.id);
   const handles: Array<{ runtime: RuntimeAdapter; part: UsagePart; meta: DeploymentMeta }> = [];
   let serverId: string | null = null;

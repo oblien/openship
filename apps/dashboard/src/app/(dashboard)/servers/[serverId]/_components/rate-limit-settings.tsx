@@ -1,5 +1,6 @@
 "use client";
 
+import { FormSkeleton } from "@/components/ui/Skeleton";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useState, useEffect, useCallback } from "react";
@@ -229,10 +230,7 @@ export function RateLimitSettings({ serverId }: { serverId: string }) {
             </div>
           </div>
         </div>
-        <div className="p-5 flex items-center gap-2 text-sm text-muted-foreground">
-          <UiIcon name="spinner" className="size-4 animate-spin" />
-          {t.servers.security.loading}
-        </div>
+        <FormSkeleton className="p-5" label={t.servers.security.loading} />
       </div>
     );
   }

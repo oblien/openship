@@ -36,6 +36,8 @@ export const CreateCredentialBody = Type.Object({
 export type TCreateCredentialBody = Static<typeof CreateCredentialBody>;
 
 export const UpdateCredentialBody = Type.Object({
+  /** Explicitly replace stored AWS source keys with the controller identity. */
+  useControllerIdentity: Type.Optional(Type.Boolean()),
   name: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
   selector: Type.Optional(Type.Union([Type.String({ maxLength: 253 }), Type.Null()])),
   /** Omit a secret to keep it only when the credential selector is unchanged. */

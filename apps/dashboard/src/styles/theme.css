@@ -1,5 +1,12 @@
 @import "./theme-tokens.css";
 
+/* Branded artwork for projects without an app, framework or uploaded logo. */
+.project-icon-tile {
+  --project-tint: hsl(var(--project-hue) 72% 48%);
+  color: color-mix(in srgb, var(--project-tint) 57%, var(--th-text-title));
+  background-color: color-mix(in srgb, var(--project-tint) 13%, transparent);
+}
+
 /* Built-in palettes are generated from packages/core/src/appearance-defaults.json.
  * Keep semantic utilities and aliases here; personal themes override the same tokens. */
 

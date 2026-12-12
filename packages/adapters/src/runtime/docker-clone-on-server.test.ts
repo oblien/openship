@@ -45,6 +45,29 @@ function harness(executor: CommandExecutor): CloneHarness {
 }
 
 describe("DockerRuntime clone-on-server pinned commit", () => {
+  it("refuses a different provider's token before requesting a GitHub archive", async () => {
+    const download = vi.spyOn(tarball, "downloadTarballOnRemote").mockResolvedValue(undefined);
+    const executor = { streamExec: vi.fn() } as unknown as CommandExecutor;
+    await expect(
+      harness(executor).cloneSourceOnRemote(
+        {
+          ...config(),
+          gitCredentialHelperPath: undefined,
+          gitToken: "fixture-token",
+          gitTokenIdentity: {
+            username: "bot",
+            repoUrl: "https://git.example.com/oblien/openship.git",
+          },
+          gitTokenRepositories: ["openship"],
+        },
+        "/tmp/openship-build-test",
+        new BuildLogger(),
+      ),
+    ).rejects.toThrow(/credential/);
+    expect(download).not.toHaveBeenCalled();
+    expect(executor.streamExec).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])(
     "uses Git only when the downloaded archive has submodules: %s",
     async (hasSubmodules) => {

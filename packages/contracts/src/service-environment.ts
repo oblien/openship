@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { ExternalSecretRefSchema } from "./external-secrets";
 import { EnvironmentScopeSchema } from "./environment-scope";
 
 export const ServiceEnvironmentInputSchema = Type.Object(
@@ -11,8 +12,10 @@ export const ServiceEnvironmentInputSchema = Type.Object(
 
 export const ServiceEnvironmentSchema = Type.Object({
   environment: EnvironmentScopeSchema,
+  requiresDeployment: Type.Optional(Type.Boolean()),
   variables: Type.Array(
     Type.Object({
+      externalSecret: Type.Optional(ExternalSecretRefSchema),
       key: Type.String(),
       value: Type.String(),
       isSecret: Type.Boolean(),

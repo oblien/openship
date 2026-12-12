@@ -46,6 +46,11 @@ describe("redactUrlCredentials", () => {
 });
 
 describe("safeErrorMessage", () => {
+  it("never exposes query text or parameters from a nested database error", () => {
+    const message = 'example.org: Failed query: insert into "records" values ($1)\nparams: private-value';
+    for (const error of [message, new Error(message)])
+      expect(safeErrorMessage(error)).toBe("A database operation failed. Please retry.");
+  });
   it.each(["legacy-private-token", "quoted'private-token", "private token", "private\ntoken"])(
     "omits command credentials regardless of token format: %j",
     (token) => {

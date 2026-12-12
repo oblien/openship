@@ -23,6 +23,7 @@
 import { repos, RESOURCE_BUCKET_MINUTES, SINGLE_APP_SERVICE_KEY } from "@repo/db";
 import { NotFoundError } from "@repo/core";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
+import { composeMonitor } from "./aws-compose";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -95,10 +96,20 @@ export async function getProjectUsageHistory(
   };
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return empty;
 
-  const width = granularityFor(
+  let width = granularityFor(
     Math.floor(fromMs / 60_000),
     Math.floor(toMs / 60_000),
   );
+  let monitor: Awaited<ReturnType<typeof composeMonitor>>;
+  if (project.awsRelease?.kind === "compose") {
+    const { findActiveDeployment } = await import("../../lib/active-deployment");
+    const active = await findActiveDeployment(project);
+    if (!active) return empty;
+    monitor = await composeMonitor(project, active);
+    if (!monitor) return empty;
+    // Older CloudWatch series must use an hourly period or a multiple of it.
+    if (Date.now() - fromMs >= 63 * 86_400_000) width = Math.ceil(width / 60) * 60;
+  }
   const fromMinute = floorTo(Math.floor(fromMs / 60_000), width);
   const toMinute = floorTo(Math.floor(toMs / 60_000), width);
 
@@ -109,6 +120,31 @@ export async function getProjectUsageHistory(
   const validKeys = new Set([...selectable.map((s) => s.serviceKey), SINGLE_APP_SERVICE_KEY]);
   const serviceKey =
     opts.serviceKey && validKeys.has(opts.serviceKey) ? opts.serviceKey : undefined;
+
+  if (monitor) {
+    const series = await monitor.metrics(fromMinute * 60_000, toMs, width * 60);
+    const selectedName = selectable.find(s => s.serviceKey === serviceKey)?.name;
+    const byTime = new Map<number, UsageHistoryBucket>();
+    for (let minute = fromMinute; minute <= toMinute; minute += width) {
+      byTime.set(minute, { minute, cpuPercent: 0, memoryMb: 0,
+        networkRxBytes: 0, networkTxBytes: 0, hasData: false });
+    }
+    for (const service of series) {
+      if (selectedName && selectedName !== service.name) continue;
+      for (const point of service.points) {
+        const bucket = byTime.get(floorTo(point.timestamp / 60_000, width));
+        if (!bucket || point.cpuPercent === undefined || point.memoryMb === undefined) continue;
+        bucket.cpuPercent += point.cpuPercent;
+        bucket.memoryMb += point.memoryMb;
+        bucket.hasData = true;
+      }
+    }
+    return {
+      buckets: [...byTime.values()],
+      services: selectable.filter(s => series.some(metric => metric.name === s.name)),
+      granularityMinutes: width, serviceKey: serviceKey ?? null,
+    };
+  }
 
   const rows = await repos.resourceUsage.querySamples({
     projectId,

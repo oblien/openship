@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 
 type BillingView = {
   plans: ReactNode;
+  details: ReactNode;
   headline: ReactNode;
   note: ReactNode;
 };
@@ -78,6 +79,7 @@ export function CloudBilling({
           <div hidden={annualSelected}>{monthly.plans}</div>
           {annual && <div hidden={!annualSelected}>{annual.plans}</div>}
           {children}
+          {selected.details}
         </div>
       </section>
     </>

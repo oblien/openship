@@ -20,11 +20,13 @@ import {
   type ProviderAccess,
 } from "./provider-api";
 
-import { cloudflareFetch } from "../../lib/cloudflare-api";
+import { checkCloudflareZoneAccess } from "../../lib/cloudflare-api";
+import { accountEmail } from "./account-identity";
 import publicCloudflareClient from "./cloudflare-public-client.json";
 
 const CALLBACK = "/connections/callback";
 const tokenEndpoints: Record<ConnectionOAuthProvider, string> = {
+  digitalocean: "https://cloud.digitalocean.com/v1/oauth/token",
   cloudflare: "https://dash.cloudflare.com/oauth2/token",
   oblien: "https://api.oblien.com/v2/oauth/token",
   gitlab: "https://gitlab.com/oauth/token",
@@ -32,7 +34,9 @@ const tokenEndpoints: Record<ConnectionOAuthProvider, string> = {
   vercel: "https://api.vercel.com/v2/oauth/access_token",
 };
 const digest = (value: string) => createHash("sha256").update(value).digest("base64url");
+const digitalOceanDnsScopes = ["domain:read", "domain:create", "domain:update", "domain:delete"];
 interface AuthorizationState {
+  dnsAccess?: "manage";
   organizationId: string;
   userId: string;
   session: string;
@@ -43,6 +47,7 @@ interface AuthorizationState {
   redirectUri: string;
 }
 interface TokenResponse {
+  info?: { email?: unknown };
   vm_id?: string;
   scope?: string;
   access_token?: string;
@@ -166,6 +171,7 @@ export async function beginConnectionAuthorization(
     provider: input.provider,
     name: input.name.trim(),
     verifier,
+    ...(input.provider === "cloudflare" && input.dnsAccess && { dnsAccess: input.dnsAccess }),
     ...(!app.clientSecret && { publicClientId: app.clientId }),
     redirectUri,
   };
@@ -174,6 +180,8 @@ export async function beginConnectionAuthorization(
   const url =
     input.provider === "cloudflare"
       ? new URL("https://dash.cloudflare.com/oauth2/auth")
+      : input.provider === "digitalocean"
+        ? new URL("https://cloud.digitalocean.com/v1/oauth/authorize")
       : input.provider === "oblien"
         ? new URL("https://api.oblien.com/v2/oauth/authorize")
         : input.provider === "railway"
@@ -188,7 +196,8 @@ export async function beginConnectionAuthorization(
       client_id: app.clientId,
       redirect_uri: redirectUri,
       ...(input.provider === "cloudflare"
-        ? { scope: "zone.read offline_access" }
+        ? { scope: binding.dnsAccess === "manage" ? "zone.read dns.write offline_access" : "zone.read offline_access" }
+        : input.provider === "digitalocean" ? { scope: digitalOceanDnsScopes.join(" ") }
         : input.provider === "oblien"
           ? {
               resource: "https://api.oblien.com/v2",
@@ -210,6 +219,7 @@ async function exchange(
   provider: ConnectionOAuthProvider,
   fields: Record<string, string>,
   publicClientId?: string,
+  manageDns = false,
 ): Promise<TokenResponse> {
   const app =
     (provider === "oblien" || provider === "cloudflare") && publicClientId
@@ -270,7 +280,8 @@ async function exchange(
           : [];
     if (
       (fields.grant_type === "authorization_code" && !result.refresh_token) ||
-      (granted && !granted.includes("zone.read"))
+      (granted && !granted.includes("zone.read")) ||
+      (manageDns && (fields.grant_type === "authorization_code" || granted !== undefined) && !granted?.includes("dns.write"))
     ) {
       const refresh = result.refresh_token ?? fields.refresh_token;
       await revokeRejectedGrant(
@@ -280,11 +291,19 @@ async function exchange(
         refresh ? "refresh_token" : "access_token",
       );
       throw new AppError(
-        "Authorize zone discovery to connect Cloudflare.",
+        manageDns ? "Authorize DNS editing for the selected Cloudflare zones." : "Authorize zone discovery to connect Cloudflare.",
         403,
         "CONNECTION_ACCESS_DENIED",
       );
     }
+  }
+  if (provider === "digitalocean" && (
+    (fields.grant_type === "authorization_code" && !result.refresh_token) ||
+    ((fields.grant_type === "authorization_code" || result.scope !== undefined) &&
+      !digitalOceanDnsScopes.every(scope => result.scope?.split(/[ ,]+/).includes(scope)))
+  )) {
+    await revokeDigitalOceanConnection(result.access_token);
+    throw new AppError("Authorize domain management on DigitalOcean.", 403, "CONNECTION_ACCESS_DENIED");
   }
   if (provider === "oblien" && (typeof result.vm_id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(result.vm_id) ||
     typeof result.scope !== "string" || !["vm.read", "vm.runtime"].every(scope => result.scope!.split(" ").includes(scope)))) {
@@ -345,11 +364,16 @@ export async function completeConnectionAuthorization(
       ...(state.provider !== "vercel"
         ? { grant_type: "authorization_code", code_verifier: state.verifier }
         : {}),
-    }, state.publicClientId);
+    }, state.publicClientId, state.dnsAccess === "manage");
     const publicFields: Record<string, string> = { authorization: "oauth" };
+    if (state.dnsAccess) publicFields.dnsAccess = state.dnsAccess;
     if (state.provider === "railway") publicFields.tokenType = "oauth";
     if (state.provider === "vercel" && typeof token.team_id === "string")
       publicFields.teamId = token.team_id;
+    if (state.provider === "digitalocean") {
+      const email = accountEmail(token.info?.email, token.access_token, token.refresh_token);
+      if (email) publicFields.email = email;
+    }
     const secrets = tokenSecrets(
       token,
       state.provider === "gitlab" ? { _redirectUri: state.redirectUri } : state.publicClientId ? { _oauthPublicClient: state.publicClientId } : {},
@@ -369,7 +393,15 @@ export async function completeConnectionAuthorization(
         const client = new Oblien({ token: secrets.apiToken, baseUrl: "https://api.oblien.com/v2" });
         const vm = await client.vm(token.vm_id!).get();
         if (vm.id !== token.vm_id) throw new ConflictError("The authorized VM changed. Connect again.");
+        // The setup wizard reserves a unique placeholder until the owner selects
+        // a VM. Preserve names explicitly entered in Connections.
+        const generated = /^Oblien VM [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(state.name);
+        const vmName = vm.name?.trim() || vm.id;
+        const name = generated
+          ? vmName.slice(0, 89) + " · " + state.name.slice(-8)
+          : state.name;
         const saved = await repos.credential.update(ctx.organizationId, pending.id, {
+          name,
           publicFields: { ...publicFields, vmId: vm.id, vmName: vm.name || vm.id, namespace: vm.namespace ?? "" },
           status: "active", lastError: null, lastVerifiedAt: new Date(),
         });
@@ -389,7 +421,10 @@ export async function completeConnectionAuthorization(
     let failureStage = "Cloudflare zone verification failed.";
     try {
       if (state.provider === "cloudflare") {
-        await cloudflareFetch(secrets.apiToken, "/zones?status=active&per_page=1");
+        await checkCloudflareZoneAccess(secrets.apiToken);
+      } else if (state.provider === "digitalocean") {
+        const { digitaloceanRequest } = await import("../../lib/digitalocean-api");
+        await digitaloceanRequest(secrets.apiToken, "/domains?per_page=1");
       } else if (state.provider === "gitlab") {
         const { verifyGitLabToken } = await import("../gitlab/client");
         await verifyGitLabToken(secrets.apiToken);
@@ -412,6 +447,7 @@ export async function completeConnectionAuthorization(
     } catch (error) {
       if (state.provider === "cloudflare")
         await revokeRejectedGrant(secrets._refreshToken, secrets._oauthPublicClient, failureStage);
+      if (state.provider === "digitalocean") await revokeDigitalOceanConnection(secrets.apiToken);
       throw error;
     }
   });
@@ -425,63 +461,71 @@ export async function getConnectionAccess<P extends ConnectionOAuthProvider>(
   accepts: (provider: string) => provider is P,
   options: { allowInvalid?: boolean } = {},
 ): Promise<ProviderAccess<P>> {
-  return createProvisionLock(`connection:token:${organizationId}:${connectionId}`).run(async () => {
-    const row = await repos.credential.findById(organizationId, connectionId);
-    if (!row || !accepts(row.provider)) throw new NotFoundError("Connection", connectionId);
-    let secrets = readCredentialSecrets(row);
-    if (!secrets.apiToken || (row.status !== "active" && !options.allowInvalid))
-      throw new AppError(
-        "Reconnect this account to continue",
-        409,
-        "CONNECTION_RECONNECT_REQUIRED",
-      );
-    if (
-      secrets._authorization === "oauth" &&
-      secrets._expiresAt &&
-      Number(secrets._expiresAt) <= Date.now() + 60_000
-    ) {
-      let next: TokenResponse;
-      try {
-        if (row.provider === "vercel" || !secrets._refreshToken) {
-          throw new AppError(
-            "This connection expired. Reconnect it.",
-            409,
-            "CONNECTION_RECONNECT_REQUIRED",
-          );
-        }
-        next = await exchange(
-          row.provider,
-          {
-            grant_type: "refresh_token",
-            refresh_token: secrets._refreshToken,
-            ...(row.provider === "gitlab" && { redirect_uri: secrets._redirectUri }),
-          },
-          secrets._oauthPublicClient,
+  return createProvisionLock(`connection:token:${organizationId}:${connectionId}`).run(() =>
+    getLockedConnectionAccess(organizationId, connectionId, accepts, options));
+}
+
+/** Caller holds the connection token lock across its read and provider operation. */
+export async function getLockedConnectionAccess<P extends ConnectionOAuthProvider>(
+  organizationId: string, connectionId: string, accepts: (provider: string) => provider is P,
+  options: { allowInvalid?: boolean } = {},
+): Promise<ProviderAccess<P>> {
+  const row = await repos.credential.findById(organizationId, connectionId);
+  if (!row || !accepts(row.provider)) throw new NotFoundError("Connection", connectionId);
+  let secrets = readCredentialSecrets(row);
+  if (!secrets.apiToken || (row.status !== "active" && !options.allowInvalid))
+    throw new AppError(
+      "Reconnect this account to continue",
+      409,
+      "CONNECTION_RECONNECT_REQUIRED",
+    );
+  if (
+    secrets._authorization === "oauth" &&
+    secrets._expiresAt &&
+    Number(secrets._expiresAt) <= Date.now() + 60_000
+  ) {
+    let next: TokenResponse;
+    try {
+      if (row.provider === "vercel" || !secrets._refreshToken) {
+        throw new AppError(
+          "This connection expired. Reconnect it.",
+          409,
+          "CONNECTION_RECONNECT_REQUIRED",
         );
-      } catch (error) {
-        if (
-          row.provider === "cloudflare" &&
-          error instanceof AppError &&
-          (error.code === "CONNECTION_RECONNECT_REQUIRED" ||
-            error.code === "CONNECTION_ACCESS_DENIED")
-        ) {
-          await repos.credential.recordVerification(row, {
-            ok: false,
-            reason: "Cloudflare access expired. Reconnect this account.",
-          });
-        }
-        throw error;
       }
-      if (row.provider === "oblien" && next.vm_id !== row.publicFields.vmId)
-        throw new ConflictError("The authorized VM changed. Reconnect this server.");
-      secrets = tokenSecrets(next, secrets);
-      const updated = await repos.credential.update(organizationId, row.id, {
-        secretsEnc: writeCredentialSecrets(secrets),
-      });
-      if (!updated) throw new NotFoundError("Connection", connectionId);
+      next = await exchange(
+        row.provider,
+        {
+          grant_type: "refresh_token",
+          refresh_token: secrets._refreshToken,
+          ...(row.provider === "gitlab" && { redirect_uri: secrets._redirectUri }),
+        },
+        secrets._oauthPublicClient,
+        row.publicFields.dnsAccess === "manage",
+      );
+    } catch (error) {
+      if (
+        row.provider === "cloudflare" &&
+        error instanceof AppError &&
+        (error.code === "CONNECTION_RECONNECT_REQUIRED" ||
+          error.code === "CONNECTION_ACCESS_DENIED")
+      ) {
+        await repos.credential.recordVerification(row, {
+          ok: false,
+          reason: "Cloudflare access expired. Reconnect this account.",
+        });
+      }
+      throw error;
     }
-    return { provider: row.provider, publicFields: row.publicFields, secrets };
-  });
+    if (row.provider === "oblien" && next.vm_id !== row.publicFields.vmId)
+      throw new ConflictError("The authorized VM changed. Reconnect this server.");
+    secrets = tokenSecrets(next, secrets);
+    const updated = await repos.credential.update(organizationId, row.id, {
+      secretsEnc: writeCredentialSecrets(secrets),
+    });
+    if (!updated) throw new NotFoundError("Connection", connectionId);
+  }
+  return { provider: row.provider, publicFields: row.publicFields, secrets };
 }
 
 async function revokeRejectedGrant(
@@ -500,6 +544,14 @@ async function revokeRejectedGrant(
       "CONNECTION_REVOCATION_PENDING",
     );
   }
+}
+
+export function revokeDigitalOceanConnection(accessToken: string) {
+  return providerJson<void>(new URL("https://cloud.digitalocean.com/v1/oauth/revoke"), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token: accessToken }).toString(),
+  });
 }
 
 export async function revokeCloudflareConnection(

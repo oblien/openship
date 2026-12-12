@@ -1,5 +1,6 @@
+import { EnvPhasesSchema } from "./environment-scope";
+import { GitNamespace, GitRepositoryName } from "./git-inputs";
 import { ProjectEdgePagesSchema } from "./edge-pages";
-import { GitNamespace } from "./git-inputs";
 /**
  * Project validation schemas - Shared TypeBox operation contracts.
  * Framework & PackageManager enums are derived from the STACKS registry
@@ -10,6 +11,8 @@ import { Type, type Static, type TLiteral } from "@sinclair/typebox";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
   DEFAULT_GIT_PROVIDER,
+  AWS_BUILD_MACHINES,
+  AWS_COMPOSE_TARGETS,
   STACK_IDS,
   MAX_IMAGE_URL_LENGTH,
   RUNTIME_VERSION_PATTERN,
@@ -387,7 +390,45 @@ export const SetReleaseSourceBody = Type.Object({
   imageTemplate: Type.String({ minLength: 1, maxLength: 500 }),
 });
 
+const AwsBuildSizeSchema = Type.Union(AWS_BUILD_MACHINES.map(machine => Type.Literal(machine.size)));
+const AwsComposeOverrideSchema = Type.Object({
+  target: Type.Union(AWS_COMPOSE_TARGETS.map(k => Type.Literal(k))),
+  cpu: Type.Optional(Type.Integer()),
+  memory: Type.Optional(Type.Integer()),
+  replicas: Type.Optional(Type.Integer()),
+  storageGiB: Type.Optional(Type.Integer()),
+  databaseMode: Type.Optional(Type.Union([Type.Literal("rds"), Type.Literal("aurora")])),
+  efs: Type.Optional(Type.Boolean()),
+  port: Type.Optional(Type.Integer()),
+  path: Type.Optional(Type.String({maxLength:128})),
+  hostnames: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 100 })),
+  healthPath: Type.Optional(Type.String({maxLength:128})),
+  schedule: Type.Optional(Type.String({maxLength:256})),
+  endpoint: Type.Optional(Type.String({maxLength:253})),
+}, {additionalProperties:false});
+export const AwsReleaseDestinationSchema = Type.Object({
+  credentialId: Type.String({ minLength: 1, maxLength: 200 }),
+  region: Type.String({ pattern: "^[a-z]{2}-[a-z]+(-[a-z]+)?-[0-9]+$" }),
+  kind: Type.Union([Type.Literal("static"), Type.Literal("node"), Type.Literal("compose")]),
+  compose: Type.Optional(Type.Object({
+    confirmed: Type.Boolean(),
+    services: Type.Record(Type.String(), AwsComposeOverrideSchema, {minProperties:1, maxProperties:32}),
+  }, {additionalProperties:false})),
+  entrypoint: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
+  buildSize: Type.Optional(AwsBuildSizeSchema),
+  buildCache: Type.Optional(Type.Boolean()),
+  pageCache: Type.Optional(Type.Boolean()),
+}, { additionalProperties: false });
+
+export const CloudflareReleaseDestinationSchema = Type.Object({
+  credentialId: AwsReleaseDestinationSchema.properties.credentialId,
+  kind: Type.Union([Type.Literal("static"), Type.Literal("node")]),
+  entrypoint: AwsReleaseDestinationSchema.properties.entrypoint,
+}, { additionalProperties: false });
+
 export const CreateProjectBody = Type.Object({
+  cloudflareRelease: Type.Optional(CloudflareReleaseDestinationSchema),
+  awsRelease: Type.Optional(AwsReleaseDestinationSchema),
   autoDeployCancelBuilds: Type.Optional(Type.Boolean()),
   githubChecks: Type.Optional(Type.Union([GitHubDeploymentChecksSchema, Type.Null()])),
   name: Type.String({ minLength: 1, maxLength: 100 }),
@@ -412,7 +453,7 @@ export const CreateProjectBody = Type.Object({
   // Git source
   gitProvider: Type.Optional(Type.String({ default: DEFAULT_GIT_PROVIDER })),
   gitOwner: Type.Optional(Type.String({ maxLength: GitNamespace.maxLength })),
-  gitRepo: Type.Optional(Type.String({ maxLength: 100 })),
+  gitRepo: Type.Optional(Type.String({ maxLength: GitRepositoryName.maxLength })),
   gitBranch: Type.Optional(Type.String({ default: "main" })),
   installationId: Type.Optional(Type.Number()),
   // Release/dist source (gitProvider === "release")
@@ -569,7 +610,7 @@ export const CreateProjectBody = Type.Object({
 // `serverId` is create/ensure-only. Keeping it out of the generic PATCH body is
 // also what keeps PROJECT_UPDATE_KEYS from becoming a target-retargeting path.
 export const UpdateProjectBody = Type.Object({
-  ...Type.Partial(Type.Omit(CreateProjectBody, ["serverId"])).properties,
+  ...Type.Partial(Type.Omit(CreateProjectBody, ["serverId", "awsRelease", "cloudflareRelease"])).properties,
   iconUrl: Type.Optional(Type.Union([Type.String({ maxLength: MAX_IMAGE_URL_LENGTH }), Type.Null()])),
 });
 
@@ -584,6 +625,9 @@ export const EnsureProjectBody = Type.Composite([
     projectId: Type.Optional(
       Type.String({ description: "Update this existing project instead of creating a new one." }),
     ),
+    expectDraft: Type.Optional(Type.Boolean({
+      description: "Reject this update if the saved project has already started a deployment.",
+    })),
     deploymentEnvironment: Type.Optional(
       Type.Union(EnvironmentEnum.anyOf, {
         description:
@@ -640,6 +684,7 @@ export const CreateProjectEnvironmentBody = Type.Object({
  * secrets — the project-level full-replace endpoint has been removed.)
  */
 export const MergeEnvVarsBody = Type.Object({
+  envPhases: Type.Optional(EnvPhasesSchema),
   environment: EnvironmentEnum,
   upserts: Type.Array(
     Type.Object({
@@ -728,6 +773,9 @@ export const SetSleepModeBody = Type.Object({
  */
 export const SetOptionsBody = Type.Object(
   {
+    awsBuildSize: Type.Optional(AwsBuildSizeSchema),
+    awsBuildCache: Type.Optional(Type.Boolean()),
+    awsPageCache: Type.Optional(Type.Boolean()),
     autoDeployCancelBuilds: CreateProjectBody.properties.autoDeployCancelBuilds,
     githubChecks: CreateProjectBody.properties.githubChecks,
     /** Save a scanned source ref and its build settings in the same update. */

@@ -22,6 +22,8 @@ export async function providerJson<T>(
     !["https://api.vercel.com", "https://backboard.railway.com"].includes(url.origin) &&
     url.href !== "https://dash.cloudflare.com/oauth2/token" &&
     url.href !== "https://dash.cloudflare.com/oauth2/revoke" &&
+    url.href !== "https://cloud.digitalocean.com/v1/oauth/token" &&
+    url.href !== "https://cloud.digitalocean.com/v1/oauth/revoke" &&
     url.href !== "https://gitlab.com/oauth/token" &&
     url.href !== "https://api.oblien.com/v2/oauth/token" &&
     url.href !== "https://api.oblien.com/v2/oauth/register" &&
@@ -70,6 +72,7 @@ export async function providerJson<T>(
   }
   if (
     url.href === "https://api.oblien.com/v2/oauth/revoke" ||
+    url.href === "https://cloud.digitalocean.com/v1/oauth/revoke" ||
     url.href === "https://dash.cloudflare.com/oauth2/revoke"
   )
     return undefined as T;

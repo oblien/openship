@@ -390,6 +390,42 @@ function fillCredential(inv: GitCloneInvocation, protocol: string, host: string,
   );
 }
 
+describe("repository-bound Gitea credentials", () => {
+  const repoUrl = "https://git.example.com/owner/repo.git";
+  const auth = {
+    repoUrl,
+    gitToken: "fixture-token",
+    gitTokenIdentity: { username: "deploy-bot", repoUrl },
+    gitTokenRepositories: ["repo"],
+  };
+
+  it("uses the connected account for the canonical repository only", () => {
+    const inv = assembleGitClone({ ...auth, repoUrl: repoUrl.slice(0, -4) });
+    expect(inv.cloneUrl).toBe(repoUrl);
+    expect(inv.credArgs).toContain("http.followRedirects=false");
+    expect(inv.credFlag).not.toContain(auth.gitToken);
+    const fill = (host: string, path: string) => fillCredential(inv, "https", host, path);
+    const result = fill("git.example.com", "owner/repo.git");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("username=deploy-bot");
+    expect(result.stdout).toContain("password=fixture-token");
+    expect(fill("git.example.com", "owner/other.git").status).not.toBe(0);
+    expect(fill("elsewhere.example.com", "owner/repo.git").status).not.toBe(0);
+  });
+
+  it.each([
+    { repoUrl: "https://elsewhere.example.com/owner/repo.git" },
+    { repoUrl: "https://git.example.com/other/repo.git" },
+    { repoUrl: "http://git.example.com/owner/repo.git" },
+    { gitTokenIdentity: { repoUrl, username: "bot\npassword=other" } },
+    { gitToken: "value\nusername=other" },
+    { gitTokenRepositories: ["repo", "other"] },
+    { gitTokenRepositories: undefined },
+  ])("rejects mismatched or malformed credentials %j", (override) => {
+    expect(() => assembleGitClone({ ...auth, ...override })).toThrow(/credential/);
+  });
+});
+
 describe("expanded App credential scope", () => {
   const token = "ghs_fixtureAppTokenNotReal0000001";
   const inv = assembleGitClone({

@@ -10,7 +10,7 @@ import {
   type GitRepositoryRef,
 } from "@repo/core";
 import { safeFetch } from "../../lib/safe-fetch";
-import { readBoundedResponseText } from "../../lib/bounded-response";
+import { readBoundedResponseText } from "@repo/core/bounded-response";
 
 const maxBytes = 16 * 1024 * 1024;
 export interface InstanceConnection {
@@ -45,6 +45,8 @@ export function instanceRequest(provider: GitProviderDefinition, connection: Ins
     params: Record<string, string> = {},
     options: RequestOptions = {},
   ): Promise<T> {
+    if (!path || /[?#\\\s]|^(?:[a-z]+:|\/)|(?:^|\/)(?:\.|%(?:25)*2e){1,2}(?:\/|%(?:25)*2f|$)/i.test(path))
+      throw new AppError("Invalid Git API path", 400);
     const url = new URL(origin + (gitlab ? "/api/v4/" : "/api/v1/") + path);
     url.search = new URLSearchParams(params).toString();
     const headers = {
@@ -68,6 +70,7 @@ export function instanceRequest(provider: GitProviderDefinition, connection: Ins
             headers,
             signal: options.signal,
             allowPrivate: !env.CLOUD_MODE,
+            maxRedirects: 0,
             maxBodyBytes: maxBytes,
             timeoutMs: 20000,
           });
@@ -244,6 +247,7 @@ export async function allPages<T>(
   const result: T[] = [];
   for (let page = 1; page <= 100; page++) {
     const rows = await read(String(page));
+    if (!Array.isArray(rows)) throw new AppError("Invalid repository listing.", 502);
     result.push(...rows);
     if (!rows.length || (!untilEmpty && rows.length < 100)) return result;
   }

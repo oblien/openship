@@ -1,4 +1,4 @@
-import { cloudflareDiscoveryOnly } from "@repo/core";
+import { cloudflareDnsEnabled } from "@repo/core";
 import { AppError, generateId, NotFoundError, safeErrorMessage } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { withErrorContext } from "@repo/core/diagnostics/node";
@@ -58,7 +58,7 @@ async function token(organizationId: string, credentialId: string) {
   const credential = (await listProviderCredentials(organizationId, "cloudflare")).find(
     (c) => c.id === credentialId,
   );
-  if (credential && cloudflareDiscoveryOnly("cloudflare", credential.publicFields))
+  if (credential && !cloudflareDnsEnabled(credential.publicFields))
     throw new AppError(
       "Connect a Cloudflare token with Tunnel permissions.",
       409,

@@ -185,6 +185,7 @@ export const outlineModern = {
   "sun-moon": mask("solar eclipse-80-1687505546.png", [2.625, 1.875, 18.9375, 20.25]),
   "tag": mask("tag-197-1658435765.png", [2.25, 2.25, 19.5, 19.5]),
   "terminal": mask("terminal-57-1658431404.png", [2.25, 2.25, 19.5, 19.5]),
+  "terminal-prompt": mask("terminal-58-1658431404.png", [4.125, 5.0625, 15.75, 13.875]),
   "timer": mask("timer-69-1658435835.png", [2.4375, 2.8125, 18.9375, 18.375]),
   "topology": mask("ai neural networks-136-1686045594.png", [2.625, 2.25, 18.75, 19.6875]),
   "trash": mask("delete-29-1663582874.png", [3.0, 2.25, 17.4375, 19.5]),

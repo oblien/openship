@@ -1,43 +1,27 @@
 "use client";
+import { isProviderManagedRelease } from "@repo/core";
 import { parseDeployDestination } from "@repo/core";
 
-import { ComposeChangeSummary } from "@/hooks/useComposeReview";
 import WarningCallout from "@/components/shared/WarningCallout";
 import { hasComposeGpuRequest } from "@repo/core";
 import { Icon as UiIcon } from "@repo/ui/icons";
-import { DeployActions } from "@/components/actions/DeployActions";
-import { DeployGitHubChecks } from "@/components/import-project/DeployGitHubChecks";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import ProjectSettings from "@/components/import-project/ProjectSettings";
-import BuildSettings from "@/components/import-project/BuildSettings";
-import DockerSettings from "@/components/import-project/DockerSettings";
-import ComposeServices from "@/components/import-project/ComposeServices";
 import { ComposePathField } from "@/components/import-project/ComposePathField";
 import { ConfigDiagnostics } from "@/components/import-project/ConfigDiagnostics";
 import { RepositoryBranchSelect } from "@/components/github/RepositoryBranchSelect";
-import EnvironmentVariables from "@/components/import-project/EnvironmentVariables";
-import MonorepoApps from "@/components/import-project/MonorepoApps";
-import RoutingSection from "@/components/import-project/RoutingSection";
-import ReadinessSection from "@/components/project-settings/ReadinessSection";
-import Sidebar from "./components/Sidebar";
-import DeployTargetStep, { DeployTargetSummary } from "./components/DeployTargetStep";
+import { DeploymentSetup } from "./components/DeploymentSetup";
+import type { SetupView } from "./components/SetupLayout";
 import { useServerRuntimeSelection } from "./components/ServerRuntimePicker";
-// Clone-strategy gate moved from inline render to a preflight modal
-// triggered from <Sidebar>'s handleDeploy. The inline placement was
-// wrong (showed before the user clicked Deploy). See
-// CloneStrategyNudge.tsx for the hook + modal-content exports.
 import { decodeSlug } from "@/utils/repoSlug";
 import { useDeployment } from "@/context/DeploymentContext";
-import { usesServiceDeployment, workloadOf } from "@/context/deployment/types";
 import { usePlatform } from "@/context/PlatformContext";
 import SkeletonLoader from "./components/SkeletonLoader";
 import ErrorState from "@/components/shared/ErrorState";
 import { ServerSelectorView, useServerSelection } from "@/components/shared/ServerSelector";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/components/i18n-provider";
 
@@ -46,31 +30,6 @@ interface DeployError {
     message: string;
     details?: string;
 }
-
-const ProjectName: React.FC = () => {
-    const { config, updateConfig } = useDeployment();
-    const { t } = useI18n();
-    return (
-        <div className="bg-card rounded-2xl">
-            <div className="px-5 py-5">
-                <label htmlFor="deploy-project-name" className="text-sm font-semibold text-foreground mb-2 block">
-                    {t.deploy.page.projectNameLabel}
-                </label>
-                <Input
-                    id="deploy-project-name"
-                    variant="filled"
-                    type="text"
-                    value={config.projectName}
-                    onChange={(e) => updateConfig({ projectName: e.target.value })}
-                    placeholder="my-awesome-project"
-                />
-                <p className="text-xs text-muted-foreground mt-1.5">
-                    {t.deploy.page.projectNameHint}
-                </p>
-            </div>
-        </div>
-    );
-};
 
 const DeployRepository: React.FC = () => {
     const params = useParams();
@@ -99,9 +58,9 @@ const DeployRepository: React.FC = () => {
     const uploadName = searchParams.get("name") || undefined;
     // Edit-from-Runtime-tab: hydrate from SAVED settings, skip repo re-detection.
     const isConfigEdit = searchParams.get("mode") === "config" && !!projectId;
-    // Decode the slug at render time so the skeleton can name the source
-    // ("Fetching owner/repo from GitHub") on the very first paint, before the
-    // async initialize call resolves.
+    const configureFirst = isConfigEdit || reviewCompose;
+    const [view, setView] = useState<SetupView>("guided");
+    // The source is known before the initial scan resolves.
     const decodedSource = React.useMemo(() => {
         const d = slug ? decodeSlug(slug) : null;
         if (!d) return null;
@@ -198,14 +157,12 @@ const DeployRepository: React.FC = () => {
             serverName: server?.name,
             buildStrategy: "server",
         }),
-    }, !loading && savedTargetState !== "pending" && config.deployTarget !== "cluster");
+    }, !loading && savedTargetState !== "pending" && config.deployTarget !== "cluster" && !isProviderManagedRelease(config));
 
     const runtimeSelection = useServerRuntimeSelection({
         memoryMb: serverSelection.selected?.managed?.resources?.memoryMb,
-        enabled: !loading && !isRescanning && !state.isDeploying && savedTargetState !== "pending" && config.deployTarget !== "cluster",
+        enabled: !loading && !isRescanning && !state.isDeploying && savedTargetState !== "pending" && config.deployTarget !== "cluster" && !isProviderManagedRelease(config),
     });
-
-    const [step, setStep] = useState<"target" | "config">("config");
 
     // Cloud always builds in the cloud runtime. The full target step enforces
     // buildStrategy="server" for a cloud target while it's open; replicate just
@@ -326,7 +283,14 @@ const DeployRepository: React.FC = () => {
     }, [error, config.branches]);
 
     if (loading) {
-        return <SkeletonLoader source={decodedSource} />;
+        // Reserve space for provider choices only on a new repository import.
+        // The detected workload determines which choices are actually available.
+        const newRepo = decodedSource?.kind === "repo" && !projectId;
+        return (
+            <SkeletonLoader source={decodedSource} view={view} onViewChange={setView}
+                providerSlots={newRepo ? (selfHosted ? 3 : 2) : 0}
+                configureFirst={configureFirst} reviewCompose={reviewCompose} />
+        );
     }
 
     if (error) {
@@ -426,117 +390,17 @@ const DeployRepository: React.FC = () => {
         return null;
     }
 
-    const isServiceDeployment = usesServiceDeployment(config);
-    const isMonorepoFlow = config.projectType === "monorepo";
-    const isSingleAppFlow =
-        !isMonorepoFlow &&
-        (config.projectType === "app" || (config.projectType === "services" && !isServiceDeployment));
-
-    const deploymentSections = (
-        <>
-            {config.projectType === "app" && (
-                <>
-                    <ProjectSettings />
-                    <BuildSettings />
-                </>
-            )}
-            {config.projectType === "docker" && <DockerSettings />}
-            {config.projectType === "services" && <ComposeServices />}
-            {isMonorepoFlow && <MonorepoApps />}
-            {/* Outside every type-specific section on purpose: a repo whose compose
-                file lives in a subfolder scans as an app/docker project, and applying
-                a path flips this to `services` — so the control has to survive that
-                flip to stay correctable. */}
-            {!isServiceDeployment &&
-                !(isMonorepoFlow && config.serviceDeploymentMode !== "single") && (
-                <EnvironmentVariables collapsible />
-            )}
-            {/* Both of these sit AFTER env and outside every type-specific section:
-                they're project-level opt-ins that apply to whatever this deploy
-                turns out to be, and a control nested in the app/docker section
-                would vanish the moment applying a compose path flipped the wizard
-                to `services`. Readiness covers a port/path probe for a server, a
-                doc-root+index probe for a static site, and a restart-loop watch for
-                containers; compose services can override it individually in the
-                service's own settings. Both collapsed and off unless opened. */}
-            <ComposePathField />
-            <ReadinessSection
-                value={config.readiness}
-                onChange={(next) => updateConfig({ readiness: next ?? null })}
-            />
-            <ProjectName />
-            <DeployActions />
-            <DeployGitHubChecks />
-            {(config.projectType === "app" || isMonorepoFlow) && <RoutingSection />}
-        </>
-    );
-
     const firstDeployment = !config.projectId || (decodedForTarget?.kind === "project" && savedTargetState === "none");
-    const reviewDestination = firstDeployment && !isConfigEdit && config.deployTarget !== "cluster" &&
+    const reviewDestination = firstDeployment && !isConfigEdit && config.deployTarget !== "cluster" && !isProviderManagedRelease(config) &&
         !serverSelection.readOnly
         ? serverSelection
         : undefined;
 
     return (
-        <PageContainer>
-                {/* Destination settings share the page's normal content/sidebar layout. */}
-                {step === "target" && (
-                    <DeployTargetStep
-                        serverSelection={serverSelection}
-                        runtimeSelection={runtimeSelection}
-                        onContinue={() => setStep("config")}
-                        onBack={() => setStep("config")}
-                        projectId={projectId}
-                    />
-                )}
-
-                {/* Step 2: Project configuration */}
-                {step === "config" && (
-                    <div className="grid lg:grid-cols-[1fr_340px] gap-6">
-                        <div className="space-y-5">
-                            {config.composeChanges && Object.values(config.composeChanges).some(names => names.length > 0) && (
-                                <WarningCallout title={t.projects.redeploy.composeReview.title}
-                                    description={t.projects.redeploy.composeReview.reviewHint}>
-                                    <div className="mt-3"><ComposeChangeSummary changes={config.composeChanges} /></div>
-                                </WarningCallout>
-                            )}
-                            {/* One destination summary and editor in Cloud and self-hosted. */}
-                            <DeployTargetSummary
-                                deployTarget={config.deployTarget}
-                                buildStrategy={config.buildStrategy}
-                                showBuildStrategy={isSingleAppFlow}
-                                cloudResourceTier={config.cloudResourceTier}
-                                cloudStaticHosting={config.cloudStaticHosting ?? "pages"}
-                                hasServer={workloadOf(config.options) !== "static"}
-                                runtimeMode={config.runtimeMode}
-                                isServices={usesServiceDeployment(config)}
-                                rollbackWindow={config.rollbackWindow}
-                                rollbackStrategy={config.rollbackStrategy}
-                                serverName={serverSelection.selected?.name || config.serverName || (
-                                    serverSelection.loading ? t.widgets.shared.serverSelector.loadingServers
-                                        : serverSelection.readOnly && config.serverId ? t.billing.workspaces.singular
-                                        : serverSelection.automaticCloud ? t.deploy.summary.targetCloud
-                                        : t.widgets.shared.serverSelector.selectServer
-                                )}
-                                onEdit={() => setStep("target")}
-                                editLabel={reviewDestination ? t.billing.workspaces.choose : undefined}
-                            />
-                            {serverSelection.error && <p role="alert" className="text-sm text-danger">{serverSelection.error}</p>}
-
-                            {/* Above every type-specific section: a refused
-                                openship.json field can belong to any of them, and
-                                the notice must survive the `app → services` flip
-                                that applying a compose path causes (#641). */}
-                            <ConfigDiagnostics />
-                            {deploymentSections}
-                        </div>
-                        <Sidebar
-                            destinationReady={(config.deployTarget === "cluster" && !!config.projectId) || serverSelection.ready}
-                            reviewDestination={reviewDestination}
-                        />
-                    </div>
-                )}
-        </PageContainer>
+        <DeploymentSetup key={JSON.stringify([slug, projectId])}
+            serverSelection={serverSelection} runtimeSelection={runtimeSelection}
+            reviewDestination={reviewDestination} projectId={projectId}
+            view={view} onViewChange={setView} configureFirst={configureFirst} />
     );
 };
 

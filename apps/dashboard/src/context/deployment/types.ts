@@ -118,6 +118,7 @@ export type RawComposeService = {
   environment?: Record<string, string> | null;
   volumes?: string[] | null;
   command?: string | null;
+  commandArgv?: string[] | null;
   restart?: string | null;
   advanced?: ComposeServiceInfo["advanced"] | null;
   exposed?: boolean | null;
@@ -181,6 +182,7 @@ export function normalizeComposeService(raw: RawComposeService): ComposeServiceI
     environment: raw.environment ?? {},
     volumes: raw.volumes ?? [],
     command: raw.command ?? undefined,
+    commandArgv: raw.commandArgv ?? undefined,
     restart: raw.restart ?? undefined,
     advanced: raw.advanced ?? undefined,
     exposed: raw.exposed ?? false,
@@ -203,6 +205,12 @@ export function normalizeComposeService(raw: RawComposeService): ComposeServiceI
         : undefined,
   };
 }
+
+/** A missing hostname selects the included provider URL. An empty hostname is an unfinished custom route. */
+export type HostingRouteDraft = Omit<import("@repo/contracts").DeploymentHostingDomain, "hostname"> & {
+  id: string;
+  hostname?: string;
+};
 
 export interface PublicEndpoint {
   /** In-memory only. Persisted through the dedicated write-only route-protection operation. */
@@ -387,6 +395,11 @@ export interface DeploymentConfig {
   actions?: Pick<import("@repo/contracts").ActionProjectPolicy, "mode" | "workflowIds" | "requiredWorkflowIds">;
   /** Existing deployable environment to update/deploy, when launched from a project page. */
   projectId?: string;
+  /** Project info confirmed that this saved environment has never attempted a deployment. */
+  savedDraft?: boolean;
+  activeAwsRoutes?: import("@repo/core").AwsComposeRoute[];
+  /** Saved AWS Compose images have no Git checkout, even if the database defaults the branch to main. */
+  savedImagesOnly?: boolean;
   /** One-click catalog app (repo-less services project). Deploys from its saved
    *  rows with no git source — treated like local/upload in the deploy guards. */
   isApp?: boolean;
@@ -418,6 +431,16 @@ export interface DeploymentConfig {
   buildStrategy: BuildStrategy;
   /** Where the app deploys to: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget: DeployTarget;
+  awsRelease?: import("@repo/core").AwsReleaseDestination;
+  cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
+  hostingRoutes?: HostingRouteDraft[];
+  /** DNS authorization stays in the wizard, separate from the saved AWS service plan. */
+  composeDomainDrafts?: Record<string, Omit<HostingRouteDraft, "hostname">[]>;
+  /** Single-domain wizard drafts saved before support for multiple aliases. */
+  hostingHostname?: string;
+  hostingDnsCredentialId?: string;
+  hostingDnsReplacement?: string;
+  routingDnsConnections?: Record<string, string | { credentialId: string; replacement: string }>;
   /**
    * Rollback retention, chosen in the wizard's target panel. Only used for a
    * project that doesn't exist yet — once it does, the panel edits the project
@@ -764,6 +787,15 @@ export function usesServiceDeployment(
   return config.projectType === "services" && config.serviceDeploymentMode === "services";
 }
 
+/** The route collection serialized by the deployment request for this mode. */
+export function deploymentRouteSource(
+  config: Pick<DeploymentConfig, "projectType" | "serviceDeploymentMode">,
+): "project" | "services" | "monorepo" {
+  if (usesServiceDeployment(config)) return "services";
+  if (config.projectType === "monorepo" && config.serviceDeploymentMode !== "single") return "monorepo";
+  return "project";
+}
+
 /**
  * The hostnames a deploy screen may PRINT for a config, in endpoint order.
  *
@@ -865,8 +897,12 @@ export interface DeploymentState {
   currentProgress: number;
   currentStepIndex: number;
   verification: import("@repo/core").DeploymentVerification | null;
+  publishedUrl: string | null;
   screenshots: Screenshot[];
   projectId: string | null;
+  /** Durable wall-clock boundaries, including queue and publishing. */
+  deploymentStartedAt: string | null;
+  deploymentFinishedAt: string | null;
   /** Final build duration in ms (set when build finishes). */
   buildDurationMs: number | null;
   /** ISO timestamp when the build started (for elapsed timer). */
@@ -922,8 +958,11 @@ export const INITIAL_STATE: DeploymentState = {
   currentProgress: 0,
   currentStepIndex: 0,
   verification: null,
+  publishedUrl: null,
   screenshots: [],
   projectId: null,
+  deploymentStartedAt: null,
+  deploymentFinishedAt: null,
   buildDurationMs: null,
   buildStartedAt: null,
   pendingPrompt: null,
@@ -977,7 +1016,7 @@ export interface DeploymentContextType {
   canStreamContainer: React.MutableRefObject<boolean>;
 
   // Config updates
-  updateConfig: (updates: Partial<DeploymentConfig>) => void;
+  updateConfig: (updates: Partial<DeploymentConfig> | ((current: DeploymentConfig) => Partial<DeploymentConfig>)) => void;
   updateOptions: (updates: Partial<DeploymentConfig["options"]>) => void;
 
   // Prepare (resolve project info)

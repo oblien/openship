@@ -46,6 +46,7 @@ vi.mock("@repo/platform/engine/modules/deployments/compose/deploy.service", () =
   composeDeployMadeNoChanges: () => false,
 }));
 vi.mock("@repo/platform/engine/modules/deployments/deployment-lifecycle", () => ({
+  recordBuildPhase: vi.fn(async () => {}),
   beginBuildTiming: vi.fn(),
   completeBuildTiming: vi.fn(),
   finishServiceDeploymentTimings: vi.fn(async () => {}),

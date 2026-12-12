@@ -1,6 +1,6 @@
 import { cloudCredentialSetup } from "./cloud-account";
 import { canLinkGlab, connectGlab } from "../gitlab/cli";
-import { CREDENTIAL_PROVIDERS, supportsConnectionOAuth } from "@repo/core";
+import { CREDENTIAL_PROVIDERS, getCredentialProvider, splitCredentialValues, supportsConnectionOAuth } from "@repo/core";
 import type { CredentialDependencies } from "../../../credentials";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { requireOrganizationAdmin } from "../../lib/organization-authorization";
@@ -66,9 +66,12 @@ export const credentialDependencies: CredentialDependencies = {
     async update(ctx, id, input) {
       const before = await service.getCredential(ctx.organizationId, id);
       const credential = await service.updateCredential(ctx.organizationId, id, input);
+      const provider = getCredentialProvider(before.provider);
+      const secretRotated = !!input.useControllerIdentity ||
+        (!!provider && Object.keys(splitCredentialValues(provider, input.values ?? {}).secrets).length > 0);
       audit.recordAsync(operationAuditContext(ctx), { eventType: "credential.updated", resourceType: "credential", resourceId: id,
         before: { name: before.name, selector: before.selector },
-        after: { name: credential.name, selector: credential.selector, secretRotated: Object.keys(input.values ?? {}).length > 0 } });
+        after: { name: credential.name, selector: credential.selector, secretRotated } });
       return credential;
     },
     async remove(ctx, id, input = {}) {

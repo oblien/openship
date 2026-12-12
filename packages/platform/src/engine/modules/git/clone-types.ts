@@ -1,9 +1,10 @@
 import type { BuildStrategy } from "@repo/core";
-import type { AmbientGitVia, CommandExecutor } from "@repo/adapters";
+import type { AmbientGitVia, BuildConfig, CommandExecutor } from "@repo/adapters";
 import type { ExecutionContext as RequestContext } from "../../../context";
 
 export interface BuildGitCredential {
   token?: string;
+  tokenIdentity?: BuildConfig["gitTokenIdentity"];
   /** Ephemeral exact repository grant returned by the App credential resolver. */
   tokenRepositories?: string[];
   relay?: boolean;

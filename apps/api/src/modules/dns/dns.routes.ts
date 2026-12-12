@@ -23,6 +23,7 @@ import * as ctrl from "./dns.controller";
 import {
   AddDnsCredentialBody,
   VerifyZoneBody,
+  InspectDnsRouteBody,
   IngressConnectBody,
   IngressDiscoverBody,
   IngressUpdateHttpBody,
@@ -50,11 +51,22 @@ r.get(
   },
   ctrl.listCredentials,
 );
+r.post(
+  "/inspect-route",
+  {
+    tag: "settings:admin",
+    readOnly: true,
+    body: InspectDnsRouteBody,
+    mcp: { description: "Preview existing traffic records on the selected DNS connection before routing a hostname." },
+  },
+  requireRole("admin"),
+  ctrl.inspectRoute,
+);
 r.get(
   "/credentials/:id/zones",
   {
     tag: "settings:read",
-    mcp: { description: "List active DNS zones visible to a Cloudflare connection." },
+    mcp: { description: "List DNS zones visible to a connected Cloudflare or DigitalOcean account." },
   },
   ctrl.listCredentialZones,
 );

@@ -1,4 +1,11 @@
 {
+  "setup": {
+    "title": "部署设置",
+    "guided": "分步设置",
+    "full": "完整表单",
+    "configuration": "配置",
+    "review": "审查"
+  },
   "page": {
     "projectNameLabel": "项目名称",
     "projectNameHint": "部署的唯一标识符",
@@ -165,6 +172,19 @@
     "gitForwardDescPost": " 身份进行克隆——无需构建并上传。服务器上不会存储任何内容。",
     "options": {
       "serverViaSsh": "通过 SSH 部署到你的远程服务器。",
+      "serverHosting": "在部署服务器上运行",
+      "awsStaticHosting": "通过 S3 和 CloudFront 托管静态站点",
+      "cloudflareNext": "Next.js 会在临时副本中使用 vinext（测试版）构建。现有 OpenNext 项目会继续使用 OpenNext。",
+      "cloudflareBuild": "OpenShip 在此主机的 Docker 中构建项目并将其部署到 Cloudflare Workers。",
+      "awsNodeHosting": "通过 Lambda 无服务器运行 Node.js 24",
+      "buildMachine": "构建机器",
+      "startupFile": "启动文件",
+      "startupAutomatic": "自动",
+      "buildCache": "构建缓存",
+      "buildCacheHelp": "在此分支的构建之间复用已下载的软件包和编译器文件。",
+      "pageCache": "缓存公开 HTML",
+      "pageCacheHelp": "当应用发送 s-maxage 时，CloudFront 最多可为匿名请求复用 HTML 60 秒。源站的更改可能需要这么长时间才会显示。",
+      "startupFileHelp": "留空即可自动检测。要指定文件，请输入启动服务器的 JavaScript 文件相对于项目根目录的路径。",
       "servers": "你的服务器",
       "serversCount": "{count} 台已配置的服务器。",
       "cloud": "OpenShip Cloud",

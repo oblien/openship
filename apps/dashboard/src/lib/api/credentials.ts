@@ -62,7 +62,7 @@ export const credentialsApi = {
    */
   update: (
     id: string,
-    input: { name?: string; selector?: string | null; values?: Record<string, string> },
+    input: { name?: string; selector?: string | null; values?: Record<string, string>; useControllerIdentity?: boolean },
   ) => api.patch<{ data: Credential }>(endpoints.credentials.byId(id), input),
 
   remove: (id: string, confirmed = false) =>

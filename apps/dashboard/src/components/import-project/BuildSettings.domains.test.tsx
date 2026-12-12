@@ -108,3 +108,21 @@ it("reuses controlled fields in saved settings without exposing or changing rout
   expect(updateConfig).not.toHaveBeenCalled();
   expect(mocks.updateConfig).not.toHaveBeenCalled();
 });
+
+it.each(["static", "node", "nextjs"] as const)("shows only usable Workers build settings for %s", async (framework) => {
+  const hasServer = framework !== "static";
+  const config = {
+    framework,
+    deployTarget: "cloudflare",
+    cloudflareRelease: { kind: hasServer ? "node" : "static" },
+    publicEndpoints: [createPublicEndpoint({ domainType: "custom", customDomain: "unused.example.org" })],
+    options: { hasBuild: true, hasServer, productionPort: "3000" },
+  };
+  await act(async () => root.render(<BuildSettings surface="settings" buildConfig={config} />));
+  const labels = [...container.querySelectorAll("label")].map(label => label.textContent).join(" ");
+  expect(container.textContent).not.toMatch(/unused\.example\.org|Runtime image|Build image/);
+  expect(container.querySelectorAll('[role="group"] button[aria-pressed]')).toHaveLength(1);
+  expect(labels).toMatch(/Build Command/i);
+  expect(/Output Directory/i.test(labels)).toBe(!hasServer);
+  expect(/Start Command/i.test(labels)).toBe(framework === "node");
+});

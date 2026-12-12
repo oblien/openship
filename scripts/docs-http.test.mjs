@@ -145,8 +145,9 @@ test("the real network inventory includes both generations with their permission
     const matches = find("GET", path);
     assert.equal(matches.length, 1, path);
     assert.equal(matches[0].access, "server:read");
-    assert.equal(matches[0].localOnly, true);
+    assert.equal(matches[0].localOnly, false);
   }
+  assert.equal(find("GET", "/api/system/servers/:id/tunnels")[0].localOnly, true);
   for (const path of ["/api/system/networks/plans", "/api/system/clusters/network-plans"]) {
     const matches = find("POST", path);
     assert.equal(matches.length, 1, path);

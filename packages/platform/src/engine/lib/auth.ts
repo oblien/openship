@@ -193,7 +193,7 @@ export const auth = betterAuth({
       if (!(await reserveAuthEmail(user.email, "signup"))) return;
       const email = existingAccountEmail(user, resolveDashboardPublicUrl());
       await sendAuthMail(
-        { to: user.email, ...email },
+        { to: user.email, fromName: "OpenShip Accounts", ...email },
         "Could not send the sign-in email. Please try again.",
       );
     },
@@ -480,13 +480,13 @@ export const auth = betterAuth({
             return;
           }
           await sendAuthMail(
-            { to: email, ...verifyOtpEmailTemplate(otp, { expiresMinutes: 10 }) },
+            { to: email, fromName: "OpenShip Accounts", ...verifyOtpEmailTemplate(otp, { expiresMinutes: 10 }) },
             "Could not send the verification code. Configure SMTP in Settings → Email.",
           );
         }
         if (type === "forget-password") {
           await sendAuthMail(
-            { to: email, ...resetPasswordOtpEmail(otp, { expiresMinutes: 10 }) },
+            { to: email, fromName: "OpenShip Password Reset", ...resetPasswordOtpEmail(otp, { expiresMinutes: 10 }) },
             "Could not send the reset code. Configure SMTP in Settings → Email, or reset the password " +
               "from the server with `openship reset-admin`.",
           );

@@ -378,6 +378,7 @@ export class CloudSupportService {
                 ? (this.options.contactEmail?.() ?? SUPPORT_EMAIL)
                 : SUPPORT_EMAIL;
             const accepted = await this.options.send({
+              fromName: "OpenShip Support",
               to:
                 message.kind === "notification" || message.kind === "customer_reply"
                   ? inbox

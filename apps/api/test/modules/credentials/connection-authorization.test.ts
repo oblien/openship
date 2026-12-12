@@ -14,7 +14,8 @@ const h = vi.hoisted(() => ({
   zones: vi.fn(),
   callback: "https://openship.example",
 }));
-vi.mock("@repo/platform/engine/lib/cloudflare-api", () => ({ cloudflareFetch: h.zones }));
+vi.mock("@repo/platform/engine/lib/digitalocean-api", () => ({ digitaloceanRequest: h.zones }));
+vi.mock("@repo/platform/engine/lib/cloudflare-api", () => ({ checkCloudflareZoneAccess: h.zones }));
 vi.mock("@repo/adapters", () => ({ Oblien: class { vm = h.vm; } }));
 vi.mock("@repo/db", () => ({
   repos: {
@@ -92,11 +93,13 @@ beforeEach(() => {
   h.stores.clear();
   h.rows.clear();
   vi.clearAllMocks();
-  for (const provider of ["RAILWAY", "VERCEL", "OBLIEN", "CLOUDFLARE"]) {
+  for (const provider of ["RAILWAY", "VERCEL", "OBLIEN", "CLOUDFLARE", "DIGITALOCEAN"]) {
     vi.stubEnv(`OPENSHIP_CONNECTION_${provider}_CLIENT_ID`, "client");
     vi.stubEnv(`OPENSHIP_CONNECTION_${provider}_CLIENT_SECRET`, "client-secret");
   }
   vi.stubEnv("OPENSHIP_CONNECTION_VERCEL_INTEGRATION_SLUG", "openship");
+  vi.stubEnv("OPENSHIP_CONNECTION_OBLIEN_POWER", "");
+  vi.stubEnv("OPENSHIP_CONNECTION_OBLIEN_FIREWALL_READ", "");
   h.exchange.mockResolvedValue({
     access_token: "access-secret",
     refresh_token: "refresh-secret",
@@ -104,6 +107,8 @@ beforeEach(() => {
   });
   h.verify.mockResolvedValue(undefined);
 });
+
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("organization platform authorization", () => {
   it.each([false, true])("uses a one-use session/workspace state and PKCE (desktop %s)", async (desktop) => {
@@ -166,7 +171,7 @@ describe("organization platform authorization", () => {
     });
     expect(row.provider).toBe("cloudflare");
     expect(JSON.stringify(row)).not.toContain("secret");
-    expect(h.zones).toHaveBeenCalledWith("first-secret", "/zones?status=active&per_page=1");
+    expect(h.zones).toHaveBeenCalledWith("first-secret");
     expect(h.exchange.mock.calls[0][0].href).toBe("https://dash.cloudflare.com/oauth2/token");
     expect(new Headers(h.exchange.mock.calls[0][1].headers).get("Authorization")).toBe(
       "Basic " + Buffer.from("client:client-secret").toString("base64"),
@@ -180,6 +185,29 @@ describe("organization platform authorization", () => {
     expect(new URLSearchParams(h.exchange.mock.calls[1][1].body).get("refresh_token")).toBe(
       "rotate-secret",
     );
+  });
+
+  it("authorizes DigitalOcean for DNS and lists domains using the returned credential", async () => {
+    const start = await beginConnectionAuthorization(ctx, { provider: "digitalocean", name: "DNS" });
+    const grant = "domain:read domain:create domain:update domain:delete";
+    expect(new URL(start.url).searchParams.get("scope")).toBe(grant);
+    h.exchange.mockResolvedValueOnce({
+      access_token: "token", refresh_token: "renew", expires_in: 3600, scope: grant,
+      info: { email: "account@example.org", uuid: "private" },
+    });
+    const row = await completeConnectionAuthorization(ctx, { state: start.state, code: "code" });
+    expect(row.provider).toBe("digitalocean");
+    expect(row.publicFields).toEqual({ authorization: "oauth", email: "account@example.org" });
+    expect(h.zones).toHaveBeenCalledWith("token", "/domains?per_page=1");
+    expect(h.exchange.mock.calls[0][0].href).toBe("https://cloud.digitalocean.com/v1/oauth/token");
+  });
+
+  it("binds DNS management to explicit Cloudflare consent", async () => {
+    const start = await beginConnectionAuthorization(ctx, { provider: "cloudflare", name: "Web DNS", dnsAccess: "manage" });
+    expect(new URL(start.url).searchParams.get("scope")).toBe("zone.read dns.write offline_access");
+    h.exchange.mockResolvedValueOnce({ access_token: "token", refresh_token: "renew", expires_in: 3600, scope: "zone.read dns.write" });
+    const row = await completeConnectionAuthorization(ctx, { state: start.state, code: "code" });
+    expect(row.publicFields).toMatchObject({ authorization: "oauth", dnsAccess: "manage" });
   });
 
   it("revokes a narrowed grant before returning the scope error", async () => {
@@ -256,7 +284,6 @@ describe("organization platform authorization", () => {
       env.DEPLOY_MODE = original.mode;
       env.CLOUD_MODE = original.cloud;
       h.callback = original.callback;
-      vi.unstubAllEnvs();
     });
 
     it.each([false, true])(
@@ -467,6 +494,7 @@ it("binds a purchased VM to its initiating organization, locks its identity acro
   const input = { state: started.state, code: "one-time" };
   await expect(completeConnectionAuthorization({ ...ctx, organizationId: "other" }, input)).rejects.toMatchObject({ code: "CONNECTION_STATE_MISMATCH" });
   const saved = await completeConnectionAuthorization(ctx, input);
+  expect(saved.name).toBe("Disposable server");
   expect(saved.publicFields).toEqual({ authorization: "oauth", vmId: "vm-a", vmName: "Server A", namespace: "" });
   expect(JSON.stringify(saved)).not.toContain("disposable-access");
   expect(h.vm).toHaveBeenCalledWith("vm-a");
@@ -494,6 +522,25 @@ it("uses the returned VM permission grant and drops power when the provider narr
   h.exchange.mockResolvedValueOnce({...token, expires_in: 900, scope: "vm.read vm.runtime"});
   const refreshed = await getConnectionAccess(ctx.organizationId, saved.id, (kind): kind is "oblien" => kind === "oblien");
   expect(refreshed.secrets._vmPower).toBe("off");
+});
+
+it("connects an existing VM by its verified identity with no checkout or account-wide scopes", async () => {
+  const started = await beginConnectionAuthorization(ctx, {
+    provider: "oblien", name: "Oblien VM 033c52c9-ee8f-4d3a-bceb-5db56db96fcc",
+  });
+  const url = new URL(started.url);
+  expect(url.searchParams.has("setup")).toBe(false);
+  expect(url.searchParams.get("scope")).toBe("vm.read vm.runtime");
+  h.exchange.mockResolvedValueOnce({
+    access_token: "access", refresh_token: "refresh", expires_in: 900,
+    vm_id: "vm-a", scope: "vm.read vm.runtime",
+  });
+  h.vm.mockReturnValue({ get: async () => ({ id: "vm-a", name: "Web server", namespace: null }) });
+  const input = { state: started.state, code: "vm-code" };
+  const saved = await completeConnectionAuthorization(ctx, input);
+  expect(saved.name).toBe("Web server · 6db96fcc");
+  expect(saved.publicFields.vmId).toBe("vm-a");
+  await expect(completeConnectionAuthorization(ctx, input)).rejects.toMatchObject({code: "CONNECTION_STATE_EXPIRED"});
 });
 
 it("requires runtime consent before attaching an Oblien grant", async () => {
@@ -529,13 +576,15 @@ it("registers one public Desktop client for the local callback and binds PKCE to
       registrations.push({ url, init });
       return {client_id:"native-public"};
     });
-    const start = await beginConnectionAuthorization(ctx,{provider:"oblien",name:"Desktop VM"});
+    const start = await beginConnectionAuthorization(ctx,{provider:"oblien",name:"Desktop VM",setup:"new"});
     expect(registrations).toHaveLength(1);
     expect(registrations[0].url.href).toBe("https://api.oblien.com/v2/oauth/register");
     const request = JSON.parse(String(registrations[0].init.body));
     expect(request.token_endpoint_auth_method).toBe("none");
     const url = new URL(start.url);
     expect(url.searchParams.get("client_id")).toBe("native-public");
+    expect(url.searchParams.get("setup")).toBe("new");
+    expect(request.scope).toBe("vm.read vm.runtime");
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(request.redirect_uris).toEqual([url.searchParams.get("redirect_uri")]);
     await beginConnectionAuthorization(ctx,{provider:"oblien",name:"Another VM"});
@@ -546,6 +595,5 @@ it("registers one public Desktop client for the local callback and binds PKCE to
     await expect(beginConnectionAuthorization(ctx,{provider:"oblien",name:"Cloud"})).rejects.toMatchObject({code:"CONNECTION_OAUTH_UNAVAILABLE"});
   } finally {
     env.DEPLOY_MODE = previous.mode; env.CLOUD_MODE = previous.cloud; h.callback = previous.callback;
-    vi.unstubAllEnvs();
   }
 });

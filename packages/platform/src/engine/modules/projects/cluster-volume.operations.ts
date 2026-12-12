@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { AppError, type ClusterVolumeSnapshot } from "@repo/core";
 import { createHash } from "node:crypto";
 import { repos } from "@repo/db";
@@ -12,7 +13,6 @@ import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { clusterStorageLock } from "../../lib/cluster-storage-lock";
 import { fleetAdmin } from "../system/managed-network.operations";
 import {
-  assertClusterManagementAvailable,
   authorizeMember,
 } from "../system/server-cluster.operations";
 import { authorization } from "../../lib/authorization";
@@ -27,7 +27,7 @@ async function volumeSnapshot(
   projectId: string,
   signal?: AbortSignal,
 ): Promise<ClusterVolumeSnapshot> {
-  assertClusterManagementAvailable();
+  await assertClusterManagementAvailable(ctx.organizationId);
   const project = await repos.project.findById(projectId);
   assertResourceInOrg(project, "Project", ctx.organizationId, projectId);
   if (!project.clusterId) return { volumes: [], backups: [] };
@@ -62,7 +62,7 @@ export function createClusterVolumeOperations(
     mutate: boolean,
     work: (adapter: ClusterVolumeAdapter) => Promise<T>,
   ): Promise<T> => {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     if (mutate) await fleetAdmin(ctx);
     const operate = async () => {
       const project = await repos.project.findById(projectId);

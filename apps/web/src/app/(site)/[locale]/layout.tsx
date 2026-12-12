@@ -1,3 +1,4 @@
+import { LocalBrowserCapture } from "@/components/local-browser-capture";
 import { loadCatalog } from "@/i18n/catalogs";
 import { clientMessages } from "@/i18n/client-messages";
 import type { Metadata, Viewport } from "next";
@@ -213,6 +214,7 @@ export default async function RootLayout({
         <NextIntlClientProvider locale={locale} messages={clientMessages(messages)} timeZone="UTC">
           {children}
         </NextIntlClientProvider>
+        <LocalBrowserCapture />
         <Script id="google-tag-manager-init" strategy="afterInteractive">{`
           window.dataLayer = window.dataLayer || [];
           function gtag() { window.dataLayer.push(arguments); }

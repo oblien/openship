@@ -116,6 +116,30 @@ function gib(bytes: number): number {
   return Math.round(bytes / (1024 * 1024 * 1024));
 }
 
+// S3-compatible endpoints can respond with unbounded error pages even on a
+// successful GET. Exiting the async iterator early also closes the HTTP body.
+async function verifyProbe(body: Readable | undefined): Promise<void> {
+  const expected = Buffer.from("ok");
+  const invalid = () => new Error("Storage returned an invalid backup probe.");
+  if (!body) throw invalid();
+  let offset = 0;
+  for await (const chunk of body) {
+    if (chunk.length > expected.length - offset) throw invalid();
+    const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    if (!expected.subarray(offset, offset + bytes.length).equals(bytes)) throw invalid();
+    offset += bytes.length;
+  }
+  if (offset !== expected.length) throw invalid();
+}
+
+function storedCredentials(row: BackupDestinationRow) {
+  const accessKeyId = decryptCredential(row.accessKeyIdEnc);
+  const secretAccessKey = decryptCredential(row.secretAccessKeyEnc);
+  if (!accessKeyId || !secretAccessKey)
+    throw new Error(`S3Destination "${row.name}" missing access credentials`);
+  return { accessKeyId, secretAccessKey };
+}
+
 class S3DestinationImpl implements BackupDestination {
   readonly kind = "s3_compatible" as const;
   readonly capabilities = CAPS;
@@ -128,11 +152,6 @@ class S3DestinationImpl implements BackupDestination {
     if (!row.bucket) {
       throw new Error(`S3Destination "${row.name}" missing bucket`);
     }
-    const accessKeyId = decryptCredential(row.accessKeyIdEnc);
-    const secretAccessKey = decryptCredential(row.secretAccessKeyEnc);
-    if (!accessKeyId || !secretAccessKey) {
-      throw new Error(`S3Destination "${row.name}" missing access credentials`);
-    }
     // Force path-style for non-AWS endpoints (R2, MinIO, etc.). Shared with the
     // app-side object-storage binding so a bucket can't be addressed one way by
     // backups and another way by the app writing to it.
@@ -141,8 +160,10 @@ class S3DestinationImpl implements BackupDestination {
     this.client = new S3Client({
       endpoint: row.endpoint ?? undefined,
       region: row.region ?? "auto",
-      credentials: { accessKeyId, secretAccessKey },
-      forcePathStyle: !isAws,
+      credentials: row.s3Credentials ?? storedCredentials(row),
+      // A new managed bucket may not have a resolvable per-bucket hostname yet.
+      forcePathStyle: !!row.s3Credentials || !isAws,
+      ...(row.s3Credentials ? { ignoreConfiguredEndpointUrls: true } : {}),
       ...(row.publicNetworkOnly ? { requestHandler: new PublicHttpHandler() } : {}),
     });
     this.bucket = row.bucket;
@@ -167,8 +188,12 @@ class S3DestinationImpl implements BackupDestination {
           ContentType: "text/plain",
         }),
       );
-      await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: probeKey }));
-      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: probeKey }));
+      try {
+        const probe = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: probeKey }));
+        await verifyProbe(probe.Body as Readable | undefined);
+      } finally {
+        await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: probeKey }));
+      }
       return { ok: true };
     } catch (err) {
       observeCaughtError(err, "adapters/backup/destinations/s3");

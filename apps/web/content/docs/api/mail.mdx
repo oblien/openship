@@ -61,6 +61,24 @@ HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":nu
 | 409 | `mail_idempotency_conflict` | The idempotency key was used for a different message |
 | 429 | `mail_quota_exhausted`, `mail_throttled` | A sending limit was reached. See [Sending limits](#sending-limits) |
 | 503 | `MAIL_UNAVAILABLE` | Temporary failure. Retry with the same idempotency key and payload |
+### When the dashboard test reaches the inbox but an API message goes to spam
+
+**Emails → Sending → Send test email** and `POST /api/mail/send` use the same managed sending service for a given domain. The dashboard sends a fixed plain-text message from `openship@your-domain`. Your app supplies its own sender, subject, and body. A `delivered` receipt means the recipient’s mail server accepted the message. The recipient’s provider decides which folder it goes into.
+
+1. Send a dashboard test to a mailbox you control. Then send the following JSON through your app to the same mailbox. Replace `example.com` in both places with the verified domain and replace the recipient. Use a fresh idempotency key for each new test.
+
+   ```json
+   {
+     "from": "openship@example.com",
+     "to": ["reader@example.org"],
+     "subject": "OpenShip Mail test",
+     "text": "This test email was sent from openship@example.com through the OpenShip Mail dashboard.",
+     "idempotencyKey": "placement-test-001"
+   }
+   ```
+
+2. If both reach the inbox, try your usual From address, then your email template and links, changing one thing per send. This helps narrow down which difference affects placement.
+3. If the matched messages land in different folders, open each in Gmail and choose **More → Show original**. Contact OpenShip support privately with both receipt IDs, send times (including time zone), SPF/DKIM/DMARC results, and the sending IP Gmail recorded. These let support compare signing and delivery routes. Keep API keys, email bodies, and sign-in links private. [How to view the original in Gmail](https://support.google.com/mail/answer/29436)
 
 ### Sending limits
 

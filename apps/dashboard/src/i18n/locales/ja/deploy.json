@@ -1,4 +1,11 @@
 {
+  "setup": {
+    "title": "デプロイ設定",
+    "guided": "ステップ形式",
+    "full": "すべて表示",
+    "configuration": "設定",
+    "review": "確認"
+  },
   "page": {
     "projectNameLabel": "プロジェクト名",
     "projectNameHint": "デプロイを一意に識別する名前です",
@@ -165,6 +172,19 @@
     "gitForwardDescPost": " のIDを使ってサーバー上でクローンします — ビルドとアップロードは行いません。サーバーには何も保存されません。",
     "options": {
       "serverViaSsh": "SSH経由でリモートサーバーにデプロイします。",
+      "serverHosting": "デプロイ用サーバーで実行",
+      "awsStaticHosting": "S3 と CloudFront で静的サイトをホスト",
+      "cloudflareNext": "Next.js は一時コピーで vinext（ベータ版）を使ってビルドされます。既存の OpenNext プロジェクトは引き続き OpenNext を使います。",
+      "cloudflareBuild": "OpenShip はこのホストの Docker でプロジェクトをビルドし、Cloudflare Workers にデプロイします。",
+      "awsNodeHosting": "Lambda でサーバーレスの Node.js 24 を実行",
+      "buildMachine": "ビルドマシン",
+      "startupFile": "起動ファイル",
+      "startupAutomatic": "自動",
+      "buildCache": "ビルドキャッシュ",
+      "buildCacheHelp": "このブランチのビルド間でパッケージのダウンロードとコンパイラのファイルを再利用します。",
+      "pageCache": "公開 HTML をキャッシュ",
+      "pageCacheHelp": "アプリが s-maxage を返すと、CloudFront は匿名リクエストの HTML を最大 60 秒間再利用します。配信元の変更が反映されるまで同じ時間がかかる場合があります。",
+      "startupFileHelp": "空欄のままにすると自動で検出します。ファイルを指定するには、サーバーを起動する JavaScript ファイルへのパスをプロジェクトルートからの相対パスで入力してください。",
       "servers": "あなたのサーバー",
       "serversCount": "設定済みのサーバー{count}台。",
       "cloud": "OpenShip Cloud",

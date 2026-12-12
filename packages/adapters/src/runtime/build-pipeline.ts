@@ -101,7 +101,7 @@ export class BuildLogger<Step extends string = BuildStep> {
   log(
     message: string,
     level: LogEntry["level"] = "info",
-    meta?: Pick<LogEntry, "serviceName" | "serviceId" | "resourceIssue">,
+    meta?: Pick<LogEntry, "serviceName" | "serviceId" | "resourceIssue" | "phaseTiming">,
   ): void {
     this.redactor.write({ timestamp: new Date().toISOString(), message, level, ...meta });
   }
@@ -357,6 +357,7 @@ export async function runBuildPipeline(
           const gitInvocation = assembleGitClone({
             repoUrl: config.repoUrl,
             gitToken: config.gitToken,
+            gitTokenIdentity: config.gitTokenIdentity,
             gitTokenRepositories: config.gitTokenRepositories,
             gitCredentialHelperPath: config.gitCredentialHelperPath,
             ssh: sshMaterial,

@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { AppError } from "@repo/core";
 import { createHash } from "node:crypto";
 import { repos } from "@repo/db";
@@ -5,7 +6,7 @@ import { reportCaughtError } from "@repo/core/diagnostics";
 import { inspectDockerSwarm } from "@repo/adapters";
 import type { ServerDependencies } from "../../../servers";
 import { createServerDockerRuntime, resolveServerExecutor } from "../../lib/deployment-runtime";
-import { assertSelfHosted, requireConnectedServer } from "./server-access";
+import { requireConnectedServer } from "./server-access";
 import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { inspectHostIssuedIdentity } from "../../lib/host-port-target";
 import { authorization } from "../../lib/authorization";
@@ -21,7 +22,7 @@ export const serverSwarmResources = {
         action: "admin",
         scope: "all",
       });
-      assertSelfHosted();
+      await assertClusterManagementAvailable(ctx.organizationId,[id]);
       const server = await requireConnectedServer(ctx, id);
       const name = input.name.trim();
       if (!name) throw new AppError("Enter a name for this Swarm.", 422, "INVALID_CLUSTER");
@@ -79,7 +80,7 @@ export const serverSwarmResources = {
     });
   },
   async inspectSwarm(ctx, id, input = {}) {
-    assertSelfHosted();
+    await assertClusterManagementAvailable(ctx.organizationId,[id]);
     await requireConnectedServer(ctx, id);
     const runtime = await createServerDockerRuntime(id, ctx.organizationId);
     try {

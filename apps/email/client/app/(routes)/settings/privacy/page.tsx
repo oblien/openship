@@ -51,8 +51,8 @@ export default function PrivacyPage() {
       setIsSaving(true);
       toast.promise(
         saveUserSettings({
-          ...data.settings,
-          ...values,
+          externalImages: values.externalImages,
+          trustedSenders: values.trustedSenders,
         }),
         {
           success: m['common.settings.saved'](),

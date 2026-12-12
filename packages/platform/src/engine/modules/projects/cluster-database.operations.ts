@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { randomBytes, createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -36,7 +37,6 @@ import { decrypt, encrypt } from "../../lib/encryption";
 import { resolveClusterBackupStorage as backupStorage } from "../../lib/cluster-backup-storage";
 import { fleetAdmin } from "../system/managed-network.operations";
 import {
-  assertClusterManagementAvailable,
   authorizeMember,
 } from "../system/server-cluster.operations";
 import {
@@ -83,7 +83,7 @@ export function presentClusterDatabase(row: ClusterDatabaseRecord): ClusterDatab
   };
 }
 async function project(ctx: ExecutionContext, id: string) {
-  assertClusterManagementAvailable();
+  await assertClusterManagementAvailable(ctx.organizationId);
   const row = await repos.project.findById(id);
   assertResourceInOrg(row, "Project", ctx.organizationId, id);
   return row;

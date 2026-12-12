@@ -13,42 +13,34 @@ import type { RollbackCapacityUI } from "@/lib/api/projects";
 import type { BackupPolicy } from "@/lib/api/backups";
 import { RollbackRetentionCards } from "@/components/rollback/RollbackRetentionCards";
 import { PolicyEditor } from "@/components/backup/PolicyEditor";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 
-/**
- * Rollback & backups, inside the deploy wizard's target panel.
- *
- * The target step is where an operator decides WHICH MACHINE this project runs
- * on, so it's also where "how much of its history stays restorable on that
- * machine" belongs. The retention controls are the SAME component the project's
- * Advanced tab renders — not a second copy — and backups are shown read-only with a
- * button that opens the existing PolicyEditor modal, so backup configuration keeps
- * living in exactly one place.
- *
- * Editable in BOTH cases, which is the point:
- *   - project exists → PATCH it now, and show what was measured on its host.
- *   - first deploy    → hold the choice in the wizard config; `ensure()` persists
- *                       it when the project is created. (It used to render
- *                       read-only here, which meant the one moment you're
- *                       choosing the server was the one moment you couldn't set
- *                       its retention.)
- */
-export function RollbackBackupPanel({
-  projectId,
-  enabled,
-  /** What one retained version physically IS on this project's host. */
-  artifactKind = "image",
-}: {
-  /** Null until the project exists (first deploy through the wizard). */
+interface RollbackBackupPanelProps {
   projectId?: string | null;
-  /** Whether the destination settings are being viewed. */
-  enabled: boolean;
-  artifactKind?: "image" | "files";
-}) {
+  artifactKind: "image" | "files";
+}
+
+export function RollbackBackupPanel(props: RollbackBackupPanelProps) {
+  const { t } = useI18n();
+  const [hasOpened, setHasOpened] = useState(false);
+  return (
+    <details className="rounded-2xl bg-card" onToggle={event => {
+      if (event.currentTarget.open) setHasOpened(true);
+    }}>
+      <DisclosureSummary className="rounded-2xl px-5 py-4 text-sm font-semibold text-foreground">
+        {t.deploy.targetStep.rollbackTitle}
+      </DisclosureSummary>
+      {hasOpened && <RollbackBackupSettings {...props} />}
+    </details>
+  );
+}
+
+function RollbackBackupSettings({ projectId, artifactKind }: RollbackBackupPanelProps) {
   const { t } = useI18n();
   const ts = t.deploy.targetStep;
   const { config, updateConfig } = useDeployment();
 
-  const settings = useRollbackSettings(projectId, enabled);
+  const settings = useRollbackSettings(projectId);
   const { capacity, togglingStrategy, savingWindow } = settings;
   const [policies, setPolicies] = useState<BackupPolicy[] | null>(null);
   const [editingBackup, setEditingBackup] = useState(false);
@@ -60,8 +52,8 @@ export function RollbackBackupPanel({
   }, [projectId]);
 
   useEffect(() => {
-    if (enabled) void load();
-  }, [enabled, load]);
+    void load();
+  }, [load]);
 
   // With no project row there's nothing measured yet, so present the wizard's own
   // pending choice in the same shape the card renders for a real project.
@@ -110,11 +102,8 @@ export function RollbackBackupPanel({
         });
 
   return (
-    <div className="space-y-3">
-      <div>
-        <h3 className="text-sm font-semibold text-foreground">{ts.rollbackTitle}</h3>
-        <p className="mt-0.5 text-xs text-muted-foreground">{ts.rollbackHint}</p>
-      </div>
+    <div className="space-y-3 px-5 pb-5">
+      <p className="text-xs text-muted-foreground">{ts.rollbackHint}</p>
 
       {settings.error && <p role="alert" className="text-xs text-danger">{settings.error}{" "}
         <button type="button" className="underline" onClick={() => void settings.reload()}>{t.deployments.retry}</button>

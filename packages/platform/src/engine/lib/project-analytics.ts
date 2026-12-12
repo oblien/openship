@@ -2,8 +2,9 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
-import { normalizeTrackedDomain } from "@repo/core";
+import { projectTrafficCapabilities, normalizeTrackedDomain, type AwsReleaseDestination, type DeployTarget, type CloudflareReleaseDestination, isHostedTarget, managedReleaseTarget } from "@repo/core";
 import { repos, type Project } from "@repo/db";
+import { managedReleaseUrls } from "./managed-release-urls";
 import { isOblienBackedDeployment } from "./platform-mode";
 
 // ─── Domain normalisation ────────────────────────────────────────────────────
@@ -22,6 +23,8 @@ export interface ProjectTracking {
 }
 
 export type ProjectTrafficSource =
+  | { kind: "worker"; domain: string; alias?: string; deployTarget: "cloudflare"; destination: CloudflareReleaseDestination }
+  | { kind: "cloudfront"; domain: string; alias?: string; deployTarget: "aws"; destination: AwsReleaseDestination }
   | {
       kind: "self-hosted";
       domain: string;
@@ -37,15 +40,25 @@ export type ProjectTrafficSource =
 async function resolveTrafficRuntime(project: Project) {
   let deployTarget: string | null = null;
   let serverId: string | null = project.serverId;
+  let hosted: Extract<ProjectTrafficSource, { kind: "cloudfront" | "worker" }> | undefined;
 
   if (project.activeDeploymentId) {
     const dep = await findActiveDeployment(project);
-    const meta = dep?.meta as { deployTarget?: string; serverId?: string } | null;
+    const meta = dep?.meta as { deployTarget?: DeployTarget; serverId?: string; awsRelease?: AwsReleaseDestination; cloudflareRelease?: CloudflareReleaseDestination } | null;
     deployTarget = meta?.deployTarget ?? null;
     if (meta?.serverId) serverId = meta.serverId;
+    const urls = managedReleaseUrls(dep);
+    const providerUrl = urls?.providerUrl;
+    const alias = urls && urls.primaryUrl !== providerUrl ? new URL(urls.primaryUrl).hostname : undefined;
+    if (deployTarget === "cloudflare" && meta?.cloudflareRelease && providerUrl && URL.canParse(providerUrl)) {
+      hosted = { kind: "worker", domain: new URL(providerUrl).hostname, alias, deployTarget, destination: meta.cloudflareRelease };
+    }
+    if (meta?.awsRelease && providerUrl && projectTrafficCapabilities({ deployTarget: meta.deployTarget, providerUrl }).scope === "distribution") {
+      hosted = { kind: "cloudfront", ...(alias && { alias }), domain: new URL(providerUrl).hostname, deployTarget: "aws", destination: meta.awsRelease };
+    }
   }
 
-  return { deployTarget: deployTarget ?? (project.workspaceId ? "cloud" : serverId ? "server" : null), serverId };
+  return { deployTarget: deployTarget ?? managedReleaseTarget(project) ?? (project.workspaceId ? "cloud" : serverId ? "server" : null), serverId, hosted };
 }
 
 async function resolveProjectTrackedDomains(project: Project): Promise<string[]> {
@@ -90,10 +103,11 @@ export async function resolveProjectTracking(projectId: string): Promise<Project
 async function buildTrafficSourcesForDomains(
   project: Project,
   domains: string[],
+  runtime: Awaited<ReturnType<typeof resolveTrafficRuntime>>,
 ): Promise<ProjectTrafficSource[]> {
   if (domains.length === 0) return [];
 
-  let { deployTarget, serverId } = await resolveTrafficRuntime(project);
+  let { deployTarget, serverId } = runtime;
 
   if (isOblienBackedDeployment(deployTarget)) {
     return domains.map((domain) => ({
@@ -147,6 +161,8 @@ export async function resolveProjectTrafficSource(
 ): Promise<ProjectTrafficSource | null> {
   const project = await repos.project.findById(projectId);
   if (!project) return null;
+  const runtime = await resolveTrafficRuntime(project);
+  if (isHostedTarget(runtime.deployTarget)) return runtime.hosted ?? null;
 
   // Domain: a validated override (route switch), else the primary tracked route.
   let domain: string | null = null;
@@ -162,7 +178,7 @@ export async function resolveProjectTrafficSource(
   }
   if (!domain) return null;
 
-  const [source] = await buildTrafficSourcesForDomains(project, [domain]);
+  const [source] = await buildTrafficSourcesForDomains(project, [domain], runtime);
   return source ?? null;
 }
 
@@ -187,7 +203,9 @@ export async function resolveProjectTrafficSources(
 
   const project = await repos.project.findById(projectId);
   if (!project) return [];
+  const runtime = await resolveTrafficRuntime(project);
+  if (isHostedTarget(runtime.deployTarget)) return runtime.hosted ? [runtime.hosted] : [];
 
   const domains = await resolveProjectTrackedDomains(project);
-  return buildTrafficSourcesForDomains(project, domains);
+  return buildTrafficSourcesForDomains(project, domains, runtime);
 }

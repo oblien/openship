@@ -345,7 +345,7 @@ describe("MCP route input and transport contracts", () => {
     expect(withMailReads).not.toContain("post_mail_scan");
   });
 
-  it("all workflow references resolve to real tools and unavailable cluster flows stay off Cloud", () => {
+  it("all workflow references resolve and hosted cluster guides start with organization capabilities", () => {
     for (const name of [
       "deploy-a-folder",
       "deploy-from-git",
@@ -362,8 +362,12 @@ describe("MCP route input and transport contracts", () => {
     const original = env.CLOUD_MODE;
     try {
       env.CLOUD_MODE = true;
-      expect(listPrompts().map((prompt) => prompt.name)).not.toContain("cluster-and-scale");
-      expect(getPrompt("cluster-and-scale", {})).toBeNull();
+      expect(listPrompts().map((prompt) => prompt.name)).toContain("cluster-and-scale");
+      for (const name of ["cluster-and-scale", "cluster-database"]) {
+        const message = getPrompt(name, {})!.messages[0] as {content: {text: string}};
+        expect(message.content.text).toContain("get_system_networks_capabilities");
+        expect(message.content.text).toContain("serverIds");
+      }
     } finally {
       env.CLOUD_MODE = original;
     }

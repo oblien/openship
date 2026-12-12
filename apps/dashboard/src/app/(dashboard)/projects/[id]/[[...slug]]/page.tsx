@@ -1,5 +1,6 @@
 "use client";
 import type { RemoveProjectInput } from "@repo/contracts";
+import { managedReleaseTarget } from "@repo/core";
 import { ProjectActions } from "@/components/actions/ProjectActions";
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -177,7 +178,7 @@ const EnvironmentSwitcher = ({ disabled = false }: { disabled?: boolean }) => {
     if (!projectData.id || !shouldCreateEnvironment) return;
 
     activateBranchCreator(searchParams.get("branch")?.trim() || undefined);
-    router.replace(`/projects/${projectData.id}/${activeTab}`);
+    router.replace(projectEnvironmentHref(projectData.id, activeTab));
   }, [activeTab, activateBranchCreator, projectData.id, router, searchParams]);
 
   useEffect(() => {
@@ -244,7 +245,7 @@ const EnvironmentSwitcher = ({ disabled = false }: { disabled?: boolean }) => {
   const handleSwitch = (projectId: string) => {
     if (!projectId || projectId === projectData.id) return;
     closeMenus();
-    router.push(`/projects/${projectId}/${activeTab}`);
+    router.push(projectEnvironmentHref(projectId, activeTab));
   };
 
   const handleAddBranch = async (selectedBranch: string) => {
@@ -597,7 +598,7 @@ const ProjectSettingsContent = () => {
       // The DELETE response and the completion poll can settle together.
       if (finishedDeletions.current.has(deletedId)) return;
       finishedDeletions.current.add(deletedId);
-      const projectPath = `/projects/${encodeURIComponent(deletedId)}`;
+      const projectPath = projectEnvironmentHref(deletedId);
       const pathname = window.location.pathname;
       // A background deletion still invalidates its caches, but only owns
       // navigation while its resource is being viewed. Check the URL too:
@@ -635,7 +636,7 @@ const ProjectSettingsContent = () => {
       inFlight = true;
       try {
         const response = await projectsApi.getInfo(id);
-        if (active && response.project && (response.project.lifecycleOperation?.status === "failed" || unconfirmedDeletionFor === id)) {
+        if (active && response.project && (response.project.deletionInProgress || unconfirmedDeletionFor === id)) {
           setProjectData((prev) =>
             prev.id === id
               ? {
@@ -704,6 +705,7 @@ const ProjectSettingsContent = () => {
                 }
               : prev,
           );
+        if (current?.deletionInProgress && current.lifecycleOperation?.status === "running") return "running";
         if (current) return "found";
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) {
@@ -806,6 +808,9 @@ const ProjectSettingsContent = () => {
       if (deletionState === "deleted") return;
       if (deletionState === "found") setDeletionState(null);
 
+      // A client/proxy timeout can precede a long provider operation's acknowledgement.
+      // The confirmed running operation is already visible and polled for completion.
+      if (deletionState === "running") return;
       if (err instanceof ApiError && err.status === 409) {
         const body = (err.body ?? {}) as {
           code?: string;
@@ -1056,37 +1061,43 @@ const ProjectSettingsContent = () => {
   // deploying) and live projects fall through to the normal layout.
   const status = getProjectStatus(projectData);
   const cleanupFailure =
-    projectData.lifecycleOperation?.status === "failed" ? projectData.lifecycleOperation : null;
+    projectData.lifecycleOperation?.kind === "delete" && projectData.lifecycleOperation.status === "failed" ? projectData.lifecycleOperation : null;
+  const runningCleanup = projectData.lifecycleOperation?.kind === "delete" && projectData.lifecycleOperation.status === "running" ? projectData.lifecycleOperation : null;
+  const recentlyChecked = runningCleanup?.checkedAt && Date.now() - Date.parse(runningCleanup.checkedAt) < 120_000;
+  const canRetryCleanup = !!cleanupFailure || unconfirmedDeletionFor === id ||
+    (!projectData.deletedAt && !recentlyChecked);
   const deletionNotice = projectData.deletionInProgress || unconfirmedDeletionFor === id ? (
     <>
       <div
-        role="alert"
-        className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-danger-bg p-5 text-sm"
+        role={cleanupFailure ? "alert" : "status"}
+        className={`mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5 text-sm ${cleanupFailure ? "bg-danger-bg" : "bg-card"}`}
       >
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="font-medium text-danger">
+          <p className={`flex items-center gap-2 font-medium ${cleanupFailure ? "text-danger" : "text-foreground"}`}>
+            {runningCleanup && recentlyChecked && <UiIcon name="spinner" aria-hidden="true" className="size-4 motion-safe:animate-spin" />}
             {cleanupFailure
               ? t.projects.delete.cleanupFailedTitle
               : t.projects.delete.deletionInProgressTitle}
           </p>
-          <p className="text-muted-foreground">{t.projects.delete.cleanupPending}</p>
+          <p className="text-muted-foreground">{runningCleanup?.progress ?? t.projects.delete.cleanupPending}</p>
           {cleanupFailure?.error && (
             <p className="break-words text-danger">{cleanupFailure.error}</p>
           )}
         </div>
-        <Button
+        {canRetryCleanup && <Button
           variant="secondary"
-          disabled={!!projectData.deletedAt && unconfirmedDeletionFor !== id}
           onClick={() => setRetryDeletionFor(id)}
         >
           {t.projects.delete.retryCleanup}
-        </Button>
+        </Button>}
       </div>
       <DeletionModal
         isOpen={retryDeletionFor === id}
         onClose={() => setRetryDeletionFor(null)}
         projectId={id}
         projectName={projectData.name}
+        managedProvider={managedReleaseTarget(projectData)}
+        awsCompose={projectData.awsRelease?.compose}
         selfHosted={projectData.deployTarget !== "cloud"}
         onConfirm={(options) => {
           setRetryDeletionFor(null);
@@ -1129,7 +1140,7 @@ const ProjectSettingsContent = () => {
           </Link>
           <span>/</span>
           <Link
-            href={`/projects/${projectData.id || "projectId"}/overview`}
+            href={projectEnvironmentHref(projectData.id || "projectId", "overview")}
             className="hover:text-foreground transition-colors font-medium"
           >
             {projectData.name || t.projects.detail.projectFallback}

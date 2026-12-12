@@ -917,6 +917,11 @@ export async function projectCustomHostnames(projectId: string): Promise<string[
  * Read-only - does NOT modify state. Cheap enough to call on modal open.
  */
 export async function previewProjectDeletion(project: Project): Promise<DeletionPreview> {
+  if (project.awsRelease || project.cloudflareRelease) {
+    return { projectId: project.id, projectName: project.name, selfHosted: false, services: [],
+      customDomains: await projectCustomHostnames(project.id),
+      deploymentVolumes: [], networks: [], totalVolumes: 0 };
+  }
   const services = await repos.service.listByProject(project.id, { includeArchived: true }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service"); return []; });
   const { rows: allDeps } = await repos.deployment.listByProject(project.id, { perPage: 1000 });
 

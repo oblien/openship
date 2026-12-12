@@ -75,6 +75,9 @@ export type RollbackCapacityUI = RollbackCapacity;
 /** Build + runtime options accepted by POST /:id/options (updateOptions). All
  *  optional — only the fields sent are written. Mirrors the backend allowlist. */
 export interface ProjectOptionsBody {
+  awsBuildCache?: boolean;
+  awsPageCache?: boolean;
+  awsBuildSize?: import("@repo/core").AwsBuildSize;
   autoDeployCancelBuilds?: boolean;
   githubChecks?: import("@repo/core").GitHubDeploymentChecks | null;
   gitBranch?: string;
@@ -270,6 +273,9 @@ export const projectsApi = {
 
   /** Create or update a project (mandatory before build access) */
   ensure: (body: {
+    expectDraft?: boolean;
+    awsRelease?: import("@repo/core").AwsReleaseDestination;
+    cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
     githubChecks?: import("@repo/core").GitHubDeploymentChecks | null;
     projectId?: string;
     serverId?: string;
@@ -313,6 +319,7 @@ export const projectsApi = {
     workloadType?: WorkloadType;
     /** Project flavor - "monorepo" persists the sub-app + workspace fields below. */
     projectType?: "app" | "docker" | "services" | "monorepo";
+    services?: EnsureProjectInput["services"];
     monorepoApps?: EnsureProjectInput["monorepoApps"];
     monorepoWorkspace?: {
       packageManager: string;
@@ -386,7 +393,8 @@ export const projectsApi = {
   /** Delete a project app or a single environment.
    *  `wipeVolumes=true` ALSO removes Docker named volumes attached to the
    *  project's containers - destroys persistent data (DBs, caches, etc.).
-   *  Default is false: data survives so the user can recover.
+   *  For AWS Compose it deletes EFS and skips final database/cache snapshots.
+   *  Defaults to false, preserving data for recovery.
    *  `force=true` cancels in-flight deployments / backups / restores
    *  before tearing down; default refuses with 409 when active work
    *  exists so the user can wait or cancel.
@@ -501,7 +509,7 @@ export const projectsApi = {
 
   /** Enable or disable a project */
   toggle: (id: string | number, enable: boolean) =>
-    api.post<any>(endpoints.projects.toggle(id, enable ? "enable" : "disable")),
+    api.post<{ success: boolean; message?: string }>(endpoints.projects.toggle(id, enable ? "enable" : "disable"), undefined, { timeout: 110_000 }),
 
   /** Retry the free .opsh.io edge-route sync (no rebuild). ok:false + warning
    *  when it still can't sync; clears the routing warning on success. */
@@ -555,6 +563,22 @@ export const projectsApi = {
     api.get<EdgeConfigReport>(endpoints.projects.edgeConfig(id)),
 
   /* ── Route rules (self-hosted edge: rate-limit / ban / allow-deny) ── */
+  deliveryTopology: (id: string) => api.get<import("@repo/contracts").DeliveryTopology>(`/projects/${id}/topology/delivery`, { timeout: 60_000 }),
+  updateAwsComposeRoutes: (id: string, input: import("@repo/contracts").UpdateAwsComposeRoutesInput) =>
+    api.post<{ queued: boolean }>(`/projects/${id}/hosting/routes`, input),
+  getHostingDomains: (id: string) => api.get<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains`),
+  attachHostingDomain: (id: string, input: import("@repo/contracts").AttachHostingDomainInput) =>
+    api.post<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains`, input),
+  setHostingPrimaryDomain: (id: string, input: { hostname: string; revision: string }) =>
+    api.post<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains/primary`, input),
+  detachHostingDomain: (id: string, input: { hostname: string; revision: string }) =>
+    api.post<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains/detach`, input),
+  hostingDomainDns: (id: string, hostname: string) =>
+    api.get<import("@repo/contracts").HostingDomainDns>(`/projects/${id}/hosting/domains/dns?hostname=${encodeURIComponent(hostname)}`),
+  retryHostingDomainVerification: (id: string, hostname: string) =>
+    api.post<{ queued: boolean }>(`/projects/${id}/hosting/domains/verify`, { hostname }),
+  configureHostingDomainDns: (id: string, hostname: string, proxied = false) =>
+    api.post<import("@repo/contracts").HostingDomainDns>(`/projects/${id}/hosting/domains/dns`, { hostname, proxied }),
   getEdgePages: (id: string) => api.get<ProjectEdgePagesStatus>(`/projects/${id}/edge-pages`),
   updateEdgePages: (id: string, config: ProjectEdgePages, expectedRevision: string) =>
     api.put<ProjectEdgePagesStatus>(`/projects/${id}/edge-pages`, { config, expectedRevision }),
@@ -596,6 +620,7 @@ export const projectsApi = {
     id: string | number,
     body: {
       environment: string;
+      envPhases?: import("@repo/core").EnvPhases;
       upserts: Array<{ key: string; value: string; isSecret?: boolean }>;
       deletes: string[];
     },
@@ -616,11 +641,13 @@ export const projectsApi = {
   getEnv: (id: string | number) =>
     api.get<{
       data: Array<{
+        externalSecret?: import("@repo/core").ExternalSecretRef;
         id: string;
         key: string;
         value: string;
         environment: string;
         isSecret: boolean;
+        phase?: import("@repo/core").EnvPhase;
       }>;
     }>(endpoints.projects.env(id)),
 

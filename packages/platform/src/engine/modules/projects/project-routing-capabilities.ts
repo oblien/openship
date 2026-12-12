@@ -1,7 +1,9 @@
 import {
   AppError,
+  projectDomainCapabilities,
   normalizeProjectEdgePages,
   resolveProjectEdgePages,
+  type DeployTarget,
   type RoutingConfig,
 } from "@repo/core";
 import type { Project } from "@repo/db";
@@ -11,9 +13,9 @@ import { resolveProjectDeployTarget } from "./project-deploy-target";
 /** Refuse a move before provisioning a destination that cannot enforce these pages. */
 export function assertProjectEdgePagesTarget(
   project: Pick<Project, "routingConfig">,
-  target: string | null | undefined,
+  target: DeployTarget | null | undefined,
 ) {
-  if (target !== "cloud" && target !== "cluster") return;
+  if (projectDomainCapabilities({ deployTarget: target }).selfHostedEdge) return;
   const pages = project.routingConfig?.edgePages;
   if (
     resolveProjectEdgePages(pages, "") ||
@@ -26,24 +28,31 @@ export function assertProjectEdgePagesTarget(
     );
 }
 
-export function assertCloudRoutingCapabilities(
+function unsupportedRouting(): AppError {
+  return new AppError("The hosting provider owns routing for this release.", 409, "PROJECT_ROUTING_UNSUPPORTED");
+}
+
+export function assertDestinationRoutingCapabilities(
   routing: RoutingConfig | null | undefined,
-  isCloud: boolean,
+  destination: Parameters<typeof projectDomainCapabilities>[0],
 ): void {
+  if (!routing || !Object.keys(routing).length) return;
+  const capabilities = projectDomainCapabilities(destination);
+  if (!capabilities.routing) throw unsupportedRouting();
   if (routing?.edgePages) {
     routing.edgePages = normalizeProjectEdgePages(routing.edgePages);
-    if (isCloud)
+    if (!capabilities.selfHostedEdge)
       throw new AppError(
         "Custom edge pages require a self-hosted edge.",
         400,
         "EDGE_PAGES_UNSUPPORTED",
       );
   }
-  if (isCloud && routing?.proxy && Object.keys(routing.proxy).length > 0) {
+  if (!capabilities.selfHostedEdge && routing.proxy && Object.keys(routing.proxy).length > 0) {
     throw new AppError(
-      "Proxy settings are only supported on self-hosted edges. Remove routingConfig.proxy to save routing rules on Openship Cloud.",
+      "Proxy settings require a self-hosted edge. Remove routingConfig.proxy to save the routing rules.",
       400,
-      "CLOUD_PROXY_SETTINGS_UNSUPPORTED",
+      destination.workspaceId || destination.deployTarget === "cloud" ? "CLOUD_PROXY_SETTINGS_UNSUPPORTED" : "EDGE_PROXY_SETTINGS_UNSUPPORTED",
     );
   }
 }
@@ -53,6 +62,8 @@ export async function assertProjectRoutingCapabilities(
   project: Project,
   routing: RoutingConfig | null | undefined,
 ): Promise<void> {
+  if (!projectDomainCapabilities(project).routing && routing && Object.keys(routing).length && !isDeepStrictEqual(routing, project.routingConfig))
+    throw unsupportedRouting();
   if (routing?.edgePages) {
     routing.edgePages = normalizeProjectEdgePages(routing.edgePages);
     if (!isDeepStrictEqual(routing.edgePages, project.routingConfig?.edgePages ?? {}))
@@ -62,7 +73,7 @@ export async function assertProjectRoutingCapabilities(
         "EDGE_PAGES_DEDICATED_UPDATE_REQUIRED",
       );
     const { deployTarget } = await resolveProjectDeployTarget(project);
-    if (project.clusterId || project.workspaceId || deployTarget === "cloud")
+    if (!projectDomainCapabilities({ ...project, deployTarget }).selfHostedEdge)
       throw new AppError(
         "Custom edge pages require a self-hosted edge.",
         400,
@@ -72,5 +83,5 @@ export async function assertProjectRoutingCapabilities(
   if (!routing?.proxy || Object.keys(routing.proxy).length === 0) return;
   if (isDeepStrictEqual(routing.proxy, project.routingConfig?.proxy)) return;
   const { deployTarget } = await resolveProjectDeployTarget(project);
-  assertCloudRoutingCapabilities(routing, deployTarget === "cloud");
+  assertDestinationRoutingCapabilities(routing, { ...project, deployTarget });
 }

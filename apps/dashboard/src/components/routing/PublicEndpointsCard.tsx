@@ -1,10 +1,10 @@
 "use client";
 
-import { Icon as UiIcon } from "@repo/ui/icons";
+import { DomainRouteList } from "./DomainRouteList";
 
 import { RouteProtectionButton } from "./RouteProtectionButton";
 import { useOptionalDeployment } from "@/context/DeploymentContext";
-import React, { useState } from "react";
+import React from "react";
 import { RoutingSettingsCard } from "@/components/routing/RoutingSettingsCard";
 import { WwwDomainControls } from "./WwwDomainControls";
 import { useI18n, interpolate } from "@/components/i18n-provider";
@@ -94,18 +94,6 @@ const PublicEndpointsCard: React.FC<PublicEndpointsCardProps> = ({
   const endpointHostname = (endpoint: PublicEndpoint): string =>
     resolvePublicEndpointHostname(endpoint, baseDomain);
 
-  // With multiple domains, collapse each into a compact row so the list isn't
-  // a huge stack of full forms — click a row to expand its editor. A single
-  // route keeps the full inline form (nothing to collapse).
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
-  const toggleExpanded = (id: string) =>
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-
   const normalizeEndpointForMode = (
     endpoint: PublicEndpoint,
     linkedRuntimePort = runtimePort,
@@ -148,22 +136,13 @@ const PublicEndpointsCard: React.FC<PublicEndpointsCardProps> = ({
     const domainType = hideTypeToggle
       ? (lastEndpoint?.domainType ?? newEndpointDomainType)
       : newEndpointDomainType;
-    commitEndpoints([
-      ...endpoints,
-      normalizeEndpointForMode(
-        createPublicEndpoint(
-          hasServer
-            ? {
-                port: lastEndpoint?.port || runtimePort || "",
-                domainType,
-              }
-            : {
-                targetPath: lastEndpoint?.targetPath || "/",
-                domainType,
-              },
-        ),
-      ),
-    ]);
+    const endpoint = normalizeEndpointForMode(
+      createPublicEndpoint(hasServer
+        ? { port: lastEndpoint?.port || runtimePort || "", domainType }
+        : { targetPath: lastEndpoint?.targetPath || "/", domainType }),
+    );
+    commitEndpoints([...endpoints, endpoint]);
+    return endpoint.id;
   };
 
   const handleRemoveEndpoint = (endpointId: string) => {
@@ -181,6 +160,12 @@ const PublicEndpointsCard: React.FC<PublicEndpointsCardProps> = ({
 
     const removedHost = endpoints.find((endpoint) => endpoint.id === endpointId);
     const host = removedHost ? endpointHostname(removedHost) : "";
+    const connections = deployment?.config.routingDnsConnections;
+    if (deployment && connections?.[host] && !nextEndpoints.some(row => endpointHostname(row) === host)) {
+      const remaining = { ...connections };
+      delete remaining[host];
+      deployment.updateConfig({ routingDnsConnections: remaining });
+    }
     commitEndpoints(
       nextEndpoints.map((endpoint) =>
         endpoint.redirectTo === host
@@ -266,6 +251,7 @@ const PublicEndpointsCard: React.FC<PublicEndpointsCardProps> = ({
         liveUrl={resolvedUrl}
         actionSlot={<>{!hasMultipleEndpoints && renderProtection(endpoint)}{actionSlot}</>}
         portInline={portInline}
+        compactProviders={hideHeader || hasMultipleEndpoints}
         hideTypeToggle={hideTypeToggle}
         redirect={
           redirectTargets.length > 0
@@ -299,223 +285,37 @@ const PublicEndpointsCard: React.FC<PublicEndpointsCardProps> = ({
     );
   };
 
-  if (endpoints.length === 0) {
-    // No domains. With allowRemoveAll this is a valid state (internal-only) — keep
-    // an "add domain" affordance so the user can add one back; otherwise render
-    // nothing (the parent owns the empty case).
-    if (!allowRemoveAll) return null;
-    return (
-      <button
-        type="button"
-        onClick={handleAddEndpoint}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border/60 bg-background/40 px-4 py-3 text-sm font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-      >
-        <UiIcon name="plus" className="size-4" />
-        {w.addDomain}
-      </button>
-    );
-  }
-
-  const addButton = (
-    <button
-      type="button"
-      onClick={handleAddEndpoint}
-      aria-label={w.addDomain}
-      title={w.addDomain}
-      className="inline-flex size-11 shrink-0 items-center justify-center rounded-2xl border border-border/50 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-    >
-      <UiIcon name="plus" className="size-4" />
-    </button>
-  );
-
-  // Trash control for the single-endpoint layouts (the multi-endpoint rows carry
-  // their own). Only meaningful when allowRemoveAll lets the last domain go → 0.
-  const removeButton = (endpointId: string) => (
-    <button
-      type="button"
-      onClick={() => handleRemoveEndpoint(endpointId)}
-      aria-label={w.remove}
-      title={w.remove}
-      className="inline-flex size-11 shrink-0 items-center justify-center rounded-2xl border border-border/50 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-    >
-      <UiIcon name="trash" className="size-4" />
-    </button>
-  );
-
   const wwwControls = allowWww && (
     <WwwDomainControls
       endpoints={endpoints}
       allowRedirects={allowRedirects}
-      onChange={(next) => commitEndpoints(next, next.find((endpoint) => !endpoint.redirectTo)?.port || runtimePort)}
+      onChange={(next) => {
+        const connections = deployment?.config.routingDnsConnections;
+        if (deployment && connections) {
+          const before = new Set(endpoints.map(endpointHostname));
+          const after = new Set(next.map(endpointHostname));
+          const updated = { ...connections };
+          for (const host of before) if (!after.has(host)) delete updated[host];
+          for (const host of after) {
+            if (before.has(host)) continue;
+            const sibling = host.startsWith("www.") ? host.slice(4) : `www.${host}`;
+            const source = connections[sibling];
+            if (source) updated[host] = typeof source === "string" ? source : source.credentialId;
+          }
+          deployment.updateConfig({ routingDnsConnections: updated });
+        }
+        commitEndpoints(next, next.find((endpoint) => !endpoint.redirectTo)?.port || runtimePort);
+      }}
     />
   );
 
-  // Headerless: no card chrome, no "Domain" header — the parent labels the
-  // section. A single route leads with Free/Custom + the add "+" on its right;
-  // multiple routes keep the collapsed rows and add via the bottom button.
-  if (hideHeader) {
-    return (
-      <div className="space-y-3">
-        {hasMultipleEndpoints ? (
-          <>
-            {endpoints.map((endpoint, index) => {
-              const isOpen = expandedIds.has(endpoint.id);
-              const summary = endpointSummary(endpoint);
-              return (
-                <div key={endpoint.id} className="rounded-xl bg-background overflow-hidden">
-                  <div className="flex items-center justify-between gap-3 px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleExpanded(endpoint.id)}
-                      aria-expanded={isOpen}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-start focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <UiIcon
-                        name="chevron-down"
-                        className={`size-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? "" : "-rotate-90"}`}
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-semibold text-foreground leading-tight">
-                          {endpoint.redirectTo
-                            ? w.redirectDomain
-                            : endpoint.id === primaryId
-                              ? w.primaryDomain
-                              : interpolate(w.domainN, { n: String(index + 1) })}
-                        </span>
-                        <span className="block truncate text-sm text-muted-foreground">
-                          {isOpen ? describeEndpointTarget(endpoint) : summary}
-                        </span>
-                      </span>
-                    </button>
-                    {renderProtection(endpoint)}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveEndpoint(endpoint.id)}
-                      disabled={endpoints.length <= 1}
-                      className="inline-flex shrink-0 items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-40 disabled:hover:bg-transparent"
-                    >
-                      <UiIcon name="trash" className="size-3.5" />
-                      {w.remove}
-                    </button>
-                  </div>
-                  {isOpen && (
-                    <div className="p-4 border-t border-border/40">
-                      {renderRoutingCard(endpoint)}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            <button
-              type="button"
-              onClick={handleAddEndpoint}
-              className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <UiIcon name="plus" className="size-4" />
-              {w.addDomain}
-            </button>
-          </>
-        ) : (
-          renderRoutingCard(
-            endpoints[0],
-            <>
-              {allowRemoveAll && removeButton(endpoints[0].id)}
-              {addButton}
-            </>,
-          )
-        )}
-        {wwwControls}
-      </div>
-    );
-  }
-
   return (
-    <div className="bg-card rounded-xl border border-border/50 overflow-hidden">
-      <div className="flex items-center gap-2.5 px-4 py-3 border-b border-border/40">
-        <div className="w-7 h-7 rounded-lg bg-primary/10 flex items-center justify-center">
-          <UiIcon name="globe" className="size-3.5 text-primary" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold text-foreground leading-tight">{w.domain}</h3>
-          <p className="text-sm text-muted-foreground">
-            {hasMultipleEndpoints
-              ? interpolate(w.domainsRouted, { count: String(endpoints.length) })
-              : w.accessibleWhere}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleAddEndpoint}
-          className="inline-flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
-          aria-label={w.addDomain}
-          title={w.addDomain}
-        >
-          <UiIcon name="plus" className="size-4" />
-        </button>
-      </div>
-
-      <div className="p-4 space-y-4">
-        {hasMultipleEndpoints
-          ? endpoints.map((endpoint, index) => {
-              const isOpen = expandedIds.has(endpoint.id);
-              const summary = endpointSummary(endpoint);
-              return (
-                <div
-                  key={endpoint.id}
-                  className="rounded-xl border border-border/50 bg-background/50 overflow-hidden"
-                >
-                  <div className="flex items-center justify-between gap-3 px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleExpanded(endpoint.id)}
-                      aria-expanded={isOpen}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-start focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <UiIcon
-                        name="chevron-down"
-                        className={`size-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? "" : "-rotate-90"}`}
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-semibold text-foreground leading-tight">
-                          {endpoint.redirectTo
-                            ? w.redirectDomain
-                            : endpoint.id === primaryId
-                              ? w.primaryDomain
-                              : interpolate(w.domainN, { n: String(index + 1) })}
-                        </span>
-                        <span className="block truncate text-sm text-muted-foreground">
-                          {isOpen ? describeEndpointTarget(endpoint) : summary}
-                        </span>
-                      </span>
-                    </button>
-                    {renderProtection(endpoint)}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveEndpoint(endpoint.id)}
-                      disabled={endpoints.length <= 1}
-                      className="inline-flex shrink-0 items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-40 disabled:hover:bg-transparent"
-                    >
-                      <UiIcon name="trash" className="size-3.5" />
-                      {w.remove}
-                    </button>
-                  </div>
-
-                  {isOpen && (
-                    <div className="p-4 border-t border-border/40">
-                      {renderRoutingCard(endpoint)}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          : renderRoutingCard(
-              endpoints[0],
-              allowRemoveAll ? removeButton(endpoints[0].id) : undefined,
-            )}
-
-        {wwwControls}
-      </div>
-    </div>
+    <DomainRouteList routes={endpoints} primaryId={primaryId} hideHeader={hideHeader} allowRemoveAll={allowRemoveAll}
+      onAdd={handleAddEndpoint} onRemove={handleRemoveEndpoint}
+      title={endpoint => endpoint.redirectTo ? w.redirectDomain : undefined}
+      target={describeEndpointTarget} summary={endpointSummary} rowAction={renderProtection} editor={renderRoutingCard}>
+      {wwwControls}
+    </DomainRouteList>
   );
 };
 

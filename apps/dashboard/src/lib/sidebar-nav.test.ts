@@ -65,8 +65,9 @@ describe("getNavSections (the platform rail)", () => {
       "issues",
       "assistant",
     ]);
-    expect(keysOf(find(s, "infrastructure"))).toEqual(["servers", "emails", "jobs", "actions", "backups"]);
-    expect(keysOf(find(s, "settings"))).toEqual(["settings", "audit"]);
+    expect(keysOf(find(s, "infrastructure"))).toEqual(["providers", "servers", "emails", "jobs", "actions", "backups"]);
+    expect(keysOf(find(s, "settings"))).toEqual(["settings", "billing", "audit"]);
+    expect(find(s, "settings")?.items.find(item => item.key === "billing")?.href).toBe("/billing/providers");
   });
 
   it("links Emails once directly below Apps in Cloud and includes Billing before infrastructure", () => {
@@ -80,7 +81,7 @@ describe("getNavSections (the platform rail)", () => {
     expect(s.at(-1)?.items.at(-1)).toMatchObject({ key: "support", href: "/support" });
     expect(keysOf(find(s, "settings"))).toEqual(["settings", "billing", "referrals", "audit"]);
     expect(find(s, "settings")?.items.find((item) => item.key === "referrals")).toMatchObject({ href: "/referrals" });
-    expect(keysOf(find(s, "infrastructure"))).toEqual(["servers", "jobs", "actions", "backups"]);
+    expect(keysOf(find(s, "infrastructure"))).toEqual(["providers", "servers", "jobs", "actions", "backups"]);
     expect(find(s, "settings")?.items.find(item => item.key === "billing")).toMatchObject({ href: "/billing", alsoAt: ["/resources"] });
   });
 

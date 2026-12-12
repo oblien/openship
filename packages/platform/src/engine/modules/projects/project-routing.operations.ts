@@ -1,3 +1,5 @@
+import { hostingDomainOperations } from "./hosting-domains.operations";
+import { projectDomainCapabilities } from "@repo/core";
 import { projectEdgePageResources } from "./project-edge-pages.operations";
 import { listRouteProtection, changeRouteProtection } from "../../lib/route-protection";
 import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -22,6 +24,12 @@ async function localProject(ctx: ExecutionContext, id: string) {
   if (env.CLOUD_MODE && !await isCustomerProject(ctx.organizationId, id)) throw new NotFoundError("Operation");
   const project = await repos.project.findById(id);
   assertResourceInOrg(project, "Project", ctx.organizationId, id);
+  return project;
+}
+async function routingProject(ctx: ExecutionContext, id: string) {
+  const project = await localProject(ctx, id);
+  if (!projectDomainCapabilities(project).routing)
+    throw new AppError("The hosting provider owns routing for this release.", 409, "ROUTE_RULES_UNSUPPORTED");
   return project;
 }
 async function ownedDomain(projectId: string, domainId?: string | null) {
@@ -62,6 +70,7 @@ function record(ctx: ExecutionContext, projectId: string, operation: string, rul
 }
 
 export const projectRoutingOperations: ResourceServices<typeof ProjectRoutingSchemas> = {
+  ...hostingDomainOperations,
   ...projectEdgePageResources,
   listRouteProtection,
   async changeRouteProtection(ctx, id, input) {
@@ -70,11 +79,11 @@ export const projectRoutingOperations: ResourceServices<typeof ProjectRoutingSch
     return result;
   },
   async listRouteRules(ctx, id) {
-    await localProject(ctx, id);
+    await routingProject(ctx, id);
     return repos.routeRule.listByProject(id);
   },
   async createRouteRule(ctx, id, input) {
-    const project = await localProject(ctx, id);
+    const project = await routingProject(ctx, id);
     const spec = sanitizeSpec(input.spec);
     const pathPrefix = await responseScope(project, { ...input, spec });
     const rule = await repos.routeRule.create({
@@ -86,7 +95,7 @@ export const projectRoutingOperations: ResourceServices<typeof ProjectRoutingSch
     return { ...rule, edgeApplied: edgeApplied === true };
   },
   async updateRouteRule(ctx, id, input) {
-    const project = await localProject(ctx, id);
+    const project = await routingProject(ctx, id);
     const existing = await repos.routeRule.get(input.ruleId);
     if (!existing || existing.projectId !== id || existing.organizationId !== ctx.organizationId)
       throw new NotFoundError("Rule", input.ruleId);
@@ -109,7 +118,7 @@ export const projectRoutingOperations: ResourceServices<typeof ProjectRoutingSch
     return { ...rule, edgeApplied: edgeApplied === true };
   },
   async removeRouteRule(ctx, id, ruleId) {
-    await localProject(ctx, id);
+    await routingProject(ctx, id);
     await repos.routeRule.removeForProject(id, ruleId);
     const edgeApplied = await repush(id);
     record(ctx, id, "routeRule.remove", ruleId);

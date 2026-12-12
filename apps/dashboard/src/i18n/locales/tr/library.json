@@ -162,6 +162,10 @@
     }
   },
   "sidebar": {
+    "selfHosted": "Özel sunucu",
+    "customGit": "Özel Git",
+    "importClone": "Klonlanmış klasörü içe aktar",
+    "giteaSetup": "Gitea sunucunuzu HTTPS adresi ve erişim belirteciyle bağlayın.",
     "overview": "Genel Bakış",
     "total": "Toplam",
     "public": "Herkese açık",

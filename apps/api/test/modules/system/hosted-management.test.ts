@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 const network = vi.hoisted(() => ({
   create: vi.fn(),
+  vm: vi.fn(),
   exec: vi.fn(),
   dispose: vi.fn(),
   dns: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("@repo/adapters", async (original) => {
   const actual = await original<typeof import("@repo/adapters")>();
   return {
     ...actual,
+    Oblien: class { vm = network.vm; },
     createExecutor: network.create,
     probeTcp: network.probe,
     probeTcpDetailed: network.portProbe,
@@ -29,6 +31,7 @@ vi.mock("@repo/adapters", async (original) => {
   };
 });
 import { db, repos, schema } from "@repo/db";
+import { writeCredentialSecrets } from "@repo/platform/engine/modules/credentials/credential.service";
 import { seedOwner } from "../jobs/_harness";
 import { connectedServerRoutes } from "../../../src/modules/system/connected-server.routes";
 import { serverResourceRoutes } from "../../../src/modules/system/server-resource.routes";
@@ -296,6 +299,38 @@ async function owner() {
     });
   return { actor, create };
 }
+
+it("attaches an existing OAuth VM with no Manage plan while enforcing organization and VM ownership", async () => {
+  const { actor, create } = await owner();
+  const other = await owner();
+  const vmId = "personal-vm";
+  const namespace = "personal-namespace";
+  await repos.managementBilling.update(actor.orgId, { verified: null, checkedAt: new Date() });
+  const credential = await repos.credential.create({
+    organizationId: actor.orgId,
+    provider: "oblien",
+    name: "Personal VM",
+    publicFields: { authorization: "oauth", vmId, namespace },
+    secretsEnc: writeCredentialSecrets({ apiToken: "fixture-token", _expiresAt: String(Date.now() + 3600_000) }),
+    status: "active",
+  });
+  const info = vi.fn().mockResolvedValue({});
+  const get = vi.fn().mockResolvedValue({ id: vmId, namespace, name: "Personal VM" });
+  network.vm.mockReturnValue({ get, runtime: async () => ({ info }) });
+  const input = { oblienCredentialId: credential.id };
+  expect((await other.create(input)).status).toBe(404);
+  expect(network.vm).not.toHaveBeenCalled();
+  get.mockResolvedValueOnce({ id: vmId, namespace: "different-namespace" });
+  expect((await create(input)).status).toBe(502);
+  expect(info).not.toHaveBeenCalled();
+  const responses = await Promise.all([create(input), create(input)]);
+  expect(responses.map(response => response.status)).toEqual([201, 201]);
+  const [server] = await repos.server.listByOrganization(actor.orgId, true);
+  expect(server).toMatchObject({ oblienVmId: vmId, oblienCredentialId: credential.id });
+  expect(info).toHaveBeenCalledOnce();
+  expect(await repos.server.listManagementSlots(actor.orgId)).toEqual([]);
+  expect((await create()).status).toBe(402);
+});
 
 it("serializes concurrent connections against one allowance and encrypts the saved credentials", async () => {
   const { actor, create } = await owner();

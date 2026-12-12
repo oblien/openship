@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_MASK } from "@repo/core";
 
 /**
@@ -7,6 +7,11 @@ import { ENV_MASK } from "@repo/core";
  * behaviour (zone matching, auth-failure handling, "re-connect" on an undecryptable token);
  * only the store underneath them changed, so the mock moved with it.
  */
+// The review expiry tests advance the JS clock. An external Redis server
+// would continue using wall time and leave the same previews valid.
+vi.hoisted(() => { vi.stubEnv("OPENSHIP_CACHE_STORE", "memory"); });
+afterAll(() => vi.unstubAllEnvs());
+
 const credentialRepo = vi.hoisted(() => ({
   listByOrg: vi.fn(),
   findById: vi.fn(),
@@ -20,8 +25,9 @@ const credentialRepo = vi.hoisted(() => ({
   nameTaken: vi.fn(async () => false),
 }));
 
+const findByHostname = vi.hoisted(() => vi.fn());
 vi.mock("@repo/db", () => ({
-  repos: { credential: credentialRepo },
+  repos: { credential: credentialRepo, domain: { findByHostname } },
   withAdvisoryLock: (_key: string, run: () => unknown) => run(),
 }));
 
@@ -43,6 +49,7 @@ const provider = vi.hoisted(() => ({
   findZone: vi.fn(),
   listRecords: vi.fn(),
   upsertRecord: vi.fn(),
+  replaceTrafficType: vi.fn(),
   deleteRecord: vi.fn(),
   formatContent: vi.fn((_type: string, content: string) => content),
 }));
@@ -115,6 +122,7 @@ const rec = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  findByHostname.mockReset();
   registered.names = ["cloudflare"];
   provider.formatContent.mockImplementation((_type: string, content: string) => content);
   decrypt.mockImplementation((v: string) => String(v).replace(/^enc1:/, ""));
@@ -122,6 +130,17 @@ beforeEach(() => {
 });
 
 describe("credential sanitization", () => {
+  it.each(["digitalocean", "cloudflare"])("excludes %s billing-only accounts from DNS", async (name) => {
+    registered.names = [name];
+    const billing = row({ provider: name, publicFields: { manageDns: "off", readBilling: "on" } });
+    credentialRepo.listByOrg.mockResolvedValue([billing]);
+    credentialRepo.listActiveByProvider.mockResolvedValue([billing]);
+    expect(await listCredentials("org_1")).toEqual([]);
+    expect((await resolveDnsManager("org_1", "app.example.com")).status).toBe("none");
+    expect(provider.findZone).not.toHaveBeenCalled();
+    expect(doProvider.findZone).not.toHaveBeenCalled();
+  });
+
   it("returns a constant mask and never decrypts on a read path", async () => {
     credentialRepo.listByOrg.mockResolvedValue([row()]);
 
@@ -524,7 +543,7 @@ describe("provisionRecords", () => {
   });
 
   it("marks the credential invalid when the provider rejects the token", async () => {
-    provider.findZone.mockRejectedValue(new DnsApiError("cloudflare", 403, "Forbidden"));
+    provider.findZone.mockRejectedValue(new DnsApiError("cloudflare", 401, "Rejected"));
     credentialRepo.markInvalid.mockResolvedValue(undefined);
 
     const out = await provisionRecords("org_1", "app.example.com", [
@@ -578,7 +597,7 @@ describe("releaseRecords", () => {
     ]);
     doProvider.deleteRecord.mockResolvedValue(undefined);
 
-    const out = await releaseRecords("org_1", "app.example.com", ["app.example.com"]);
+    const out = await releaseRecords("org_1", "app.example.com", null);
     expect(out).toEqual({ deleted: 1 });
     expect(doProvider.deleteRecord).toHaveBeenCalledExactlyOnceWith(
       { apiToken: "cf-token" },
@@ -593,13 +612,16 @@ describe("releaseRecords", () => {
     // The apex of a custom domain IS the zone apex. Name-matching alone would
     // take the operator's MX and SPF with it.
     provider.listRecords.mockResolvedValue([
-      rec({ id: "rec_ours", type: "A", comment: OPENSHIP_RECORD_COMMENT }),
+      rec({ id: "rec_ours", name: "example.com", type: "A", comment: OPENSHIP_RECORD_COMMENT }),
+      rec({ id: "managed_mx", name: "example.com", type: "MX" }),
+      rec({ id: "managed_spf", name: "example.com", type: "TXT" }),
+      rec({ id: "other_route", name: "www.example.com" }),
       rec({ id: "rec_mx", type: "MX", comment: undefined, content: "mail.example.com" }),
       rec({ id: "rec_spf", type: "TXT", comment: "operator's SPF", content: "v=spf1 -all" }),
     ]);
     provider.deleteRecord.mockResolvedValue(undefined);
 
-    const out = await releaseRecords("org_1", "example.com", ["example.com"]);
+    const out = await releaseRecords("org_1", "example.com", null);
 
     expect(out.deleted).toBe(1);
     expect(provider.deleteRecord).toHaveBeenCalledTimes(1);
@@ -609,23 +631,35 @@ describe("releaseRecords", () => {
   it("deletes nothing when the zone holds only the operator's records", async () => {
     provider.listRecords.mockResolvedValue([rec({ id: "rec_mx", comment: undefined })]);
 
-    const out = await releaseRecords("org_1", "example.com", ["example.com"]);
+    const out = await releaseRecords("org_1", "example.com", null);
 
     expect(out.deleted).toBe(0);
     expect(provider.deleteRecord).not.toHaveBeenCalled();
   });
 
-  it("de-duplicates the requested names", async () => {
-    provider.listRecords.mockResolvedValue([]);
-    await releaseRecords("org_1", "example.com", ["example.com", "example.com"]);
-    expect(provider.listRecords).toHaveBeenCalledTimes(1);
+  it("keeps a hostname claimed by another domain during provider lookup", async () => {
+    provider.listRecords.mockResolvedValue([rec()]);
+    findByHostname.mockResolvedValueOnce({ id: "new-domain" });
+    expect(await releaseRecords("org_1", "app.example.com", null)).toEqual({ deleted: 0 });
+    expect(provider.deleteRecord).not.toHaveBeenCalled();
+  });
+
+  it("releases the route and only its proof TXT for the current domain", async () => {
+    const challenge = "_openship-challenge.app.example.com";
+    provider.listRecords.mockResolvedValueOnce([rec({ type: "AAAA" })]).mockResolvedValueOnce([
+      rec({ name: challenge, type: "TXT", id: "proof" }),
+      rec({ name: challenge, type: "A", id: "unrelated" }),
+    ]);
+    findByHostname.mockResolvedValue({ id: "current-domain" });
+    expect(await releaseRecords("org_1", "app.example.com", "current-domain")).toEqual({ deleted: 2 });
+    expect(provider.deleteRecord.mock.calls.map(call => call[2])).toEqual(["rec_1", "proof"]);
   });
 
   it("reports a reason instead of throwing when the provider is unreachable", async () => {
     // A domain must stay removable from Openship when Cloudflare is down.
     provider.listRecords.mockRejectedValue(new DnsApiError("cloudflare", 503, "unavailable"));
 
-    const out = await releaseRecords("org_1", "example.com", ["example.com"]);
+    const out = await releaseRecords("org_1", "example.com", null);
 
     expect(out.deleted).toBe(0);
     expect(out.reason).toContain("503");
@@ -641,27 +675,29 @@ describe("releaseRecords", () => {
       name: "example.com",
       status: "active",
     });
-    doProvider.listRecords.mockResolvedValue([rec({ id: "rec_ours" })]);
+    doProvider.listRecords
+      .mockResolvedValueOnce([rec({ id: "rec_ours", name: "example.com" })])
+      .mockResolvedValueOnce([rec({ id: "proof", type: "TXT", name: "_openship-challenge.example.com" })]);
     doProvider.deleteRecord.mockResolvedValue(undefined);
     doProvider.pruneOrphanedMarkers.mockRejectedValueOnce(
       new DnsApiError("digitalocean", 429, "Rate limited"),
     );
 
-    const out = await releaseRecords("org_1", "example.com", ["example.com", "www.example.com"]);
+    const out = await releaseRecords("org_1", "example.com", null);
 
     expect(out).toEqual({ deleted: 2 });
     expect(doProvider.pruneOrphanedMarkers).toHaveBeenCalledTimes(2);
     expect(doProvider.pruneOrphanedMarkers).toHaveBeenCalledWith(
       expect.anything(),
       "example.com",
-      "www.example.com",
+      "_openship-challenge.example.com",
     );
   });
 
   it("is a no-op when no connected provider hosts the zone", async () => {
     provider.findZone.mockResolvedValue(null);
 
-    const out = await releaseRecords("org_1", "example.com", ["example.com"]);
+    const out = await releaseRecords("org_1", "example.com", null);
 
     expect(out).toEqual({ deleted: 0 });
     expect(provider.listRecords).not.toHaveBeenCalled();
@@ -708,6 +744,29 @@ describe("applying a reviewed project DNS plan", () => {
       desired[0],
       expect.any(String),
     );
+  });
+
+  it("checks the full hostname again under the credential lock before switching a server route", async () => {
+    const { inspectDnsRoute } = await import("@repo/platform/engine/modules/dns/route-review");
+    credentialRepo.findById.mockResolvedValue(row());
+    const previous = rec({ id: "web", type: "CNAME", name: host, content: "previous.example.net", comment: "" });
+    let all = [previous];
+    provider.listRecords.mockImplementation(async (_c, _z, filter) =>
+      filter?.type ? all.filter(record => record.type === filter.type) : all,
+    );
+    const prepare = async () => (await planRecords("org_1", host, desired, scope, "dns_1")).planId!;
+    const { replacement } = await inspectDnsRoute("org_1", "dns_1", host, "A");
+    expect(replacement).toHaveLength(64);
+    await expect(applyReviewedRecords("org_1", host, desired, scope, await prepare(), {})).rejects.toMatchObject({ code:"DNS_PLAN_STALE" });
+    const stale = await prepare();
+    all = [{ ...previous, content:"changed.example.net" }];
+    await expect(applyReviewedRecords("org_1", host, desired, scope, stale, {replacement})).rejects.toMatchObject({ code:"DNS_PLAN_STALE" });
+    expect(provider.replaceTrafficType).not.toHaveBeenCalled();
+    all = [previous];
+    const result = await applyReviewedRecords("org_1", host, desired, scope, await prepare(), {replacement});
+    expect(result.provisioned).toBe(true);
+    expect(provider.replaceTrafficType).toHaveBeenCalledExactlyOnceWith({apiToken:"cf-token"}, "zone_1", previous, desired[0]);
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
   });
 
   it("reports partial writes and stops if provider state changes mid-apply", async () => {
@@ -758,7 +817,7 @@ describe("applying a reviewed project DNS plan", () => {
       records: [],
     });
     expect(credentialRepo.markInvalid).toHaveBeenCalledTimes(
-      status === 401 || status === 403 ? 1 : 0,
+      status === 401 ? 1 : 0,
     );
     expect(provider.upsertRecord).not.toHaveBeenCalled();
   });

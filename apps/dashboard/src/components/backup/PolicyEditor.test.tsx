@@ -11,6 +11,9 @@ import { PolicyEditor } from "./PolicyEditor";
 
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ selfHosted: true, deployMode: "docker" }) }));
 vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
+vi.mock("@/lib/api/credentials", () => ({
+  credentialsApi: { providers: async () => ({ data: [] }), list: async () => ({ data: [] }) },
+}));
 vi.mock("@/lib/api/system", () => ({ systemApi: { listServerDestinations: async () => ({ servers: [] }) } }));
 
 const api = vi.hoisted(() => ({

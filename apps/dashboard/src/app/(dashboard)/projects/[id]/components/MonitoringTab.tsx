@@ -28,6 +28,7 @@ import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { usePlatform } from "@/context/PlatformContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { formatCount } from "@/components/monitoring/format";
+import { projectTrafficCapabilities } from "@repo/core";
 import { api } from "@/lib/api";
 import { endpoints } from "@/lib/api/endpoints";
 import {
@@ -84,15 +85,24 @@ export const MonitoringTab = () => {
    * it were the project's. Local state defaulting to All means the first thing you see is
    * everything, and narrowing is an explicit act.
    *
-   * The edge already keys its counters by host, and every analytics endpoint takes
-   * `?domain=`, so scoping is a query param — no new server work.
+   * Only host-based counters support narrowing. A distribution counts all
+   * aliases, including the provider URL, in one series.
    */
   const { t } = useI18n();
-  const [domainScope, setDomainScope] = useState<string | null>(null);
+  const [mock, setMock] = React.useState<MockVariant | null>(initialPreview);
+  const capabilities = projectTrafficCapabilities(mock ? {} : projectData);
+  const awsCompose = !mock && projectData.awsRelease?.kind === "compose";
+  const historySupported = !isDesktop || awsCompose;
+  const { scope, containerMetricsAvailable, detailedTraffic } = capabilities;
+  const [selectedDomain, setDomainScope] = useState<string | null>(null);
   const domains = useMemo<string[]>(() => {
+    if (scope !== "domain") return [];
+    if (projectData.access?.kind === "provider" && projectData.access.host) return [projectData.access.host];
     const list = (projectData?.domains ?? []) as Array<{ domain?: string }>;
     return Array.from(new Set(list.map((d) => d.domain?.trim()).filter((d): d is string => !!d)));
-  }, [projectData?.domains]);
+  }, [projectData?.domains, projectData.access, scope]);
+  const primaryAlias = scope !== "domain" && projectData.access?.kind === "custom" ? projectData.access.host : undefined;
+  const domainScope = scope === "zone" ? primaryAlias : selectedDomain && domains.includes(selectedDomain) ? selectedDomain : null;
   // Primary-first, so the live-stream cap (MAX_STREAMS) drops the least-used tail, not the
   // domain that matters most. Mirrors ServerLogs so the map's default All scope fans out
   // across every route instead of tailing only the primary — a busy secondary domain must
@@ -102,20 +112,12 @@ export const MonitoringTab = () => {
     [domains, domain],
   );
 
-  /**
-   * Fixture preview. Starts from the URL, but is also toggleable from the empty
-   * state — a query param is easy to lose to a navigation and easy to mistype, and
-   * "I can't see the populated layout" was the whole problem.
-   */
-  const [mock, setMock] = React.useState<MockVariant | null>(initialPreview);
-
   // Atomic fetches — own state, own loading, no context coupling. Backed by
   // module-level caches shared with OverviewTab, so both tabs make one request each.
   // Hooks always run — calling them conditionally would break the hook order. The
   // mock swaps their RESULTS, and passes `null` id so no request is made.
-  const detailedTraffic = Boolean(mock) || projectData.deployTarget !== "cloud";
-  const liveId = mock ? null : id;
-  const trafficId = projectData.id === id && projectData.activeDeploymentId ? liveId : null;
+  const liveId = mock || projectData.id !== id ? null : id;
+  const trafficId = scope !== "none" && projectData.activeDeploymentId ? liveId : null;
   const {
     data: liveAnalytics,
     isLoading: isLoadingAnalytics,
@@ -127,14 +129,14 @@ export const MonitoringTab = () => {
     isLoading: isLoadingGeo,
     error: geoError,
     isRefreshing: isRefreshingGeo,
-  } = useAnalyticsGeo(detailedTraffic ? trafficId : null, domainScope);
+  } = useAnalyticsGeo(detailedTraffic || primaryAlias ? trafficId : null, primaryAlias ?? domainScope);
   const {
     usage: liveUsage,
     isConnected,
     isConnecting,
     error: usageError,
     reconnect,
-  } = useProjectUsageStream(liveId);
+  } = useProjectUsageStream(containerMetricsAvailable ? liveId : null);
 
   /** Scope for the history read. Held here rather than in the view because it keys the
    *  fetch — the view raises changes through `onServiceKeyChange`. */
@@ -145,9 +147,9 @@ export const MonitoringTab = () => {
     error: historyError,
     isRefreshing: isRefreshingHistory,
   } = useProjectUsageHistory(
-    isDesktop ? null : liveId,
+    !historySupported || !containerMetricsAvailable ? null : liveId,
     serviceKey,
-    isDesktop ? undefined : USAGE_HISTORY_POLL_MS,
+    historySupported ? USAGE_HISTORY_POLL_MS : undefined,
   );
 
   /**
@@ -207,7 +209,8 @@ export const MonitoringTab = () => {
    */
   const fixture = useMemo(() => (mock ? MOCK_VARIANTS[mock]() : null), [mock]);
   const analytics = fixture ? fixture.analytics : liveAnalytics;
-  const geo = fixture ? fixture.geo : liveGeo;
+  const aliasTraffic = !!primaryAlias && liveGeo?.source === "cloudflare";
+  const geo = fixture ? fixture.geo : detailedTraffic || aliasTraffic ? liveGeo : null;
   const usage = fixture ? fixture.usage : liveUsage;
   const history = fixture ? fixture.history : liveHistory;
 
@@ -340,23 +343,25 @@ export const MonitoringTab = () => {
 
   return (
     <MonitoringView
-      detailedTraffic={detailedTraffic}
+      capabilities={capabilities}
+      awsCompose={awsCompose}
       analytics={analytics}
       isLoadingAnalytics={fixture ? false : isLoadingAnalytics}
       geo={geo}
+      aliasHostname={aliasTraffic ? primaryAlias : undefined}
       isLoadingGeo={fixture ? false : isLoadingGeo}
       history={history}
       isLoadingHistory={fixture ? false : isLoadingHistory}
       // Fixtures always show the populated layout; real data hides the chart on desktop
       // where nothing is ever sampled.
-      historySupported={fixture ? true : !isDesktop}
+      historySupported={!!fixture || historySupported}
       usage={usage}
       isUsageConnected={fixture ? true : isConnected}
       isUsageConnecting={fixture ? false : isConnecting}
       usageError={fixture ? null : usageError}
       onReconnectUsage={reconnect}
       analyticsError={fixture ? null : liveAnalyticsError}
-      geoError={fixture ? null : geoError}
+      geoError={!fixture && (detailedTraffic || aliasTraffic || scope === "zone") ? geoError : null}
       historyError={fixture ? null : historyError}
       isRefreshingData={
         !fixture && !!(

@@ -1,3 +1,4 @@
+import { cloudflareAccountTokensUrl, routingDnsSupportsApexCname } from "@repo/core";
 import { dnsApiToken } from "../types";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 /**
@@ -8,7 +9,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
  * zone-scoped.
  */
 
-import { cloudflareList, cloudflareRequest, CloudflareApiError } from "../../../lib/cloudflare-api";
+import { checkCloudflareZoneAccess, cloudflareList, cloudflareRequest, cloudflareTokenOwner, CloudflareApiError } from "../../../lib/cloudflare-api";
 import type {
   DnsProvider,
   DnsProviderCredentials,
@@ -22,6 +23,7 @@ import {
   DnsRecordConflictError,
   OPENSHIP_RECORD_COMMENT,
   isOpenshipManaged,
+  dnsRecordSnapshot,
   checkDnsRecordSnapshot,
   selectDnsRecord,
 } from "../types";
@@ -39,11 +41,6 @@ const PER_PAGE = 100;
  */
 const MAX_PAGES = 50;
 
-interface CfTokenVerifyResult {
-  id: string;
-  status: string;
-}
-
 interface CfZoneItem {
   account?: {id:string};
   id: string;
@@ -60,6 +57,7 @@ interface CfDnsRecordItem {
   ttl: number;
   proxied: boolean;
   priority?: number;
+  tags?: string[];
   comment?: string | null;
 }
 
@@ -91,19 +89,30 @@ function cloudflareZoneUrl(zone: DnsZone, section: string) {
 
 export async function listCloudflareZones(token: string) {
   const zones = await cloudflareList<CfZoneItem>(token, "/zones?status=active&order=name", 50);
-  return zones.map(({ id, name }) => ({ id, name }));
+  return zones.map(({ id, name, account }) => ({ id, name, ...(account?.id && { accountId: account.id }) }));
 }
 
 export const cloudflareDnsProvider: DnsProvider = {
   name: "cloudflare",
-  supportsApexCname: true,
+  tokenOwner(credentials) {
+    return cloudflareTokenOwner(dnsApiToken(credentials).trim());
+  },
+  async listZones(credentials) {
+    try { return await listCloudflareZones(dnsApiToken(credentials)); }
+    catch (error) {
+      if (error instanceof CloudflareApiError) throw new DnsApiError("cloudflare", error.providerStatus, error.message);
+      throw error;
+    }
+  },
+  supportsApexCname: routingDnsSupportsApexCname.cloudflare,
   supportsProxiedCname: true,
-  dnsUrl: zone => cloudflareZoneUrl(zone, "dns/records"),
-  rulesUrl: (zone, record) => record.proxied
-    ? cloudflareZoneUrl(zone, "rules/overview")
-    : undefined,
+  dnsUrl: (zone) => cloudflareZoneUrl(zone, "dns/records"),
+  rulesUrl: (zone, record) =>
+    record.proxied ? cloudflareZoneUrl(zone, "rules/overview") : undefined,
 
-  formatContent(type, content) { return type === "TXT" ? quotedDnsTxt(content) : content; },
+  formatContent(type, content) {
+    return type === "TXT" ? quotedDnsTxt(content) : content;
+  },
 
   descriptor: {
     name: "cloudflare",
@@ -111,7 +120,7 @@ export const cloudflareDnsProvider: DnsProvider = {
     description:
       "Openship writes your domain's DNS records for you, so a new custom domain verifies and gets its certificate without you leaving the page.",
     requiredScopes: ["Zone:Zone:Read", "Zone:DNS:Edit"],
-    tokenUrl: "https://dash.cloudflare.com/profile/api-tokens",
+    tokenUrl: cloudflareAccountTokensUrl(),
   },
 
   async preflight(credentials: DnsProviderCredentials) {
@@ -120,20 +129,13 @@ export const cloudflareDnsProvider: DnsProvider = {
     }
 
     try {
-      const result = await cfFetch<CfTokenVerifyResult>(
-        dnsApiToken(credentials),
-        "/user/tokens/verify",
-        { method: "GET" },
-      );
-      if (result.status === "active") {
-        return { ok: true, detail: "Cloudflare API token is active." };
-      }
-      return { ok: false, reason: `Cloudflare reports this token as "${result.status}".` };
+      await checkCloudflareZoneAccess(dnsApiToken(credentials));
+      return { ok: true, detail: "Cloudflare zone list is accessible." };
     } catch (err) {
       observeCaughtError(err, "platform/engine/modules/dns/providers/cloudflare.provider");
       const reason =
-        err instanceof DnsApiError && err.isAuthFailure
-          ? "Cloudflare rejected this token. Check it was copied in full and has Zone:Read + DNS:Edit."
+        err instanceof CloudflareApiError && err.providerStatus === 403
+          ? "Cloudflare denied permission to list zones with this connection."
           : err instanceof Error
             ? err.message
             : String(err);
@@ -141,20 +143,34 @@ export const cloudflareDnsProvider: DnsProvider = {
     }
   },
 
-  async findZone(credentials: DnsProviderCredentials, hostname: string): Promise<DnsZone | null> {
+  async findZone(credentials: DnsProviderCredentials, hostname: string, zoneId?: string): Promise<DnsZone | null> {
+    if (zoneId) {
+      if (!/^[a-z0-9_-]+$/i.test(zoneId)) return null;
+      const zone = await cfFetch<CfZoneItem>(dnsApiToken(credentials), `/zones/${encodeURIComponent(zoneId)}`);
+      if (zone.id !== zoneId || normalizeName(zone.name) !== normalizeName(hostname) ||
+          (credentials.accountId && credentials.accountId !== zone.account?.id)) return null;
+      return { id: zone.id, name: zone.name, status: zone.status, ...(zone.account?.id && { accountId: zone.account.id }) };
+    }
     for (const candidate of zoneCandidates(hostname)) {
       // Not caught: an auth failure or a rate limit must reach the caller. A
       // swallowed 429 here becomes "no provider manages this domain", which
       // reads as a configuration mistake the operator did not make.
       const zones = await cfFetch<CfZoneItem[]>(
         dnsApiToken(credentials),
-        `/zones?name=${encodeURIComponent(candidate)}&status=active${credentials.accountId?`&account.id=${encodeURIComponent(credentials.accountId)}`:""}`,
+        `/zones?name=${encodeURIComponent(candidate)}&status=active${credentials.accountId ? `&account.id=${encodeURIComponent(credentials.accountId)}` : ""}`,
         { method: "GET" },
       );
 
-      const zone = zones?.find(zone=>!credentials.accountId || zone.account?.id===credentials.accountId);
+      const zone = zones?.find(
+        (zone) => normalizeName(zone.name) === candidate && (!credentials.accountId || zone.account?.id === credentials.accountId),
+      );
       if (zone) {
-        return { id: zone.id, name: zone.name, status: zone.status, ...(zone.account?.id && { accountId: zone.account.id }) };
+        return {
+          id: zone.id,
+          name: zone.name,
+          status: zone.status,
+          ...(zone.account?.id && { accountId: zone.account.id }),
+        };
       }
     }
 
@@ -258,6 +274,35 @@ export const cloudflareDnsProvider: DnsProvider = {
     // Nothing was there, so this record IS ours — mark it, and only this branch
     // does, which is what makes the marker mean "Openship created this".
     return this.createRecord!(credentials, zoneId, input);
+  },
+
+  async replaceTrafficType(credentials, zoneId, previous, input) {
+    const token = dnsApiToken(credentials);
+    const path = `/zones/${encodeURIComponent(zoneId)}/dns_records`;
+    const raw = await cfFetch<CfDnsRecordItem>(
+      token,
+      `${path}/${encodeURIComponent(previous.id)}`,
+      { method: "GET" },
+    );
+    checkDnsRecordSnapshot([toRecord(raw)], dnsRecordSnapshot([previous]));
+    const batch = await cfFetch<{ posts: CfDnsRecordItem[] }>(token, `${path}/batch`, {
+      method: "POST",
+      body: JSON.stringify({
+        deletes: [{ id: previous.id }],
+        posts: [
+          {
+            name: input.name,
+            type: input.type,
+            content: input.content,
+            ttl: raw.ttl,
+            proxied: input.proxied ?? raw.proxied,
+            comment: raw.comment ?? "",
+            tags: raw.tags ?? [],
+          },
+        ],
+      }),
+    });
+    return toRecord(batch.posts[0]);
   },
 
   async createRecord(credentials, zoneId, input) {

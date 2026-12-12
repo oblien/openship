@@ -1,3 +1,5 @@
+import { DeliveryTopologySchema } from "./delivery-topology";
+import { HostingDomainsSchema, AttachHostingDomainInput, HostedAliasInput, DetachHostingDomainInput, ConfigureHostingDomainDnsInput, HostingDomainInput, HostingDomainDnsSchema } from "./hosting-domains";
 import { Type, type Static } from "@sinclair/typebox";
 import type { RouteRuleSpec } from "@repo/core";
 import { CreateDomainResultSchema } from "./domains";
@@ -103,7 +105,34 @@ export const RouteProtectionInputSchema = Type.Union([
 ]);
 export type RouteProtectionInput = Static<typeof RouteProtectionInputSchema>;
 
+const awsRoutes = Type.Array(Type.Object({
+  name: Type.String({ minLength: 1, maxLength: 255 }),
+  path: Type.String({ minLength: 1, maxLength: 126 }),
+  port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+  healthPath: Type.Optional(Type.String({ maxLength: 126 })),
+  hostnames: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 100 })),
+}, { additionalProperties: false }), { maxItems: 100 });
+
+export const UpdateAwsComposeRoutesInput = Type.Object({
+  deploymentId: ResourceIdSchema,
+  live: awsRoutes,
+  saved: awsRoutes,
+  routes: awsRoutes,
+  confirmPublicAccessChange: Type.Boolean(),
+  distributionRevision: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+}, { additionalProperties: false });
+export type UpdateAwsComposeRoutesInput = Static<typeof UpdateAwsComposeRoutesInput>;
+
 export const ProjectRoutingSchemas = {
+  updateAwsComposeRoutes: { action: "write", input: UpdateAwsComposeRoutesInput, output: Type.Object({ queued: Type.Boolean() }) },
+  getDeliveryTopology: { action: "read", output: DeliveryTopologySchema },
+  getHostingDomains: { action: "read", output: HostingDomainsSchema },
+  setHostingPrimaryDomain: { action: "write", input: HostedAliasInput, output: HostingDomainsSchema },
+  detachHostingDomain: { action: "write", input: DetachHostingDomainInput, output: HostingDomainsSchema },
+  attachHostingDomain: { action: "write", input: AttachHostingDomainInput, output: HostingDomainsSchema },
+  getHostingDomainDns: { action: "read", input: HostingDomainInput, output: HostingDomainDnsSchema },
+  retryHostingDomainVerification: { action: "write", input: HostingDomainInput, output: Type.Object({ queued: Type.Boolean() }) },
+  configureHostingDomainDns: { action: "write", input: ConfigureHostingDomainDnsInput, output: HostingDomainDnsSchema },
   getEdgePages: { action: "read", output: ProjectEdgePagesStatusSchema },
   updateEdgePages: { action: "write", input: UpdateProjectEdgePagesSchema, output: ProjectEdgePagesStatusSchema },
   listRouteProtection: { action: "read", output: Type.Array(RouteProtectionStatusSchema) },

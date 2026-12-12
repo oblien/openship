@@ -1,8 +1,8 @@
 import { eq, and, or, isNull, isNotNull, inArray, desc, sql, type SQL } from "drizzle-orm";
-import { DEFAULT_GIT_PROVIDER, type GitRepositoryRef, generateId, ForbiddenError, UnauthorizedError, ConflictError, ValidationError, inspectCommandEnvironment, manualBuildCaches } from "@repo/core";
+import { type EnvPhase, type EnvPhases, DEFAULT_GIT_PROVIDER, type GitRepositoryRef, generateId, ForbiddenError, UnauthorizedError, ConflictError, ValidationError, inspectCommandEnvironment, manualBuildCaches } from "@repo/core";
 import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
-import { project, projectGroup, envVar, deployment, service, domain } from "../schema";
+import { project, projectGroup, envVar, deployment, service, domain, credential } from "../schema";
 import { member } from "../schema/organization";
 // Cloning a project writes its group and service rows in the same transaction, so this repo
 // needs both insert types. Imported from their own repos (where they are already declared)
@@ -24,8 +24,9 @@ export type EnvVar = typeof envVar.$inferSelect;
 export type NewEnvVar = typeof envVar.$inferInsert;
 
 type EnvScopeEdit = {
+  envPhases?: EnvPhases;
   serviceId?: string | null;
-  upserts: { key: string; value: string; isSecret?: boolean }[];
+  upserts: { key: string; value: string; isSecret?: boolean; externalSecret?: EnvVar["externalSecret"] }[];
   deletes: string[];
 };
 
@@ -131,13 +132,14 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       if (validate) validate(await environmentSnapshot(tx, projectId, environment));
       for (const edit of edits) {
         const affectedKeys = [...new Set([...edit.deletes, ...edit.upserts.map((row) => row.key)])];
-        if (!affectedKeys.length) continue;
-        await tx.delete(envVar).where(
-          and(
-            ...envVarScope(projectId, environment, edit.serviceId ?? null),
-            inArray(envVar.key, affectedKeys),
-          ),
-        );
+        const scope = envVarScope(projectId, environment, edit.serviceId ?? null);
+        const phaseEdits = new Map(Object.entries(edit.envPhases ?? {}));
+        const previous = edit.upserts.length ? await tx.select({ key: envVar.key, phase: envVar.phase })
+          .from(envVar).where(and(...scope, inArray(envVar.key, edit.upserts.map(row => row.key)))) : [];
+        const previousPhases = new Map(previous.map(row => [row.key, row.phase]));
+        if (affectedKeys.length) {
+          await tx.delete(envVar).where(and(...scope, inArray(envVar.key, affectedKeys)));
+        }
         if (edit.upserts.length) {
           await tx.insert(envVar).values(edit.upserts.map((row) => ({
             id: generateId("env"),
@@ -146,8 +148,17 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
             serviceId: edit.serviceId ?? null,
             key: row.key,
             value: row.value,
+            phase: phaseEdits.get(row.key) ?? previousPhases.get(row.key) ?? "both",
             isSecret: row.isSecret ?? false,
+            externalSecret: row.externalSecret,
           })));
+          for (const row of edit.upserts) phaseEdits.delete(row.key);
+        }
+        for (const [key, phase] of phaseEdits) {
+          const changed = await tx.update(envVar).set({ phase, updatedAt: new Date() })
+            .where(and(...scope, eq(envVar.key, key), isNull(envVar.externalSecret)))
+            .returning();
+          if (!changed.length) throw new ValidationError(`Cannot change the deployment phase for "${key}"`);
         }
       }
     });
@@ -320,6 +331,40 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         page,
         perPage,
       };
+    },
+
+    /** Teardown needs both the project and its credential, including after a partial release. */
+    async hasHostedDestinations(organizationId: string): Promise<boolean> {
+      const rows = await db.select({ id: project.id }).from(project).where(and(
+        eq(project.organizationId, organizationId),
+        isNull(project.deletedAt),
+        or(isNotNull(project.awsRelease), isNotNull(project.cloudflareRelease)),
+      )).limit(1);
+      return rows.length > 0;
+    },
+
+    /** Each application owns its account binding. A deployment attempt distinguishes it from a draft. */
+    listHostedBindings(organizationId: string, credentialProvider: string, credentialId?: string) {
+      const binding = credentialProvider === "cloudflare" ? project.cloudflareCredentialId : project.awsCredentialId;
+      const destination = credentialProvider === "cloudflare" ? project.cloudflareRelease : project.awsRelease;
+      return db
+        .select({ id: project.id, name: project.name, destination })
+        .from(project)
+        .innerJoin(credential, and(
+          eq(credential.id, binding),
+          eq(credential.organizationId, project.organizationId),
+        ))
+        .where(and(
+          eq(project.organizationId, organizationId),
+          isNull(project.deletedAt),
+          eq(credential.provider, credentialProvider),
+          credentialId ? eq(binding, credentialId) : undefined,
+          sql`exists (select 1 from ${deployment}
+            where ${deployment.projectId} = ${project.id} and ${deployment.organizationId} = ${project.organizationId}
+              and (coalesce(${deployment.meta}->'awsRelease', ${deployment.meta}->'cloudflareRelease')->>'credentialId' = ${binding}
+                or ${deployment.id} = ${project.activeDeploymentId}))`,
+        ))
+        .orderBy(project.name, project.id);
     },
 
     /**
@@ -506,6 +551,8 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       /** `sourceServiceId: null` = a project-level var; otherwise it follows that service. */
       envVars: Array<{
         sourceServiceId: string | null;
+        phase?: EnvPhase;
+        externalSecret?: EnvVar["externalSecret"];
         key: string;
         value: string;
         environment: string;
@@ -556,6 +603,8 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
                 projectId,
                 serviceId,
                 environment: v.environment,
+                externalSecret: v.externalSecret,
+                phase: v.phase,
                 key: v.key,
                 value: v.value,
                 isSecret: v.isSecret ?? false,
@@ -717,7 +766,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         .update(project)
         .set({
           deletionInProgress: false,
-          lifecycleOperation: null,
+          lifecycleOperation: sql`case when ${project.lifecycleOperation}->>'kind' = 'delete' then null else ${project.lifecycleOperation} end`,
           cloudPromotion: sql`${project.cloudPromotion} - 'cleanupInProgress'`,
           updatedAt: new Date(),
         })
@@ -725,10 +774,17 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
     },
 
     /** Workers have quiesced. Fence configuration before reading cleanup manifests. */
-    async beginDeletionCleanup(id: string): Promise<boolean> {
+    async beginDeletionCleanup(id: string, progress?: string): Promise<boolean> {
       const rows = await db
         .update(project)
-        .set({ lifecycleOperation: { kind: "delete", status: "running" }, updatedAt: new Date() })
+        .set({
+          lifecycleOperation: {
+            kind: "delete", status: "running",
+            checkedAt: new Date().toISOString(),
+            ...(progress && { progress }),
+          },
+          updatedAt: new Date(),
+        })
         .where(
           and(eq(project.id, id), eq(project.deletionInProgress, true), isNull(project.deletedAt)),
         )
@@ -880,6 +936,14 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       });
     },
 
+    /** Names and references only, including plain overrides that shadow a shared reference. */
+    async listEnvironmentKeys(projectId: string, environment: string) {
+      return db.query.envVar.findMany({
+        where: and(...envVarScope(projectId, environment)),
+        columns: { key: true, serviceId: true, externalSecret: true },
+      });
+    },
+
     /** Lookup a single env var by id — needed by permission.resolveResourceOrg. */
     async findEnvVarById(id: string) {
       return db.query.envVar.findFirst({ where: eq(envVar.id, id) });
@@ -912,7 +976,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
     async bulkSetEnvVars(
       projectId: string,
       environment: string,
-      vars: { key: string; value: string; isSecret?: boolean }[],
+      vars: { key: string; value: string; isSecret?: boolean; phase?: EnvPhase; externalSecret?: EnvVar["externalSecret"] }[],
       serviceId?: string | null,
     ) {
       await db.transaction(async (tx) => {
@@ -932,6 +996,8 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
             key: v.key,
             value: v.value,
             isSecret: v.isSecret ?? false,
+            phase: v.phase,
+            externalSecret: v.externalSecret,
           })),
         );
       });
@@ -950,16 +1016,17 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       upserts: { key: string; value: string; isSecret?: boolean }[],
       deletes: string[],
       serviceId?: string | null,
+      envPhases?: EnvPhases,
     ) {
-      if (!upserts.length && !deletes.length) return;
-      return mergeEnvVarScopes(projectId, environment, [{ serviceId, upserts, deletes }]);
+      if (!upserts.length && !deletes.length && !Object.keys(envPhases ?? {}).length) return;
+      return mergeEnvVarScopes(projectId, environment, [{ serviceId, upserts, deletes, envPhases }]);
     },
 
     /** Apply catalog defaults without shadowing credentials or settings already saved for this project or service. */
     async fillMissingEnvVars(
       projectId: string,
       environment: string,
-      defaults: { serviceId: string; key: string; value: string; isSecret: boolean }[],
+      defaults: { serviceId?: string; key: string; value: string; isSecret: boolean; phase?: EnvPhase }[],
     ) {
       if (!defaults.length) return [];
       return withProjectConfigurationWrite(db, eq(project.id, projectId), async tx => {
@@ -967,7 +1034,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
           .where(and(...envVarScope(projectId, environment), inArray(envVar.key, defaults.map(row => row.key))));
         const existing = new Set(rows.map(row => (row.serviceId ?? "") + ":" + row.key));
         const missing = defaults.filter(({ serviceId, key }) => {
-          const scopedKey = serviceId + ":" + key;
+          const scopedKey = (serviceId ?? "") + ":" + key;
           if (existing.has(":" + key) || existing.has(scopedKey)) return false;
           existing.add(scopedKey);
           return true;
@@ -1168,13 +1235,14 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       projectId: string,
       environment: string,
       serviceId?: string | null,
+      phase?: Exclude<EnvPhase, "both">,
     ): Promise<Record<string, string>> {
       const rows = await db.query.envVar.findMany({
         where: and(...envVarScope(projectId, environment, serviceId)),
       });
       const map: Record<string, string> = {};
       for (const row of rows) {
-        map[row.key] = row.value;
+        if (!row.externalSecret && (!phase || row.phase === "both" || row.phase === phase)) map[row.key] = row.value;
       }
       return map;
     },

@@ -1,4 +1,4 @@
-import { connectionAuthorizationLifetime, type ConnectionOAuthProvider } from "@repo/core";
+import { connectionAuthorizationLifetime, isRoutingDnsProvider, type ConnectionOAuthProvider } from "@repo/core";
 import { credentialsApi } from "./api/credentials";
 import { connectionResultType, openConnectionResultChannel } from "./connection-popup";
 import { openAuthWindow, type AuthWindowHandle } from "@/utils/authWindow";
@@ -64,6 +64,7 @@ export async function authorizeConnection(
   signal: AbortSignal,
   expiredMessage: string,
   setup?: "new",
+  dnsAccess?: "manage",
 ) {
   const desktop = window.desktop?.isDesktop;
   const onDesktopReturn = window.desktop?.onConnectionCallback;
@@ -78,6 +79,7 @@ export async function authorizeConnection(
       provider,
       name,
       setup,
+      ...(dnsAccess && { dnsAccess }),
       ...(desktop && { desktop: true }),
     });
     signal.throwIfAborted();
@@ -95,9 +97,8 @@ export async function authorizeConnection(
       return (await credentialsApi.completeAuthorization({ state: grant.state, code: result.code }))
         .data;
 
-    // Cloudflare always returns the credential ID. Older callback pages for existing
-    // providers may still send only a completion signal during a rolling upgrade.
-    if (provider === "cloudflare" && !result.credentialId)
+    // Never resolve a specific VM or DNS grant by a display name.
+    if ((provider === "oblien" || isRoutingDnsProvider(provider)) && !result.credentialId)
       throw new Error("Connection incomplete. Try again.");
     const { data } = await credentialsApi.list();
     const row = data.find(

@@ -43,7 +43,7 @@ interface ProjectInfoData {
 export interface AnalyticsSummaryResponse {
   totalRequests: number;
   /** Non-static ("page") requests — NOT people. Five views from one browser = 5. */
-  pageRequests: number;
+  pageRequests: number | null;
   /**
    * Genuinely distinct visitors, or null when this source can't tell.
    *
@@ -55,7 +55,7 @@ export interface AnalyticsSummaryResponse {
   uniqueVisitors: number | null;
   bandwidthIn: number;
   bandwidthOut: number;
-  avgResponseTimeMs: number;
+  avgResponseTimeMs: number | null;
   lastUpdated: string | null;
 }
 
@@ -63,10 +63,10 @@ export interface AnalyticsPeriodResponse {
   from: string;
   to: string;
   requests: number;
-  uniqueVisitors: number;
+  uniqueVisitors: number | null;
   bandwidthIn: number;
   bandwidthOut: number;
-  avgResponseTimeMs: number;
+  avgResponseTimeMs: number | null;
 }
 
 /** /analytics/geo — the daily rollup behind the country map and top-paths list. */
@@ -90,7 +90,9 @@ export interface AnalyticsGeoResponse {
   geoAvailable: boolean;
   /** Visitor count may understate (edge visitor zone under eviction pressure). */
   approximate: boolean;
-  source: "self-hosted" | "cloud" | "none";
+  source: "self-hosted" | "cloud" | "cloudflare" | "none";
+  /** Provider-reported visits for one proxied host, including return visits. */
+  visits?: number;
   /**
    * Whether per-path aggregation is switched on for this project.
    *
@@ -132,30 +134,21 @@ export interface AnalyticsData {
   domain: string;
   summary: {
     totalRequests: number;
-    /**
-     * @deprecated Never was unique IPs — it's the non-static request count, which
-     * `pageRequests` now names correctly. Kept only so OverviewTab's existing card
-     * keeps rendering; new surfaces should read `pageRequests` (page views) or
-     * `uniqueVisitors` / `useAnalyticsGeo().visitors` (people).
-     */
-    uniqueIPs: number;
-    /** Non-static ("page") requests. Honest name for the old `uniqueIPs`. */
-    pageRequests: number;
+    /** Non-static requests, or null if the source only counts total traffic. */
+    pageRequests: number | null;
+    pageRequestsPercentage: string | null;
     /** Real distinct visitors when the source dedups, else null — see the response
      *  type. `useAnalyticsGeo().visitors` is the self-hosted answer. */
     uniqueVisitors: number | null;
-    uniqueRequests: number;
-    totalIPs: number;
-    uniqueIPsPercentage: string;
     firstRequest: string;
     lastRequest: string;
     timeRangeHours: number;
     avgRequestsPerHour: number;
   };
   performance: {
-    avgResponseTime: number;
-    avgResponseTimeMs: number;
-    totalResponseTime: number;
+    avgResponseTime: number | null;
+    avgResponseTimeMs: number | null;
+    totalResponseTime: number | null;
     minResponseTime: string;
     maxResponseTime: string;
   };
@@ -535,8 +528,8 @@ async function fetchUsageHistory(key: string): Promise<UsageHistoryResponse> {
  * To force a refetch (e.g. after a mutation), call
  * `invalidateProjectCaches(id)` and the next mount of this hook will refetch.
  */
-export function useProjectInfo(id: string | null | undefined) {
-  const state = useEndpoint(id, infoCache, fetchProjectInfo);
+export function useProjectInfo(id: string | null | undefined, pollMs = 0) {
+  const state = useEndpoint(id, infoCache, fetchProjectInfo, id, pollMs);
   // When the project has been deleted (404 → sentinel), keep `isLoading`
   // true for consumers. The redirect lands within a tick — pretending
   // we're still loading keeps the page skeleton on screen instead of
@@ -642,23 +635,15 @@ export function mapAnalyticsData(
     1,
     Math.ceil((new Date(lastRequest).getTime() - new Date(firstRequest).getTime()) / 3_600_000),
   );
-  // Legacy `uniqueIPs` = page requests, which is what it always actually was.
-  // Preserved (rather than switched to the real visitor count) so OverviewTab's
-  // existing card keeps showing the same number it always showed instead of
-  // silently changing meaning; only its LABEL was ever wrong.
-  const pageRequests = summary.pageRequests ?? 0;
-  const totalRequests = summary.totalRequests;
+  const { pageRequests, totalRequests } = summary;
   return {
     success: true,
     domain,
     summary: {
       totalRequests,
-      uniqueIPs: pageRequests,
       pageRequests,
       uniqueVisitors: summary.uniqueVisitors ?? null,
-      uniqueRequests: totalRequests,
-      totalIPs: totalRequests,
-      uniqueIPsPercentage:
+      pageRequestsPercentage: pageRequests == null ? null :
         totalRequests > 0 ? ((pageRequests / totalRequests) * 100).toFixed(1) : "0.0",
       firstRequest,
       lastRequest,
@@ -666,11 +651,11 @@ export function mapAnalyticsData(
       avgRequestsPerHour: Math.round(totalRequests / timeRangeHours),
     },
     performance: {
-      avgResponseTime: summary.avgResponseTimeMs / 1000,
+      avgResponseTime: summary.avgResponseTimeMs === null ? null : summary.avgResponseTimeMs / 1000,
       avgResponseTimeMs: summary.avgResponseTimeMs,
-      totalResponseTime: summary.avgResponseTimeMs * totalRequests,
-      minResponseTime: `${summary.avgResponseTimeMs.toFixed(0)}ms`,
-      maxResponseTime: `${summary.avgResponseTimeMs.toFixed(0)}ms`,
+      totalResponseTime: summary.avgResponseTimeMs === null ? null : summary.avgResponseTimeMs * totalRequests,
+      minResponseTime: summary.avgResponseTimeMs === null ? "—" : `${summary.avgResponseTimeMs.toFixed(0)}ms`,
+      maxResponseTime: summary.avgResponseTimeMs === null ? "—" : `${summary.avgResponseTimeMs.toFixed(0)}ms`,
     },
     bandwidth: {
       totalIn: summary.bandwidthIn,

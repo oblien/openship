@@ -1,6 +1,27 @@
 import { expect, it, vi } from "vitest";
 import { createSessionManager } from "../src/deployments/session-manager";
 
+it("resumes the publishing clock from the checkpoint and replays independent command measurements", () => {
+  const manager = createSessionManager();
+  try {
+    manager.createSession("attempt", "project", [
+      { timestamp: new Date(1000).toISOString(), message: "Build", level: "info", seq: 40,
+        phaseTiming: { phase: "buildCommand", durationMs: 700 } },
+      { timestamp: new Date(2000).toISOString(), message: "Publishing", level: "info", seq: 41,
+        step: "deploy", stepStatus: "running" },
+    ]);
+    const live = vi.fn((_type: string, _data: string) => true);
+    manager.subscribe("attempt", live, 41);
+    expect(live.mock.calls.some(([event]) => event === "log")).toBe(false);
+    manager.appendLog("attempt", { timestamp: new Date(8000).toISOString(), message: "Resuming",
+      level: "info", step: "deploy", stepStatus: "running" });
+    manager.appendLog("attempt", { timestamp: new Date(12000).toISOString(), message: "Published",
+      level: "info", step: "deploy", stepStatus: "completed" });
+    expect(JSON.parse(live.mock.calls.at(-1)![1]).phaseDurations).toEqual({ buildCommand: 700, deploy: 10000 });
+    expect(manager.getSession("attempt")?.logs.at(-1)?.seq).toBe(43);
+  } finally { manager.close(); }
+});
+
 it("replays live verification after log trimming without emitting terminal success", () => {
   const manager = createSessionManager();
   try {

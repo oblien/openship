@@ -21,7 +21,7 @@ function decodeRepositorySlug(slug: string) {
     if (decoded.startsWith("repo:v2:")) {
       const value = JSON.parse(decoded.slice("repo:v2:".length));
       const definition = gitProviderDefinition(value.provider);
-      if (!definition || typeof value.owner !== "string" || typeof value.repo !== "string") return null;
+      if (!definition?.webBaseUrl || typeof value.owner !== "string" || typeof value.repo !== "string") return null;
       const source = parseRepository(`${definition.webBaseUrl}/${value.owner}/${value.repo}`);
       return encodeRepoSlug(source.owner, source.repo, source.provider) === slug ? source : null;
     }

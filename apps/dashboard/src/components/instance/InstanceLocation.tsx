@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
+import { FormSkeleton, SkeletonList } from "@/components/ui/Skeleton";
 import { Icon, type IconName } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -214,7 +215,7 @@ export function InstanceLocation({
         )}
       </section>
     ) : error ? null : (
-      <div className="rounded-2xl bg-card p-5 text-sm text-muted-foreground">{copy.loading}</div>
+      <FormSkeleton label={copy.loading} className="rounded-2xl bg-card p-5" />
     );
   const remote = ["retired", "connected"].includes(state.role) && !!state.connection;
   const retiredServer = !state.desktop && state.role === "retired";
@@ -692,9 +693,7 @@ export function InstanceMoveDialog({
               </>
             )}
             {action === "return" && remoteHosts === null && !error && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {copy.loading}
-              </p>
+              <SkeletonList label={copy.loading} count={2} />
             )}
             {(action === "move" ||
               action === "send" ||

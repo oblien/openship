@@ -1,4 +1,11 @@
 {
+  "setup": {
+    "title": "إعداد النشر",
+    "guided": "خطوة بخطوة",
+    "full": "النموذج الكامل",
+    "configuration": "الإعداد",
+    "review": "مراجعة"
+  },
   "page": {
     "projectNameLabel": "اسم المشروع",
     "projectNameHint": "معرّف فريد لعملية النشر الخاصة بك",
@@ -165,6 +172,19 @@
     "gitForwardDescPost": " المحلية لديك — دون بناء ورفع. لا يُخزَّن أي شيء على الخادم.",
     "options": {
       "serverViaSsh": "انشر إلى خادمك البعيد عبر SSH.",
+      "serverHosting": "تشغيل التطبيق على خادم نشر",
+      "awsStaticHosting": "استضافة ثابتة على S3 وCloudFront",
+      "cloudflareNext": "يُبنى مشروع Next.js باستخدام vinext (تجريبي) في نسخة مؤقتة. تستمر مشاريع OpenNext الحالية في استخدام OpenNext.",
+      "cloudflareBuild": "ينشئ OpenShip مشروعك في Docker على هذا المضيف وينشره على Cloudflare Workers.",
+      "awsNodeHosting": "تشغيل Node.js 24 على Lambda دون إدارة خوادم",
+      "buildMachine": "آلة البناء",
+      "startupFile": "ملف بدء التشغيل",
+      "startupAutomatic": "تلقائي",
+      "buildCache": "ذاكرة التخزين المؤقت للبناء",
+      "buildCacheHelp": "إعادة استخدام تنزيلات الحزم وملفات المترجم بين عمليات البناء لهذا الفرع.",
+      "pageCache": "تخزين HTML العام مؤقتًا",
+      "pageCacheHelp": "يمكن لـ CloudFront إعادة استخدام HTML للزوار دون جلسة لمدة تصل إلى 60 ثانية إذا أرسل التطبيق s-maxage. وقد تستغرق تغييرات المصدر هذه المدة لتظهر.",
+      "startupFileHelp": "اترك الحقل فارغًا للكشف التلقائي. لاختيار ملف محدد، أدخل مساره من جذر المشروع إلى ملف JavaScript الذي يشغّل الخادم.",
       "servers": "الخوادم",
       "serversCount": "اختر من بين {count} خوادم مُهيّأة.",
       "cloud": "OpenShip Cloud",

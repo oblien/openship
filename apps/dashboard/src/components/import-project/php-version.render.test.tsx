@@ -277,3 +277,11 @@ it("allows saved overrides to be removed on an unsupported target", async () => 
   await act(async () => clear.click());
   expect(h.updateConfig).toHaveBeenCalledWith({ runtimeVersion: null, runtimeImage: null });
 });
+
+it.each(["simple", "advanced"] as const)("omits Docker image settings on AWS in %s mode", async (mode) => {
+  Object.assign(h.config, { deployTarget: "aws", framework: "node", runtimeImage: "custom/runtime:1" });
+  await act(async () => root.render(<BuildSettings buildConfig={h.config} mode={mode} />));
+  expect(host.textContent).not.toContain(baseDictionary.importProject.buildSettings.runtimeImageLabel);
+  expect(host.textContent).not.toContain(baseDictionary.importProject.buildSettings.buildImageLabel);
+  expect(host.textContent).not.toContain("custom/runtime:1");
+});

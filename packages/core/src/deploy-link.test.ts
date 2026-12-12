@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gitRepositoryLink } from "./git-providers";
+import { gitRepositoryLink, gitRepositoryUrl, parseGitRepositoryReference, parseGitRepositoryUrl } from "./git-providers";
 import {
   deployInstallCommand,
   deployLinkHref,
@@ -163,6 +163,28 @@ describe("public deployment intent", () => {
 
 
 describe("provider UI links", () => {
+  it("keeps Gitea instance URLs scoped to an explicit provider selection", () => {
+    const owner = "git.example.org/acme";
+    const url = "https://git.example.org/acme/app";
+    expect(gitRepositoryUrl("gitea", owner, "app")).toBe(url + ".git");
+    expect(gitRepositoryLink("gitea", owner, "app", "123")).toBe(url + "/commit/123");
+    expect(parseGitRepositoryReference(url + ".git", "gitea")).toEqual({
+      owner, repo: "app", url, provider: "gitea",
+    });
+    expect(parseGitRepositoryUrl(url)).toBeNull();
+    expect(() => parseDeploySource({ repo: url })).toThrow();
+    expect(() => parseDeploySource({ repo: encodeRepoSlug(owner, "app", "gitea") })).toThrow();
+    expect(encodeRepoSlug(owner, "app", "gitea")).not.toBe(encodeRepoSlug("other.example.org/acme", "app", "gitea"));
+  });
+
+  it.each([
+    "git.example.org/team/user/app", "git.example.org/../app", "user@git.example.org/team/app",
+    "git.example.org/team/%2F", "git.example.org/team/app?redirect=x", "http://git.example.org/team/app",
+    "git.example.org:8080/team/app", "github.com/team/app", "gitlab.com/team/app",
+  ])("rejects an ambiguous or unsafe Gitea reference %s", (value) => {
+    expect(parseGitRepositoryReference(value, "gitea")).toBeNull();
+  });
+
   it("keeps legacy links and encodes revisions without falling back for an unknown provider", () => {
     expect(gitRepositoryLink(undefined, "acme", "app")).toBe("https://github.com/acme/app");
     expect(gitRepositoryLink("github", "acme", "app", "feature/x")).toBe("https://github.com/acme/app/commit/feature%2Fx");

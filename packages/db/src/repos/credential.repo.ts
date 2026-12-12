@@ -1,13 +1,13 @@
-import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
-import { credential } from "../schema";
+import { credential, project } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type Credential = typeof credential.$inferSelect;
 export type NewCredential = typeof credential.$inferInsert;
-type VerificationVerdict = { ok: boolean; reason?: string };
+type VerificationVerdict = { ok: boolean; reason?: string; email?: string };
 
 // ─── Repository ──────────────────────────────────────────────────────────────
 
@@ -30,13 +30,14 @@ export function createCredentialRepo(db: Database) {
     id: string,
     verdict: VerificationVerdict,
     snapshot?: SQL,
+    publicFields?: Credential["publicFields"],
   ): Promise<void> {
     const now = new Date();
     await db
       .update(credential)
       .set(
         verdict.ok
-          ? { status: "active", lastVerifiedAt: now, lastError: null, updatedAt: now }
+          ? { status: "active", lastVerifiedAt: now, lastError: null, updatedAt: now, publicFields }
           : {
               status: "invalid",
               lastError: (verdict.reason ?? "Rejected by the provider.").slice(0, 500),
@@ -163,7 +164,14 @@ export function createCredentialRepo(db: Database) {
           eq(credential.secretsEnc, expected.secretsEnc),
           eq(credential.status, expected.status),
         ),
+        verdict.email ? { ...expected.publicFields, email: verdict.email } : undefined,
       );
+    },
+
+    async usedByManagedRelease(organizationId: string, credentialId: string): Promise<boolean> {
+      const rows = await db.select({ id: project.id }).from(project)
+        .where(and(eq(project.organizationId, organizationId), or(eq(project.awsCredentialId, credentialId), eq(project.cloudflareCredentialId, credentialId)))).limit(1);
+      return rows.length > 0;
     },
 
     async remove(organizationId: string, id: string): Promise<void> {

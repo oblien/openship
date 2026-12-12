@@ -50,16 +50,26 @@ it("upgrades an OAuth-provider database with both advisory migrations and retain
       await copyFile(join(migrations, `${entry.tag}.sql`), join(prefix, `${entry.tag}.sql`));
     await migrate(orm, { migrationsFolder: prefix });
     await db.exec(`
+      ALTER TABLE advisory_feed DROP COLUMN authentication_rejected;
+      INSERT INTO advisory_feed (id, revision, etag) VALUES ('security:v2', 8, 'saved-etag');
       INSERT INTO organization (id, name) VALUES ('existing', 'Existing workspace');
       INSERT INTO oauth_client (id, client_id, disabled, redirect_uris)
         VALUES ('client', 'existing-client', true, ARRAY['https://client.example/callback']);
     `);
     await migrate(orm, { migrationsFolder: migrations });
+    const cachedFeed = "SELECT revision::int, etag, authentication_rejected FROM advisory_feed";
+    expect((await db.query(cachedFeed)).rows).toEqual([
+      { revision: 8, etag: "saved-etag", authentication_rejected: false },
+    ]);
     expect(
       (await db.query("SELECT security_advisory_checks_enabled FROM organization")).rows,
     ).toEqual([{ security_advisory_checks_enabled: true }]);
     await db.exec("UPDATE organization SET security_advisory_checks_enabled = false");
+    await db.exec("UPDATE advisory_feed SET authentication_rejected = true");
     await migrate(orm, { migrationsFolder: migrations });
+    expect((await db.query(cachedFeed)).rows).toEqual([
+      { revision: 8, etag: "saved-etag", authentication_rejected: true },
+    ]);
     expect(
       (await db.query("SELECT security_advisory_checks_enabled FROM organization")).rows,
     ).toEqual([{ security_advisory_checks_enabled: false }]);

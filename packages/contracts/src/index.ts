@@ -28,6 +28,7 @@ export * from "./project-local";
 export * from "./service-inputs";
 export * from "./environment-scope";
 export * from "./env-reveal";
+export * from "./external-secrets";
 export * from "./exec";
 export * from "./services";
 export * from "./domain-inputs";
@@ -135,3 +136,8 @@ export type { GitRepositorySummary, GitRepositoryInfo } from "./git-types";
 export * from "./git";
 
 export * from "./managed-mail";
+export * from "./compute-destinations";
+export * from "./providers";
+export * from "./provider-billing";
+export * from "./hosting-domains";
+export * from "./delivery-topology";

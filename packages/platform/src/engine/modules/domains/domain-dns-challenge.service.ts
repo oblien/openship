@@ -1,3 +1,4 @@
+import { prepareOrganizationDnsOrder } from "./dns-certificate-order";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Resolver } from "node:dns/promises";
 import {
@@ -254,19 +255,7 @@ async function runDnsChallenge(
         return withDomainDnsCertificateProvider(
           domain.hostname,
           domain.projectId!,
-          async (provider) => {
-            const account = await repository.account(
-              ctx.organizationId,
-              provider.directoryUrl,
-              encryptSecretField(await provider.createAccountKey())!,
-            );
-            await assertOwned();
-            const result = await provider.prepare(
-              domain.hostname,
-              decryptSecretField(account.keyEnc)!,
-            );
-            return { result, accountId: account.id };
-          },
+          provider => prepareOrganizationDnsOrder(ctx.organizationId, domain.hostname, provider, assertOwned),
         );
       });
       await assertOwned();

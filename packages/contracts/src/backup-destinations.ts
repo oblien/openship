@@ -1,5 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
-import type { ConnectivityCode } from "@repo/core";
+import { CLOUD_BACKUP_PROVIDERS, type ConnectivityCode } from "@repo/core";
 import type { ResourceOperationSchema, ResourceOperations, ScopedOperations } from "./resource-operations";
 import { ListBackupRunsSchema, BackupRunStatusSchema } from "./backups";
 
@@ -17,7 +17,13 @@ const mutableFields = {
 export const BackupDestinationKindSchema = Type.Union([
   Type.Literal("s3_compatible"), Type.Literal("sftp"), Type.Literal("openship_server"), Type.Literal("local"), Type.Literal("http_upload"),
 ]);
+export const ManagedBackupBindingSchema = Type.Object({
+  provider: Type.Union(CLOUD_BACKUP_PROVIDERS.map(provider => Type.Literal(provider))),
+  credentialId: Type.String({ minLength: 1, maxLength: 128 }),
+}, { additionalProperties: false });
+export type ManagedBackupBinding = Static<typeof ManagedBackupBindingSchema>;
 export const CreateBackupDestinationSchema = Type.Object({
+  managed: Type.Optional(ManagedBackupBindingSchema),
   ...mutableFields, name: Type.String({ minLength: 1, maxLength: 80 }), kind: BackupDestinationKindSchema,
 });
 export const UpdateBackupDestinationSchema = Type.Object(mutableFields);
@@ -45,6 +51,7 @@ export type BackupDestinationStats = Static<typeof BackupDestinationStatsSchema>
 /** Public destination presentation contains credential-presence flags only. */
 export const BackupDestinationSchema = Type.Object({
   id: Type.String(), name: Type.String(), kind: Type.String(),
+  managed: Type.Optional(ManagedBackupBindingSchema),
   endpoint: nullableString, region: nullableString, bucket: nullableString, pathPrefix: nullableString,
   sshHost: nullableString, sshPort: nullableNumber, sshUser: nullableString, serverId: nullableString,
   hasAccessKeyId: Type.Boolean(), hasSecretAccessKey: Type.Boolean(), hasSftpPassword: Type.Boolean(), hasSftpPrivateKey: Type.Boolean(), hasSftpKeyPassphrase: Type.Boolean(),

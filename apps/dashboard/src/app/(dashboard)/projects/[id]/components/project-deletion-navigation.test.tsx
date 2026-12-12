@@ -35,6 +35,7 @@ vi.mock("@/hooks/useProjectEndpoints", () => ({
 }));
 vi.mock("@/lib/sidebar-nav-counts", () => ({ invalidateSidebarNavCounts: h.sidebar }));
 vi.mock("next/navigation", () => ({
+  usePathname: () => null,
   useRouter: () => ({ replace: h.replace, push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -361,6 +362,29 @@ it("keeps an unconfirmed deletion pending after connection loss and reconciles w
   h.info.mockResolvedValue({ project: { id: "project-a", deletionInProgress: true, lifecycleOperation: { kind: "delete", status: "failed", error: "cache in use" } } });
   await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(settings.projectData).toMatchObject({ deletedAt: null, deletionInProgress: true, lifecycleOperation: { kind: "delete", status: "failed", error: "cache in use" } });
+});
+
+it("follows AWS cleanup after the delete request times out and offers recovery if updates stop", async () => {
+  vi.useFakeTimers();
+  const running = (progress: string) => ({ project: {
+    id: "project-a", deletionInProgress: true,
+    lifecycleOperation: { kind: "delete", status: "running", progress, checkedAt: new Date().toISOString() },
+  } });
+  h.remove.mockRejectedValue(new ApiError(504, "Gateway timeout", {}));
+  h.info.mockResolvedValue(running("Removing CloudFront."));
+  await renderProject("project-a");
+  await startDelete();
+  expect(host.textContent).toContain("Removing CloudFront.");
+  expect(host.textContent).not.toContain(baseDictionary.projects.delete.retryCleanup);
+  expect(h.toast).not.toHaveBeenCalled();
+  h.info.mockResolvedValue(running("Removing Lambda."));
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(host.textContent).toContain("Removing Lambda.");
+  await act(async () => vi.advanceTimersByTimeAsync(120_000));
+  expect(host.textContent).toContain(baseDictionary.projects.delete.retryCleanup);
+  h.info.mockRejectedValue(new ApiError(404, "Not Found", {}));
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(h.replace).toHaveBeenCalledExactlyOnceWith("/");
 });
 
 it("recognizes a completed deletion when its response was lost", async () => {

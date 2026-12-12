@@ -22,7 +22,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { AppError } from "@repo/core";
+import { AppError, type ApiTokenOwner } from "@repo/core";
+import { OperationError, type DnsZoneSummary } from "@repo/contracts";
 import { dnsTxtValue } from "../../lib/dns-txt";
 
 export type DnsProviderName = "cloudflare" | "digitalocean" | "aws-compute" | "azure-compute";
@@ -35,6 +36,10 @@ export type DnsRecordType = "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "NS" | "SRV"
  * Changing this string orphans every record written under the old one.
  */
 export const OPENSHIP_RECORD_COMMENT = "Managed by Openship";
+
+const hostingRecordPrefix = "Managed by OpenShip project ";
+export const hostingDnsMarker = (id: string) => hostingRecordPrefix + id;
+export const isHostingDnsRecord = (record: DnsRecord) => !!record.comment?.startsWith(hostingRecordPrefix);
 
 export interface DnsRecordInput {
   /** Record type: A, CNAME, TXT, etc. */
@@ -95,6 +100,19 @@ export function dnsApiToken(credentials: DnsProviderCredentials): string {
   return credentials.apiToken ?? "";
 }
 
+/** A provider refusal on a particular read. Only public settings hints reach the client. */
+export function dnsReadDenied(read: "zones" | "zone" | "records", tokenOwner?: ApiTokenOwner) {
+  const messages = {
+    zones: "The DNS provider denied access to the zone list for this connection.",
+    zone: "The DNS provider denied access to the selected zone.",
+    records: "The DNS provider denied access to the records in this zone.",
+  };
+  return new OperationError(messages[read], 403,
+    read === "zones" ? "DNS_ZONES_ACCESS_DENIED" : "DNS_ZONE_ACCESS_DENIED",
+    { dnsRead: read, ...(tokenOwner && { tokenOwner }) },
+  );
+}
+
 /** Operator-facing description of a provider, surfaced by GET /dns/providers. */
 export interface DnsProviderDescriptor {
   name: DnsProviderName;
@@ -112,6 +130,9 @@ export interface DnsProvider {
    * TXT records converge and legacy unquoted records can be repaired. */
   formatContent?(type: DnsRecordType, content: string): string;
   readonly name: DnsProviderName;
+  /** Choose the provider's token settings page. Ownership never determines access. */
+  tokenOwner?(credentials: DnsProviderCredentials): ApiTokenOwner | undefined;
+  listZones?(credentials: DnsProviderCredentials): Promise<DnsZoneSummary[]>;
   readonly supportsApexCname?: boolean;
   readonly supportsProxiedCname?: boolean;
   dnsUrl?(zone: DnsZone): string | undefined;
@@ -136,6 +157,8 @@ export interface DnsProvider {
   findZone(
     credentials: DnsProviderCredentials,
     hostname: string,
+    /** A zone selected from this connection's catalog for an apex access check. */
+    zoneId?: string,
   ): Promise<DnsZone | null>;
 
   /** List records in a zone, optionally filtered by name or type. Paginated. */
@@ -157,6 +180,8 @@ export interface DnsProvider {
     expectedRecords?: string,
   ): Promise<DnsRecord>;
 
+  /** Change a reviewed website record's type in a single provider transaction. */
+  replaceTrafficType?(credentials: DnsProviderCredentials, zoneId: string, previous: DnsRecord, input: DnsRecordInput): Promise<DnsRecord>;
   /** Create without replacing any existing record, including concurrent external edits. */
   createRecord?(credentials: DnsProviderCredentials, zoneId: string, input: DnsRecordInput): Promise<DnsRecord>;
 

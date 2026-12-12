@@ -5,13 +5,26 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 import React from "react";
 import { useDeployment } from "@/context/DeploymentContext";
 import { getPublicEndpointHosts, usesServiceDeployment } from "@/context/deployment/types";
+import { publicAwsServices } from "@/context/deployment/aws-compose";
 import { usePlatform } from "@/context/PlatformContext";
 import { getFrameworkConfig } from "@/components/import-project/Frameworks";
-import { STACKS } from "@repo/core";
+import { activeHostingRoutes, selectedHostingDomains } from "@/lib/deployment-dns";
+import { isProviderManagedRelease, STACKS } from "@repo/core";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { resolveBuildLocation } from "@/components/import-project/deploy-target-label";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
+import {
+  describeBuildStrategy,
+  resolveBuildLocation,
+} from "@/components/import-project/deploy-target-label";
 
-const BuildSummary: React.FC = () => {
+function BuildSummary({
+  destination,
+  showBuildLocation = true,
+}: {
+  destination?: React.ReactNode;
+  showBuildLocation?: boolean;
+}) {
   const { config } = useDeployment();
   const { t } = useI18n();
   const { baseDomain } = usePlatform();
@@ -28,176 +41,131 @@ const BuildSummary: React.FC = () => {
   const services = isMonorepo
     ? (config.monorepoApps ?? []).filter((app) => app.enabled)
     : config.services || [];
-  const exposedServices = services.filter((s) => s.exposed !== false);
-  const buildLocation = resolveBuildLocation(config) === "local"
-    ? {
-        label: t.deploy.buildSummary.localMachine,
-        icon: <UiIcon name="monitor" className="size-3.5 text-muted-foreground" />,
-      }
-    : config.deployTarget === "cloud"
+  const compose = config.deployTarget === "aws" && config.awsRelease?.kind === "compose"
+    ? config.awsRelease.compose
+    : undefined;
+  // Compose routes are opt-in. Monorepo apps are public by default.
+  const publicCount = compose
+    ? publicAwsServices(compose).length
+    : services.filter((service) => service.exposed ?? isMonorepo).length;
+  const buildLocation =
+    config.deployTarget === "aws" || config.deployTarget === "cloudflare"
       ? {
-          label: t.deploy.buildSummary.cloud,
-          icon: <UiIcon name="cloud" className="size-3.5 text-muted-foreground" />,
+          label: describeBuildStrategy(config, t),
+          icon: config.deployTarget === "aws" ? <InfrastructureProviderLogo providerId="aws" className="size-5" /> : <UiIcon name="docker" className="size-4" />,
         }
-      : {
-          label: t.deploy.buildSummary.server,
-          icon: <UiIcon name="cloud" className="size-3.5 text-muted-foreground" />,
-        };
-  const appDetailItems = [
-    {
-      label: t.deploy.buildSummary.framework,
-      value: fw ? fw.name : stackDef?.name || t.deploy.buildSummary.app,
-      icon: fw
-        ? (
-            <span className="flex size-3.5 items-center justify-center overflow-hidden rounded-sm [&>img]:h-full [&>img]:w-full [&>img]:object-contain">
-              {fw.icon("var(--foreground)")}
-            </span>
-          )
-        : <UiIcon name="window" className="size-3 text-muted-foreground" />,
-    },
-    config.options.installCommand
-      ? { label: t.deploy.buildSummary.install, value: config.options.installCommand, icon: <UiIcon name="server" className="size-3 text-muted-foreground" /> }
-      : null,
-    config.options.buildCommand
-      ? { label: t.deploy.buildSummary.build, value: config.options.buildCommand, icon: <UiIcon name="terminal" className="size-3 text-muted-foreground" /> }
-      : null,
-    config.options.outputDirectory
-      ? { label: t.deploy.buildSummary.output, value: config.options.outputDirectory, icon: <UiIcon name="folder-out" className="size-3 text-muted-foreground" /> }
-      : null,
-  ].filter(Boolean) as Array<{ label: string; value: string; icon: React.ReactNode }>;
+      : resolveBuildLocation(config) === "local"
+        ? {
+            label: t.deploy.buildSummary.localMachine,
+            icon: <UiIcon name="monitor" className="size-3.5 text-muted-foreground" />,
+          }
+        : config.deployTarget === "cloud"
+          ? {
+              label: t.deploy.buildSummary.cloud,
+              icon: <UiIcon name="cloud" className="size-3.5 text-muted-foreground" />,
+            }
+          : {
+              label: t.deploy.buildSummary.server,
+              icon: <UiIcon name="cloud" className="size-3.5 text-muted-foreground" />,
+            };
+  const copy = t.deploy.buildSummary;
+  const commands = [
+    [copy.install, config.options.installCommand],
+    [copy.build, config.options.buildCommand],
+    [copy.output, config.cloudflareRelease?.kind === "node" ? undefined : config.options.outputDirectory],
+  ].filter((row): row is [string, string] => !!row[1]);
 
-  // For app/docker: single domain display. "None" routing wins over whatever is
-  // still in `publicEndpoints` — the summary used to keep advertising the free
-  // subdomain after the user picked None, which read as "it's still going to
-  // assign that domain". Report None explicitly rather than hiding the row, so
-  // the summary never goes quiet about the app's reachability.
-  const noPublicRoute = !isServices && !!config.noPublicRoute;
-  const endpointHosts = !isServices && !noPublicRoute
-    ? getPublicEndpointHosts(config.publicEndpoints, baseDomain)
-    : [];
-  // A config that names no host gets "—", not a host composed from the project
-  // name (which is neither what the deploy creates nor a real hostname). The row
-  // still renders, so the summary never goes quiet about reachability — but "—"
-  // says "nothing chosen" instead of advertising a URL that won't resolve.
-  // Explicit "None" stays reserved for the operator's own no-route choice.
-  const domainDisplay = noPublicRoute
-    ? t.deploy.domainSettings.routeNoneLabel
-    : isServices
-      ? null
-      : (endpointHosts[0] ?? "—");
-  const extraEndpointCount = endpointHosts.length > 1 ? endpointHosts.length - 1 : 0;
+  const hosts = getPublicEndpointHosts(config.publicEndpoints, baseDomain);
+  const route = compose
+    ? activeHostingRoutes(config).map(route => route.hostname ?? "CloudFront HTTPS").join(", ")
+    : isProviderManagedRelease(config)
+      ? selectedHostingDomains(config).map(route => route.hostname).join(", ") || (config.deployTarget === "cloudflare" ? "*.workers.dev" : "CloudFront HTTPS")
+      : config.noPublicRoute
+        ? t.deploy.domainSettings.routeNoneLabel
+        : (hosts[0] ?? "—") +
+          (hosts.length > 1
+            ? interpolate(copy.extraMore, { count: String(hosts.length - 1) })
+            : "");
+  const items: { label: string; value: string; icon: React.ReactNode }[] = [];
+  if (isApp) {
+    items.push({
+      label: copy.framework,
+      value: fw?.name ?? stackDef?.name ?? copy.app,
+      icon: fw ? fw.icon("var(--foreground)") : <UiIcon name="window" className="size-4" />,
+    });
+  } else if (!isMonorepo) {
+    items.push({
+      label: isServices ? copy.stack : copy.runtime,
+      value: config.projectType === "services" ? "Docker Compose" : stackDef?.name || "Docker",
+      icon: <UiIcon name={isDocker || isServices ? "docker" : "window"} className="size-4" />,
+    });
+  }
+  if (isServices) {
+    items.push({
+      label: copy.services,
+      value: interpolate(copy.servicesValue, {
+        total: String(services.length),
+        exposed: String(publicCount),
+      }),
+      icon: <UiIcon name="layers" className="size-4" />,
+    });
+  }
+  if (!isServices || (compose && publicCount)) {
+    items.push({
+      label: copy.domain,
+      value: route,
+      icon: <UiIcon name="globe" className="size-4" />,
+    });
+  }
+  if (showBuildLocation && ((isApp && config.options.hasBuild) || (compose && config.services.some(service => service.build))))
+    items.push({ label: copy.buildLocation, value: buildLocation.label, icon: buildLocation.icon });
+  if (isDocker && config.options.productionPort)
+    items.push({
+      label: copy.port,
+      value: String(config.options.productionPort),
+      icon: <UiIcon name="hash" className="size-4" />,
+    });
+
+  const facts = (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+      {items.map(({ label, value, icon }) => (
+        <span key={label} className="inline-flex min-w-0 items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+          >
+            {icon}
+          </span>
+          <span className="sr-only">{label} </span>
+          <span className="break-words [overflow-wrap:anywhere]">{value}</span>
+        </span>
+      ))}
+    </span>
+  );
   return (
-    <div className="p-4 rounded-2xl bg-card space-y-3">
-      <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-        {t.deploy.buildSummary.title}
-      </p>
-      <div className="space-y-2.5">
-        {/* Domain - for app/docker */}
-        {domainDisplay && (
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-md bg-primary/10 flex items-center justify-center">
-              <UiIcon name="globe" className="size-3.5 text-primary" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs text-muted-foreground">{t.deploy.buildSummary.domain}</p>
-              <p className="text-sm font-medium text-foreground truncate">
-                {domainDisplay}
-                {extraEndpointCount > 0 ? interpolate(t.deploy.buildSummary.extraMore, { count: String(extraEndpointCount) }) : ""}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Services summary - for compose */}
-        {isServices && (
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-md bg-primary/10 flex items-center justify-center">
-              <UiIcon name="layers" className="size-3.5 text-primary" />
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">{t.deploy.buildSummary.services}</p>
-              <p className="text-sm font-medium text-foreground">
-                {interpolate(t.deploy.buildSummary.servicesValue, { total: String(services.length), exposed: String(exposedServices.length) })}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Build location - for apps with build step */}
-        {isApp && config.options.hasBuild && (
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-md bg-muted/60 flex items-center justify-center">
-              {buildLocation.icon}
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">{t.deploy.buildSummary.buildLocation}</p>
-              <p className="text-sm font-medium text-foreground">
-                {buildLocation.label}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Compact app details */}
-        {isApp && (
-          <div className="rounded-xl bg-card p-3">
-            <div className="space-y-1.5">
-              {appDetailItems.map((item) => (
-                <div key={item.label} className="flex items-start gap-2 text-xs min-w-0">
-                  <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center overflow-hidden [&>img]:h-full [&>img]:w-full [&>img]:object-contain">
-                    {item.icon}
-                  </span>
-                  <span className="text-muted-foreground shrink-0">{item.label}</span>
-                  <span className="text-foreground font-medium truncate">{item.value}</span>
-                </div>
+    <section aria-label={copy.title} className="min-w-0 rounded-2xl bg-card">
+      {destination ?? <h2 className="px-4 pt-3 text-sm font-semibold">{copy.title}</h2>}
+      <div className={`px-4 py-3 ${destination ? "border-t border-border/50" : ""}`}>
+        {isApp && commands.length > 0 ? (
+          <details>
+            <DisclosureSummary className="justify-between py-0 text-sm" valueLabel={t.importProject.buildSettings.buildSettingsTitle}>
+              {facts}
+            </DisclosureSummary>
+            <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-t border-border/50 pt-3 text-xs">
+              {commands.map(([label, value]) => (
+                <React.Fragment key={label}>
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="font-mono [overflow-wrap:anywhere]">{value}</dd>
+                </React.Fragment>
               ))}
-            </div>
-          </div>
-        )}
-
-        {/* Compact stack/runtime details for non-app projects */}
-        {!isApp && !isMonorepo && (
-          <div className="rounded-xl bg-card p-3 space-y-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className={`w-7 h-7 rounded-md flex items-center justify-center overflow-hidden shrink-0 ${
-                  isServices || isDocker
-                    ? "bg-info-bg"
-                    : "bg-muted/60"
-                }`}
-              >
-                {isServices || isDocker ? (
-                  <UiIcon name="docker" className="size-4 text-info" />
-                ) : (
-                  <UiIcon name="window" className="size-3.5 text-muted-foreground" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs text-muted-foreground">
-                  {isServices ? t.deploy.buildSummary.stack : t.deploy.buildSummary.runtime}
-                </p>
-                <p className="text-sm font-medium text-foreground truncate">
-                  {/* A compose project has no single top-level stack (framework
-                      is "unknown" by design — the real stack is per-service), so
-                      don't surface STACKS['unknown'].name = "Unknown"; label it
-                      as the compose stack it is. */}
-                  {config.projectType === "services" ? "Docker Compose" : stackDef?.name || "Docker"}
-                </p>
-              </div>
-            </div>
-
-            {isDocker && config.options.productionPort && (
-              <div className="flex items-start gap-2 text-xs min-w-0 border-t border-border/30 pt-2">
-                <UiIcon name="hash" className="size-3 mt-0.5 text-muted-foreground shrink-0" />
-                <span className="text-muted-foreground shrink-0">{t.deploy.buildSummary.port}</span>
-                <span className="text-foreground font-medium truncate">{config.options.productionPort}</span>
-              </div>
-            )}
-          </div>
+            </dl>
+          </details>
+        ) : (
+          facts
         )}
       </div>
-    </div>
+    </section>
   );
-};
+}
 
 export default React.memo(BuildSummary);

@@ -1,3 +1,4 @@
+import { projectDomainCapabilities } from "@repo/core";
 import type { DeploymentConfig, PublicEndpoint } from "./types";
 import { projectsApi } from "@/lib/api";
 
@@ -37,7 +38,7 @@ export async function persistRouteProtectionDrafts(projectId: string, config: De
       );
     changes.set(draft.hostname, draft);
   }
-  if (changes.size && (config.deployTarget === "cloud" || config.deployTarget === "cluster"))
+  if (changes.size && !projectDomainCapabilities(config).selfHostedEdge)
     throw new Error("Password protection requires a self-hosted HTTPS edge.");
   for (const change of changes.values()) await projectsApi.changeRouteProtection(projectId, change);
   return new Set(changes.values());

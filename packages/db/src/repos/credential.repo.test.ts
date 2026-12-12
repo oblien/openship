@@ -67,6 +67,17 @@ describe("credential verification observations", () => {
     });
   });
 
+  it("only updates the identity on the credential snapshot that was verified", async () => {
+    await repo.update("org-a", stored.id, { secretsEnc: "rotated" });
+    await repo.recordVerification(stored, { ok: true, email: "old@example.org" });
+    const rotated = (await repo.findById("org-a", stored.id))!;
+    expect(rotated.publicFields).toEqual(stored.publicFields);
+    await repo.recordVerification(rotated, { ok: true, email: "new@example.org" });
+    expect((await repo.findById("org-a", stored.id))?.publicFields).toEqual({
+      ...stored.publicFields, email: "new@example.org",
+    });
+  });
+
   it("cannot change a row in another organization", async () => {
     await repo.recordVerification({ ...stored, organizationId: "org-b" }, { ok: false });
     expect(await repo.findById("org-a", stored.id)).toMatchObject({ status: "active" });

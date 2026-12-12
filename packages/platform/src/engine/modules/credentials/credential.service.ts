@@ -20,8 +20,10 @@
 import { createHash } from "node:crypto";
 import { repos, type Credential } from "@repo/db";
 import {
-  CREDENTIAL_MASK, computeProviderForCredential,
+  CREDENTIAL_MASK, cloudBackupProviderForCredential, computeProviderForCredential,
   getCredentialProvider,
+  isRoutingDnsProvider,
+  credentialSupportsCapability,
   normalizeCredentialSelector,
   supportsConnectionOAuth,
   splitCredentialValues,
@@ -33,7 +35,7 @@ import {
 
 import { AppError, ConflictError, NotFoundError, ValidationError } from "@repo/core";
 import { encryptSecretField, decryptSecretField } from "../../lib/credential-encryption";
-import { hasVerifier, verifyCredentialValues, type CredentialSecrets } from "./verify";
+import { cloudflareServiceChecks, hasVerifier, verifyCredentialValues, type CredentialSecrets } from "./verify";
 import { createProvisionLock } from "../../lib/provision-lock";
 
 // ─── Read shape ──────────────────────────────────────────────────────────────
@@ -170,6 +172,8 @@ async function verifyBeforeSaving(
   if (!verdict.ok) {
     throw new ValidationError(verdict.reason ?? "The provider rejected this credential.");
   }
+  if (verdict.email) values.publicFields.email = verdict.email;
+  if (verdict.billingScope) values.publicFields.billingScope = verdict.billingScope;
   return verdict.unverifiedReason ? null : new Date();
 }
 
@@ -177,6 +181,9 @@ export async function createCredential(
   organizationId: string,
   input: CredentialInput,
 ): Promise<SanitizedCredential> {
+  // Older clients still send the Workers provider ID. Save one Cloudflare account.
+  if (input.provider === "cloudflare-workers")
+    input = { ...input, provider: "cloudflare", values: { ...input.values, manageDns: "off", manageWorkers: "on" } };
   if (input.provider === "oblien") throw new ValidationError("Connect the VM through Oblien authorization.");
   const provider = requireProvider(input.provider);
   const name = input.name.trim();
@@ -201,6 +208,7 @@ export async function createCredential(
     if (provider.id !== "cloudflare")
       throw new ValidationError("Zone discovery requires a Cloudflare connection.");
     publicFields.dnsAccess = "discovery";
+    publicFields.manageDns = "off";
   }
   const lastVerifiedAt = await verifyBeforeSaving(provider, { organizationId, selector, publicFields, secrets });
 
@@ -217,10 +225,22 @@ export async function createCredential(
   return sanitizeCredential(row);
 }
 
+type CredentialUpdate = {
+  name?: string;
+  selector?: string | null;
+  values?: Record<string, string | undefined>;
+  useControllerIdentity?: boolean;
+};
+
+async function guardHostedDns(organizationId: string, id: string, providerId: string) {
+  if (isRoutingDnsProvider(providerId) && await repos.domain.usesHostedDnsCredential(organizationId, id))
+    throw new ConflictError("Remove the hosted domains using this connection before disconnecting DNS or changing accounts.");
+}
+
 export async function updateCredential(
   organizationId: string,
   id: string,
-  input: { name?: string; selector?: string | null; values?: Record<string, string | undefined> },
+  input: CredentialUpdate,
 ): Promise<SanitizedCredential> {
   return createProvisionLock(`connection:token:${organizationId}:${id}`).run(() =>
     updateCredentialUnlocked(organizationId, id, input),
@@ -230,12 +250,14 @@ export async function updateCredential(
 async function updateCredentialUnlocked(
   organizationId: string,
   id: string,
-  input: { name?: string; selector?: string | null; values?: Record<string, string | undefined> },
+  input: CredentialUpdate,
 ): Promise<SanitizedCredential> {
   const row = await repos.credential.findById(organizationId, id);
   if (!row) throw new NotFoundError("Credential", id);
   const provider = requireProvider(row.provider);
 
+  if (input.useControllerIdentity && row.provider !== "aws-compute")
+    throw new ValidationError("Controller identity applies only to AWS connections.");
   if (row.publicFields.authorization === "oauth" || row.publicFields.authorization === "host-cli") {
     if (input.values && Object.values(input.values).some((value) => !!value))
       throw new ValidationError(
@@ -273,15 +295,25 @@ async function updateCredentialUnlocked(
       Object.entries(split.publicFields)
         .some(([key, value]) => key !== "grants" && row.publicFields[key] !== value)))
     throw new ConflictError("Create a new connection to change the source of linked secrets.");
-  const held = readCredentialSecrets(row);
-  if (row.provider === "aws-compute" && !decodeCredentialSecrets(row) && !submitted.secretAccessKey)
-    throw new ConflictError("Restore the encryption key or enter fresh AWS source credentials.");
+  const hasNewSecrets = Object.keys(split.secrets).length > 0;
+  const replaceSecrets = hasNewSecrets || !!input.useControllerIdentity;
+  const held = decodeCredentialSecrets(row);
+  if (row.provider === "aws-compute") {
+    if (input.useControllerIdentity && hasNewSecrets)
+      throw new ValidationError("Choose the controller identity or provide AWS source keys.");
+    if (hasNewSecrets && (!split.secrets.accessKeyId?.trim() || !split.secrets.secretAccessKey?.trim()))
+      throw new ValidationError("To replace AWS credentials, enter both the source access key ID and secret access key.");
+    if (!held && !replaceSecrets)
+      throw new ConflictError("Restore the encryption key or enter fresh AWS source credentials.");
+  }
   // A stored secret is bound to the destination it was entered for. Reusing it after an
   // admin changes the selector would turn this write-only store into a secret-export
   // primitive: point the credential at a server they control, leave the masked field
   // blank, and let verification send the old secret there. A new destination therefore
   // requires new secret material; optional held secrets are dropped rather than carried.
-  const mayReuseHeldSecrets = selector === row.selector;
+  // An AWS session token belongs to its exact key pair. Never merge identities.
+  const mayReuseHeldSecrets = !!held && selector === row.selector &&
+    !(row.provider === "aws-compute" && replaceSecrets);
   const errors = validateCredentialValues(provider, { ...row.publicFields, ...submitted }, {
     existingSecretKeys: mayReuseHeldSecrets ? Object.keys(held) : [],
   });
@@ -292,9 +324,24 @@ async function updateCredentialUnlocked(
   }
 
   const publicFields = { ...row.publicFields, ...split.publicFields };
+  // A replacement credential may belong to a different account or lack profile access.
+  if (replaceSecrets) {
+    delete publicFields.email;
+    delete publicFields.billingScope;
+  }
+  if (provider.id === "cloudflare" && submitted.manageDns === "on") delete publicFields.dnsAccess;
   if (provider.capability === "secret-store" && submitted.grants !== undefined) publicFields.grants = submitted.grants.trim();
-  const compute = computeProviderForCredential(row.provider);
+  const compute = computeProviderForCredential(row.provider, row.publicFields);
   if (compute === "aws" && submitted.defaultRegion?.trim() === "") delete publicFields.defaultRegion;
+  const droppingDns = credentialSupportsCapability(provider, "dns", row.publicFields) &&
+    !credentialSupportsCapability(provider, "dns", publicFields);
+  if (droppingDns || (row.publicFields.accountId && row.publicFields.accountId !== publicFields.accountId))
+    await guardHostedDns(organizationId, id, row.provider);
+  const backup = cloudBackupProviderForCredential(row.provider, row.publicFields);
+  if (backup && (backup !== cloudBackupProviderForCredential(row.provider, publicFields) ||
+      (backup === "aws" ? row.publicFields.roleArn !== publicFields.roleArn : row.publicFields.accountId !== publicFields.accountId)) &&
+      (await repos.backupDestination.managedBindings(organizationId, id)).length)
+    throw new ConflictError("Create a new connection to change accounts. A backup destination still uses this account.");
   const regionChanged = compute === "aws" && publicFields.defaultRegion !== row.publicFields.defaultRegion;
   const sameComputeAccount = compute && Object.entries(split.publicFields).every(([key, value]) =>
     row.publicFields[key] === value ||
@@ -303,24 +350,30 @@ async function updateCredentialUnlocked(
   );
   if (provider.capability === "secret-store" && !secretStoreGrants(publicFields.grants ?? "").every(validSecretStoreGrant))
     throw new ValidationError("Specify exact OpenShip project ID/environment pairs.");
+  if (compute && (!sameComputeAccount || !computeProviderForCredential(row.provider, publicFields)) &&
+      (await repos.computeDestination.forCredential(organizationId, id) || await repos.credential.usedByManagedRelease(organizationId, id)))
+    throw new ConflictError("Create a new connection to change the account of an active destination.");
+  const cloudflareChecks = provider.id === "cloudflare" && row.status === "active" && held?.apiToken && !split.secrets.apiToken
+    ? cloudflareServiceChecks(publicFields, row.publicFields) : undefined;
   // Local grants can be revoked while the provider is offline. Never carry them
   // across a destination change or mark an unchecked credential as verified.
-  const onlyGrants = provider.capability === "secret-store" ||
-    (sameComputeAccount && !regionChanged && mayReuseHeldSecrets && submitted.readBilling !== undefined &&
-      row.publicFields.manageDns === publicFields.manageDns &&
+  const onlyGrants = provider.capability === "secret-store" || (cloudflareChecks && !Object.values(cloudflareChecks).some(Boolean)) ||
+    (!cloudflareChecks && sameComputeAccount && !regionChanged && mayReuseHeldSecrets && submitted.readBilling !== undefined &&
+      row.publicFields.manageDns === publicFields.manageDns && row.publicFields.manageWorkers === publicFields.manageWorkers &&
       row.publicFields.administratorAccess === publicFields.administratorAccess);
-  if (onlyGrants && !Object.keys(split.secrets).length) {
+  if (onlyGrants && !replaceSecrets) {
     const updated = await repos.credential.update(organizationId, id, { name, publicFields });
     if (!updated) throw new NotFoundError("Credential", id);
     return sanitizeCredential(updated);
   }
-  if (compute && !sameComputeAccount &&
-      await repos.computeDestination.forCredential(organizationId, id))
-    throw new ConflictError("Create a new connection to change the account of an active destination.");
   const secrets = mayReuseHeldSecrets ? { ...held, ...split.secrets } : split.secrets;
 
   // A change to the username, destination or secret requires a fresh check.
-  const lastVerifiedAt = await verifyBeforeSaving(provider, { organizationId, selector, publicFields, secrets });
+  const lastVerifiedAt = await verifyBeforeSaving(provider, { organizationId, selector, publicFields, secrets, cloudflareChecks });
+  if (backup && replaceSecrets) {
+    const { verifyBackupRotation } = await import("../backup-destinations/managed-storage");
+    await verifyBackupRotation(organizationId, { provider: backup, credentialId: id }, { fields: publicFields, secrets });
+  }
 
   const updated = await repos.credential.update(organizationId, id, {
     name,
@@ -361,10 +414,14 @@ export async function deleteCredential(
       throw new ConflictError(
         "Finish the migration and temporary access cleanup before removing this connection.",
       );
-    if (row.provider === "aws-compute" && await repos.credential.usedByAwsRelease(organizationId, id))
-      throw new ConflictError("Remove the AWS-hosted projects using this connection before disconnecting the account.");
-    if (computeProviderForCredential(row.provider) && await repos.computeDestination.forCredential(organizationId, id))
+    if (cloudBackupProviderForCredential(row.provider, row.publicFields) &&
+        (await repos.backupDestination.managedBindings(organizationId, id)).length)
+      throw new ConflictError("Remove the backup destinations using this connection before disconnecting the account.");
+    if ((row.provider === "aws-compute" || row.provider === "cloudflare") && await repos.credential.usedByManagedRelease(organizationId, id))
+      throw new ConflictError("Remove the hosted projects using this connection before disconnecting the account.");
+    if (computeProviderForCredential(row.provider, row.publicFields) && await repos.computeDestination.forCredential(organizationId, id))
       throw new ConflictError("Remove this connection’s compute destinations before disconnecting the account.");
+    await guardHostedDns(organizationId, id, row.provider);
     if (
       row.provider === "cloudflare" &&
       row.publicFields.authorization === "oauth" &&
@@ -375,6 +432,11 @@ export async function deleteCredential(
         throw new ConflictError("Restore the encryption key to disconnect the Cloudflare grant.");
       const { revokeCloudflareConnection } = await import("./connection-authorization");
       await revokeCloudflareConnection(token, _oauthPublicClient);
+    }
+    if (row.provider === "digitalocean" && row.publicFields.authorization === "oauth") {
+      const { getLockedConnectionAccess, revokeDigitalOceanConnection } = await import("./connection-authorization");
+      const grant = await getLockedConnectionAccess(organizationId, id, (value): value is "digitalocean" => value === "digitalocean", { allowInvalid: true });
+      await revokeDigitalOceanConnection(grant.secrets.apiToken);
     }
     if (row.provider === "oblien") {
       if (await repos.server.getByOblienCredential(organizationId, id))
@@ -466,9 +528,8 @@ async function checkStoredCredential(row: Credential): Promise<string | void> {
     secrets,
   });
   if (verdict.ok && verdict.unverifiedReason) return verdict.unverifiedReason;
-  // A VM placement check can fail for a working account that still owns running servers.
   if (!verdict.ok && verdict.credentialRejected === false)
-    return verdict.reason ?? "Could not verify the requested permissions.";
+    return verdict.reason ?? `Could not verify ${provider.label} access.`;
   if (row.provider === "docker-registry" && !verdict.ok && !verdict.credentialRejected) {
     return verdict.reason ?? "Could not verify the registry login.";
   }
@@ -522,6 +583,7 @@ export async function resolveCredentialSecrets(opts: {
  */
 export interface ProviderCredential {
   id: string;
+  selector: string | null;
   createdAt: Date;
   name: string;
   revision: string;
@@ -534,11 +596,12 @@ export interface ProviderCredential {
 export async function listProviderCredentials(
   organizationId: string,
   provider: string,
-  credentialId?: string,
+  filter: { selector?: string | null } | string = {},
 ): Promise<ProviderCredential[]> {
+  const credentialId = typeof filter === "string" ? filter : undefined;
   const rows =
     credentialId === undefined
-      ? await repos.credential.listActiveByProvider(organizationId, provider)
+      ? await repos.credential.listActiveByProvider(organizationId, provider, typeof filter === "string" ? undefined : filter.selector)
       : [await repos.credential.findById(organizationId, credentialId)].filter(
           (row): row is Credential => !!row && row.status === "active" && row.provider === provider,
         );
@@ -548,10 +611,11 @@ export async function listProviderCredentials(
     const readable = !!decoded && (Object.keys(secrets).length > 0 || row.provider === "aws-compute");
     return {
       id: row.id,
+      selector: row.selector,
       createdAt: row.createdAt,
       name: row.name,
       revision: createHash("sha256")
-        .update(JSON.stringify([row.secretsEnc, row.publicFields, row.name]))
+        .update(JSON.stringify([secrets._authorization === "oauth" ? row.id : row.secretsEnc, row.publicFields, row.name]))
         .digest("hex"),
       publicFields: row.publicFields ?? {},
       secrets,

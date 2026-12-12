@@ -1,3 +1,4 @@
+import type { DnsZoneSummary } from "@repo/contracts";
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 
@@ -113,8 +114,11 @@ export const dnsApi = {
   /** List connected DNS credentials for the active organization. */
   listCredentials: () => api.get<{ data: SanitizedDnsCredential[] }>(endpoints.dns.credentials),
 
+  inspectRoute: (credentialId: string, hostname: string, recordType: "A" | "AAAA" | "CNAME", projectId?: string, zoneId?: string) =>
+    api.post<import("@repo/contracts").DnsRouteReview>(endpoints.dns.inspectRoute, { credentialId, hostname, recordType, projectId, zoneId }),
+
   listCredentialZones: (id: string) =>
-    api.get<{ data: { id: string; name: string }[] }>(`${endpoints.dns.credentialById(id)}/zones`),
+    api.get<{ data: DnsZoneSummary[] }>(`${endpoints.dns.credentialById(id)}/zones`),
 
   /** Get a single connected DNS credential. */
   getCredential: (id: string) =>

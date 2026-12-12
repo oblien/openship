@@ -45,3 +45,25 @@ it.each(["grid", "list"])("keeps catalog apps out of the project %s view", async
   expect(container.querySelector('a[href="/projects/custom"]')).not.toBeNull();
   expect(container.querySelector('a[href="/projects/catalog"]')).toBeNull();
 });
+
+it("filters managed destinations independently of named servers with the same provider", async () => {
+  const common = { framework: "docker", activeDeploymentId: "d1", createdAt: "2026-09-01T00:00:00Z" };
+  h.home.mockResolvedValue({ success: true, projects: [
+    { ...common, id: "ecs", name: "Containers", slug: "ecs", deployTarget: "aws" },
+    { ...common, id: "edge", name: "Edge app", slug: "edge", deployTarget: "cloudflare" },
+    { ...common, id: "vm", name: "Blog", slug: "vm", deployTarget: "server", serverProvider: "aws", serverName: "EC2 host" },
+  ] });
+  await act(async () => root.render(<I18nProvider><ModalProvider><ProjectsPage /></ModalProvider></I18nProvider>));
+  for (const [label, logo, id] of [
+    [baseDictionary.projects.hosting.aws, "aws", "ecs"],
+    ["Cloudflare Workers", "cloudflare", "edge"],
+    ["EC2 host", "aws", "vm"],
+  ]) {
+    const filter = [...container.querySelectorAll("aside button")].find(el => el.textContent?.includes(label));
+    expect(filter?.querySelector("img")?.getAttribute("src")).toBe(`/provider-logos/${logo}.svg`);
+    await act(async () => (filter as HTMLButtonElement).click());
+    expect(filter?.getAttribute("aria-pressed")).toBe("true");
+    expect([...container.querySelectorAll("a")].map(el => el.getAttribute("href")).filter(value => /^\/projects\/[^/]+$/.test(value ?? "")))
+      .toEqual([`/projects/${id}`]);
+  }
+});

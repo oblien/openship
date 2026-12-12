@@ -1,6 +1,8 @@
 "use client";
 
-import { gitProviderDefinition, gitRepositoryLink } from "@repo/core";
+import { routingProgress } from "@/lib/aws-compose-editor";
+import { useProjectTabNavigation } from "@/hooks/useProjectTabNavigation";
+import { isProviderManagedRelease, projectDomainCapabilities, gitProviderDefinition, gitRepositoryLink } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { useCloudResourceKey } from "./CloudResourceContext";
 import type { IconName } from "@repo/ui/icons";
@@ -50,7 +52,7 @@ interface ProjectDomain {
 export interface ProjectAccess {
   url: string | null;
   host: string | null;
-  kind: "custom" | "free" | "local" | "none";
+  kind: "custom" | "free" | "local" | "provider" | "none";
   isLocal: boolean;
   urls: string[];
 }
@@ -108,7 +110,12 @@ interface BasicProjectData extends ProjectGitSource {
    * session — a run is part of the project's state, not something a panel fetches.
    */
   activeMigration?: ActiveMigration | null;
-  deployTarget?: "cloud" | "server" | "local" | "cluster";
+  awsRelease?: import("@repo/core").AwsReleaseDestination | null;
+  lifecycleOperation?: import("@repo/core").ProjectLifecycleOperation | null;
+  activeAwsRoutes?: import("@repo/core").AwsComposeRoute[];
+  cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination | null;
+  providerUrl?: string | null;
+  deployTarget?: import("@repo/core").DeployTarget;
   cloudStaticHosting?: "pages" | "server";
   clusterId?: string | null;
   clusterConfig?: import("@repo/core").ClusterWorkloadConfig | null;
@@ -326,7 +333,7 @@ interface ProjectSettingsContextType {
   slug?: string[]; // Optional array for catch-all routes
   activeTab: string;
   activeTabGroup: string;
-  setActiveTab: (tab: string) => void;
+  setActiveTab: (tab: string, ...segments: string[]) => void;
   /** One-shot intent from the sidebar's "Add domain" affordance: the Domains
    *  tab opens its add-domain form on arrival, then clears it back to null. */
   pendingDomainAction: "add" | null;
@@ -353,9 +360,10 @@ export const ProjectSettingsProvider: React.FC<ProviderProps> = (props) => {
 const ProjectSettingsState: React.FC<ProviderProps> = ({
   children,
   id,
-  slug,
+  slug: initialSlug,
   initialProjectData,
 }) => {
+  const { slug, setActiveTab } = useProjectTabNavigation(id, initialSlug);
   const { t } = useI18n();
   // Both server and desktop installations can watch local/SSH Docker workloads.
   const { selfHosted } = usePlatform();
@@ -436,7 +444,10 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
     data: projectInfo,
     isLoading: isLoadingProjectInfo,
     error: projectInfoError,
-  } = useProjectInfo(id);
+  } = useProjectInfo(
+    id,
+    projectData.id === id && routingProgress(projectData.lifecycleOperation) === "running" ? 4_000 : 0,
+  );
 
   const router = useRouter();
 
@@ -581,10 +592,11 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
 
   const domain = useMemo(
     () =>
+      (projectData.access?.kind === "provider" && projectData.access.host) ||
       projectData.domains?.find((d: any) => d.primary)?.domain ||
       projectData.domains?.[0]?.domain ||
       "",
-    [projectData.domains],
+    [projectData.domains, projectData.access],
   );
 
   // The canonical access URL. Server-computed (resolveProjectAccess) is the
@@ -637,7 +649,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
   const [domainChoice, setDomainChoice] = useState<{ projectId: string; domain: string } | null>(null);
   const availableDomains = projectData.id === id ? projectData.domains ?? [] : [];
   const selectedDomain = projectData.id !== id ? "" :
-    domainChoice?.projectId === id && availableDomains.some((d) => d.domain === domainChoice.domain)
+    access.kind !== "provider" && domainChoice?.projectId === id && availableDomains.some((d) => d.domain === domainChoice.domain)
       ? domainChoice.domain : domain;
   const setSelectedDomain = useCallback((domain: string) => {
     setDomainChoice({ projectId: id, domain });
@@ -1061,15 +1073,16 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
 
   const tabs = useMemo<ProjectTab[]>(() => {
     const tl = t.projects.sidebar.tabs;
-    const healthAvailable = projectData.deployTarget !== "cloud" && (selfHosted || !!projectData.serverId);
+    const domainCapabilities = projectDomainCapabilities(projectData);
+    const healthAvailable = !isProviderManagedRelease(projectData) && projectData.deployTarget !== "cloud" && (selfHosted || !!projectData.serverId);
     return [
       { id: "overview", label: tl.overview, icon: "chart-pie" },
       { id: "topology", label: tl.topology, icon: "topology" },
       { id: "services", label: tl.services, icon: "layers" },
       { id: "domains", label: tl.domains, icon: "globe", sections: [
         { id: "domains", label: tl.domains },
-        { id: "routing", label: t.widgets.routing.pages.tabs.routing },
-        ...(projectData.deployTarget !== "cloud" && projectData.deployTarget !== "cluster" && !projectData.workspaceId && !projectData.clusterId ? [
+        ...(domainCapabilities.routing ? [{ id: "routing", label: t.widgets.routing.pages.tabs.routing }] : []),
+        ...(domainCapabilities.selfHostedEdge ? [
           { id: "access", label: t.widgets.routing.pages.tabs.access },
           { id: "edge-pages", label: t.widgets.routing.pages.tabs.pages },
           { id: "proxy", label: t.widgets.routing.pages.tabs.proxy },
@@ -1105,30 +1118,20 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
       { id: "backup", label: tl.backup, icon: "database-backup" },
       { id: "advanced", label: tl.settings, icon: "wrench" },
     ];
-  }, [t, projectData.deployTarget, selfHosted]);
+  }, [t, projectData.deployTarget, projectData.awsRelease, projectData.cloudflareRelease, projectData.clusterId, projectData.workspaceId, projectData.serverId, selfHosted]);
 
   const defaultTab = tabs[0].id;
-  const [activeTab, setActiveTab] = useState(() => {
-    const resolved = resolveTab(slug?.[0]) || defaultTab;
-    return findTabGroup(tabs, resolved) ? resolved : defaultTab;
-  });
-  const activeTabGroup = findTabGroup(tabs, activeTab)?.id || defaultTab;
+  const requested = resolveTab(slug?.[0]) || defaultTab;
+  const group = findTabGroup(tabs, requested);
+  const activeTab = group
+    ? requested
+    : ["routing", "access", "edge-pages", "proxy"].includes(requested) ? "domains" : defaultTab;
+  const activeTabGroup = group?.id ?? activeTab;
   const [pendingDomainAction, setPendingDomainAction] = useState<"add" | null>(null);
 
   useEffect(() => {
     void refreshServices();
   }, [refreshServices]);
-
-  // Sync activeTab with slug changes (for browser back/forward navigation)
-  const slugTab = slug?.[0];
-  useEffect(() => {
-    const resolved = resolveTab(slugTab) || defaultTab;
-    // If the resolved tab isn't valid for this project type, fall back to default
-    const target = findTabGroup(tabs, resolved) ? resolved : defaultTab;
-    if (target !== activeTab) {
-      setActiveTab(target);
-    }
-  }, [slugTab, defaultTab, tabs]); // Only watch slug[0] to avoid array reference issues
 
   const value: ProjectSettingsContextType = useMemo(
     () => ({
@@ -1228,6 +1231,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
       slug,
       activeTab,
       activeTabGroup,
+      setActiveTab,
       pendingDomainAction,
       tabs,
     ],

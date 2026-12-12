@@ -1,11 +1,12 @@
 "use client";
 
+import { awsRoutingAction } from "@/lib/aws-compose-editor";
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
-import { useProjectTabNavigation } from "@/hooks/useProjectTabNavigation";
 import { useLocalhostForward } from "@/hooks/useLocalhostForward";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { AppLogo } from "@/components/AppLogo";
@@ -35,18 +36,14 @@ export const ProjectSidebar = () => {
   const {
     projectData,
     projectNotFound,
-    activeTabGroup,
-    tabs,
+    setActiveTab,
     access,
     domainsData,
-    availableUpdate,
     selectedDomain,
     setSelectedDomain,
     setPendingDomainAction,
   } = useProjectSettings();
-  const handleTabChange = useProjectTabNavigation();
   const { t } = useI18n();
-  const domainsAttention = domainsNeedAttention(projectData, domainsData);
 
   // Route switch: pick which domain the Production line shows/opens (shared via
   // context so switching here also refetches the overview analytics).
@@ -68,6 +65,10 @@ export const ProjectSidebar = () => {
   const activeDomain = hasDomain ? selectedDomain || access.host || configuredDomain : "";
   const activeDomainRow = domainsData?.domains?.find((row: any) => row.domain === activeDomain);
   const domainPending = hasDomain && activeDomain !== access.host && !activeDomainRow?.verified && activeDomainRow?.status !== "active";
+  const stack = projectData.awsRelease?.kind === "compose" && projectData.awsRelease.compose;
+  const routing = stack && Object.values(stack.services).some(choice => choice.target === "fargate")
+    ? awsRoutingAction(projectData)
+    : null;
   const canOpen = hasDomain ? !!activeDomain : !!access.url;
   const displayUrl = hasDomain ? activeDomain : (access.host ?? "");
   const siteHref = hasDomain ? `https://${activeDomain}` : (access.url ?? "#");
@@ -143,7 +144,7 @@ export const ProjectSidebar = () => {
             </span>
             {canOpen ? (
               <div className="flex min-w-0 items-center gap-1.5">
-                {domains.length > 1 ? (
+                {access.kind !== "provider" && domains.length > 1 ? (
                   <DomainSwitcher
                     domains={domains}
                     value={activeDomain}
@@ -165,6 +166,19 @@ export const ProjectSidebar = () => {
                   <UiIcon name="arrow-up-right" className="size-3 shrink-0" />
                 </a>
               </div>
+            ) : stack ? (
+              routing ? (
+                <Link
+                  href={routing.href}
+                  className="inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
+                >
+                  <UiIcon
+                    name={routing.updating ? "spinner" : "route"}
+                    className={routing.updating ? "size-4 motion-safe:animate-spin" : "size-4"}
+                  />
+                  {routing.label}
+                </Link>
+              ) : <span className="text-sm text-muted-foreground">Private</span>
             ) : (
               // No assigned domain — show a placeholder + jump to the Domains tab
               // to add one (never synthesize a fake slug domain). On a desktop
@@ -189,12 +203,12 @@ export const ProjectSidebar = () => {
                   </span>
                 )}
                 <Link
-                  href={`/projects/${projectData.id}/domains`}
+                  href={projectEnvironmentHref(projectData.id, "domains")}
                   onClick={(event) => {
                     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                     event.preventDefault();
                     setPendingDomainAction("add");
-                    handleTabChange("domains");
+                    setActiveTab("domains");
                   }}
                   className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-primary transition-opacity hover:opacity-80"
                 >
@@ -217,42 +231,7 @@ export const ProjectSidebar = () => {
 
       <div className="bg-card rounded-2xl border border-border/50 p-3">
         <div className="space-y-1">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTabGroup === tab.id;
-            return (
-              <Link
-                key={tab.id}
-                href={`/projects/${projectData.id}/${tab.id}`}
-                aria-current={isActive ? "page" : undefined}
-                onClick={(e) => {
-                  // Let modified/middle clicks open the tab in a new browser tab;
-                  // a plain click switches client-side (snappy, keeps scroll).
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                  e.preventDefault();
-                  handleTabChange(tab.id);
-                }}
-                className="th-nav-item w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-[14px] font-medium transition-colors"
-              >
-                <UiIcon name={Icon} className="size-5 shrink-0" />
-                {tab.label}
-                {tab.id === "deployments" && availableUpdate && (
-                  <span
-                    role="img"
-                    className="ms-auto size-1.5 shrink-0 rounded-full bg-warning-solid"
-                    aria-label={t.projectSettings.appSource.updateAvailable}
-                    title={t.projectSettings.appSource.updateAvailable}
-                  />
-                )}
-                {tab.id === "domains" && domainsAttention && (
-                  <span
-                    className="ms-auto size-1.5 rounded-full bg-warning-solid"
-                    aria-label="Routing needs attention"
-                  />
-                )}
-              </Link>
-            );
-          })}
+          <ProjectTabLinks />
         </div>
       </div>
     </div>
@@ -261,10 +240,7 @@ export const ProjectSidebar = () => {
 
 /** Mobile horizontal scroll tabs - rendered above content in left column */
 export const ProjectMobileTabs = () => {
-  const { projectData, projectNotFound, activeTabGroup, tabs, domainsData, availableUpdate } = useProjectSettings();
-  const handleTabChange = useProjectTabNavigation();
-  const { t } = useI18n();
-  const domainsAttention = domainsNeedAttention(projectData, domainsData);
+  const { projectData, projectNotFound } = useProjectSettings();
 
   if (!projectData.id || projectNotFound) {
     return null;
@@ -273,41 +249,45 @@ export const ProjectMobileTabs = () => {
   return (
     <div className="lg:hidden sticky top-0 z-30 bg-background/80 backdrop-blur-md border-b border-border/40 -mx-4 px-4 sm:-mx-6 sm:px-6">
       <div className="flex items-center gap-1 overflow-x-auto py-2.5 scrollbar-hide">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTabGroup === tab.id;
-          return (
-            <Link
-              key={tab.id}
-              href={`/projects/${projectData.id}/${tab.id}`}
-              aria-current={isActive ? "page" : undefined}
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                e.preventDefault();
-                handleTabChange(tab.id);
-              }}
-              className="th-nav-item flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors"
-            >
-              <UiIcon name={Icon} className="size-4 shrink-0" />
-              {tab.label}
-              {tab.id === "deployments" && availableUpdate && (
-                <span
-                  role="img"
-                  className="size-1.5 shrink-0 rounded-full bg-warning-solid"
-                  aria-label={t.projectSettings.appSource.updateAvailable}
-                  title={t.projectSettings.appSource.updateAvailable}
-                />
-              )}
-              {tab.id === "domains" && domainsAttention && (
-                <span
-                  className="size-1.5 rounded-full bg-warning-solid"
-                  aria-label="Routing needs attention"
-                />
-              )}
-            </Link>
-          );
-        })}
+        <ProjectTabLinks mobile />
       </div>
     </div>
   );
 };
+
+function ProjectTabLinks({ mobile = false }: { mobile?: boolean }) {
+  const { id, projectData, activeTabGroup, tabs, domainsData, availableUpdate, setActiveTab } = useProjectSettings();
+  const { t } = useI18n();
+  const domainsAttention = domainsNeedAttention(projectData, domainsData);
+  return tabs.map((tab) => {
+    const attention = tab.id === "deployments" && availableUpdate
+      ? t.projectSettings.appSource.updateAvailable
+      : tab.id === "domains" && domainsAttention ? "Routing needs attention" : undefined;
+    return (
+      <Link
+        key={tab.id}
+        href={projectEnvironmentHref(id, tab.id)}
+        aria-current={activeTabGroup === tab.id ? "page" : undefined}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          setActiveTab(tab.id);
+        }}
+        className={mobile
+          ? "th-nav-item flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors"
+          : "th-nav-item w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-[14px] font-medium transition-colors"}
+      >
+        <UiIcon name={tab.icon} className={mobile ? "size-4 shrink-0" : "size-5 shrink-0"} />
+        {tab.label}
+        {attention && (
+          <span
+            role="img"
+            className="ms-auto size-1.5 shrink-0 rounded-full bg-warning-solid"
+            aria-label={attention}
+            title={attention}
+          />
+        )}
+      </Link>
+    );
+  });
+}

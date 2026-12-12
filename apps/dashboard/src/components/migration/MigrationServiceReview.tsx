@@ -8,7 +8,7 @@ import { ServiceIcon } from "@/components/services/ServiceIcon";
 import PublicEndpointsCard from "@/components/routing/PublicEndpointsCard";
 import EnvironmentVariables from "@/components/import-project/EnvironmentVariables";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/Modal";
+import { EnvironmentEditorModal } from "@/components/import-project/EnvironmentEditorModal";
 import { resolvePublicEndpointHostname } from "@/lib/public-endpoint-payload";
 import { dockerMigrationApi, type DiscoveredService } from "@/lib/api/server-migration";
 import type { PublicEndpoint } from "@/context/deployment/types";
@@ -66,6 +66,7 @@ export function MigrationServiceReview({
   const r = t.migration.review;
   const routingLabels = t.widgets.routing.settingsCard;
   const [envModalOpen, setEnvModalOpen] = useState(false);
+  const [pendingText, setPendingText] = useState(false);
   const [imageEnvOpen, setImageEnvOpen] = useState(false);
   const [warningsOpen, setWarningsOpen] = useState(false);
   const detailsId = useId();
@@ -367,47 +368,30 @@ export function MigrationServiceReview({
         </div>
       )}
 
-      <Modal
+      <EnvironmentEditorModal
         isOpen={envModalOpen}
+        pendingText={pendingText}
         onClose={() => setEnvModalOpen(false)}
-        maxWidth="760px"
-        maxHeight="86vh"
-        overflow="hidden"
-        showCloseButton={false}
+        title={service.name}
+        subtitle={<>{s.envTitle} · {envRows.length}</>}
+        closeLabel={t.migration.wizard.close}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-border/50 px-5 py-4">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-foreground">{service.name}</p>
-            <p className="text-xs text-muted-foreground">
-              {s.envTitle} · {envRows.length}
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setEnvModalOpen(false)}
-            aria-label={t.migration.wizard.close}
-          >
-            <Icon name="close" />
-          </Button>
-        </div>
-        <div className="max-h-[calc(86vh-92px)] overflow-y-auto">
-          <EnvironmentVariables
-            mode="settings"
-            borderless
-            hideTitle
-            envVars={envRows}
-            onEnvVarsChange={(rows) =>
-              onSetEnv(
-                Object.fromEntries(
-                  rows.filter((row) => row.key).map((row) => [row.key, row.value]),
-                ),
-              )
-            }
-            onReveal={onReveal}
-          />
-        </div>
-      </Modal>
+        <EnvironmentVariables
+          onTextDraftPendingChange={setPendingText}
+          mode="settings"
+          borderless
+          hideTitle
+          envVars={envRows}
+          onEnvVarsChange={(rows) =>
+            onSetEnv(
+              Object.fromEntries(
+                rows.filter((row) => row.key).map((row) => [row.key, row.value]),
+              ),
+            )
+          }
+          onReveal={onReveal}
+        />
+      </EnvironmentEditorModal>
     </section>
   );
 }

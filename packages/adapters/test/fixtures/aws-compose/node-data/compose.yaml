@@ -1,0 +1,49 @@
+services:
+  api:
+    build:
+      context: ./api
+      dockerfile: Containerfile
+      args:
+        LABEL: openship
+    ports: ["127.0.0.1::3000"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      cache:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://openship:sample@db:5432/openship
+      REDIS_URL: redis://cache:6379
+  migrate:
+    image: postgres:16-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: openship
+      PGUSER: openship
+      PGPASSWORD: sample
+    command:
+      - psql
+      - -X
+      - --set=ON_ERROR_STOP=1
+      - --command
+      - |
+        CREATE TABLE IF NOT EXISTS greeting (id INTEGER PRIMARY KEY, message TEXT NOT NULL);
+        INSERT INTO greeting VALUES (1, 'migrated') ON CONFLICT DO NOTHING;
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: openship
+      POSTGRES_DB: openship
+      POSTGRES_PASSWORD: sample
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "openship", "-d", "openship"]
+      interval: 3s
+      retries: 30
+    volumes: [pgdata:/var/lib/postgresql/data]
+  cache:
+    image: redis:7-alpine
+volumes:
+  pgdata:

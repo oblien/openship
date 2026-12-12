@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getThread, send as driverSend, normalizeFolderSlug } from "../lib/imap-driver";
 import { mailboxAuth, type MailboxCredentials } from "./identity";
+import { cleanDisplayName, defaultMailboxSenderName } from "./sender-name";
 
 // Recipients arrive from the client as `{email, name}` objects (Sender).
 // We accept either that or a bare email string for backward compat.
@@ -33,10 +34,6 @@ function senderToAddress(s: SenderInput): string {
   return s.name ? `${JSON.stringify(s.name)} <${s.email}>` : s.email;
 }
 
-function cleanDisplayName(name?: string | null) {
-  return name?.replace(/[<>\p{Cc}\u2028\u2029]/gu, "").trim() ?? "";
-}
-
 export function formatFromAddress(
   fromEmail: string | undefined,
   sessionEmail: string,
@@ -52,7 +49,7 @@ export function mailboxSender(mailbox: Pick<MailboxCredentials, "email" | "name"
   const email = mailbox.email.toLowerCase();
   const prefs = db.select({ settings: schema.userSettings.settings })
     .from(schema.userSettings).where(eq(schema.userSettings.email, email)).get();
-  const name = prefs?.settings.senderDisplayName ?? cleanDisplayName(mailbox.name);
+  const name = prefs?.settings.senderDisplayName ?? defaultMailboxSenderName(mailbox);
   return { email, name, primary: true };
 }
 

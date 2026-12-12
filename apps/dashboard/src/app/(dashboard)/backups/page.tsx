@@ -3,7 +3,9 @@
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 
-import React, { useCallback, useState } from "react";
+import { CLOUD_BACKUP_PROVIDERS } from "@repo/core";
+import { useRouter, useSearchParams } from "next/navigation";
+import React, { Suspense, useCallback, useState } from "react";
 import Link from "next/link";
 import {
   backupDestinationsApi,
@@ -22,7 +24,7 @@ import { BackupDestinationHistory } from "@/components/backup/BackupDestinationH
 import { Button } from "@/components/ui/button";
 import { useBackupDestinationData } from "@/hooks/useBackupDestinationData";
 import {
-  KIND_ICONS,
+  DestinationIcon,
   EDITABLE_KINDS,
   kindLabel,
   describeDestination,
@@ -35,6 +37,15 @@ const hasActiveRuns = (items: BackupDestinationSummary[]) =>
   items.some((d) => (d.stats?.activeCount ?? 0) > 0);
 
 export default function BackupsPage() {
+  return <Suspense><BackupsContent /></Suspense>;
+}
+
+function BackupsContent() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const provider = CLOUD_BACKUP_PROVIDERS.find((id) => id === params.get("provider"));
+  const credentialId = params.get("credentialId");
+  const initialManaged = provider && credentialId ? { provider, credentialId } : undefined;
   const { showToast } = useToast();
   const { t } = useI18n();
   const m = t.misc.backups;
@@ -50,6 +61,17 @@ export default function BackupsPage() {
   const [verifyingIds, setVerifyingIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState<BackupDestinationSummary | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+
+  function closeEditor() {
+    setModalOpen(false);
+    setEditing(null);
+    if (initialManaged) {
+      const query = new URLSearchParams(params);
+      query.delete("provider");
+      query.delete("credentialId");
+      router.replace(query.size ? `/backups?${query}` : "/backups", { scroll: false });
+    }
+  }
 
   const handleVerify = useCallback(
     async (row: BackupDestinationSummary) => {
@@ -180,7 +202,6 @@ export default function BackupsPage() {
                 </div>
                 <ul className="divide-y divide-border/40">
                   {items.map((row) => {
-                    const icon = KIND_ICONS[row.kind] ?? "cloud";
                     const actions: MenuAction[] = [];
                     if (EDITABLE_KINDS.has(row.kind))
                       actions.push({
@@ -215,7 +236,7 @@ export default function BackupsPage() {
                           className="absolute inset-0 z-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         />
                         <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
-                          <UiIcon name={icon} className="size-5" />
+                          <DestinationIcon destination={row} className={row.managed ? "size-10 rounded-xl" : "size-5"} />
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -240,7 +261,7 @@ export default function BackupsPage() {
                             className="mt-1 truncate text-xs text-muted-foreground"
                             title={describeDestination(row, m)}
                           >
-                            {kindLabel(row.kind, m)} · {describeDestination(row, m)}
+                            {kindLabel(row, m)} · {describeDestination(row, m)}
                           </p>
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                             {row.stats && row.stats.runCount > 0 ? (
@@ -292,7 +313,11 @@ export default function BackupsPage() {
                               className={`size-4 ${verifyingIds.has(row.id) ? "animate-spin" : ""}`}
                             />
                           </Button>
-                          <DropdownMenu align="right" actions={actions} />
+                          <DropdownMenu
+                            align="right"
+                            actions={actions}
+                            triggerLabel={`${t.projectSettings.backup.destinations.manage} · ${row.name}`}
+                          />
                         </div>
                       </li>
                     );
@@ -305,16 +330,14 @@ export default function BackupsPage() {
       ) : null}
 
       <CreateDestinationModal
-        isOpen={modalOpen || !!editing}
+        isOpen={modalOpen || !!editing || !!initialManaged}
+        initialManaged={initialManaged}
         destination={editing}
-        onClose={() => {
-          setModalOpen(false);
-          setEditing(null);
-        }}
+        destinations={items}
+        onClose={closeEditor}
         onSaved={async () => {
           const wasEdit = !!editing;
-          setModalOpen(false);
-          setEditing(null);
+          closeEditor();
           showToast(wasEdit ? m.updated : m.created, "success", m.title);
           await load();
         }}
@@ -340,6 +363,11 @@ export default function BackupsPage() {
                   <span className="font-medium text-foreground">{deleting.name}</span>
                   {m.deletePost}
                 </p>
+                {deleting.managed && (
+                  <p className="mt-3 text-sm text-foreground">
+                    {interpolate(m.bucketRetained, { bucket: deleting.bucket ?? "—" })}
+                  </p>
+                )}
               </div>
             </div>
             <div className="mt-6 flex items-center justify-end gap-3">

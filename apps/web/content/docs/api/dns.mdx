@@ -5,24 +5,21 @@ description: Connect DNS providers and check zones.
 
 import { TypeTable } from 'fumadocs-ui/components/type-table';
 
-Adding a custom domain normally ends with Openship telling you which records to create and waiting for you
-to create them. Connect a DNS provider and Openship can preview and apply those records for you without
-leaving the page. Applying DNS is always an explicit action: creating a project domain or saving a service
-route never changes the provider's zone silently. In the dashboard, credentials live under
-**Settings → Connections** and each pending domain's records panel contains the apply action.
+Connect a DNS provider to configure a custom hostname during deployment. You can also review and apply DNS changes later from a pending domain’s records panel in **Domains & Routes**. Manage saved connections in **Settings → Connections**.
 
-Cloudflare and DigitalOcean are supported today. The provider list is served by the API rather than hard-coded in the
-dashboard, so `GET /api/dns/providers` is the authoritative answer to "what can I connect?".
+The DNS integrations support Cloudflare and DigitalOcean. The API lists available providers at `GET /api/dns/providers`.
 
-## Choose a Cloudflare hostname
+## Choose a hostname in Routing
 
-In Routing, select **Custom domain → Choose domain**. Select a saved connection or authorize OpenShip through Cloudflare. Choose a zone and enter a subdomain, then select **Use hostname**. A blank subdomain selects the zone itself. OpenShip lists zones with the selected workspace connection. DNS record changes require a separate DNS-edit credential and an explicit Apply.
+In the AWS deployment wizard’s **Routing** step, keep **Amazon CloudFront** for the included address or select **Cloudflare** or **DigitalOcean** for your own domain. On a server deployment, these DNS providers appear under **Custom**. OpenShip lists domains from the selected connection. If you need an account, choose **Connect Cloudflare** or **Connect DigitalOcean** to authorize in your browser. When you return, Routing lists that account’s domains. **Use API token** opens the manual connection form and is available on installations without an OAuth client. Pick a domain and optionally enter a subdomain such as `app`. A blank subdomain selects the root when supported. Choosing a provider asks OpenShip to configure DNS when you deploy. For an external DNS provider, choose **Manual DNS setup**.
 
-Each saved connection belongs to a workspace and has its own encrypted Cloudflare grant. One OpenShip installation can serve multiple Cloudflare accounts. When a workspace has several connections, choose one before browsing its zones.
+For AWS hosting, OpenShip reuses an issued certificate or requests one in ACM, publishes its validation CNAME, and connects the hostname to CloudFront. DigitalOcean DNS requires a subdomain for this destination. For a server deployment, OpenShip applies the route and verification records for the selected server. Routing checks the exact hostname in your selected DNS account. When it already has a traffic record, you can see the current destination and choose **Use a subdomain** to keep it, or **Replace on deploy** when supported. OpenShip checks the record again before writing. If the record changed, review it again. When a hostname has multiple conflicting records, choose another hostname or review the records with your DNS provider.
 
-**Local browser and OpenShip Desktop.** The OpenShip release maintainer registers an OAuth client once, using Authorization Code with S256 PKCE, token authentication method `none`, refresh tokens, and `zone.read offline_access`. Register the two exact redirect URLs in `packages/platform/src/engine/modules/credentials/cloudflare-public-client.json` and fill in its public `clientId` before building the release. The local browser returns to `http://localhost:3001/connections/callback` on the dashboard that started the flow. Desktop uses `https://app.openship.io/connections/callback`. That dashboard must serve the callback page so the user can select **Return to OpenShip Desktop**. The desktop app exchanges the code using the original session. With the public ID filled in, users can connect through their browser without setting environment variables or pasting tokens. For local browser development, set `OPENSHIP_LOCAL_CLOUDFLARE_PUBLIC_CLIENT_ID` in `apps/api/.env` to a test client registered for the localhost callback. Desktop uses the release registration. With neither registration configured, the picker accepts a Zone Read token and stores it for discovery only.
+**Local browser and OpenShip Desktop.** The OpenShip release maintainer registers an OAuth client once, using Authorization Code with S256 PKCE, token authentication method `none`, refresh tokens, and `zone.read offline_access` with optional `dns.write`. Register the two exact redirect URLs in `packages/platform/src/engine/modules/credentials/cloudflare-public-client.json` and fill in its public `clientId` before building the release. The local browser returns to `http://localhost:3001/connections/callback` on the dashboard that started the flow. Desktop uses `https://app.openship.io/connections/callback`. That dashboard must serve the callback page so the user can select **Return to OpenShip Desktop**. The desktop app exchanges the code using the original session. With the public ID filled in, users can connect through their browser without setting environment variables or pasting tokens. For local browser development, set `OPENSHIP_LOCAL_CLOUDFLARE_PUBLIC_CLIENT_ID` in `apps/api/.env` to a test client registered for the localhost callback. Desktop uses the release registration. With neither registration configured, the picker accepts a scoped API token with Zone Read and DNS Edit.
 
 **Hosted dashboard.** The operator can configure a server-side client with `client_secret_basic` and the exact dashboard origin followed by `/connections/callback`. Set `OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_ID` and `OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_SECRET` on the API. A configured server-side client takes precedence over the bundled client. For either registration, Cloudflare requires domain verification and public visibility before users outside the publisher’s account can authorize it. [Cloudflare client setup](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
+
+For DigitalOcean browser authorization, set `OPENSHIP_CONNECTION_DIGITALOCEAN_CLIENT_ID` and `OPENSHIP_CONNECTION_DIGITALOCEAN_CLIENT_SECRET` on the API and register the dashboard callback. The connection requests domain read, create, update and delete scopes.
 
 ## Connect a provider
 
@@ -59,9 +56,9 @@ curl -X POST "$OPENSHIP_URL/api/dns/credentials" \
   }}
 />
 
-For Cloudflare, create a token at
-[dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens) scoped to
-**Zone:Zone:Read** and **Zone:DNS:Edit**, limited to the zones you want Openship to manage.
+For Cloudflare, open [Account API tokens](https://dash.cloudflare.com/?to=/:account/api-tokens).
+Choose **All Domains** and grant **Zone Read** and **DNS Edit** to manage DNS across the account.
+Choose **Specified Domains** to limit access to selected zones. OpenShip also accepts user API tokens with those permissions.
 
 For DigitalOcean, create a custom-scoped token at
 [cloud.digitalocean.com/account/api/tokens](https://cloud.digitalocean.com/account/api/tokens) with
@@ -237,7 +234,8 @@ repointing is not adoption: Openship leaves such a record's comment untouched, s
 | --- | --- | --- |
 | List supported DNS providers and their credential fields. | `dns.listProviders()` | `GET /api/dns/providers`<br />`settings:read` |
 | List the organization’s DNS credentials. | `dns.listCredentials()` | `GET /api/dns/credentials`<br />`settings:read` |
-| List active zones visible through the selected Cloudflare DNS connection. | `dns.listCredentialZones(input)` | `GET /api/dns/credentials/:id/zones`<br />`settings:read` |
+| Review the selected hostname’s traffic records and whether they can be replaced at deploy time. | `dns.inspectRoute(input)` | `POST /api/dns/inspect-route`<br />`settings:admin` |
+| List zones visible through the selected Cloudflare or DigitalOcean DNS connection. | `dns.listCredentialZones(input)` | `GET /api/dns/credentials/:id/zones`<br />`settings:read` |
 | Read a DNS credential with secrets masked. | `dns.getCredential(input)` | `GET /api/dns/credentials/:id`<br />`settings:read` |
 | Store a DNS provider credential. | `dns.addCredential(input)` | `POST /api/dns/credentials`<br />`settings:admin` |
 | Remove a DNS credential. | `dns.removeCredential(input)` | `DELETE /api/dns/credentials/:id`<br />`settings:admin` |

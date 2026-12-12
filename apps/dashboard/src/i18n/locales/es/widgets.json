@@ -73,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "Servidor",
       "loadingServers": "Cargando servidores…",
+      "loadFailed": "No se pudieron cargar los servidores",
       "noServerConnected": "No hay ningún servidor conectado",
       "connectServerFirst": "Añade uno ahora sin salir de esta página.",
       "addServer": "Añadir servidor",

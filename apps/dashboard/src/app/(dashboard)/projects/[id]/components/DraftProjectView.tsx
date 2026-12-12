@@ -1,17 +1,21 @@
 "use client";
 
 import type { RemoveProjectInput } from "@repo/contracts";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { hasProjectRepository } from "@repo/core";
+import { hasProjectRepository, managedReleaseTarget } from "@repo/core";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { Button } from "@/components/ui/button";
+import { ProjectStatusBadge } from "@/components/shared/ProjectStatusBadge";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
+import { AwsComposeSummary } from "@/components/import-project/AwsComposeSummary";
+import { describeBuildTarget } from "@/components/import-project/deploy-target-label";
 import { getFrameworkConfig } from "@/components/import-project/Frameworks";
 import { DeploymentsContent } from "@/app/(dashboard)/deployments/components";
 import { getProjectStatus } from "@/utils/project-status";
-import { encodeProjectSlug, projectConfigurationHref } from "@/utils/repoSlug";
+import { draftLinks } from "../../components/draft-links";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
 import { DeleteConfirmationDialog } from "./DeleteConfirmationDialog";
@@ -49,53 +53,13 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
   const hasRepoSource = hasProjectRepository(projectData);
   const hasLocalSource = Boolean(projectData?.localPath);
   const isApp = Boolean(projectData?.isApp);
-  const appTemplateId = (projectData as { appTemplateId?: string | null }).appTemplateId ?? undefined;
-  const hasSource = hasRepoSource || hasLocalSource || isApp || Boolean(projectData.releaseSource);
+  const provider = managedReleaseTarget(projectData);
+  const plan = projectData.awsRelease?.kind === "compose" ? projectData.awsRelease.compose : undefined;
+  const { hasSource, edit, review } = draftLinks(projectData);
   const framework = projectData.framework ? getFrameworkConfig(projectData.framework) : null;
   // The project already carries its latest deployment. Let the shared history
   // own the request, pagination and errors instead of fetching a second list.
   const hasAttempts = Boolean(projectData.latestDeploymentId || projectData.latestDeploymentStatus);
-
-  // A draft edits its config in the deploy WIZARD — the single edit owner — not
-  // in the project's own (read-only) Configuration tab. `mode=config` opens the
-  // wizard's config step and SAVES without deploying, so the draft stays a draft.
-  // Live Compose projects link to the same deep-link from Settings; single apps edit inline.
-  const goToConfig = useCallback(() => {
-    const pid = projectData?.id;
-    if (!pid) return;
-    // A catalog app reopens its install wizard (its own config surface).
-    if (isApp && appTemplateId) {
-      router.push(`/apps/new/${appTemplateId}?projectId=${pid}`);
-      return;
-    }
-    router.push(projectConfigurationHref(pid));
-  }, [projectData, isApp, appTemplateId, router]);
-
-  const handleDeploy = useCallback(() => {
-    const pid = projectData?.id;
-    if (!pid) return;
-    // A catalog app reopens its install wizard (adopting this draft) rather than
-    // the technical deploy wizard. Falls through to the saved-session deploy
-    // below if the template id is somehow missing.
-    if (isApp && appTemplateId) {
-      router.push(`/apps/new/${appTemplateId}?projectId=${pid}`);
-      return;
-    }
-    // A draft is NOT a fresh import — it already carries a saved deployment
-    // session (build/runtime config, env, target). Deploy it by HYDRATING that
-    // saved session: the wizard's project-slug path (decoded.kind === "project")
-    // loads straight from the DB rows and keeps the finish button "Deploy". The
-    // repo/local slugs instead RE-DETECTED from GitHub / the folder and threw the
-    // saved settings away — turning "Deploy now" into a fresh first-deploy of an
-    // already-configured project. Repo-less apps/services already deployed this
-    // way; repo- and local-backed drafts now redeploy their session identically.
-    if (hasSource) {
-      router.push(`/deploy/${encodeProjectSlug(pid)}`);
-      return;
-    }
-    // No source yet → open the wizard to set one up (never the in-project tab).
-    goToConfig();
-  }, [projectData, isApp, appTemplateId, hasSource, router, goToConfig]);
 
   const heading = status === "failed"
     ? t.projects.draft.headingFailed
@@ -105,13 +69,14 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
   const subtext = !hasSource
     ? t.projects.draft.subtextNoSource
     : status === "draft" ? t.projects.draft.subtextDraft : t.projects.draft.subtextOther;
-  const hostingLabel = projectData.serverName || (
-    projectData.deployTarget === "cloud" ? t.projects.hosting.cloud
-      : projectData.deployTarget === "server" ? t.projects.hosting.server
-        : projectData.deployTarget === "local" ? t.projects.hosting.local
-          : projectData.deployTarget === "cluster" ? t.servers.tabsNav.cluster
-            : t.projects.draft.targetPending
-  );
+  const target = provider ?? projectData.deployTarget;
+  const hostingLabel = target ? describeBuildTarget({
+    deployTarget: target,
+    serverName: projectData.serverName ?? undefined,
+    awsRelease: projectData.awsRelease ?? undefined,
+    cloudflareRelease: projectData.cloudflareRelease ?? undefined,
+  }, t) : t.projects.draft.targetPending;
+  const copy = t.projects.draft;
 
   const handleConfirmDelete = async (options: RemoveProjectInput = {}) => {
     setShowDeleteDialog(false);
@@ -135,6 +100,13 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
           <h1 className="min-w-0 truncate text-2xl font-medium tracking-tight text-foreground" title={projectData.name}>
             {projectData.name || t.projects.detail.projectFallback}
           </h1>
+          <ProjectStatusBadge project={projectData} className="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium" />
+          {projectData.createdAt && (
+            <span className="hidden items-center gap-1 text-xs text-muted-foreground @min-[40rem]/project-draft:flex">
+              {copy.created}
+              <time dateTime={String(projectData.createdAt)}>{relativeTime(String(projectData.createdAt), t)}</time>
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {status === "failed" && projectData.latestDeploymentId && !busy && (
@@ -145,86 +117,88 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
           <Button
             variant="ghost"
             disabled={busy}
-            className="shrink-0 text-danger hover:bg-danger-bg hover:text-danger"
+            className="shrink-0 px-2.5 hover:bg-danger-bg hover:text-danger"
+            aria-label={copy.delete}
             onClick={() => setShowDeleteDialog(true)}
           >
             <UiIcon name={deletingNow ? "spinner" : "trash"} className={`size-4 ${deletingNow ? "animate-spin" : ""}`} />
-            {t.projects.draft.delete}
+            <span className="sr-only @min-[32rem]/project-draft:not-sr-only">{copy.delete}</span>
           </Button>
         </div>
       </header>
 
-      <div className="grid grid-cols-1 items-start gap-6 @min-[60rem]/project-draft:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="min-w-0 space-y-6">
-          {hasAttempts && (
-            <section aria-labelledby="draft-deployment-history">
-              <div className="mb-4 space-y-1">
-                <h2 id="draft-deployment-history" className="text-base font-medium text-foreground">{t.projects.draft.attemptsTitle}</h2>
-                <p className="text-sm text-muted-foreground">{t.projects.draft.attemptsDescription}</p>
-              </div>
-              <DeploymentsContent projectId={id} projectName={projectData.name} appTemplateId={appTemplateId} hideHeader hideSidebar />
-            </section>
-          )}
-
-          <section className="space-y-5 rounded-2xl bg-card p-5" aria-labelledby="draft-project-source">
-            <div className="space-y-1">
-              <h2 id="draft-project-source" className="text-base font-medium text-foreground">{t.projects.draft.sourceTitle}</h2>
-              <p className="text-sm text-muted-foreground">{t.projects.draft.sourceDescription}</p>
+      <div className="space-y-5">
+        <section className="divide-y divide-border/50 rounded-2xl bg-card" aria-labelledby="draft-setup">
+          <div className="flex flex-wrap items-center justify-between gap-4 p-5">
+            <div className="min-w-0 flex-[1_1_20rem] space-y-1">
+              <h2 id="draft-setup" className="text-base font-semibold">{heading}</h2>
+              <p className="text-sm leading-5 text-muted-foreground">{subtext}</p>
             </div>
-            {isApp ? (
-              <div className="space-y-1 rounded-xl bg-background p-4">
-                <p className="text-sm font-medium text-foreground">{t.projects.draft.managedImages}</p>
-                <p className="text-sm text-muted-foreground">{t.projects.draft.managedImagesText}</p>
-              </div>
-            ) : hasSource ? (
-              <dl className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
-                {hasRepoSource && <DetailItem icon="folder-code" label={t.projects.draft.repository} value={`${projectData.gitOwner}/${projectData.gitRepo}`} />}
-                {hasRepoSource && projectData.gitBranch && <DetailItem icon="git-branch" label={t.projects.draft.branch} value={String(projectData.gitBranch)} />}
-                {hasLocalSource && <DetailItem icon="folder" label={t.projects.draft.localPath} value={String(projectData.localPath)} />}
-                {framework && <DetailItem icon="code" label={t.projects.draft.framework} value={framework.name} />}
-                {projectData.options?.buildCommand && <DetailItem icon="terminal" label={t.projects.draft.build} value={String(projectData.options.buildCommand)} code />}
-                {projectData.options?.outputDirectory && <DetailItem icon="folder-out" label={t.projectSettings.build.runtime.outputDirectory} value={String(projectData.options.outputDirectory)} code />}
-              </dl>
-            ) : (
-              <p className="rounded-xl bg-background p-4 text-sm text-muted-foreground">{t.projects.draft.noSourceText}</p>
-            )}
-            {(projectData.serviceCount ?? 0) > 1 && (
-              <p className="text-sm text-muted-foreground">{t.projects.draft.services}<span className="ms-2 font-medium text-foreground">{projectData.serviceCount}</span></p>
-            )}
-          </section>
-        </div>
-
-        <aside className="order-first space-y-4 @min-[60rem]/project-draft:order-none @min-[60rem]/project-draft:sticky @min-[60rem]/project-draft:top-6">
-          <section className="space-y-5 rounded-2xl bg-card p-5">
-            <div className="space-y-2">
-              <h2 className="text-base font-medium text-foreground">{heading}</h2>
-              <p className="text-sm leading-relaxed text-muted-foreground">{subtext}</p>
-            </div>
-            <div className="flex items-center gap-3 rounded-xl bg-background p-4">
-              <UiIcon name={projectData.deployTarget === "cloud" ? "cloud" : "server"} className="size-5 shrink-0 text-muted-foreground" />
-              <div className="min-w-0 space-y-1">
-                <p className="text-xs text-muted-foreground">{t.projects.draft.target}</p>
-                <p className="break-words text-sm font-medium text-foreground">{hostingLabel}</p>
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Button className="h-11 w-full" disabled={busy} onClick={handleDeploy}>
-                {hasSource ? t.projects.draft.deployNow : t.projects.draft.connectSource}
-              </Button>
+            <div className="flex w-full flex-wrap gap-2 @min-[48rem]/project-draft:w-auto">
               {hasSource && !isApp && (
-                <Button variant="secondary" className="w-full" disabled={busy} onClick={goToConfig}>
-                  {t.projects.draft.settings}
+                <Button variant="secondary" className="flex-auto" disabled={busy} onClick={() => router.push(edit)}>
+                  <UiIcon name="sliders" />
+                  {copy.settings}
                 </Button>
               )}
+              <Button className="flex-auto" disabled={busy} onClick={() => router.push(review)}>
+                {hasSource ? copy.deployNow : copy.connectSource}
+                <UiIcon name="arrow-right" className="rtl:rotate-180" />
+              </Button>
             </div>
-            {projectData.createdAt && (
-              <p className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
-                <span>{t.projects.draft.created}</span>
-                <time dateTime={String(projectData.createdAt)}>{relativeTime(String(projectData.createdAt), t)}</time>
-              </p>
+          </div>
+          <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-x-6 gap-y-4 p-5">
+            <DetailItem
+              icon={target === "cloud" ? "cloud" : "server"}
+              provider={provider}
+              label={copy.target}
+              value={hostingLabel}
+              region={projectData.awsRelease?.region}
+            />
+            {isApp || (plan && !hasRepoSource && !hasLocalSource) ? (
+              <DetailItem icon="layers" label={copy.sourceTitle} value={copy.managedImages} />
+            ) : (
+              <>
+                {hasRepoSource && <DetailItem icon="folder-code" label={copy.repository} value={`${projectData.gitOwner}/${projectData.gitRepo}`} />}
+                {hasRepoSource && projectData.gitBranch && <DetailItem icon="git-branch" label={copy.branch} value={String(projectData.gitBranch)} />}
+                {hasLocalSource && <DetailItem icon="folder" label={copy.localPath} value={String(projectData.localPath)} />}
+                {!hasSource && <DetailItem icon="folder" label={copy.sourceTitle} value={copy.noSourceText} />}
+                {framework && !plan && <DetailItem icon="code" label={copy.framework} value={framework.name} />}
+              </>
             )}
+            {!plan && (projectData.serviceCount ?? 0) > 1 && (
+              <DetailItem icon="layers" label={copy.services} value={String(projectData.serviceCount)} />
+            )}
+          </dl>
+          {!isApp && hasSource && (projectData.options?.buildCommand || projectData.options?.outputDirectory) && (
+            <dl className="grid gap-4 p-5 @min-[36rem]/project-draft:grid-cols-2">
+              {projectData.options.buildCommand && <DetailItem icon="terminal" label={copy.build} value={String(projectData.options.buildCommand)} code />}
+              {projectData.options.outputDirectory && <DetailItem icon="folder-out" label={t.projectSettings.build.runtime.outputDirectory} value={String(projectData.options.outputDirectory)} code />}
+            </dl>
+          )}
+        </section>
+
+        {hasAttempts && (
+          <section aria-labelledby="draft-deployment-history">
+            <div className="mb-4 space-y-1">
+              <h2 id="draft-deployment-history" className="text-base font-medium">{copy.attemptsTitle}</h2>
+              <p className="text-sm text-muted-foreground">{copy.attemptsDescription}</p>
+            </div>
+            <DeploymentsContent projectId={id} projectName={projectData.name} appTemplateId={projectData.appTemplateId ?? undefined} hideHeader hideSidebar />
           </section>
-        </aside>
+        )}
+
+        {plan && (
+          <section aria-labelledby="draft-services" className="rounded-2xl bg-card">
+            <h2 id="draft-services" className="flex items-center gap-2 border-b border-border/50 px-5 py-4 text-sm font-semibold">
+              {copy.services}
+              <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                {Object.keys(plan.services).length}
+              </span>
+            </h2>
+            <div className="px-5 py-1"><AwsComposeSummary plan={plan} /></div>
+          </section>
+        )}
       </div>
       {hasAttempts ? (
         <DeletionModal
@@ -233,6 +207,8 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
           onConfirm={handleConfirmDelete}
           projectName={projectData.name || ""}
           projectId={projectData.id}
+          managedProvider={provider}
+          awsCompose={projectData.awsRelease?.compose}
           selfHosted={projectData.deployTarget !== "cloud"}
         />
       ) : (
@@ -247,24 +223,27 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
   );
 }
 
-function DetailItem({ icon, label, value, code = false }: {
+function DetailItem({ icon, provider, label, value, region, code = false }: {
   icon: IconName;
+  provider?: ReturnType<typeof managedReleaseTarget>;
   label: string;
   value: string;
+  region?: string;
   code?: boolean;
 }) {
   return (
     <div className="relative min-w-0 space-y-1 ps-12">
       <dt className="text-xs text-muted-foreground">
-        <span
-          aria-hidden="true"
-          className="absolute start-0 top-0.5 flex size-9 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground"
-        >
-          <UiIcon name={icon} className="size-4" />
+        <span aria-hidden="true" className="absolute start-0 top-0.5 grid size-9 place-items-center rounded-xl bg-muted/60">
+          {provider ? <InfrastructureProviderLogo providerId={provider} className="size-9 rounded-xl" />
+            : <UiIcon name={icon} className="size-4" />}
         </span>
         {label}
       </dt>
-      <dd className={`whitespace-pre-wrap break-words text-sm text-foreground ${code ? "font-mono" : ""}`}>{value}</dd>
+      <dd className={`whitespace-pre-wrap text-sm [overflow-wrap:anywhere] ${code ? "font-mono" : ""}`}>
+        {value}
+        {region && <bdi className="whitespace-nowrap text-muted-foreground"> · {region}</bdi>}
+      </dd>
     </div>
   );
 }

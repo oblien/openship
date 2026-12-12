@@ -196,7 +196,7 @@ export function getProjectAttentionReason(
   project: ProjectStatusSource,
 ): ProjectAttentionReason | null {
   if (project.appTemplateId === "openship") return null;
-  if (project.deletionInProgress && project.lifecycleOperation?.status === "failed") return "deletion";
+  if (project.deletionInProgress && project.lifecycleOperation?.kind === "delete" && project.lifecycleOperation.status === "failed") return "deletion";
   if (project.deletedAt || project.deletionInProgress) return null;
   // Before every deploy-derived reason: a parked migration is about the WORKLOAD's location,
   // and it outranks anything the deployment row has to say — the target's own deploy is
@@ -221,7 +221,7 @@ export function getProjectAttentionReason(
 }
 
 export function getProjectStatus(project: ProjectStatusSource): ProjectStatus {
-  if (project.deletionInProgress && project.lifecycleOperation?.status === "failed") return "attention";
+  if (project.deletionInProgress && project.lifecycleOperation?.kind === "delete" && project.lifecycleOperation.status === "failed") return "attention";
   if (project.deletedAt || project.deletionInProgress) {
     return "deleting";
   }

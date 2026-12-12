@@ -18,6 +18,7 @@ export interface GitProviderDefinition {
   capabilities: {
     /** Workspace token connections may select an HTTPS origin other than webBaseUrl. */
     customOrigins?: boolean;
+    buildCheckout?: GitBuildCheckout["method"];
     webhooks: boolean;
     checks: boolean;
     pullRequests: boolean;
@@ -25,6 +26,11 @@ export interface GitProviderDefinition {
     workflows: boolean;
   };
 }
+
+/** Transient, authorized source for one build. URLs and credentials are never deployment metadata. */
+export type GitBuildCheckout =
+  | { method: "archive"; url: string }
+  | { method: "git"; url: string; commit: string; auth?: { username: string; token: string } };
 
 /** A namespace is a full path, not necessarily a single account name. */
 export interface GitRepositoryRef {
@@ -51,6 +57,7 @@ export const GITHUB_PROVIDER = {
   },
   publicFiles: { baseUrl: "https://raw.githubusercontent.com", defaultRef: "HEAD" },
   capabilities: {
+    buildCheckout: "archive",
     webhooks: true,
     checks: true,
     pullRequests: true,
@@ -60,6 +67,7 @@ export const GITHUB_PROVIDER = {
 } as const satisfies GitProviderDefinition;
 
 const pushDeployCapabilities = {
+  buildCheckout: "git",
   customOrigins: true,
   webhooks: true,
   checks: false,
@@ -95,6 +103,7 @@ export const GITEA_PROVIDER = {
 } as const satisfies GitProviderDefinition;
 
 export const DEFAULT_GIT_PROVIDER: string = GITHUB_PROVIDER.id;
+export const PUBLIC_GIT_PROVIDERS = Object.freeze([GITHUB_PROVIDER, GITLAB_PROVIDER] as const);
 export const GIT_PROVIDERS = Object.freeze([
   GITHUB_PROVIDER,
   GITLAB_PROVIDER,
@@ -226,7 +235,7 @@ export function parseGitRepositoryUrl(value: string): GitRepositoryLocation | nu
       url.hash
     )
       return null;
-    const provider = GIT_PROVIDERS.find(
+    const provider = PUBLIC_GIT_PROVIDERS.find(
       (item) => new URL(item.webBaseUrl).hostname === url.hostname.replace(/^www\./, ""),
     );
     if (!provider) return null;
@@ -248,6 +257,13 @@ export function parseGitRepositoryReference(
   const definition = gitProviderDefinition(provider);
   if (!definition) return null;
   const input = value.trim();
+  if (!definition.webBaseUrl) {
+    const parts = input.replace(/^https:\/\//i, "").replace(/\/$/, "").split("/");
+    const repo = parts.pop()?.replace(/\.git$/, "");
+    const owner = parts.join("/");
+    const url = gitRepositoryLink(provider, owner, repo);
+    return repo && url ? { provider, owner, repo, url } : null;
+  }
   const parsed = parseGitRepositoryUrl(input.includes(":") ? input : `${definition.webBaseUrl}/${input}`);
   return parsed?.provider === definition.id ? parsed : null;
 }

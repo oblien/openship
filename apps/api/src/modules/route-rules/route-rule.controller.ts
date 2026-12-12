@@ -33,3 +33,31 @@ export async function getEdgePages(c: Context) {
 export async function updateEdgePages(c: Context) {
   return c.json(await operationData(c, operations().updateEdgePages(operationContext(c), param(c, "id"), await c.req.json())));
 }
+
+export async function updateAwsComposeRoutes(c: Context) {
+  return c.json(await operationData(c, operations().updateAwsComposeRoutes(operationContext(c), param(c, "id"), await c.req.json())));
+}
+export async function getDeliveryTopology(c: Context) {
+  return c.json(await operationData(c, operations().getDeliveryTopology(operationContext(c), param(c, "id"))));
+}
+export async function getHostingDomains(c: Context) {
+  return c.json(await operationData(c, operations().getHostingDomains(operationContext(c), param(c, "id"))));
+}
+export async function retryHostingDomainVerification(c: Context) {
+  return c.json(await operationData(c, operations().retryHostingDomainVerification(operationContext(c), param(c, "id"), await c.req.json())));
+}
+export async function setHostingPrimaryDomain(c: Context) {
+  return c.json(await operationData(c, operations().setHostingPrimaryDomain(operationContext(c), param(c, "id"), await c.req.json())));
+}
+export async function detachHostingDomain(c: Context) {
+  return c.json(await operationData(c, operations().detachHostingDomain(operationContext(c), param(c, "id"), await c.req.json())));
+}
+export async function attachHostingDomain(c: Context) {
+  return c.json(await operationData(c, operations().attachHostingDomain(operationContext(c), param(c, "id"), await c.req.json())));
+}
+export async function getHostingDomainDns(c: Context) {
+  return c.json(await operationData(c, operations().getHostingDomainDns(operationContext(c), param(c, "id"), { hostname: c.req.query("hostname") ?? "" })));
+}
+export async function configureHostingDomainDns(c: Context) {
+  return c.json(await operationData(c, operations().configureHostingDomainDns(operationContext(c), param(c, "id"), await c.req.json())));
+}

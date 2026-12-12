@@ -103,7 +103,7 @@ it("opens the grid More menu independently and navigates to the selected project
   push.mockClear();
   root = createRoot(container);
   await act(async () => root!.render(
-    <I18nProvider><ProjectGridCard project={project} /></I18nProvider>,
+    <I18nProvider><ProjectGridCard project={{ ...project, activeDeploymentId: "d1" }} /></I18nProvider>,
   ));
   const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="App: More"]')!;
   await act(async () => trigger.click());

@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import {
@@ -28,7 +29,6 @@ import { assertProjectEdgePagesTarget } from "./project-routing-capabilities";
 import { fleetAdmin } from "../system/managed-network.operations";
 import {
   authorizeMember,
-  assertClusterManagementAvailable,
 } from "../system/server-cluster.operations";
 import { projectToClass, snapshotToClass } from "../deployments/deployment-class";
 
@@ -36,7 +36,7 @@ export function createProjectClusterOperations(
   recordAudit: ProjectDependencies["recordAudit"],
 ): ResourceServices<typeof ProjectClusterSchemas> {
   async function read(ctx: ExecutionContext, id: string): Promise<ProjectCluster> {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     const project = await repos.project.findById(id);
     assertResourceInOrg(project, "Project", ctx.organizationId, id);
     const services = (await repos.service.listByProject(id)).filter((service) => service.enabled);
@@ -220,7 +220,7 @@ export function createProjectClusterOperations(
       return read(ctx, id);
     },
     async scaleClusterWorkload(ctx, id, input) {
-      assertClusterManagementAvailable();
+      await assertClusterManagementAvailable(ctx.organizationId);
       const result = await withLiveProjectRuntimeMutation(id, async (project) => {
         assertResourceInOrg(project, "Project", ctx.organizationId, id);
         if (

@@ -1,148 +1,153 @@
 "use client";
 
-import React from "react";
-import { Icon } from "@repo/ui/icons";
+import { hasProjectRepository } from "@repo/core";
+import { Icon, type IconName } from "@repo/ui/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import DropdownMenu from "@/components/ui/DropdownMenu";
-import { type Project } from "@/constants/mock";
+import type { Project } from "@/constants/mock";
 import { ProjectIcon } from "@/components/shared/ProjectIcon";
 import { getProjectStatus, projectCardHref, projectDisplayDomain } from "@/utils/project-status";
 import { ProjectStatusBadge } from "@/components/shared/ProjectStatusBadge";
 import { ServiceStatusIndicator } from "@/components/services/ServiceStatusBadge";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { timeAgo } from "@/lib/time";
-import { getHostingLabel } from "./ProjectCard";
+import { getHostingLabel } from "./project-hosting";
+import { draftLinks } from "./draft-links";
 
-/** Compact project summary with direct links to its management screens. */
-const ProjectGridCard: React.FC<{
-  /** `primaryDomain` — the project's PRIMARY persisted route — is enriched onto
-   *  every row by the projects list and `/info`, but isn't declared on `Project`
-   *  (constants/mock) yet, so it's spelled out here rather than cast away. */
-  project: Project & { primaryDomain?: string | null };
+type Shortcut = {
+  tab: string;
+  label: string;
+  value?: string | number;
+  title?: string;
+};
+
+export default function ProjectGridCard({ project, updateAvailable }: {
+  project: Project;
   updateAvailable?: boolean;
-}> = ({ project, updateAvailable }) => {
+}) {
   const { t } = useI18n();
   const router = useRouter();
-
+  const { card, sidebar, draft } = t.projects;
   const domain = projectDisplayDomain(project);
-  const hosting = getHostingLabel(project.deployTarget, project.serverName, t);
-  const appTemplateId = (project as { appTemplateId?: string }).appTemplateId;
+  const branch = !domain && hasProjectRepository(project) ? project.gitBranch : null;
+  const hosting = getHostingLabel(project, t);
   const clickTarget = projectCardHref(project);
-  const isLive = getProjectStatus(project) === "live";
+  const status = getProjectStatus(project);
+  const setup = status === "draft" ? draftLinks(project) : null;
+  const base = `/projects/${encodeURIComponent(project.id)}`;
+  const updatedAt = project.updatedAt || project.createdAt;
 
-  const serviceCount = typeof project.serviceCount === "number" && Number.isInteger(project.serviceCount) && project.serviceCount >= 0
-    ? project.serviceCount
-    : undefined;
-  const shortcuts = [
-    ...(serviceCount != null && serviceCount > 0 ? [{
+  const shortcuts: Shortcut[] = [];
+  const { serviceCount, activeVersion } = project;
+  if (serviceCount && Number.isInteger(serviceCount) && serviceCount > 0) {
+    shortcuts.push({
       tab: project.activeDeploymentId ? "services" : "topology",
-      label: t.projects.card.services,
-      value: serviceCount,
-    }] : []),
-    {
-      tab: "deployments",
-      label: t.projects.sidebar.tabs.deployments,
-      value: project.activeVersion != null ? `v${project.activeVersion}` : undefined,
-      title: project.activeVersion != null
-        ? interpolate(t.projects.card.liveVersion, { version: String(project.activeVersion) })
-        : undefined,
-    },
-    { tab: "logs", label: t.projects.sidebar.tabs.logs },
-  ];
+      label: card.services, value: serviceCount,
+    });
+  }
+  if (!setup) {
+    shortcuts.push({
+      tab: "deployments", label: sidebar.tabs.deployments,
+      value: activeVersion != null ? `v${activeVersion}` : undefined,
+      title: activeVersion != null ? interpolate(card.liveVersion, { version: String(activeVersion) }) : undefined,
+    }, { tab: "logs", label: sidebar.tabs.logs });
+  }
+
+  function action(id: string, icon: IconName, label: string, href: string) {
+    return {
+      id, label, icon: <Icon name={icon} className="size-4 text-muted-foreground" aria-hidden="true" />,
+      onClick: () => router.push(href),
+    };
+  }
 
   return (
-    <div className="group relative flex min-w-0 flex-col gap-2 rounded-2xl bg-card p-4">
+    <div className="@container/tile relative flex min-w-0 flex-col rounded-2xl bg-card has-[button[aria-expanded=true]]:z-30">
       <Link
         href={clickTarget}
         aria-label={project.name}
-        className="absolute inset-0 z-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="absolute inset-0 z-0 rounded-2xl transition-colors hover:bg-foreground/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
 
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted">
-          <ProjectIcon project={project} appTemplateId={appTemplateId} />
+      <div className="mx-4 mt-4 flex min-h-11 min-w-0 items-center gap-1 @min-[22rem]/tile:gap-2">
+        <div className="me-1 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted @min-[22rem]/tile:size-10">
+          <ProjectIcon project={project} appTemplateId={project.appTemplateId} fallbackSeed={project.id} />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <p className="truncate text-base font-medium text-foreground" title={project.name}>
-              {project.name}
+          <p className="truncate text-base font-medium leading-snug text-foreground" title={project.name}>
+            {project.name}
+          </p>
+          {domain ? (
+            <p className="truncate text-sm text-muted-foreground" title={domain}>{domain}</p>
+          ) : branch ? (
+            <p className="flex items-center gap-1 text-sm text-muted-foreground" title={branch}>
+              <Icon name="git-branch" className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{branch}</span>
             </p>
-          </div>
-          {domain && (
-            <p className="mt-0.5 truncate text-sm text-muted-foreground" title={domain}>
-              {domain}
-            </p>
-          )}
+          ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <DropdownMenu
-            className="z-20"
-            triggerLabel={`${project.name}: ${t.projects.card.more}`}
-            triggerClassName="flex size-6 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            actions={[
-              { id: "open", icon: <Icon name="arrow-right" className="size-4 text-muted-foreground" aria-hidden="true" />, label: t.projects.sidebar.open, onClick: () => router.push(clickTarget) },
-              { id: "topology", icon: <Icon name="network" className="size-4 text-muted-foreground" aria-hidden="true" />, label: t.projects.sidebar.tabs.topology, onClick: () => router.push(`/projects/${project.id}/topology`) },
-              { id: "domains", icon: <Icon name="globe" className="size-4 text-muted-foreground" aria-hidden="true" />, label: t.projects.sidebar.tabs.domains, onClick: () => router.push(`/projects/${project.id}/domains`) },
-              { id: "source", icon: <Icon name="git-branch" className="size-4 text-muted-foreground" aria-hidden="true" />, label: t.projects.sidebar.tabs.source, onClick: () => router.push(`/projects/${project.id}/source`) },
-              { id: "settings", icon: <Icon name="settings" className="size-4 text-muted-foreground" aria-hidden="true" />, label: t.projects.sidebar.tabs.advanced, onClick: () => router.push(`/projects/${project.id}/advanced`) },
-            ]}
-          />
-        </div>
-      </div>
-
-      <div className="mt-auto flex min-w-0 items-center justify-between gap-3 text-xs text-muted-foreground">
-        <div className="flex min-w-0 items-center gap-2">
-          {!isLive && (
-            <ProjectStatusBadge
-              project={project}
-              className="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium"
-            />
-          )}
-          <span className="inline-flex min-w-0 items-center gap-1.5" title={hosting?.label}>
-            {hosting && <>
-              <span className="shrink-0 opacity-70" aria-hidden="true">{hosting.icon}</span>
-              <span className="truncate">{hosting.label}</span>
-            </>}
+        {status === "live" ? (
+          <span className="inline-flex shrink-0 items-center gap-1.5">
+            <ServiceStatusIndicator status="running" />
+            <ProjectStatusBadge project={project} className="bg-transparent text-xs font-medium text-muted-foreground" />
           </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {updateAvailable && (
-            <span className="inline-flex items-center gap-1 text-warning">
-              {t.projects.card.updateAvailable}
-            </span>
-          )}
-          <span>{timeAgo(project.updatedAt || project.createdAt, t)}</span>
-        </div>
+        ) : (
+          <ProjectStatusBadge project={project} className="max-w-[39%] rounded-lg px-2 py-1 text-xs font-medium leading-tight @min-[19rem]/tile:max-w-[46%]" />
+        )}
+        <DropdownMenu
+          className="z-20 -me-1.5"
+          triggerLabel={`${project.name}: ${card.more}`}
+          triggerClassName="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted aria-expanded:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          actions={[
+            action("open", "arrow-right", sidebar.open, clickTarget),
+            action("topology", "network", sidebar.tabs.topology, `${base}/topology`),
+            ...(setup ? [
+              action("settings", "settings", setup.hasSource ? draft.settings : draft.connectSource, setup.edit),
+            ] : [
+              action("domains", "globe", sidebar.tabs.domains, `${base}/domains`),
+              action("source", "git-branch", sidebar.tabs.source, `${base}/source`),
+              action("settings", "settings", sidebar.tabs.advanced, `${base}/advanced`),
+            ]),
+          ]}
+        />
       </div>
 
-      <div className="relative z-10 flex min-h-7 min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="mx-4 mt-auto flex min-w-0 items-center gap-2 py-2 text-xs text-muted-foreground @min-[18rem]/tile:gap-5">
         {shortcuts.map(({ tab, label, value, title }) => (
           <Link
             key={tab}
-            href={`/projects/${project.id}/${tab}`}
+            href={`${base}/${tab}`}
             aria-label={`${project.name}: ${label}`}
             title={title ?? label}
-            className="flex min-w-0 items-center justify-center gap-1.5 rounded-lg bg-muted px-2.5 py-1 transition-colors hover:bg-foreground/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative z-10 -mx-1 inline-flex min-h-8 min-w-0 items-center gap-1 rounded-lg px-1 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[18rem]/tile:-mx-1.5 @min-[18rem]/tile:gap-1.5 @min-[18rem]/tile:px-1.5"
           >
             <span className="truncate">{label}</span>
-            {value != null && <span className="shrink-0 font-medium text-foreground">{value}</span>}
+            {value != null && <span className="shrink-0 font-medium tabular-nums text-foreground/85">{value}</span>}
           </Link>
         ))}
-        </div>
-        {isLive && (
-          <span className="ms-auto inline-flex shrink-0 items-center gap-1.5">
-            <ServiceStatusIndicator status="running" />
-            <ProjectStatusBadge
-              project={project}
-              className="whitespace-nowrap bg-transparent text-xs font-medium text-muted-foreground"
-            />
-          </span>
+        {setup && (
+          <Link
+            href={setup.review}
+            className="relative z-10 -me-2 ms-auto inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="truncate">{setup.hasSource ? draft.deployNow : draft.connectSource}</span>
+            <Icon name="arrow-right" className="size-3.5 shrink-0 rtl:rotate-180" aria-hidden="true" />
+          </Link>
         )}
+      </div>
+
+      <div className="mx-4 flex min-w-0 items-center gap-3 border-t border-border/50 py-2.5 text-xs text-muted-foreground">
+        {hosting && (
+          <div className="inline-flex min-w-0 items-center gap-1.5" title={hosting.label}>
+            {hosting.icon}
+            <span className="truncate">{hosting.label}</span>
+          </div>
+        )}
+        <div className="ms-auto flex min-h-5 shrink-0 items-center gap-3">
+          {updateAvailable && <span className="text-warning">{card.updateAvailable}</span>}
+          <time dateTime={updatedAt}>{timeAgo(updatedAt, t)}</time>
+        </div>
       </div>
     </div>
   );
-};
-
-export default ProjectGridCard;
+}

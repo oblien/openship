@@ -28,20 +28,28 @@
  * the settings page.
  */
 
-import { CLOUD_ACCOUNTS, CLOUD_ACCOUNT_DNS_GRANT } from "./cloud-accounts";
+import { normalizeGitInstanceUrl, gitProviderDefinition } from "./git-providers";
+import { CLOUD_ACCOUNTS, CLOUD_ACCOUNT_DNS_GRANT, cloudBackupProviderForCredential, cloudflareCanListZones, cloudflareDnsEnabled, digitalOceanDnsEnabled, cloudflareWorkersEnabled } from "./cloud-accounts";
 import { COMPUTE_PROVIDERS } from "./compute-destinations";
 import { normalizeRegistryHost } from "./image-ref";
 
 /** What a credential is FOR. Consumers ask by capability, never by provider id. */
-export const CREDENTIAL_CAPABILITIES = ["image-pull", "dns", "migration", "git", "server", "secret-store"] as const;
+export const CREDENTIAL_CAPABILITIES = ["image-pull", "dns", "migration", "git", "server", "secret-store", "backup"] as const;
 export type CredentialCapability = (typeof CREDENTIAL_CAPABILITIES)[number];
+
+export const ROUTING_DNS_PROVIDERS = ["cloudflare", "digitalocean"] as const;
+export type RoutingDnsProvider = (typeof ROUTING_DNS_PROVIDERS)[number];
+export const routingDnsSupportsApexCname: Record<RoutingDnsProvider, boolean> = { cloudflare: true, digitalocean: false };
+export function isRoutingDnsProvider(id: string): id is RoutingDnsProvider {
+  return ROUTING_DNS_PROVIDERS.some(provider => provider === id);
+}
 
 export const CONNECTION_OAUTH_PROVIDERS = [
   "railway",
   "vercel",
   "gitlab",
   "oblien",
-  "cloudflare",
+  ...ROUTING_DNS_PROVIDERS,
 ] as const;
 export type ConnectionOAuthProvider = (typeof CONNECTION_OAUTH_PROVIDERS)[number];
 export const CONNECTION_OAUTH_TTL_SECONDS = 600;
@@ -51,10 +59,7 @@ export const connectionAuthorizationLifetime = (provider: ConnectionOAuthProvide
 
 /** Usable for zone discovery only, including a manually supplied discovery token. */
 export function cloudflareDiscoveryOnly(provider: string, fields: Record<string, string>): boolean {
-  return (
-    provider === "cloudflare" &&
-    (fields.authorization === "oauth" || fields.dnsAccess === "discovery")
-  );
+  return provider === "cloudflare" && cloudflareCanListZones(fields) && !cloudflareDnsEnabled(fields);
 }
 
 export function supportsConnectionOAuth(provider: string): provider is ConnectionOAuthProvider {
@@ -152,6 +157,12 @@ export function credentialSupportsCapability(
   capability: CredentialCapability,
   publicFields?: Readonly<Record<string, string>>,
 ) {
+  if (capability === "backup") return !!cloudBackupProviderForCredential(provider.id, publicFields);
+  if (provider.id === "digitalocean" && capability === "dns" && publicFields) return digitalOceanDnsEnabled(publicFields);
+  if (provider.id === "cloudflare" && publicFields) {
+    if (capability === "dns") return cloudflareDnsEnabled(publicFields);
+    if (capability === "server") return cloudflareWorkersEnabled(publicFields);
+  }
   return provider.capability === capability || !!provider.optionalCapabilities?.some(
     (grant) => grant.capability === capability &&
       (publicFields === undefined || publicFields[grant.field] === grant.value),
@@ -240,16 +251,6 @@ export const CREDENTIAL_PROVIDERS = [
       { key: "clientSecret", label: "Client secret", type: "secret", required: true },
     ],
   },
-  {
-    id: CLOUD_ACCOUNTS.cloudflare.credential, label: CLOUD_ACCOUNTS.cloudflare.label, integration: cloudflareIntegration, capability: "server", icon: "cloudflare", selector: null,
-    summary: "Publish Worker modules and static assets to your Cloudflare account.",
-    fields: [
-      { key: "accountId", label: "Account ID", type: "text", required: true },
-      { key: "apiToken", label: "Workers API token", type: "secret", required: true,
-        help: "Grant Workers Scripts Write on the account that owns the Worker and its custom domains." },
-      { ...providerBillingField, help: "Allow account billing history and invoice references. Grant Billing Read on the connected account." },
-    ],
-  },
   { id: CLOUD_ACCOUNTS.oblien.credential, label: CLOUD_ACCOUNTS.oblien.label, integration: { id: "oblien", section: "cloud" }, capability: "server", icon: "server", selector: null, fields: [],
     summary: "Connect a VM owned and billed by your Oblien account." },
   {
@@ -257,12 +258,40 @@ export const CREDENTIAL_PROVIDERS = [
     label: "GitLab",
     capability: "git",
     icon: "gitlab",
-    summary: "Deploy repositories from GitLab.com, including projects in subgroups.",
-    selector: null,
-    fields: [{
-      key: "apiToken", label: "Access token", type: "secret", required: true, placeholder: "glpat-…",
-      help: "Use read_api and read_repository for browsing and cloning. Automatic deployments require api scope and permission to manage project webhooks.",
-    }],
+    summary: "Deploy repositories from GitLab, including projects in subgroups.",
+    selector: {
+      label: "GitLab URL",
+      placeholder: "https://gitlab.com",
+      help: "Leave blank for GitLab.com.",
+      required: false,
+    },
+    fields: [
+      {
+        key: "apiToken",
+        label: "Access token",
+        type: "secret",
+        required: true,
+        placeholder: "glpat-…",
+        help: "Use read_api and read_repository for browsing and cloning. Automatic deployments require api scope and permission to manage project webhooks.",
+      },
+    ],
+  },
+  {
+    id: "gitea",
+    label: "Gitea",
+    capability: "git",
+    icon: "gitea",
+    summary: "Deploy repositories from a Gitea instance.",
+    selector: { label: "Gitea URL", placeholder: "https://git.example.com", required: true },
+    fields: [
+      {
+        key: "apiToken",
+        label: "Access token",
+        type: "secret",
+        required: true,
+        help: "Use read:user and read:repository. Managing push webhooks requires write:repository and repository administrator access.",
+      },
+    ],
   },
   {
     id: "railway",
@@ -354,12 +383,13 @@ export const CREDENTIAL_PROVIDERS = [
     ],
   },
   {
-    id: "cloudflare",
+    id: CLOUD_ACCOUNTS.cloudflare.credential,
     integration: cloudflareIntegration,
     label: "Cloudflare",
     capability: "dns",
+    optionalCapabilities: [{ capability: "server", field: "manageWorkers", value: "on" }],
     icon: "cloudflare",
-    summary: "Connect to browse Cloudflare domains or manage their DNS records.",
+    summary: "Use your Cloudflare account for DNS, Workers and R2 backups.",
     // Org-wide: the token addresses every zone it can see, so there is nothing to scope
     // it to. See CredentialSelector.
     selector: null,
@@ -368,11 +398,19 @@ export const CREDENTIAL_PROVIDERS = [
         key: "apiToken",
         label: "API token",
         type: "secret",
-        inputType: "text",
         required: true,
-        placeholder: "cfut_…",
-        help: "A token with Zone:Read and DNS:Edit on the zones you want Openship to manage. Create it under My Profile → API Tokens.",
+        placeholder: "cfat_…",
+        help: "Choose the services this token can access in Cloudflare.",
       },
+      { ...managedDnsField("Cloudflare"), label: "Manage DNS records" },
+      { key: "manageWorkers", label: "Deploy Workers", type: "select", permission: true,
+        options: [{ value: "off", label: "Off" }, { value: "on", label: "On" }] },
+      { key: "verifyR2", label: "Verify R2 storage", type: "select", permission: true,
+        help: "Check that this token can list R2 buckets in your account.",
+        options: [{ value: "off", label: "Off" }, { value: "on", label: "On" }] },
+      { key: "accountId", label: "Cloudflare account ID", type: "text",
+        help: "Copy the 32-character account ID from your Cloudflare dashboard." },
+      { ...providerBillingField, help: "Read account usage, billing history and invoice references." },
     ],
   },
   {
@@ -381,7 +419,7 @@ export const CREDENTIAL_PROVIDERS = [
     label: "DigitalOcean",
     capability: "dns",
     icon: "digitalocean",
-    summary: "Let Openship write the DNS records a custom domain needs on DigitalOcean DNS.",
+    summary: "Manage DigitalOcean DNS and read team usage and invoices.",
     // Org-wide, like Cloudflare: the token addresses every domain the account hosts.
     selector: null,
     fields: [
@@ -394,6 +432,8 @@ export const CREDENTIAL_PROVIDERS = [
         placeholder: "dop_v1_…",
         help: "A custom-scoped token with domain read, create, update and delete. Create it under API → Tokens.",
       },
+      { ...managedDnsField("DigitalOcean"), label: "Manage DNS records" },
+      { ...providerBillingField, fullAccessValue: "off", help: "For usage and invoices, grant account:read and billing:read on the team token." },
     ],
   },
 ] as const satisfies readonly CredentialProvider[];
@@ -409,7 +449,9 @@ export function getCredentialProvider(id: string): CredentialProvider | undefine
 export function credentialProvidersFor(
   capability: CredentialCapability,
 ): readonly CredentialProvider[] {
-  return CREDENTIAL_PROVIDERS.filter((p) => p.capability === capability);
+  return CREDENTIAL_PROVIDERS.filter((p) => capability === "backup"
+    ? credentialSupportsCapability(p, capability)
+    : p.capability === capability);
 }
 
 /**
@@ -438,7 +480,7 @@ export function splitCredentialValues(
   for (const field of provider.fields) {
     const raw = values[field.key];
     if (raw == null || raw === "") continue;
-    if (field.type === "secret") secrets[field.key] = raw;
+    if (field.type === "secret") secrets[field.key] = provider.id === "cloudflare" && field.key === "apiToken" ? raw.trim() : raw;
     else publicFields[field.key] = raw.trim();
   }
   return { publicFields, secrets };
@@ -458,6 +500,10 @@ export function validateCredentialValues(
 ): string[] {
   const held = new Set(opts?.existingSecretKeys ?? []);
   const errors: string[] = [];
+  if (provider.id === "cloudflare" && (cloudflareWorkersEnabled(values) || values.verifyR2 === "on" || values.readBilling === "on") &&
+      !/^[a-f0-9]{32}$/.test(values.accountId?.trim() ?? "")) {
+    errors.push("Enter the 32-character Cloudflare account ID");
+  }
   for (const field of provider.fields) {
     if (!field.required) continue;
     const submitted = values[field.key];
@@ -492,5 +538,13 @@ export function normalizeCredentialSelector(
   if (!provider.selector) return null;
   const trimmed = (raw ?? "").trim();
   if (!trimmed) return null;
+  if (provider.capability === "git") {
+    const origin = normalizeGitInstanceUrl(trimmed);
+    // Keep malformed input distinct from the default host. Verification rejects it.
+    if (!origin) return trimmed;
+    return !provider.selector.required && origin === gitProviderDefinition(provider.id)?.webBaseUrl
+      ? null
+      : origin;
+  }
   return provider.id === "docker-registry" ? normalizeRegistryHost(trimmed) : trimmed.toLowerCase();
 }

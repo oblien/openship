@@ -55,6 +55,7 @@
     "viewAllApps": "Tüm {count} uygulamayı gör →"
   },
   "nav": {
+    "providers": "Bulut sağlayıcıları",
     "referrals": "Yönlendirmeler",
     "resources": "Bulut alanları",
     "support": "Destek",

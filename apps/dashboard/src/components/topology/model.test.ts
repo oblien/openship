@@ -10,6 +10,7 @@ import {
   databaseInstanceStatus,
   buildClusterReplicaTopology,
   dependencyProblem,
+  deliveryPresentation,
   servicePresentation,
   topologyPositions,
   type TopologyProject,
@@ -384,4 +385,68 @@ describe("production project topology", () => {
     expect(dependencyProblem(services, "db", "db")).toContain("itself");
     expect(dependencyProblem(services, "foreign", "db")).toContain("this environment");
   });
+});
+
+it("separates a Cloudflare edge and its Worker in the active delivery graph", () => {
+  const result = graph({ project: { ...project, deployTarget: "cloudflare" }, delivery: {
+    nodes: [
+      { id: "edge", name: "Cloudflare Edge", service: "cloudflare", description: "shop.example.org", state: "configured", column: 1 },
+      { id: "worker", name: "Workers Static Assets", service: "worker", description: "my-worker", state: "configured", column: 2 },
+    ], routes: [{ source: "edge", target: "worker", label: "HTTPS" }], warnings: [],
+  } });
+  expect(result.nodes.map(node => [node.deliveryService, node.tone])).toEqual([["cloudflare", "edge"], ["worker", "service"]]);
+  expect(deliveryPresentation.worker.logo).toEqual("cloudflare");
+  expect(result.edges).toMatchObject([{ label: "HTTPS", readOnly: true }]);
+});
+
+it("uses the active delivery graph for managed releases and never falls back to a Docker edge", () => {
+  const managed = { ...project, deployTarget: "aws" as const, domains: [{ domain: "custom.example" }] };
+  expect(graph({ project: managed }).nodes).toHaveLength(0);
+  const result = graph({ project: managed, delivery: {
+    nodes: [
+      { id: "proxy", name: "Cloudflare Edge", service: "cloudflare", description: "custom.example", state: "configured", column: 0 },
+      { id: "distribution", name: "Amazon CloudFront", service: "cloudfront", description: "cdn.cloudfront.net", state: "pending", column: 1 },
+      { id: "app", name: "AWS Lambda", service: "lambda", description: "app", state: "configured", column: 2 },
+    ], routes: [{ source: "proxy", target: "distribution", label: "custom.example" }, { source: "distribution", target: "app", label: "Default route" }], warnings: [],
+  } });
+  expect(result.nodes.map(n => n.deliveryService)).toEqual(["cloudflare", "cloudfront", "lambda"]);
+  expect(result.edges.every(e => e.readOnly && result.nodes.some(n => n.id === e.target))).toBe(true);
+  expect(new Set(result.nodes.map(n => n.id)).size).toBe(3);
+});
+
+it("keeps DNS-only routes direct and shows a proxied hostname upstream of the server router", () => {
+  const direct = graph({ project: { ...project, deployTarget: "cloud" } });
+  expect(direct.nodes.find(n => n.kind === "edge")?.name).toBe("Oblien Edge");
+  expect(direct.nodes.some(n => n.deliveryService === "cloudflare")).toBe(false);
+  const proxied = graph({ delivery: { nodes: [{ id: "proxy", service: "cloudflare", column: 0,
+    name: "Cloudflare Edge", description: "www.example.org", state: "configured" }],
+    routes: [{ source: "proxy", target: "server-edge", label: "www.example.org" }], warnings: [] } });
+  expect(proxied.edges.find(e => e.label === "www.example.org")).toMatchObject({ source: "delivery:p1:proxy", target: "edge:p1" });
+  expect(proxied.nodes.filter(n => n.name === "OpenShip Edge")).toHaveLength(1);
+});
+
+it("represents AWS services, private connections, schedules and ALB paths without a second Docker runtime", () => {
+  const resources = ["cloudfront", "alb", "ecs", "rds", "elasticache", "efs", "eventbridge", "external"] as const;
+  const result = graph({
+    project: { ...project, deployTarget: "aws", awsRelease: { kind: "compose" } },
+    delivery: {
+      nodes: resources.map((service, column) => ({
+        id: service, name: service.toUpperCase(), description: service, service, column, state: "configured" as const,
+      })),
+      routes: [
+        { source: "cloudfront", target: "alb", label: "HTTPS" },
+        { source: "alb", target: "ecs", label: "/api" },
+        { source: "ecs", target: "rds", label: "PostgreSQL" },
+        { source: "ecs", target: "efs", label: "/uploads" },
+        { source: "eventbridge", target: "ecs", label: "rate(1 hour)" },
+      ],
+      warnings: [],
+    },
+  });
+  expect(result.nodes.map(node => node.deliveryService)).toEqual(resources);
+  expect(result.nodes.map(node => deliveryPresentation[node.deliveryService!].logo)).toEqual([
+    "aws-cloudfront", "aws-elb", "aws-ecs", "aws-rds", "aws-elasticache", "aws-efs", "aws-eventbridge", null,
+  ]);
+  expect(result.edges.every(edge => edge.readOnly)).toBe(true);
+  expect(result.edges.map(edge => edge.kind)).toEqual(["route", "route", "binding", "binding", "sequence"]);
 });

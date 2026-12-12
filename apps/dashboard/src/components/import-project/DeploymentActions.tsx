@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { isManagedReleasePublishing } from "@repo/core";
 
 import { useId, useRef, useState } from "react";
 import Link from "next/link";
@@ -118,7 +119,7 @@ export function DeploymentActions({
   const working = ["building", "deploying", "verifying"].includes(deploymentStatus);
   const sites =
     deploymentStatus === "ready"
-      ? getDeploymentSites(config, state.serviceStatuses, baseDomain)
+      ? getDeploymentSites(config, state.serviceStatuses, baseDomain, state.publishedUrl)
       : deploymentStatus === "verifying"
         ? getVerifyingSites(state.verification?.urls ?? [])
         : [];
@@ -140,6 +141,13 @@ export function DeploymentActions({
     invalidateProjectCaches(projectId);
     router.push(`/projects/${projectId}`);
   };
+
+  if (isManagedReleasePublishing(config.deployTarget, deploymentStatus) && !state.cancellationPending) {
+    return <Button type="button" variant="secondary" onClick={openProject} disabled={!projectId}>
+      {copy.openProject}
+      <UiIcon name="arrow-right" className="rtl:rotate-180" />
+    </Button>;
+  }
 
   return (
     <div className="flex w-full flex-wrap items-center gap-2 sm:ms-auto sm:w-auto sm:justify-end">

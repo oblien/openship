@@ -20,6 +20,12 @@ import { isMaterializedAppRow } from "../../services/materialized-app-row";
 import { replaysFrozenDeployment } from "../deployment-artifacts";
 export { serviceKind } from "../../../lib/deployable-service";
 
+/** A wizard draft can contain resolved previews and masked secrets. When the
+ * source is available, only its server-side scan owns the import baseline. */
+export function hasComposeFileSource(project: Pick<Project, "gitOwner" | "gitRepo" | "localPath">) {
+  return Boolean((project.gitOwner && project.gitRepo) || project.localPath?.trim());
+}
+
 export function isMultiServiceProject(
   project: Pick<Project, "framework"> & { composePath?: string | null },
 ): boolean {

@@ -45,6 +45,8 @@ async function checkContainer(id: string, values: Record<string, string>) {
     expect(decrypt((row.envVars as Record<string, string>)[key]!)).toBe(value);
   const info = await runtime.docker.getContainer(row.containerId!).inspect();
   expect(info.State.Running).toBe(true);
+  expect(info.Config.Env).toContain("SERVE_ONLY=runtime-marker");
+  expect(info.Config.Env.some(item => item.startsWith("COMPILE_ONLY="))).toBe(false);
   for (const [key, value] of Object.entries(values))
     expect(info.Config.Env).toContain(`${key}=${value}`);
   // The process must have survived its required-secret startup check. The build
@@ -72,6 +74,9 @@ describeDockerE2E("secret environment through the real deployment pipeline (#801
         "ARG AUTH_SECRET",
         "ARG PG_PASSWORD",
         "ARG PUBLIC_VALUE",
+        "ARG COMPILE_ONLY",
+        "ARG SERVE_ONLY",
+        'RUN test "$COMPILE_ONLY" = "build-marker" && test -z "${SERVE_ONLY+x}"',
         'RUN test "$AUTH_SECRET" = "dummy-auth-801" && test "$PG_PASSWORD" = "dummy-pg-801" && test "$PUBLIC_VALUE" = "public-801" && mkdir -p /www && echo build-env-present > /www/build-ok',
         "EXPOSE 8080",
         `CMD ${JSON.stringify(["sh", "-c", 'test -n "$AUTH_SECRET" && test -n "$PG_PASSWORD" && exec httpd -f -p 8080 -h /www'])}`,
@@ -190,10 +195,11 @@ describeDockerE2E("secret environment through the real deployment pipeline (#801
     await envService.mergeEnvVars(project.id, owner.organizationId, {
       environment: "production",
       deletes: [],
-      upserts: Object.entries(ORIGINAL).map(([key, value]) => ({
+      envPhases: { COMPILE_ONLY: "build", SERVE_ONLY: "runtime" },
+      upserts: Object.entries({ ...ORIGINAL, COMPILE_ONLY: "build-marker", SERVE_ONLY: "runtime-marker" }).map(([key, value]) => ({
         key,
         value,
-        isSecret: key !== "PUBLIC_VALUE",
+        isSecret: key === "AUTH_SECRET" || key === "PG_PASSWORD",
       })),
     });
     const stored = await repos.project.listEnvVars(project.id, "production", null);
@@ -226,7 +232,7 @@ describeDockerE2E("secret environment through the real deployment pipeline (#801
     await checkContainer(result.deployment_id, ORIGINAL);
     const stored = await repos.project.listEnvVars(project.id, "production", null);
     const values = Object.fromEntries(stored.map((row) => [row.key, decrypt(row.value)]));
-    expect(values).toEqual({ ...ORIGINAL, ADDED_BY_FORM: "new value" });
+    expect(values).toEqual({ ...ORIGINAL, COMPILE_ONLY: "build-marker", SERVE_ONLY: "runtime-marker", ADDED_BY_FORM: "new value" });
     const active = (await repos.deployment.findById(result.deployment_id))!;
     expect((await runtime.docker.getContainer(active.containerId!).inspect()).Config.Env).toContain(
       "ADDED_BY_FORM=new value",

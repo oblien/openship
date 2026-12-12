@@ -1,4 +1,4 @@
-import { GITEA_PROVIDER } from "@repo/core";
+import { AppError, GITEA_PROVIDER } from "@repo/core";
 import { createInstanceProvider } from "../instance-provider";
 import { allPages, instanceProject, instanceRef } from "../instance-client";
 import { giteaReader, giteaRepositoryPath } from "../../gitea/repository";
@@ -24,6 +24,12 @@ interface Repository {
 
 export const giteaProvider = createInstanceProvider({
   definition: GITEA_PROVIDER,
+  async cloneUsername(request) {
+    const { login } = await request<{ login: string }>("user");
+    if (typeof login !== "string" || !/^[A-Za-z0-9_.-]{1,255}$/.test(login))
+      throw new AppError("Gitea returned an invalid username.", 502);
+    return login;
+  },
   async list(request, connection) {
     const rows = await allPages(
       (page) => request<Repository[]>("user/repos", { page, limit: "50" }),

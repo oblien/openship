@@ -191,6 +191,40 @@ describe("New Project source actions", () => {
     expect(button("GitHub").getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("groups the Gitea credential form, GitHub App settings and cloned folders under Self-hosted", async () => {
+    h.selfHosted = true;
+    vi.spyOn(credentialsApi, "providers").mockResolvedValueOnce({ data: [getCredentialProvider("gitea")!] });
+    h.gitlabRepos.mockRejectedValueOnce(new ApiError(409, "Connect", { code: "GIT_CONNECTION_REQUIRED" }));
+    await render();
+    await click("Self-hosted");
+    const sidebar = container.querySelector('aside[aria-label="Connection"]')!;
+    expect(sidebar.querySelector("a")?.getAttribute("href")).toBe("/settings?tab=git&provider=gitea");
+    expect(sidebar.querySelector('a[href$="view=apps"]')?.textContent).toContain("Self-hosted GitHub Apps");
+    expect(document.querySelector("[data-modal-surface]")).toBeNull();
+    await click("Connect Gitea");
+    const modal = document.querySelector("[data-modal-surface]")!;
+    expect(modal.querySelector("h2")?.textContent).toBe("Connect Gitea");
+    expect(modal.querySelector('input[placeholder="https://git.example.com"]')).not.toBeNull();
+    expect(modal.querySelector('input[type="password"]')).not.toBeNull();
+    expect(modal.textContent).not.toContain("GitLab");
+    const cancel = [...modal.querySelectorAll("button")].find((btn) => btn.textContent === "Cancel")!;
+    await act(async () => cancel.click());
+    const custom = [...sidebar.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Custom Git"))!;
+    await act(async () => custom.click());
+    expect(button("Folder").getAttribute("aria-pressed")).toBe("true");
+    expect(h.connect).not.toHaveBeenCalled();
+  });
+
+  it("keeps owner-managed GitHub App setup off Cloud and opens the standard upload for a custom clone", async () => {
+    await render();
+    await click("Self-hosted");
+    const sidebar = container.querySelector("aside")!;
+    expect(sidebar.querySelector('a[href$="view=apps"]')).toBeNull();
+    const custom = [...sidebar.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Custom Git"))!;
+    await act(async () => custom.click());
+    expect(container.textContent).toContain("Upload source folder");
+  });
+
   it("opens Apps from the disconnected prompt and transfers focus to its tab", async () => {
     h.connected = false;
     await render();

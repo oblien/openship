@@ -11,7 +11,7 @@ import { BlurIp } from "@/components/BlurIp";
 import { useI18n } from "@/components/i18n-provider";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
-import { usePlatform } from "@/context/PlatformContext";
+import { useClusterAccess } from "@/hooks/use-cluster-access";
 import { getApiErrorMessage } from "@/lib/api";
 import { privateNetworksApi } from "@/lib/api/private-networks";
 import { ManagedNetworkReview } from "./ManagedNetworkReview";
@@ -32,8 +32,7 @@ export function ManagedNetworkOperationPage({ id }: { id: string }) {
   const c = t.servers.networks;
   const m = c.managed;
   const router = useRouter();
-  const { selfHosted, deployMode } = usePlatform();
-  const eligible = selfHosted && deployMode !== "cloud";
+  const { eligible, loadCapabilities } = useClusterAccess();
   const {
     progress: operation,
     update: setOperation,
@@ -57,8 +56,7 @@ export function ManagedNetworkOperationPage({ id }: { id: string }) {
   useEffect(() => {
     if (!eligible) return;
     let active = true;
-    void privateNetworksApi
-      .capabilities()
+    void loadCapabilities()
       .then((caps) => {
         if (active) {
           setCapabilities(caps);
@@ -71,7 +69,7 @@ export function ManagedNetworkOperationPage({ id }: { id: string }) {
     return () => {
       active = false;
     };
-  }, [id, eligible, attempt]);
+  }, [id, eligible, loadCapabilities, attempt]);
   useEffect(() => {
     if (operation?.status !== "planned") return;
     const timer = setInterval(() => setNow(Date.now()), 5_000);

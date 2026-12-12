@@ -56,6 +56,7 @@ describe("rechecking a registry after an image access denial", () => {
     await recheckRejectedRegistryCredential("org-a", "https://GHCR.IO/");
     expect(h.credential.findActive).toHaveBeenCalledWith("org-a", "docker-registry", "ghcr.io");
     expect(h.verify).toHaveBeenCalledWith(expect.objectContaining({ id: "docker-registry" }), {
+      organizationId: "org-a",
       selector: "ghcr.io",
       publicFields: { username: "owner" },
       secrets: { secret: "old-secret" },
@@ -139,6 +140,7 @@ describe("rechecking a registry after an image access denial", () => {
 
     expect(h.providerAccess).toHaveBeenCalledWith("org-a", row.id, expect.any(Function), { allowInvalid: true });
     expect(h.verify).toHaveBeenCalledWith(expect.objectContaining({ id: "railway" }), {
+      organizationId: "org-a",
       selector: null,
       publicFields: { authorization: "oauth" },
       secrets: { apiToken: "refreshed-token" },

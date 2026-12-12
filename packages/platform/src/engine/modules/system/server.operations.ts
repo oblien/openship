@@ -1,3 +1,4 @@
+import { invalidateRemovedServer } from "../../lib/server-cache";
 import { serverSecurityResources } from "./server-security.operations";
 import { assertManagementAccess } from "../billing/management.service";
 import { dedicatedMailInstallerBinding } from "../managed-mail/installer-binding";
@@ -19,6 +20,7 @@ import type { ServerDependencies } from "../../../servers";
 import {
   OperationError,
   type CreateServerInput,
+  type SshServerInput,
   type UpdateServerInput,
   type ServerOperations,
   type CloudWorkspaceSummary,
@@ -27,8 +29,9 @@ import { repos } from "@repo/db";
 import { env } from "../../config";
 import { requireCloudWorkspace } from "../../lib/cloud-workspace-scope";
 import * as managed from "../cloud-workspaces/cloud-workspace.service";
-import { withServerExecution } from "../../lib/server-execution";
+import { diagnoseServerConnection, withServerExecution } from "../../lib/server-execution";
 import { managedServerCollection, serverLifecycleResources } from "./server-lifecycle.operations";
+import { serverFirewall } from "./server-firewall";
 import { serverNetworkSettings } from "./server-network-settings.operations";
 import { serverSwarmResources } from "./server-swarm.operations";
 import { serverManagedControls } from "./server-managed.operations";
@@ -36,7 +39,7 @@ import { hostControlDisabled } from "@repo/adapters";
 import { AppError, normalizeSshTransport, safeErrorMessage, type HostCapacity } from "@repo/core";
 import { invalidateOpenRestyPaths } from "../../lib/openresty-paths";
 import { getHostCapacity, invalidateHostCapacity } from "../../lib/host-capacity";
-import { sshManager, type ReachabilityDiagnosis } from "../../lib/ssh-manager";
+import { sshManager } from "../../lib/ssh-manager";
 import { validateSshConnectionOptions } from "../../lib/ssh-validation";
 import { resolvesToLocalHost } from "../../lib/self-host";
 import { boxOwningOrgId } from "../../lib/box-org";
@@ -44,7 +47,7 @@ import { assertOperatorSshAccess } from "../../lib/operator-ssh-access";
 import { ensureLocalServer, localServerHostChannel } from "../../lib/startup/self-server";
 import { encryptSecretField } from "../../lib/credential-encryption";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
-import { assertServerExecution, assertNativeSshSettings, assertDeploymentServer } from "./server-access";
+import { readableServers, assertServerExecution, assertNativeSshSettings, assertDeploymentServer } from "./server-access";
 import {
   serverContainerCollection,
   serverContainerResources,
@@ -111,12 +114,7 @@ async function listServers(ctx: ExecutionContext, live = true) {
   // target and every host operation refuses, so the local row is hidden rather
   // than listed-but-dead. Enforced by createHostExecutor throwing — this only
   // stops the UI from offering something the API will reject.
-  const eligible = rows.filter((s) => !env.CLOUD_MODE || !s.isLocal);
-  const all = [];
-  for (const server of eligible) {
-    if (server.isLocal && hostControlDisabled()) continue;
-    if (await authorization.checkPermissionOnResource(ctx, { resourceType: "server", resourceId: server.id, action: "read" })) all.push(server);
-  }
+  const all = await readableServers(ctx, rows.filter(s => !s.isLocal || (!env.CLOUD_MODE && !hostControlDisabled())));
   await primeGeo();
   // Projects currently deployed to each server (active deployment → meta.serverId).
   const projectCounts = await repos.project
@@ -131,13 +129,15 @@ async function listServers(ctx: ExecutionContext, live = true) {
     // whole list. An annotation that can break the page it annotates is a gate.
     all.map((s) => (s.isLocal ? localServerHostChannel(s.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server.operations"); return null; }) : null)),
   );
+  const bindings = new Map((await repos.computeDestination.boundServers(ctx.organizationId)).map(row => [row.serverId, row]));
   const local = await Promise.all(all.map(async (s, i) => {
     const cloud = s.workspaceId ? await managed.summary(await requireCloudWorkspace(ctx.organizationId, s.workspaceId), live) : null;
     const capacity = s.workspaceId ? null : await probeServerCapacity(s.id, ctx.organizationId);
-    return { ...serializeServer(s, cloud, capacity)!, projectCount: cloud?.projectCount ?? projectCounts[s.id] ?? 0, hostChannel: channels[i] ?? null };
+    return { ...serializeServer(s, cloud, capacity, bindings.get(s.id))!, projectCount: cloud?.projectCount ?? projectCounts[s.id] ?? 0, hostChannel: channels[i] ?? null };
   }));
   return mergeCloudServerInventory(ctx, local);
 }
+
 
 /** GET /servers/:id - get a single server. */
 async function getServer(ctx: ExecutionContext, id: string) {
@@ -164,7 +164,8 @@ async function getServer(ctx: ExecutionContext, id: string) {
     .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server.operations"); return null; });
   return {
     ...withBuildCacheBudgetCapability(
-      serializeServer(server, cloud, server.workspaceId ? null : await probeServerCapacity(server.id, ctx.organizationId)),
+      serializeServer(server, cloud, server.workspaceId ? null : await probeServerCapacity(server.id, ctx.organizationId),
+        await repos.computeDestination.forServer(ctx.organizationId, id)),
       await canSetBuildCacheBudget(ctx, server),
     ),
     projectCount: cloud?.projectCount ?? projectCounts[id] ?? 0,
@@ -189,19 +190,7 @@ async function probeReachability(ctx: ExecutionContext, id: string) {
   const server = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!server) return failServer({ error: "Server not found" }, 404);
   if (env.CLOUD_MODE && server.isLocal) return failServer({ error: "Server not found" }, 404);
-  if (server.workspaceId) {
-    try {
-      await withServerExecution(ctx.organizationId, id, executor => executor.exec("true", { timeout: 10_000 }));
-      return { reachable: true, code: "ok", target: null, port: null, hint: null, rule: null, channel: null };
-    } catch (error) {
-      observeCaughtError(error, "platform/engine/modules/system/server.operations");
-      return { reachable: false, code: "managed_unavailable", target: null, port: null, hint: safeErrorMessage(error), rule: null, channel: null };
-    }
-  }
-
-  const d: ReachabilityDiagnosis = await sshManager
-    .diagnoseReachability(id)
-    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server.operations"); return ({ reachable: false, code: "unknown" }); });
+  const d = await diagnoseServerConnection(ctx.organizationId, server);
   return {
     reachable: d.reachable,
     code: d.code,
@@ -215,6 +204,20 @@ async function probeReachability(ctx: ExecutionContext, id: string) {
 
 /** POST /servers - create a new server */
 async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
+  if ("oblienCredentialId" in body) {
+    const { requireOrganizationAdmin } = await import("../../lib/organization-authorization");
+    await requireOrganizationAdmin(ctx);
+    const { inspectOblienVm } = await import("../../lib/connected-oblien-vm");
+    const existing = await repos.server.getByOblienCredential(ctx.organizationId, body.oblienCredentialId);
+    if (existing) return serializeServer(existing);
+    const vm = await inspectOblienVm(ctx.organizationId, body.oblienCredentialId);
+    return withServerInventoryLock(ctx.organizationId, async () => {
+      await authorization.authorize(ctx, { resourceType: "server", resourceId: "*", action: "write" });
+      const server = await repos.server.attachOblienVm(ctx.organizationId, ctx.userId, body.oblienCredentialId, vm.id, vm.name || vm.id);
+      audit.recordAsync(operationAuditContext(ctx), { eventType: "server.added", resourceType: "server", resourceId: server.id, after: { vmId: vm.id } });
+      return serializeServer(server);
+    });
+  }
   if (!env.CLOUD_MODE) {
     if (!body.sshHostFingerprint) return createConnectedServer(ctx, body);
     const { hostKey } = await verifyCustomerSshConnection(body, "deployment", body.sshHostFingerprint);
@@ -227,9 +230,13 @@ async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
   });
 }
 
-async function createConnectedServer(ctx: ExecutionContext, body: CreateServerInput, sshHostKey?: string) {
+async function createConnectedServer(ctx: ExecutionContext, body: SshServerInput, sshHostKey?: string) {
 
   const host = (body.sshHost as string)?.trim();
+  if (body.sourceMachine) {
+    const { verifyDiscoveredHost } = await import("../compute/destinations");
+    await verifyDiscoveredHost(ctx, body.sourceMachine, host);
+  }
   if (!host) return failServer({ error: "SSH host is required" }, 400);
   validateSshConnectionOptions({ ...body, sshHost: host });
 
@@ -287,6 +294,7 @@ async function createConnectedServer(ctx: ExecutionContext, body: CreateServerIn
     ...(body.sshHostFingerprint && { id: crypto.randomUUID() }),
     organizationId: ctx.organizationId,
     sshHostKey,
+    sourceMachine: body.sourceMachine,
     name: body.name?.trim() || null,
     sshHost: host,
     sshPort: body.sshPort ?? 22,
@@ -360,6 +368,16 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   // Org-scoped: refuse to update a server outside the caller's org.
   const existing = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!existing) return failServer({ error: "Server not found" }, 404);
+  if (existing.oblienCredentialId) {
+    if (!body.name?.trim() || Object.keys(body).some(key => key !== "name"))
+      throw new AppError("Only the display name can be changed for an Oblien connection.", 400, "OBLIEN_CONNECTION_IMMUTABLE");
+    const updated = await repos.server.update(id, { name: body.name.trim() });
+    audit.recordAsync(operationAuditContext(ctx), { eventType: "server:write", resourceType: "server", resourceId: id, after: { name: body.name.trim() } });
+    return serializeServer(updated);
+  }
+  const destination = await repos.computeDestination.forServer(ctx.organizationId, id);
+  if (destination && Object.keys(body).some(key => key.startsWith("ssh")))
+    throw new AppError("The cloud provider manages this server’s connection.", 409, "COMPUTE_CONNECTION_IMMUTABLE");
   if (body.sshHostFingerprint && (!body.sshPassword || body.sshAuthMethod !== "password" ||
       Object.keys(body).some(field => !["name", "sshHost", "sshUser", "sshPort", "sshAuthMethod", "sshPassword", "sshHostFingerprint"].includes(field)) ||
       (body.name !== undefined && body.name !== existing.name) || existing.isLocal || existing.workspaceId ||
@@ -439,6 +457,7 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   }
 
   if (body.name !== undefined) patch.name = body.name?.trim() || null;
+  if (existing.sourceMachine && body.sshHost && body.sshHost.trim() !== existing.sshHost) patch.sourceMachine = null;
   if (body.sshHost !== undefined) patch.sshHost = body.sshHost?.trim() || existing.sshHost;
   if (body.sshPort !== undefined) patch.sshPort = body.sshPort ?? 22;
   if (body.sshUser !== undefined) patch.sshUser = body.sshUser?.trim() || "root";
@@ -511,7 +530,7 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   // client renders; without it a manual mark would flash "could not check this server".
   const capacity = updated?.workspaceId ? null : await probeServerCapacity(id, ctx.organizationId);
   return withBuildCacheBudgetCapability(
-    serializeServer(updated, null, capacity),
+    serializeServer(updated, null, capacity, destination),
     updated ? await canSetBuildCacheBudget(ctx, updated) : false,
   );
 }
@@ -573,10 +592,7 @@ async function serverDeletionPreview(ctx: ExecutionContext, id: string) {
   // resource. Never throws — an unreachable host is a `false`, not a 500.
   const reachable = server.isLocal
     ? true
-    : await sshManager
-        .diagnoseReachability(id)
-        .then((d: ReachabilityDiagnosis) => d.reachable)
-        .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/system/server.operations"); return null; });
+    : (await diagnoseServerConnection(ctx.organizationId, server)).reachable;
 
   return {
     ok: true,
@@ -659,6 +675,8 @@ async function deleteServerUnderLock(
   assertDeploymentServer(existing);
   // Refuse the wrong lifecycle before touching projects, not at the final row
   // deletion after their teardown has already happened.
+  if (await repos.computeDestination.forServer(ctx.organizationId, id))
+    throw new AppError("Remove the machine through its compute destination.", 409, "COMPUTE_LIFECYCLE_REQUIRED");
   if (existing.workspaceId) throw new AppError("Manage this server through its Cloud workspace", 409, "MANAGED_SERVER_LIFECYCLE_REQUIRED");
   // The auto-registered host ("This Server") is not user-removable — it IS the
   // machine OpenShip runs on, and the boot reconcile would just recreate it.
@@ -780,25 +798,7 @@ async function deleteServerUnderLock(
   }
 
   await repos.server.delete(id);
-  // Server is hard-deleted — purge any per-server resource grants so
-  // they don't linger as orphan rows. Mail-server grants on the same
-  // id need cleanup too since they share the server's id.
-  await repos.resourceGrant
-    .deleteForResource(ctx.organizationId, "server", id)
-    .catch((err: unknown) => errorDiagnostics.error("platform/engine/modules/system/server.operations", "[server.delete] grant cleanup failed:", err));
-  await repos.resourceGrant
-    .deleteForResource(ctx.organizationId, "mail_server", id)
-    .catch((err: unknown) =>
-      errorDiagnostics.error("platform/engine/modules/system/server.operations", "[server.delete] mail_server grant cleanup failed:", err),
-    );
-  sshManager.invalidate(id);
-  await invalidateOpenRestyPaths(id);
-  // Drop the cached CPU/RAM capacity for this box so a re-added server (or a
-  // reused id) re-probes instead of validating resource limits against the
-  // hardware of a machine that's gone.
-  await invalidateHostCapacity(ctx.organizationId, id).catch((err: unknown) =>
-    errorDiagnostics.error("platform/engine/modules/system/server.operations", "[server.delete] capacity cache cleanup failed:", err),
-  );
+  await invalidateRemovedServer(ctx.organizationId,id);
 
   audit.recordAsync(operationAuditContext(ctx), {
     eventType: "server.removed",
@@ -910,6 +910,7 @@ export const serverDependencies: ServerDependencies = {
   networks: networkSetupStreams,
   collection: {
     list: listServers,
+
     async destinations(ctx) {
       const servers = await listServers(ctx, false);
       return { servers };
@@ -931,6 +932,7 @@ export const serverDependencies: ServerDependencies = {
     ...serverSecurityResources,
     ...serverLifecycleResources,
     ...serverNetworkSettings,
+    ...serverFirewall,
     ...serverManagedControls,
     ...infrastructureResources,
     ...serverSwarmResources,

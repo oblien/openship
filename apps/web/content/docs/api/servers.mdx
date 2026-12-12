@@ -683,83 +683,105 @@ shared storage before removing the cluster runtime.
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Read infrastructure availability, provider profiles, and supported network operations. | `servers.networkCapabilities()` | `GET /api/system/networks/capabilities`<br />`server:read` · Self-hosted |
-| List organization-owned private networks and their latest verification. | `servers.listNetworks()` | `GET /api/system/networks`<br />`server:read` · Self-hosted |
-| Read a private network, its server attachments, and verification report. | `servers.getNetwork(input)` | `GET /api/system/networks/:id`<br />`server:read` · Self-hosted |
-| Save an existing private network using an idempotent request ID. | `servers.createNetwork(input)` | `POST /api/system/networks`<br />`server:admin` · Self-hosted |
-| Update idle native-network inventory using its current revision; invalidate earlier verification. | `servers.updateNetwork(input)` | `PATCH /api/system/networks/:id`<br />`server:admin` · Self-hosted |
-| Verify private connectivity, latency, and loss; optionally measure bounded throughput for a selected pair. | `servers.verifyNetwork(input)` | `POST /api/system/networks/:id/verify`<br />`server:admin` · Self-hosted |
-| Remove unused native-network inventory at the current revision, preserving servers and external networks. | `servers.removeNetwork(input)` | `DELETE /api/system/networks/:id`<br />`server:admin` · Self-hosted |
-| Revise the private connection policy of stopped setup using its current progress sequence and an idempotent request ID. | `servers.reviseManagedNetworkAccess(input)` | `PATCH /api/system/networks/preparations/:preparationId/connections`<br />`server:admin` · Self-hosted |
-| Prepare missing networking tools on selected servers, retain per-step logs, and produce a reviewable plan. Repeat the same request to retry a failed preparation. | `servers.prepareManagedNetwork(input)` | `POST /api/system/networks/preparations`<br />`server:admin` · Self-hosted |
-| Read saved prerequisite checks, installation logs, failures, and the resulting network operation. | `servers.getManagedNetworkPreparation(input)` | `GET /api/system/networks/preparations/:preparationId`<br />`server:read` · Self-hosted |
-| Discard stopped setup and its unapplied plan using the current progress sequence. Installed tools and servers are retained; completed network cleanup is required once apply has started. | `servers.discardManagedNetworkPreparation(input)` | `DELETE /api/system/networks/preparations/:preparationId`<br />`server:admin` · Self-hosted |
-| Remove one server from stopped initial setup and save a paused replacement selection. Preparation starts only on explicit retry; diagnostics, services, data, and installed tools are retained. | `servers.removeManagedNetworkPreparationMember(input)` | `DELETE /api/system/networks/preparations/:preparationId/members/:serverId`<br />`server:admin` · Self-hosted |
-| Remove a server from an unfinished initial network operation. Restore its changes on the original hosts and save the remaining selection, paused until preparation is explicitly retried. | `servers.removeManagedNetworkOperationMember(input)` | `DELETE /api/system/networks/operations/:operationId/members/:serverId`<br />`server:admin` · Self-hosted |
-| List recent server preparations that still need attention or network review. | `servers.listManagedNetworkPreparations()` | `GET /api/system/networks/preparations`<br />`server:read` · Self-hosted |
-| Subscribe to saved preparation snapshots and completion. Reconnecting only reads progress; it never restarts preparation. | `servers.managedNetworkPreparationEvents(id, options?)` | `GET /api/system/networks/preparations/:preparationId/stream`<br />`server:read` · Self-hosted |
-| Subscribe to durable network apply, verification, and recovery progress. | `servers.managedNetworkOperationEvents(id, options?)` | `GET /api/system/networks/operations/:operationId/stream`<br />`server:read` · Self-hosted |
-| Subscribe to private-network overview and unfinished preparation snapshots. | `servers.clusterEvents(options?)` | `GET /api/system/networks/stream`<br />`server:read` · Self-hosted |
-| Inspect servers and persist a reviewable WireGuard plan without changing host networking. | `servers.planManagedNetwork(input)` | `POST /api/system/networks/plans`<br />`server:admin` · Self-hosted |
-| Read a managed network plan, per-host progress, verification, and recovery state. | `servers.getManagedNetworkOperation(input)` | `GET /api/system/networks/operations/:operationId`<br />`server:read` · Self-hosted |
-| Apply an approved network plan, resume an interrupted operation, or restore its previous network. | `servers.applyManagedNetwork(input)` | `POST /api/system/networks/operations/:operationId/apply`<br />`server:admin` · Self-hosted |
-| Discard an unapplied plan and its stopped preparation atomically. Active or unresolved host changes must be recovered through the network operation. | `servers.discardManagedNetworkPlan(input)` | `DELETE /api/system/networks/operations/:operationId`<br />`server:admin` · Self-hosted |
-| Inspect a server’s machine identity and private interfaces without changing its network. | `servers.inspectNetwork(id)` | `POST /api/system/servers/:id/network/inspect`<br />`server:admin` · Self-hosted |
+| Read infrastructure availability, provider profiles, and supported network operations. | `servers.networkCapabilities()` | `GET /api/system/networks/capabilities`<br />`server:read` |
+| List organization-owned private networks and their latest verification. | `servers.listNetworks()` | `GET /api/system/networks`<br />`server:read` |
+| Read a private network, its server attachments, and verification report. | `servers.getNetwork(input)` | `GET /api/system/networks/:id`<br />`server:read` |
+| Save an existing private network using an idempotent request ID. | `servers.createNetwork(input)` | `POST /api/system/networks`<br />`server:admin` |
+| Update idle native-network inventory using its current revision; invalidate earlier verification. | `servers.updateNetwork(input)` | `PATCH /api/system/networks/:id`<br />`server:admin` |
+| Verify private connectivity, latency, and loss; optionally measure bounded throughput for a selected pair. | `servers.verifyNetwork(input)` | `POST /api/system/networks/:id/verify`<br />`server:admin` |
+| Remove unused native-network inventory at the current revision, preserving servers and external networks. | `servers.removeNetwork(input)` | `DELETE /api/system/networks/:id`<br />`server:admin` |
+| Revise the private connection policy of stopped setup using its current progress sequence and an idempotent request ID. | `servers.reviseManagedNetworkAccess(input)` | `PATCH /api/system/networks/preparations/:preparationId/connections`<br />`server:admin` |
+| Prepare missing networking tools on selected servers, retain per-step logs, and produce a reviewable plan. Repeat the same request to retry a failed preparation. | `servers.prepareManagedNetwork(input)` | `POST /api/system/networks/preparations`<br />`server:admin` |
+| Read saved prerequisite checks, installation logs, failures, and the resulting network operation. | `servers.getManagedNetworkPreparation(input)` | `GET /api/system/networks/preparations/:preparationId`<br />`server:read` |
+| Discard stopped setup and its unapplied plan using the current progress sequence. Installed tools and servers are retained; completed network cleanup is required once apply has started. | `servers.discardManagedNetworkPreparation(input)` | `DELETE /api/system/networks/preparations/:preparationId`<br />`server:admin` |
+| Remove one server from stopped initial setup and save a paused replacement selection. Preparation starts only on explicit retry; diagnostics, services, data, and installed tools are retained. | `servers.removeManagedNetworkPreparationMember(input)` | `DELETE /api/system/networks/preparations/:preparationId/members/:serverId`<br />`server:admin` |
+| Remove a server from an unfinished initial network operation. Restore its changes on the original hosts and save the remaining selection, paused until preparation is explicitly retried. | `servers.removeManagedNetworkOperationMember(input)` | `DELETE /api/system/networks/operations/:operationId/members/:serverId`<br />`server:admin` |
+| List recent server preparations that still need attention or network review. | `servers.listManagedNetworkPreparations()` | `GET /api/system/networks/preparations`<br />`server:read` |
+| Subscribe to saved preparation snapshots and completion. Reconnecting only reads progress; it never restarts preparation. | `servers.managedNetworkPreparationEvents(id, options?)` | `GET /api/system/networks/preparations/:preparationId/stream`<br />`server:read` |
+| Subscribe to durable network apply, verification, and recovery progress. | `servers.managedNetworkOperationEvents(id, options?)` | `GET /api/system/networks/operations/:operationId/stream`<br />`server:read` |
+| Subscribe to private-network overview and unfinished preparation snapshots. | `servers.clusterEvents(options?)` | `GET /api/system/networks/stream`<br />`server:read` |
+| Inspect servers and persist a reviewable WireGuard plan without changing host networking. | `servers.planManagedNetwork(input)` | `POST /api/system/networks/plans`<br />`server:admin` |
+| Read a managed network plan, per-host progress, verification, and recovery state. | `servers.getManagedNetworkOperation(input)` | `GET /api/system/networks/operations/:operationId`<br />`server:read` |
+| Apply an approved network plan, resume an interrupted operation, or restore its previous network. | `servers.applyManagedNetwork(input)` | `POST /api/system/networks/operations/:operationId/apply`<br />`server:admin` |
+| Discard an unapplied plan and its stopped preparation atomically. Active or unresolved host changes must be recovered through the network operation. | `servers.discardManagedNetworkPlan(input)` | `DELETE /api/system/networks/operations/:operationId`<br />`server:admin` |
+| Inspect a server’s machine identity and private interfaces without changing its network. | `servers.inspectNetwork(id)` | `POST /api/system/servers/:id/network/inspect`<br />`server:admin` |
+
+### Compute destinations
+
+| Operation | SDK | REST API |
+| --- | --- | --- |
+| Read public regional USD rates for a Linux VM, its boot disk and public IPv4 address. | `providers.estimateComputeDestination(input)` | `POST /api/system/compute-destinations/estimate`<br />`server:admin` |
+| Read VM size IDs, vCPUs and memory in GiB for a connected account and region. | `providers.listComputeSizes(input)` | `POST /api/system/compute-destinations/sizes`<br />`server:admin` |
+| Browse Linux VMs in a connected account, or resolve a selected VM for SSH setup. | `providers.listComputeMachines(input)` | `POST /api/system/compute-destinations/machines`<br />`server:admin` |
+| List provider destinations and their current provisioning state. | `providers.listComputeDestinations(input?)` | `GET /api/system/compute-destinations`<br />`server:admin` |
+| Provision a destination in a connected provider account using an idempotent request ID. | `providers.createComputeDestination(input)` | `POST /api/system/compute-destinations`<br />`server:admin` |
+| Update the VM size, ingress rules or controller management address at the expected revision. | `providers.resizeComputeDestination(input)` | `POST /api/system/compute-destinations/resize`<br />`server:admin` |
+| Resume a failed destination operation against its existing provider resource. | `providers.retryComputeDestination(input)` | `POST /api/system/compute-destinations/retry`<br />`server:admin` |
+| Remove an unused destination and its associated provider resources. | `providers.removeComputeDestination(input)` | `POST /api/system/compute-destinations/remove`<br />`server:admin` |
+| Publish a bundled Worker module or static assets to the bound Cloudflare account. | `providers.publishComputeWorker(input)` | `POST /api/system/compute-destinations/worker/publish`<br />`server:admin` |
+| Connect or disconnect a custom hostname on a published Cloudflare Worker. | `providers.setComputeWorkerDomain(input)` | `POST /api/system/compute-destinations/worker/domain`<br />`server:admin` |
+| Read the provider’s live machine size and power state for a managed VM. | `providers.getComputeMachine(input)` | `POST /api/system/compute-destinations/machine`<br />`server:admin` |
+| Start or stop a managed VM. OpenShip checks the destination revision and tracks the change until the provider confirms its power state. | `providers.setComputePower(input)` | `POST /api/system/compute-destinations/power`<br />`server:admin` |
+| Estimate build and hosting costs using public provider rates. | `providers.releasePricing(input)` | `GET /api/system/provider-resources/release-pricing`<br />`project:list` |
+| List accessible resources linked to connected provider accounts. Each hosted project is listed once across releases. | `providers.listProviderResources(input)` | `GET /api/system/provider-resources`<br />`settings:read` |
+| List deployment servers linked to the selected cloud account. | `providers.listProviderAttachments(input?)` | `GET /api/system/provider-resources/attached-servers`<br />`server:list` |
+| Read the state of the authorized Oblien VM and the actions allowed by its grant. | `providers.getConnectedVmPower(input)` | `POST /api/system/provider-resources/vm/power-state`<br />`server:admin` |
+| Start or stop the VM selected by its owner in Oblien. Requires a VM power grant. | `providers.setConnectedVmPower(input)` | `POST /api/system/provider-resources/vm/power`<br />`server:admin` |
 
 ### Compute clusters
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| List organization-owned compute clusters and their private networks. | `servers.listComputeClusters()` | `GET /api/system/compute-clusters`<br />`server:read` · Self-hosted |
-| Read a compute cluster, its selected servers, and private network. | `servers.getComputeCluster(input)` | `GET /api/system/compute-clusters/:id`<br />`server:read` · Self-hosted |
-| Group selected servers on an existing private network using an idempotent request ID. | `servers.createComputeCluster(input)` | `POST /api/system/compute-clusters`<br />`server:admin` · Self-hosted |
-| Update a compute cluster and its selected servers using the current revision. | `servers.updateComputeCluster(input)` | `PATCH /api/system/compute-clusters/:id`<br />`server:admin` · Self-hosted |
-| Remove compute-cluster inventory at the current revision, retaining its servers and private network. | `servers.removeComputeCluster(input)` | `DELETE /api/system/compute-clusters/:id`<br />`server:admin` · Self-hosted |
+| List organization-owned compute clusters and their private networks. | `servers.listComputeClusters()` | `GET /api/system/compute-clusters`<br />`server:read` |
+| Read a compute cluster, its selected servers, and private network. | `servers.getComputeCluster(input)` | `GET /api/system/compute-clusters/:id`<br />`server:read` |
+| Group selected servers on an existing private network using an idempotent request ID. | `servers.createComputeCluster(input)` | `POST /api/system/compute-clusters`<br />`server:admin` |
+| Update a compute cluster and its selected servers using the current revision. | `servers.updateComputeCluster(input)` | `PATCH /api/system/compute-clusters/:id`<br />`server:admin` |
+| Remove compute-cluster inventory at the current revision, retaining its servers and private network. | `servers.removeComputeCluster(input)` | `DELETE /api/system/compute-clusters/:id`<br />`server:admin` |
 
 ### Cluster runtime
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Read saved K3s setup, verification and cleanup progress; null before setup. | `servers.getClusterRuntime(input)` | `GET /api/system/compute-clusters/:id/runtime`<br />`server:read` · Self-hosted |
-| Start automated K3s setup with the compute-cluster revision and an idempotent request ID. | `servers.setupClusterRuntime(input)` | `POST /api/system/compute-clusters/:id/runtime`<br />`server:admin` · Self-hosted |
-| Resume failed or interrupted setup or removal using its current progress sequence. | `servers.retryClusterRuntime(input)` | `POST /api/system/compute-clusters/:id/runtime/retry`<br />`server:admin` · Self-hosted |
-| Remove the owned runtime after verifying an empty cluster, retaining Docker services and networking. | `servers.removeClusterRuntime(input)` | `DELETE /api/system/compute-clusters/:id/runtime`<br />`server:admin` · Self-hosted |
-| Subscribe to saved runtime progress through read-only, replayable SSE. | `servers.clusterRuntimeEvents(id, options?)` | `GET /api/system/compute-clusters/:id/runtime/stream`<br />`server:read` · Self-hosted |
+| Read saved K3s setup, verification and cleanup progress; null before setup. | `servers.getClusterRuntime(input)` | `GET /api/system/compute-clusters/:id/runtime`<br />`server:read` |
+| Start automated K3s setup with the compute-cluster revision and an idempotent request ID. | `servers.setupClusterRuntime(input)` | `POST /api/system/compute-clusters/:id/runtime`<br />`server:admin` |
+| Resume failed or interrupted setup or removal using its current progress sequence. | `servers.retryClusterRuntime(input)` | `POST /api/system/compute-clusters/:id/runtime/retry`<br />`server:admin` |
+| Remove the owned runtime after verifying an empty cluster, retaining Docker services and networking. | `servers.removeClusterRuntime(input)` | `DELETE /api/system/compute-clusters/:id/runtime`<br />`server:admin` |
+| Subscribe to saved runtime progress through read-only, replayable SSE. | `servers.clusterRuntimeEvents(id, options?)` | `GET /api/system/compute-clusters/:id/runtime/stream`<br />`server:read` |
 
 ### Shared storage
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Read saved storage setup and capacity, or request current disk and volume health with observe=true. | `servers.getClusterStorage(input)` | `GET /api/system/compute-clusters/:id/storage`<br />`server:read` · Self-hosted |
-| Enable shared storage across reviewed cluster servers and empty directories. Installs prerequisites without formatting disks; a stable request ID avoids duplicate setup. | `servers.setupClusterStorage(input)` | `POST /api/system/compute-clusters/:id/storage`<br />`server:admin` · Self-hosted |
-| Explicitly resume failed or interrupted setup or removal using its current sequence. | `servers.retryClusterStorage(input)` | `POST /api/system/compute-clusters/:id/storage/retry`<br />`server:admin` · Self-hosted |
-| Configure an external backup destination using the current storage sequence. An existing destination is preserved so its archives remain recoverable. | `servers.configureClusterStorageBackup(input)` | `PATCH /api/system/compute-clusters/:id/storage/backup`<br />`server:admin` · Self-hosted |
-| Remove an empty storage installation using its latest sequence. Persistent or retained volumes block removal; external archives are preserved. | `servers.removeClusterStorage(input)` | `DELETE /api/system/compute-clusters/:id/storage`<br />`server:admin` · Self-hosted |
-| Subscribe to saved storage setup and removal progress through replayable SSE. | `servers.clusterStorageEvents(id, options?)` | `GET /api/system/compute-clusters/:id/storage/stream`<br />`server:read` · Self-hosted |
+| Read saved storage setup and capacity, or request current disk and volume health with observe=true. | `servers.getClusterStorage(input)` | `GET /api/system/compute-clusters/:id/storage`<br />`server:read` |
+| Enable shared storage across reviewed cluster servers and empty directories. Installs prerequisites without formatting disks; a stable request ID avoids duplicate setup. | `servers.setupClusterStorage(input)` | `POST /api/system/compute-clusters/:id/storage`<br />`server:admin` |
+| Explicitly resume failed or interrupted setup or removal using its current sequence. | `servers.retryClusterStorage(input)` | `POST /api/system/compute-clusters/:id/storage/retry`<br />`server:admin` |
+| Configure an external backup destination using the current storage sequence. An existing destination is preserved so its archives remain recoverable. | `servers.configureClusterStorageBackup(input)` | `PATCH /api/system/compute-clusters/:id/storage/backup`<br />`server:admin` |
+| Remove an empty storage installation using its latest sequence. Persistent or retained volumes block removal; external archives are preserved. | `servers.removeClusterStorage(input)` | `DELETE /api/system/compute-clusters/:id/storage`<br />`server:admin` |
+| Subscribe to saved storage setup and removal progress through replayable SSE. | `servers.clusterStorageEvents(id, options?)` | `GET /api/system/compute-clusters/:id/storage/stream`<br />`server:read` |
 
 ### Docker Swarm
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Connect a verified existing Swarm manager for new project deployments. Requires fleet administration. Reuse requestId after a lost response; does not alter existing stacks or nodes. | `servers.connectSwarm(id, input)` | `POST /api/system/servers/:id/swarm/connect`<br />`server:admin` · Self-hosted |
+| Connect a verified existing Swarm manager for new project deployments. Requires fleet administration. Reuse requestId after a lost response; does not alter existing stacks or nodes. | `servers.connectSwarm(id, input)` | `POST /api/system/servers/:id/swarm/connect`<br />`server:admin` |
 
 ### Docker Swarm inspection
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Inspect membership on a connected self-hosted Docker server. Set details=true for a manager's stacks, services and nodes. Requires server administration; does not adopt or change workloads. | `servers.inspectSwarm(id, input?)` | `GET /api/system/servers/:id/swarm`<br />`server:admin` · Self-hosted |
+| Inspect membership on a connected self-hosted Docker server. Set details=true for a manager's stacks, services and nodes. Requires server administration; does not adopt or change workloads. | `servers.inspectSwarm(id, input?)` | `GET /api/system/servers/:id/swarm`<br />`server:admin` |
 
 ### Legacy network methods
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Compatibility method for private-network capabilities; prefer networkCapabilities. | `servers.clusterCapabilities()` | `GET /api/system/clusters/capabilities`<br />`server:read` · Self-hosted |
-| Compatibility method for private-network inventory; prefer listNetworks. | `servers.listClusters()` | `GET /api/system/clusters`<br />`server:read` · Self-hosted |
-| Read private-network details using the legacy clusterId input; prefer getNetwork. | `servers.getCluster(input)` | `GET /api/system/clusters/:id`<br />`server:read` · Self-hosted |
-| Create private-network inventory using the legacy method; prefer createNetwork. | `servers.createCluster(input)` | `POST /api/system/clusters`<br />`server:admin` · Self-hosted |
-| Update private-network inventory using the legacy clusterId input; prefer updateNetwork. | `servers.updateCluster(input)` | `PATCH /api/system/clusters/:id`<br />`server:admin` · Self-hosted |
-| Verify private-network connectivity using the legacy clusterId input; prefer verifyNetwork. | `servers.verifyCluster(input)` | `POST /api/system/clusters/:id/verify`<br />`server:admin` · Self-hosted |
-| Remove native-network inventory using the legacy clusterId input; prefer removeNetwork. | `servers.removeCluster(input)` | `DELETE /api/system/clusters/:id`<br />`server:admin` · Self-hosted |
+| Compatibility method for private-network capabilities; prefer networkCapabilities. | `servers.clusterCapabilities()` | `GET /api/system/clusters/capabilities`<br />`server:read` |
+| Compatibility method for private-network inventory; prefer listNetworks. | `servers.listClusters()` | `GET /api/system/clusters`<br />`server:read` |
+| Read private-network details using the legacy clusterId input; prefer getNetwork. | `servers.getCluster(input)` | `GET /api/system/clusters/:id`<br />`server:read` |
+| Create private-network inventory using the legacy method; prefer createNetwork. | `servers.createCluster(input)` | `POST /api/system/clusters`<br />`server:admin` |
+| Update private-network inventory using the legacy clusterId input; prefer updateNetwork. | `servers.updateCluster(input)` | `PATCH /api/system/clusters/:id`<br />`server:admin` |
+| Verify private-network connectivity using the legacy clusterId input; prefer verifyNetwork. | `servers.verifyCluster(input)` | `POST /api/system/clusters/:id/verify`<br />`server:admin` |
+| Remove native-network inventory using the legacy clusterId input; prefer removeNetwork. | `servers.removeCluster(input)` | `DELETE /api/system/clusters/:id`<br />`server:admin` |
 
 ### Git credentials
 
@@ -777,11 +799,11 @@ shared storage before removing the cluster runtime.
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| List the server’s port-forward configurations. | `servers.listTunnels(id)` | `GET /api/system/servers/:id/tunnels`<br />`server:read` · Self-hosted |
-| Create or update a port-forward configuration. | `servers.saveTunnel(id, input)` | `POST /api/system/servers/:id/tunnels`<br />`server:write` · Self-hosted |
-| Start an authorized port forward. | `servers.startTunnel(id, input)` | `POST /api/system/servers/:id/tunnels/:tunnelId/start`<br />`server:write` · Self-hosted |
-| Stop a port forward. | `servers.stopTunnel(id, input)` | `POST /api/system/servers/:id/tunnels/:tunnelId/stop`<br />`server:write` · Self-hosted |
-| Remove a port-forward configuration. | `servers.removeTunnel(id, input)` | `DELETE /api/system/servers/:id/tunnels/:tunnelId`<br />`server:write` · Self-hosted |
+| List the server’s port-forward configurations. | `servers.listTunnels(id)` | `GET /api/system/servers/:id/tunnels`<br />`server:read` |
+| Create or update a port-forward configuration. | `servers.saveTunnel(id, input)` | `POST /api/system/servers/:id/tunnels`<br />`server:write` |
+| Start an authorized port forward. | `servers.startTunnel(id, input)` | `POST /api/system/servers/:id/tunnels/:tunnelId/start`<br />`server:write` |
+| Stop a port forward. | `servers.stopTunnel(id, input)` | `POST /api/system/servers/:id/tunnels/:tunnelId/stop`<br />`server:write` |
+| Remove a port-forward configuration. | `servers.removeTunnel(id, input)` | `DELETE /api/system/servers/:id/tunnels/:tunnelId`<br />`server:write` |
 | Read server error pages and the fallback for unmatched hosts or direct IP requests. | `servers.getEdgePages(id)` | `GET /api/system/servers/:id/edge-pages`<br />`server:read` |
 | Update default edge pages for this server; project and hostname overrides take precedence. | `servers.updateEdgePages(id, input)` | `PUT /api/system/servers/:id/edge-pages`<br />`server:admin` |
 | Read per-server request rate-limit configuration. | `servers.getRateLimit(id)` | `GET /api/system/servers/:id/rate-limit`<br />`server:read` |
@@ -843,23 +865,31 @@ shared storage before removing the cluster runtime.
 | Read this server’s patch and reboot run output and verification state. Requires server admin. | `servers.securityRuns(id)` | `GET /api/system/servers/:id/security/runs`<br />`server:admin` |
 | Subscribe to this server run’s saved steps, live logs and final verification. Reconnect only reads the existing run; requires server admin. | `servers.securityRunEvents(id, runId, options?)` | `GET /api/system/servers/:id/security/runs/:runId/stream`<br />`server:admin` |
 
+### Connected VMs
+
+| Operation | SDK | REST API |
+| --- | --- | --- |
+| Read the connected VM’s private, Edge and public TCP firewall rules, with its firewall revision. The VM owner must grant firewall read access. | `servers.getFirewall(id)` | `GET /api/system/servers/:id/firewall`<br />`server:read` |
+| List the providers and regions offering server checkout to the current organization. An empty list means this installation has no purchase provider. | HTTP only | `GET /api/system/servers/purchase-providers`<br />`server:read` |
+| Create a hosted checkout link for a listed provider and region. Requires an organization administrator using a signed-in browser session. | HTTP only | `POST /api/system/servers/purchase-link`<br />`billing:admin` |
+
 ### Legacy network URLs
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Compatibility alias for `POST /api/system/networks/preparations`. | HTTP only | `POST /api/system/clusters/network-preparations`<br />`server:admin` · Self-hosted |
-| Compatibility alias for `GET /api/system/networks/preparations/:preparationId`. | HTTP only | `GET /api/system/clusters/network-preparations/:preparationId`<br />`server:read` · Self-hosted |
-| Compatibility alias for `DELETE /api/system/networks/preparations/:preparationId`. | HTTP only | `DELETE /api/system/clusters/network-preparations/:preparationId`<br />`server:admin` · Self-hosted |
-| Compatibility alias for `DELETE /api/system/networks/preparations/:preparationId/members/:serverId`. | HTTP only | `DELETE /api/system/clusters/network-preparations/:preparationId/members/:serverId`<br />`server:admin` · Self-hosted |
-| Compatibility alias for `DELETE /api/system/networks/operations/:operationId/members/:serverId`. | HTTP only | `DELETE /api/system/clusters/network-operations/:operationId/members/:serverId`<br />`server:admin` · Self-hosted |
-| Compatibility alias for `GET /api/system/networks/preparations`. | HTTP only | `GET /api/system/clusters/network-preparations`<br />`server:read` · Self-hosted |
-| Compatibility alias for `GET /api/system/networks/preparations/:preparationId/stream`. | HTTP only | `GET /api/system/clusters/network-preparations/:preparationId/stream`<br />`server:read` · Self-hosted |
-| Compatibility alias for `GET /api/system/networks/operations/:operationId/stream`. | HTTP only | `GET /api/system/clusters/network-operations/:operationId/stream`<br />`server:read` · Self-hosted |
-| Compatibility alias for `GET /api/system/networks/stream`. | HTTP only | `GET /api/system/clusters/stream`<br />`server:read` · Self-hosted |
-| Compatibility alias for `POST /api/system/networks/plans`. | HTTP only | `POST /api/system/clusters/network-plans`<br />`server:admin` · Self-hosted |
-| Compatibility alias for `GET /api/system/networks/operations/:operationId`. | HTTP only | `GET /api/system/clusters/network-operations/:operationId`<br />`server:read` · Self-hosted |
-| Compatibility alias for `POST /api/system/networks/operations/:operationId/apply`. | HTTP only | `POST /api/system/clusters/network-operations/:operationId/apply`<br />`server:admin` · Self-hosted |
-| Compatibility alias for `DELETE /api/system/networks/operations/:operationId`. | HTTP only | `DELETE /api/system/clusters/network-operations/:operationId`<br />`server:admin` · Self-hosted |
-| Compatibility alias for `PATCH /api/system/networks/preparations/:preparationId/connections`. | HTTP only | `PATCH /api/system/clusters/network-preparations/:preparationId/connections`<br />`server:admin` · Self-hosted |
+| Compatibility alias for `POST /api/system/networks/preparations`. | HTTP only | `POST /api/system/clusters/network-preparations`<br />`server:admin` |
+| Compatibility alias for `GET /api/system/networks/preparations/:preparationId`. | HTTP only | `GET /api/system/clusters/network-preparations/:preparationId`<br />`server:read` |
+| Compatibility alias for `DELETE /api/system/networks/preparations/:preparationId`. | HTTP only | `DELETE /api/system/clusters/network-preparations/:preparationId`<br />`server:admin` |
+| Compatibility alias for `DELETE /api/system/networks/preparations/:preparationId/members/:serverId`. | HTTP only | `DELETE /api/system/clusters/network-preparations/:preparationId/members/:serverId`<br />`server:admin` |
+| Compatibility alias for `DELETE /api/system/networks/operations/:operationId/members/:serverId`. | HTTP only | `DELETE /api/system/clusters/network-operations/:operationId/members/:serverId`<br />`server:admin` |
+| Compatibility alias for `GET /api/system/networks/preparations`. | HTTP only | `GET /api/system/clusters/network-preparations`<br />`server:read` |
+| Compatibility alias for `GET /api/system/networks/preparations/:preparationId/stream`. | HTTP only | `GET /api/system/clusters/network-preparations/:preparationId/stream`<br />`server:read` |
+| Compatibility alias for `GET /api/system/networks/operations/:operationId/stream`. | HTTP only | `GET /api/system/clusters/network-operations/:operationId/stream`<br />`server:read` |
+| Compatibility alias for `GET /api/system/networks/stream`. | HTTP only | `GET /api/system/clusters/stream`<br />`server:read` |
+| Compatibility alias for `POST /api/system/networks/plans`. | HTTP only | `POST /api/system/clusters/network-plans`<br />`server:admin` |
+| Compatibility alias for `GET /api/system/networks/operations/:operationId`. | HTTP only | `GET /api/system/clusters/network-operations/:operationId`<br />`server:read` |
+| Compatibility alias for `POST /api/system/networks/operations/:operationId/apply`. | HTTP only | `POST /api/system/clusters/network-operations/:operationId/apply`<br />`server:admin` |
+| Compatibility alias for `DELETE /api/system/networks/operations/:operationId`. | HTTP only | `DELETE /api/system/clusters/network-operations/:operationId`<br />`server:admin` |
+| Compatibility alias for `PATCH /api/system/networks/preparations/:preparationId/connections`. | HTTP only | `PATCH /api/system/clusters/network-preparations/:preparationId/connections`<br />`server:admin` |
 
 {/* api-operations:end */}

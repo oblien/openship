@@ -1,5 +1,7 @@
 "use client";
 
+import { RegionSelect } from "@/components/ui/RegionSelect";
+import { AWS_SMTP_REGIONS } from "@repo/core";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useId, useState } from "react";
@@ -247,7 +249,9 @@ export function MailSetupForm({
                   {preset.hint && <p className="text-xs text-muted-foreground">{preset.hint}</p>}
                 </div>
                 <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]">
-                  {spec.regional ? (
+                  {spec.id === "ses" ? (
+                    <RegionSelect regions={AWS_SMTP_REGIONS} value={relay.region} onChange={(region) => setRelay({ ...relay, region })} label={interpolate(sa.regionFor, { provider: spec.label })} />
+                  ) : spec.regional ? (
                     <RelayField label={interpolate(sa.regionFor, { provider: spec.label })} value={relay.region}
                       onChange={region => setRelay({ ...relay, region })} placeholder="us-east-1" />
                   ) : (

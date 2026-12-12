@@ -40,31 +40,18 @@ import {
 } from "@repo/adapters";
 import type { ExecutionContext } from "../../../context";
 import type { ServerDependencies } from "../../../servers";
-import { isOblienConfigured } from "../../lib/platform-mode";
+import { assertClusterManagementAvailable, hostedClusterHosts } from "../../lib/cluster-access";
 import { authorization } from "../../lib/authorization";
 import { sshManager } from "../../lib/ssh-manager";
 import { inspectHostIssuedIdentity } from "../../lib/host-port-target";
 import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
-import { assertSelfHosted, assertServerExecution, requireConnectedServer } from "./server-access";
+import { assertServerExecution, requireConnectedServer } from "./server-access";
 import { notifyNetworkSetup } from "./network-setup-bus";
 import { assertNetworkSetupAcceptingWork, deferNetworkSetupWork } from "./network-setup-lifecycle";
 
-function infrastructureUnavailable(): string | null {
-  if (isOblienConfigured())
-    return "Server clusters are managed by self-hosted OpenShip. Oblien manages Cloud infrastructure.";
-  // Manual adoption and bounded verification work from a local/desktop controller
-  // too. Always-on reconciliation is a separate, future capability.
-  return null;
-}
-export function assertClusterManagementAvailable() {
-  assertSelfHosted();
-  const reason = infrastructureUnavailable();
-  if (reason) throw new AppError(reason, 404, "CAPABILITY_UNAVAILABLE");
-}
-
 export async function authorizeMember(ctx: ExecutionContext, serverId: string) {
-  assertClusterManagementAvailable();
+  await assertClusterManagementAvailable(ctx.organizationId, [serverId]);
   await authorization.authorize(ctx, {
     resourceType: "server",
     resourceId: serverId,
@@ -644,11 +631,27 @@ export async function verifyClusterNetwork(
   return { report, success, error: failureMessage };
 }
 
+async function visibleHostedClusterHosts(ctx: ExecutionContext) {
+  const candidates = await hostedClusterHosts(ctx.organizationId);
+  if (!candidates?.length) return candidates;
+  const canReadAll = await authorization.checkPermissionOnResource(ctx, {
+    resourceType: "server", resourceId: "*", action: "read", scope: "all",
+  });
+  if (canReadAll) return candidates;
+
+  const permitted = await Promise.all(candidates.map((resourceId) =>
+    authorization.checkPermissionOnResource(ctx, { resourceType: "server", resourceId, action: "read" }),
+  ));
+  return candidates.filter((_, index) => permitted[index]);
+}
+
 export const serverClusterCollection = {
   async clusterCapabilities(ctx) {
-    const reason = infrastructureUnavailable();
+    const hosts = await visibleHostedClusterHosts(ctx);
+    const reason = hosts?.length === 0 ? "Connect an AWS or Azure deployment server to enable clusters." : null;
     return {
       available: !reason,
+      ...(hosts && { serverIds: hosts }),
       reason,
       maxMembers: MAX_CLUSTER_MEMBERS,
       canManage:
@@ -669,18 +672,18 @@ export const serverClusterCollection = {
     };
   },
   async listClusters(ctx) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     return (await repos.serverCluster.list(ctx.organizationId)).map(presentCluster);
   },
   async getCluster(ctx, input) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     return presentCluster(await repos.serverCluster.get(ctx.organizationId, input.clusterId));
   },
   async createCluster(ctx, input: CreateClusterInput) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     const config = normalizeConfig(input);
     return withServerInventoryLock(ctx.organizationId, async () => {
-      assertClusterManagementAvailable();
+      await assertClusterManagementAvailable(ctx.organizationId);
       await authorization.authorize(ctx, {
         resourceType: "server",
         resourceId: "*",
@@ -700,10 +703,10 @@ export const serverClusterCollection = {
     });
   },
   async updateCluster(ctx, input: UpdateClusterInput) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     const config = normalizeConfig(input);
     return withServerInventoryLock(ctx.organizationId, async () => {
-      assertClusterManagementAvailable();
+      await assertClusterManagementAvailable(ctx.organizationId);
       await authorization.authorize(ctx, {
         resourceType: "server",
         resourceId: "*",
@@ -724,7 +727,7 @@ export const serverClusterCollection = {
     });
   },
   async verifyCluster(ctx, input) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     assertNetworkSetupAcceptingWork();
     const cluster = await repos.serverCluster.get(ctx.organizationId, input.clusterId);
     if (cluster.revision !== input.revision)
@@ -782,7 +785,7 @@ export const serverClusterCollection = {
     return presentVerification(run);
   },
   async removeCluster(ctx, input) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     const cluster = await repos.serverCluster.get(ctx.organizationId, input.clusterId);
     for (const member of cluster.members) await authorizeMember(ctx, member.serverId);
     await repos.serverCluster.remove(ctx.organizationId, input.clusterId, input.revision);

@@ -118,7 +118,7 @@
       "team": "Ekip",
       "notifications": "Bildirimler",
       "email": "E-posta",
-      "credentials": "Bağlantılar",
+      "credentials": "Entegrasyonlar",
       "cloud": "Bulut",
       "infrastructure": "Altyapı",
       "instance": "Kurulum",
@@ -561,6 +561,7 @@
         "stopped": "Durduruldu",
         "pauseTitle": "Her şeyi duraklat",
         "pauseBody": "Her projeyi durdurun ancak çalışma alanını koruyun — istediğiniz zaman devam ettirin.",
+        "pauseManagedUnavailable": "Bu çalışma alanındaki bir proje mevcut durumunda duraklatılamıyor.",
         "pauseButton": "Tüm projeleri durdur",
         "deleteTitle": "Çalışma alanını sil",
         "deleteBody": "Tüm {count} projeyi (konteynerler ve rotalar) kaldırır ve çalışma alanını siler. Disk birimi verileri kurtarılabilir kalır. Geri alınamaz.",
@@ -1649,7 +1650,7 @@
       "connectionName": "Bağlantı adı (isteğe bağlı)"
     },
     "verifyNote": "OpenShip, kaydetmeden önce kimlik bilgisini sağlayıcıyla denetler.",
-    "confirmDelete": "\"{name}\" silinsin mi? Buna dayanan her şey çalışmayı bırakır.",
+    "confirmDelete": "OpenShip kayıtlı kimlik bilgilerini bu çalışma alanından kaldırır. Sağlayıcıdaki kaynaklar korunur.",
     "toast": {
       "loadFailed": "Kimlik bilgileri yüklenemedi",
       "created": "Kimlik bilgisi eklendi",
@@ -1665,7 +1666,8 @@
         "summary": "Bir Gitea sunucusundan depoları dağıtın.",
         "createToken": "Gitea üzerinde belirteç oluştur",
         "selector": {
-          "label": "Gitea URL’si"
+          "label": "Gitea URL’si",
+          "help": "Bağlantı noktası veya depo yolu olmadan herkese açık HTTPS adresini kullanın."
         },
         "fields": {
           "apiToken": {
@@ -1705,11 +1707,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "OpenShip'in özel bir alan adının ihtiyaç duyduğu DNS kayıtlarını otomatik oluşturmasına izin verin.",
+        "summary": "Tek Cloudflare bağlantısıyla DNS’i yönetin ve Workers yayımlayın.",
         "fields": {
           "apiToken": {
             "label": "API belirteci",
-            "help": "OpenShip tarafından yönetilmesini istediğiniz bölgelerde Zone:Read ve DNS:Edit izinlerine sahip bir belirteç. My Profile → API Tokens altında oluşturun."
+            "help": "Alan adları için Zone Read ve DNS Edit, Workers hesabı için Workers Scripts Write iznine sahip bir belirteç kullanın."
+          },
+          "manageDns": {
+            "label": "DNS kayıtlarını yönet"
+          },
+          "manageWorkers": {
+            "label": "Workers dağıt"
+          },
+          "accountId": {
+            "label": "Workers hesap kimliği",
+            "help": "OpenShip’in Workers yayımladığı Cloudflare hesabı."
           }
         }
       },
@@ -1722,8 +1734,33 @@
             "help": "Alan adı okuma, oluşturma, güncelleme ve silme özel kapsamlarına sahip bir belirteç. API → Tokens altında oluşturun."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Azure aboneliğinde Owner",
+            "help": "Uygulamaya seçilen abonelikte erişim yönetimi dahil Owner rolünü verir. Seçilen kaynak grubunda Contributor rolü vermek için kapatın."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Google Cloud projesinde Owner",
+            "help": "Hizmet hesabına seçilen projede erişim yönetimi dahil Owner rolünü verir. Compute Admin rolü vermek için kapatın."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Bulut",
+    "otherConnections": "Diğer bağlantılar",
+    "notConnected": "Bağlı değil",
+    "addAccount": "Hesap ekle",
+    "connectionName": "Bağlantı adı",
+    "connectionType": "Bağlantı türü",
+    "integrationUnavailable": "Bu entegrasyon bu çalışma alanında kullanılamıyor.",
+    "cloudAccounts": "Bulut hesapları",
+    "disconnectTitle": "“{name}” bağlantısı kesilsin mi?"
   },
   "accountSecurity": {
     "title": "İki faktörlü kimlik doğrulama",

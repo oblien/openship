@@ -72,6 +72,8 @@ describe("owned native platform on Node", () => {
       identity = { user: mapped.user, sessionId: "storage" };
       await ship.start();
       const scope = await ship.scope({ identity: "verified", organizationId: mapped.personalOrganizationId });
+      expect(await scope.providers.listProviderAttachments()).toEqual([]);
+      expect(await scope.providers.listComputeDestinations()).toEqual([]);
       const project = await scope.projects.create({ name: "Files", slug: "files", gitProvider: "upload" });
       expect(await scope.projects.listClusterVolumes(project.id)).toEqual([]);
       for (let attempt = 0; attempt < 2; attempt++) {

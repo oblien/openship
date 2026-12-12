@@ -1,5 +1,7 @@
 "use client";
 
+import { replaceProjectTab } from "@/hooks/useProjectTabNavigation";
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { useComposeReview } from "@/hooks/useComposeReview";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
@@ -160,14 +162,8 @@ export function ServiceDetailPanel({
   const [domainIntent, setDomainIntent] = useState<ServiceDomainIntent>({});
   const changeTab = (tab: ServiceTab) => {
     setActiveTab(tab);
-    // Deep-link the tab without a route push (scroll-preserving), matching
-    // ProjectSidebar's tab-sync so back/forward and refresh land on it. Skipped
-    // off the projects route (server level) where that URL shape doesn't apply.
-    if (deepLink && typeof window !== "undefined") {
-      const scrollY = window.scrollY;
-      window.history.replaceState({}, "", `/projects/${projectId}/services/${routeId}/${tab}`);
-      requestAnimationFrame(() => window.scrollTo(0, scrollY));
-    }
+    // Server-level panels are not part of a project route.
+    if (deepLink) replaceProjectTab(projectId, "services", routeId, tab);
   };
 
   // ── Service switcher ─────────────────────────────────────────────────
@@ -187,7 +183,7 @@ export function ServiceDetailPanel({
         ? "overview"
         : activeTab;
     if (onSwitchService) onSwitchService(targetId, targetTab);
-    else router.push(`/projects/${projectId}/services/${target ? applicationServiceRoute(target) : targetId}/${targetTab}`);
+    else router.push(projectEnvironmentHref(projectId, "services", target ? applicationServiceRoute(target) : targetId, targetTab));
   };
 
   // ── Terminal section state ──────────────────────────────────────────
@@ -456,7 +452,7 @@ export function ServiceDetailPanel({
         return false;
       }
       const newId = res?.data?.deployment?.id;
-      router.push(newId ? `/build/${newId}` : `/projects/${projectId}/deployments`);
+      router.push(newId ? `/build/${newId}` : projectEnvironmentHref(projectId, "deployments"));
       return true;
     } catch (err) {
       setRedeploying(false);
@@ -613,7 +609,7 @@ export function ServiceDetailPanel({
         </>}
         tabs={WORKLOAD_TABS.map(key => ({
           key, label: t.projectDetail.services.detail.tabs[key],
-          href: deepLink ? `/projects/${projectId}/services/${routeId}/${key}` : undefined,
+          href: deepLink ? projectEnvironmentHref(projectId, "services", routeId, key) : undefined,
           ...(key === "volumes" && service.volumes?.length ? { count: service.volumes.length } : {}),
           ...(key === "domains" && configuredServiceEndpoints(service).length ? { count: configuredServiceEndpoints(service).length } : {}),
           ...(key === "backup" ? { hidden: !supportsBackup } : {}),

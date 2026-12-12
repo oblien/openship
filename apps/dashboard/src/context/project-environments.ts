@@ -62,8 +62,20 @@ export function projectEnvironmentIds(
   ];
 }
 
-export function projectEnvironmentHref(environmentId: string, activeTab: string): string {
-  return `/projects/${environmentId}/${activeTab}`;
+export function projectEnvironmentHref(environmentId: string, ...segments: string[]): string {
+  return "/projects/" + [environmentId, ...segments].map(encodeURIComponent).join("/");
+}
+
+/** Only consume a URL belonging to this environment, including during a switch. */
+export function projectEnvironmentSlug(environmentId: string, pathname: string): string[] | undefined {
+  const base = projectEnvironmentHref(environmentId);
+  if (pathname === base) return [];
+  if (!pathname.startsWith(base + "/")) return;
+  try {
+    return pathname.slice(base.length + 1).split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return [];
+  }
 }
 
 interface ReconcileCreatedEnvironmentOptions<T extends EnvironmentIdentity> {

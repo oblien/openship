@@ -268,6 +268,39 @@ describe("migration chain applies to an existing, populated database", () => {
     expect(await appliedMigrations(client)).toBe(total);
   });
 
+  test.each(["main", "provider-0246", "provider-0262"])("upgrades %s without skipping either migration history", async (history) => {
+    const prefix = migrationsPrefix(history === "main" ? 247 : history === "provider-0246" ? 249 : 265);
+    const { client, db } = await freshDb();
+    try {
+      if (history !== "main") {
+        const path = join(prefix, "meta", "_journal.json");
+        const preview: Journal = JSON.parse(readFileSync(path, "utf8"));
+        const timestamps = preview.entries.splice(245, 2);
+        for (const [i, entry] of preview.entries.slice(245).entries()) {
+          entry.idx -= 2;
+          if (i < 2) entry.when = timestamps[i]!.when;
+        }
+        writeFileSync(path, JSON.stringify(preview));
+      }
+      await migrate(db, { migrationsFolder: prefix });
+      expect(await tableExists(client, "deployment_registry_cleanup")).toBe(history === "main");
+      await client.exec("SET session_replication_role = replica");
+      await client.exec("INSERT INTO env_var (id, project_id, key, value, is_secret) VALUES ('retained', 'p', 'KEY', 'encrypted-fixture', true)");
+      await client.exec("SET session_replication_role = origin");
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      for (const table of ["compute_destination", "deployment_registry_cleanup", "hosted_dns_record"])
+        expect(await tableExists(client, table)).toBe(true);
+      for (const table of ["project", "service"]) await client.query(`SELECT runtime_install_command FROM ${table} LIMIT 0`);
+      expect((await client.query("SELECT value FROM env_var WHERE id = 'retained'")).rows).toEqual([{ value: "encrypted-fixture" }]);
+      const applied = await appliedMigrations(client);
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      expect(await appliedMigrations(client)).toBe(applied);
+    } finally {
+      await client.close();
+      rmSync(prefix, { recursive: true, force: true });
+    }
+  });
+
   test("consolidates saved images into icon_url and preserves explicit icons and resets on retry", async () => {
     const cutoff = journal.entries.findIndex((entry) => entry.tag === "0232_project_icon_cleanup");
     expect(journal.entries[cutoff - 1]?.tag).toBe("0231_project_icon_url");
@@ -293,6 +326,7 @@ describe("migration chain applies to an existing, populated database", () => {
         projects.map(({ favicon, favicon_checked_at: _, ...project }) => ({
           ...project,
           runtime_install_command: null,
+          aws_release: null, aws_credential_id: null, cloudflare_release: null, cloudflare_credential_id: null,
           icon_url: project.icon_url ?? favicon ?? (project.app_id === "group-icon" ? "https://cdn.example.test/group.svg" : null),
         })),
       );
@@ -304,6 +338,22 @@ describe("migration chain applies to an existing, populated database", () => {
       await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
       expect((await client.query("SELECT * FROM project ORDER BY id")).rows).toEqual(customized);
       expect(await appliedMigrations(client)).toBe(total);
+    } finally {
+      await client.close();
+      rmSync(legacy, { recursive: true, force: true });
+    }
+  });
+
+  test("upgrades saved variables to both phases without rewriting their ciphertext", async () => {
+    const legacy = migrationsPrefix(journal.entries.findIndex(entry => entry.tag === "0259_env_var_phase"));
+    const { client, db } = await freshDb();
+    try {
+      await migrate(db, { migrationsFolder: legacy });
+      await client.exec("SET session_replication_role = replica;");
+      await client.exec("INSERT INTO env_var (id, project_id, key, value, is_secret) VALUES ('phase-test', 'p', 'TOKEN', 'encrypted-fixture', true)");
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      expect((await client.query("SELECT phase, value, is_secret FROM env_var WHERE id = 'phase-test'")).rows)
+        .toEqual([{ phase: "both", value: "encrypted-fixture", is_secret: true }]);
     } finally {
       await client.close();
       rmSync(legacy, { recursive: true, force: true });
@@ -328,13 +378,14 @@ describe("migration chain applies to an existing, populated database", () => {
 
       await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
       expect((await client.query("SELECT * FROM project")).rows).toEqual(
-        projects.map(({ favicon, favicon_checked_at: _, ...project }) => ({ ...project, runtime_install_command: null, roles: null, preview_settings: null, preview_scanned_at: null, build_cache_receipts: null, auto_deploy_cancel_builds: false, icon_url: favicon })),
+        projects.map(({ favicon, favicon_checked_at: _, ...project }) => ({ ...project, runtime_install_command: null, aws_release: null, aws_credential_id: null, cloudflare_release: null, cloudflare_credential_id: null, roles: null, preview_settings: null, preview_scanned_at: null, build_cache_receipts: null, auto_deploy_cancel_builds: false, icon_url: favicon })),
       );
       expect((await client.query("SELECT * FROM deployment")).rows).toEqual(
         deployments.map((deployment) => ({
           ...deployment,
           role_containers: null,
           role_handover: null,
+          external_secret_pins: null,
         })),
       );
       expect((await client.query("SELECT * FROM drizzle.__drizzle_migrations ORDER BY id")).rows.slice(0, applied.length))
@@ -374,7 +425,7 @@ describe("migration chain applies to an existing, populated database", () => {
       expect(await db.select().from(schema.instanceController)).toEqual([]);
       expect(await db.select().from(schema.instanceHandoff)).toEqual([]);
       expect((await client.query("SELECT * FROM project")).rows).toEqual(
-        projects.map(({ favicon, favicon_checked_at: _, ...project }) => ({ ...project, github_checks: null, runtime_version: null, runtime_image: null, runtime_install_command: null, lifecycle_operation: null, roles: null, preview_settings: null, preview_scanned_at: null, build_cache_receipts: null, auto_deploy_cancel_builds: false, icon_url: favicon })),
+        projects.map(({ favicon, favicon_checked_at: _, ...project }) => ({ ...project, runtime_install_command: null, aws_release: null, aws_credential_id: null, cloudflare_release: null, cloudflare_credential_id: null, github_checks: null, runtime_version: null, runtime_image: null, lifecycle_operation: null, roles: null, preview_settings: null, preview_scanned_at: null, build_cache_receipts: null, auto_deploy_cancel_builds: false, icon_url: favicon })),
       );
       expect(
         (await client.query("SELECT * FROM drizzle.__drizzle_migrations ORDER BY id")).rows.slice(
@@ -526,6 +577,49 @@ describe("migration chain applies to an existing, populated database", () => {
     });
   }
 
+  test("preserves existing provider and server identities when upgrading cloud inventory", async () => {
+    const cutoff = journal.entries.findIndex(entry => entry.tag === "0251_cloud_account_reports");
+    expect(cutoff).toBeGreaterThan(0);
+    const legacy = migrationsPrefix(cutoff);
+    const { client, db } = await freshDb();
+    try {
+      await migrate(db, { migrationsFolder: legacy });
+      await client.exec(`
+        INSERT INTO organization (id, name) VALUES ('org', 'Existing organization');
+        INSERT INTO servers (id, organization_id, name, ssh_host) VALUES ('vm', 'org', 'Production', '192.0.2.1');
+        INSERT INTO credential (id, organization_id, provider, name, secrets_enc)
+          VALUES ('cred', 'org', 'aws-compute', 'Production account', 'fixture');
+        INSERT INTO compute_destination (id, organization_id, credential_id, server_id, account, name, provider, request_id, request_hash, spec, state, action)
+          VALUES ('resource', 'org', 'cred', 'vm', 'account', 'Production', 'aws', 'request', 'hash', '{}', 'ready', 'create');
+      `);
+      // This is the database shape already used by local installations of 0249.
+      const reportsSchema = migrationsPrefix(cutoff + 1);
+      try {
+        await migrate(db, { migrationsFolder: reportsSchema });
+        expect((await client.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'servers' AND column_name = 'source_machine'")).rows).toEqual([]);
+      } finally {
+        rmSync(reportsSchema, { recursive: true, force: true });
+      }
+      await client.exec(`
+        INSERT INTO compute_destination (id, organization_id, account, name, resource_id, provider, request_id, request_hash, spec, state, action, source_credential_id)
+        VALUES ('receipt', 'org', 'previous-account', 'Removed', 'old-stack', 'aws', 'removed-request', 'removed-hash', '{"region":"us-east-1"}', 'deleted', 'delete', 'cred');
+      `);
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      expect((await client.query("SELECT id, source_machine FROM servers")).rows)
+        .toEqual([{ id: "vm", source_machine: null }]);
+      expect((await client.query("SELECT registered_server_id, source_credential_id FROM compute_destination WHERE id = 'resource'")).rows)
+        .toEqual([{ registered_server_id: "vm", source_credential_id: "cred" }]);
+      expect((await client.query("SELECT spec, account, resource_id, name, request_id, source_credential_id FROM compute_destination WHERE id = 'receipt'")).rows)
+        .toEqual([{spec: null, account: null, resource_id: null, name: null, request_id: "removed-request", source_credential_id: "cred"}]);
+      expect((await client.query("SELECT name, spec FROM compute_destination WHERE id = 'resource'")).rows)
+        .toEqual([{name: "Production", spec: {}}]);
+      expect((await client.query('SELECT * FROM provider_billing_report')).rows).toEqual([]);
+    } finally {
+      await client.close();
+      rmSync(legacy, { recursive: true, force: true });
+    }
+  });
+
   test("upgrades managed server identities and drops retired native placement fields", async () => {
     const cutoff = journal.entries.findIndex((entry) => entry.tag === "0156_managed_servers");
     expect(cutoff).toBeGreaterThan(0);
@@ -576,6 +670,7 @@ describe("migration chain applies to an existing, populated database", () => {
         expect(row).toEqual({
           ...previous,
           runtime_install_command: null,
+          aws_release: null, aws_credential_id: null, cloudflare_release: null, cloudflare_credential_id: null,
           runtime_version: null, runtime_image: null, roles: null, preview_settings: null, preview_scanned_at: null, build_cache_receipts: null,
           auto_deploy_cancel_builds: false,
           icon_url: favicon,
@@ -597,6 +692,9 @@ describe("migration chain applies to an existing, populated database", () => {
       ).toEqual(connected.map((server) => ({
         ...server,
         workspace_id: null,
+        oblien_credential_id: null,
+        source_machine: null,
+        oblien_vm_id: null,
         purpose: "deployment",
         ssh_host_key: null,
         mail_installer_binding: null,

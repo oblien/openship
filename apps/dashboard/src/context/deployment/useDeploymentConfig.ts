@@ -18,6 +18,9 @@ import { systemApi } from "@/lib/api";
 import type { BuildMode } from "@/lib/api/settings";
 import {
   DEFAULT_GIT_PROVIDER,
+  hasProjectRepository,
+  managedHostingKind,
+  supportsAwsBuildMachine,
   STACKS,
   runtimeNeedsInstall,
   getBuildImage,
@@ -46,7 +49,10 @@ import {
   ensurePublicEndpoints,
   normalizeComposeService,
   syncPublicEndpointState,
+  usesServiceDeployment,
+  workloadOf,
 } from "./types";
+import { awsComposeDefaults } from "./aws-compose";
 import { buildSingleModeSnapshot, syncActiveModeSnapshot } from "./mode-config";
 import { mergePreparedSourceEnv } from "./env-payload";
 import { createProjectEnvEditState, type ProjectEnvEditState } from "@/lib/project-env-diff";
@@ -91,9 +97,23 @@ async function loadPersistedProjectState(projectId: string): Promise<LoadedProje
     projectResponse?.data?.project ?? projectResponse?.project ?? null;
   if (!project) return { project: null, envState: null };
 
+  // Only an explicit empty history can unlock a saved stack. Older responses
+  // without deployment metadata and failed or cancelled attempts stay locked.
+  const savedDraft = project.id === projectId && project.activeDeploymentId === null &&
+    project.latestDeploymentId === null && project.latestDeploymentStatus === null &&
+    !project.deletedAt && !project.deletionInProgress && !project.providerUrl;
+  const release = project.awsRelease;
   const envResponse = await projectsApi.getEnv(projectId);
   return {
-    project,
+    project: {
+      ...project,
+      savedDraft,
+      savedImagesOnly: release?.kind === "compose" && !hasProjectRepository(project) && !project.localPath,
+      ...(savedDraft && release?.kind === "compose" && release.compose && {
+        // A previous save or abandoned deploy isn't approval to provision now.
+        awsRelease: { ...release, compose: { ...release.compose, confirmed: false } },
+      }),
+    },
     envState: createProjectEnvEditState(envResponse?.data ?? []),
   };
 }
@@ -196,11 +216,11 @@ function scanComposePath(
  */
 function scanEnv(envVars: EnvironmentVariable[]): { env?: Record<string, string> } {
   const env: Record<string, string> = {};
-  for (const { key, value, preserveValue } of envVars) {
+  for (const { key, value, preserveValue, phase } of envVars) {
     const name = key.trim();
     // A preserved row contains no plaintext to interpolate. Sending its empty
     // display value would repeat the masked-view mistake from #801.
-    if (name && !preserveValue) env[name] = value;
+    if (name && !preserveValue && phase !== "runtime") env[name] = value;
   }
   return Object.keys(env).length > 0 ? { env } : {};
 }
@@ -630,6 +650,24 @@ export function useDeploymentConfig() {
   const newEndpointDomainType = useDefaultDomainType();
 
   const normalizeConfig = useCallback((next: DeploymentConfig): DeploymentConfig => {
+    // A source rescan or framework edit can turn a static site into a Node
+    // app. Keep the selected account and routes, but drop incompatible options.
+    // Existing projects have an immutable destination and runtime kind.
+    if (!next.projectId && (next.cloudflareRelease || next.awsRelease)) {
+      const kind = next.projectType === "app" ? managedHostingKind(next.framework, workloadOf(next.options)) : undefined;
+      if (kind && next.cloudflareRelease && kind !== next.cloudflareRelease.kind) {
+        next = { ...next, cloudflareRelease: { credentialId: next.cloudflareRelease.credentialId, kind } };
+      }
+      if (next.awsRelease && usesServiceDeployment(next) && next.awsRelease.kind !== "compose") {
+        const { credentialId, region, buildSize } = next.awsRelease;
+        next = { ...next, awsRelease: { kind: "compose", credentialId, region, buildSize, compose: awsComposeDefaults(next.services) } };
+      } else if (kind && next.awsRelease && kind !== next.awsRelease.kind) {
+        const { credentialId, region, buildCache, buildSize } = next.awsRelease;
+        const awsRelease = { credentialId, region, kind, buildCache, buildSize };
+        if (!supportsAwsBuildMachine(awsRelease)) awsRelease.buildSize = undefined;
+        next = { ...next, awsRelease };
+      }
+    }
     return syncActiveModeSnapshot(syncPublicEndpointState(next));
   }, []);
 
@@ -714,9 +752,16 @@ export function useDeploymentConfig() {
   }, [config.deployTarget, config.serverId, config.serverName]);
 
   const updateConfig = useCallback(
-    (updates: Partial<DeploymentConfig>) => {
+    (updates: Partial<DeploymentConfig> | ((current: DeploymentConfig) => Partial<DeploymentConfig>)) => {
       setConfig((prev) => {
-        const next = { ...prev, ...updates };
+        const next = { ...prev, ...(typeof updates === "function" ? updates(prev) : updates) };
+        // A previous review never authorizes another AWS account, region or machine.
+        const release = next.awsRelease;
+        if (release?.compose?.confirmed &&
+            (release.credentialId !== prev.awsRelease?.credentialId || release.region !== prev.awsRelease?.region ||
+              release.buildSize !== prev.awsRelease?.buildSize || release.compose.services !== prev.awsRelease?.compose?.services)) {
+          next.awsRelease = { ...release, compose: { ...release.compose, confirmed: false } };
+        }
         return normalizeConfig(next);
       });
     },
@@ -807,10 +852,39 @@ export function useDeploymentConfig() {
         response.openshipEnvKeys,
       );
 
+      const services = (response.services ?? []).map(service => ({
+        ...service,
+        publicEndpoints: service.publicEndpoints?.map(createPublicEndpoint),
+      }));
+      const sameDraft = args.preserveDraftSettings && prev.projectId === projectId;
+      const savedDraft = project?.savedDraft ?? (sameDraft && prev.savedDraft);
+      const savedImagesOnly = project?.savedImagesOnly ?? (sameDraft && prev.savedImagesOnly);
       return normalizePreparedConfig(
         {
           ...prev,
           projectId,
+          savedDraft,
+          savedImagesOnly,
+          activeAwsRoutes: project?.activeAwsRoutes ?? (sameDraft ? prev.activeAwsRoutes : undefined),
+          // The layout can outlive the wizard. DNS grants belong only to the
+          // session that selected the hostname and approved any replacement.
+          ...(!sameDraft && {
+            hostingRoutes: undefined,
+            composeDomainDrafts: undefined,
+            hostingHostname: undefined,
+            hostingDnsCredentialId: undefined,
+            hostingDnsReplacement: undefined,
+            routingDnsConnections: undefined,
+          }),
+          ...(project?.awsRelease?.kind === "compose" && {
+            deployTarget: "aws",
+            awsRelease: sameDraft && savedDraft && prev.savedDraft &&
+              prev.awsRelease?.credentialId === project.awsRelease.credentialId &&
+              prev.awsRelease?.region === project.awsRelease.region
+              ? prev.awsRelease : project.awsRelease,
+            cloudflareRelease: undefined,
+            serverId: undefined, serverName: undefined, workspaceId: undefined,
+          }),
           repo: repoName,
           owner,
           gitProvider: args.provider ?? project?.gitProvider,
@@ -912,10 +986,10 @@ export function useDeploymentConfig() {
           branches,
           branchPage: branchPage ?? 0,
           branchesHasMore: branchesHasMore ?? false,
-          services: (response.services ?? []).map(service => ({
-            ...service,
-            publicEndpoints: service.publicEndpoints?.map(createPublicEndpoint),
-          })),
+          services,
+          ...(!projectId && prev.awsRelease?.kind === "compose" && usesServiceDeployment(preparedContext) && {
+            awsRelease: { ...prev.awsRelease, compose: awsComposeDefaults(services) },
+          }),
           composeRevision: response.composeRevision,
           composeChanges: response.composeChanges,
           publicEndpoints: routingState.publicEndpoints,
@@ -1092,6 +1166,10 @@ export function useDeploymentConfig() {
               project: changesSavedBranch
                 ? {
                     name: project?.name,
+                    savedDraft: project?.savedDraft,
+                    activeAwsRoutes: project?.activeAwsRoutes,
+                    savedImagesOnly: project?.savedImagesOnly,
+                    awsRelease: project?.awsRelease,
                     runtimeMode: project?.runtimeMode,
                     readiness: project?.readiness,
                     githubChecks: project?.githubChecks,
@@ -1289,6 +1367,7 @@ export function useDeploymentConfig() {
               branches: [],
               projectId: context?.projectId,
               localPath: path,
+              preserveDraftSettings: context?.preserveEnvState,
             },
           ),
         );
@@ -1405,7 +1484,7 @@ export function useDeploymentConfig() {
         const stackDef: StackDefinition | undefined = context?.stack
           ? (STACKS[context.stack as StackId] as StackDefinition)
           : undefined;
-        if (context?.stack && stackDef) {
+        if (context?.stack && stackDef && !(context.stack === "docker-compose" && scan.services?.length)) {
           name = context.name || "app";
           const pm = context.packageManager || "npm";
           response = {
@@ -1542,7 +1621,7 @@ export function useDeploymentConfig() {
         const savedComposeServices = snapshotComposeServices(projectId, savedResponse.services, serviceRows);
         let response: PrepareProjectResponse = savedResponse;
         const repoName = project.gitRepo || project.name || "project";
-        const branch = context?.branch || (typeof project.gitBranch === "string" ? project.gitBranch : "");
+        const branch = project.savedImagesOnly ? "" : context?.branch || (typeof project.gitBranch === "string" ? project.gitBranch : "");
         if (context?.reviewCompose) {
           const source: PrepareProjectSource = project.localPath
             ? { source: "local", path: project.localPath }
@@ -1565,7 +1644,7 @@ export function useDeploymentConfig() {
         // answer the server sends for a project bound to nothing that never deployed.
         const rawTarget = project.deployTarget;
         const savedTarget: DeployTarget | null =
-          rawTarget === "cloud" || rawTarget === "server" || rawTarget === "local" || rawTarget === "cluster"
+          rawTarget === "cloud" || rawTarget === "server" || rawTarget === "local" || rawTarget === "cluster" || rawTarget === "aws" || rawTarget === "cloudflare"
             ? rawTarget
             : null;
         const savedServerId = typeof project.serverId === "string" ? project.serverId : null;
@@ -1579,6 +1658,10 @@ export function useDeploymentConfig() {
         const hasSavedServer = savedTarget === "server" || (savedTarget === "cloud" && !!savedWorkspaceId);
         const savedPlacement = savedTarget ? {
           deployTarget: savedTarget,
+          savedDraft: project.savedDraft,
+          activeAwsRoutes: project.activeAwsRoutes,
+          awsRelease: project.awsRelease ?? undefined,
+          cloudflareRelease: project.cloudflareRelease ?? undefined,
           workspaceId: savedWorkspaceId,
           serverId: hasSavedServer ? savedServerId ?? undefined : undefined,
           serverName: hasSavedServer ? savedServerName ?? undefined : undefined,

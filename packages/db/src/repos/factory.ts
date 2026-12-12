@@ -359,6 +359,9 @@ import { createServiceRepo } from "./service.repo";
 import { createServiceDeploymentRepo } from "./service-deployment.repo";
 import { createSettingsRepo } from "./settings.repo";
 import { createInstanceSettingsRepo } from "./instance-settings.repo";
+import { createProviderBillingRepo } from "./provider-billing.repo";
+import { createComputeDestinationRepo } from "./compute-destination.repo";
+export type { ComputeDestination } from "./compute-destination.repo";
 import { createServerRepo } from "./server.repo";
 import { createComputeClusterRepo } from "./compute-cluster.repo";
 import { createClusterRuntimeRepo } from "./cluster-runtime.repo";
@@ -455,6 +458,8 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     settings: createSettingsRepo(db),
     instanceSettings: createInstanceSettingsRepo(db),
     server: createServerRepo(db),
+    providerBilling: createProviderBillingRepo(db),
+    computeDestination: createComputeDestinationRepo(db),
     serverCluster: createServerClusterRepo(db),
     computeCluster: createComputeClusterRepo(db),
     clusterRuntime: createClusterRuntimeRepo(db),

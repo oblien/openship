@@ -54,7 +54,7 @@ export function ConnectionAccountRow({
   const copy = t.settings.credentials;
   const pLoc = providerCopy(copy, provider.id);
   const cloudProvider = cloudAccountProviderForCredential(provider.id);
-  const compute = computeProviderForCredential(provider.id);
+  const compute = computeProviderForCredential(provider.id, row.publicFields);
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -82,7 +82,7 @@ export function ConnectionAccountRow({
   const tokenField = provider.fields.find((field) => field.type === "secret");
   const method =
     authorization === "host-cli"
-      ? ({ icon: "terminal", label: "CLI" } as const)
+      ? ({ icon: "terminal-prompt", label: "CLI" } as const)
       : authorization === "oauth"
         ? ({ icon: "link", label: "OAuth" } as const)
         : ({
@@ -109,7 +109,7 @@ export function ConnectionAccountRow({
               icon={method.icon}
               brand={git.id}
               label={row.name}
-              sublabel={[row.publicFields.username && `@${row.publicFields.username}`, method.label]
+              sublabel={[row.selector, row.publicFields.username && `@${row.publicFields.username}`, method.label]
                 .filter(Boolean)
                 .join(" · ")}
               connected={false}
@@ -118,7 +118,7 @@ export function ConnectionAccountRow({
           ) : (
             <AccountIdentity account={row} detail />
           )}
-          {row.provider === "cloudflare" && (
+          {row.provider === "cloudflare" && !compute && (
             <p className="text-xs text-muted-foreground">
               {cloudflareDiscoveryOnly(row.provider, row.publicFields)
                 ? t.autoDns.zonePicker.discovery

@@ -152,6 +152,20 @@ beforeEach(() => {
 });
 
 describe("preview templates across stacks", () => {
+  test.each(["aws", "cloudflare"])("never falls back to local execution for %s preview jobs", async (provider) => {
+    const hosted = { ...source, [provider + "Release"]: { credentialId: "cred", kind: "static" } };
+    const ctx = { organizationId: "org" } as never;
+    m.project.findByIdInOrganization.mockImplementation(async (id) => id === "source" ? hosted : child);
+    await expect(configurePreviews(ctx, "source", source.previewSettings!))
+      .rejects.toMatchObject({ code: "PREVIEW_TARGET_UNSUPPORTED" });
+    await expect(preparePreviewDeployment(ctx, child, { id: "intent", token: "lease" }))
+      .rejects.toMatchObject({ code: "PREVIEW_TARGET_UNSUPPORTED" });
+    intent.projectId = null;
+    await runPullRequestPreviewsSweep();
+    expect(m.preview.createEnvironment).not.toHaveBeenCalled();
+    expect(m.trigger).not.toHaveBeenCalled();
+    expect(m.teardown).not.toHaveBeenCalled();
+  });
   test.each(["nextjs", "nuxt", "django", "rails", "laravel", "go", "docker-compose"])(
     "%s inherits build configuration and fresh infrastructure identities",
     (framework) => {

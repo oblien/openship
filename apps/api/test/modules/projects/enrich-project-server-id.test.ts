@@ -137,6 +137,36 @@ describe("enrichProject serverId coalesce", () => {
     expect(enriched.deployTarget).toBe("server");
   });
 
+  it("only shows the server provider for a matching organization and server target", async () => {
+    const server = {
+      name: "Worker host", organizationId: "org_1",
+      sourceMachine: { provider: "azure", credentialId: "private-key-id", machineId: "vm-id" },
+    };
+    serverRepo.getInOrganization.mockResolvedValue(server);
+    serverRepo.getMany.mockResolvedValue(new Map([["host", server]]));
+    const project = { ...baseProject, serverId: "host", activeDeploymentId: null };
+    const single = await enrichProject(project);
+    const [own, foreign, cloud] = await enrichProjectsBatch([
+      project,
+      { ...project, id: "foreign", organizationId: "org_2" },
+      { ...project, id: "cloud", workspaceId: "workspace" },
+    ]);
+    for (const row of [single, own]) {
+      expect(row).toMatchObject({ serverProvider: "azure", serverName: "Worker host" });
+      expect(row).not.toHaveProperty("sourceMachine");
+      expect(JSON.stringify(row)).not.toContain("private-key-id");
+    }
+    expect(foreign).toMatchObject({ serverName: null, serverProvider: null });
+    expect(cloud.serverProvider).toBeNull();
+  });
+
+  it("recognizes a connected Oblien server without returning its credential", async () => {
+    serverRepo.getInOrganization.mockResolvedValue({ name: "Web", oblienCredentialId: "private-id" });
+    const row = await enrichProject({ ...baseProject, serverId: "host", activeDeploymentId: null });
+    expect(row.serverProvider).toBe("oblien");
+    expect(row).not.toHaveProperty("oblienCredentialId");
+  });
+
   it("leaves serverId/serverName null when neither meta nor column has one", async () => {
     const enriched = await enrichProject({
       ...baseProject,

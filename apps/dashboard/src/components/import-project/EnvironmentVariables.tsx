@@ -1,18 +1,24 @@
 "use client";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { ENV_PHASES, type EnvPhase } from "@repo/core";
+import { FeatureIllustration } from "@repo/ui/illustrations";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Tabs } from "@/components/ui/Tabs";
+import DropdownMenu from "@/components/ui/DropdownMenu";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import { Input } from "@/components/ui/input";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ENV_MASK, isMaskedValue, looksLikeSecretKey } from "@repo/core";
 import { useOptionalDeployment } from "@/context/DeploymentContext";
 import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
 import type { EnvironmentVariableRow } from "./types";
-import { EnvironmentTextEditor } from "./EnvironmentTextEditor";
+import { EnvironmentTextEditor, useEnvironmentTextDraft } from "./EnvironmentTextEditor";
 import { useDemoMode } from "@/lib/demo-mode";
+import { mergeEnvironmentImport } from "@/lib/environment-text";
 import { parseDotenv, serializeDotenv } from "@/lib/dotenv";
 import { isEnvironmentValueMissing, type EnvironmentVariableMeta } from "./environment-resolution";
 
@@ -26,6 +32,8 @@ export type { EnvironmentVariableRow } from "./types";
 interface EnvironmentVariablesPropsOptional {
   mode?: "deploy" | "settings";
   showEditControls?: boolean;
+  onTextDraftPendingChange?: (pending: boolean) => void;
+  showPhase?: boolean;
   isEditingMode?: boolean;
   setIsEditingMode?: (editing: boolean) => void;
   onSave?: () => void;
@@ -45,6 +53,7 @@ interface EnvironmentVariablesPropsOptional {
    *  whose own header carries the service name, "Environment variables" and the
    *  count — hide the panel's icon + title so it isn't stated twice. */
   hideTitle?: boolean;
+  headerStart?: React.ReactNode;
   // For settings mode - external env vars
   envVars?: EnvironmentVariableRow[];
   envMeta?: Record<string, EnvironmentVariableMeta>;
@@ -68,17 +77,19 @@ interface EnvironmentVariablesPropsOptional {
 const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
   mode = "deploy",
   showEditControls = true,
+  onTextDraftPendingChange,
+  showPhase = false,
   isEditingMode: externalIsEditingMode,
   showSecretToggle = false,
   setIsEditingMode: externalSetIsEditingMode,
   onSave,
   onCancel,
-  hasChanges,
   isSaving = false,
   showSettingsActions = true,
   borderless = false,
   collapsible = false,
   hideTitle = false,
+  headerStart,
   envVars: externalEnvVars,
   envMeta,
   onEnvVarsChange,
@@ -98,7 +109,7 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
   // Body starts hidden when `collapsible` is set. Auto-expanded by the
   // paste / upload handlers below so the user sees parsed rows land
   // without an extra click.
-  const [expanded, setExpanded] = useState(!collapsible);
+  const [expanded, setExpanded] = useState(false);
 
   // Use external state if provided, otherwise use internal state
   const isEditingMode =
@@ -110,13 +121,39 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
     throw new Error("EnvironmentVariables in deploy mode must be used within DeploymentProvider");
   }
 
-  const currentEnvVars: EnvironmentVariableRow[] =
+  const allRows: EnvironmentVariableRow[] =
     mode === "settings" ? (externalEnvVars ?? []) : (deployment?.config.envVars ?? []);
 
-  const updateEnvVars =
+  const writeRows =
     mode === "settings" && onEnvVarsChange
       ? onEnvVarsChange
       : (newVars: EnvironmentVariableRow[]) => deployment?.updateConfig({ envVars: newVars });
+
+  // Each tab edits a view of the same project draft. Untagged persisted rows are shared.
+  const [selectedPhase, setActivePhase] = useState<EnvPhase>(() =>
+    ENV_PHASES.find(phase => allRows.some(row => (row.phase ?? "both") === phase)) ?? "both"
+  );
+  const activePhase = showPhase ? selectedPhase : "both";
+  const tabId = useId();
+  const panelId = showPhase ? tabId + "-panel-" + activePhase : tabId + "-editor";
+  const currentEnvVars = useMemo(() => showPhase
+    ? allRows.filter(row => (row.phase ?? "both") === activePhase)
+    : allRows, [allRows, showPhase, activePhase]);
+
+  const otherScopeByKey = useMemo(() => new Map(showPhase
+    ? allRows.filter(row => (row.phase ?? "both") !== activePhase)
+        .map(row => [row.key.trim(), row.phase ?? "both"] as const)
+    : []), [allRows, activePhase, showPhase]);
+  const scopeConflict = (key: string) => {
+    const phase = key.trim() ? otherScopeByKey.get(key.trim()) : undefined;
+    return phase && interpolate(ev.scopeConflict, { key, scope: ev.phase[phase] });
+  };
+
+  const updateEnvVars = (rows: EnvironmentVariableRow[]) => {
+    if (!showPhase) return writeRows(rows);
+    const others = allRows.filter(row => (row.phase ?? "both") !== activePhase);
+    writeRows([...others, ...rows.map(row => (row.phase ?? "both") === activePhase ? row : { ...row, phase: activePhase })]);
+  };
 
   const addEnvVar = useCallback((atTop = false) => {
     // Default visible so you can see what you type; the eye toggles to hide.
@@ -365,56 +402,21 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
     updateEnvVar(index, "value", value);
   };
 
-  const mergeParsedEnvVars = useCallback(
-    (parsed: EnvironmentVariableRow[], replaceEmptyRowIndex?: number) => {
-      const existingMap = new Map(currentEnvVars.map((env, idx) => [env.key, idx]));
-      const merged = [...currentEnvVars];
-      const currentRow =
-        typeof replaceEmptyRowIndex === "number" ? merged[replaceEmptyRowIndex] : undefined;
-      const shouldRemoveEmptyRow =
-        typeof replaceEmptyRowIndex === "number" &&
-        currentRow !== undefined &&
-        !currentRow.key &&
-        !currentRow.value;
-
-      let added = 0;
-      let updated = 0;
-
-      for (const nextVar of parsed) {
-        const existingIdx = existingMap.get(nextVar.key);
-        if (existingIdx !== undefined) {
-          merged[existingIdx] = {
-            ...merged[existingIdx],
-            value: nextVar.value,
-            preserveValue: false,
-          };
-          updated++;
-        } else {
-          merged.push(nextVar);
-          added++;
-        }
-      }
-
-      if (shouldRemoveEmptyRow) {
-        merged.splice(replaceEmptyRowIndex, 1);
-      }
-
-      updateEnvVars(merged);
-      return { added, updated };
-    },
-    [currentEnvVars, updateEnvVars],
-  );
-
   const showEnvPasteResult = useCallback(
-    (parsedCount: number, added: number, updated: number) => {
+    (added: number, updated: number) => {
+      const count = added + updated;
+      if (!count) {
+        showToast(ev.noImportChanges, "info", ev.toast.title);
+        return;
+      }
       const parts: string[] = [];
       if (added > 0) parts.push(interpolate(ev.toast.added, { count: String(added) }));
       if (updated > 0) parts.push(interpolate(ev.toast.updated, { count: String(updated) }));
       const detail = parts.length ? ` (${parts.join(", ")})` : "";
 
       showToast(
-        interpolate(parsedCount === 1 ? ev.toast.pastedOne : ev.toast.pastedOther, {
-          count: String(parsedCount),
+        interpolate(count === 1 ? ev.toast.pastedOne : ev.toast.pastedOther, {
+          count: String(count),
           detail,
         }),
         "success",
@@ -457,20 +459,64 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
     [deployment, mode, showToast, ev],
   );
 
-  const applyEnvText = useCallback(
-    (text: string, replaceEmptyRowIndex?: number) => {
-      const parsed = parseEnvFile(text);
-      if (parsed.length === 0) {
-        return false;
-      }
+  const textToggleRef = useRef<HTMLButtonElement>(null);
+  const text = useEnvironmentTextDraft(currentEnvVars, rows => {
+    updateEnvVars(rows);
+    if (activePhase !== "build") maybeAutoApplyDetectedPort(rows);
+  }, rows => {
+    const conflict = rows.find(row => otherScopeByKey.has(row.key));
+    return conflict && scopeConflict(conflict.key);
+  }, onTextDraftPendingChange);
+  const editingText = isEditingMode && text.draft !== null;
+  function toggleText() {
+    if (editingText) text.finish();
+    else {
+      setExpanded(true);
+      text.open();
+    }
+  }
 
-      const { added, updated } = mergeParsedEnvVars(parsed, replaceEmptyRowIndex);
-      maybeAutoApplyDetectedPort(parsed);
-      showEnvPasteResult(parsed.length, added, updated);
-      return true;
-    },
-    [maybeAutoApplyDetectedPort, mergeParsedEnvVars, showEnvPasteResult],
-  );
+  function selectPhase(phase: EnvPhase) {
+    setExpanded(true);
+    if (phase === activePhase) return;
+    if (editingText) {
+      if (!text.finish()) return;
+      text.open(allRows.filter(row => (row.phase ?? "both") === phase));
+    }
+    setActivePhase(phase);
+  }
+
+  const scope = showPhase ? activePhase : undefined;
+  const applyEnvText = (
+    text: string, target: EnvPhase | undefined, source: "clipboard" | "file", emptyRow?: EnvironmentVariableRow,
+  ) => {
+    if (isSaving) return;
+    const parsed = parseDotenv(text);
+    if (!parsed.length) {
+      showToast(source === "file" ? ev.invalidFile : ev.toast.clipboardInvalid, "error", ev.toast.title);
+      return;
+    }
+    const result = mergeEnvironmentImport(allRows, parsed, target, source === "file", emptyRow);
+    if (!result.ok) {
+      showToast(interpolate(ev.scopeConflict, { key: result.key, scope: ev.phase[result.phase] }), "error", ev.toast.title);
+      return;
+    }
+    if (result.changed.length) {
+      writeRows(result.rows);
+      maybeAutoApplyDetectedPort(result.changed);
+    }
+    showEnvPasteResult(result.added, result.updated);
+    setIsEditingMode(true);
+    setExpanded(true);
+  };
+
+  // A file or clipboard read can finish after a tab switch. Keep the initiating
+  // scope and apply its result to the latest draft, including intervening edits.
+  const importTarget = useRef<typeof applyEnvText | null>(null);
+  useLayoutEffect(() => {
+    importTarget.current = applyEnvText;
+    return () => { importTarget.current = null; };
+  });
 
   const handleContainerPaste = useCallback(
     (e: React.ClipboardEvent<HTMLDivElement>) => {
@@ -491,17 +537,9 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
       e.preventDefault();
 
       const rowIndex = target ? getEnvRowIndexFromTarget(target) : undefined;
-      const replaceEmptyRowIndex =
-        typeof rowIndex === "number" &&
-        currentEnvVars[rowIndex] &&
-        !currentEnvVars[rowIndex].key &&
-        !currentEnvVars[rowIndex].value
-          ? rowIndex
-          : undefined;
-
-      applyEnvText(text, replaceEmptyRowIndex);
+      applyEnvText(text, scope, "clipboard", rowIndex === undefined ? undefined : currentEnvVars[rowIndex]);
     },
-    [applyEnvText, currentEnvVars, isEditingMode],
+    [applyEnvText, scope, currentEnvVars, isEditingMode],
   );
 
   const handlePasteFromClipboard = useCallback(async () => {
@@ -522,24 +560,19 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
 
     try {
       const text = await navigator.clipboard.readText();
+      if (!importTarget.current) return;
 
       if (!text.trim()) {
         showToast(ev.toast.clipboardEmpty, "error", ev.toast.title);
         return;
       }
 
-      if (!looksLikeEnvPaste(text, true) || !applyEnvText(text)) {
-        showToast(ev.toast.clipboardInvalid, "error", ev.toast.title);
-      } else {
-        // Successful paste — reveal the body so the operator sees the
-        // rows that just landed (no-op if not in collapsible mode).
-        setExpanded(true);
-      }
+      importTarget.current(text, scope, "clipboard");
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "dashboard/components/import-project/EnvironmentVariables");
       showToast(ev.toast.clipboardBlocked, "error", ev.toast.title);
     }
-  }, [applyEnvText, isEditingMode, showToast, ev]);
+  }, [scope, showToast, ev]);
 
   const handlePasteZoneClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -555,37 +588,18 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
     [isEditingMode],
   );
 
-  const handleFileUpload = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const content = e.target?.result as string;
-        const parsedVars = parseEnvFile(content);
-
-        if (parsedVars.length > 0) {
-          // Merge with existing vars, avoiding duplicates
-          const existingKeys = new Set(currentEnvVars.map((v) => v.key));
-          const newVars = parsedVars.filter((v) => !existingKeys.has(v.key));
-          updateEnvVars([...currentEnvVars, ...newVars]);
-          maybeAutoApplyDetectedPort(parsedVars);
-          setExpanded(true);
-        }
-      };
-      reader.readAsText(file);
-
-      // Reset input so same file can be uploaded again
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-    },
-    [currentEnvVars, maybeAutoApplyDetectedPort, updateEnvVars],
-  );
-
-  const handleUploadClick = () => {
-    fileInputRef.current?.click();
+  const importFiles = async (files: File[]) => {
+    if (!files.length || isSaving) return;
+    try {
+      const contents = await Promise.all(files.map(file => file.text()));
+      if (!importTarget.current) return;
+      const content = contents.join("\n");
+      if (editingText) text.appendFile(content);
+      else importTarget.current(content, scope, "file");
+    } catch {
+      // A browser may revoke access to a dropped file before it is read.
+      showToast(ev.invalidFile, "error", ev.toast.title);
+    }
   };
 
   const downloadableRows = currentEnvVars.filter((row) => row.key.trim());
@@ -619,7 +633,7 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = ".env";
+      link.download = scope && scope !== "both" ? ".env." + scope : ".env";
       document.body.appendChild(link);
       try {
         link.click();
@@ -640,28 +654,6 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
   const isEnvFile = (file: File) => {
     const name = file.name.toLowerCase();
     return name === ".env" || name.startsWith(".env.") || name === "env" || name.startsWith("env.");
-  };
-
-  // Process dropped file
-  const processFile = (file: File) => {
-    if (!isEnvFile(file)) {
-      return; // Only accept .env files
-    }
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const content = e.target?.result as string;
-      const parsedVars = parseEnvFile(content);
-
-      if (parsedVars.length > 0) {
-        const existingKeys = new Set(currentEnvVars.map((v) => v.key));
-        const newVars = parsedVars.filter((v) => !existingKeys.has(v.key));
-        updateEnvVars([...currentEnvVars, ...newVars]);
-        maybeAutoApplyDetectedPort(parsedVars);
-        setExpanded(true);
-      }
-    };
-    reader.readAsText(file);
   };
 
   // Drag handlers
@@ -704,19 +696,30 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
 
       const files = Array.from(e.dataTransfer.files);
 
-      // Process only .env files
-      files.forEach((file) => {
-        if (isEnvFile(file)) {
-          processFile(file);
-        }
-      });
+      const accepted = files.filter(isEnvFile);
+      if (accepted.length) void importFiles(accepted);
+      else showToast(ev.invalidFile, "error", ev.toast.title);
     },
-    [processFile],
+    [importFiles, ev, showToast],
   );
 
-  // One class for every secondary toolbar action.
-  const actionBtn =
-    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-muted/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50";
+  const actionBtn = buttonVariants({ variant: "ghost", size: "sm" });
+  const bodyVisible = !collapsible || expanded;
+  const importActions = (
+    <>
+      <Button type="button" variant="secondary" size="sm" disabled={isSaving} onClick={() => {
+        setIsEditingMode(true);
+        void handlePasteFromClipboard();
+      }}>
+        <UiIcon name="clipboard" />{ev.pasteEnv}
+      </Button>
+      <Button type="button" variant="secondary" size="sm" disabled={isSaving} onClick={() => {
+        fileInputRef.current?.click();
+      }}>
+        <UiIcon name="upload" />{ev.uploadEnv}
+      </Button>
+    </>
+  );
   const downloadAction = (
     <button
       type="button"
@@ -733,6 +736,8 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
     </button>
   );
   // With `hideTitle` the row can end up empty — don't render a bare 56px gap.
+  const rowsVisible = bodyVisible && !editingText;
+  const headerImports = !bodyVisible || !isEditingMode;
   const hasHeaderActions =
     mode === "settings" ||
     (mode === "deploy" && isEditingMode) ||
@@ -743,6 +748,7 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
     <div className={borderless ? "" : "bg-card rounded-2xl"}>
       {(!hideTitle || hasHeaderActions) && (
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          {headerStart}
           {!hideTitle && (
             <div className="flex min-w-0 items-center gap-3">
               <div className="size-9 shrink-0 rounded-xl bg-primary/10 flex items-center justify-center">
@@ -751,13 +757,13 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-foreground">{ev.title}</p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {currentEnvVars.length === 0
+                  {allRows.length === 0
                     ? ev.noneSet
                     : interpolate(
-                        currentEnvVars.length === 1
+                        allRows.length === 1
                           ? t.importProject.counts.variableOne
                           : t.importProject.counts.variableOther,
-                        { count: String(currentEnvVars.length) },
+                        { count: String(allRows.length) },
                       )}
                 </p>
               </div>
@@ -766,107 +772,46 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
           <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
             {isEditingMode && (
               <>
-                <button
-                  type="button"
-                  onClick={() => addEnvVar(true)}
+                {!editingText && (
+                  <Button type="button" size="sm" onClick={() => addEnvVar(true)} disabled={isSaving}>
+                    <UiIcon name="plus" />{ev.addVariable}
+                  </Button>
+                )}
+                {editingText && text.dirty && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => {
+                    text.cancel();
+                    textToggleRef.current?.focus();
+                  }}>{ev.cancel}</Button>
+                )}
+                <Button ref={textToggleRef} type="button" size="sm"
+                  variant={editingText ? "secondary" : "ghost"}
+                  aria-controls={panelId}
+                  aria-pressed={editingText}
                   disabled={isSaving}
-                  className={actionBtn}
-                >
-                  <UiIcon name="plus" className="size-3.5" />
-                  {ev.addVariable}
-                </button>
-                <EnvironmentTextEditor
-                  rows={currentEnvVars}
-                  onChange={(rows) => {
-                    updateEnvVars(rows);
-                    maybeAutoApplyDetectedPort(rows);
-                    setIsEditingMode(true);
-                    setExpanded(true);
-                  }}
-                  disabled={isSaving}
-                  className={actionBtn}
-                />
+                  onClick={toggleText}>
+                  <UiIcon name={editingText ? "list" : "file-text"} />
+                  {editingText ? text.dirty ? ev.textEditor.apply : ev.textEditor.rows : ev.textEditor.edit}
+                </Button>
               </>
             )}
+            {headerImports && importActions}
+            {!editingText && (currentEnvVars.length > 0 || headerImports) && downloadAction}
             {mode === "settings" && !isEditingMode && (
-              <>
-                {/* Paste / Upload always available — clicking either
-                  flips the section into edit mode and runs the action.
-                  Matches the deploy-page UI so the operator doesn't
-                  have to click Edit first just to dump in a .env. */}
-                <button
-                  onClick={() => {
-                    setIsEditingMode(true);
-                    void handlePasteFromClipboard();
-                  }}
-                  className={actionBtn}
-                >
-                  <UiIcon name="file-text" className="size-3.5" />
-                  {ev.pasteEnv}
-                </button>
-                <button
-                  onClick={() => {
-                    setIsEditingMode(true);
-                    handleUploadClick();
-                  }}
-                  className={actionBtn}
-                >
-                  <UiIcon name="upload" className="size-3.5" />
-                  {ev.uploadEnv}
-                </button>
-                {downloadAction}
-                <button onClick={() => setIsEditingMode(true)} className={actionBtn}>
-                  <UiIcon name="edit" className="size-3.5" />
-                  {ev.edit}
-                </button>
-              </>
+              <button type="button" onClick={() => setIsEditingMode(true)} className={actionBtn}>
+                <UiIcon name="edit" className="size-3.5" />{ev.edit}
+              </button>
             )}
-            {mode === "settings" && isEditingMode && (
+            {mode === "settings" && isEditingMode && showSettingsActions && !editingText && (
               <>
-                {showSettingsActions && (
-                  <button
-                    onClick={onCancel}
-                    className="p-2 text-muted-foreground hover:text-danger hover:bg-danger-bg rounded-lg transition-colors"
-                    title={ev.cancel}
-                  >
-                    <UiIcon name="close" className="size-4" />
-                  </button>
-                )}
-                <button onClick={() => void handlePasteFromClipboard()} className={actionBtn}>
-                  <UiIcon name="file-text" className="size-3.5" />
-                  {ev.pasteEnv}
+                <button type="button" onClick={onCancel} className={actionBtn}>{ev.cancel}</button>
+                <button type="button" onClick={onSave} disabled={isSaving} aria-busy={isSaving}
+                  className="h-8 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground disabled:opacity-50">
+                  {ev.saveChanges}
                 </button>
-                <button onClick={handleUploadClick} className={actionBtn}>
-                  <UiIcon name="upload" className="size-3.5" />
-                  {ev.uploadEnv}
-                </button>
-                {downloadAction}
-                {showSettingsActions && (
-                  <button
-                    onClick={onSave}
-                    disabled={isSaving}
-                    className="inline-flex h-8 shrink-0 items-center rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isSaving ? ev.saving : ev.saveChanges}
-                  </button>
-                )}
-              </>
-            )}
-            {mode === "deploy" && isEditingMode && (
-              <>
-                <button onClick={() => void handlePasteFromClipboard()} className={actionBtn}>
-                  <UiIcon name="file-text" className="size-3.5" />
-                  {ev.pasteEnv}
-                </button>
-                <button onClick={handleUploadClick} className={actionBtn}>
-                  <UiIcon name="upload" className="size-3.5" />
-                  {ev.uploadEnv}
-                </button>
-                {downloadAction}
               </>
             )}
             {/* Bulk reveal is available when a source is wired and something is masked. */}
-            {onReveal && hasMaskedRow && (
+            {!editingText && onReveal && hasMaskedRow && (
               <button
                 type="button"
                 onClick={() => void toggleRevealAll()}
@@ -881,7 +826,9 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
             {collapsible && (
               <button
                 type="button"
-                onClick={() => setExpanded((v) => !v)}
+                onClick={() => {
+                  if (!editingText || text.finish()) setExpanded(v => !v);
+                }}
                 className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
                 aria-label={expanded ? ev.collapse : ev.expand}
               >
@@ -895,31 +842,61 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".env,.env.local,.env.production,.env.development,text/plain"
-        onChange={handleFileUpload}
+        accept=".env,.env.local,.env.build,.env.runtime,.env.production,.env.development,text/plain"
+        onChange={event => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          void importFiles(files);
+        }}
         className="hidden"
       />
 
-      {expanded && (
+      {showPhase && (
+        <Tabs
+          className="mx-5"
+          tabs={ENV_PHASES.map(key => ({
+            key,
+            label: ev.phase[key],
+            count: allRows.filter(row => (row.phase ?? "both") === key).length,
+          }))}
+          value={activePhase}
+          onChange={selectPhase}
+          ariaLabel={ev.phase.label}
+          idPrefix={tabId}
+          size="sm"
+        />
+      )}
+      {(bodyVisible || showPhase) && (
         <div
           ref={pasteZoneRef}
+          hidden={!bodyVisible}
+          role={showPhase ? "tabpanel" : undefined}
+          id={panelId}
+          aria-labelledby={showPhase ? tabId + "-tab-" + activePhase : undefined}
           className={`px-5 pb-5 space-y-3 pt-4 transition-all ${
-            borderless ? "rounded-b-xl" : "border-t border-border/50 rounded-b-2xl"
+            borderless || showPhase ? "rounded-b-xl" : "border-t border-border/50 rounded-b-2xl"
           } ${isDragging ? "ring-2 ring-primary/30 bg-primary/5" : ""}`}
-          tabIndex={isEditingMode ? 0 : -1}
+          tabIndex={isEditingMode && !editingText ? 0 : -1}
           onDragEnter={handleDragEnter}
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
           onDrop={handleDrop}
-          onPasteCapture={handleContainerPaste}
-          onClick={handlePasteZoneClick}
+          onPasteCapture={editingText ? undefined : handleContainerPaste}
+          onClick={editingText ? undefined : handlePasteZoneClick}
+          aria-label={showPhase ? undefined : ev.title}
         >
-          {currentEnvVars.map((env, index) => {
+          {editingText && text.draft && (
+            <EnvironmentTextEditor value={text.draft.text} onChange={text.edit}
+              rows={text.draft.snapshot} disabled={isSaving} error={text.error} demoMode={demoMode} />
+          )}
+          {rowsVisible && text.error && <p role="alert" className="text-sm text-danger">{text.error}</p>}
+          {rowsVisible && currentEnvVars.map((env, index) => {
             const resolution = getEnvResolutionState(
               envMeta?.[env.key],
               env.preserveValue ? ENV_MASK : env.value,
               t,
             );
+            const conflict = scopeConflict(env.key);
             const inputStateClass = resolution?.inputClass ?? "";
             // #336: a masked row holds only the sentinel — the real value arrives in
             // the overlay when THAT key is revealed, and its visibility lives in
@@ -956,6 +933,8 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
                     type="text"
                     value={env.key}
                     onChange={(e) => handleKeyChange(index, e.target.value)}
+                    aria-invalid={Boolean(conflict)}
+                    aria-describedby={conflict ? tabId + "-conflict-" + index : undefined}
                     placeholder="KEY"
                     readOnly={!isEditingMode || env.keyReadOnly}
                     className={`min-w-0 flex-none font-mono sm:w-auto sm:flex-1 ${
@@ -995,6 +974,22 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
                     )}
                   </div>
 
+                  {showPhase && isEditingMode && !env.keyReadOnly && (
+                    <DropdownMenu
+                      triggerLabel={ev.phase.label + (env.key ? " · " + env.key : "")}
+                      disabled={isSaving}
+                      actions={ENV_PHASES.map(phase => ({
+                        id: phase,
+                        label: ev.phase[phase],
+                        icon: phase === activePhase ? <UiIcon name="check" className="size-4" /> : undefined,
+                        disabled: phase === activePhase || Boolean(conflict),
+                        onClick: () => {
+                          writeRows(allRows.map(row => row === env ? { ...row, phase } : row));
+                          setActivePhase(phase);
+                        },
+                      }))}
+                    />
+                  )}
                   {showSecretToggle && (
                     <button
                       type="button"
@@ -1032,69 +1027,33 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
                     </button>
                   )}
                 </div>
+                {conflict && <p id={tabId + "-conflict-" + index} className="text-xs text-danger">{conflict}</p>}
               </div>
             );
           })}
 
-          {/* The box holds the add CTA but is NOT itself a button: clicking its empty
-            space focuses the paste zone, the documented fallback for when the
-            clipboard API is blocked (see the clipboardBlocked toast). */}
-          {currentEnvVars.length === 0 && (
-            <div
-              className={`flex flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors ${
-                isDragging ? "border-primary bg-primary/5" : "border-border/60 bg-muted/15"
-              }`}
-            >
-              <div
-                className={`mb-3 flex size-10 items-center justify-center rounded-xl transition-colors ${
-                  isDragging ? "bg-primary/10 text-primary" : "bg-muted/60 text-muted-foreground"
-                }`}
-              >
-                <UiIcon name="key" className="size-[18px]" />
-              </div>
-              <p
-                className={`text-sm font-medium ${isDragging ? "text-primary" : "text-foreground"}`}
-              >
-                {isDragging ? ev.dropHere : ev.noneTitle}
-              </p>
-              <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">
-                {isEditingMode ? ev.emptyHintEditing : ev.emptyHintReadonly}
-              </p>
-              {isEditingMode && (
-                <button
-                  type="button"
-                  onClick={() => addEnvVar()}
-                  className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-                >
-                  <UiIcon name="plus" className="size-3.5" />
-                  {ev.addVariable}
-                </button>
+          {rowsVisible && (isEditingMode ? (
+            <div className={`flex flex-wrap items-center justify-center gap-3 rounded-xl border border-dashed px-4 text-center transition-colors ${isDragging ? "border-primary bg-primary/5" : "border-border bg-muted/20"} ${currentEnvVars.length ? "py-3 sm:justify-between sm:text-start" : "flex-col py-7"}`}>
+              {currentEnvVars.length === 0 && (
+                <FeatureIllustration name="secrets-credentials" className="illustration-color h-auto w-16" />
               )}
+              <div>
+                <p className="text-sm font-medium text-foreground">{ev.dropHere}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{ev.pasteHint}</p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-2">{importActions}</div>
             </div>
-          )}
-
-          {isEditingMode && currentEnvVars.length > 0 && (
-            <div className="space-y-2 pt-1">
-              <button
-                type="button"
-                onClick={() => addEnvVar()}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border/60 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/30 hover:text-foreground"
-              >
-                <UiIcon name="plus" className="size-3.5" />
-                {ev.addVariable}
-              </button>
-              <p className="text-xs text-muted-foreground">{ev.pasteHint}</p>
+          ) : currentEnvVars.length === 0 && (
+            <div className="py-4 text-center">
+              <p className="text-sm font-medium text-foreground">{ev.noneTitle}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{ev.emptyHintReadonly}</p>
             </div>
-          )}
+          ))}
         </div>
       )}
     </div>
   );
 };
-
-function parseEnvFile(content: string) {
-  return parseDotenv(content).map((row) => ({ ...row, visible: true }));
-}
 
 function looksLikeEnvPaste(content: string, allowSingleLine: boolean) {
   const lines = content
@@ -1103,7 +1062,7 @@ function looksLikeEnvPaste(content: string, allowSingleLine: boolean) {
   const envLines = lines.filter((line) => {
     const equalIndex = line.indexOf("=");
     if (equalIndex <= 0) return false;
-    const key = line.substring(0, equalIndex).trim();
+    const key = line.substring(0, equalIndex).trim().replace(/^export\s+/, "");
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
   });
 
@@ -1123,7 +1082,7 @@ function getEnvRowIndexFromTarget(target: HTMLElement) {
 }
 
 function detectContainerPort(envVars: EnvironmentVariableRow[]) {
-  const portValue = envVars.find((env) => env.key.trim().toUpperCase() === "PORT")?.value?.trim();
+  const portValue = envVars.find((env) => env.phase !== "build" && env.key.trim().toUpperCase() === "PORT")?.value?.trim();
   if (!portValue || !/^\d+$/.test(portValue)) {
     return null;
   }

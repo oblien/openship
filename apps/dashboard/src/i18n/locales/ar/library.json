@@ -171,6 +171,10 @@
     }
   },
   "sidebar": {
+    "selfHosted": "استضافة ذاتية",
+    "customGit": "Git مخصص",
+    "importClone": "استيراد مجلد مستنسخ",
+    "giteaSetup": "اربط خادم Gitea باستخدام عنوان HTTPS ورمز وصول.",
     "overview": "نظرة عامة",
     "total": "الإجمالي",
     "public": "عام",

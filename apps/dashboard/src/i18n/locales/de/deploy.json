@@ -1,4 +1,11 @@
 {
+  "setup": {
+    "title": "Bereitstellung einrichten",
+    "guided": "Schritt für Schritt",
+    "full": "Gesamtes Formular",
+    "configuration": "Konfiguration",
+    "review": "Prüfen"
+  },
   "page": {
     "projectNameLabel": "Projektname",
     "projectNameHint": "Eine eindeutige Kennung für Ihr Deployment",
@@ -165,6 +172,19 @@
     "gitForwardDescPost": "-Identität – kein Build-and-Upload. Auf dem Server wird nichts gespeichert.",
     "options": {
       "serverViaSsh": "Deployen Sie über SSH auf Ihren Remote-Server.",
+      "serverHosting": "Auf einem Deployment-Server ausführen",
+      "awsStaticHosting": "Statisches Hosting mit S3 und CloudFront",
+      "cloudflareNext": "OpenShip baut Next.js mit vinext (Beta) in einer temporären Kopie. Bestehende OpenNext-Projekte verwenden weiterhin OpenNext.",
+      "cloudflareBuild": "OpenShip baut dein Projekt in Docker auf diesem Host und stellt es auf Cloudflare Workers bereit.",
+      "awsNodeHosting": "Serverloses Node.js 24 mit Lambda",
+      "buildMachine": "Build-Maschine",
+      "startupFile": "Startdatei",
+      "startupAutomatic": "Automatisch",
+      "buildCache": "Build-Cache",
+      "buildCacheHelp": "Paketdownloads und Compilerdateien für weitere Builds dieses Branches verwenden.",
+      "pageCache": "Öffentliches HTML zwischenspeichern",
+      "pageCacheHelp": "Mit s-maxage kann CloudFront HTML für anonyme Anfragen bis zu 60 Sekunden wiederverwenden. Änderungen am Ursprung werden gegebenenfalls erst danach sichtbar.",
+      "startupFileHelp": "Für die automatische Erkennung leer lassen. Für eine eigene Startdatei den Pfad vom Projektstamm zur JavaScript-Datei angeben, die den Server startet.",
       "servers": "Ihre Server",
       "serversCount": "{count} konfigurierte Server.",
       "cloud": "OpenShip Cloud",

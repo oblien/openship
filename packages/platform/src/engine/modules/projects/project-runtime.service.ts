@@ -1,3 +1,5 @@
+import { changeProjectDelivery } from "./project-delivery";
+import { composeMonitor } from "../monitoring/aws-compose";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { isArtifactRef } from "../../lib/container-ref";
 /**
@@ -8,7 +10,7 @@ import { findActiveDeployment } from "@repo/platform/engine/lib/active-deploymen
 import type { ProjectRuntimeLogsInput } from "@repo/contracts";
 import { roleLogContainerId } from "./project-roles";
 import { repos } from "@repo/db";
-import { AppError, NotFoundError, ValidationError, safeErrorMessage } from "@repo/core";
+import { AppError, NotFoundError, ValidationError, safeErrorMessage, isProviderManagedRelease } from "@repo/core";
 import { checkEdge, edgeProxy } from "@repo/adapters";
 import type { LogEntry, ImportedSite, RuntimeAdapter } from "@repo/adapters";
 import {
@@ -56,6 +58,8 @@ export async function getRuntimeLogs(
   }
 
   const roleContainerId = roleLogContainerId(dep, input);
+  const monitor = await composeMonitor(p, dep);
+  if (monitor) return monitor.logs(tail);
   // Resolved live inside the runtime, not read off `dep.containerId`: on a
   // multi-service project that column names one service, and in dependency order
   // that was the database (#498) — so "the project's logs" were postgres's.
@@ -87,6 +91,8 @@ export async function streamRuntimeLogs(
   }
 
   const roleContainerId = roleLogContainerId(dep, opts);
+  const monitor = await composeMonitor(p, dep);
+  if (monitor) return monitor.stream(onLog, opts);
   // NOT withDeploymentRuntime: the transport has to outlive this call, so the
   // runtime is disposed in the stream's cleanup instead — same shape as
   // streamServiceRuntimeLogs. Disposing here would kill the live stream.
@@ -180,12 +186,14 @@ export async function enableProject(projectId: string, organizationId: string) {
 /** Enable is a remote runtime/route writer and therefore runs under teardown's lock. */
 async function enableLiveProject(p: ProjectRow, organizationId: string) {
   const projectId = p.id;
+  const dep = await findActiveDeployment(p);
+  if (isProviderManagedRelease(p) || isProviderManagedRelease(dep?.meta ?? {}))
+    return changeProjectDelivery(p, dep, true);
 
   if (!p.activeDeploymentId) {
     throw new ValidationError("No deployment to enable - deploy first");
   }
 
-  const dep = await findActiveDeployment(p);
   if (!dep) {
     throw new ValidationError("No container found for active deployment");
   }
@@ -291,12 +299,14 @@ export async function disableProject(
 /** Disable is a remote runtime/route writer and therefore runs under teardown's lock. */
 async function disableLiveProject(p: ProjectRow) {
   const projectId = p.id;
+  const dep = await findActiveDeployment(p);
+  if (isProviderManagedRelease(p) || isProviderManagedRelease(dep?.meta ?? {}))
+    return changeProjectDelivery(p, dep, false);
 
   if (!p.activeDeploymentId) {
     return { success: true, message: "No active deployment" };
   }
 
-  const dep = await findActiveDeployment(p);
   if (!dep) {
     return { success: true, message: "No container to stop" };
   }
@@ -401,6 +411,7 @@ export async function retryProjectRouting(
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
+  if (p.awsRelease || p.cloudflareRelease) throw new AppError("The hosting provider owns routing for this release.", 409, "PROJECT_ROUTING_UNSUPPORTED");
   options.onLog?.("Waiting for exclusive access to the project's routing…");
   const result = await withLiveProjectRuntimeMutation(projectId, async (liveProject) => {
     // The first read above is the authorization boundary; this second assertion

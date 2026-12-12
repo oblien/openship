@@ -50,7 +50,7 @@ export type BuildStrategy = "server" | "local";
  *   "cloud"  → Oblien cloud workspace
  *   "cluster" → Kubernetes workloads on a self-hosted server cluster
  */
-export type DeployTarget = "local" | "server" | "cloud" | "cluster";
+export type DeployTarget = "local" | "server" | "cloud" | "cluster" | "aws" | "cloudflare";
 
 /**
  * A project's deploy target, derived from its durable infrastructure bindings.
@@ -65,10 +65,14 @@ export type DeployTarget = "local" | "server" | "cloud" | "cluster";
  * first-class, separately pickable target.
  */
 export function deriveProjectDeployTarget(project: {
+  cloudflareRelease?: import("./managed-release").CloudflareReleaseDestination | null;
+  awsRelease?: import("./aws-release").AwsReleaseDestination | null;
   workspaceId?: string | null;
   serverId?: string | null;
   clusterId?: string | null;
 }): DeployTarget {
+  if (project.cloudflareRelease) return "cloudflare";
+  if (project.awsRelease) return "aws";
   if (project.workspaceId) return "cloud";
   if (project.clusterId) return "cluster";
   if (project.serverId) return "server";
@@ -327,6 +331,9 @@ export type ComposeAdvanced = {
    * round-trip through service/deployment responses.
    */
   buildArgTemplateKeys?: string[];
+  /** Names only. ECS stores these arguments as plaintext, so callers need
+   * to distinguish Compose interpolation from escaped runtime references. */
+  interpolatedTaskFields?: ("entrypoint" | "healthcheck")[];
   healthcheck?: ComposeHealthcheck;
   /** False opts this service out of steady-state outage monitoring and Docker
    * event acceleration. Deployment readiness remains independent. */

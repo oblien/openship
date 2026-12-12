@@ -87,6 +87,7 @@ export const CredentialCollectionSchemas = {
       {
         provider: Type.Union(CONNECTION_OAUTH_PROVIDERS.map((id) => Type.Literal(id))),
         setup: Type.Optional(Type.Literal("new")),
+        dnsAccess: Type.Optional(Type.Literal("manage")),
         desktop: Type.Optional(Type.Boolean()),
         name: Type.String({ minLength: 1, maxLength: 100 }),
       },

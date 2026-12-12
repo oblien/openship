@@ -490,7 +490,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     await this.runtime.assertBackupAccess(service.projectId, { containerId: service.containerId });
     try {
       const data = await this.dockerode.getContainer(service.containerId).inspect();
-      const pairs = ((data.Config?.Env ?? []) as string[]) ?? [];
+      const pairs = data.Config?.Env ?? [];
       const env: Record<string, string> = {};
       for (const pair of pairs) {
         // Split on the FIRST `=` only: a value may contain them (a DSN, a JWT), and

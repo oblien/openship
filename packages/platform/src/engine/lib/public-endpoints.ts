@@ -1,6 +1,7 @@
 import type { Domain, Project, Service, ServicePublicEndpoint } from "@repo/db";
 import {
   SYSTEM,
+  isHostedTarget,
   ValidationError,
   isLoopbackHost as isCoreLoopbackHost,
   resolveServiceHostnameLabel,
@@ -966,7 +967,7 @@ export function serviceDomainRowsToPublicEndpoints(
     .filter((endpoint): endpoint is StoredPublicEndpoint => endpoint !== null);
 }
 
-export type ProjectAccessKind = "custom" | "free" | "local" | "none";
+export type ProjectAccessKind = "custom" | "free" | "local" | "provider" | "none";
 
 /** The single, server-computed "access URL" for a project — what the dashboard
  *  shows in the sidebar and the Domains card. `url` is a full href; `host` the
@@ -1026,11 +1027,23 @@ export function pickPrimaryServiceId<S extends { id: string; exposed?: boolean |
  * (the edge terminates TLS), http for localhost.
  */
 export function resolveProjectAccess(input: {
+  providerUrl?: string | null;
+  primaryUrl?: string | null;
   rows: ProjectDomainRow[] | null | undefined;
-  target: "local" | "server" | "cloud" | "cluster";
+  target: import("@repo/core").DeployTarget;
   port: number | null;
 }): ProjectAccess {
   const { rows, target, port } = input;
+  if (isHostedTarget(target)) {
+    const url = input.primaryUrl ?? input.providerUrl;
+    if (url && URL.canParse(url)) {
+      const parsed = new URL(url);
+      if (parsed.protocol === "https:" && !parsed.username && !parsed.password)
+        return { url, host: parsed.host, kind: input.providerUrl && url !== input.providerUrl ? "custom" : "provider",
+          isLocal: false, urls: [...new Set([url, ...(input.providerUrl ? [input.providerUrl] : [])])] };
+    }
+    return { url: null, host: null, kind: "none", isLocal: false, urls: [] };
+  }
   const primaryRow = pickCanonicalDomainRow(rows);
 
   if (primaryRow) {

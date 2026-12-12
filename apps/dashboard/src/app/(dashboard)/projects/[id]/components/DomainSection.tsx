@@ -1,5 +1,6 @@
 "use client";
 
+import { projectDomainCapabilities } from "@repo/core";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useI18n } from "@/components/i18n-provider";
 import { RoutingConfigCard } from "./RoutingConfigCard";
@@ -26,6 +27,8 @@ export function DomainSection({
       external: domain.externalIngress || domain.domainType === "free",
     }))
     .filter((domain): domain is { hostname: string; external: boolean } => !!domain.hostname);
+  const capabilities = projectDomainCapabilities(projectData);
+  if (section === "routing" ? !capabilities.routing : !capabilities.selfHostedEdge) return null;
   if (section === "routing" || section === "proxy")
     return (
       <RoutingConfigCard

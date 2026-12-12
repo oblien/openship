@@ -62,6 +62,7 @@ export interface DeploymentBuildStatus {
   completionPending?: boolean;
   /** A completed Docker image receipt is retained for this failed attempt. */
   canRetryDeployment?: boolean;
+  publishedUrl?: string;
   cancellationPending: boolean;
   decisionPending: boolean;
   pendingPrompt: PromptPayload | null;
@@ -137,6 +138,7 @@ const BuildStatusSchema = Type.Object({
   status: Type.String(), deploymentStatus: Type.String(), is_active: Type.Boolean(),
   completionPending: Type.Optional(Type.Boolean()),
   canRetryDeployment: Type.Optional(Type.Boolean()),
+  publishedUrl: Type.Optional(Type.String()),
   cancellationPending: Type.Boolean(), decisionPending: Type.Boolean(),
   pendingPrompt: Type.Union([Type.Null(), Type.Object({
     promptId: Type.String(), title: Type.String(), message: Type.String(),

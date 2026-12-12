@@ -79,7 +79,7 @@ async function assertBillingOwnerAvailable(orgId: string, workspaceId?: CloudWor
 }
 
 export async function createCheckoutSession(
-  ctx: RequestContext,
+  ctx: Pick<RequestContext, "userId" | "organizationId">,
   planTierId: PlanTierId,
   interval: "monthly" | "annual",
   requestKey?: string,
@@ -87,7 +87,8 @@ export async function createCheckoutSession(
   custom?: CustomSubscriptionSelection,
   referralCode?: string,
   returnMode?: CheckoutReturnMode,
-): Promise<{ checkoutUrl: string }> {
+  surface?: "oblien-portal",
+): Promise<{ checkoutUrl: string; checkoutId: string }> {
   assertBillingEnabled();
   const { offer, customLimits } = await resolveSubscriptionSelection(planTierId, interval, custom);
   const selected = workspaceId ?? (await ensureDefaultCloudWorkspace(ctx.organizationId)).id;
@@ -114,13 +115,14 @@ export async function createCheckoutSession(
       ...subscriptionReturnUrls(ctx.organizationId, {
         service: "compute", workspaceId: owner.workspaceId, tier: planTierId, interval, offer: offer.reference!,
       }, returnMode),
+      ...(surface === "oblien-portal" && { cancelUrl: "https://oblien.com/apps/namespace" }),
       idempotencyKey: checkoutKey(
         ctx.organizationId,
         `subscription:${owner.workspaceId ? `${namespace}:` : ""}${offer.reference}:${interval}`,
         requestKey,
       ),
-    });
-    return { checkoutUrl: result.url };
+    }, surface === "oblien-portal");
+    return { checkoutUrl: result.url, checkoutId: result.checkoutId };
   }, owner.workspaceId);
 }
 

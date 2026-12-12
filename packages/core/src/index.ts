@@ -13,6 +13,7 @@ export * from "./compose-namespace";
 export * from "./compose-spec";
 export * from "./container-hosts";
 export * from "./env-file";
+export * from "./env-phase";
 export * from "./object-storage";
 export * from "./constants";
 export * from "./shell-split";
@@ -57,6 +58,7 @@ export * from "./rollback-window";
 export * from "./deployment-history";
 export * from "./secret-keys";
 export * from "./credentials";
+export * from "./external-secrets";
 export * from "./url-credentials";
 export * from "./workspaces";
 export * from "./connectivity";
@@ -155,3 +157,14 @@ export * from "./edge-pages";
 export * from "./deploy-link";
 
 export * from "./git-providers";
+
+export * from "./server-purchase";
+
+export * from "./cloud-accounts";
+export * from "./compute-destinations";
+export * from "./aws-release";
+export * from "./aws-compose";
+export * from "./aws-compose-topology";
+export * from "./managed-release";
+export * from "./aws-regions";
+export * from "./project-domain-capabilities";

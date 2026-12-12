@@ -22,7 +22,7 @@ import { ReferralOperationSchemas, BillingPublicSchemas, BillingOperationSchemas
 import { SystemOperationSchemas } from "@repo/contracts";
 import { BackupProjectSchemas, BackupPolicySchemas, BackupRunSchemas, BackupRestoreSchemas } from "@repo/contracts";
 import { AppCollectionSchemas, AppResourceSchemas, BackupDestinationCollectionSchemas, BackupDestinationResourceSchemas } from "@repo/contracts";
-import { OperationError, ProjectControlSchemas, ServiceCollectionSchemas, ServiceResourceSchemas, DomainCollectionSchemas, DomainResourceSchemas, DomainScopedSchemas, DnsOperationSchemas, CredentialCollectionSchemas, CredentialResourceSchemas, ServerCollectionSchemas, ServerResourceSchemas, type ServerLogsInput, type InstallServerComponentsInput, type ServerInstallSessionInput } from "@repo/contracts";
+import { OperationError, ProjectControlSchemas, ServiceCollectionSchemas, ServiceResourceSchemas, DomainCollectionSchemas, DomainResourceSchemas, DomainScopedSchemas, DnsOperationSchemas, ProviderOperationSchemas, CredentialCollectionSchemas, CredentialResourceSchemas, ServerCollectionSchemas, ServerResourceSchemas, type ServerLogsInput, type InstallServerComponentsInput, type ServerInstallSessionInput } from "@repo/contracts";
 
 if (!parentPort) throw new Error("The native engine must run in an owned worker");
 installNodeErrorReporting("worker");
@@ -86,7 +86,8 @@ try {
         await database.repos.backupRestore.sweepStaleRestores("Native owner restarted while restore was in flight");
         await database.repos.jobRun.failStaleRunning("Native owner restarted while job was in flight");
         await database.repos.notificationDelivery.failInterrupted("Native owner restarted before delivery outcome was recorded; verify the receiver before retrying");
-        await database.repos.deployment.sweepStaleInFlight("Native owner restarted — redeploy to retry interrupted work.");
+        const { recoverDeploymentsAfterRestart } = await import("./engine/modules/deployments/deployment-recovery");
+        await recoverDeploymentsAfterRestart("Native owner restarted — redeploy to retry interrupted work.");
         const { migrationOrchestrator } = await import("./engine/modules/migration/migration.orchestrator");
         await migrationOrchestrator.recoverInterruptedMigrations();
       }
@@ -176,6 +177,7 @@ try {
       ...Object.entries(ProjectControlSchemas).filter(([, spec]) => spec.action === "read").map(([name]) => `projects.${name}`),
       ...Object.entries({ ...ServiceCollectionSchemas, ...ServiceResourceSchemas }).filter(([, spec]) => spec.action === "read").map(([name]) => `services.${name}`),
       ...Object.entries({ ...DomainCollectionSchemas, ...DomainResourceSchemas, ...DomainScopedSchemas }).filter(([, spec]) => spec.action === "read").map(([name]) => `domains.${name}`),
+      ...Object.entries(ProviderOperationSchemas).filter(([, spec]) => spec.action === "read").map(([name]) => `providers.${name}`),
       ...Object.entries(DnsOperationSchemas).filter(([, spec]) => spec.action === "read").map(([name]) => `dns.${name}`),
       ...Object.entries({ ...CredentialCollectionSchemas, ...CredentialResourceSchemas }).filter(([, spec]) => spec.action === "read").map(([name]) => `credentials.${name}`),
       ...Object.entries({ ...ServerCollectionSchemas, ...ServerResourceSchemas }).filter(([, spec]) => spec.action === "read").map(([name]) => `servers.${name}`),
@@ -344,7 +346,7 @@ try {
         return runWithOperationSource((args[0] as ExecutionContext).source ?? "api", () => fn(...args));
       }
     }
-    for (const [prefix, operations] of Object.entries({ domains: kernel.domains, dns: kernel.dns, credentials: kernel.credentials, servers: kernel.servers, system: kernel.system, apps: kernel.apps, backupDestinations: kernel.backupDestinations, backups: kernel.backups, billing: kernel.billing, referralProgram: kernel.referralProgram, notices: kernel.notices, git: kernel.git, github: kernel.github, permissions: kernel.permissions, tokens: kernel.tokens, webhooks: kernel.webhooks, updates: kernel.updates, audit: kernel.audit, settings: kernel.settings, notifications: kernel.notifications, issues: kernel.issues, analytics: kernel.analytics, jobs: kernel.jobs, actions: kernel.actions })) {
+    for (const [prefix, operations] of Object.entries({ domains: kernel.domains, dns: kernel.dns, providers: kernel.providers, credentials: kernel.credentials, servers: kernel.servers, system: kernel.system, apps: kernel.apps, backupDestinations: kernel.backupDestinations, backups: kernel.backups, billing: kernel.billing, referralProgram: kernel.referralProgram, notices: kernel.notices, git: kernel.git, github: kernel.github, permissions: kernel.permissions, tokens: kernel.tokens, webhooks: kernel.webhooks, updates: kernel.updates, audit: kernel.audit, settings: kernel.settings, notifications: kernel.notifications, issues: kernel.issues, analytics: kernel.analytics, jobs: kernel.jobs, actions: kernel.actions })) {
       if (!operation.startsWith(`${prefix}.`)) continue;
       const key = operation.slice(prefix.length + 1);
       if (key !== "verifyStream" && Object.hasOwn(operations, key)) {
