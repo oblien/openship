@@ -55,7 +55,10 @@ export const giteaProvider = createInstanceProvider({
   },
   async info(request, ref) {
     const row = await request<Repository>(giteaRepositoryPath(ref));
-    const { web } = instanceProject(GITEA_PROVIDER, ref);
+    const { web } = instanceProject(GITEA_PROVIDER, ref, {
+      path: row.owner?.login ? row.owner.login + "/" + row.name : "",
+      name: row.name,
+    });
     return {
       id: row.id,
       name: row.name,

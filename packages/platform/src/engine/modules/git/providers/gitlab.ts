@@ -15,7 +15,10 @@ export const gitlabProvider = createInstanceProvider({
   },
   async info(request, ref) {
     const row = await getGitLabProject(request, ref);
-    const { origin, web, path } = instanceProject(GITLAB_PROVIDER, ref);
+    const { origin, web, path } = instanceProject(GITLAB_PROVIDER, ref, {
+      path: row.path_with_namespace,
+      name: row.path,
+    });
     return {
       id: row.id,
       name: row.path,

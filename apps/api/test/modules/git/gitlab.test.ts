@@ -505,16 +505,39 @@ it("uses the host CLI only after operator consent, binds its account and never c
   }
 });
 
+const response = (status: number, body: unknown) => ({
+  ok: status === 200, status, headers: {},
+  text: async () => JSON.stringify(body),
+  json: async () => body,
+  bytes: async () => Buffer.from(JSON.stringify(body)),
+});
+
+it.each(["gitea", "gitlab"])("rejects a %s repository moved outside the authorized namespace", async (provider) => {
+  const owner = await seedOrg();
+  const ctx = buildBackgroundContext({ ...owner, label: "moved-repository" });
+  const transport = await import("@repo/platform/engine/lib/safe-fetch");
+  const fetch = vi.spyOn(transport, "safeFetch");
+  fetch.mockResolvedValueOnce(response(200, []));
+  await createCredential(owner.organizationId, {
+    provider, name: "Team", selector: "https://git.example", values: { apiToken: randomUUID() },
+  });
+  const moved = provider === "gitlab"
+    ? { ...repo, path_with_namespace: "other/widgets" }
+    : { owner: { login: "other" }, name: "widgets", private: true };
+  fetch.mockResolvedValueOnce(response(200, moved));
+  await expect(getGitProvider(provider).resolveCloneCredentials({
+    ctx,
+    owner: "@git.example/team",
+    repo: "widgets",
+    projectId: "test",
+    buildStrategy: "server",
+  })).rejects.toMatchObject({ code: provider.toUpperCase() + "_RESPONSE_INVALID" });
+});
+
 it.each(["gitea", "gitlab"])("preserves a working %s connection through an outage but records an access denial", async (provider) => {
   const { organizationId } = await seedOrg();
   const transport = await import("@repo/platform/engine/lib/safe-fetch");
   const token = randomUUID();
-  const response = (status: number, body: unknown) => ({
-    ok: status === 200, status, headers: {},
-    text: async () => JSON.stringify(body),
-    json: async () => body,
-    bytes: async () => Buffer.from(JSON.stringify(body)),
-  });
   vi.spyOn(transport, "safeFetch")
     .mockResolvedValueOnce(response(200, []))
     .mockResolvedValueOnce(response(503, { message: token }))

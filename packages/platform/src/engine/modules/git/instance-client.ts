@@ -98,7 +98,11 @@ export function instanceRequest(provider: GitProviderDefinition, connection: Ins
 }
 export type InstanceRequest = ReturnType<typeof instanceRequest>;
 
-export function instanceProject(provider: GitProviderDefinition, ref: GitRepositoryRef) {
+export function instanceProject(
+  provider: GitProviderDefinition,
+  ref: GitRepositoryRef,
+  upstream?: { path: string; name: string },
+) {
   const location = gitInstanceLocation(provider, ref.namespace);
   if (
     ref.provider !== provider.id ||
@@ -110,9 +114,23 @@ export function instanceProject(provider: GitProviderDefinition, ref: GitReposit
       400,
       "GIT_REPOSITORY_INVALID",
     );
+  const path = location.namespace + "/" + ref.name;
+  // A moved project or a stale alias must not silently retarget a workspace grant.
+  if (
+    upstream &&
+    (typeof upstream.path !== "string" ||
+      typeof upstream.name !== "string" ||
+      upstream.path.toLowerCase() !== path.toLowerCase() ||
+      upstream.name.toLowerCase() !== ref.name.toLowerCase())
+  )
+    throw new AppError(
+      provider.name + " returned a different repository.",
+      502,
+      provider.id.toUpperCase() + "_RESPONSE_INVALID",
+    );
   return {
     ...location,
-    path: location.namespace + "/" + ref.name,
+    path,
     web: gitRepositoryUrl(provider.id, ref.namespace, ref.name)!.slice(0, -4),
   };
 }

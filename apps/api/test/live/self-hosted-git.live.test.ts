@@ -201,7 +201,8 @@ for (const [id, isPrivate] of [
       let hook: string | null = null;
       try {
         git("clone", "--", clone.cloneUrl, ".");
-        expect(git("rev-parse", "HEAD").trim()).toBe(await source.revision("main"));
+        const initialSha = git("rev-parse", "HEAD").trim();
+        expect(initialSha).toBe(await source.revision("main"));
         hook = await ensureSharedWebhook(ctx, project, ref, url);
         expect(await ensureSharedWebhook(ctx, project, ref, url)).toBe(hook);
         writeFileSync(
@@ -224,7 +225,9 @@ for (const [id, isPrivate] of [
         const latest = await vi.waitUntil(
           async () => {
             const row = await repos.deployment.findLatestByProject(project.id);
-            if (!row) return;
+            // GitLab can finish processing the fixture README after the hook is installed.
+            // Wait past only that known setup push. Any other unexpected SHA must fail.
+            if (!row || row.commitSha === initialSha) return;
             const prompt = getSession(row.id)?.currentPrompt;
             if (prompt) throw new Error(`Deployment needs operator input: ${prompt.title}`);
             return ["queued", "building", "deploying"].includes(row.status) ? undefined : row;
