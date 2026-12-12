@@ -23,11 +23,21 @@ describe("which database an image is", () => {
     expect(detectDbImage("postgis/postgis:16-3.4")?.payloadKind).toBe("pg_dump");
   });
 
+  it.each(["pgvector/pgvector:pg18", "supabase/postgres:17.6.1.136"])(
+    "selects pg_dump for %s",
+    (image) => {
+      expect(detectDbImage(image)?.payloadKind).toBe("pg_dump");
+    },
+  );
+
   it("does not match an image that merely starts with the same word", () => {
     // `postgres-exporter` is a metrics scraper; pointing pg_dump at it, or letting
     // the dialog claim it is a database, would both be wrong.
     for (const img of [
       "postgres-exporter:1",
+      "pgvector/pgvector-exporter:1",
+      "acme/pgvector:pg18",
+      "supabase/postgres-meta:1",
       "mysqld-exporter:0.15",
       "redisinsight:2",
       "mongo-express:1",
