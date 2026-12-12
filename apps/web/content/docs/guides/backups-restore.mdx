@@ -62,6 +62,9 @@ selected volume and resumes it after the last one, including cleanup if the capt
 cancelled. The service is unavailable during the copy, which can include time spent uploading.
 Live copies remain the default. A tar error fails the backup in either mode.
 
+Leave **Pause while copying** off for OpenShip’s own control plane. The backup worker needs
+its API and database to record progress and resume services. Use a database dump for PostgreSQL.
+
 The pause applies to one container at a time. It does not pause other writers to a shared volume
 or flush application buffers. Automatic policies use this option only for volume copies.
 

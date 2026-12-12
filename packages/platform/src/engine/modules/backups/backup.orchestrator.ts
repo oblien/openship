@@ -64,6 +64,7 @@ import { notification } from "../../lib/notification-dispatcher";
 import { prunePolicy } from "./retention-prune";
 import { assertPlausibleBackupSizes } from "./backup-size-check";
 import { withBackupDestinationLock, withBackupPolicyLock, withMailBackupLock } from "./backup-lock";
+import { isControlPlaneProject } from "../../lib/resource-access";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { serviceHandleFor, withContainerEnv } from "./service-handle";
 import { resolveSourceExecutor } from "./source-platform";
@@ -459,6 +460,7 @@ export class BackupOrchestrator {
 
       // 3. Resolve the source app, service or mail server to a ServiceHandle,
       //    an executor and the key/manifest metadata the shared pipeline needs.
+      let controlPlane = false;
       if (policy.sourceKind === "mail_server") {
         if (!policy.mailServerId) throw new Error("mail_server policy has no mailServerId");
         const built = await this.buildMailSource(
@@ -496,6 +498,7 @@ export class BackupOrchestrator {
           );
         }
 
+        controlPlane = isControlPlaneProject(project);
         serviceHandle = app?.handle ?? await this.buildServiceHandle(serviceRow!);
 
         const activeDeployment = app?.deployment ?? (project.activeDeploymentId
@@ -541,6 +544,16 @@ export class BackupOrchestrator {
           ? resolveProducerForService(serviceHandle)
           : resolveProducer(policy.payloadKind as PayloadKind);
 
+      // Forward all payload options, including custom mail commands, through the shared sanitizer.
+      const producerOpts = sanitizeProducerOpts(policy.payloadConfig);
+      // The API writes progress to Postgres between artifacts. Pausing either
+      // dependency could prevent the worker from ever reaching the resume step.
+      if (controlPlane && producer.kind === "volume" && producerOpts.quiesce) {
+        throw new ValidationError(
+          "OpenShip cannot pause its own services during a backup. Turn off Pause while copying or use a database dump.",
+        );
+      }
+
       // 4. Snapshot. Pre-hook runs first; failure aborts.
       postHookDue = true;
       if (policy.preHook) {
@@ -582,18 +595,6 @@ export class BackupOrchestrator {
       }> = [];
       let totalBytes = 0;
 
-      // D5: forward the payloadConfig WHOLE. Hand-picking sourceIds/command/
-      // exclude here dropped every custom_command key — produceCommand,
-      // restoreCommand, artifactName — which is exactly what a mail-server
-      // policy writes, so every mail backup captured an unrestorable artifact.
-      // The producer's own cast hid it from the typechecker; the keys are
-      // declared on ProducerOpts now, and this forwards unfiltered so a new
-      // payload key can never be silently lost again.
-      // Through `sanitizeProducerOpts`, not a bare cast: the cast asserted that jsonb
-      // matched the declared field types and nothing checked it, so a `compression`
-      // value outside the codec vocabulary reached the shell layer and produced an
-      // artifact whose recorded codec no restore can read. See that function.
-      const producerOpts = sanitizeProducerOpts(policy.payloadConfig);
       if (policy.sourceKind === "mail_server") {
         if (policy.payloadKind !== "custom_command")
           throw new Error("The mail policy does not target a supported mail host");
