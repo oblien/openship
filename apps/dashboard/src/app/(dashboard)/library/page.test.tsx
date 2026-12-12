@@ -549,13 +549,16 @@ describe("New Project source actions", () => {
     });
   });
 
-  it("rejects URLs outside registered providers", async () => {
+  it.each([
+    "https://example.com/github.com/alice/app",
+    "https://git.example.com/alice/app",
+  ])("rejects %s outside the public Git URL providers", async (url) => {
     await render();
     await click("Git URL");
-    await submitUrl("https://example.com/github.com/alice/app");
+    await submitUrl(url);
     expect(h.push).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "valid GitHub, GitLab, or Gitea repository URL",
+      "valid GitHub or GitLab repository URL",
     );
   });
 

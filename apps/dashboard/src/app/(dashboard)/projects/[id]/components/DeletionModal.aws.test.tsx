@@ -62,6 +62,10 @@ it.each([false, true])(
       name.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => [...host.querySelectorAll("button")].at(-1)!.click());
-    expect(onConfirm).toHaveBeenCalledWith(wipe, false);
+    expect(onConfirm).toHaveBeenCalledWith({
+      wipeVolumes: wipe,
+      recordOnly: false,
+      deleteDnsRecords: false,
+    });
   },
 );
