@@ -1,5 +1,5 @@
 /**
- * Regenerate the edge image config and its first-boot client-IP policy.
+ * Regenerate the edge image config and first-boot scripts.
  *
  * The conf is COPYed into the edge image and so can't read a TS constant at
  * runtime; this is how the shared values (dict sizes, the ACME loopback port, the
@@ -15,10 +15,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bakedEdgeNginxConf } from "../src/infra/edge-baked-conf";
 import { DEFAULT_EDGE_REAL_IP_HEADER, edgeRealIpConf } from "../src/infra/edge-real-ip";
+import { edgeIpv6SetupScript } from "../src/infra/edge-ipv6";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../apps/edge");
 for (const [name, content] of [
   ["nginx.conf", bakedEdgeNginxConf()],
+  ["setup-ipv6.sh", edgeIpv6SetupScript()],
   ["real-ip-default.inc", edgeRealIpConf(DEFAULT_EDGE_REAL_IP_HEADER, [])],
 ] as const) {
   const target = join(dir, name);

@@ -51,7 +51,7 @@ export type Domain = Static<typeof DomainSchema>;
 export const DomainRecordsSchema = Type.Object({
   mode: Type.Union([Type.Literal("cloud"), Type.Literal("selfhosted"), Type.Literal("external")]),
   records: Type.Array(Type.Object({
-    type: Type.Union([Type.Literal("A"), Type.Literal("CNAME"), Type.Literal("TXT")]),
+    type: Type.Union([Type.Literal("A"), Type.Literal("AAAA"), Type.Literal("CNAME"), Type.Literal("TXT")]),
     host: Type.String(), name: Type.String(), value: Type.String(),
   })),
 });
