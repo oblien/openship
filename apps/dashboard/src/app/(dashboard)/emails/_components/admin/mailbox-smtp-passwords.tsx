@@ -13,19 +13,20 @@ import { mailboxSmtpApi } from "@/lib/api/managed-mail";
 import type { MailboxSmtpSettings } from "@repo/contracts/managed-mail";
 import { CredentialValue, MailCopyButton } from "./mail-api-keys";
 
-export function SendingSmtpSettings({ serverId, domains, loading, onRetry }: {
+export function SendingSmtpSettings({ serverId, domains, loading, onRetry, initiallyOpen = false }: {
+  initiallyOpen?: boolean;
   serverId?: string;
   domains: string[];
   loading: boolean;
   onRetry?(): void;
 }) {
   const { t } = useI18n();
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(initiallyOpen);
   const [selected, setSelected] = useState("");
   const domain = domains.includes(selected) ? selected : domains[0];
 
   return (
-    <details className="min-w-0 rounded-2xl bg-card" onToggle={event => {
+    <details id="smtp-settings" open={initiallyOpen || undefined} className="min-w-0 scroll-mt-6 rounded-2xl bg-card" onToggle={event => {
       if (event.currentTarget.open) setOpened(true);
     }}>
       <DisclosureSummary className="flex-row-reverse justify-between px-5 py-4 text-base font-medium">

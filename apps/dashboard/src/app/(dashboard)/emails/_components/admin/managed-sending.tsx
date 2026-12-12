@@ -40,12 +40,14 @@ export function ManagedSending(props: SendingProps) {
   const scope = useResourceScope();
   const params = useSearchParams();
   const senderId = params.get("senderId") || undefined;
-  const list = params.get("senderView") === "list" && !senderId;
-  return <SendingWorkspace key={JSON.stringify([scope, props.serviceId, senderId, list])}
-    {...props} senderId={senderId} list={list} />;
+  const view = params.get("senderView");
+  const openSmtp = view === "smtp" && !senderId;
+  const list = (view === "list" || openSmtp) && !senderId;
+  return <SendingWorkspace key={JSON.stringify([scope, props.serviceId, senderId, list, openSmtp])}
+    {...props} senderId={senderId} list={list} openSmtp={openSmtp} />;
 }
 
-function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailReady, canAddDomain = true, configured, allowance, selectedDomain, dnsHref, onConfigured }: SendingProps & { senderId?: string; list: boolean }) {
+function SendingWorkspace({ initialDomain, senderId, list, openSmtp, serviceId, webmailReady, canAddDomain = true, configured, allowance, selectedDomain, dnsHref, onConfigured }: SendingProps & { senderId?: string; list: boolean; openSmtp: boolean }) {
   const sendingApi = useSendingApi();
   const senderHref = useSenderHref();
   const router = useRouter();
@@ -203,6 +205,7 @@ function SendingWorkspace({ initialDomain, senderId, list, serviceId, webmailRea
             </>}
           </section>
           <SendingSmtpSettings
+            initiallyOpen={openSmtp}
             serverId={mailboxService}
             domains={selectedId ? (currentInbox ? [currentInbox.domain] : []) : (inboxes.data?.domains ?? []).map(row => row.domain)}
             loading={!!mailboxService && (inboxes.loading || (!!selectedId && sender.loading))}

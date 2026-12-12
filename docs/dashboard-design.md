@@ -1235,7 +1235,7 @@ show accepted and pending recipients against the sender’s monthly cap or the s
 The Sending tab uses the same control for each sender domain. Billing admins can set a cap, block sending
 with a zero cap, or clear the cap to inherit the allowance. Other readers see usage. Hosted dashboards link to the
 published webmail address in the header. Once the workspace has an active mailbox, its IMAP and SMTP hostname
-and ports appear in the **Protocol settings** card beside mailbox activity. The card opens expanded and can be collapsed.
+and ports appear in the **Protocol settings** card beside mailbox activity. The card opens expanded. Show the copyable hostname once, with a Manage sending link on the right that opens the SMTP section. Pair incoming and outgoing settings in two columns.
 Sending has a collapsed **SMTP** section. Expand it to select a mailbox, copy its connection settings and manage device passwords when available.
 Load additional mailbox cards on demand.
 Hosted and self-hosted Mail use the same New mailbox dialog. Give the address and password a full row each. Place name and quota side by side when space permits and stack them on phones.

@@ -234,13 +234,20 @@ it("opens hosted webmail after activation and offers client settings once a mail
   await act(async () => buttonNamed("Add domain").click());
   expect(new URLSearchParams(h.navigate.mock.lastCall![0]).get("tab")).toBe("domains");
   expect(container.textContent).not.toContain(service.hostname);
-  expect(container.textContent).not.toContain("IMAP 993");
+  expect(container.textContent).not.toContain("Incoming · IMAP");
   expect(h.identityUsage).toHaveBeenCalledExactlyOnceWith("senders");
   await act(async () => container.querySelector<HTMLButtonElement>('section[aria-label="Mailbox activity"] button[aria-label="Refresh"]')!.click());
   const settings = container.querySelector("details");
   expect(settings?.open).toBe(true);
   expect(settings?.querySelector("summary")?.textContent).toBe("Protocol settings");
-  expect(settings?.textContent).toContain("IMAP 993");
+  expect(settings?.textContent).toContain("Incoming · IMAP");
+  expect(settings?.textContent).toContain("993 · TLS");
+  expect(settings?.textContent).toContain("Outgoing · SMTP");
+  expect(settings?.textContent).toContain("587 · STARTTLS");
+  const smtpUrl = new URL(settings!.querySelector("a")!.href, "http://localhost");
+  expect(smtpUrl.searchParams.get("tab")).toBe("sending");
+  expect(smtpUrl.searchParams.get("senderView")).toBe("smtp");
+  expect(smtpUrl.hash).toBe("#smtp-settings");
   expect(settings?.textContent).toContain(service.hostname);
   expect(container.textContent).toContain("Mailboxes");
   expect(h.stats).toHaveBeenCalledWith(service.id, { inbox: true });
@@ -1229,6 +1236,18 @@ it("shows a repeat check in progress, inline errors on failure, and the provider
   expect(container.textContent).not.toContain("Create API key");
 });
 
+it("opens SMTP for the selected service when arriving from Protocol settings", async () => {
+  const service = { id: "managed-mail-shared", placement: "standard", hostname: "mail.example.test" };
+  h.summary.mockResolvedValue({ plan: "included", service, sendingConfigured: true });
+  h.sendingDomains.mockResolvedValue({ data: [{ id: "sender-only", domain: "sender.test" }] });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  h.mailboxDomains.mockResolvedValue({ domains: [{ domain: "inbox.test", active: true }] });
+  h.mailboxes.mockResolvedValue({ mailboxes: [] });
+  await renderView("serviceId=managed-mail-shared&tab=sending&senderView=smtp");
+  expect(container.querySelector<HTMLDetailsElement>("#smtp-settings")?.open).toBe(true);
+  expect(h.mailboxes).toHaveBeenCalledWith(service.id, "inbox.test");
+});
+
 it("keeps sending records available to a previously configured organization", async () => {
   h.summary.mockResolvedValue({ plan: null, service: null, sendingConfigured: true });
   h.sendingDomains.mockResolvedValue({ data: [] });
@@ -1767,7 +1786,7 @@ it("shows the reserved VM state until its mail worker is ready", async () => {
   );
   expect(container.getElementsByTagName("button").length).toBeGreaterThan(0);
   expect(container.textContent).toContain("Cancel VM request");
-  expect(container.textContent).not.toContain("IMAP 993");
+  expect(container.textContent).not.toContain("Incoming · IMAP");
   expect(h.stats).not.toHaveBeenCalled();
 });
 
