@@ -314,8 +314,9 @@ export function PolicyEditor({
    * offered whatever its three cards happened to hardcode, which for two of the three
    * kinds was nothing at all.
    */
+  // Auto may fall back to a volume copy per service. Logical dumps ignore this option.
   const shows = (key: PayloadConfigKey): boolean =>
-    CONTROL_COVERAGE[key] === "control" && (activeSpec?.configKeys.includes(key) ?? false);
+    CONTROL_COVERAGE[key] === "control" && (activeSpec?.configKeys.includes(key) ?? key === "quiesce");
 
   /** Which engine the database card lands on: what the image is, else the first. */
   const defaultDbKind = (): PayloadKind => {
@@ -381,8 +382,7 @@ export function PolicyEditor({
   /**
    * The `payloadConfig` to send, or `undefined` to leave the stored one alone.
    *
-   * `undefined` for a kind with no options of its own (`auto`, the databases), which is
-   * what keeps a value set through the API from being wiped by a dashboard save.
+   * Preserve API-only configuration when Auto or a database has no changed options.
    *
    * Otherwise the stored object is the base and only THIS kind's declared keys are
    * written over it. Two consequences, both wanted: an option belonging to another kind
@@ -393,7 +393,11 @@ export function PolicyEditor({
    * opposite of the top-level rule below, where a cleared field must be sent as null.
    */
   const buildPayloadConfig = (): Record<string, unknown> | undefined => {
-    if ((!activeSpec || activeSpec.configKeys.length === 0) && incremental === (stored.incremental === true)) return undefined;
+    if (
+      !activeSpec?.configKeys.length &&
+      incremental === (stored.incremental === true) &&
+      (!shows("quiesce") || quiesce === (stored.quiesce === true))
+    ) return undefined;
     const next: Record<string, unknown> = { ...(existing?.payloadConfig ?? {}) };
     if (incremental) next.incremental = true;
     else delete next.incremental;

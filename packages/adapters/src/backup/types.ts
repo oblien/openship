@@ -153,7 +153,7 @@ export interface StreamPathOpts {
    * directory copied that way can be unrecoverable. Quiescing uses Docker's native cgroup
    * freezer (`docker pause`) on the TARGET container — the tar helper is a separate
    * container on the same volume and is not frozen, so the copy proceeds against a
-   * filesystem nobody is writing to.
+   * filesystem where this container is no longer writing. Other writers must pause separately.
    *
    * What it buys and what it does NOT:
    *  - removes concurrent writes for the duration of the copy;
@@ -212,6 +212,10 @@ export interface BackupExecutor {
 
   /** Discover what's backupable inside a service. */
   listSources(service: ServiceHandle): Promise<BackupSource[]>;
+
+  /** Pause the service for the entire volume selection. Only a successful
+   *  acquisition returns a release function, owned by the producer. */
+  pauseForBackup?(service: ServiceHandle): Promise<() => Promise<void>>;
 
   /** Run a shell command inside the service. The stdout stream is
    *  returned immediately; `awaitExit` resolves with the exit code +
@@ -353,7 +357,7 @@ export interface ProducerOpts {
   restoreCommand?: string;
   /** custom_command: filename portion of the destination key. */
   artifactName?: string;
-  /** Freeze the service while a volume is copied — see `StreamPathOpts.quiesce`.
+  /** Freeze the service once across every selected volume.
    *  Forwarded straight through from the policy's `payloadConfig`. */
   quiesce?: boolean;
   /**

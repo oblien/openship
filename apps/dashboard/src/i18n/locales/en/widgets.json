@@ -195,7 +195,7 @@
       "sourceIdsLabel": "Volumes to include",
       "sourceIdsHint": "One volume name or mount path per line. Leave blank for every volume and bind mount this service has.",
       "quiesceLabel": "Pause while copying",
-      "quiesceHint": "Freezes the service for a consistent copy. It is unavailable until the copy finishes.",
+      "quiesceHint": "Pauses each Docker service once while its selected volumes are copied. The service is unavailable during the copy. Database dumps keep running normally.",
       "excludeLabel": "Exclude",
       "excludeHint": "One tar pattern per line, e.g. ./cache or *.sock.",
       "compressionLabel": "Compression",
