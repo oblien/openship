@@ -1028,6 +1028,13 @@
       "servesPathHint": "このドメインへのリクエストは、ビルド出力内のこのパスから提供されます。",
       "servesPathRedeploy": "新しいパスは次回のデプロイ時に有効になります。",
       "externalIngress": "外部 ingress と TLS",
+      "operatorOrigin": "オリジンへのルートを自分で管理する",
+      "operatorOriginHint": "OpenShip は既存のプロキシ設定を変更しません。サービスへのルートはご自身で管理してください。",
+      "operatorOriginSaved": "{hostname} のオリジンへのルートを自分で管理する設定に変更しました。",
+      "openshipOriginSaved": "このルートは OpenShip が管理します。すぐに適用するには「ルーティングを再試行」を選択してください。",
+      "operatorRoutes": "自分で管理するオリジンへのルート",
+      "openshipRoutes": "その他のオリジンへのルートは OpenShip が管理します。",
+      "openshipRoute": "オリジンへのルートは OpenShip が管理しています",
       "externalIngressDesc": "TLS はリバースプロキシ（Cloudflare Tunnel、Nginx Proxy Manager、ロードバランサーなど）で終端します。ドメインがこのサーバーを指している必要はなく、OpenShip は証明書を発行しません。",
       "noWww": "そのドメインは既にこのプロジェクトに存在します。"
     },

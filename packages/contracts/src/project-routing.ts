@@ -86,7 +86,8 @@ export const ProjectIncidentsSchema = Type.Object({
 });
 export const ConnectProjectDomainInputSchema = Type.Object({
   domain: Type.String({ minLength: 1, maxLength: 253 }), includeWww: Type.Optional(Type.Boolean()),
-  externalIngress: Type.Optional(Type.Boolean()), sslChallenge: Type.Optional(Type.Union([Type.Literal("http-01"), Type.Literal("dns-01")])),
+  externalIngress: Type.Optional(Type.Boolean()), operatorManagedOrigin: Type.Optional(Type.Boolean()),
+  sslChallenge: Type.Optional(Type.Union([Type.Literal("http-01"), Type.Literal("dns-01")])),
 }, { additionalProperties: false });
 export const RouteProtectionStatusSchema = Type.Object({
   hostname: Type.String(), enabled: Type.Boolean(),

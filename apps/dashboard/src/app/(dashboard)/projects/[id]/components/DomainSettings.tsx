@@ -2,6 +2,7 @@
 
 import type { DomainDnsRecord } from "@/lib/api/domains";
 
+import { Switch } from "@/components/ui/Switch";
 import { RouteProtectionButton } from "@/components/routing/RouteProtectionButton";
 import { DomainIngressMenu, IngressDestinationNotice } from "@/components/ingress/DomainIngressSettings";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -25,7 +26,7 @@ import { getApiErrorMessage, projectsApi, deployApi, domainsApi, servicesApi, ty
 import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
-import type { DomainDiagnostics } from "@repo/contracts";
+import type { Domain, DomainDiagnostics } from "@repo/contracts";
 import { usePlatform } from "@/context/PlatformContext";
 import { useCloud } from "@/context/CloudContext";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
@@ -111,6 +112,8 @@ interface DomainSummaryItem {
    * still valid and stays offered.
    */
   externalIngress?: boolean;
+  operatorManagedOrigin?: boolean;
+  manualSsl?: boolean;
   /** Canonical redirect: this hostname answers a 30x to `redirectTo` instead of
    *  serving. Shown on the card so a domain that deliberately serves nothing
    *  doesn't read as broken. */
@@ -129,6 +132,22 @@ interface DomainSummaryItem {
    * pills become pressable and open the diagnosis.
    */
   diagnosis?: DomainDiagnosis;
+}
+
+// Every card uses the persisted hostname's ownership and redirect settings.
+// An endpoint without a saved domain can only describe a redirect.
+function domainRouteSettings(
+  domain?: Pick<Domain, "externalIngress" | "operatorManagedOrigin" | "manualSsl" | "redirectTo" | "redirectStatus"> | null,
+  endpoint?: Pick<ServiceEndpoint, "redirectTo" | "redirectStatus">,
+) {
+  const route = domain ?? endpoint;
+  return {
+    externalIngress: domain?.externalIngress === true,
+    operatorManagedOrigin: domain?.operatorManagedOrigin === true,
+    manualSsl: domain?.manualSsl === true,
+    redirectTo: route?.redirectTo || undefined,
+    redirectStatus: route?.redirectStatus ?? undefined,
+  };
 }
 
 interface DomainDiagnosis extends Omit<DomainDiagnostics, "reason" | "retryAction"> {
@@ -346,10 +365,28 @@ interface DomainSettingsProps {
   onRoutesChanged?: () => void | Promise<void>;
 }
 
+function OriginRouteSwitch({ checked, onChange, disabled }: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useI18n();
+  const copy = t.projectSettings.domains.add;
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-xl bg-muted/25 px-4 py-3">
+      <div>
+        <p className="text-[13px] font-medium text-foreground">{copy.operatorOrigin}</p>
+        <p className="text-xs text-muted-foreground">{copy.operatorOriginHint}</p>
+      </div>
+      <Switch checked={checked} onChange={onChange} ariaLabel={copy.operatorOrigin} disabled={disabled} size="lg" />
+    </div>
+  );
+}
+
 export function DomainSettings(props: DomainSettingsProps = {}) {
   const { projectData, access } = useProjectSettings();
   const providerUrl = projectData.providerUrl ?? access?.url;
-  const { hosting, customDomains } = projectDomainCapabilities({ ...projectData, providerUrl });
+  const { hosting, customDomains, selfHostedEdge } = projectDomainCapabilities({ ...projectData, providerUrl });
   if (hosting !== "openship") {
     if (props.serviceScope || props.applicationScope) return null;
     const plan = projectData.awsRelease?.kind === "compose" && projectData.awsRelease.compose;
@@ -368,7 +405,7 @@ export function DomainSettings(props: DomainSettingsProps = {}) {
       />
     );
   }
-  return <OpenShipDomainSettings {...props} />;
+  return <OpenShipDomainSettings {...props} selfHostedEdge={selfHostedEdge} />;
 }
 
 /** Bind live hosting data to the same project route list and editor used for server routes. */
@@ -650,7 +687,7 @@ function HostedProjectRoutes({
   );
 }
 
-const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRoutesChanged }: DomainSettingsProps = {}) => {
+const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRoutesChanged, selfHostedEdge }: DomainSettingsProps & { selfHostedEdge: boolean }) => {
   const {
     domainsData,
     updateDomains,
@@ -816,9 +853,27 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
   // TLS + ingress handled upstream (Cloudflare Tunnel / LB): verify via TXT
   // only, skip certbot, serve plain HTTP. The domain need not resolve to us.
   const [externalIngress, setExternalIngress] = useState(false);
+  const [operatorOrigin, setOperatorOrigin] = useState(false);
+  const [savingOrigin, setSavingOrigin] = useState(false);
+  const supportsOperatorOrigin = selfHosted && selfHostedEdge && projectData.appTemplateId !== "openship";
+  const useOperatorOrigin = supportsOperatorOrigin && externalIngress && operatorOrigin;
+  const saveOrigin = async (hostname: string, checked: boolean) => {
+    if (!id || savingOrigin) return;
+    setSavingOrigin(true);
+    try {
+      await domainsApi.setOriginOwner(id, hostname, checked);
+      invalidateProjectCaches(id);
+      const copy = t.projectSettings.domains.add;
+      showToast(checked ? interpolate(copy.operatorOriginSaved, { hostname }) : copy.openshipOriginSaved, "success");
+    } catch (error) {
+      showToast(getApiErrorMessage(error, t.projectSettings.domains.toast.routingUpdateFailed), "error");
+    } finally {
+      setSavingOrigin(false);
+    }
+  };
   const wildcardDomain = newDomain.trim().toLowerCase().startsWith("*.");
   const effectiveSslChallenge = wildcardDomain ? "dns-01" : sslChallenge;
-  const effectiveIncludeWww = wildcardDomain ? false : includeWww;
+  const effectiveIncludeWww = !wildcardDomain && !useOperatorOrigin && includeWww;
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Hostname of the row currently running its Renew action. Null when no
   // renew is in flight. Per-row so multi-domain projects can renew one
@@ -993,11 +1048,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
           needsVerify,
           ...describeDomainStatus(domain, projectData, t),
           ssl: resolveDomainSsl(hostname, domain, baseDomain, t),
-          // Read from the persisted ROW: a redirecting host still verifies and
-          // certs like any other, so the card must say why it serves no content.
-          redirectTo: typeof domain?.redirectTo === "string" ? domain.redirectTo : undefined,
-          redirectStatus:
-            typeof domain?.redirectStatus === "number" ? domain.redirectStatus : undefined,
+          ...domainRouteSettings(domain, endpoint),
         };
       })
       .filter((domain): domain is DomainSummaryItem => domain !== null);
@@ -1341,6 +1392,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
           domain: host,
           includeWww: effectiveIncludeWww,
           externalIngress,
+          ...(useOperatorOrigin && { operatorManagedOrigin: true }),
           sslChallenge: effectiveSslChallenge,
         });
         if (!result.success) {
@@ -1421,6 +1473,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
       setNewDomainPath("/");
       setIncludeWww(false);
       setExternalIngress(false);
+      setOperatorOrigin(false);
       if (!isCustom) {
         setShowCustomDomainSection(false);
         setDnsRecords([]);
@@ -2096,7 +2149,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
               liveUrl: `https://${hostname}`,
               isPrimary: domain?.isPrimary ?? false,
               needsVerify: !!domain && domain.verified === false,
-              externalIngress: domain?.externalIngress === true,
+              ...domainRouteSettings(domain, endpoint),
               ...describeDomainStatus(statusSource, projectData, t, service.enabled && service.exposed),
               ssl: resolveDomainSsl(hostname, statusSource, baseDomain, t),
             },
@@ -2138,7 +2191,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
         liveUrl: `https://${domain?.hostname ?? hostname}`,
         isPrimary: domain?.isPrimary ?? false,
         needsVerify: domain?.verified === false,
-        externalIngress: domain?.externalIngress === true,
+        ...domainRouteSettings(domain),
         ...describeDomainStatus(domain, projectData, t),
         ssl: resolveDomainSsl(hostname, domain, baseDomain, t),
       }));
@@ -2176,7 +2229,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
     //     request isn't proxied from a self-hosted box, so a local certbot
     //     recheck would mislead ("provisioning" for a cert that's actually live
     //     on Oblien) — skip recheck there rather than show a wrong result.
-    const sslActionable = !domain.needsVerify && !!domain.domainId;
+    const sslActionable = !domain.operatorManagedOrigin && !domain.needsVerify && !!domain.domainId;
     const certbotOwned = !isCloudProject && !isManagedRow; // self-hosted custom domain
     const canRecheck = isCloudProject || !isManagedRow; // everything except self-hosted free
     //   • BYO / external-ingress row → TLS terminates at the operator's own
@@ -2261,6 +2314,10 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
       <DomainOverviewCard
         key={item.id}
         domain={item}
+        originControl={supportsOperatorOrigin && item.domainId && item.externalIngress && !item.redirectTo && !item.manualSsl ? (
+          <OriginRouteSwitch checked={!!item.operatorManagedOrigin} disabled={savingOrigin}
+            onChange={(checked) => void saveOrigin(item.hostname, checked)} />
+        ) : undefined}
         responseRoutes={item.domainId && !isCloudProject && selfHosted &&
           projectData.deployTarget !== "cluster" && !item.externalIngress && !item.redirectTo &&
           !item.hostname.toLowerCase().endsWith(`.${baseDomain}`) ? (
@@ -2299,7 +2356,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
         portHint={portHintFor(item.mappedPort, item.serviceId)}
         outputHint={outputHintFor(item.targetPath)}
         ingressSettings={
-          item.domainId &&
+          item.domainId && !item.operatorManagedOrigin &&
           projectData.serverId &&
           !isCloudProject &&
           !item.hostname.toLowerCase().endsWith(`.${baseDomain}`)
@@ -2580,8 +2637,8 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
                 </div>
               )}
 
-              {newDomainType === "custom" && <IngressDestinationNotice serverId={projectData.serverId} />}
-              {newDomainType === "custom" && (
+              {newDomainType === "custom" && !useOperatorOrigin && <IngressDestinationNotice serverId={projectData.serverId} />}
+              {newDomainType === "custom" && !useOperatorOrigin && (
                 <div className="flex items-center justify-between gap-4 rounded-xl border border-border/50 bg-muted/25 px-4 py-3">
                   <div className="min-w-0">
                     <p className="text-[13px] font-medium text-foreground">{t.projectSettings.domains.add.includeWww}</p>
@@ -2635,15 +2692,12 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
                       {t.projectSettings.domains.add.externalIngressDesc}
                     </p>
                   </div>
-                  <button type="button"
-                    onClick={() => setExternalIngress((value) => !value)}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${externalIngress ? "bg-primary" : "bg-muted"}`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-background transition-transform ${externalIngress ? "translate-x-6" : "translate-x-1"}`}
-                    />
-                  </button>
+                  <Switch checked={externalIngress} ariaLabel={t.projectSettings.domains.add.externalIngress} size="lg"
+                    onChange={(checked) => { setExternalIngress(checked); setOperatorOrigin(false); }} />
                 </div>
+              )}
+              {newDomainType === "custom" && supportsOperatorOrigin && externalIngress && (
+                <OriginRouteSwitch checked={operatorOrigin} onChange={setOperatorOrigin} />
               )}
 
           </AddDomainCard>
@@ -3243,6 +3297,7 @@ function DiagnosablePill({
 
 function DomainOverviewCard({
   domain,
+  originControl,
   responseRoutes,
   dnsControls,
   protectionControl,
@@ -3267,6 +3322,7 @@ function DomainOverviewCard({
 }: {
   domain: Pick<DomainSummaryItem, "id" | "title" | "hostname" | "liveUrl"> & Partial<DomainSummaryItem>;
   dnsControls?: React.ReactNode;
+  originControl?: React.ReactNode;
   responseRoutes?: React.ReactNode;
   protectionControl?: React.ReactNode;
   /** Secondary actions (edit, renew, …) collapsed into a ⋯ menu. Visit is a
@@ -3430,6 +3486,7 @@ function DomainOverviewCard({
 
       <div className="space-y-4 px-5 py-4">
         <div className="break-all text-[15px] font-semibold text-foreground">{domain.hostname}</div>
+        {originControl}
         {/* A redirecting host serves no content, so "mapped to port 3000" would be
             a lie — name the destination instead. It still shows its own status +
             SSL rows below, because it still verifies and holds its own cert. */}

@@ -120,14 +120,13 @@ export async function syncProjectPublicRoutes(
   const existingDomains = allExistingDomains
     .filter((domain) => !domain.serviceId);
   const desiredRoutes = desiredProjectRoutes(endpoints);
-  // Validate redirects against the FULL desired set before writing anything: a
-  // target outside it, or a loop inside it, has to be refused here — once the rows
-  // are written the edge would serve the loop.
-  assertRedirectTargets(desiredRoutes);
   const desiredByHostname = new Map(desiredRoutes.map((route) => [route.hostname, route]));
   const existingByHostname = new Map(
     allExistingDomains.map((domain) => [domain.hostname.toLowerCase(), domain]),
   );
+
+  // Validate the full desired set against current ownership before removing or changing any row.
+  assertRedirectTargets(desiredRoutes, existingByHostname);
 
   for (const domain of existingDomains) {
     if (!desiredByHostname.has(domain.hostname.toLowerCase())) {

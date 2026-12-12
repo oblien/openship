@@ -29,6 +29,7 @@ export const AddDomainBody = Type.Object({
   /** Externally-managed ingress + TLS (Cloudflare Tunnel, LB): verify via TXT
    *  only, skip certbot, serve plain HTTP. Domain need not resolve to the box. */
   externalIngress: Type.Optional(Type.Boolean({ default: false })),
+  operatorManagedOrigin: Type.Optional(Type.Boolean()),
   /**
    * Also claim `www.<hostname>` as a SECOND, fully independent domain row: its own
    * DNS record (returned in `records`), its own verification, its own certificate —

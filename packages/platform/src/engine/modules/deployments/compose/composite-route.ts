@@ -16,12 +16,13 @@ import { isStaticService, serviceKind } from "../../../lib/deployable-service";
 import type { RouteRegister } from "../../../lib/route-apply.service";
 import type { DeploymentRewrite, RoutingConfig, ProjectCompositeRoute } from "@repo/core";
 import type { Domain, Service } from "@repo/db";
-import { publicEndpointHostname, resolveServicePublicEndpoints } from "../../../lib/public-endpoints";
+import { publicEndpointHostname, resolveServicePublicEndpoints, type ServiceRoutingPatch } from "../../../lib/public-endpoints";
 
-interface CompositeCandidate {
+interface CompositeCandidate extends ServiceRoutingPatch {
   id: string;
   name: string;
-  kind?: string | null;
+  kind?: Service["kind"];
+  ports?: Service["ports"];
   framework?: string | null;
   startCommand?: string | null;
   enabled?: boolean;
@@ -65,7 +66,7 @@ export function deriveBackendPrefix(rewrites?: DeploymentRewrite[]): string | nu
  */
 export function planCompositeRoute(
   services: CompositeCandidate[],
-  opts?: { rewrites?: DeploymentRewrite[] },
+  opts?: { rewrites?: DeploymentRewrite[]; domainByHostname?: DomainOwners },
 ): CompositePlan | null {
   const enabled = services.filter((service) => service.enabled !== false);
   const statics = enabled.filter((service) => isStaticService(service));
@@ -73,6 +74,14 @@ export function planCompositeRoute(
     (service) => serviceKind(service) === "monorepo" && !isStaticService(service),
   );
   if (statics.length !== 1 || servers.length !== 1) return null;
+
+  // A composite belongs to the frontend's primary host. Never move its /api
+  // rules to a secondary host when the primary proxy belongs to the operator.
+  if (opts?.domainByHostname) {
+    const primary = resolveServicePublicEndpoints(statics[0])[0];
+    const hostname = primary && publicEndpointHostname(primary);
+    if (hostname && opts.domainByHostname.get(hostname)?.operatorManagedOrigin) return null;
+  }
 
   return {
     frontendServiceId: statics[0].id,
@@ -113,6 +122,7 @@ export interface CompositeRegistration {
  */
 export function buildCompositeRegistration(input: {
   services: CompositeCandidate[];
+  domainByHostname?: DomainOwners;
   routingConfig?: RoutingConfig | null;
   resolveTargetUrl: (serviceId: string) => string | null | undefined;
   resolveDomain: (serviceId: string) => { hostname: string; isCustomDomain: boolean } | null;
@@ -129,7 +139,7 @@ export function buildCompositeRegistration(input: {
   resolveStaticRoot?: (serviceId: string) => string | null | undefined;
 }): CompositeRegistration | null {
   const routing = input.routingConfig ?? undefined;
-  const plan = planCompositeRoute(input.services, { rewrites: routing?.rewrites });
+  const plan = planCompositeRoute(input.services, { rewrites: routing?.rewrites, domainByHostname: input.domainByHostname });
   if (!plan) return null;
 
   const frontendStaticRoot = input.resolveStaticRoot?.(plan.frontendServiceId) || null;
@@ -178,20 +188,22 @@ export function buildCompositeRegistration(input: {
  * that path to the root service or a 404. Unlike `buildCompositeRegistration` this
  * expresses ARBITRARY multi-service fan-out, not the 1-static + 1-server shape.
  */
-type DomainOwners = ReadonlyMap<string, Pick<Domain, "serviceId">>;
+type DomainOwners = ReadonlyMap<string, Pick<Domain, "serviceId"> & Partial<Pick<Domain, "operatorManagedOrigin">>>;
 
 /** Resolve stored topology against current endpoint ports and domain ownership. */
 export function resolveDomainFanoutRoutes(input: {
   routes: ProjectCompositeRoute[] | null | undefined;
   services: Service[];
   domainByHostname?: DomainOwners;
+  includeOperatorManaged?: boolean;
 }): ProjectCompositeRoute[] {
   return (input.routes ?? []).flatMap((route) => {
+    const owner = input.domainByHostname?.get(route.hostname.toLowerCase());
+    if (!input.includeOperatorManaged && owner?.operatorManagedOrigin) return [];
     if (!route.rootServiceId) {
       // Path-only domains belong to the project, with no implicit service at `/`.
       // Keep the complete table: a missing path target must block replacement.
       if (input.domainByHostname) {
-        const owner = input.domainByHostname.get(route.hostname.toLowerCase());
         if (!owner || owner.serviceId) return [];
       }
       return route.locations.length ? [route] : [];
@@ -200,7 +212,7 @@ export function resolveDomainFanoutRoutes(input: {
     if (!service?.enabled) return [];
     // A project-level route can target an internal service. Only service-owned
     // domains follow that service's exposure switch.
-    if (!service.exposed && input.domainByHostname?.get(route.hostname)?.serviceId === service.id) return [];
+    if (!service.exposed && owner?.serviceId === service.id) return [];
     const endpoint = resolveServicePublicEndpoints(service).find(
       (endpoint) => publicEndpointHostname(endpoint) === route.hostname,
     );

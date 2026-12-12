@@ -176,6 +176,16 @@ describe("retryProjectRouting — safe self-heal", () => {
     expect(onLog).toHaveBeenCalledWith(expect.stringContaining("edge proxy"));
   });
 
+  it("skips local proxy recovery for an operator-only origin but still verifies the domain", async () => {
+    domainRepo.listByProject.mockResolvedValue([nulledCustomRow({ externalIngress: true, operatorManagedOrigin: true })]);
+    const verifyDomains = vi.fn(async () => []);
+    expect(await retryProjectRouting("proj_1", "org_1", { verifyDomains })).toEqual({ ok: true });
+    expect(verifyDomains).toHaveBeenCalledOnce();
+    expect(reconcileServerEdge).not.toHaveBeenCalled();
+    expect(reapplyProjectLiveRoutes).not.toHaveBeenCalled();
+    expect(applyProjectRouting).not.toHaveBeenCalled();
+  });
+
   it("keeps the warning until domain and HTTPS checks finish, then preserves a partial failure", async () => {
     const existingWarning = { edgeUnsynced: true, deployWarning: "old routing failure" };
     deploymentRepo.findById.mockResolvedValue({
@@ -224,6 +234,10 @@ describe("retryProjectRouting — safe self-heal", () => {
   });
 
   it("keeps a skipped domain's diagnosis visible even when the edge itself is healthy (#879)", async () => {
+    domainRepo.listByProject.mockResolvedValue([
+      nulledCustomRow({ externalIngress: true, operatorManagedOrigin: true }),
+      nulledCustomRow({ id: "dom_app", hostname: "app.example.com" }),
+    ]);
     const warning = "Select a target port for app.example.com in Domains & Routes";
     reapplyProjectLiveRoutes.mockImplementationOnce(async (_project, _previous, options) => {
       options.onWarning(warning);

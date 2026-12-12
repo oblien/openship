@@ -37,7 +37,7 @@ export const DomainSchema = Type.Object({
   webhookSourceId: nullableString, serviceId: nullableString,
   hostname: Type.String(), targetPort: nullableNumber, targetPath: nullableString,
   domainType: nullableString, isPrimary: Type.Boolean(), redirectTo: nullableString,
-  redirectStatus: nullableNumber, externalIngress: Type.Boolean(), manualSsl: Type.Boolean(),
+  redirectStatus: nullableNumber, externalIngress: Type.Boolean(), operatorManagedOrigin: Type.Optional(Type.Boolean()), manualSsl: Type.Boolean(),
   status: Type.String(), verificationToken: nullableString, verified: Type.Boolean(),
   verifiedAt: nullableString, verifyAttempts: Type.Integer(), lastVerifyError: nullableString,
   lastCheckedAt: nullableString, sslStatus: Type.String(), sslChallenge: Type.String(),

@@ -25,7 +25,7 @@ import { isAbsent, isAlreadyInState } from "../../lib/remote-state";
 import { assertNotControlPlane, assertResourceInOrg } from "../../lib/resource-access";
 import { syncManagedEdgeRoutes, edgeUnsyncedWarning } from "../../lib/managed-edge-proxy";
 import { reconcileServerEdge } from "../../lib/edge-reconcile";
-import { resolveManagedHostname } from "../../lib/routing-domains";
+import { planEnabledServiceRoutes, resolveManagedHostname } from "../../lib/routing-domains";
 import { sshManager } from "../../lib/ssh-manager";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { applyProjectRouting } from "../domains/routing-apply.service";
@@ -156,7 +156,7 @@ function isEdgeServedStatic(project: ProjectRow, deployment: DeploymentRow): boo
  */
 async function stopEdgeServing(project: Pick<ProjectRow, "id">, dep: DeploymentRow): Promise<void> {
   const hostnames = (await repos.domain.listByProject(project.id))
-    .filter((d) => !d.serviceId)
+    .filter((d) => !d.serviceId && !d.operatorManagedOrigin)
     .map((d) => d.hostname);
   if (hostnames.length === 0) return;
   await withDeploymentPlatform(dep, async ({ routing }) => {
@@ -480,6 +480,19 @@ async function retryLiveProjectRouting(
     return finish();
   }
 
+  const domains = await repos.domain.listByProject(projectId);
+  if (domains.length && domains.every(d => d.operatorManagedOrigin)) {
+    // A service can still need an OpenShip route before its first domain row exists.
+    const domainByHostname = new Map(domains.map(d => [d.hostname.toLowerCase(), d]));
+    const serviceRoutes = planEnabledServiceRoutes(await repos.service.listByProject(projectId), {
+      project: p, runtimeName: "docker", usesManagedRouting: true, domainByHostname,
+    });
+    if (!serviceRoutes.length && !p.compositeRoutes?.some(r => !domainByHostname.has(r.hostname.toLowerCase()))) {
+      log("All origin routes are operator-managed. Skipping the local proxy.");
+      return finish();
+    }
+  }
+
   log("Resolving the deployment server…");
   await repairDeploymentServerBinding(p, dep);
 
@@ -489,7 +502,7 @@ async function retryLiveProjectRouting(
   // read/write so a stopped or missing container is revived rather than leaving
   // docker exec/config reload calls to sit until the request timeout (#693).
   log("Checking and restoring the server's edge proxy…");
-  const edgeRecoveryWarning = await recoverProjectEdge(p, dep, options.onLog);
+  const edgeRecoveryWarning = await recoverProjectEdge(p, dep, domains.length > 0, options.onLog);
   if (edgeRecoveryWarning) {
     const fresh = p.activeDeploymentId
       ? await findActiveDeployment(p)
@@ -583,13 +596,13 @@ async function retryLiveProjectRouting(
 async function recoverProjectEdge(
   project: NonNullable<Awaited<ReturnType<typeof repos.project.findById>>>,
   dep: Awaited<ReturnType<typeof repos.deployment.findById>> | null,
+  hasDomains: boolean,
   onLog?: (message: string) => void,
 ): Promise<string | null> {
   if (!dep) return null;
-  const domains = await repos.domain.listByProject(project.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-runtime.service"); return []; });
   // A legacy service may have route settings but no domain row yet. The route
   // repair below creates that row, so an empty list cannot skip edge recovery.
-  if (domains.length === 0) {
+  if (!hasDomains) {
     const services = await repos.service.listByProject(project.id);
     if (!services.some((service) => service.enabled && service.exposed)) return null;
   }
@@ -697,7 +710,7 @@ async function restoreCustomPortsFromEdge(
   if (!serverId) return;
   const candidates = (await repos.domain.listByProject(project.id)).filter(
     (d) =>
-      !d.serviceId &&
+      !d.serviceId && !d.operatorManagedOrigin &&
       d.domainType === "custom" &&
       d.verified &&
       (d.targetPort ?? null) === null &&

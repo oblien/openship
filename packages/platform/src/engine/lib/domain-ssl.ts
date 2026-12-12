@@ -276,9 +276,14 @@ async function withAuthorizedDomainRuntime<T>(
   const authorized = await resolveAuthorizedDomain(hostname, opts);
   if (authorized.owner.kind === "mail") return mutate(authorized);
 
-  const result = await withLiveProjectRuntimeMutation(authorized.owner.project.id, async () =>
-    mutate(await resolveAuthorizedDomain(hostname, opts)),
-  );
+  const result = await withLiveProjectRuntimeMutation(authorized.owner.project.id, async () => {
+    const current = await resolveAuthorizedDomain(hostname, opts);
+    // Certificate installation and activation can both rewrite the vhost.
+    // Ownership may have changed while this operation waited for the lock.
+    if (current.domainRecord.operatorManagedOrigin)
+      throw new ValidationError("Manage the certificate on your own origin.");
+    return mutate(current);
+  });
   if (result === undefined) throw new NotFoundError("Domain", hostname);
   return result;
 }

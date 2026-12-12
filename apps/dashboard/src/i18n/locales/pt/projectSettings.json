@@ -1028,6 +1028,13 @@
       "servesPathHint": "Requisições para este domínio são atendidas a partir deste caminho no build final.",
       "servesPathRedeploy": "Novos caminhos entram em vigor no seu próximo deploy.",
       "externalIngress": "Ingress e TLS externo",
+      "operatorOrigin": "Gerir a rota para o servidor de origem",
+      "operatorOriginHint": "O OpenShip mantém a configuração atual do proxy. A manutenção da rota para o serviço fica a seu cargo.",
+      "operatorOriginSaved": "Passou a gerir a rota para o servidor de origem de {hostname}.",
+      "openshipOriginSaved": "O OpenShip vai gerir esta rota. Selecione «Repetir encaminhamento» para a aplicar agora.",
+      "operatorRoutes": "Rotas para a origem que gere",
+      "openshipRoutes": "O OpenShip gere as restantes rotas para a origem.",
+      "openshipRoute": "O OpenShip gere a rota para a origem",
       "externalIngressDesc": "O TLS termina no seu proxy reverso (Cloudflare Tunnel, Nginx Proxy Manager ou balanceador de carga). O domínio não precisa apontar para este servidor e o OpenShip não emitirá certificado.",
       "noWww": "Esse domínio já está neste projeto."
     },

@@ -2135,7 +2135,7 @@ async function updateProjectUnlocked(
     // down any the edit drops — AND so the free-cloud gate only fires for
     // NET-NEW free routes.
     const beforeState = nextRoutes ?? await resolveProjectRouteState(p).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; });
-    const previousHostnames = beforeState?.projectDomains.map((d) => d.hostname) ?? [];
+    const previousHostnames = beforeState?.projectDomains.filter((d) => !d.operatorManagedOrigin).map((d) => d.hostname) ?? [];
 
     // Best-effort ONLY for an incidental re-sync (a port edit) — the field edit
     // is already committed and the next deploy re-syncs routes. But when the

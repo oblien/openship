@@ -1121,7 +1121,7 @@ export async function updateService(
       const routingFields = compileProjectRoutingFields(project.routingConfig);
       const redirectHosts = [...domainByHostname.keys(), ...nextByHost.keys()];
       const registers: RouteRegister[] = nextRoutes.map((route, i) => {
-        const redirect = resolveRouteRedirect(route, redirectHosts);
+        const redirect = resolveRouteRedirect(route, redirectHosts, domainByHostname);
         const observed = route.targetPort
           ? observedLoopbackPublishFromUrl({
               targetUrl: targetUrls[i],

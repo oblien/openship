@@ -52,6 +52,30 @@ function fakeRouting() {
 }
 
 describe("reconcileProjectRoutes — project request limits", () => {
+  it("leaves the operator's vhost untouched and reports a failed managed sibling (#2018)", async () => {
+    const hostname = "query.example.com";
+    vi.mocked(repos.domain.listByProject).mockResolvedValueOnce([
+      { hostname, externalIngress: true, operatorManagedOrigin: true },
+      { hostname: "app.example.com", externalIngress: true, operatorManagedOrigin: false },
+    ] as never);
+    const registerRoute = vi.fn().mockRejectedValue(new Error("Permission denied"));
+    const removeRoute = vi.fn().mockResolvedValue(undefined);
+    const onWarning = vi.fn();
+    await reconcileProjectRoutes(project(), {
+      routing: { registerRoute, removeRoute } as never,
+      registers: [{ ...REGISTER[0], hostname, isCustomDomain: true }, { ...REGISTER[0], isCustomDomain: true }],
+      removes: [{ hostname: hostname.toUpperCase() }, { hostname: "old.example.com" }],
+      onWarning,
+    });
+    expect(removeRoute).toHaveBeenCalledExactlyOnceWith("old.example.com");
+    expect(registerRoute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      domain: "app.example.com", tls: false, terminatesTlsLocally: false,
+    }));
+    expect(onWarning).toHaveBeenCalledExactlyOnceWith(
+      "[route-apply] registerRoute app.example.com failed (non-fatal): Permission denied",
+    );
+  });
+
   it("reports a failed vhost write while applying healthy siblings (#879)", async () => {
     const { routing, registerRoute } = fakeRouting();
     registerRoute.mockRejectedValueOnce(new Error("edge rejected the route"));

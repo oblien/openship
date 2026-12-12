@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   clusterHosts: vi.fn(),
   services: vi.fn(async () => [] as Array<{ enabled: boolean }>),
   protection: vi.fn(),
+  operatorOrigin: vi.fn(),
   runtime: vi.fn(),
   serviceRows: vi.fn(),
   clusterRuntime: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock("@repo/db", () => ({
     computeCluster: { get: h.cluster },
     computeDestination: { clusterHosts: h.clusterHosts },
     routeProtection: { list: h.protection },
+    domain: { hasOperatorManagedOrigin: h.operatorOrigin },
     project: { findById: h.find },
     deployment: { findLatestByProject: h.latest },
     clusterRuntime: { bindProject: h.bind, get: h.clusterRuntime },
@@ -81,6 +83,7 @@ beforeEach(() => {
   h.hosted = false;
   h.find.mockResolvedValue(project());
   h.protection.mockResolvedValue([]);
+  h.operatorOrigin.mockResolvedValue(false);
   h.services.mockResolvedValue([]);
   h.clusterRuntime.mockResolvedValue({ provider: "k3s" });
   h.lock.mockImplementation(async (_id, work) => work(await h.find()));
@@ -132,6 +135,16 @@ describe("project cluster lifecycle admission", () => {
       clusterId: null, expectedUpdatedAt: now.toISOString(),
     })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
     expect(h.bind).not.toHaveBeenCalled();
+  });
+
+  it("keeps operator-managed routes on their original server when binding a cluster", async () => {
+    h.find.mockResolvedValue({ ...project(), clusterId: null });
+    h.operatorOrigin.mockResolvedValue(true);
+    await expect(operations.setClusterTarget(ctx, "project", {
+      clusterId: "cluster", expectedUpdatedAt: now.toISOString(),
+    })).rejects.toMatchObject({ code: "OPERATOR_ORIGIN_UNSUPPORTED" });
+    expect(h.bind).not.toHaveBeenCalled();
+    expect(h.ready).not.toHaveBeenCalled();
   });
 
   it("refuses an unsupported target before changing a private site's destination", async () => {

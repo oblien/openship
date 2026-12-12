@@ -218,6 +218,8 @@ export function createDomainRepo(db: Database) {
           )).limit(1);
         connection = binding?.connection;
         if (connection) {
+          if (row.operatorManagedOrigin)
+            throw new ConflictError("Disable automatic Cloudflare Tunnel connections on this server before managing your own origin.");
           if (row.hostname.startsWith("*."))
             throw new ConflictError("Use an exact hostname with the managed Cloudflare Tunnel, or disable the server's automatic domain connection first.");
           row.externalIngress = true;
@@ -342,6 +344,13 @@ export function createDomainRepo(db: Database) {
     async listAllHostnames(): Promise<string[]> {
       const rows = await db.query.domain.findMany({ columns: { hostname: true } });
       return rows.map((r) => r.hostname);
+    },
+
+    async hasOperatorManagedOrigin(projectId: string): Promise<boolean> {
+      return !!(await db.query.domain.findFirst({
+        columns: { id: true },
+        where: and(eq(domain.projectId, projectId), eq(domain.operatorManagedOrigin, true)),
+      }));
     },
 
     /**

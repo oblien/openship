@@ -621,6 +621,7 @@ export const projectsApi = {
       domain: string;
       includeWww: boolean;
       externalIngress?: boolean;
+      operatorManagedOrigin?: boolean;
       sslChallenge?: "http-01" | "dns-01";
     },
   ) => api.post<any>(endpoints.projects.connect(id), body),

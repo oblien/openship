@@ -1,5 +1,4 @@
-import { assertRouteProtectionTarget } from "../../lib/route-protection";
-import { assertProjectEdgePagesTarget } from "./project-routing-capabilities";
+import { assertProjectRoutingTarget } from "./project-routing-capabilities";
 /**
  * Project transfer service — local <-> Openship Cloud mobility.
  *
@@ -169,8 +168,7 @@ async function transferProjectToCloudLocked(input: TransferToCloudInput): Promis
       409,
       "TRANSFER_MANAGED_HOSTING_UNSUPPORTED",
     );
-  await assertRouteProtectionTarget(project, "cloud");
-  assertProjectEdgePagesTarget(project, "cloud");
+  await assertProjectRoutingTarget(project, "cloud");
   assertNotControlPlane(project);
   if (project.workspaceId) {
     throw new TransferAlreadyOnTargetError("cloud");

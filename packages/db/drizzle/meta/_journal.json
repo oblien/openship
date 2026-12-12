@@ -1863,6 +1863,13 @@
       "when": 1795223452995,
       "tag": "0265_reconcile_provider_preview",
       "breakpoints": true
+    },
+    {
+      "idx": 266,
+      "version": "7",
+      "when": 1795223452996,
+      "tag": "0266_operator_managed_origin",
+      "breakpoints": true
     }
   ]
 }

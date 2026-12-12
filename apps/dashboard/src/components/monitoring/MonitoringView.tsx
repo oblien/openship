@@ -94,6 +94,7 @@ export interface MonitoringViewProps {
   domains?: string[];
   /** null = All. Scopes every analytics query on the tab, not just the map. */
   domainScope?: string | null;
+  originNotice?: React.ReactNode;
   onDomainScopeChange?: (domain: string | null) => void;
   /** Live-hit plumbing, forwarded to the map. Omitted → no switch, which is what keeps
    *  the fixture preview from advertising a stream with nothing behind it. */
@@ -167,6 +168,7 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
   onPreviewChange,
   domains = [],
   domainScope = null,
+  originNotice,
   onDomainScopeChange,
   live,
 }) => {
@@ -386,6 +388,8 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
           domainSelector={domainSelector}
         />
       )}
+
+      {originNotice}
 
       {/* The same 24-hour series as Overview, optionally scoped to one domain.
           Keep the remembered fold state for users who only need its total here. */}

@@ -86,6 +86,33 @@ async function seed(apex = false) {
 }
 
 describe("same-port service domains with real persistence", () => {
+  it("allows redirects to a verified operator origin but refuses to redirect that origin", async () => {
+    const s = await seed(true);
+    await repos.domain.update(s.domain.id, { externalIngress: true, operatorManagedOrigin: true });
+    await expect(updateService(s.ctx, s.project.id, s.service.id, {
+      publicEndpoints: [
+        { ...s.endpoints[0]!, redirectTo: s.alias, redirectStatus: 301 },
+        { ...s.endpoints[0]!, customDomain: s.alias },
+      ],
+    })).rejects.toThrow(/Return the origin route/);
+    expect((await repos.service.findById(s.service.id))?.publicEndpoints).toEqual(s.service.publicEndpoints);
+    expect(await repos.domain.findByHostname(s.alias)).toBeUndefined();
+    expect(h.edge).not.toHaveBeenCalled();
+
+    await updateService(s.ctx, s.project.id, s.service.id, {
+      publicEndpoints: [
+        ...s.endpoints,
+        { ...s.endpoints[0]!, customDomain: s.alias, redirectTo: s.primary, redirectStatus: 301 },
+      ],
+    });
+    expect(await repos.domain.findById(s.domain.id)).toMatchObject({
+      operatorManagedOrigin: true, verified: true, redirectTo: null,
+    });
+    expect(h.edge.mock.calls.at(-1)?.[1].registers).toContainEqual(expect.objectContaining({
+      hostname: s.alias, redirectHost: { target: s.primary, statusCode: 301 },
+    }));
+  });
+
   it("enables www, changes its direction and disables it without resetting the root certificate", async () => {
     const s = await seed(true);
     const bare = { ...s.endpoints[0]!, redirectTo: "" };

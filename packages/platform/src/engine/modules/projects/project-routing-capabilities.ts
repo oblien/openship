@@ -6,9 +6,29 @@ import {
   type DeployTarget,
   type RoutingConfig,
 } from "@repo/core";
-import type { Project } from "@repo/db";
+import { repos, type Project } from "@repo/db";
+import { assertRouteProtectionTarget } from "../../lib/route-protection";
 import { isDeepStrictEqual } from "node:util";
 import { resolveProjectDeployTarget } from "./project-deploy-target";
+
+/** Check the existing edge settings before admitting a deployment or moving its data. */
+export async function assertProjectRoutingTarget(
+  project: Pick<Project, "id" | "routingConfig" | "awsRelease" | "cloudflareRelease" | "workspaceId" | "clusterId">,
+  target: DeployTarget | null | undefined,
+) {
+  if (projectDomainCapabilities({ deployTarget: target }).selfHostedEdge) return;
+  await assertRouteProtectionTarget(project, target);
+  assertProjectEdgePagesTarget(project, target);
+  // An unchanged managed deployment cannot opt into operator routing. Only
+  // inspect domain ownership when leaving a self-hosted edge.
+  if (projectDomainCapabilities(project).selfHostedEdge && await repos.domain.hasOperatorManagedOrigin(project.id)) {
+    throw new AppError(
+      "Return operator-managed routes to OpenShip in Domains & Routes before moving this project.",
+      409,
+      "OPERATOR_ORIGIN_UNSUPPORTED",
+    );
+  }
+}
 
 /** Refuse a move before provisioning a destination that cannot enforce these pages. */
 export function assertProjectEdgePagesTarget(

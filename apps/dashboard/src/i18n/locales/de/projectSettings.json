@@ -1029,6 +1029,13 @@
       "servesPathHint": "Anfragen an diese Domain werden von diesem Pfad in Ihrer Build-Ausgabe bedient.",
       "servesPathRedeploy": "Neue Pfade werden bei Ihrem nächsten Deployment wirksam.",
       "externalIngress": "Externer Ingress & TLS",
+      "operatorOrigin": "Route zum Ursprungsserver selbst verwalten",
+      "operatorOriginHint": "OpenShip lässt die bestehende Proxy-Konfiguration unverändert. Du pflegst die Route zu deinem Dienst.",
+      "operatorOriginSaved": "Du verwaltest jetzt die Route zum Ursprungsserver für {hostname}.",
+      "openshipOriginSaved": "OpenShip verwaltet diese Route. Wähle „Weiterleitung erneut versuchen“, um sie jetzt anzuwenden.",
+      "operatorRoutes": "Von dir verwaltete Routen zum Ursprungsserver",
+      "openshipRoutes": "OpenShip verwaltet die übrigen Routen zum Ursprungsserver.",
+      "openshipRoute": "OpenShip verwaltet die Route zum Ursprungsserver",
       "externalIngressDesc": "TLS terminiert an Ihrem Reverse-Proxy (Cloudflare Tunnel, Nginx Proxy Manager oder ein Load-Balancer). Die Domain muss nicht auf diesen Server zeigen, und OpenShip stellt kein Zertifikat aus."
     },
     "dns": {

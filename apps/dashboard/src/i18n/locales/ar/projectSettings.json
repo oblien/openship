@@ -1028,6 +1028,13 @@
       "servesPathHint": "تتم خدمة الطلبات الموجهة إلى هذا النطاق من هذا المسار في مخرجات البناء.",
       "servesPathRedeploy": "تسري المسارات الجديدة عند النشر التالي.",
       "externalIngress": "دخول وTLS خارجي",
+      "operatorOrigin": "سأتولى إدارة المسار إلى الخادم الأصلي",
+      "operatorOriginHint": "سيترك OpenShip إعدادات الوكيل الحالية كما هي. ستتولى أنت صيانة المسار إلى خدمتك.",
+      "operatorOriginSaved": "أنت الآن تدير المسار إلى الخادم الأصلي للنطاق {hostname}.",
+      "openshipOriginSaved": "سيتولى OpenShip إدارة هذا المسار. اختر «إعادة محاولة التوجيه» لتطبيقه الآن.",
+      "operatorRoutes": "مسارات الخادم الأصلي التي تديرها",
+      "openshipRoutes": "يدير OpenShip باقي المسارات إلى الخادم الأصلي.",
+      "openshipRoute": "يدير OpenShip المسار إلى الخادم الأصلي",
       "externalIngressDesc": "ينتهي TLS عند البروكسي العكسي (Cloudflare Tunnel أو Nginx Proxy Manager أو موازن التحميل). لا يلزم أن يشير النطاق إلى هذا الخادم، ولن يصدر OpenShip شهادة.",
       "noWww": "هذا النطاق موجود بالفعل في هذا المشروع."
     },

@@ -24,8 +24,7 @@ import { withDeploymentRuntime, type DeploymentMeta } from "../../lib/deployment
 import { findActiveDeployment } from "../../lib/active-deployment";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { assertProjectStorageEmpty } from "../../lib/project-storage-guard";
-import { assertRouteProtectionTarget } from "../../lib/route-protection";
-import { assertProjectEdgePagesTarget } from "./project-routing-capabilities";
+import { assertProjectRoutingTarget } from "./project-routing-capabilities";
 import { fleetAdmin } from "../system/managed-network.operations";
 import {
   authorizeMember,
@@ -133,8 +132,7 @@ export function createProjectClusterOperations(
         assertResourceInOrg(project, "Project", ctx.organizationId, id);
         if (!input.clusterId || (project.clusterId && project.clusterId !== input.clusterId))
           await assertProjectClusterAccess(ctx.organizationId, project.clusterId);
-        if (input.clusterId) await assertRouteProtectionTarget(project, "cluster");
-        if (input.clusterId) assertProjectEdgePagesTarget(project, "cluster");
+        if (input.clusterId) await assertProjectRoutingTarget(project, "cluster");
         if (
           input.clusterId !== project.clusterId &&
           (await repos.clusterDatabase.list(ctx.organizationId, id)).some(

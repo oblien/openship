@@ -1,7 +1,6 @@
 import { assertServiceRedirects } from "../../lib/service-redirects";
 import { nativeJobsEnabled } from "../../native/execution-policy";
-import { assertRouteProtectionTarget } from "../../lib/route-protection";
-import { assertProjectEdgePagesTarget } from "../projects/project-routing-capabilities";
+import { assertProjectRoutingTarget } from "../projects/project-routing-capabilities";
 /**
  * Build service — build session LIFECYCLE + config/snapshot helpers.
  *
@@ -1253,8 +1252,7 @@ export async function resolveSnapshotTarget(
     if (!managed || project.serverId || project.workspaceId || project.clusterId || override?.serverId ||
         (override?.deployTarget && override.deployTarget !== managed))
       throw new AppError("This project is bound to a different deployment destination.", 409, "MANAGED_RELEASE_TARGET");
-    await assertRouteProtectionTarget(project, managed);
-    assertProjectEdgePagesTarget(project, managed);
+    await assertProjectRoutingTarget(project, managed);
     return { deployTarget: managed };
   }
   const activeMeta = project.activeDeploymentId
@@ -1275,8 +1273,7 @@ export async function resolveSnapshotTarget(
   else if (activeMeta?.deployTarget) deployTarget = activeMeta.deployTarget === "cluster" ? "local" : activeMeta.deployTarget;
   else if (activeMeta?.serverId) deployTarget = "server";
 
-  await assertRouteProtectionTarget(project, deployTarget);
-  assertProjectEdgePagesTarget(project, deployTarget);
+  await assertProjectRoutingTarget(project, deployTarget);
 
   if (project.clusterId && override?.deployTarget && override.deployTarget !== "cluster")
     throw new AppError("Change this project's cluster target in Topology before deploying to a different target.", 409, "CLUSTER_TARGET_CONFLICT");

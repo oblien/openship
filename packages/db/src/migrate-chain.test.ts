@@ -301,6 +301,36 @@ describe("migration chain applies to an existing, populated database", () => {
     }
   });
 
+  test("keeps existing local routes managed when upgrading from unified routing", async () => {
+    const cutoff = journal.entries.findIndex(entry => entry.tag === "0266_operator_managed_origin");
+    expect(journal.entries[cutoff - 1]?.tag).toBe("0265_reconcile_provider_preview");
+    const previous = migrationsPrefix(cutoff);
+    const { client, db } = await freshDb();
+    try {
+      await migrate(db, { migrationsFolder: previous });
+      await client.exec(`
+        INSERT INTO organization (id, name) VALUES ('org', 'Existing organization');
+        INSERT INTO project_app (id, organization_id, name, slug) VALUES ('app', 'org', 'Site', 'site');
+        INSERT INTO project (id, organization_id, app_id, name, slug) VALUES ('p', 'org', 'app', 'Site', 'site');
+        INSERT INTO domain (id, project_id, hostname, external_ingress) VALUES
+          ('a', 'p', 'site.example.com', false), ('b', 'p', 'tunnel.example.com', true);
+      `);
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      expect((await client.query("SELECT external_ingress, operator_managed_origin FROM domain WHERE project_id = 'p' ORDER BY id")).rows)
+        .toEqual([
+          { external_ingress: false, operator_managed_origin: false },
+          { external_ingress: true, operator_managed_origin: false },
+        ]);
+      await client.exec("UPDATE domain SET operator_managed_origin = true WHERE id = 'b'");
+      await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      expect((await client.query("SELECT operator_managed_origin FROM domain WHERE id = 'b'")).rows)
+        .toEqual([{ operator_managed_origin: true }]);
+    } finally {
+      await client.close();
+      rmSync(previous, { recursive: true, force: true });
+    }
+  });
+
   test("consolidates saved images into icon_url and preserves explicit icons and resets on retry", async () => {
     const cutoff = journal.entries.findIndex((entry) => entry.tag === "0232_project_icon_cleanup");
     expect(journal.entries[cutoff - 1]?.tag).toBe("0231_project_icon_url");

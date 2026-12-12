@@ -141,6 +141,7 @@ export const domainDependencies: DomainDependencies = {
       const result = await service.addDomain(ctx, { ...input, projectId: id });
       record(ctx, result.domain.id, "domain.added", {
         projectId: result.domain.projectId, hostname: result.domain.hostname, isPrimary: result.domain.isPrimary,
+        operatorManagedOrigin: result.domain.operatorManagedOrigin,
       });
       return result;
     },

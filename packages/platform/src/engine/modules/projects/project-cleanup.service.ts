@@ -855,15 +855,17 @@ export async function collectProjectManifest(
   // ── Domain routes (project-level) ──────────────────────────────────
   const domains = await repos.domain.listByProject(project.id);
   for (const d of domains) {
-    pushRoute(d.hostname, `route ${d.hostname}`);
+    if (!d.operatorManagedOrigin) pushRoute(d.hostname, `route ${d.hostname}`);
   }
 
   // ── Service-route fallback ─────────────────────────────────────────
   // Deployed routes normally have domain rows and were added above. Derive the
   // configured routes as a legacy/crash fallback, then feed them through the
   // same hostname set so one vhost is never deleted twice.
+  const domainByHostname = new Map(domains.map((d) => [d.hostname.toLowerCase(), d]));
   for (const svc of services) {
     const routes = buildServiceRouteDomains({
+      domainByHostname,
       project,
       service: svc,
       runtimeName: "bare",
