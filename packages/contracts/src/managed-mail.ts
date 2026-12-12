@@ -136,6 +136,8 @@ export interface ManagedMailSummary {
   hasBillingAccount?: boolean;
   sendingConfigured?: boolean;
   sendingAllowance?: number;
+  /** The sender entitlement can differ from the mailbox domain allowance. */
+  sendingDomainLimit?: number;
   pendingPlan?: PaidMailPlan;
   pendingProduct?: MailProduct;
   product?: MailProduct;
@@ -191,6 +193,25 @@ export const InboxDnsInput = Type.Object({
 export type InboxDnsRequest = Static<typeof InboxDnsInput>;
 
 export type SendingDomainRequest = Static<typeof SendingDomainInput>;
+export const MailboxSmtpPasswordInput = Type.Object({
+  label: Type.String({ minLength: 1, maxLength: 100, pattern: "^[^\\u0000-\\u001f\\u007f]+$" }),
+}, { additionalProperties: false });
+
+export interface MailboxSmtpSettings {
+  host: string;
+  port: number;
+  security: "STARTTLS required";
+  username: string;
+  from: string;
+}
+
+export interface MailboxSmtpPasswords {
+  mailboxLogin?: MailboxSmtpSettings;
+  settings: MailboxSmtpSettings;
+  unavailable: "mail-server" | "verify-domain" | "inactive" | null;
+  passwords: Array<{ id: string; label: string }>;
+}
+
 export const MailRelayKeyInput = Type.Object({
   installation: Type.String({ pattern: "^[a-f0-9]{64}$" }),
   installedId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),

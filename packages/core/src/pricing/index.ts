@@ -616,6 +616,19 @@ export function pricingUi(locale: PricingLocale = "en") {
 export const ANNUAL_ENABLED = PRICING.annual.enabled;
 /** Months waived on an annual term, for the "N months free" badge. */
 export const ANNUAL_MONTHS_FREE = PRICING.annual.monthsFree;
+/**
+ * Whole-percent saving of an annual term against twelve monthly payments, for
+ * the "Save N%" badge. Null when either price is missing or the year is not
+ * cheaper, so callers show no badge instead of "Save 0%".
+ */
+export function annualSavingsPercent(
+  monthlyCents: number | null | undefined,
+  annualCents: number | null | undefined,
+): number | null {
+  if (!monthlyCents || !annualCents || monthlyCents <= 0 || annualCents <= 0) return null;
+  const percent = Math.round((1 - annualCents / (monthlyCents * 12)) * 100);
+  return percent > 0 ? percent : null;
+}
 /** Suffix of the managed free domain, e.g. `.opsh.io`. */
 export const FREE_DOMAIN_SUFFIX = PRICING.freeDomainSuffix;
 

@@ -53,6 +53,7 @@ COPY apps/api/assets/geoip/GeoLite2-Country.mmdb /usr/share/GeoIP/GeoLite2-Count
 # management API, and the dynamic sites-enabled include. No runtime sed.
 COPY apps/edge/nginx.conf /usr/local/openresty/nginx/conf/nginx.conf
 COPY apps/edge/real-ip-default.inc /usr/local/openresty/nginx/conf/real-ip-default.inc
+COPY apps/edge/setup-ipv6.sh /usr/local/openresty/nginx/conf/setup-ipv6.sh
 COPY apps/edge/entrypoint.sh /usr/local/bin/openship-edge-entrypoint
 
 # Create the shared-volume mount points so a first boot (before the api writes

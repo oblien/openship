@@ -137,6 +137,9 @@
     "monthly": "按月",
     "annual": "按年",
     "billedAnnually": "按年计费",
+    "saveAnnual": "省 {percent}%",
+    "saveAnnualUpTo": "最多省 {percent}%",
+    "perMonthBilledYearly": "每月 {price}，按年付费",
     "annualTotal": "每年一次性收取 {price}，可随时取消续订"
   },
   "topups": {
@@ -346,6 +349,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "免费邮箱",
+    "recipientsPerMonth": "每月 {count} 位收件人",
+    "mailboxOne": "{count} 个邮箱",
+    "mailboxesMany": "{count} 个邮箱",
+    "mailDomainOne": "{count} 个邮件域名",
+    "mailDomainsMany": "{count} 个邮件域名",
     "concurrentBuilds": "并发构建",
     "title": "了解 Cloud 用量",
     "credits": "Cloud 积分",
@@ -740,6 +749,8 @@
     },
     "extras": "月付服务器包含托管互联网流量；请在账单页面查看额度。备份使用已配置的目标。保障结束后，保留的存储会持续计费，直到删除。",
     "paidThrough": "已付款至 {date}",
+    "renewalPending": "等待续订",
+    "renewalGrace": "在续订宽限期结束前，你仍可部署到此服务器。宽限期将于 {date} 结束。",
     "recovery": "请检查续订或付款以恢复计算访问。",
     "storageDue": "保留存储待付款金额：{amount}",
     "details": "用量、流量和存储条款",

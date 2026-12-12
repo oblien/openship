@@ -137,6 +137,9 @@
     "monthly": "Mensual",
     "annual": "Anual",
     "billedAnnually": "Facturación anual",
+    "saveAnnual": "Ahorra un {percent} %",
+    "saveAnnualUpTo": "Ahorra hasta un {percent} %",
+    "perMonthBilledYearly": "{price}/mes, facturado anualmente",
     "annualTotal": "{price} facturados al año; cancela la renovación cuando quieras"
   },
   "topups": {
@@ -346,6 +349,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "Correo gratis",
+    "recipientsPerMonth": "{count} destinatarios/mes",
+    "mailboxOne": "{count} buzón",
+    "mailboxesMany": "{count} buzones",
+    "mailDomainOne": "{count} dominio de correo",
+    "mailDomainsMany": "{count} dominios de correo",
     "concurrentBuilds": "Compilaciones simultáneas",
     "title": "Cómo funciona el uso de Cloud",
     "credits": "Créditos Cloud",
@@ -740,6 +749,8 @@
     },
     "extras": "Los servidores mensuales incluyen tráfico de Internet gestionado; consulta tu cuota en Facturación. Las copias de seguridad usan su destino configurado. Al terminar la cobertura, el almacenamiento retenido se factura hasta eliminarlo.",
     "paidThrough": "Pagado hasta {date}",
+    "renewalPending": "Renovación pendiente",
+    "renewalGrace": "Puedes desplegar en este servidor durante el período de gracia, que termina el {date}.",
     "recovery": "Revisa la renovación o el pago para recuperar el acceso al cómputo.",
     "storageDue": "Saldo de almacenamiento retenido: {amount}",
     "details": "Uso, tráfico y condiciones de almacenamiento",

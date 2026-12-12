@@ -26,6 +26,7 @@ import {
   pricingUi,
   activeCampaign,
   effectiveMonthlyPrice,
+  annualSavingsPercent,
   type PlanTierId,
   type PricingLocale,
 } from "./index";
@@ -875,3 +876,24 @@ describe("locale coverage matches the dashboard", () => {
 // Type-level guard: PricingLocale must stay assignable from the file list.
 const _localeCheck: PricingLocale = "en";
 void _localeCheck;
+
+describe("annualSavingsPercent", () => {
+  it("rounds the saving of a year against twelve months", () => {
+    expect(annualSavingsPercent(1200, 12000)).toBe(17);
+    expect(annualSavingsPercent(1000, 9000)).toBe(25);
+  });
+
+  it("covers every published plan with an annual price", () => {
+    for (const plan of PRICING.plans) {
+      const { monthly, annual } = plan.price;
+      if (monthly && annual) expect(annualSavingsPercent(monthly, annual)).toBeGreaterThan(0);
+    }
+  });
+
+  it("returns null when there is no saving to show", () => {
+    expect(annualSavingsPercent(1200, 14400)).toBeNull();
+    expect(annualSavingsPercent(1200, null)).toBeNull();
+    expect(annualSavingsPercent(null, 12000)).toBeNull();
+    expect(annualSavingsPercent(0, 0)).toBeNull();
+  });
+});

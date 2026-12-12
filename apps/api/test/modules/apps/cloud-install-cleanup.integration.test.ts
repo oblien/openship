@@ -34,6 +34,7 @@ vi.mock("@repo/platform/engine/lib/openship-cloud", () => {
 vi.mock("@repo/platform/engine/modules/billing/billing-oblien-quota", async (original) => ({
   ...(await original<object>()),
   assertCloudCanSpend: async () => {},
+  assertCloudCanDeploy: async () => {},
   syncOblienEntitlement: async (organizationId: string, options: { workspaceId: string }) => {
     const { repos } = await import("@repo/db");
     const { planLimits, resolvePlan } = await import("@repo/core");

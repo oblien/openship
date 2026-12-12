@@ -1,16 +1,122 @@
 ---
-title: MCP
-description: Let AI clients like Claude drive your Openship instance as tools, over the Model Context Protocol.
+title: Deploy with Claude Code, Cursor or Codex (MCP)
+description: Let Claude Code, Cursor, Codex or any MCP client deploy, debug and roll back apps on your own server through OpenShip's built-in MCP server, with scoped permissions instead of SSH access.
 ---
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
+To let Claude Code, Cursor or Codex deploy your app to your own server, connect the agent to OpenShip's
+built-in **MCP server**. The agent can then deploy a Git repository or a local folder, follow the build,
+read logs, set environment variables, add a domain and roll back to an earlier release. The app can run on
+your own server, connected to OpenShip over SSH, or on OpenShip Cloud.
+
+You decide what the agent may do. When it connects, you approve access in the browser: **read-only or full
+control**, for **all resources or only specific projects, servers and repositories**. OpenShip re-checks
+that permission on every call, so the agent can never do more than you approved.
+
+## Quick start
+
+There's no separate MCP package to install or run. The MCP server is part of OpenShip:
+
+| Where OpenShip runs | MCP endpoint |
+|---|---|
+| OpenShip Cloud | `https://api.openship.io/api/mcp` |
+| Self-hosted or Desktop | `https://<your-host>/api/mcp` (shown under **Settings → MCP**) |
+
+**Claude Code** (plugin with workflow guidance and a setup check; connects to OpenShip Cloud):
+
+```bash
+claude plugin marketplace add oblien/openship
+claude plugin install openship@openship
+```
+
+Or connect a self-hosted instance directly:
+
+```bash
+claude mcp add --transport http openship https://<your-host>/api/mcp
+```
+
+**Cursor**: add the endpoint to `~/.cursor/mcp.json`, then restart Cursor. It opens the browser to authorize.
+
+```json
+{
+  "mcpServers": {
+    "openship": { "url": "https://<your-host>/api/mcp" }
+  }
+}
+```
+
+**Codex**:
+
+```bash
+codex plugin marketplace add oblien/openship
+codex plugin add openship@openship
+```
+
+Then approve the connection in the browser (in Claude Code, run `/mcp`). VS Code, Claude Desktop,
+Windsurf and Zed are covered under [Connect a client](#connect-a-client), and **Settings → MCP** shows the
+exact snippet for each client.
+
+## What the agent can do
+
+Each MCP tool maps onto an OpenShip REST API route and goes through the same permission checks. The
+[tool catalog](/docs/api/mcp-tools) lists all of them; `tools/list` returns the ones your credential can use.
+
+| Task | Tools (examples) | Permission needed |
+|---|---|---|
+| Deploy a GitHub repository | Guided flow `deploy-from-git`, `post_deployments` | Deployment write |
+| Deploy a local folder | Guided flow `deploy-a-folder` | Project and deployment write |
+| Follow a build and read logs | `get_deployments_by_id`, `get_deployments_by_id_logs` | Read |
+| Set environment variables | `patch_projects_by_id_env` | Project write |
+| Add a domain | `post_domains` | Domain write |
+| Redeploy or roll back | `post_deployments_by_id_redeploy`, `post_deployments_by_id_rollback` | Deployment write / admin |
+| Install a catalog app (WordPress, mail and more) | Guided flow `install-catalog-app`, `post_apps` | Project write |
+| Back up and restore | Guided flow `backup-and-restore` | Project and backup destination permissions |
+| Run k3s or Docker Swarm workloads (self-hosted) | Guided flow `cluster-and-scale` | Project write |
+
+Try asking your agent:
+
+- "Deploy this repository with OpenShip."
+- "Investigate my failed OpenShip deployments."
+- "Roll back the last deployment of my API and show me the logs."
+
+## MCP or SSH access?
+
+You can also give an agent SSH access and let it run commands on the server. Both approaches work. They
+differ in what the agent can touch and what you get afterwards.
+
+| | Agent with SSH access | Agent with the OpenShip MCP server |
+|---|---|---|
+| What the agent can touch | Everything the SSH user can | Only the projects, servers and repositories you approved |
+| Read-only option | Depends on how you configure the server | Yes, chosen in the browser when it connects |
+| Deploy history and rollback | Whatever scripts you build | Built in: every deployment is recorded, and retained releases can be restored |
+| Logs, domains and HTTPS | Run and configure by hand | Tools for each |
+| Revoking access | Remove the key from the server | **Disconnect** under **Settings → MCP → Connected clients** |
+| Shell commands | Always | Only with server admin permission (`post_system_servers_by_id_exec`) |
+
+OpenShip itself connects to your servers over SSH (see [custom servers](/docs/guides/custom-servers)).
+With MCP, the agent works through OpenShip's scoped tools and doesn't need the SSH credentials.
+
+## Limits
+
+- **Rollback** restores a retained release image and its configuration. It doesn't reverse database writes or
+  restore volumes; use [backups](/docs/guides/backups-restore) for data. How many releases stay restorable
+  depends on your retention settings ([rollback and redeploy](/docs/guides/rollback-redeploy)).
+- **Hosted agents** (for example a Codex cloud task) can reach only an endpoint that is reachable from where they
+  run. A `localhost` or private-network instance won't work for them; OpenShip Cloud or a public hostname will.
+- **Self-hosted only:** cluster tools (k3s and Docker Swarm) and some server tools aren't available on the
+  OpenShip Cloud controller.
+- **Accepted isn't finished:** a deploy call may only start the work. The agent should follow the returned
+  deployment ID until it reports a final state.
+
+## How it works
+
 **MCP (Model Context Protocol)** is a standard way for AI clients — Claude, Cursor, VS Code Copilot, and
-others — to call an app's features as *tools*. Point one of those clients at Openship and it can list your
+others — to call an app's features as *tools*. Point one of those clients at OpenShip and it can list your
 projects, kick off deployments, check logs, add domains, and more — using the exact same permissions you'd
 have yourself.
 
-The important part: it's not a second, looser door into Openship. **Every tool call re-runs the full auth
+The important part: it's not a second, looser door into OpenShip. **Every tool call re-runs the full auth
 and permission stack**, so an agent can only ever see and do what its credential is allowed to — nothing more.
 
 <Callout title="Where this lives in the dashboard">
@@ -21,7 +127,7 @@ of clients you've already connected.
 
 ## The endpoint
 
-There's one endpoint, and it's the same on self-hosted and Openship Cloud:
+There's one endpoint, and it's the same on self-hosted and OpenShip Cloud:
 
 ```
 POST /api/mcp
@@ -39,9 +145,9 @@ You rarely type this URL by hand. **Settings → MCP** shows it pre-filled and g
 
 ### Codex and Claude Code plugins
 
-The [Openship plugin](https://github.com/oblien/openship/tree/main/plugins/openship)
+The [OpenShip plugin](https://github.com/oblien/openship/tree/main/plugins/openship)
 packages the MCP connection with workflow guidance and a setup check. Install from any directory;
-the client downloads the plugin without a manual clone or Openship build.
+the client downloads the plugin without a manual clone or OpenShip build.
 
 For Codex:
 
@@ -50,7 +156,7 @@ codex plugin marketplace add oblien/openship
 codex plugin add openship@openship
 ```
 
-Codex clients with a plugin installation UI can also install **Openship** from the registered
+Codex clients with a plugin installation UI can also install **OpenShip** from the registered
 marketplace through that UI.
 
 For Claude Code:
@@ -62,7 +168,7 @@ claude plugin install openship@openship
 
 Restart the client, complete browser authorization (use `/mcp` in Claude Code), and run the
 plugin's setup skill to verify access. Each user connects their own account. The package defaults
-to Openship Cloud. For desktop or self-hosted Openship, customize the endpoint copied from
+to OpenShip Cloud. For desktop or self-hosted OpenShip, customize the endpoint copied from
 **Settings → MCP** in the package's `mcp.json` (Codex) or `.mcp.json` (Claude Code), then install
 from a local marketplace. The plugin README covers branch previews and refreshing customized
 packages. Repository distribution is separate from a public plugin directory listing.
@@ -75,7 +181,7 @@ There are two ways to authenticate, and most clients pick one for you. Use the t
 
 <Tab value="OAuth (recommended)">
 
-Openship is a standards-compliant **OAuth 2.1** MCP server, so capable clients need nothing but the URL.
+OpenShip is a standards-compliant **OAuth 2.1** MCP server, so capable clients need nothing but the URL.
 
 <Steps>
 
@@ -126,13 +232,13 @@ token](/docs/api/tokens). The client can never exceed what you granted, or what 
 
 <Callout title="Codex: local surfaces share one config; hosted tasks don't" type="warn">
 The Codex **CLI, desktop app, and IDE extension** all read the same local MCP configuration, so adding
-Openship once covers all three. Restart any of them that were already running — they read the config at
+OpenShip once covers all three. Restart any of them that were already running — they read the config at
 startup.
 
 A **hosted** Codex task is a different environment. It doesn't inherit your machine's MCP config, and it can
 only reach `https://<your-host>/api/mcp` if that environment has network access to your instance. For a
-private or LAN-only self-hosted Openship, it won't — the endpoint has to be reachable from wherever the agent
-actually runs. Openship Cloud, or a self-hosted instance on a public hostname, is reachable; a
+private or LAN-only self-hosted OpenShip, it won't — the endpoint has to be reachable from wherever the agent
+actually runs. OpenShip Cloud, or a self-hosted instance on a public hostname, is reachable; a
 `localhost`/private-network endpoint is not. See [remote access](/docs/getting-started/installation) for
 exposing an instance deliberately.
 </Callout>
@@ -199,7 +305,7 @@ membership comes back `404`, just as it would in the dashboard. See [Isolation](
 ## Which tools map to which API
 
 To see your **workspace ID**, ask the agent to call `get_permissions_workspaces` with no arguments.
-Openship calls it `organizationId` in the API. The result lists workspace names and IDs, including empty
+OpenShip calls it `organizationId` in the API. The result lists workspace names and IDs, including empty
 workspaces, and identifies the current workspace and any credential binding.
 
 When installing an app or deploying Compose, pass the chosen `organizationId` alongside `body` on each
@@ -219,7 +325,7 @@ exact set your token can use.
 Not every route is a tool: a route becomes one only when it **opts in**, so the set is a curated slice of the
 API rather than the whole surface. Each exposed tool also carries explicit `readOnlyHint`,
 `destructiveHint`, and `openWorldHint` values. These tell a client whether the tool only reads,
-may perform destructive changes, and may interact with systems outside Openship.
+may perform destructive changes, and may interact with systems outside OpenShip.
 
 | Tool name (examples) | REST route | Reference |
 |---|---|---|
@@ -237,7 +343,7 @@ may perform destructive changes, and may interact with systems outside Openship.
 | `get_system_servers_destinations` | `/api/system/servers/destinations` | [Desktop folder → Cloud](/docs/api/mcp#deploy-a-desktop-folder-on-cloud) |
 | `get_jobs`, `post_jobs_by_key_run` | `/api/jobs` | [Jobs guide](/docs/guides/jobs) |
 | `get_apps_catalog`, `post_apps` | `/api/apps` | [App catalog](/docs/api/apps) |
-| `get_updates`, `post_updates_scan` | `/api/updates` | [Updating Openship](/docs/guides/updating) |
+| `get_updates`, `post_updates_scan` | `/api/updates` | [Updating OpenShip](/docs/guides/updating) |
 
 <Callout title="Credentials and auth are never exposed" type="info">
 The `tokens`, `auth`, and `mcp` modules are hard-blocked from ever becoming tools — a full-access MCP token
