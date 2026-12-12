@@ -32,6 +32,7 @@
   "managedConnector": "Managed server connector",
   "autoDomains": "Connect new custom domains",
   "autoDomainsHint": "New custom domains on this server use this tunnel. Existing domains stay unchanged.",
+  "tunnelDnsCredential": "Tunnel DNS uses the Cloudflare credential saved with {name}, even if you select another DNS connection for this domain.",
   "autoEnabled": "New custom domains use this tunnel.",
   "autoDisabled": "Connect existing domains from their project’s domain settings.",
   "defaultProtected": "New domains require the selected Access policy.",

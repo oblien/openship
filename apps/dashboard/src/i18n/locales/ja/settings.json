@@ -816,13 +816,20 @@
       "enabled": "有効",
       "disabled": "無効",
       "edit": "編集",
-      "updated": "チャネルを更新しました"
+      "updated": "チャネルを更新しました",
+      "connectX": "X を接続",
+      "reconnectX": "X を再接続",
+      "xConnected": "X アカウントを接続しました。テストを送信して配信を確認してください。",
+      "xCancelled": "X の接続をキャンセルしました",
+      "xExpired": "X の接続の有効期限が切れました。もう一度お試しください。",
+      "xFailed": "X の接続に失敗しました。もう一度お試しください。"
     },
     "describe": {
       "slackWebhook": "Slack Webhook",
       "discordWebhook": "Discord Webhook",
       "msteamsWebhook": "Microsoft Teams Webhook",
-      "inApp": "ダッシュボードのベルアイコン"
+      "inApp": "ダッシュボードのベルアイコン",
+      "xNotConnected": "X アカウント未接続"
     },
     "kinds": {
       "email": "メール",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "アプリ内"
+      "in_app": "アプリ内",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "ラベル（例: オンコール用メール）",
@@ -842,6 +850,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "@BotFather で取得したボットトークン",
       "telegramChatPlaceholder": "チャットID（例: -1001234567890）",
+      "telegramTopicPlaceholder": "任意: フォーラムのトピックID（例: 42）",
       "telegramHint": "@BotFather でボットを作成し、返信を許可するためにボットにメッセージを送る（またはグループに追加する）必要があります。",
       "adding": "追加中…",
       "addChannel": "チャンネルを追加",
@@ -852,7 +861,8 @@
         "address": "メールアドレス",
         "url": "Webhook の URL",
         "botToken": "ボットトークン",
-        "chatId": "チャットID"
+        "chatId": "チャットID",
+        "topicId": "トピックID"
       },
       "saving": "保存中…",
       "editHint": "認証情報を空欄にすると保存済みのシークレットを保持します。送信先の変更後は再テストが必要です。",
@@ -860,7 +870,8 @@
       "secretHint": "Webhookの署名を検証するため、このシークレットを今コピーしてください。表示されるのは一度だけです。",
       "noEmailTransport": "このインスタンスにはメールサーバーが設定されていないため、メール通知は送信されません。",
       "setUpSmtp": "SMTP を設定 →",
-      "otherAddress": "その他のアドレス…"
+      "otherAddress": "その他のアドレス…",
+      "xHint": "X への投稿は公開されます。チャネルを保存してから X アカウントを接続してください。投稿されるのは見出し、プロジェクト名、リンクのみで、エラーの詳細やログは投稿されません。"
     },
     "subscriptions": {
       "title": "通知を受け取る対象",
@@ -1611,7 +1622,24 @@
       "verifyFailed": "プロバイダーが認証情報を拒否しました"
     },
     "providers": {
+      "gitea": {
+        "summary": "Gitea インスタンスのリポジトリをデプロイします。",
+        "createToken": "Gitea でトークンを作成",
+        "selector": {
+          "label": "Gitea の URL"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "アクセストークン",
+            "help": "read:user と read:repository を選択してください。プッシュ時のデプロイには write:repository とリポジトリの管理者権限も必要です。"
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab の URL",
+          "help": "GitLab.com を使う場合は空欄にします。"
+        },
         "fields": {
           "apiToken": {
             "label": "アクセストークン",

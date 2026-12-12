@@ -79,6 +79,7 @@ const connectionFields = {
     ]),
   ),
   sshPassword: Type.Optional(nullableString),
+  sshHostFingerprint: Type.Optional(Type.String({ pattern: "^SHA256:[A-Za-z0-9+/]{43}$" })),
   sshKeyPath: Type.Optional(nullableString),
   sshPrivateKey: Type.Optional(nullableString),
   sshKeyPassphrase: Type.Optional(nullableString),

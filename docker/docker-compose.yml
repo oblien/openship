@@ -214,6 +214,13 @@ services:
       api:
         condition: service_healthy
 
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/login',{redirect:'manual'}).then(async r=>{await r.arrayBuffer();process.exit(r.status===200?0:1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+
   # ─── Edge (OpenResty on :80/:443) ─────────────────────
   # The routing/TLS edge as a CONTAINER (not bare host OpenResty). Host
   # networking so it binds host :80/:443 directly and reaches deployed app

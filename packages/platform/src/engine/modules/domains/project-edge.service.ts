@@ -1,18 +1,31 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { repos } from "@repo/db";
-import { safeErrorMessage } from "@repo/core";
+import { repos, type Deployment, type Domain, type Project } from "@repo/db";
+import { isLoopbackHost, mapConcurrent, safeErrorMessage, type DeployTarget } from "@repo/core";
+import { isIP } from "node:net";
 import {
   COMPONENT_INSTALLERS,
+  type CommandExecutor,
   ensureEdge,
   ourEdgeContainerRunning,
   recoverInterruptedTakeover,
+  scanRunningOpenshipEdge,
   type PromptPayload,
   type PromptUserFn,
   type SystemLog,
 } from "@repo/adapters";
 import type { ExecutionContext } from "../../../context";
+import { isArtifactRef, usableRef } from "../../lib/container-ref";
+import { pickProjectPortOwner } from "../../lib/project-service-upstream";
+import { planEnabledServiceRoutes } from "../../lib/routing-domains";
+import { resolveRouteRedirect } from "../../lib/domain-redirect";
+import { resolveRouteStrategy } from "../../lib/upstream-url";
 import { findActiveDeployment } from "../../lib/active-deployment";
-import { withDeploymentPlatform } from "../../lib/deployment-runtime";
+import {
+  withDeploymentRuntime,
+  usesManagedRouting,
+  withDeploymentPlatform,
+} from "../../lib/deployment-runtime";
+import { platform } from "../../lib/platform-config";
 import { ensureEdgeChallengeReady } from "../../lib/edge-challenge";
 import { repairEdgeVhosts } from "../../lib/edge-vhost-repair";
 import { pinnedEdgeImage, withPinnedEdgeImage } from "../../lib/edge-image";
@@ -29,36 +42,135 @@ import { applyProjectRouting } from "./routing-apply.service";
 import { reapplyProjectLiveRoutes } from "./project-route.service";
 import { reuseServerCertForDomain, verifyDomain } from "./domain.service";
 
+interface ProjectEdgeTarget {
+  project: Project;
+  deployment: Deployment;
+  deployTarget: Exclude<DeployTarget, "cloud">;
+  serverId: string;
+  isLocal: boolean;
+}
+
 /** Resolve the serving box from the active deployment, including desktop → SSH. */
 export async function resolveProjectServer(
   projectId: string,
   organizationId: string,
-): Promise<
-  | {
-      project: NonNullable<Awaited<ReturnType<typeof repos.project.findById>>>;
-      serverId: string;
-      isLocal: boolean;
-    }
-  | { error: string; status: 400 | 404; managed?: "cloud" }
-> {
-  const project = await repos.project.findById(projectId);
+) {
+  return resolveProjectEdgeTarget(await repos.project.findById(projectId), organizationId);
+}
+
+async function resolveProjectEdgeTarget(
+  project: Project | null | undefined,
+  organizationId: string,
+): Promise<ProjectEdgeTarget | { error: string; status: 400 | 404; managed?: "cloud" }> {
   if (!project || project.organizationId !== organizationId)
     return { error: "Project not found", status: 404 };
-  let { deployTarget, serverId } = await resolveProjectLiveDeployTarget(project);
+  if (!project.activeDeploymentId)
+    return { error: "Deploy the project before setting up its edge", status: 400 };
+  const deployment = await findActiveDeployment(project);
+  if (!deployment) return { error: "The active deployment no longer exists", status: 400 };
+  let { deployTarget, serverId } = await resolveProjectLiveDeployTarget(project, deployment);
   if (deployTarget === "cloud")
     return {
       error: "Cloud projects manage routing at the edge automatically",
       status: 400,
       managed: "cloud",
     };
-  if (!project.activeDeploymentId)
-    return { error: "Deploy the project before setting up its edge", status: 400 };
   if (!serverId && deployTarget === "local")
     serverId = (await findLocalServer().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/project-edge.service"); return null; }))?.id ?? null;
-  if (!serverId) return { error: "Project is not deployed to a server", status: 400 };
+  if (!serverId || !deployTarget) return { error: "Project is not deployed to a server", status: 400 };
   const server = await repos.server.getInOrganization(serverId, organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/project-edge.service"); return null; });
   if (!server) return { error: "Project deployment server was not found", status: 400 };
-  return { project, serverId, isLocal: Boolean(server.isLocal) };
+  return { project, deployment, deployTarget, serverId, isLocal: Boolean(server.isLocal) };
+}
+
+/**
+ * Report proven address drift on direct bridge-IP routes. The supported retry
+ * operation owns every write, including route locking and TLS preservation.
+ */
+export async function staleProjectEdgeUpstreams(
+  target: ProjectEdgeTarget,
+  executor: CommandExecutor,
+  edgeContainer: string,
+): Promise<string[]> {
+  const { project, deployment, deployTarget } = target;
+  if (resolveRouteStrategy(project.routeStrategy) !== "container-ip") return [];
+  if (deployTarget !== "server" && deployTarget !== "local") return [];
+  const managedRouting = usesManagedRouting(platform().target, deployTarget);
+
+  const [domains, defs, rows] = await Promise.all([
+    repos.domain.listByProject(project.id),
+    repos.service.listByProject(project.id),
+    repos.service.listByDeployment(deployment.id),
+  ]);
+  const topologyHosts = new Set(project.compositeRoutes?.map((route) => route.hostname.toLowerCase()));
+  const domainByHostname = new Map(domains.map((domain) => [domain.hostname.toLowerCase(), domain]));
+  const rowByService = new Map(rows.map((row) => [row.serviceId, row]));
+
+  const candidates: { hostname: string; containerId: string; containerPort: number }[] = [];
+  const addCandidate = (domain: Domain, ref: string | null | undefined, containerPort: number | undefined) => {
+    const hostname = domain.hostname.toLowerCase();
+    const containerId = usableRef(ref);
+    if (containerId && containerPort && !isArtifactRef(containerId) && !topologyHosts.has(hostname) && !domain.targetPath) {
+      candidates.push({ hostname, containerId, containerPort });
+    }
+  };
+
+  const plans = planEnabledServiceRoutes(defs, {
+    project, runtimeName: "docker", usesManagedRouting: managedRouting, domainByHostname,
+  });
+  const serviceHostnames = plans.map(({ route }) => route.hostname);
+  for (const { service, route } of plans) {
+    const domain = domainByHostname.get(route.hostname.toLowerCase());
+    if (!domain || domain.serviceId !== service.id || resolveRouteRedirect(route, serviceHostnames)) continue;
+    const row = rowByService.get(service.id);
+    if (row && !isArtifactRef(row.imageRef)) addCandidate(domain, row.containerId, route.targetPort);
+  }
+
+  const projectDomains = domains.filter((domain) => !domain.serviceId);
+  const projectHostnames = projectDomains.map((domain) => domain.hostname);
+  for (const domain of projectDomains) {
+    const port = domain.targetPort ?? (defs.length ? null : project.port);
+    if (!port || resolveRouteRedirect(domain, projectHostnames)) continue;
+    const owner = pickProjectPortOwner({ port, services: defs, rowByService, domainRows: domains });
+    const containerId = owner ? rowByService.get(owner.serviceId)?.containerId : deployment.containerId;
+    addCandidate(domain, containerId, owner?.containerPort ?? port);
+  }
+  if (!candidates.length) return [];
+
+  return withDeploymentRuntime(deployment, async (runtime, serverId) => {
+    // Legacy releases may lack a server in their snapshot. Only compare observations from the same host.
+    const sameHost = serverId === null ? target.isLocal : serverId === target.serverId;
+    if (!sameHost) return [];
+    if (runtime.name !== "docker" || !runtime.supports("containerInfo") || !runtime.getContainerInfo) return [];
+    const inspect = runtime.getContainerInfo.bind(runtime);
+    const { sites } = await scanRunningOpenshipEdge(executor, edgeContainer);
+    const byHostname = new Map(sites.flatMap((site) =>
+      site.serverNames.map((hostname) => [hostname.toLowerCase(), site] as const),
+    ));
+    const lookups = new Map<string, ReturnType<typeof inspect>>();
+    const stale = await mapConcurrent(candidates, 4, async ({ hostname, containerId, containerPort }) => {
+      try {
+        const site = byHostname.get(hostname);
+        if (site?.target.kind !== "proxy") return null;
+        const upstream = new URL(site.target.url);
+        const current = upstream.hostname;
+        const currentPort = Number(upstream.port || (upstream.protocol === "https:" ? 443 : 80));
+        if (currentPort !== containerPort || isIP(current) !== 4 || isLoopbackHost(current))
+          return null;
+        let live = lookups.get(containerId);
+        if (!live) {
+          live = inspect(containerId);
+          lookups.set(containerId, live);
+        }
+        const { ip, status } = await live;
+        return status === "running" && ip && isIP(ip) === 4 && ip !== current ? hostname : null;
+      } catch (error) {
+        observeCaughtError(error, "platform/engine/modules/domains/project-edge.service");
+        return null;
+      }
+    });
+    return [...new Set(stale.filter((hostname): hostname is string => hostname !== null))].sort();
+  });
 }
 
 /** The same consent/install path for migration and the project's Set up edge action. */
@@ -152,11 +264,9 @@ export async function applyProjectEdgeRoutes(
     opts.onLog(message, "warn");
   };
   const applied = await withLiveProjectRuntimeMutation(projectId, async (project) => {
-    const target = await resolveProjectServer(projectId, ctx.organizationId);
+    const target = await resolveProjectEdgeTarget(project, ctx.organizationId);
     if ("error" in target) throw new Error(target.error);
-    const deployment = await findActiveDeployment(project);
-    if (!deployment) throw new Error("The active deployment no longer exists");
-    await withDeploymentPlatform(deployment, async ({ routing }) => {
+    await withDeploymentPlatform(target.deployment, async ({ routing }) => {
       await ensureEdgeChallengeReady(ctx.organizationId, routing, {
         serverId: target.serverId,
         onLog: (message) => opts.onLog(message.trim()),

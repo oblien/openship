@@ -30,6 +30,7 @@
   "currentValue": "当前值",
   "desiredValue": "新值",
   "checkAgain": "重新检查",
+  "providerSetup": "通过 DNS 服务商配置",
   "manualSetup": "手动设置 DNS",
   "recordsFailed": "无法加载 DNS 记录，请重试。",
   "connection": {

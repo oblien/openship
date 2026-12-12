@@ -22,6 +22,7 @@ import './prosemirror.css';
 type DraftType = {
   id: string;
   content?: string;
+  fromName?: string;
   subject?: string;
   to?: string[];
   cc?: string[];
@@ -71,6 +72,7 @@ export function CreateEmail({
   }, [draftError]);
 
   const handleSendEmail = async (data: {
+    fromName?: string;
     to: string[];
     cc?: string[];
     bcc?: string[];
@@ -86,6 +88,7 @@ export function CreateEmail({
       subject: data.subject,
       message: data.message,
       attachments: await serializeFiles(data.attachments),
+      fromName: data.fromName,
       fromEmail: activeConnection?.email ?? session?.user.email,
       draftId: draftId ?? undefined,
       scheduleAt: data.scheduleAt,
@@ -95,6 +98,7 @@ export function CreateEmail({
     clearUndoData();
 
     handleUndoSend(result, {
+      fromName: data.fromName,
       to: data.to,
       cc: data.cc,
       bcc: data.bcc,
@@ -236,6 +240,7 @@ export function CreateEmail({
               key={composerKey}
               className="mb-12 rounded-2xl border"
               onSendEmail={handleSendEmail}
+              initialFromName={undoEmailData?.fromName ?? typedDraft?.fromName}
               initialMessage={
                 undoEmailData?.message || 
                 typedDraft?.content || 

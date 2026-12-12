@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { baseDictionary } from "@/i18n";
 import type { ProjectRuntimeRoles } from "@repo/contracts";
 import { RuntimeRolesCard } from "./RuntimeRoles";
+import { useRuntimeRoles } from "@/hooks/useRuntimeRoles";
+
+function RoleView({ projectId, deploymentId }: { projectId: string; deploymentId: string }) {
+  const runtime = useRuntimeRoles(projectId, deploymentId);
+  return <><button aria-label="Refresh" onClick={() => void runtime.refresh()} /><RuntimeRolesCard projectId={projectId} runtime={runtime} /></>;
+}
 
 const h = vi.hoisted(() => ({ load: vi.fn() }));
 vi.mock("@/lib/api/project-runtime", () => ({ loadRuntimeRoles: h.load }));
@@ -45,7 +51,7 @@ afterEach(async () => {
 describe("runtime roles in Apps & Services (#1282)", () => {
   it("shows observed replicas/restarts and links each replica to its own release-scoped logs", async () => {
     await act(async () =>
-      root.render(<RuntimeRolesCard projectId="proj_1" deploymentId="dep_1" />),
+      root.render(<RoleView projectId="proj_1" deploymentId="dep_1" />),
     );
     expect(host.textContent).toContain("queue");
     expect(host.textContent).toContain("3 restarts");
@@ -62,11 +68,11 @@ describe("runtime roles in Apps & Services (#1282)", () => {
 
   it("shows unknown with retry after a read fails, preserving identity without stale restart counts", async () => {
     await act(async () =>
-      root.render(<RuntimeRolesCard projectId="proj_1" deploymentId="dep_1" />),
+      root.render(<RoleView projectId="proj_1" deploymentId="dep_1" />),
     );
     h.load.mockRejectedValueOnce(new Error("Connection lost"));
     await act(async () =>
-      host.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!.click(),
+      host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click(),
     );
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Connection lost");
     expect(host.textContent).toContain("queue");
@@ -78,7 +84,7 @@ describe("runtime roles in Apps & Services (#1282)", () => {
     ).toBe(true);
     h.load.mockResolvedValueOnce({ data: fixture() });
     await act(async () =>
-      host.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!.click(),
+      host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click(),
     );
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("3 restarts");
@@ -93,11 +99,12 @@ describe("runtime roles in Apps & Services (#1282)", () => {
         }),
     );
     await act(async () =>
-      root.render(<RuntimeRolesCard projectId="proj_old" deploymentId="dep_old" />),
+      root.render(<RoleView projectId="proj_old" deploymentId="dep_old" />),
     );
     h.load.mockResolvedValueOnce({ data: fixture("dep_new", "scheduler-new") });
+    expect(host.querySelector("section")).toBeNull();
     await act(async () =>
-      root.render(<RuntimeRolesCard projectId="proj_new" deploymentId="dep_new" />),
+      root.render(<RoleView projectId="proj_new" deploymentId="dep_new" />),
     );
     await act(async () => resolveOld({ data: fixture("dep_old", "old-queue") }));
     expect(host.textContent).toContain("scheduler-new");

@@ -285,6 +285,15 @@ const envSchema = z.object({
   /** Login button label. Defaults to "SSO" when the provider is registered. */
   OIDC_DISPLAY_NAME: z.string().optional(),
 
+  /**
+   * X (Twitter) OAuth 2.0 app for the X notification channel. The client id is
+   * required to offer "Connect X"; the secret is only set for a confidential
+   * client (X "Web App" type) and is sent as HTTP Basic on token requests. The
+   * app's callback URL must be `<API public URL>/api/notifications/x/callback`.
+   */
+  X_CLIENT_ID: z.string().optional(),
+  X_CLIENT_SECRET: z.string().optional(),
+
   /* ---------- GitHub Auth Strategy ---------- */
   /**
    * Controls how the API authenticates with GitHub:
@@ -368,6 +377,14 @@ const envSchema = z.object({
   HOST_DOMAIN: z.string().optional(),
 
   /* ---------- Oblien Cloud ---------- */
+  OPENSHIP_MAIL_DEDICATED_FLEET: z.string().optional(),
+  OPENSHIP_MAIL_DEDICATED_PROVISIONER_TOKEN_ID: z.string().min(1).optional(),
+  OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED: envBool("false"),
+  OPENSHIP_MAIL_SHARED_PILOT_ORGS: z.string().optional(),
+  OPENSHIP_MAIL_DEDICATED_PILOT_ORGS: z.string().optional(),
+  OPENSHIP_MAIL_ENGINES: z.string().optional(),
+  OPENSHIP_MAIL_PLAN_GRANTS: z.string().optional(),
+  OPENSHIP_SYSTEM_MAIL_API_KEY: z.string().min(1).optional(),
   OBLIEN_CLIENT_ID: z.string().optional(),
   OBLIEN_CLIENT_SECRET: z.string().optional(),
   /** Control-plane endpoint. Override only for an Oblien staging installation. */

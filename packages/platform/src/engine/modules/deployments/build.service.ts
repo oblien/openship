@@ -253,6 +253,7 @@ export interface DeploymentConfigSnapshot {
   runtimeImage: string;
   packageManager: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   buildCommand: string;
   outputDirectory: string;
   productionPaths: string[];
@@ -521,6 +522,7 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
     ...(runtime && { runtimeVersion: runtime.runtimeVersion, buildImage: runtime.buildImage, runtimeImage: runtime.runtimeImage }),
     packageManager: project.packageManager!,
     installCommand: project.installCommand!,
+    ...(project.runtimeInstallCommand && { runtimeInstallCommand: project.runtimeInstallCommand }),
     buildCommand: project.buildCommand!,
     outputDirectory: project.outputDirectory!,
     productionPaths: parseProductionPaths(project.productionPaths, project.framework),
@@ -576,7 +578,7 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
 export async function applyReleaseSourceToSnapshot(
   project: Project,
   snapshot: DeploymentConfigSnapshot,
-  opts?: { version?: string },
+  opts?: { version?: string; ctx?: RequestContext },
 ): Promise<string> {
   const source = (project.releaseSource as ReleaseSource | null) ?? null;
   if (!source) {
@@ -589,7 +591,9 @@ export async function applyReleaseSourceToSnapshot(
 
   let release: Awaited<ReturnType<typeof resolveReleaseVersion>>;
   try {
-    release = await resolveReleaseVersion(source, { version: opts?.version });
+    release = await resolveReleaseVersion(source, opts?.ctx?.organizationId === project.organizationId
+      ? opts
+      : { version: opts?.version });
   } catch (err) {
     if (err instanceof ReleaseVersionUnavailableError) {
       throw new AppError(err.message, 424, "RELEASE_VERSION_UNAVAILABLE");
@@ -721,12 +725,14 @@ async function resolveProjectBranch(ctx: RequestContext, project: Project, branc
 // Values and provenance travel together. This definition is shared by source
 // copying and change detection so a newly modeled field cannot be lost in one.
 const COMPOSE_SOURCE_FIELDS = {
-  image: { columns: ["image"], provenance: "imageTemplate" },
-  command: { columns: ["command", "commandArgv"], provenance: "commandTemplate" },
-  buildArgs: { columns: ["buildArgs"], provenance: "buildArgTemplateKeys" },
+  image: { columns: ["image"], advancedKey: "imageTemplate" },
+  command: { columns: ["command", "commandArgv"], advancedKey: "commandTemplate" },
+  buildArgs: { columns: ["buildArgs"], advancedKey: "buildArgTemplateKeys" },
+  buildTarget: { columns: [], advancedKey: "buildTarget" },
+  buildTargetTemplate: { columns: [], advancedKey: "buildTargetTemplate" },
 } as const;
 type ComposeSourceField = keyof typeof COMPOSE_SOURCE_FIELDS;
-type ComposeSource = Pick<DeployableService, "image" | "command" | "commandArgv" | "buildArgs" | "advanced">;
+type ComposeSource = Pick<DeployableService, "build" | "image" | "command" | "commandArgv" | "buildArgs" | "advanced">;
 
 /** Copy only the fields owned by this source, retaining other operator settings. */
 function withComposeSourceFields(
@@ -737,17 +743,16 @@ function withComposeSourceFields(
   const advanced = { ...(service.advanced ?? {}) };
   const merged: DeployableService = { ...service, advanced };
   for (const field of fields) {
-    const { columns, provenance } = COMPOSE_SOURCE_FIELDS[field];
+    const { columns, advancedKey } = COMPOSE_SOURCE_FIELDS[field];
     for (const column of columns) {
       const value = column === "buildArgs" ? source.buildArgs ?? undefined : source[column];
       Object.assign(merged, { [column]: structuredClone(value) });
     }
-    const marker = source.advanced?.[provenance];
-    // An explicit empty build-arg marker is authoritative too.
-    if (marker || (field === "buildArgs" && Object.hasOwn(source.advanced ?? {}, provenance))) {
-      Object.assign(advanced, { [provenance]: structuredClone(marker ?? []) });
+    const value = source.advanced?.[advancedKey];
+    if (value !== undefined) {
+      Object.assign(advanced, { [advancedKey]: structuredClone(value) });
     } else {
-      delete advanced[provenance];
+      delete advanced[advancedKey];
     }
   }
   if (!Object.keys(advanced).length) merged.advanced = undefined;
@@ -763,7 +768,13 @@ function sameComposeSourceValues(a: ComposeSource, b: ComposeSource, field: Comp
 }
 
 function withComposeBuildSource(service: DeployableService, source: ComposeSource): DeployableService {
-  return withComposeSourceFields(service, source, ["image", "buildArgs"]);
+  // The trusted source owns the stage, including a return to the final stage.
+  return withComposeSourceFields(service, {
+    ...source,
+    advanced: source.build || service.build || service.advanced?.buildTarget
+      ? { ...source.advanced, buildTarget: source.advanced?.buildTarget ?? null }
+      : source.advanced,
+  }, ["image", "buildArgs", "buildTarget", "buildTargetTemplate"]);
 }
 
 /**
@@ -850,9 +861,9 @@ function sameComposeSource(a: DeployableService[], b: DeployableService[]): bool
     const other = b[index];
     return other?.name === service.name &&
       (Object.keys(COMPOSE_SOURCE_FIELDS) as ComposeSourceField[]).every((field) => {
-        const { provenance } = COMPOSE_SOURCE_FIELDS[field];
+        const { advancedKey } = COMPOSE_SOURCE_FIELDS[field];
         return sameComposeSourceValues(service, other, field) &&
-          composeValuesEqual(service.advanced?.[provenance] ?? null, other.advanced?.[provenance] ?? null);
+          composeValuesEqual(service.advanced?.[advancedKey] ?? null, other.advanced?.[advancedKey] ?? null);
       });
   });
 }
@@ -936,9 +947,11 @@ async function reconcileComposeSource(
     // Re-read those sources even for code-only webhooks. Current templated rows
     // need the same refresh when project env changes; literal image-only rows
     // pay a conservative source read in exchange for never guessing about an
-    // artifact. Source-built rows keep the changed-path fast path.
-    const needsImageSourceRefresh = composeRows.some(
-      (service) => serviceKind(service) === "compose" && !service.build,
+    // artifact. A templated stage also needs the current project and .env
+    // values even on a code-only push. Literal source builds keep the fast path.
+    const needsSourceRefresh = composeRows.some((service) =>
+      serviceKind(service) === "compose" &&
+      (!service.build || service.importedSpec?.advanced?.buildTargetTemplate || service.advanced?.buildTargetTemplate),
     );
     bootstrapping = !hasComposeRows && isMultiServiceProject(project);
     if (!hasComposeRows && !bootstrapping) return; // not a compose project
@@ -953,7 +966,7 @@ async function reconcileComposeSource(
       !isLocalSource &&
       options.changedPaths &&
       options.changedPaths.length > 0 &&
-      !needsImageSourceRefresh &&
+      !needsSourceRefresh &&
       !composeCouldHaveChanged(project, options.changedPaths)
     ) {
       return; // this push didn't touch the compose file → no drift possible
@@ -1854,7 +1867,7 @@ export async function requestBuildAccess(
       ? withComposeSourceFields(service, {
           image: service.image, command: service.command, commandArgv: service.commandArgv,
           advanced: undefined,
-        }, ["image", "command"])
+        }, ["image", "command", "buildTargetTemplate"])
       : service,
   );
   if (
@@ -2066,7 +2079,7 @@ export async function requestBuildAccess(
   // (no build). Runs here, not in the sync buildConfigSnapshot, because the
   // cache-miss path downloads. Everything downstream sees a plain localPath deploy.
   if (isReleaseProvider(project.gitProvider)) {
-    await applyReleaseSourceToSnapshot(project, snapshot);
+    await applyReleaseSourceToSnapshot(project, snapshot, { ctx });
   }
 
   // Caller-supplied endpoints win. If the caller omitted them (an MCP/API deploy)
@@ -2569,6 +2582,7 @@ export async function redeployBuildSession(
     const canReplayFrozenImage = opts?.useExistingCommit && Boolean(frozenMeta?.releaseImageRef);
     if (!canReplayFrozenImage) {
       await applyReleaseSourceToSnapshot(project, meta, {
+        ctx,
         version: opts?.useExistingCommit
           ? (frozenMeta?.releaseTag ?? frozenMeta?.releaseVersion)
           : undefined,
@@ -3077,7 +3091,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // → prebuilt dist dir → snapshot.localPath, no build. A reused (rollback)
   // snapshot already froze its localPath + releaseVersion, so leave it untouched.
   if (!reuse && isReleaseProvider(project.gitProvider)) {
-    await applyReleaseSourceToSnapshot(project, snapshot, { version: data.releaseVersion });
+    await applyReleaseSourceToSnapshot(project, snapshot, { version: data.releaseVersion, ctx });
   }
 
   {

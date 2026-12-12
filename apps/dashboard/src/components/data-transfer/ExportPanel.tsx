@@ -5,14 +5,18 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CustomSelect } from "@/components/ui/CustomSelect";
-import { dataTransferApi, type ExportPreview, type ExportSelection, type TransferManifest } from "@/lib/api/data-transfer";
+import {
+  dataTransferApi,
+  type ExportPreview,
+  type ExportSelection,
+  type TransferManifest,
+} from "@/lib/api/data-transfer";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { TransferRequirements } from "./TransferRequirements";
 import {
   ALL_HISTORY,
-  HISTORY_LABELS,
   TransferOption,
   TransferProjectPicker,
   TransferWarnings,
@@ -30,6 +34,14 @@ export function ExportPanel({
   const { showToast } = useToast();
   const { t } = useI18n();
   const d = t.settings.dataTransfer;
+  const transfer = t.dataTransfer;
+  const historyLabels = {
+    analytics: transfer.historyAnalytics,
+    activity: transfer.historyActivity,
+    backups: transfer.historyBackups,
+    incidents: transfer.historyIncidents,
+    migrations: transfer.historyMigrations,
+  };
   const [selection, setSelection] = useState<ExportSelection>({
     scope: projectId ? "projects" : "instance",
     projectIds: projectId ? [projectId] : undefined,
@@ -47,7 +59,10 @@ export function ExportPanel({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [downloaded, setDownloaded] = useState<{ filename: string; manifest?: TransferManifest } | null>(null);
+  const [downloaded, setDownloaded] = useState<{
+    filename: string;
+    manifest?: TransferManifest;
+  } | null>(null);
   const downloadLock = useRef(false);
   const selectionKey = JSON.stringify({ ...selection, history: ALL_HISTORY, includeSecrets: true });
   const validSelection = selection.scope !== "projects" || !!selection.projectIds?.length;
@@ -78,7 +93,7 @@ export function ExportPanel({
         .catch((error) => {
           if (!cancelled) {
             setPreview(null);
-            setError(getApiErrorMessage(error, "Could not preview the export."));
+            setError(getApiErrorMessage(error, transfer.couldNotPreviewExport));
           }
         })
         .finally(() => {
@@ -89,7 +104,7 @@ export function ExportPanel({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [selectionKey]);
+  }, [selectionKey, transfer.couldNotPreviewExport]);
 
   const patch = (value: Partial<ExportSelection>) =>
     setSelection((current) => ({ ...current, ...value }));
@@ -115,13 +130,9 @@ export function ExportPanel({
       anchor.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setDownloaded({ filename, manifest: file.manifest });
-      showToast(
-        d.exportCompleteToast,
-        "success",
-        d.exportDownloaded,
-      );
+      showToast(d.exportCompleteToast, "success", d.exportDownloaded);
     } catch (error) {
-      setError(getApiErrorMessage(error, "Export failed."));
+      setError(getApiErrorMessage(error, transfer.exportFailed));
     } finally {
       downloadLock.current = false;
       setBusy(false);
@@ -135,7 +146,11 @@ export function ExportPanel({
       disabled={busy || loading || !preview || !validSelection}
       onClick={() => void download()}
     >
-      {busy ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="download" className="size-4" />}
+      {busy ? (
+        <UiIcon name="spinner" className="size-4 animate-spin" />
+      ) : (
+        <UiIcon name="download" className="size-4" />
+      )}
       {busy ? d.exporting : downloaded ? d.downloadAgain : d.downloadExport}
     </button>
   );
@@ -153,7 +168,9 @@ export function ExportPanel({
     </div>
   );
   const errorMessage = error && (
-    <p role="alert" className="whitespace-pre-wrap text-xs text-danger">{error}</p>
+    <p role="alert" className="whitespace-pre-wrap text-xs text-danger">
+      {error}
+    </p>
   );
 
   if (projectId) {
@@ -161,19 +178,19 @@ export function ExportPanel({
       <div className="space-y-4">
         {downloadResult || (
           <>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {d.exportProjectIntro}
-            </p>
+            <p className="text-sm leading-relaxed text-muted-foreground">{d.exportProjectIntro}</p>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {d.exportProjectReconnection}
             </p>
             <p aria-live="polite" className="text-xs text-muted-foreground">
-              {loading ? d.checkingExport : preview
-                ? interpolate(d.recordsAcrossEnvsIncluded, {
-                    count: selectedRows?.toLocaleString() ?? "0",
-                    envs: String(preview.manifest?.projects.length ?? 1),
-                  })
-                : ""}
+              {loading
+                ? d.checkingExport
+                : preview
+                  ? interpolate(d.recordsAcrossEnvsIncluded, {
+                      count: selectedRows?.toLocaleString() ?? "0",
+                      envs: String(preview.manifest?.projects.length ?? 1),
+                    })
+                  : ""}
             </p>
           </>
         )}
@@ -185,9 +202,7 @@ export function ExportPanel({
 
   return (
     <div className="space-y-4">
-      <p className="text-sm leading-relaxed text-muted-foreground">
-        {d.exportInstanceIntro}
-      </p>
+      <p className="text-sm leading-relaxed text-muted-foreground">{d.exportInstanceIntro}</p>
       <label className="block space-y-1 text-sm font-medium text-foreground">
         {d.scopeLabel}
         <CustomSelect<"instance" | "projects">
@@ -276,9 +291,13 @@ export function ExportPanel({
           {ALL_HISTORY.map((category) => (
             <TransferOption
               key={category}
-              label={HISTORY_LABELS[category]}
+              label={historyLabels[category]}
               description={
-                preview ? `${preview.history[category].toLocaleString()} records` : undefined
+                preview
+                  ? interpolate(transfer.records, {
+                      count: preview.history[category].toLocaleString(),
+                    })
+                  : undefined
               }
               checked={selection.history.includes(category)}
               disabled={busy || (category === "backups" && selection.includeBackups === false)}

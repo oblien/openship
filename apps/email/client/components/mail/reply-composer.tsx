@@ -51,6 +51,7 @@ export default function ReplyCompose({ messageId }: ReplyComposeProps) {
   }, [activeConnection?.email, aliases, mode, replyToMessage]);
 
   const handleSendEmail = async (data: {
+    fromName?: string;
     to: string[];
     cc?: string[];
     bcc?: string[];
@@ -106,6 +107,7 @@ export default function ReplyCompose({ messageId }: ReplyComposeProps) {
       subject: data.subject,
       message: emailBody,
       attachments: await serializeFiles(data.attachments),
+      fromName: data.fromName,
       fromEmail: activeConnection.email,
       draftId: draftId ?? undefined,
       headers: {
@@ -131,6 +133,7 @@ export default function ReplyCompose({ messageId }: ReplyComposeProps) {
     await refetch();
 
     handleUndoSend(result, {
+      fromName: data.fromName,
       to: data.to,
       cc: data.cc,
       bcc: data.bcc,
@@ -188,6 +191,7 @@ export default function ReplyCompose({ messageId }: ReplyComposeProps) {
           setDraftId(null);
           setActiveReplyId(null);
         }}
+        initialFromName={draft?.fromName}
         initialMessage={draft?.content ?? latestDraft?.decodedBody}
         initialTo={draft?.to != null ? ensureEmailArray(draft.to) : replyDefaults.to}
         initialCc={draft?.cc != null ? ensureEmailArray(draft.cc) : replyDefaults.cc}

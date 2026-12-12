@@ -30,6 +30,7 @@ vi.mock("@repo/db", () => ({
   repos: {
     domain: domainRepo,
     project: projectRepo,
+    server: { findLocal: vi.fn(), getInOrganization: vi.fn().mockResolvedValue(null) },
   },
 }));
 
@@ -45,9 +46,8 @@ vi.mock("@repo/platform/engine/lib/server-target", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/platform/engine/lib/server-target")>();
   return {
     ...actual,
-    resolveProjectServerHost: vi.fn().mockResolvedValue("203.0.113.10"),
     // Never reach the public-IP echo endpoints from a unit test.
-    resolveInstancePublicIp: vi.fn().mockResolvedValue(null),
+    resolveInstancePublicIp: vi.fn().mockResolvedValue("203.0.113.10"),
   };
 });
 
@@ -147,6 +147,21 @@ describe("addDomain retries", () => {
     ]);
   });
 
+  it("returns both hostname proofs when external ingress includes www", async () => {
+    infra.target = "cloud";
+    domainRepo.findByHostname.mockResolvedValue(null);
+    domainRepo.create.mockImplementation(async data => ({ id: `dom_${data.hostname}`, ...data }));
+    const result = await addDomain(context as any, {
+      projectId: project.id, hostname: "example.com", includeWww: true, externalIngress: true,
+    });
+    const records = result.records.records;
+    expect(result.records.mode).toBe("external");
+    expect(records.map(record => [record.type, record.name])).toEqual([
+      ["TXT", "_openship-challenge.example.com"], ["TXT", "_openship-challenge.www.example.com"],
+    ]);
+    expect(records[0]!.value).not.toBe(records[1]!.value);
+  });
+
   it.each([
     ["www.example.com", "other.example.net", []],
     ["www.example.com", "www.example.com", []],
@@ -188,6 +203,17 @@ describe("addDomain retries", () => {
         },
       ],
     });
+  });
+
+  it("keeps a saved domain without suggesting local DNS when the remote server is unavailable", async () => {
+    projectRepo.findById.mockResolvedValue({ ...project, serverId: "unavailable" });
+    domainRepo.findByHostname.mockResolvedValue(null);
+    domainRepo.create.mockImplementation(async data => ({ id: "dom_remote", ...data }));
+
+    const result = await addDomain(context as any, { projectId: project.id, hostname: "example.com" });
+    expect(result.domain.id).toBe("dom_remote");
+    expect(result.records).toEqual({ mode: "selfhosted", records: [] });
+    expect(provisionRecords).not.toHaveBeenCalled();
   });
 
   it("still rejects a domain owned by another project", async () => {

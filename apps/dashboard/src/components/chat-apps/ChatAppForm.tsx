@@ -1,4 +1,5 @@
 "use client";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useCallback, useState } from "react";
 import type {
   ChatAppProvider,
@@ -45,6 +46,7 @@ export function ChatAppSettingsDialog({
   onClose(): void;
   onSaved(): void;
 }) {
+  const { t } = useI18n();
   const query = useScopedResource(
     useCallback(() => chatAppsApi.configuration(connection.id), [connection.id]),
   );
@@ -68,23 +70,23 @@ export function ChatAppSettingsDialog({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Connection settings"
+        aria-label={t.chatApps.connectionSettings}
         className="p-7 outline-none"
       >
-        <h2 className="text-xl font-medium">Connection settings</h2>
+        <h2 className="text-xl font-medium">{t.chatApps.connectionSettings}</h2>
         {query.error ? (
           <>
             <p role="alert" className="my-5 text-sm text-danger">
               {query.error}
             </p>
             <Button variant="secondary" onClick={query.refresh}>
-              Try again
+              {t.chatApps.tryAgain}
             </Button>
           </>
         ) : (
           <p role="status" className="mt-5 flex items-center gap-2 text-sm text-muted-foreground">
             <Icon name="spinner" className="size-4 animate-spin" />
-            Loading bot settings…
+            {t.chatApps.loadingBotSettings}
           </p>
         )}
       </div>
@@ -108,6 +110,7 @@ export function ChatAppForm({
   initialPurpose?: ChatAppPurpose;
   initialTransport?: ChatAppTransport;
 }) {
+  const { t } = useI18n();
   const [purpose, setPurpose] = useState<ChatAppPurpose | null>(
     connection?.purpose ?? initialPurpose ?? "assistant",
   );
@@ -115,6 +118,54 @@ export function ChatAppForm({
     connection?.transport ?? initialTransport ?? (provider === "teams" ? "webhook" : "outbound"),
   );
   const credentialFields = chatAppConnectionFields(provider, transport);
+  const fieldCopy: Record<string, string> = {
+    "Slack workspace ID": t.chatApps.fieldSlackWorkspaceID,
+    "The T… ID in your Slack workspace’s browser URL.":
+      t.chatApps.fieldTheTIDInYourSlackWorkspaceSBrowserURL,
+    "Bot token": t.chatApps.fieldBotToken,
+    "From OAuth & Permissions → Bot User OAuth Token.":
+      t.chatApps.fieldFromOAuthPermissionsBotUserOAuthToken,
+    "Signing secret": t.chatApps.fieldSigningSecret,
+    "Paste the signing secret": t.chatApps.fieldPasteTheSigningSecret,
+    "From Basic Information → App Credentials.": t.chatApps.fieldFromBasicInformationAppCredentials,
+    "Discord server ID": t.chatApps.fieldDiscordServerID,
+    "Enable Developer Mode, then copy your server’s ID.":
+      t.chatApps.fieldEnableDeveloperModeThenCopyYourServerSID,
+    "Application ID": t.chatApps.fieldApplicationID,
+    "From your app’s General Information page.": t.chatApps.fieldFromYourAppSGeneralInformationPage,
+    "Paste your bot token": t.chatApps.fieldPasteYourBotToken,
+    "From the Bot page in the Discord Developer Portal.":
+      t.chatApps.fieldFromTheBotPageInTheDiscordDeveloperPortal,
+    "Application public key": t.chatApps.fieldApplicationPublicKey,
+    "Paste the public key": t.chatApps.fieldPasteThePublicKey,
+    "From General Information → Public Key.": t.chatApps.fieldFromGeneralInformationPublicKey,
+    "Bot token from BotFather": t.chatApps.fieldBotTokenFromBotFather,
+    "Create a bot with /newbot in BotFather, then paste its token here.":
+      t.chatApps.fieldCreateABotWithNewbotInBotFatherThenPasteItsTokenHere,
+    "Webhook secret": t.chatApps.fieldWebhookSecret,
+    "At least 16 letters, numbers, _ or -": t.chatApps.fieldAtLeast16LettersNumbersOr,
+    "Use this same secret when you register the webhook with Telegram.":
+      t.chatApps.fieldUseThisSameSecretWhenYouRegisterTheWebhookWithTelegram,
+    "Microsoft Entra tenant ID": t.chatApps.fieldMicrosoftEntraTenantID,
+    "Directory (tenant) ID": t.chatApps.fieldDirectoryTenantID,
+    "From the app registration’s Overview page.":
+      t.chatApps.fieldFromTheAppRegistrationSOverviewPage,
+    "Bot application ID": t.chatApps.fieldBotApplicationID,
+    "Application (client) ID": t.chatApps.fieldApplicationClientID,
+    "Use the ID registered with your Azure Bot.":
+      t.chatApps.fieldUseTheIDRegisteredWithYourAzureBot,
+    "Client secret": t.chatApps.fieldClientSecret,
+    "Paste the secret value": t.chatApps.fieldPasteTheSecretValue,
+    "From Certificates & secrets. Use the value, not the secret ID.":
+      t.chatApps.fieldFromCertificatesSecretsUseTheValueNotTheSecretID,
+    "Teams connector service URL": t.chatApps.fieldTeamsConnectorServiceURL,
+    "The serviceUrl for the Teams conversation you want to connect.":
+      t.chatApps.fieldTheServiceUrlForTheTeamsConversationYouWantToConnect,
+    "Socket Mode app token": t.chatApps.fieldSocketModeAppToken,
+    "From Basic Information → App-Level Tokens, with connections:write.":
+      t.chatApps.fieldFromBasicInformationAppLevelTokensWithConnectionsWrite,
+  };
+
   const [values, setValues] = useState<Record<string, string>>({
     name: connection?.name ?? PROVIDER_NAMES[provider],
     channels: connection?.channelIds.join(", ") ?? "",
@@ -129,15 +180,19 @@ export function ChatAppForm({
   const set = (key: string, value: string) => setValues((v) => ({ ...v, [key]: value }));
   const channelIds = [...new Set(values.channels!.split(/[\s,]+/).filter(Boolean))];
   const channelNoun =
-    provider === "telegram" ? "chat" : provider === "teams" ? "conversation" : "channel";
+    provider === "telegram"
+      ? t.chatApps.chat
+      : provider === "teams"
+        ? t.chatApps.conversation
+        : t.chatApps.channel;
   const channelHint =
     provider === "telegram"
-      ? "Use message.chat.id from the bot’s getUpdates response. Keep the minus sign for group IDs."
+      ? t.chatApps.useMessageChatIdFromTheBotSGetUpdatesResponseKeepTheMinusSignForGroupIDs
       : provider === "discord"
-        ? "Right-click each channel in Developer Mode and choose Copy Channel ID."
+        ? t.chatApps.rightClickEachChannelInDeveloperModeAndChooseCopyChannelID
         : provider === "slack"
-          ? "Copy each channel ID from its details in Slack. Invite the bot to those channels."
-          : "Use the conversation.id from each Teams conversation you want to allow.";
+          ? t.chatApps.copyEachChannelIDFromItsDetailsInSlackInviteTheBotToThoseChannels
+          : t.chatApps.useTheConversationIdFromEachTeamsConversationYouWantToAllow;
   const channelPlaceholder =
     provider === "telegram"
       ? "123456789, -1001234567890"
@@ -146,7 +201,8 @@ export function ChatAppForm({
         : provider === "discord"
           ? "123456789012345678"
           : "19:…@thread.tacv2";
-  const channelError = channelIds.length > 20 ? "Choose up to 20 destinations for this bot." : null;
+  const channelError =
+    channelIds.length > 20 ? t.chatApps.chooseUpTo20DestinationsForThisBot : null;
   const close = () => {
     if (!action.busy) onClose();
   };
@@ -209,9 +265,11 @@ export function ChatAppForm({
           </span>
           <div className="min-w-0 flex-1">
             <h2 id="chat-connect-title" className="text-xl font-medium text-foreground">
-              {connection ? "Edit" : "Connect"} {PROVIDER_NAMES[provider]}
+              {connection ? t.chatApps.edit : t.chatApps.connect} {PROVIDER_NAMES[provider]}
             </h2>
-            <p className="mt-1 text-sm text-muted-foreground">Your apps, one message away.</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t.chatApps.yourAppsOneMessageAway}
+            </p>
           </div>
           <a
             href={chatAppGuide(provider)}
@@ -219,13 +277,14 @@ export function ChatAppForm({
             rel="noopener noreferrer"
             className="mt-2 hidden items-center gap-1.5 rounded-md text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
           >
-            Setup guide <Icon name="arrow-up-right" className="size-3.5" />
+            {t.chatApps.setupGuide}
+            <Icon name="arrow-up-right" className="size-3.5" />
           </a>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            aria-label="Close connection setup"
+            aria-label={t.chatApps.closeConnectionSetup}
             onClick={close}
             disabled={action.busy}
             className="-me-1 -mt-1 shrink-0 sm:ms-2"
@@ -237,20 +296,20 @@ export function ChatAppForm({
           <div className="min-h-0 overflow-y-auto px-5 pb-6 sm:px-7">
             <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-8">
               <div className="min-w-0 space-y-5">
-                <FormField id="chat-connection-name" label="Connection name">
+                <FormField id="chat-connection-name" label={t.chatApps.connectionName}>
                   <Input
                     id="chat-connection-name"
                     variant="filled"
                     value={values.name}
                     onChange={(event) => set("name", event.target.value)}
-                    placeholder="e.g. Engineering assistant"
+                    placeholder={t.chatApps.eGEngineeringAssistant}
                     maxLength={80}
                     disabled={action.busy}
                     required
                   />
                 </FormField>
                 <section
-                  aria-label="Bot credentials"
+                  aria-label={t.chatApps.botCredentials}
                   className="grid gap-x-5 gap-y-5 sm:grid-cols-2"
                 >
                   {credentialFields.map((field) => {
@@ -267,8 +326,8 @@ export function ChatAppForm({
                       <FormField
                         key={field.key}
                         id={id}
-                        label={field.label}
-                        hint={field.hint}
+                        label={fieldCopy[field.label] ?? field.label}
+                        hint={fieldCopy[field.hint] ?? field.hint}
                         className={field.half ? "" : "sm:col-span-2"}
                       >
                         <Input
@@ -284,8 +343,10 @@ export function ChatAppForm({
                           value={values[field.key] ?? ""}
                           placeholder={
                             savedCredential && !newTransportCredential
-                              ? "Leave blank to keep the saved value"
+                              ? t.chatApps.leaveBlankToKeepTheSavedValue
                               : field.placeholder
+                                ? (fieldCopy[field.placeholder] ?? field.placeholder)
+                                : undefined
                           }
                           maxLength={field.maxLength ?? 256}
                           onChange={(event) => set(field.key, event.target.value)}
@@ -296,10 +357,10 @@ export function ChatAppForm({
                     );
                   })}
                 </section>
-                <section aria-label="Allowed destinations">
+                <section aria-label={t.chatApps.allowedDestinations}>
                   <div className="mb-2 flex items-center justify-between gap-4">
                     <label htmlFor="chat-destinations" className="text-sm">
-                      Allowed {channelNoun} IDs
+                      {interpolate(t.chatApps.allowedDestinationIds, { name: channelNoun })}
                     </label>
                     <span
                       className={cn(
@@ -344,7 +405,7 @@ export function ChatAppForm({
                     id="chat-destinations-hint"
                     className="mt-2 text-xs leading-5 text-muted-foreground"
                   >
-                    Separate IDs with commas. {channelHint}
+                    {t.chatApps.separateIdsWithCommas} {channelHint}
                   </p>
                   {channelError && (
                     <p
@@ -358,13 +419,13 @@ export function ChatAppForm({
                   {(provider === "telegram" || provider === "teams") && (
                     <p className="mt-2 flex items-center gap-2 text-xs leading-5 text-muted-foreground">
                       <Icon name="users" className="size-3.5 shrink-0" />
-                      Replies are visible to everyone in these chats.
+                      {t.chatApps.repliesAreVisibleToEveryoneInTheseChats}
                     </p>
                   )}
                 </section>
               </div>
               <aside
-                aria-label="Connection settings"
+                aria-label={t.chatApps.connectionSettings}
                 className="min-w-0 space-y-5 rounded-2xl bg-background/40 p-5"
               >
                 <ChatAppPurposePicker
@@ -379,9 +440,12 @@ export function ChatAppForm({
                 >
                   <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-md py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [&::-webkit-details-marker]:hidden">
                     <span className="min-w-0 flex-1">
-                      <span className="block font-medium">Connection settings</span>
+                      <span className="block font-medium">{t.chatApps.connectionSettings}</span>
                       <span className="mt-1 block leading-5 text-muted-foreground">
-                        OpenShip · {transport === "outbound" ? "Direct connection" : "Webhook"}
+                        OpenShip ·{" "}
+                        {transport === "outbound"
+                          ? t.chatApps.directConnection
+                          : t.chatApps.webhook}
                       </span>
                     </span>
                     <Icon
@@ -392,21 +456,21 @@ export function ChatAppForm({
                   <div className="space-y-3 pt-4">
                     <div className="grid gap-4">
                       {provider !== "teams" && (
-                        <FormField id="chat-transport" label="Connection method">
+                        <FormField id="chat-transport" label={t.chatApps.connectionMethod}>
                           <CustomSelect
                             id="chat-transport"
-                            aria-label="Connection transport"
+                            aria-label={t.chatApps.connectionTransport}
                             value={transport}
                             options={[
                               {
                                 value: "outbound",
-                                label: "Direct connection",
-                                description: "No public URL needed",
+                                label: t.chatApps.directConnection,
+                                description: t.chatApps.noPublicURLNeeded,
                               },
                               {
                                 value: "webhook",
-                                label: "Webhook",
-                                description: "Requires public HTTPS",
+                                label: t.chatApps.webhook,
+                                description: t.chatApps.requiresPublicHTTPS,
                               },
                             ]}
                             onChange={(value) => setTransport(value as ChatAppTransport)}
@@ -419,10 +483,12 @@ export function ChatAppForm({
                     </div>
                     <p className="text-xs leading-5 text-muted-foreground">
                       {transport === "outbound"
-                        ? "No public URL needed. Keep OpenShip running with internet access."
+                        ? t.chatApps.noPublicURLNeededKeepOpenShipRunningWithInternetAccess
                         : provider === "teams"
-                          ? "Microsoft Teams requires a public HTTPS bot endpoint. Local Desktop alone cannot receive Teams messages."
-                          : "Requires a public HTTPS OpenShip API. After saving, enable the bot and register its webhook URL."}
+                          ? t.chatApps
+                              .microsoftTeamsRequiresAPublicHTTPSBotEndpointLocalDesktopAloneCannotReceiveTeams
+                          : t.chatApps
+                              .requiresAPublicHTTPSOpenShipAPIAfterSavingEnableTheBotAndRegisterItsWebhookURL}
                     </p>
                   </div>
                 </details>
@@ -435,7 +501,8 @@ export function ChatAppForm({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-md text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
             >
-              Setup guide <Icon name="arrow-up-right" className="size-3.5" />
+              {t.chatApps.setupGuide}
+              <Icon name="arrow-up-right" className="size-3.5" />
             </a>
           </div>
           <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border/40 px-5 py-4 sm:px-7">
@@ -453,7 +520,7 @@ export function ChatAppForm({
                       disabled={action.busy}
                       onClick={onReload}
                     >
-                      Reload settings
+                      {t.chatApps.reloadSettings}
                     </Button>
                   )}
                 </div>
@@ -461,18 +528,24 @@ export function ChatAppForm({
                 <p className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
                   <Icon name="pause" className="size-3.5" />
                   <span className="hidden sm:inline">
-                    {connection ? "Bot settings" : "Starts paused"}
+                    {connection ? t.chatApps.botSettings : t.chatApps.startsPaused}
                   </span>
-                  <span className="sm:hidden">{connection ? "Settings" : "Paused"}</span>
+                  <span className="sm:hidden">
+                    {connection ? t.chatApps.settings : t.chatApps.paused}
+                  </span>
                 </p>
               )}
             </div>
             <div className="ms-auto flex items-center gap-2">
               <Button type="button" variant="ghost" onClick={close} disabled={action.busy}>
-                Cancel
+                {t.chatApps.cancel}
               </Button>
               <Button type="submit" disabled={action.busy || !purpose || !!channelError}>
-                {action.busy ? "Saving…" : connection ? "Save changes" : "Save connector"}
+                {action.busy
+                  ? t.chatApps.saving
+                  : connection
+                    ? t.chatApps.saveChanges
+                    : t.chatApps.saveConnector}
                 <Icon
                   name={action.busy ? "spinner" : "arrow-right"}
                   className={cn("size-4", action.busy && "animate-spin")}

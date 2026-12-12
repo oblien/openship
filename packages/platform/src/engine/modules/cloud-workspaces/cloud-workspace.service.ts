@@ -15,6 +15,7 @@ import type { ExecutionContext } from "../../../context";
 import { env } from "../../config/env";
 import { authorization } from "../../lib/authorization";
 import { requireCloudWorkspace, requireWorkspaceServer } from "../../lib/cloud-workspace-scope";
+import { assertComputeBillingOwner } from "../managed-mail/dedicated-contract";
 import {
   ensureCloudWorkspaceHost,
   cloudSubscriptionWorkspaceResources,
@@ -24,6 +25,7 @@ import {
 import { getNamespaceClient } from "../../lib/openship-cloud";
 import { getOblienClient } from "../../lib/oblien-client";
 import {
+  assertCloudCanDeploy,
   assertCloudCanSpend,
   syncOblienEntitlement,
   withCloudBillingLock,
@@ -303,7 +305,7 @@ export async function ensure(ctx: ExecutionContext, id: string) {
   if (!env.CLOUD_MODE) return linkedSummaryOperation(ctx, id, "/ensure");
   requireSaas();
   const row = await requireCloudWorkspace(ctx.organizationId, id);
-  await assertCloudCanSpend(ctx.organizationId, id);
+  await assertCloudCanDeploy(ctx.organizationId, id);
   const requested = await repos.cloudWorkspace.requestOperation(
     id,
     ctx.organizationId,
@@ -490,6 +492,7 @@ export async function remove(
     ctx.organizationId,
     async (sync) => {
       const row = await requireCloudWorkspace(ctx.organizationId, id);
+      assertComputeBillingOwner(row.namespace);
       await assertWorkspaceCheckoutsSettled(row);
       if (row.namespace) assertSubscriptionEnded(await sync({ syncResourceLimits: false }));
       await hostForDeletion(row);

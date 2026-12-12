@@ -46,6 +46,14 @@ describe("resolveComposeReviewedRevision", () => {
     ).toBe(composeSourceRevision("project", SOURCE));
   });
 
+  it("reviews changes to the authored stage even if two expressions select the same stage", () => {
+    const revision = (expression: string, buildTarget: string) => composeSourceRevision("project", [{
+      name: "api", build: ".", advanced: { buildTarget, buildTargetTemplate: { expression } },
+    }]);
+    expect(revision("${STAGE}", "web")).toBe(revision("${STAGE}", "api"));
+    expect(revision("${STAGE}", "web")).not.toBe(revision("${OTHER}", "web"));
+  });
+
   it("tracks the current source, not the previously reviewed one", () => {
     const changed = [
       { name: "api", image: "api:2" },

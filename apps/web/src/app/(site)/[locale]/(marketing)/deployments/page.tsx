@@ -71,7 +71,7 @@ export default async function DeploymentsPage() {
           </div>
         </section>
 
-        <section id="deployment-options" aria-labelledby="compose-title" className={styles.wide}>
+        <section id="deployment-options" aria-labelledby="compose-title" className="site-container-wide">
           <div className={`site-container ${styles.feature}`}>
             <div className={styles.body}>
               <h2 id="compose-title">{copy("Deploy your whole stack from Git.")}</h2>
@@ -102,7 +102,7 @@ export default async function DeploymentsPage() {
           </div>
         </section>
 
-        <div id="your-servers" className={`site-container ${styles.wide}`}>
+        <div id="your-servers" className="site-container site-container-wide">
           <section id="migration" aria-labelledby="migration-title" className={styles.migration}>
             <div className={styles.body}>
               <h2 id="migration-title">{copy("Migrate your apps from Railway or Vercel.")}</h2>
@@ -117,7 +117,7 @@ export default async function DeploymentsPage() {
 
         <CommunityStories />
 
-        <div className={`pp-root pt-14 sm:pt-20 ${styles.wide}`}>
+        <div className="pp-root site-container-wide pt-14 sm:pt-20">
           <CloudPricingSection />
         </div>
         <FeatureHighlights />

@@ -14,6 +14,32 @@
     }
   },
   "campaigns": [],
+  "mail": {
+    "version": 1,
+    "popularTier": "business",
+    "plans": {
+      "included": { "checkoutAvailable": false, "monthlyCents": 0, "domains": 1, "mailboxes": 1, "storageMB": 1024, "recipients": 500, "dailyRecipients": 500 },
+      "solo": { "checkoutAvailable": true, "monthlyCents": 300, "domains": 10, "mailboxes": 1, "storageMB": 5120, "recipients": 5000, "dailyRecipients": 1000 },
+      "team": { "checkoutAvailable": true, "monthlyCents": 900, "domains": 50, "mailboxes": 5, "storageMB": 25600, "mailboxRecipients": 40000, "recipients": 25000, "dailyRecipients": 2500 },
+      "business": { "checkoutAvailable": true, "monthlyCents": 1900, "domains": 100, "mailboxes": 15, "storageMB": 76800, "mailboxRecipients": 100000, "recipients": 75000, "dailyRecipients": 7500 },
+      "scale": { "checkoutAvailable": true, "monthlyCents": 4900, "domains": 1000, "mailboxes": 50, "storageMB": 256000, "mailboxRecipients": 300000, "recipients": 200000, "dailyRecipients": 20000 }
+    },
+    "features": {
+      "shared": ["sending-api", "domain-keys", "sending-usage", "webmail-imap", "aliases"],
+      "dedicated": ["sending-api", "domain-keys", "sending-usage", "webmail-imap", "aliases", "private-storage", "mail-assistant"],
+      "relay": ["sending-api", "domain-keys", "sending-usage"]
+    },
+    "dedicated": {
+      "cpuCores": 2, "memoryMB": 4096, "systemDiskGB": 25,
+      "storage": [
+        { "storageGB": 100, "vmMonthlyCents": 2400 },
+        { "storageGB": 200, "vmMonthlyCents": 2900 },
+        { "storageGB": 400, "vmMonthlyCents": 3900 }
+      ]
+    },
+    "sendingCentsPerThousand": 20,
+    "recipientPacks": { "centsPerThousand": 50, "thousands": [2, 10, 50] }
+  },
   "custom": {
     "resources": {
       "cpuCores": {
@@ -98,6 +124,7 @@
     },
     {
       "id": "hobby",
+      "includedMail": { "domains": 1, "mailboxes": 3, "storageMB": 3072, "recipients": 3000, "dailyRecipients": 500 },
       "price": {
         "monthly": 1200,
         "annual": 12000
@@ -163,6 +190,7 @@
     },
     {
       "id": "starter",
+      "includedMail": { "domains": 1, "mailboxes": 10, "storageMB": 10240, "recipients": 10000, "dailyRecipients": 1500 },
       "price": {
         "monthly": 2400,
         "annual": 24000
@@ -226,6 +254,7 @@
     },
     {
       "id": "pro",
+      "includedMail": { "domains": 1, "mailboxes": 25, "storageMB": 25600, "recipients": 50000, "dailyRecipients": 5000 },
       "price": {
         "monthly": 4700,
         "annual": 46800
@@ -289,6 +318,7 @@
     },
     {
       "id": "team",
+      "includedMail": { "domains": 1, "mailboxes": 50, "storageMB": 51200, "recipients": 100000, "dailyRecipients": 10000 },
       "price": {
         "monthly": 11900,
         "annual": 118800

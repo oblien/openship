@@ -256,7 +256,7 @@ try {
         "changelog",
         "contact",
         "features",
-        "mail",
+        "email",
         "login",
         "privacy",
         "sla",

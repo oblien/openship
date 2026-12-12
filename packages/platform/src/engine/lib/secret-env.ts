@@ -25,6 +25,8 @@ import { ENV_MASK, isMaskedValue } from "@repo/core";
 import { fingerprintBuildArgs } from "./build-arg-fingerprint";
 export { ENV_MASK, isMaskedValue };
 
+const COMPOSE_SOURCE_TEMPLATES = ["imageTemplate", "commandTemplate", "buildTargetTemplate"] as const;
+
 /**
  * Return a copy of an env map with every value replaced by the mask sentinel.
  * Blanket masking (decision on #336): zero false negatives, no secret can leak
@@ -175,6 +177,7 @@ export function maskServiceEnv<
     advanced?: {
       imageTemplate?: unknown;
       commandTemplate?: unknown;
+      buildTargetTemplate?: unknown;
       environmentTemplateKeys?: string[];
       environmentOverrideKeys?: string[];
       buildArgTemplateKeys?: string[];
@@ -192,8 +195,7 @@ export function maskServiceEnv<
     !svc.importedSpec &&
     !svc.driftSpec &&
     !svc.environmentTemplates &&
-    !svc.advanced?.imageTemplate &&
-    !svc.advanced?.commandTemplate &&
+    !COMPOSE_SOURCE_TEMPLATES.some((field) => svc.advanced?.[field]) &&
     !svc.advanced?.environmentTemplateKeys &&
     !svc.advanced?.environmentOverrideKeys
   ) {
@@ -213,8 +215,7 @@ export function maskServiceEnv<
     // Parser provenance is server-owned. Besides preventing a client from
     // forging resolution state, stripping the raw expressions avoids exposing
     // literal defaults embedded in `${VAR:-value}` through read APIs.
-    delete advanced.imageTemplate;
-    delete advanced.commandTemplate;
+    for (const field of COMPOSE_SOURCE_TEMPLATES) delete advanced[field];
     delete advanced.environmentTemplateKeys;
     delete advanced.environmentOverrideKeys;
   }
@@ -312,6 +313,7 @@ export function publicScanService<
     advanced?: {
       imageTemplate?: unknown;
       commandTemplate?: unknown;
+      buildTargetTemplate?: unknown;
       environmentTemplateKeys?: string[];
       [key: string]: unknown;
     } | null;
@@ -390,11 +392,12 @@ export function maskDriftChanges<T extends { field: string; from: unknown; to: u
       };
     }
     if (c.field === "advanced") {
-      const maskTemplate = (value: unknown, key: string): unknown => {
+      const maskAdvancedTemplates = (value: unknown): unknown => {
         if (!value || typeof value !== "object" || Array.isArray(value)) return value;
         const advanced = { ...(value as Record<string, unknown>) };
-        const template = advanced[key];
-        if (template && typeof template === "object" && !Array.isArray(template)) {
+        for (const key of COMPOSE_SOURCE_TEMPLATES) {
+          const template = advanced[key];
+          if (!template || typeof template !== "object" || Array.isArray(template)) continue;
           advanced[key] = {
             ...(template as Record<string, unknown>),
             expression: ENV_MASK,
@@ -404,8 +407,6 @@ export function maskDriftChanges<T extends { field: string; from: unknown; to: u
         }
         return advanced;
       };
-      const maskAdvancedTemplates = (value: unknown): unknown =>
-        maskTemplate(maskTemplate(value, "imageTemplate"), "commandTemplate");
       return { ...c, from: maskAdvancedTemplates(c.from), to: maskAdvancedTemplates(c.to) };
     }
     return c;

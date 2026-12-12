@@ -1,6 +1,8 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { ReferralCodeSchema } from "./referrals";
-import { PLAN_IDS, PLANS, PRICING } from "@repo/core";
+import { CHECKOUT_RETURN_MODES, PLAN_IDS, PLANS, PRICING } from "@repo/core";
+
+export const CheckoutReturnModeSchema = Type.Union(CHECKOUT_RETURN_MODES.map(mode => Type.Literal(mode)));
 
 export const BillingScopeSchema = Type.Object({
   workspaceId: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Subscription-owned Cloud workspace ID, or organization for the existing project-owned Cloud mode. Omit only when billing scope is unambiguous." })),
@@ -25,6 +27,7 @@ export type CustomSubscriptionSelection = Static<typeof CustomSubscriptionSelect
 export const CreateSubscriptionBody = Type.Object(
   {
     ...BillingScopeSchema.properties,
+    returnMode: Type.Optional(CheckoutReturnModeSchema),
     referralCode: Type.Optional(ReferralCodeSchema),
     /** @deprecated Use referralCode. */
     affiliateCode: Type.Optional(ReferralCodeSchema),

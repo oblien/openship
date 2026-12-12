@@ -1,4 +1,5 @@
 import { ManagementBillingOperationSchemas, ManagementPricingSchema } from "./management-billing";
+import { MailPricingSchema } from "./managed-mail";
 import { Type, type Static } from "@sinclair/typebox";
 import { PLAN_IDS, RESOURCE_TIER_ORDER, WORKLOAD_TYPES } from "@repo/core";
 import { BillingScopeSchema, CreateSubscriptionBody, CreateTopupBody, CustomServerResourcesSchema, PreviewSubscriptionChangeBody, ConfirmSubscriptionChangeBody, SubscriptionChangeScopeSchema } from "./billing-inputs";
@@ -56,6 +57,7 @@ export const BillingCustomQuoteSchema = Type.Object({
 export const BillingPlansSchema = Type.Object({
   provider: Type.Optional(Type.Literal("oblien")),
   management: Type.Optional(ManagementPricingSchema),
+  mail: Type.Optional(MailPricingSchema),
   locale: Type.String(), annual: Type.Object({ enabled: Type.Boolean(), monthsFree: Type.Number() }),
   ui: Type.Record(Type.String(), Type.String()),
   custom: Type.Optional(Type.Object({
@@ -64,6 +66,10 @@ export const BillingPlansSchema = Type.Object({
     extraAnnualCents: Type.Optional(Type.Object({ cpuCore: Type.Integer(), memoryGb: Type.Integer(), diskGb: Type.Integer() })),
   })),
   plans: Type.Array(Type.Object({
+    includedMail: Type.Optional(Type.Object({
+      recipients: Type.Integer(), dailyRecipients: Type.Integer(), domains: Type.Integer(),
+      mailboxes: Type.Integer(), storageMB: Type.Integer(),
+    })),
     id: tier, availableForPurchase: Type.Optional(Type.Boolean()), name: Type.String(), description: Type.String(), popular: Type.Boolean(),
     billingMode: Type.Optional(Type.Union([Type.Literal("monthly"), Type.Literal("metered")])),
     configuration: planConfiguration,
@@ -153,6 +159,7 @@ export const BillingCreditAlertSchema = Type.Object({
 export const BillingComputeSchema = Type.Object({
   billingMode: Type.Union([Type.Literal("monthly"), Type.Literal("payg")]),
   covered: Type.Boolean(), status: Type.String(), currentPeriod, autoRenew: Type.Boolean(),
+  renewalGraceUntil: Type.Optional(Type.String()),
   monthlyAmount: Type.Integer(), paygCapAmount: Type.Integer(),
   retention: Type.Object({ minimumDays: Type.Number(), automaticDeletion: Type.Literal(false), reviewAt: Type.String(),
     storagePerGiBMonth: Type.Number(), amountDue: Type.Number(), currency: Type.Literal("usd") }),

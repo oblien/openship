@@ -538,6 +538,9 @@
       "composeOther": "{count} compose servisi",
       "both": "{subApps} ve {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Compose dosyasını ve proje derleme ayarlarını düzenleyin. Değişiklikler bir sonraki dağıtımda uygulanır."
+    },
     "runtime": {
       "title": "Çalışma zamanı yapılandırması",
       "description": "Yapılandırmayı buradan kaydedin. Değişiklikler bir sonraki dağıtımda uygulanır.",
@@ -1164,6 +1167,7 @@
       "enterSubdomain": "Bir alt alan adı girin."
     },
     "edge": {
+      "staleUpstream": "Uç yönlendirmenin güncellenmesi gerekiyor",
       "setUp": "Kenarı kur",
       "ready": "Kenar hazır",
       "checking": "Kenar denetleniyor…",
@@ -1297,7 +1301,7 @@
     "bannerSettings": "Güvenlik bannerı ayarları",
     "hideBanners": "Güvenlik bannerlarını gizle",
     "showBanners": "Güvenlik bannerlarını göster",
-    "bannerDescription": "Bu tarayıcı ve çalışma alanında uygulama ve sunucu güvenlik bildirimlerini panonun üstünde göster. Kontroller ve bildirim kanalları ayrı yönetilir.",
+    "bannerDescription": "Bu tarayıcı ve çalışma alanında uygulama ve sunucu güvenlik bildirimlerini İzleme bölümünde göster. Kontroller ve bildirim kanalları ayrı yönetilir.",
     "manualReviewRequired": "İnceleme gerekli",
     "manualReviewDescription": "Bu uyarının geçerli olup olmadığını belirlemek için yönergeleri okuyun. Yalnızca koşulları mevcutsa değişiklik yapın.",
     "manualReviewUnverified": "Geçerlilik doğrulanmadı. Uygulamanın etkilenip etkilenmediğini belirlemek için yapılandırma veya uygulama incelenmelidir.",

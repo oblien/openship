@@ -65,7 +65,8 @@ export async function authorizeCloudServer(c: Context) {
 export async function cloudServerConnection(c: Context) {
   const { ctx, server, workspace } = await selected(c);
   const body = await c.req.json<{ work: boolean }>();
-  if (body.work) await assertManagedServerCanWork(ctx.organizationId, workspace.id);
+  if (body.work) await assertManagedServerCanWork(ctx.organizationId, workspace.id,
+    c.req.query("purpose") === "deploy" ? {} : undefined);
   const host = await readCloudWorkspaceHost(ctx.organizationId, workspace.id);
   if (!host.binding?.workspaceId || !host.provider)
     throw new AppError("The managed server is not ready yet", 409, "CLOUD_WORKSPACE_NOT_READY");

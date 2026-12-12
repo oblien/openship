@@ -37,6 +37,7 @@ import {
   managedImagesAreFromSource,
   swapManagedImage,
 } from "../managed-image";
+import { recordComponentImage } from "../component-image-retention";
 import { containerCommand, edgeContainerExecutor } from "../edge-container-executor";
 import { waitForPortListening } from "../port-listen";
 import { rootChecked, rootOrDegrade, type RootChecked } from "../privilege";
@@ -504,6 +505,7 @@ export async function ensureContainerEdge(
         }
         const predecessor = await containerIdentity(executor, existing);
         if (!predecessor) throw new Error("The edge changed during inspection; retry the deployment.");
+        if (stale) await recordComponentImage(executor, "edge", existing);
         const swap = await swapManagedImage(executor, {
           kind: "edge",
           from: current,
@@ -515,6 +517,7 @@ export async function ensureContainerEdge(
             verifyTimeoutMs: opts.verifyTimeoutMs,
           }),
         });
+        if (swap.swapped && stale) await recordComponentImage(executor, "edge", existing);
         return {
           container: existing,
           image,
@@ -645,6 +648,7 @@ export async function ensureContainerEdge(
       .exec(containerCommand(container, "openresty -v 2>&1"))
       .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/system/proxy/ensure-container-edge"); return ""; });
     onLog(log(`Edge container running${version.trim() ? ` (${version.trim()})` : ""}`));
+    await recordComponentImage(executor, "edge", container);
     return { container, image, converted: clear.tookOver };
   } catch (err) {
     observeCaughtError(err, "adapters/system/proxy/ensure-container-edge");

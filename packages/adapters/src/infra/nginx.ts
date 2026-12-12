@@ -55,8 +55,10 @@ import {
   luaSourceAvailable,
   buildReloadCommand,
   detectOpenRestyPaths,
+  ACME_HTTP01_ADDRESS,
   ACME_HTTP01_PORT,
   ACME_CHALLENGE_LOCATION,
+  WEBHOOK_LOCATION_PREFIX,
   EDGE_CHALLENGE_DIR,
   EDGE_CHALLENGE_LOCATION,
   EDGE_CHALLENGE_URL_PREFIX,
@@ -65,6 +67,7 @@ import {
   edgeChallengeVhostConf,
   type OpenRestyPaths,
 } from "./openresty-lua";
+import { edgeIpv6Include } from "./edge-ipv6";
 import { reloadBareOpenResty } from "./openresty-reload";
 import {
   assertLocalHostExecutionAllowed,
@@ -81,12 +84,14 @@ import {
   type EdgePages,
 } from "@repo/core";
 import {
-  EDGE_CONTAINER_REAL_IP_CONF_NAME,
+  CLOUD_EDGE_PEERS_FILE,
+  CLOUD_EDGE_TRUST_FILE,
   cloudEdgeRealIpConf,
-  edgeContainerRealIpConf,
+  cloudEdgeTrustedProxyConf,
+  edgeContainerRealIpFiles,
   isCloudFrontedHost,
 } from "./edge-real-ip";
-import { EDGE_UPSTREAM_DOWN_HANDLER } from "./edge-upstream-down";
+import { EDGE_UPSTREAM_DOWN_HANDLER, EDGE_UPSTREAM_DOWN_LOCATION_NAME } from "./edge-upstream-down";
 import { sq } from "../system/local-shell";
 import { lstatFile } from "../system/file-stat";
 import type { RootChecked } from "../system/privilege";
@@ -168,7 +173,7 @@ const PROXY_HEADERS = `proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $openship_fwd_proto;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection $openship_connection;
         proxy_pass_header X-Accel-Buffering;`;
 
 /**
@@ -200,7 +205,11 @@ const PROXY_HEADERS = `proxy_set_header Host $host;
  * was https) — it can't affect anyone else's traffic, and it could simply have
  * used https to begin with.
  */
-const FORWARD_VARS = `    set $openship_fwd_proto $scheme;
+const FORWARD_VARS = `    set $openship_connection close;
+    if ($http_upgrade != "") {
+        set $openship_connection upgrade;
+    }
+    set $openship_fwd_proto $scheme;
     set $openship_redirect_https 1;
     if ($http_x_forwarded_proto = "https") {
         set $openship_fwd_proto https;
@@ -227,8 +236,11 @@ const FORWARD_VARS = `    set $openship_fwd_proto $scheme;
  *     edge, is a page branded for a third party on the operator's own domain (#556).
  * 4 — explicit static SPA fallback with isolated custom 404 handling.
  * 5 — neutral default error pages and optional per-route maintenance/pages.
+ * 6 — only request an upstream protocol upgrade when the client asks for one.
+ * 7 — bind the free-domain client-IP header to trusted Cloud proxy addresses.
+ * 8 — add conditional IPv6 listeners to HTTP and TLS server blocks.
  */
-export const VHOST_GENERATION = 5;
+export const VHOST_GENERATION = 8;
 
 /** Marker line carrying {@link VHOST_GENERATION}, matched by {@link readVhostGeneration}. */
 const GENERATION_MARKER = `# openship-vhost-gen: ${VHOST_GENERATION}`;
@@ -269,12 +281,6 @@ const HTTPS_UPGRADE = `if ($openship_redirect_https) {
         }
 
         `;
-
-/**
- * Our own webhook-delivery location. Named so {@link renderProxyLocations} can claim it
- * and a generated location can never collide with it.
- */
-const WEBHOOK_LOCATION_PREFIX = "/_openship/hooks/";
 
 /**
  * Render extra path-prefix proxy locations (composite single-domain routing, and
@@ -1269,6 +1275,10 @@ class ConfigRollbackError extends Error {}
 
 // ─── Implementation ──────────────────────────────────────────────────────────
 
+const standaloneChallengeArgs = [
+  "--standalone", "--http-01-address", ACME_HTTP01_ADDRESS, "--http-01-port", String(ACME_HTTP01_PORT),
+];
+
 export class NginxProvider implements RoutingProvider, SslProvider {
   async dnsChallengeProvider() {
     const { createAcmeDnsProvider } = await import("./acme-dns");
@@ -1826,8 +1836,12 @@ export class NginxProvider implements RoutingProvider, SslProvider {
   private async createAcmeScratchDir(kind: "dns" | "eab"): Promise<string> {
     const dir = join(this.writeAcmeFile ? "/tmp" : dirname(this.certDir), `.openship-${kind}-${randomBytes(12).toString("hex")}`);
     if (this.writeAcmeFile && this.executor) await this.executor.exec(`mkdir -m 700 ${sq(dir)}`);
-    else if (this.executor) await this.executor.mkdir(dir);
-    else await fsMkdir(dir, { recursive: true, mode: 0o700 });
+    else {
+      // Certbot executes the files we publish here. Both channels must see this path.
+      this._assertOneNamespace(dir, `stage ACME ${kind} files in ${dir}`);
+      if (this.executor) await this.executor.mkdir(dir, { mode: 0o700 });
+      else await fsMkdir(dir, { recursive: true, mode: 0o700 });
+    }
     return dir;
   }
 
@@ -1855,11 +1869,6 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     const dir = await this.createAcmeScratchDir("eab");
     const path = join(dir, "eab.ini");
     try {
-      // Remote: mkdir is a FILE op with no mode, so the tightening is its own step —
-      // and it has to be INSIDE this try, or a chmod the edge refuses (a path its
-      // shell can't see, a read-only mount) leaks the directory. provisionCert's
-      // `finally` cannot clean it up: it only ever sees a RETURNED path.
-      if (!this.writeAcmeFile) await this._chmod(dir, 0o700);
       await this.writeAcmeScratchFile(
         path,
         `eab-kid = ${this.acmeEabKid}\neab-hmac-key = ${this.acmeEabHmacKey}\n`,
@@ -1883,7 +1892,6 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     const cleanupPath = join(dir, "cleanup.sh");
     const recordPath = join(dir, "record-id.txt");
     try {
-      if (!this.writeAcmeFile) await this._chmod(dir, 0o700);
       await this.writeAcmeScratchFile(authPath, opts.dnsAuthHookScript, 0o700);
       if (opts.dnsCleanupHookScript) {
         await this.writeAcmeScratchFile(cleanupPath, opts.dnsCleanupHookScript, 0o700);
@@ -2172,6 +2180,27 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // its own, so the upstream/root is validated above (the destination is kept so
     // dropping the redirect restores a serving route) but never emitted.
     const hostRedirect = renderHostRedirect(route);
+    // A second connection can recover a reset before response headers. Only the
+    // adopted panel's root proxy opts in. Preserve the literal primary proxy_pass
+    // so route recovery and the host-port ownership inventory still see it.
+    const dashboard = !hostRedirect && "controlPlaneDashboard" in route && route.controlPlaneDashboard
+      ? new URL(route.targetUrl) : null;
+    const retryPanel = dashboard && isLoopbackHost(dashboard.hostname) &&
+      dashboard.pathname === "/" && !dashboard.search && !dashboard.hash;
+    const retryErrors = retryPanel ? `
+        recursive_error_pages on;
+        error_page 502 = @osh_retry_dashboard;
+        error_page 504 ${EDGE_UPSTREAM_DOWN_LOCATION_NAME};` : "";
+    const retryLocation = retryPanel ? `
+
+    location @osh_retry_dashboard {
+        # API callbacks, WebSockets and writes must never be replayed.
+        if ($request_method !~ ^(GET|HEAD)$) { return 502; }
+        if ($uri ~ ^/api(?:/|$)) { return 502; }
+        if ($http_upgrade != "") { return 502; }
+        proxy_pass ${dashboard.origin};
+        ${PROXY_HEADERS}
+    }` : "";
     const locationBody = hostRedirect
       ? hostRedirect
       : route.notFound
@@ -2181,7 +2210,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
         index index.html;
         ${renderStaticTryFiles(route)}`
           : `proxy_pass ${(route as { targetUrl: string }).targetUrl};
-        ${PROXY_HEADERS}`;
+        ${PROXY_HEADERS}${retryErrors}`;
 
     // `cleanUrls` / `trailingSlash` redirects. They live INSIDE `location /` so they
     // never see an internal rewrite or an ACME challenge — see renderUrlShape.
@@ -2219,14 +2248,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // The :443-only slice, appended inside the TLS blocks alone.
     const proxyTlsOpts = renderProxyTlsOptions(route.proxy, this.nginxVersion);
 
-    // What every generated block opens with. A free `<slug>.opsh.io` host is fronted by
-    // Openship Cloud's edge, which names the visitor in X-Real-IP; without a
-    // server-scope override the vhost inherits the http-scope CF-Connecting-IP block —
-    // a header that front never sends — and `remote_addr` stays the edge for every
-    // visitor, taking the rate limiter, IP bans, analytics and the app's own X-Real-IP
-    // with it. Inlined rather than `include`d on purpose: a vhost referencing a file an
-    // older edge image doesn't have fails `openresty -t`, and a failed test means the
-    // reload is refused and the route rolls back.
+    // Free domains use a distinct header and a dedicated origin-side proxy list.
     const preamble = isCloudFrontedHost(route.domain)
       ? `${cloudEdgeRealIpConf()}\n${FORWARD_VARS}`
       : FORWARD_VARS;
@@ -2285,7 +2307,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // `location /` for a block that serves the app.
     const serveLocation = `    location / {
         ${redirectRules}${urlShape}${locationBody}
-    }${staticFallback}${upstreamDown}`;
+    }${staticFallback}${upstreamDown}${retryLocation}`;
 
     // `location /` for the :80 block of a route that has a real cert: send the
     // visitor to https — unless a CDN already terminated TLS and reached us on
@@ -2301,7 +2323,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
       ? serveLocation
       : `    location / {
         ${HTTPS_UPGRADE}${redirectRules}${urlShape}${locationBody}
-    }${staticFallback}${upstreamDown}`;
+    }${staticFallback}${upstreamDown}${retryLocation}`;
 
     // Everything both server blocks share, after the per-block preamble.
     const maintenance = renderMaintenanceGuard(route.edgePages);
@@ -2323,6 +2345,7 @@ ${webhookLocation}${upgradingExtraLocations}`;
     const httpOnlyBlock = `${GENERATED_HEADER}
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2355,6 +2378,7 @@ ${serveLocation}
       serverBlock = `${GENERATED_HEADER}
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2370,6 +2394,7 @@ ${redirectOrServeLocation}
 
 server {
     listen 443 ssl;
+    ${edgeIpv6Include("https")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2399,6 +2424,7 @@ ${serveLocation}
 # replaces this file automatically once it lands. Do not adopt this material.
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2414,6 +2440,7 @@ ${serveLocation}
 
 server {
     listen 443 ssl;
+    ${edgeIpv6Include("https")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2938,7 +2965,7 @@ ${serveLocation}
                 ]
               : []),
           ]
-        : ["certonly", "--standalone", "--http-01-port", String(ACME_HTTP01_PORT)];
+        : ["certonly", ...standaloneChallengeArgs];
       certonlyOut = await this._execCertbot(
         [
           ...(eabConfig ? ["--config", eabConfig] : []),
@@ -3173,7 +3200,7 @@ ${serveLocation}
     // No `--server` here: the matched lineage's conf already records it, and the
     // mismatch case above never reaches this call.
     await this._execCertbot(
-      ["renew", "--cert-name", lineage, "--standalone", "--http-01-port", String(ACME_HTTP01_PORT), ...acmeKeyArgs(this.acmeKeyType), "--non-interactive", "--no-random-sleep-on-renew"],
+      ["renew", "--cert-name", lineage, ...standaloneChallengeArgs, ...acmeKeyArgs(this.acmeKeyType), "--non-interactive", "--no-random-sleep-on-renew"],
       opts?.onLog,
     );
     if (lineage !== domain) await this.useCertbotLineage(domain, join(this.certDir, lineage));
@@ -3495,29 +3522,34 @@ ${serveLocation}
    */
   private async reload(opts: { allowStopped?: boolean } = {}): Promise<void> {
     return this.withConfigLock(async () => {
-      if (!this.containerEdge) return this.reloadConfig(opts);
-
-      // Stage operator trust with the candidate config, but retain the previous
-      // include if publishing, validation or reload fails. Recovery callers use
-      // reloadConfig directly so they never regenerate the rejected candidate.
-      const path = join(this.sitesDir, EDGE_CONTAINER_REAL_IP_CONF_NAME);
-      const previous = await this._captureFile(path);
-      const content = edgeContainerRealIpConf();
-      const changed = previous.content !== content;
+      // Trust belongs to the origin. A shared control plane must never copy a
+      // fleet-wide proxy list onto a different customer's connected server.
+      const peers = await this._captureFile(join(this.sitesDir, CLOUD_EDGE_PEERS_FILE));
+      const files: Array<readonly [string, string]> = [[CLOUD_EDGE_TRUST_FILE, cloudEdgeTrustedProxyConf(peers.content)]];
+      if (this.containerEdge) files.push(...edgeContainerRealIpFiles());
+      // Recovery calls reloadConfig directly to preserve the last validated policy.
+      const published: { path: string; previous: FileSnapshot }[] = [];
       try {
-        if (changed) await this._writeFile(path, content);
+        for (const [name, content] of files) {
+          const path = join(this.sitesDir, name);
+          const previous = await this._captureFile(path);
+          if ((previous.content ?? "") === content) continue;
+          published.push({ path, previous });
+          await this._writeFile(path, content, ROUTE_FILE_MODE);
+        }
         await this.reloadConfig(opts);
       } catch (error) {
-        if (changed) {
+        const failures: string[] = [];
+        for (const { path, previous } of published.reverse()) {
           try {
-            await this._restoreFile(path, previous);
+            await this._restoreFile(path, previous, ROUTE_FILE_MODE);
           } catch (restoreError) {
             observeCaughtError(restoreError, "adapters/infra/nginx");
-            throw new ConfigRollbackError(
-              `${safeErrorMessage(error)}; rollback failed: ${safeErrorMessage(restoreError)}`,
-              { cause: error },
-            );
+            failures.push(safeErrorMessage(restoreError));
           }
+        }
+        if (failures.length) {
+          throw new ConfigRollbackError(`${safeErrorMessage(error)}; rollback failed: ${failures.join("; ")}`, { cause: error });
         }
         throw error;
       }

@@ -1,6 +1,8 @@
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Icon } from "@repo/ui/icons";
 
 export function ChatAppsEmptyState() {
+  const { t } = useI18n();
   return (
     <div className="rounded-2xl bg-card p-6 sm:p-7">
       <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-8">
@@ -55,19 +57,21 @@ export function ChatAppsEmptyState() {
         </svg>
         <div>
           <h3 className="text-base font-medium text-foreground">
-            Bring your deployments into the conversation
+            {t.chatApps.bringYourDeploymentsIntoTheConversation}
           </h3>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-            Check projects, redeploy and restart from your team’s chat. Choose an app above to get
-            started.
+            {
+              t.chatApps
+                .checkProjectsRedeployAndRestartFromYourTeamSChatChooseAnAppAboveToGetStarted
+            }
           </p>
         </div>
       </div>
       <ol className="mt-6 grid gap-5 sm:grid-cols-3">
         {[
-          ["Connect your bot", "Choose the conversations where commands are allowed."],
-          ["Enable your bot", "Follow the app’s setup guide, then enable the connector."],
-          ["Link your account", "Send /openship link and approve your own access."],
+          [t.chatApps.connectYourBot, t.chatApps.chooseTheConversationsWhereCommandsAreAllowed],
+          [t.chatApps.enableYourBot, t.chatApps.followTheAppSSetupGuideThenEnableTheConnector],
+          [t.chatApps.linkYourAccount, t.chatApps.sendOpenshipLinkAndApproveYourOwnAccess],
         ].map(([title, description], index) => (
           <li key={title} className="flex items-start gap-3">
             <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-muted text-xs text-muted-foreground">

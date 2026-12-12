@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "خدمة",
+    "serviceDescription": "انشر تطبيقًا أو عاملًا أو خدمة على خادم هذا المشروع.",
+    "database": "قاعدة بيانات",
+    "databaseDescription": "PostgreSQL أو Redis على مجموعة خوادم، مع النسخ المتماثل والنسخ الاحتياطية.",
+    "sharedFiles": "ملفات مشتركة",
+    "sharedFilesDescription": "مجلد مشترك لكل نسخة من التطبيق.",
+    "addResource": "إضافة مورد",
+    "closeAddResource": "إغلاق إضافة المورد",
+    "chooseResource": "اختر ما تريد إضافته إلى هذا المشروع."
+  },
+  "placement": {
+    "loadingMigration": "جارٍ تحميل الترحيل…",
+    "duplicateService": "نسخ {name}",
+    "duplicateEnvironment": "نسخ البيئة",
+    "moveEnvironment": "نقل البيئة",
+    "production": "الإنتاج"
+  },
+  "scalingSetup": {
+    "unavailable": "التحجيم غير متاح على هذا المثيل.",
+    "readinessChanged": "تغيرت جاهزية التحجيم. حدّث الإعداد قبل المتابعة."
+  }
+}

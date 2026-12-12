@@ -61,6 +61,7 @@ import { billingPlansRoutes } from "./modules/billing/billing.routes";
 import { webhookRoutes } from "./modules/webhooks/webhook.routes";
 import { healthRoutes } from "./modules/health/health.routes";
 import { githubRoutes } from "./modules/github";
+import { giteaWebhookProvider } from "./modules/gitea/gitea.webhook";
 import { gitlabWebhookProvider } from "./modules/gitlab/gitlab.webhook";
 import { registerWebhookProvider } from "@repo/platform/engine/modules/webhooks/webhook.service";
 import { gitRoutes } from "./modules/git/git.routes";
@@ -225,6 +226,7 @@ app.route("/api/credentials", credentialRoutes);
 app.route("/api/webhooks", webhookRoutes);
 app.route("/api/github", githubRoutes);
 registerWebhookProvider(gitlabWebhookProvider);
+registerWebhookProvider(giteaWebhookProvider);
 app.route("/api/git", gitRoutes);
 app.route("/api/analytics", analyticsRoutes);
 app.route("/api/settings", settingsRoutes);
@@ -353,6 +355,11 @@ setupWebSocket(app);
 }
 
 /* ---------- Cloud-only routes (gated by CLOUD_MODE) ---------- */
+const { mailAccountRoutes } = await import("./modules/mail/accounts.routes");
+app.route("/api/mail", mailAccountRoutes);
+const { managedMailRoutes } = await import("./modules/managed-mail/managed-mail.routes");
+app.route("/api/mail", managedMailRoutes);
+
 if (env.CLOUD_MODE) {
   const { connectedServerRoutes } = await import("./modules/system/connected-server.routes");
   app.route("/api/system", connectedServerRoutes);
@@ -533,6 +540,9 @@ async function startControllerBackground(): Promise<void> {
       );
 
       if (env.CLOUD_MODE) {
+        void import("@repo/platform/engine/modules/managed-mail/reconcile")
+          .then(({ startManagedMail }) => startManagedMail())
+          .catch(() => errorDiagnostics.warn("api/app", "Managed mail allowance reconciliation could not start."));
         void import("@repo/platform/engine/modules/customer-email/index")
           .then(({ startCustomerEmails }) => startCustomerEmails())
           .catch(() => errorDiagnostics.warn("api/app", "[customer-email] Delivery could not start; queued emails remain saved."));

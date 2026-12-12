@@ -876,13 +876,20 @@
       "enabled": "Enabled",
       "disabled": "Disabled",
       "edit": "Edit",
-      "updated": "Channel updated"
+      "updated": "Channel updated",
+      "connectX": "Connect X",
+      "reconnectX": "Reconnect X",
+      "xConnected": "X account connected. Send a test to verify delivery.",
+      "xCancelled": "X connection cancelled",
+      "xExpired": "The X connection expired. Try again.",
+      "xFailed": "X connection failed. Try again."
     },
     "describe": {
       "slackWebhook": "Slack webhook",
       "discordWebhook": "Discord webhook",
       "msteamsWebhook": "Microsoft Teams webhook",
-      "inApp": "Dashboard bell icon"
+      "inApp": "Dashboard bell icon",
+      "xNotConnected": "X account not connected"
     },
     "kinds": {
       "email": "Email",
@@ -891,7 +898,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "In-app"
+      "in_app": "In-app",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Label (e.g. On-call email)",
@@ -902,6 +910,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "Bot token from @BotFather",
       "telegramChatPlaceholder": "Chat ID (e.g. -1001234567890)",
+      "telegramTopicPlaceholder": "Optional: forum topic ID (e.g. 42)",
       "telegramHint": "Create a bot with @BotFather, then message the bot (or add it to your group) so it's allowed to reply.",
       "adding": "Adding…",
       "addChannel": "Add channel",
@@ -915,12 +924,14 @@
         "address": "Email address",
         "url": "Webhook URL",
         "botToken": "Bot token",
-        "chatId": "Chat ID"
+        "chatId": "Chat ID",
+        "topicId": "Topic ID"
       },
       "saving": "Saving…",
       "editHint": "Leave credential fields blank to keep stored secrets. Destination changes require a new test to verify delivery.",
       "signingSecret": "Signing secret",
-      "secretHint": "Copy this secret now to verify webhook signatures. It is shown only once."
+      "secretHint": "Copy this secret now to verify webhook signatures. It is shown only once.",
+      "xHint": "Posts on X are public. Save the channel, then connect your X account. Only headlines, project names and links are posted, never error details or logs."
     },
     "subscriptions": {
       "title": "What to be notified about",
@@ -1697,7 +1708,24 @@
       "verifyFailed": "The provider rejected this credential"
     },
     "providers": {
+      "gitea": {
+        "summary": "Deploy repositories from a Gitea instance.",
+        "createToken": "Create token on Gitea",
+        "selector": {
+          "label": "Gitea URL"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Access token",
+            "help": "Use read:user and read:repository. Push deployments also require write:repository and repository administrator access."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab URL",
+          "help": "Leave blank for GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "Access token",

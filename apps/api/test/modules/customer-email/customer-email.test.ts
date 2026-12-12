@@ -87,12 +87,19 @@ describe("Cloud customer email delivery with real SQL", () => {
       expect.objectContaining({
         to: signup.email,
         cloudOnly: true,
+        sender: "support",
         replyTo: "support@openship.io",
         subject: "Welcome to OpenShip",
         messageId: expect.stringContaining("@openship.io>"),
       }),
     );
     expect(send.mock.calls[0][0].text).toContain("explore OpenShip Cloud whenever you're ready");
+    for (const body of [send.mock.calls[0][0].html, send.mock.calls[0][0].text]) {
+      expect(body).toContain("Hi Alex,");
+      expect(body).toContain("just reply");
+      expect(body).toContain("https://app.openship.io/support?new=1");
+      expect(body).toContain("OpenShip Support");
+    }
     await provisionUser(signup);
     await worker().flush();
     expect(send).toHaveBeenCalledOnce();
@@ -151,11 +158,14 @@ describe("Cloud customer email delivery with real SQL", () => {
       .find((mail) => mail.subject.startsWith("Welcome aboard"));
     expect(invoice.subject).toBe("Your OpenShip invoice — $24.00");
     expect(invoice.replyTo).toBeUndefined();
+    expect(invoice.sender).toBeUndefined();
     expect(invoice.text).toContain(
       `/billing/payment?organizationId=${f.orgId}&workspaceId=${f.workspace.id}`,
     );
     expect(invoice.text).toContain("Payment reference: in_initial");
     expect(welcome.replyTo).toBe("support@openship.io");
+    expect(welcome.sender).toBe("support");
+    expect(welcome.text).toContain("/support?new=1");
     expect(welcome.text).toContain("just reply");
     expect(welcome.text).not.toContain("server is ready");
     await commit(event(f));

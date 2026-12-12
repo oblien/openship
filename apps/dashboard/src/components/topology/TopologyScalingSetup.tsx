@@ -23,6 +23,7 @@ export function TopologyScalingSetup({
 }) {
   const { t } = useI18n();
   const text = t.projects.quickScale;
+  const setupText = t.topology.scalingSetup;
   const [current, setCurrent] = useState<ComputeCluster | null>(null);
   const [canManage, setCanManage] = useState(false);
   const [ready, setReady] = useState(false);
@@ -37,7 +38,7 @@ export function TopologyScalingSetup({
     void Promise.all([privateNetworksApi.capabilities(), computeClustersApi.get(cluster.id)])
       .then(([capabilities, fresh]) => {
         if (!active) return;
-        if (!capabilities.available) throw new Error("Scaling is unavailable on this instance.");
+        if (!capabilities.available) throw new Error(setupText.unavailable);
         setCanManage(capabilities.canManage);
         setCurrent(fresh);
         setReady(fresh.scaling?.provider === "swarm" && fresh.scaling.status === "ready");
@@ -48,15 +49,14 @@ export function TopologyScalingSetup({
     return () => {
       active = false;
     };
-  }, [cluster.id, attempt]);
+  }, [cluster.id, attempt, setupText.unavailable]);
   const finish = async () => {
     if (busy || !ready) return;
     setBusy(true);
     setError(null);
     try {
       const fresh = await computeClustersApi.get(cluster.id);
-      if (fresh.scaling?.status !== "ready")
-        throw new Error("Scaling readiness changed. Refresh setup before continuing.");
+      if (fresh.scaling?.status !== "ready") throw new Error(setupText.readinessChanged);
       onReady(fresh);
     } catch (reason) {
       setError(getApiErrorMessage(reason));

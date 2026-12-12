@@ -1,7 +1,25 @@
 ---
 title: Emails
-description: Run your own mail server from the dashboard — provision or adopt a server, walk the setup wizard, and manage domains and mailboxes from the ten-tab admin panel.
+description: Use a verified domain for send-only addresses in OpenShip Cloud, or set up and manage a self-hosted mail server.
 ---
+
+## Managed sending allowance
+
+On a managed plan, **Overview → Monthly sending** shows the combined recipient usage of every address on that plan. Each mailbox card shows its contribution. Set an optional lower cap from the mailbox card or the sender domain in **Sending**. The daily and monthly limits apply to outbound delivery. [Sending limits by plan](/docs/api/mail#sending-limits)
+
+## Sending from OpenShip Cloud
+
+Open your plan under **Emails → Sending**, select a verified domain, and create an API key. Your app can use `noreply@example.com` as its From address without creating an inbox or using a mailbox slot. The key can send from any address at the verified domain.
+
+For a two-way address such as `support@example.com`, create a mailbox or an alias that forwards to an inbox, and point the domain’s MX at the receiving mail server. You can also direct replies from a send-only address to that support inbox. [See the SDK and HTTP examples](/docs/api/mail#send-from-an-address-without-an-inbox).
+
+## Sender names in webmail
+
+In **Settings → General → Sender name**, enter the name recipients should see and choose **Save changes**. For example, the composer shows `Alex from Support <alex@example.com>`. Leave the field blank to use just the address. Each mailbox has its own setting on shared, dedicated, and self-hosted webmail. To change the name for one message, click the pen beside **From** in Compose. **Recipients will see** previews the result. Choose **Use mailbox default** to restore your usual name. A one-message edit leaves your default in place for the next message. Scheduled messages keep the name chosen when they were queued.
+
+To check a delivered message in Gmail, open **More → Show original** and look at the `From` header. Apps can set the same name using the [sending API or SDK](/docs/api/mail).
+
+## Self-hosted mail servers
 
 The **Email Server** screen (route `/emails`) is where you stand up a complete, self-hosted mail
 server on one of your own servers and then run it day to day — domains, mailboxes, DNS, health, backups.
@@ -12,10 +30,8 @@ You can run more than one. Each mail server lives on its own host (one mail setu
 lists them all so you pick which to manage — a single server opens straight into its admin panel, while
 several land you on a **Mail servers** list with an **Add mail server** action to provision or adopt another.
 
-<Callout title="Self-hosted only">
-This screen manages a mail server on **your own connected server** over SSH. It isn't part of Openship
-Cloud — you provision it against a server you've added under **Servers**. For a friendly walkthrough of the
-whole flow (including webmail), see [Email &amp; webmail](/docs/guides/email-webmail).
+<Callout title="Self-hosted setup">
+Choose a server you’ve added under **Servers** to provision mail over SSH. For the setup walkthrough, including webmail, see [Email &amp; webmail](/docs/guides/email-webmail).
 </Callout>
 
 ## Why run your own — and how deliverability works
@@ -28,22 +44,14 @@ ownership of your messages.
 - **You own the inbox.** Openship self-hosts the *receiving* side those providers don't offer — real Postfix +
   Dovecot mailboxes, IMAP/POP3, and webmail — so your messages, domains, and mailbox data live on **your**
   server. You own the infrastructure and the data, not a vendor.
-- **You borrow the reputation for sending.** Outbound can go direct-to-MX, or **relay through a trusted
-  provider's SMTP** (Amazon SES, or any SMTP relay). When you relay, your mail inherits the provider's warmed,
-  high-reputation sending IPs — the deliverability of a managed sender — while everything else stays on your
-  box. Openship writes the Postfix relay (`relayhost` + SASL) for you and aligns SPF, DKIM, and MAIL FROM
-  (SES-aware) so messages authenticate.
+- **You choose how to send.** OpenShip managed sending routes outgoing messages from your verified
+  domain through the Sending API. You can also use a custom SMTP relay such as Amazon SES or send
+  directly from your own server.
 
-<Callout title="A realistic promise" type="info">
-Relaying through a trusted provider gives you **that provider's sending reputation** — which is what actually
-lands mail in the inbox, with no self-hosted-IP warm-up fight. It isn't a literal "100% delivery" guarantee
-(no mail system can promise that), but it closes the gap that makes self-hosted *sending* risky, while keeping
-the **mailbox** — the part SES has no answer for — entirely yours.
+<Callout title="Delivery and reputation" type="info">
+When you use a relay, the provider sends from its IPs. Your domain's authentication, reputation and
+message content still affect inbox placement. You can review delivery settings in **Sending**.
 </Callout>
-
-The relay is optional and scoped: apply it to **all** domains, or only **selected** senders (the rest keep
-delivering direct-to-MX). Prefer to run your own IP? Direct-to-MX with the reputation warm-up stays fully
-supported.
 
 ## What the screen shows you
 
@@ -72,23 +80,36 @@ anything on the server.
 
 ## Set up a new mail server
 
-The setup form is titled **Mail Server Setup**. You fill in two things:
+In **Mail Server Setup**, select the server that will host your inboxes and fill in both fields.
 
 - **Domain** — your root domain, e.g. `example.com`. Your mail server will live at `mail.<domain>`.
 - **Admin Password** — the password for the `postmaster@<domain>` mailbox. Use **Generate** for a strong
   random one (with a reveal toggle). You can change it later from the admin panel.
 
-If you haven't already picked a server, a server selector appears above these fields. Press **Start Setup**
-to begin.
+Choose how the server sends outgoing mail. Incoming mail stays on your server in all three modes.
 
-The sidebar's **What gets installed** panel spells out the stack: the mail server (Postfix, Dovecot,
-anti-spam), a Let's Encrypt **SSL Certificate**, **DNS Configuration** (DKIM, SPF, DMARC), and the
-**Admin Panel**. The **Prerequisites** box lists what you need first:
+- **OpenShip managed sending** is selected by default. Press **Continue** to see the Sending API
+  plans. Connect your Cloud account if prompted. Select **Use this plan** for an existing allowance,
+  or choose a tier and keep setup open while you complete checkout. In Desktop, click **Back to setup**
+  in the browser. In a browser, switch back if the checkout tab stays open. Setup selects your new plan
+  once Cloud confirms payment. Click **Check plan** to refresh.
+  Press **Connect domain**, publish the requested DNS records and select **Verify**. Choose **Start Setup**
+  and complete the receiving DNS step. Desktop and self-hosted OpenShip use the linked Cloud account
+  to install a send-only key for the verified domain. You need admin access to billing and the mail
+  server. Setup reuses a valid installed key on retry. If setup reports a relay error, open **Sending**
+  on that server and enable the API relay for the domain.
+  The API relay handles text and HTML. Choose **Custom SMTP** if you need attachments.
+- **Custom SMTP** lets you choose a provider preset or enter your own SMTP host, port and credentials.
+  The relay applies to all domains. You can change routing later in **Sending**.
+- **Direct delivery** uses your server's IP and requires outbound TCP port 25.
 
-- A domain with DNS access.
-- Outbound port 25 allowed by your provider, plus inbound TCP 25, 465, 587, and 993 allowed in the
-  provider firewall/security group/security list/NSG.
-- A clean Ubuntu/Debian server (recommended).
+Press **Start Setup**. Keep the tab open through installation so OpenShip can apply the selected
+relay when the server is ready. If setup is interrupted, check **Sending** after installation.
+For managed sending, select your verified domain and choose **Enable API relay**.
+
+You need access to the domain's DNS and inbound TCP ports 25, 465, 587 and 993. We recommend a clean
+Ubuntu or Debian server. Setup installs Postfix, Dovecot, spam filtering and a Let's Encrypt certificate,
+then shows the DNS records for receiving mail.
 
 ### Watching the install
 
@@ -126,10 +147,12 @@ SSL-certificate step.
 Namecheap, Google Cloud DNS). Direct API push is not shipped yet — each provider currently shows a
 "coming soon" note, so publish the records manually for now.
 
-### PTR hold — set reverse DNS
+### Reverse DNS for direct delivery
 
-After you acknowledge DNS, a sky-blue banner appears: **Set reverse DNS (PTR) before continuing**. This is
-the step people miss most, so it's called out separately.
+If you selected **OpenShip managed sending** or **Custom SMTP**, the relay provider manages the
+sending IPs. Setup skips the reverse DNS prompt for your server.
+
+For **Direct delivery**, setup displays **Set reverse DNS (PTR) before continuing** after you acknowledge DNS.
 
 <Callout title="PTR lives at your VPS provider, not your DNS provider" type="warn">
 PTR (reverse DNS) records are configured in your **VPS provider's panel** (Hostinger, DigitalOcean, AWS,
@@ -238,6 +261,28 @@ won't match. Watch the whole domain if you need every message.
 </Callout>
 
 ### Sending
+
+#### SMTP settings for hosted mailboxes
+
+In **Emails → Sending**, expand **SMTP**. Select the mailbox to see its outgoing server, port, security setting, and username. Opening a sending domain scopes the list to that domain.
+You can also open **Mailboxes → Manage → SMTP** for that address. Sign in as an administrator of both the mail service and workspace billing.
+
+If your mailbox offers device passwords, choose **Generate SMTP password**, enter a device label such as **Outlook on Mac**, and copy the password while it is visible. Configure your mail app with these settings.
+
+| Setting | Value |
+| --- | --- |
+| Outgoing server | `smtp.oblien.com` |
+| Port | `587` |
+| Security | Require STARTTLS and certificate verification |
+| Username | The namespace slug shown beside the password |
+| Password | The generated SMTP password |
+| From address | The selected mailbox’s full address |
+
+Each password authorizes sending only as that address. Keep your existing IMAP settings for receiving mail. To disconnect a device, select **Revoke** beside its label. Other devices keep their own passwords. Revoke these passwords before disabling or deleting their mailbox or inbox domain.
+
+Direct SMTP uses the namespace’s sending allowance. Revoke device passwords before enabling a separately metered mail plan. For plans metered separately within a workspace, expand **SMTP** and select your mailbox. Copy the outgoing server and username, choose port 587 with STARTTLS, and enter the same password you use to sign in to this mailbox. For direct SMTP, use text or HTML messages up to 1 MiB with up to 50 recipients. Attachments require a transport that supports them.
+
+#### Mail-server delivery
 
 Receiving always stays on this server; this tab only decides how outbound mail **leaves** it:
 

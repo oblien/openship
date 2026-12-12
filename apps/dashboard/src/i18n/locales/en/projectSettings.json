@@ -538,6 +538,9 @@
       "composeOther": "{count} compose services",
       "both": "{subApps} and {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Edit the Compose file and project build settings. Changes take effect on the next deployment."
+    },
     "runtime": {
       "title": "Runtime configuration",
       "description": "Save configuration here. Changes take effect on the next deployment.",
@@ -1164,6 +1167,7 @@
       "enterSubdomain": "Enter a subdomain."
     },
     "edge": {
+      "staleUpstream": "Edge routing needs an update",
       "setUp": "Set up edge",
       "ready": "Edge ready",
       "checking": "Checking edge…",
@@ -1303,7 +1307,7 @@
     "bannerSettings": "Security banner settings",
     "hideBanners": "Hide security banners",
     "showBanners": "Show security banners",
-    "bannerDescription": "Show app and server security notices at the top of the dashboard in this browser and workspace. Advisory checks and notification channels are controlled separately.",
+    "bannerDescription": "Show app and server security notices in Monitoring in this browser and workspace. Advisory checks and notification channels are controlled separately.",
     "manualReviewRequired": "Review required",
     "manualReviewDescription": "Read the guidance to decide whether this advisory applies. Make changes only when its conditions are present.",
     "manualReviewUnverified": "Applicability is unverified. Configuration or application checks are needed to confirm whether this app is affected.",

@@ -32,6 +32,7 @@
   "managedConnector": "管理対象のサーバーコネクター",
   "autoDomains": "新しいカスタムドメインを接続",
   "autoDomainsHint": "このサーバーの新しいカスタムドメインはこのトンネルを使用します。既存ドメインは変更されません。",
+  "tunnelDnsCredential": "このドメインで別の DNS 接続を選択しても、トンネルの DNS には {name} に保存された Cloudflare の認証情報が使われます。",
   "autoEnabled": "新しいカスタムドメインはこのトンネルを使用します。",
   "autoDisabled": "既存ドメインはプロジェクトのドメイン設定から接続してください。",
   "defaultProtected": "新しいドメインには選択した Access ポリシーが必要です。",

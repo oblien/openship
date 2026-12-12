@@ -545,6 +545,36 @@ describe("in-context DNS connection", () => {
 });
 
 describe("shared credential form secret handling", () => {
+  it("uses the entered GitLab instance for token creation and saves it with the credential", async () => {
+    await act(async () =>
+      root.render(
+        <I18nProvider>
+          <CredentialForm
+            provider={getCredentialProvider("gitlab")!}
+            onCancel={() => {}}
+            onSaved={() => {}}
+          />
+        </I18nProvider>,
+      ),
+    );
+    const link = () => host.querySelector<HTMLAnchorElement>('a[target="_blank"]');
+    expect(link()?.host).toBe("gitlab.com");
+    await fill(fieldInput("GitLab URL", host)!, "https://git.example:8443");
+    expect(link()?.origin).toBe("https://git.example:8443");
+    await fill(host.querySelector<HTMLInputElement>('input[type="password"]')!, "fixture-token");
+    await act(async () => {
+      host
+        .querySelector("form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(h.create).toHaveBeenCalledWith({
+      provider: "gitlab",
+      name: "GitLab",
+      selector: "https://git.example:8443",
+      values: { apiToken: "fixture-token" },
+    });
+  });
+
   it("omits blank saved secrets when editing a label", async () => {
     await act(async () =>
       root.render(

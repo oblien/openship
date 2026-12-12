@@ -7,6 +7,7 @@ import type {
   PlatformMigrationPlan,
 } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { ServiceIcon } from "@/components/services/ServiceIcon";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -49,6 +50,8 @@ export function PlatformImportServices({
   onTargetReady: (ready: boolean) => void;
   onReview: () => void;
 }) {
+  const { t } = useI18n();
+  const copy = t.migration.platform.services;
   const [query, setQuery] = useState("");
   const selected = discovery.services.filter((s) => choices[s.id]?.selected);
   const imports = selected.filter((s) => choices[s.id].data !== "external");
@@ -66,21 +69,24 @@ export function PlatformImportServices({
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
           <div>
             <h3 className="font-semibold">
-              {discovery.provider === "railway" ? "Review the project" : "Choose what to bring"}
+              {discovery.provider === "railway" ? copy.reviewProject : copy.chooseBring}
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
               {discovery.projectName} · {discovery.environmentName}
             </p>
           </div>
           <span className="text-xs text-muted-foreground">
-            {selected.length} of {discovery.services.length} selected
+            {interpolate(copy.selectedCount, {
+              n: selected.length,
+              total: discovery.services.length,
+            })}
           </span>
         </div>
         {discovery.services.length > 5 && (
           <Input
             variant="filled"
-            aria-label="Search services"
-            placeholder="Find a service…"
+            aria-label={copy.search}
+            placeholder={copy.findService}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -92,7 +98,7 @@ export function PlatformImportServices({
         ))}
         {plan && !plan.ready && (
           <p role="alert" className="rounded-xl bg-warning-bg p-4 text-sm text-warning">
-            Some services need attention. Review the highlighted items, then check the import again.
+            {copy.attention}
           </p>
         )}
         {visible.map(
@@ -111,16 +117,16 @@ export function PlatformImportServices({
         )}
         {!visible.length && (
           <p className="py-6 text-center text-sm text-muted-foreground">
-            No services match “{query}”.
+            {interpolate(copy.noMatch, { query })}
           </p>
         )}
       </div>
       <aside className="space-y-5 rounded-2xl bg-card p-5 lg:sticky lg:top-6">
         {sidebarHeader}
         <div className="space-y-5">
-          <h3 className="font-semibold">Import destination</h3>
+          <h3 className="font-semibold">{copy.destination}</h3>
           <label className="block text-xs font-medium">
-            Project name
+            {copy.projectName}
             <Input
               variant="filled"
               className="mt-2"
@@ -140,20 +146,20 @@ export function PlatformImportServices({
           />
           <dl className="space-y-3 text-sm">
             <div className="flex items-center justify-between">
-              <dt className="text-muted-foreground">New project</dt>
+              <dt className="text-muted-foreground">{copy.newProject}</dt>
               <dd>{imports.length ? 1 : 0}</dd>
             </div>
             <div className="flex items-center justify-between">
-              <dt className="text-muted-foreground">Services</dt>
+              <dt className="text-muted-foreground">{copy.services}</dt>
               <dd>{imports.length}</dd>
             </div>
             <div className="flex items-center justify-between">
-              <dt className="text-muted-foreground">Data transfers</dt>
+              <dt className="text-muted-foreground">{copy.dataTransfers}</dt>
               <dd>{copies.length}</dd>
             </div>
             {selected.length > imports.length && (
               <div className="flex items-center justify-between">
-                <dt className="text-muted-foreground">Keep external</dt>
+                <dt className="text-muted-foreground">{copy.keepExternal}</dt>
                 <dd>{selected.length - imports.length}</dd>
               </div>
             )}
@@ -161,8 +167,7 @@ export function PlatformImportServices({
           {missing > 0 && (
             <p className="flex items-start gap-2 text-xs text-warning">
               <Icon name="key" className="mt-0.5 size-4 shrink-0" />
-              {missing} secret {missing === 1 ? "value needs" : "values need"} to be entered before
-              review.
+              {interpolate(missing === 1 ? copy.secretNeeded : copy.secretsNeeded, { n: missing })}
             </p>
           )}
           <Button
@@ -182,18 +187,11 @@ export function PlatformImportServices({
             ) : (
               <Icon name="check-circle" className="size-4" />
             )}
-            {busy ? "Checking import…" : "Check import"}
+            {busy ? copy.checking : copy.check}
           </Button>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            Checks repository access, settings and dependency links. Nothing deploys until you
-            confirm the review.
-          </p>
+          <p className="text-xs leading-relaxed text-muted-foreground">{copy.checkHint}</p>
         </div>
-        <p className="px-1 text-xs leading-relaxed text-muted-foreground">
-          Services with different Git sources import into separate projects with private
-          connections. Review the destination projects before importing. Configure test domains
-          after import, then move production traffic.
-        </p>
+        <p className="px-1 text-xs leading-relaxed text-muted-foreground">{copy.multipleSources}</p>
       </aside>
     </div>
   );
@@ -214,6 +212,8 @@ function ImportServiceCard({
   wholeProject?: boolean;
   onChange: (patch: Partial<ImportChoice>) => void;
 }) {
+  const { t } = useI18n();
+  const copy = t.migration.platform.services;
   const regionId = useId();
   const missing = missingImportVariables(service, choice);
   const blockers = reviewed?.blockers ?? service.blockers;
@@ -236,7 +236,7 @@ function ImportServiceCard({
           <Checkbox
             checked={choice.selected}
             disabled={busy}
-            aria-label={`Import ${service.name}`}
+            aria-label={interpolate(copy.includeNamed, { name: service.name })}
             onCheckedChange={(selected) => onChange({ selected })}
           />
         )}
@@ -249,16 +249,18 @@ function ImportServiceCard({
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-sm font-semibold">{service.name}</h3>
           <p className="mt-1 truncate text-xs text-muted-foreground">
-            {service.repository ?? service.image ?? "External PostgreSQL"}
+            {service.repository ?? service.image ?? copy.externalPostgres}
           </p>
           <p
             className={`mt-1.5 text-xs ${missing.length && choice.selected ? "text-warning" : "text-muted-foreground"}`}
           >
             {!choice.selected
-              ? "Not selected"
+              ? copy.notSelected
               : missing.length
-                ? `${missing.length} ${missing.length === 1 ? "secret needed" : "secrets needed"}`
-                : importDataLabel(service, choice)}
+                ? interpolate(missing.length === 1 ? copy.secretCount : copy.secretsCount, {
+                    n: missing.length,
+                  })
+                : importDataLabel(service, choice, t.migration.platform.data)}
           </p>
         </div>
         <Button
@@ -267,10 +269,10 @@ function ImportServiceCard({
           disabled={busy || !choice.selected}
           aria-expanded={open && choice.selected}
           aria-controls={regionId}
-          aria-label={`Configure ${service.name}`}
+          aria-label={interpolate(copy.configureNamed, { name: service.name })}
           onClick={() => setOpen((value) => !value)}
         >
-          <span className="hidden sm:inline">Configure</span>
+          <span className="hidden sm:inline">{copy.configure}</span>
           <Icon name={open && choice.selected ? "chevron-up" : "chevron-down"} className="size-4" />
         </Button>
       </div>
@@ -278,7 +280,7 @@ function ImportServiceCard({
         <div id={regionId} className="space-y-5 border-t border-border/50 p-4 sm:p-5">
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-xs font-medium">
-              Service name
+              {copy.serviceName}
               <Input
                 variant="filled"
                 className="mt-2"
@@ -290,7 +292,7 @@ function ImportServiceCard({
             {(service.kind === "database" || service.volumes.length > 0) && (
               <div>
                 <label className="mb-2 block text-xs font-medium" htmlFor={`${regionId}-data`}>
-                  Data
+                  {copy.data}
                 </label>
                 <CustomSelect
                   id={`${regionId}-data`}
@@ -299,14 +301,12 @@ function ImportServiceCard({
                   value={choice.data}
                   disabled={busy}
                   options={[
-                    ...(service.external
-                      ? [{ value: "external", label: "Keep at current provider" }]
-                      : []),
+                    ...(service.external ? [{ value: "external", label: copy.keepProvider }] : []),
                     {
                       value: "copy",
-                      label: service.kind === "database" ? "Copy database" : "Copy files",
+                      label: service.kind === "database" ? copy.copyDatabase : copy.copyFiles,
                     },
-                    { value: "empty", label: "Start with empty storage" },
+                    { value: "empty", label: copy.emptyStorage },
                   ]}
                   onChange={(data) => onChange({ data: data as ImportChoice["data"] })}
                 />
@@ -315,18 +315,16 @@ function ImportServiceCard({
           </div>
           {choice.data === "empty" &&
             (service.kind === "database" || service.volumes.length > 0) && (
-              <p className="rounded-xl bg-warning-bg p-3 text-xs text-warning">
-                The destination starts empty. Source data will not be copied.
-              </p>
+              <p className="rounded-xl bg-warning-bg p-3 text-xs text-warning">{copy.emptyHint}</p>
             )}
           {service.external && choice.data !== "external" && (
             <label className="block text-xs font-medium">
-              Source PostgreSQL major version
+              {copy.postgresVersion}
               <Input
                 variant="filled"
                 className="mt-2 sm:max-w-48"
                 inputMode="numeric"
-                placeholder="For example, 17"
+                placeholder={copy.versionExample}
                 value={choice.databaseVersion ?? ""}
                 disabled={busy}
                 onChange={(e) => onChange({ databaseVersion: e.target.value })}
@@ -336,7 +334,7 @@ function ImportServiceCard({
           {service.commit && (
             <p className="flex items-center gap-2 text-xs text-muted-foreground">
               <Icon name="github" className="size-4" />
-              {service.branch ?? "Deployed revision"} · <code>{service.commit.slice(0, 12)}</code>
+              {service.branch ?? copy.deployedRevision} · <code>{service.commit.slice(0, 12)}</code>
             </p>
           )}
           {service.volumes.length > 0 && (
@@ -358,15 +356,12 @@ function ImportServiceCard({
           {service.variables.length > 0 && (
             <section aria-labelledby={`${regionId}-environment`}>
               <h4 id={`${regionId}-environment`} className="text-sm font-medium">
-                Environment{" "}
+                {copy.environment}{" "}
                 <span className="ms-1 font-normal text-muted-foreground">
-                  {service.variables.length} variables
+                  {interpolate(copy.variableCount, { n: service.variables.length })}
                 </span>
               </h4>
-              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                Existing values transfer securely. Fill in missing secrets or override a value for
-                OpenShip.
-              </p>
+              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{copy.envHint}</p>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 {service.variables.map((variable) => (
                   <div key={variable.key} className="min-w-0">
@@ -375,7 +370,7 @@ function ImportServiceCard({
                         size="sm"
                         checked={choice.env?.[variable.key] !== null}
                         disabled={busy || variable.required}
-                        aria-label={`Include ${variable.key}`}
+                        aria-label={interpolate(copy.includeNamed, { name: variable.key })}
                         onCheckedChange={(include) =>
                           setEnvironment(variable.key, include ? undefined : null)
                         }
@@ -389,7 +384,7 @@ function ImportServiceCard({
                           <span
                             className={`ms-1 ${missing.includes(variable.key) ? "text-warning" : "text-muted-foreground"}`}
                           >
-                            {missing.includes(variable.key) ? "Required" : "Provided"}
+                            {missing.includes(variable.key) ? copy.required : copy.provided}
                           </span>
                         )}
                       </label>
@@ -405,10 +400,10 @@ function ImportServiceCard({
                       onChange={(e) => setEnvironment(variable.key, e.target.value || undefined)}
                       placeholder={
                         choice.env?.[variable.key] === null
-                          ? "Excluded"
+                          ? copy.excluded
                           : variable.required
-                            ? "Enter secret value"
-                            : "Use source value"
+                            ? copy.enterSecret
+                            : copy.useSource
                       }
                     />
                   </div>
@@ -418,7 +413,7 @@ function ImportServiceCard({
           )}
           {service.domains.length > 0 && (
             <div className="space-y-2 text-xs">
-              <p className="font-medium">Domains · configure after import</p>
+              <p className="font-medium">{copy.domainsAfter}</p>
               {service.domains.map((domain) => (
                 <p
                   className="flex flex-wrap items-center gap-2 text-muted-foreground"
@@ -426,7 +421,7 @@ function ImportServiceCard({
                 >
                   <Icon name="globe" className="size-3.5" />
                   <span className="break-all">{domain.hostname}</span>
-                  {!domain.portable && <span>Provider-owned</span>}
+                  {!domain.portable && <span>{copy.providerOwned}</span>}
                 </p>
               ))}
             </div>
@@ -445,8 +440,9 @@ function ImportServiceCard({
       )}
       {!open && choice.selected && blockers.length > 0 && (
         <p className="px-5 pb-4 text-xs text-warning">
-          {blockers.length} {blockers.length === 1 ? "item needs" : "items need"} review. Open
-          Configure to resolve.
+          {interpolate(blockers.length === 1 ? copy.itemReview : copy.itemsReview, {
+            n: blockers.length,
+          })}
         </p>
       )}
     </section>

@@ -44,6 +44,7 @@ describe("shared service bindings", () => {
     await repo.saveBindings("consumer", "production", [binding()]);
     await repo.saveBindings("consumer2", "production", [binding("consumer2")]);
     expect(await repo.listBySourceService("svc_db")).toHaveLength(2);
+    await expect(repo.assertServicesNotShared(["svc_db"])).rejects.toThrow(/Disconnect/);
     expect(await db.query.service.findMany()).toHaveLength(1);
     expect((await db.query.envVar.findMany()).every(row => row.isSecret)).toBe(true);
   });

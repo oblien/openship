@@ -5,6 +5,7 @@ import { useChatComposer } from "@mindwire-ai/client";
 import { Icon } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { ASSISTANT_IMAGE_TYPES } from "@repo/contracts";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { ComposerImage } from "./use-assistant-images";
 
 /** One composer for the opening prompt and an ongoing conversation. */
@@ -20,7 +21,7 @@ export function AssistantComposer({
   disabled,
   canSend,
   compact = false,
-  placeholder = "Ask about your apps, or describe what you want to do…",
+  placeholder,
   inputRef,
   images = [],
   onImages,
@@ -49,6 +50,8 @@ export function AssistantComposer({
   imagesPending?: boolean;
   imagesSupported?: boolean;
 }) {
+  const { t } = useI18n();
+  const c = t.assistant.composer;
   const localInput = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -73,7 +76,7 @@ export function AssistantComposer({
   });
   return (
     <form
-      aria-label="Message composer"
+      aria-label={c.composerLabel}
       onSubmit={composer.onSubmit}
       onDragEnter={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
@@ -100,11 +103,11 @@ export function AssistantComposer({
     >
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-3xl bg-card/95 text-sm font-medium">
-          Drop images here
+          {c.dropImages}
         </div>
       )}
       {!!images.length && (
-        <div className="mb-3 flex flex-wrap gap-2 px-1" aria-label="Attached images">
+        <div className="mb-3 flex flex-wrap gap-2 px-1" aria-label={c.attachedImages}>
           {images.map((image) => (
             <div key={image.id} className="relative">
               {/* Validated local bytes only; never a model-supplied remote image URL. */}
@@ -117,7 +120,7 @@ export function AssistantComposer({
               />
               <button
                 type="button"
-                aria-label={`Remove ${image.name}`}
+                aria-label={interpolate(c.removeImage, { name: image.name })}
                 disabled={busy}
                 onClick={() => onRemoveImage?.(image.id)}
                 className="absolute -end-1 -top-1 flex size-6 items-center justify-center rounded-full bg-foreground text-background shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
@@ -132,8 +135,8 @@ export function AssistantComposer({
       <textarea
         {...composer.textareaProps}
         ref={composer.inputRef}
-        aria-label="Message your assistant"
-        placeholder={placeholder}
+        aria-label={c.messageLabel}
+        placeholder={placeholder ?? c.placeholder}
         rows={2}
         maxLength={32000}
         value={value}
@@ -164,7 +167,7 @@ export function AssistantComposer({
               accept={ASSISTANT_IMAGE_TYPES.join(",")}
               multiple
               hidden
-              aria-label="Upload images"
+              aria-label={c.uploadImages}
               onChange={(event) => {
                 if (canAttach) onImages(Array.from(event.target.files ?? []));
                 event.target.value = "";
@@ -174,12 +177,8 @@ export function AssistantComposer({
               type="button"
               size="icon"
               variant="ghost"
-              aria-label="Attach images"
-              title={
-                imagesSupported
-                  ? "Attach images · PNG, JPEG, WebP"
-                  : "Images are unavailable for this agent"
-              }
+              aria-label={c.attachImages}
+              title={imagesSupported ? c.attachImageTypes : c.imagesUnavailable}
               className="size-10 shrink-0 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[18px]"
               disabled={!canAttach || imagesPending}
               onClick={() => fileInput.current?.click()}
@@ -197,7 +196,7 @@ export function AssistantComposer({
             type="button"
             size="icon"
             variant="secondary"
-            aria-label="Stop response"
+            aria-label={c.stopResponse}
             className="size-10 shrink-0 rounded-full"
             disabled={busy}
             onClick={onStop}
@@ -209,7 +208,7 @@ export function AssistantComposer({
           <Button
             size="icon"
             type="submit"
-            aria-label="Send message"
+            aria-label={c.sendMessage}
             className="size-10 shrink-0 rounded-full"
             disabled={!sendable}
           >

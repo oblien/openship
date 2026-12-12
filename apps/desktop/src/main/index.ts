@@ -48,6 +48,7 @@ import {
 } from "./updater";
 import { closeUpdateWindow, openUpdateWindow } from "./update-window";
 import { buildAppMenu } from "./menu";
+import { recoverRenderer } from "./renderer-recovery";
 import { buildLoadingScreen, type LoadingStage } from "./loading-screen";
 import {
   classifyFrameNavigation,
@@ -230,6 +231,7 @@ async function waitForApi(apiUrl: string, maxAttempts = 30, intervalMs = 1000): 
 
 let mainWindow: BrowserWindow | null = null;
 let servicesReady = false;
+let quitting = false;
 const instanceLinks = new InstanceLinkInbox();
 
 function focusMainWindow() {
@@ -348,8 +350,12 @@ function createWindow() {
     });
   };
   mainWindow.webContents.on("did-navigate", emitNav);
-  mainWindow.webContents.on("render-process-gone", (_event, details) => {
-    if (details.reason !== "clean-exit") reportError("Desktop renderer stopped unexpectedly", {
+  const window = mainWindow;
+  recoverRenderer(window, () => !quitting && mainWindow === window, () => {
+    if (servicesReady) routeInitialView();
+    else showLoading();
+  }, details => {
+    reportError(`Desktop renderer stopped (${details.reason}, exit ${details.exitCode})`, {
       source: "desktop", kind: "process", component: "renderer", code: "RENDERER_PROCESS_GONE", handled: true,
     });
   });
@@ -593,6 +599,7 @@ const handleIpc: typeof ipcMain.handle = (channel, listener) => {
 };
 
 app.on("before-quit", () => {
+  quitting = true;
   stopLocalServices();
 });
 

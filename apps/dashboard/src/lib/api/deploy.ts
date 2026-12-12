@@ -119,6 +119,7 @@ export interface PrepareAppConfig {
   packageManager: string;
   buildCommand: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   buildImage: string;
   runtimeVersion?: string | null;
@@ -153,6 +154,7 @@ export interface PrepareMonorepoApp {
   packageManager: string;
   buildCommand: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   buildImage: string;
   outputDirectory: string;

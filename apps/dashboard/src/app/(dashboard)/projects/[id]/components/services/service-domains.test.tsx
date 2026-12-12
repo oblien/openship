@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 let context: ReturnType<typeof import("@/context/ProjectSettingsContext").useProjectSettings>;
 vi.mock("@/context/ProjectSettingsContext", () => ({ useProjectSettings: () => context }));
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: mocks.toast }) }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ baseDomain: "opsh.test", selfHosted: mocks.selfHosted }) }));
@@ -401,6 +402,31 @@ describe("service domain controls", () => {
     expect(mocks.updateProject).not.toHaveBeenCalled();
   });
 
+  it.each(["page", "sidebar"] as const)("prefills the first domain's service and container port from the %s action", async (entry) => {
+    const webmail = { ...service, name: "webmail", ports: [], exposed: false, exposedPort: "4080",
+      domain: null, customDomain: null, publicEndpoints: [] };
+    Object.assign(context.projectData, { activeDeploymentId: null, serviceCount: 1, publicEndpoints: [], domains: [] });
+    context.domainsData.domains = [];
+    context.servicesData = { ...context.servicesData, isLoading: true, services: [] };
+    if (entry === "sidebar") context.pendingDomainAction = "add";
+    await render(null);
+    context.servicesData = { ...context.servicesData, isLoading: false, services: [webmail] };
+    await render(null);
+    if (entry === "page") await click(domains.actions.addDomain);
+    expect(button(copy.service).textContent).toContain("webmail");
+    const port = () => host.querySelector<HTMLInputElement>('input[aria-label="Exposed port"]')?.value;
+    expect(port()).toBe("4080");
+    await click(domains.addRoute.custom);
+    await input(domains.add.domainName, "mail.example.com");
+    await render(null);
+    expect(port()).toBe("4080");
+    await submitAdd();
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("project-stack", webmail.id, expect.objectContaining({
+      publicEndpoints: [{ port: 4080, domainType: "custom", customDomain: "mail.example.com" }],
+    }));
+    expect(mocks.connect).not.toHaveBeenCalled();
+  });
+
   it("keeps the project Routes page complete and requires a service for ambiguous ports", async () => {
     await render(null);
     expect(host.textContent).toContain("app.example.com");
@@ -429,6 +455,26 @@ describe("service domain controls", () => {
     expect(mocks.update.mock.calls[0].slice(0, 2)).toEqual(["project-stack", service.id]);
     expect(mocks.update.mock.calls[0][2].publicEndpoints).toEqual([primary, secondary, { ...primary, customDomain: "another.example.com" }]);
     expect(mocks.updateProject).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { exposedPort: "4080", ports: ["3000:8080", "53/udp"], expected: "4080" },
+    { exposedPort: null, ports: ["127.0.0.1:4080:8080", "53/udp"], expected: "8080" },
+    { exposedPort: null, ports: ["3000", "8080"], expected: "" },
+    { exposedPort: null, ports: ["53/udp"], expected: "" },
+  ])("uses the service's container port and keeps manual edits for $ports ($exposedPort)", async ({ exposedPort, ports, expected }) => {
+    context.servicesData.services = [{ ...service, ports, exposedPort, exposed: false,
+      publicEndpoints: [], domain: null, customDomain: null }];
+    await render(null);
+    await click(domains.actions.addDomain);
+    const label = baseDictionary.widgets.routing.settingsCard.exposedPort;
+    const port = () => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value;
+    expect(port()).toBe(expected);
+    await input(label, "5050");
+    await render(null);
+    expect(port()).toBe("5050");
+    await input(label, "");
+    expect(port()).toBe("");
   });
 
   it("verifies a Cloud-owned domain through Oblien even on a self-hosted dashboard", async () => {

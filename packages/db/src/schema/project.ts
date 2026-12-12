@@ -181,6 +181,7 @@ export const project = pgTable(
     packageManager: text("package_manager").default("npm"),
     /** Custom install command override */
     installCommand: text("install_command"),
+    runtimeInstallCommand: text("runtime_install_command"),
     /** Custom build command override */
     buildCommand: text("build_command"),
     /** Build output directory */

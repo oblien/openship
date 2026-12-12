@@ -1,24 +1,17 @@
 "use client";
 
-import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import type { DomainDnsRecord } from "@/lib/api/domains";
+
 import React from "react";
 import { useI18n } from "@/components/i18n-provider";
 import DnsRecordCard from "@/components/domains/DnsRecordCard";
-import { AutoDnsPanel } from "@/components/shared/AutoDnsPanel";
+import { DnsSetup } from "@/components/shared/DnsSetup";
 import { domainsApi } from "@/lib/api";
 import { dnsApi } from "@/lib/api/dns";
 
-interface DnsRecord {
-  type: "CNAME" | "A" | "TXT";
-  host: string;
-  /** FQDN fallback for providers that reject the zone-relative host. */
-  name?: string;
-  value: string;
-}
-
 interface DnsConfigurationProps {
   domain: string;
-  records?: DnsRecord[];
+  records?: DomainDnsRecord[];
   mode?: "cloud" | "selfhosted";
   /** Hide the internal header when the container already titles the section. */
   showHeader?: boolean;
@@ -50,35 +43,29 @@ const DnsConfiguration: React.FC<DnsConfigurationProps> = ({
   if (!displayRecords.length && !domainId) return null;
 
   const manual = displayRecords.length > 0 && (
-    <details className="rounded-xl bg-muted/30" open={!domainId}>
-      <DisclosureSummary className="cursor-pointer rounded-xl px-4 py-3 text-sm font-medium text-foreground focus-visible:outline-primary">
-        {t.autoDns.manualSetup}
-      </DisclosureSummary>
+    <>
+      {displayRecords.map((record, i) => (
+        <DnsRecordCard key={`${record.type}-${record.host}-${i}`} record={record} />
+      ))}
 
-      <div className="space-y-2.5 p-4">
-        {displayRecords.map((record, i) => (
-          <DnsRecordCard key={`${record.type}-${record.host}-${i}`} record={record} />
-        ))}
-
-        {mode === "selfhosted" && (
-          <p className="px-0.5 text-xs leading-relaxed text-muted-foreground">
-            {domain.startsWith("*.") ? t.projectSettings.domains.wildcard.notice : (
-              <>
-                {d.selfInfoPre}
-                <span className="font-medium text-foreground">{d.recordA}</span>
-                {d.selfInfoMid}
-              </>
-            )}
-          </p>
-        )}
-      </div>
-    </details>
+      {mode === "selfhosted" && (
+        <p className="px-0.5 text-xs leading-relaxed text-muted-foreground">
+          {domain.startsWith("*.") ? t.projectSettings.domains.wildcard.notice : (
+            <>
+              {d.selfInfoPre}
+              <span className="font-medium text-foreground">{d.recordA}</span>
+              {d.selfInfoMid}
+            </>
+          )}
+        </p>
+      )}
+    </>
   );
 
   return (
     <div className="space-y-3">
       {showHeader && <h3 className="break-all text-sm font-medium text-foreground">{domain}</h3>}
-      <AutoDnsPanel
+      <DnsSetup
         plan={
           domainId
             ? () => domainsApi.dnsPlan(domainId, serverId).then((r) => r.data)
@@ -99,8 +86,9 @@ const DnsConfiguration: React.FC<DnsConfigurationProps> = ({
         hostname={domain}
         onConnected={onConnected}
         onApplyingChange={onApplyingChange}
-      />
-      {manual}
+      >
+        {manual}
+      </DnsSetup>
     </div>
   );
 };

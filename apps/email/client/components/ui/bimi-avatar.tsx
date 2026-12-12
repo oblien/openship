@@ -1,15 +1,14 @@
 import { Avatar, AvatarFallback, AvatarImage } from './avatar';
-import { useState, useCallback, useMemo } from 'react';
 import { useTRPC } from '@/providers/query-provider';
 import { useQuery } from '@tanstack/react-query';
 import { getEmailLogo } from '@/lib/utils';
 import DOMPurify from 'dompurify';
 
-export const getFirstLetterCharacter = (name?: string) => {
-  if (!name) return '';
-  const match = name.match(/[a-zA-Z]/);
-  return match ? match[0].toUpperCase() : '';
-};
+export function senderInitial(name?: string, email?: string) {
+  const firstLetterOrDigit = /[\p{L}\p{N}]\p{M}*/u;
+  const initial = name?.match(firstLetterOrDigit) ?? email?.match(firstLetterOrDigit);
+  return initial?.[0].normalize('NFC').toUpperCase() ?? '?';
+}
 
 interface BimiAvatarProps {
   email?: string;
@@ -27,63 +26,36 @@ export const BimiAvatar = ({
   onImageError,
 }: BimiAvatarProps) => {
   const trpc = useTRPC();
-  const [useDefaultFallback, setUseDefaultFallback] = useState(false);
-
-  const { data: bimiData, isLoading } = useQuery({
+  const { data: bimiData } = useQuery({
     ...trpc.bimi.getByEmail.queryOptions({ email: email || '' }),
-    enabled: !!email && !useDefaultFallback,
-    staleTime: 1000 * 60 * 60 * 24, // Cache for 24 hours
-    gcTime: 1000 * 60 * 60 * 24 * 7, // Keep in cache for 7 days
+    enabled: !!email,
+    staleTime: 1000 * 60 * 60 * 24,
+    gcTime: 1000 * 60 * 60 * 24 * 7,
   });
-
-  const fallbackImageSrc = useMemo(() => {
-    if (useDefaultFallback || !email) return '';
-    return getEmailLogo(email);
-  }, [email, useDefaultFallback]);
-
-  const handleFallbackImageError = useCallback(
-    (e: React.SyntheticEvent<HTMLImageElement>) => {
-      setUseDefaultFallback(true);
-      if (onImageError) {
-        onImageError(e);
-      }
-    },
-    [onImageError],
-  );
-
-  const firstLetter = getFirstLetterCharacter(name || email);
-
-  if (!email) {
-    return (
-      <Avatar className={className}>
-        <AvatarFallback className={fallbackClassName}>{firstLetter}</AvatarFallback>
-      </Avatar>
-    );
-  }
+  const svg = email && bimiData?.logo?.svgContent;
+  const image = email && getEmailLogo(email);
 
   return (
     <Avatar className={className}>
-      {bimiData?.logo?.svgContent && !isLoading ? (
+      {svg ? (
         <span
           className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-white dark:bg-[#373737]"
-          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(bimiData.logo.svgContent) }}
-        />
-      ) : fallbackImageSrc && !useDefaultFallback ? (
-        <AvatarImage
-          className="rounded-full bg-[#FFFFFF] dark:bg-[#373737]"
-          src={fallbackImageSrc}
-          alt={name || email}
-          onError={handleFallbackImageError}
-        />
-      ) : getEmailLogo(email) ? (
-        <AvatarImage
-          className="rounded-full bg-[#FFFFFF] dark:bg-[#373737]"
-          src={getEmailLogo(email)}
-          alt={name || email}
-          onError={handleFallbackImageError}
+          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(svg) }}
         />
       ) : (
-        <AvatarFallback className={fallbackClassName}>{firstLetter}</AvatarFallback>
+        <>
+          {image && (
+            <AvatarImage
+              className="rounded-full bg-[#FFFFFF] dark:bg-[#373737]"
+              src={image}
+              alt={name || email}
+              onError={onImageError}
+            />
+          )}
+          <AvatarFallback className={fallbackClassName}>
+            {senderInitial(name, email)}
+          </AvatarFallback>
+        </>
       )}
     </Avatar>
   );

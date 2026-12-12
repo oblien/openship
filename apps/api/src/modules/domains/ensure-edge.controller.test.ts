@@ -63,9 +63,22 @@ describe("resolveProjectServer", () => {
   it("targets the active deployment snapshot before the mutable project binding", async () => {
     const result = await resolveProjectServer("project-1", "org-1");
 
-    expect(result).toMatchObject({ serverId: "server-live" });
+    expect(result).toMatchObject({
+      serverId: "server-live", deployTarget: "server", deployment: { id: "deployment-1" },
+    });
+    expect(h.findDeployment).toHaveBeenCalledExactlyOnceWith("deployment-1");
     expect(h.getServerInOrganization).toHaveBeenCalledWith("server-live", "org-1");
     expect(h.getServerInOrganization).not.toHaveBeenCalledWith("server-next", "org-1");
+  });
+
+  it("rejects an active deployment owned by a different organization before resolving a server", async () => {
+    h.findDeployment.mockResolvedValue({
+      id: project.activeDeploymentId, projectId: project.id, organizationId: "org-other",
+      meta: { deployTarget: "server", serverId: "other-server" },
+    });
+    expect(await resolveProjectServer(project.id, project.organizationId)).toMatchObject({ status: 400 });
+    expect(h.getServerInOrganization).not.toHaveBeenCalled();
+    expect(h.findLocalServer).not.toHaveBeenCalled();
   });
 
   it("keeps targeting an active server after the project's next target changes to cloud", async () => {

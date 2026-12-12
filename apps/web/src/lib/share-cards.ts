@@ -48,29 +48,29 @@ export const sectionCards = {
     subtitle: "See how OpenShip compares with other ways to run your apps.",
     art: { object: "compare" },
   },
-  mail: {
+  email: {
     eyebrow: "OpenShip Mail",
     title: "Email on your own domain.",
     art: { object: "mail" },
     layout: "reverse",
   },
-  "mail/setup-guide/android": {
+  "email/setup-guide/android": {
     eyebrow: "Mail setup",
     title: "Gmail on Android.",
     art: { object: "android" },
   },
-  "mail/setup-guide/ios": {
+  "email/setup-guide/ios": {
     eyebrow: "Mail setup",
     title: "Apple Mail on iOS and macOS.",
     art: { object: "ios" },
     layout: "reverse",
   },
-  "mail/setup-guide/desktop": {
+  "email/setup-guide/desktop": {
     eyebrow: "Mail setup",
     title: "Desktop mail clients.",
     art: { object: "desktop" },
   },
-  "mail/setup-guide/nodemailer": {
+  "email/setup-guide/nodemailer": {
     eyebrow: "Mail setup",
     title: "Send with Nodemailer.",
     art: { object: "nodemailer" },

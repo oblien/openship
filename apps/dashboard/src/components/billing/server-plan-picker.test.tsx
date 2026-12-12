@@ -70,7 +70,8 @@ const render = (node: ReactNode, selfHosted = false) => act(async () => root.ren
     <SidebarLayoutProvider><SidebarState />{node}</SidebarLayoutProvider>
   </PlatformProvider></I18nProvider>,
 ));
-const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter(button => button.textContent?.trim() === label);
+// The Yearly button also carries its "Save N%" badge; match the button by its own label.
+const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter(button => button.textContent?.trim().replace(/Save (up to )?\d+%$/, "") === label);
 const click = (label: string) => act(async () => {
   const button = buttons(label)[0]; expect(button, label).toBeDefined(); button!.click();
 });
@@ -108,7 +109,7 @@ beforeEach(() => {
   h.create.mockResolvedValue(server);
   h.readServer.mockResolvedValue({ id: server.serverId, name: server.name, managed: server });
   h.available.mockResolvedValue({ servers: [] });
-  h.post.mockResolvedValue({ data: { checkoutUrl: "https://checkout.example.test/new-server" } });
+  h.post.mockResolvedValue({ data: { checkoutUrl: "https://checkout.stripe.com/new-server" } });
   vi.spyOn(window, "open").mockReturnValue(null);
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
@@ -292,15 +293,17 @@ describe("annual Cloud purchases", () => {
     await render(purchase());
     expect(buttons(copy.pricing.monthly)[0]?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector("article .text-2xl")?.textContent).toBe("$12");
+    expect(buttons(copy.pricing.annual)[0]?.textContent).toContain("Save 17%");
     await click(copy.pricing.annual);
     expect(host.querySelector("article .text-2xl")?.textContent).toBe("$120");
     expect(host.querySelector("article")?.textContent).toContain(pricingUi("en").perYear);
-    expect(host.querySelector("article")?.textContent).toContain("2 months free");
-    expect(host.querySelector("article")?.textContent).not.toContain(pricingUi("en").perMonth);
+    expect(host.querySelector("article")?.textContent).toContain("$10/mo, billed yearly");
+    // The big price keeps its yearly suffix; only the note gives the per-month equivalent.
+    expect(host.querySelector("article .text-2xl")?.nextElementSibling?.textContent).toBe(pricingUi("en").perYear);
     expect(host.querySelector("article")?.textContent).not.toContain("$120 billed yearly");
     await click(copy.pricing.monthly);
     expect(host.querySelector("article .text-2xl")?.textContent).toBe("$12");
-    expect(host.querySelector("article")?.textContent).not.toContain("2 months free");
+    expect(host.querySelector("article")?.textContent).not.toContain("billed yearly");
     await click(copy.pricing.annual);
     await click("Choose Hobby");
     expect(h.post).toHaveBeenCalledExactlyOnceWith("billing/subscription", expect.objectContaining({
@@ -317,7 +320,7 @@ describe("annual Cloud purchases", () => {
     expect(host.querySelector("aside .text-3xl")?.textContent).toBe("$1188");
     expect(host.querySelector("aside")?.textContent).toContain(copy.custom.yearlyTotal);
     expect(host.querySelector("aside")?.textContent).toContain(pricingUi("en").perYear);
-    expect(host.querySelector("aside")?.textContent).toContain("2 months free");
+    expect(host.querySelector("aside")?.textContent).toContain("Save 17%");
     expect(host.querySelector("aside")?.textContent).toContain("Yearly extras: $60/vCPU");
     expect(host.querySelector("aside")?.textContent).not.toContain("Monthly");
     await act(async () => host.querySelector<HTMLFormElement>("form")!.requestSubmit());
@@ -401,12 +404,12 @@ describe("plans for an existing server", () => {
     const pendingChange = {
       id: "change-a", direction: "upgrade" as const, status: "payment_pending" as const, currency: "usd" as const,
       current: { name: "Starter", priceCents: 2000 }, next: { name: "Pro", priceCents: 3900 },
-      effectiveAt: "2026-10-03T00:00:00Z", amountDueNow: 1250, paymentUrl: "https://checkout.example.test/upgrade",
+      effectiveAt: "2026-10-03T00:00:00Z", amountDueNow: 1250, paymentUrl: "https://checkout.stripe.com/upgrade",
       paymentExpiresAt: null, errorCode: null, cancelable: true, appliedAt: null,
     };
     await render(picker("starter", { subscription: { ...subscription("starter"), pendingChange } }));
     expect(host.textContent).toContain(copy.planChange.paymentPending);
-    expect(host.querySelector('a[href="https://checkout.example.test/upgrade"]')).not.toBeNull();
+    expect(host.querySelector('a[href="https://checkout.stripe.com/upgrade"]')).not.toBeNull();
     expect(buttons("Choose Pro")[0]?.disabled).toBe(true);
     expect(h.post).not.toHaveBeenCalled();
   });
@@ -581,10 +584,10 @@ describe("buying another managed server", () => {
     expect(h.create).toHaveBeenCalledOnce();
     expect(document.body.textContent).toContain("Saved Hobby");
     expect(h.post).toHaveBeenCalledOnce();
-    h.post.mockResolvedValueOnce({ data: { status: "ready", checkoutId: "cs_pending", checkoutUrl: "https://checkout.example.test/original" } });
+    h.post.mockResolvedValueOnce({ data: { status: "ready", checkoutId: "cs_pending", checkoutUrl: "https://checkout.stripe.com/original" } });
     await click(copy.pendingPayments.resume);
     expect(h.post).toHaveBeenLastCalledWith("billing/checkout/resume", { workspaceId: server.id, id: "a".repeat(64) });
-    expect(window.open).toHaveBeenLastCalledWith("https://checkout.example.test/original", "_blank", "noopener,noreferrer");
+    expect(window.open).toHaveBeenLastCalledWith("https://checkout.stripe.com/original", "_blank", "noopener,noreferrer");
   });
 
   it("never creates resources when pending payments cannot be checked", async () => {
@@ -635,7 +638,7 @@ describe("buying another managed server", () => {
     expect(h.post).not.toHaveBeenCalled();
     await click("Choose Starter");
     expect(h.create).toHaveBeenCalledOnce();
-    expect(h.post).toHaveBeenCalledWith("billing/subscription", expect.objectContaining({ planTierId: "starter", workspaceId: server.id }));
+    expect(h.post).toHaveBeenCalledWith("billing/subscription", expect.objectContaining({ planTierId: "starter", workspaceId: server.id, returnMode: "tab" }));
   });
 
   it("lets the visitor compare other plans and safely ignores a removed or invalid requested plan", async () => {
@@ -656,7 +659,7 @@ describe("buying another managed server", () => {
     expect(h.post).toHaveBeenCalledExactlyOnceWith("billing/subscription", {
       planTierId: "starter", interval: "monthly", workspaceId: server.id, idempotencyKey: `${key}-starter-monthly`,
     });
-    expect(window.location.href).toBe("https://checkout.example.test/new-server");
+    expect(window.location.href).toBe("https://checkout.stripe.com/new-server");
     expect(window.open).not.toHaveBeenCalled();
     await render(page());
     expect(h.create).toHaveBeenCalledOnce();
@@ -797,7 +800,7 @@ describe("buying another managed server", () => {
     expect(h.get).toHaveBeenCalledWith("billing/state", { params: { workspaceId: server.id } });
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     expect(document.querySelector('[role="dialog"] article')).toBeNull();
-    const link = document.querySelector<HTMLAnchorElement>('a[href="https://checkout.example.test/new-server"]');
+    const link = document.querySelector<HTMLAnchorElement>('a[href="https://checkout.stripe.com/new-server"]');
     expect(link?.target).toBe("_blank");
     expect(link?.rel).toBe("noopener noreferrer");
     expect(window.location.href).toBe(location);
@@ -806,7 +809,7 @@ describe("buying another managed server", () => {
     billing = { ...billing, tier: "hobby", status: "active", overQuota: false, plan: offer("hobby"), subscription: subscription("hobby") };
     await click(copy.deployGate.checkPlan);
     expect(document.body.textContent).toContain(copy.workspaces.serverPlanReady);
-    expect(document.querySelector('a[href="https://checkout.example.test/new-server"]')).toBeNull();
+    expect(document.querySelector('a[href="https://checkout.stripe.com/new-server"]')).toBeNull();
     await click(copy.workspaces.returnToSetup);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Project name"]')?.value).toBe("Keep this project");
@@ -828,8 +831,8 @@ describe("buying another managed server", () => {
     await click("Choose Starter");
     expect(h.create).toHaveBeenCalledOnce();
     expect(h.post.mock.calls[1]).toEqual(h.post.mock.calls[0]);
-    expect(started).toHaveBeenCalledWith(server, "https://checkout.example.test/new-server");
-    expect(window.open).toHaveBeenCalledExactlyOnceWith("https://checkout.example.test/new-server", "_blank", "noopener,noreferrer");
+    expect(started).toHaveBeenCalledWith(server, "https://checkout.stripe.com/new-server");
+    expect(window.open).toHaveBeenCalledExactlyOnceWith("https://checkout.stripe.com/new-server", "_blank", "noopener,noreferrer");
   });
 
   it("keeps the new server and exact purchase when retrying from unavailable-capacity feedback", async () => {
@@ -855,7 +858,7 @@ describe("buying another managed server", () => {
     }] } } : catalog);
     h.post.mockImplementation(async path => path === "billing/checkout/cancel"
       ? { data: { status: "expired", checkoutId: "cs_pending", checkoutUrl: null } }
-      : { data: { checkoutUrl: "https://checkout.example.test/new-server" } });
+      : { data: { checkoutUrl: "https://checkout.stripe.com/new-server" } });
     h.remove.mockResolvedValue({ ...server, state: "deleting" });
     await render(<ManagedServerPurchase preserveProject />);
     await click("Choose Starter");

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { AssistantListSkeleton } from "./AssistantSkeletons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 export function ConversationHistory({
   chats,
@@ -31,6 +32,8 @@ export function ConversationHistory({
   onDelete(chat: AssistantConversation): void;
   onRetry(): void;
 }) {
+  const { t, locale } = useI18n();
+  const c = t.assistant.conversationHistory;
   const [query, setQuery] = useState("");
   const matches = chats.filter((chat) =>
     chat.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
@@ -43,12 +46,12 @@ export function ConversationHistory({
     const date = new Date(chat.updatedAt);
     const label =
       date.toDateString() === today.toDateString()
-        ? "Today"
+        ? c.today
         : date.toDateString() === yesterday.toDateString()
-          ? "Yesterday"
+          ? c.yesterday
           : Number.isNaN(date.getTime())
-            ? "Earlier"
-            : date.toLocaleDateString(undefined, {
+            ? c.earlier
+            : date.toLocaleDateString(locale, {
                 month: "short",
                 day: "numeric",
                 ...(date.getFullYear() !== today.getFullYear() ? { year: "numeric" as const } : {}),
@@ -60,20 +63,18 @@ export function ConversationHistory({
       <div role="alert" className="px-3 py-4 text-sm">
         <p className="text-danger">{error}</p>
         <Button variant="ghost" size="sm" onClick={onRetry} className="mt-2">
-          Try again
+          {c.tryAgain}
         </Button>
       </div>
     );
-  if (!chats.length && loading) return <AssistantListSkeleton label="Loading conversations" />;
+  if (!chats.length && loading) return <AssistantListSkeleton label={c.loading} />;
   if (!chats.length)
     return (
       <div className="px-3 py-6 text-sm text-muted-foreground">
         <>
           <Icon name="message" className="mb-3 size-6 opacity-60" />
-          <p className="font-medium text-foreground">Room for your next idea</p>
-          <p className="mt-1 leading-6">
-            Your conversations will appear here, ready to pick up where you left off.
-          </p>
+          <p className="font-medium text-foreground">{c.emptyTitle}</p>
+          <p className="mt-1 leading-6">{c.emptyDescription}</p>
         </>
       </div>
     );
@@ -86,8 +87,8 @@ export function ConversationHistory({
         />
         <Input
           variant="filled"
-          aria-label="Search conversations"
-          placeholder="Search conversations…"
+          aria-label={c.search}
+          placeholder={c.searchPlaceholder}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           className="h-10 bg-card ps-9 pe-9"
@@ -95,7 +96,7 @@ export function ConversationHistory({
         {query && (
           <button
             type="button"
-            aria-label="Clear search"
+            aria-label={c.clearSearch}
             className="absolute end-1 top-1 flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground"
             onClick={() => setQuery("")}
           >
@@ -106,7 +107,7 @@ export function ConversationHistory({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {!matches.length && (
           <p role="status" className="px-3 py-6 text-sm text-muted-foreground">
-            No matching conversations.
+            {c.noMatches}
           </p>
         )}
         {[...groups].map(([label, entries]) => (
@@ -142,14 +143,14 @@ export function ConversationHistory({
                     {isAssistantActive(chat.state) && (
                       <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
                         <span className="size-1.5 rounded-full bg-info motion-safe:animate-pulse" />
-                        Running
+                        {c.running}
                       </span>
                     )}
                   </button>
                   <Button
                     size="icon"
                     variant="ghost"
-                    aria-label={`Delete ${chat.title}`}
+                    aria-label={interpolate(c.deleteChat, { title: chat.title })}
                     disabled={busy}
                     className="size-7 shrink-0 opacity-60 hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [@media(pointer:coarse)]:opacity-60"
                     onClick={() => onDelete(chat)}

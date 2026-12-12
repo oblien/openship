@@ -1,4 +1,6 @@
 import { app, BrowserWindow, nativeTheme } from "electron";
+import { once } from "node:events";
+import { recoverRenderer } from "../../src/main/renderer-recovery";
 import { strict as assert } from "node:assert";
 import palettes from "../../../../packages/core/src/appearance-defaults.json";
 import { buildLoadingScreen } from "../../src/main/loading-screen";
@@ -89,6 +91,32 @@ void app.whenReady().then(async () => {
       // with dim, and a later palette selection must retain legible artwork.
       await verifyPalette(window, "dark");
       assert.deepEqual(requests, [], "Startup does not depend on a server or the network");
+      if (dark) {
+        // Exercise a real renderer exit in this disposable session. The main
+        // process and user-data directory must survive the replacement.
+        app.setAccessibilitySupportEnabled(true);
+        const contents = window.webContents;
+        const url = contents.getURL();
+        const gone = once(contents, "render-process-gone");
+        const loaded = once(contents, "did-finish-load");
+        let current = true;
+        let recoveries = 0;
+        recoverRenderer(window, () => current, () => {
+          recoveries++;
+          void window!.loadURL(url);
+        }, () => {});
+        contents.forcefullyCrashRenderer();
+        await gone;
+        await loaded;
+        await verifyPalette(window, theme);
+        // A replaced or closing window must not start another recovery or show
+        // a modal dialog when its renderer exits.
+        current = false;
+        const closed = once(contents, "render-process-gone");
+        contents.forcefullyCrashRenderer();
+        await closed;
+        assert.equal(recoveries, 1);
+      }
       window.destroy();
       window = undefined;
     }
