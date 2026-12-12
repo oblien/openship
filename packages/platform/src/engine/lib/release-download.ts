@@ -52,7 +52,6 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { t as listTar, x as extractTar } from "tar";
 import { safeFetch, type SafeFetchResponse } from "./safe-fetch";
 import { assertPublicHostLiteral, SsrfError } from "./ssrf-guard";
@@ -206,7 +205,7 @@ export async function fetchAndExtractRelease(
 
     // 6. Extract into scratch dir.
     mkdirSync(scratchDir, { recursive: true });
-    await readArchive(scratchTarball, extractTar({ cwd: scratchDir, strict: true, preservePaths: false }), envOverride);
+    await readArchive(scratchTarball, input => extractTar({ input, cwd: scratchDir, strict: true, preservePaths: false }), envOverride);
 
     // 7. Atomic publish.
     try {
@@ -376,7 +375,7 @@ async function assertTarEntriesSafe(
 ): Promise<void> {
   const rootResolved = resolve(scratchDir);
   let invalid: Error | undefined;
-  const listing = listTar({ strict: true, onReadEntry: entry => {
+  await readArchive(tarballPath, input => listTar({ input, strict: true, onEntry: entry => {
     if (invalid) return;
     try {
       assertSafePath(entry.path, rootResolved, envOverride);
@@ -387,8 +386,7 @@ async function assertTarEntriesSafe(
       observeCaughtError(error, "platform/engine/lib/release-download");
       invalid = error instanceof Error ? error : new Error(String(error));
     }
-  } });
-  await readArchive(tarballPath, listing, envOverride);
+  } }), envOverride);
   if (invalid) throw invalid;
 }
 
@@ -466,13 +464,12 @@ function assertSafeLinkTarget(
 
 async function readArchive(
   file: string,
-  target: ReturnType<typeof listTar> | ReturnType<typeof extractTar>,
+  consume: (input: AsyncIterable<Uint8Array>) => Promise<void>,
   envOverride: string,
 ): Promise<void> {
+  const stream = createReadStream(file, { signal: AbortSignal.timeout(TAR_TIMEOUT_MS) });
   try {
-    await pipeline(createReadStream(file), target as NodeJS.WritableStream, {
-      signal: AbortSignal.timeout(TAR_TIMEOUT_MS),
-    });
+    await consume(stream);
   } catch (error) {
     observeCaughtError(error, "platform/engine/lib/release-download");
     throw new ReleaseDownloadError({
@@ -480,5 +477,7 @@ async function readArchive(
       envOverride,
       cause: error,
     });
+  } finally {
+    stream.destroy();
   }
 }
