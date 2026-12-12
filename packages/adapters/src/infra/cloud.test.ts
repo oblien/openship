@@ -7,6 +7,7 @@ vi.mock("../system/tls-probe", () => ({ probePublicTlsCertificate: vi.fn() }));
 
 const hostname = "app.example.com";
 const expiry = "2030-01-01T00:00:00.000Z";
+const activeRoute = { hostname, namespace: "ns-one", owner_type: "page", owner_id: "route-one", is_custom: 1, status: "active" };
 let page: Record<string, unknown>;
 let routes: ReturnType<typeof vi.fn>;
 let pages: Record<string, ReturnType<typeof vi.fn>>;
@@ -16,7 +17,7 @@ beforeEach(() => {
   vi.mocked(probePublicTlsCertificate).mockReset().mockImplementation(async domain => ({ domain, verified: true, expiresAt: expiry, issuer: "Let's Encrypt", reason: "issued" }));
   page = { status: "active", slug: "route-one", domain: "opsh.io", url: `https://${hostname}`, custom_domain: hostname,
     namespace: "ns-one", source_vm_id: "ws-one", exported_path: "/opt/openship/cloud-docker/routes/route-one" };
-  routes = vi.fn(async () => ({ data: [{ hostname, namespace: "ns-one", owner_type: "page", owner_id: "route-one", is_custom: 1 }] }));
+  routes = vi.fn(async () => ({ data: [activeRoute] }));
   pages = {
     list: vi.fn(async () => ({ pages: [page] })), get: vi.fn(async () => ({ page })),
     getDomain: vi.fn(async () => ({ domain: { customDomain: hostname, sslStatus: "active", sslExpiry: expiry } })),
@@ -26,9 +27,14 @@ beforeEach(() => {
 });
 
 describe("Cloud custom-domain certificates", () => {
-  it("does not use a disabled Page as proof of a published custom hostname", async () => {
-    page.status = "disabled";
+  it.each(["route", "Page"])("does not verify or renew a custom hostname with a disabled %s", async disabled => {
+    if (disabled === "route") routes.mockResolvedValue({ data: [{ ...activeRoute, status: "disabled" }] });
+    else page.status = "disabled";
     await expect(provider.verifyCert(hostname)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_NOT_CONNECTED" });
+    await expect(provider.provisionCert(hostname)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_NOT_CONNECTED" });
+    await expect(provider.renewCert(hostname)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_NOT_CONNECTED" });
+    expect(pages.getDomain).not.toHaveBeenCalled();
+    expect(pages.renewSSL).not.toHaveBeenCalled();
     expect(probePublicTlsCertificate).not.toHaveBeenCalled();
   });
 
