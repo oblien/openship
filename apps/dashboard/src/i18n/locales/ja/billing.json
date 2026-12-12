@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "OpenShip に戻る",
+    "browser": "このタブが閉じない場合は、元のタブに戻ってプランを確認し、続行してください。",
+    "desktop": "OpenShip Desktop に戻ってプランを確認し、続行してください。"
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "公開の準備はできましたか？",
@@ -137,6 +142,9 @@
     "monthly": "月払い",
     "annual": "年払い",
     "billedAnnually": "年払いで請求",
+    "saveAnnual": "{percent}%お得",
+    "saveAnnualUpTo": "最大{percent}%お得",
+    "perMonthBilledYearly": "月額{price}、年払い",
     "annualTotal": "年額 {price} を一括請求。更新はいつでも解約できます"
   },
   "topups": {
@@ -346,6 +354,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "無料メール",
+    "recipientsPerMonth": "月{count}件の宛先",
+    "mailboxOne": "メールボックス{count}個",
+    "mailboxesMany": "メールボックス{count}個",
+    "mailDomainOne": "メールドメイン{count}個",
+    "mailDomainsMany": "メールドメイン{count}個",
     "concurrentBuilds": "同時ビルド数",
     "title": "Cloudの使用量について",
     "credits": "Cloudクレジット",
@@ -740,6 +754,8 @@
     },
     "extras": "月額サーバーにはマネージドインターネット転送量が含まれます。利用枠は請求ページで確認できます。バックアップは設定された保存先を使用します。保障終了後も、保持ストレージは削除されるまで課金されます。",
     "paidThrough": "{date} まで支払い済み",
+    "renewalPending": "更新待ち",
+    "renewalGrace": "{date} までの更新猶予期間中は、このサーバーにデプロイできます。",
     "recovery": "更新または支払いを確認し、コンピュートへのアクセスを復旧してください。",
     "storageDue": "保持ストレージの未払い額: {amount}",
     "details": "使用量・転送量・ストレージの条件",
@@ -808,6 +824,9 @@
     }
   },
   "managementPlans": {
+    "checkingAccess": "サーバー管理の利用権限を確認しています…",
+    "accessUnavailable": "サーバー管理の利用権限を確認できませんでした",
+    "checkingAccessHint": "ワークスペースの確認中も SSH 接続情報を入力できます。",
     "label": "サポートプラン",
     "basic": "ベーシック",
     "priority": "優先",

@@ -1,5 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import type { MailDeliveryHealth, MailWebmailRecoveryCandidate } from "@repo/contracts";
+import type { MailDeliveryHealth, MailWebmailRecoveryCandidate, ManagedSetupRelay } from "@repo/contracts";
 import type { RelayProviderId } from "@repo/core";
 import { api, ApiError, getApiBaseUrl, getActiveOrganizationId, getApiErrorCode } from "./client";
 import { endpoints } from "./endpoints";
@@ -286,9 +286,9 @@ export interface DnsRecords {
   aaaa?: DnsRecord;
   // Required for mail delivery
   mx: DnsRecord;
-  spf: DnsRecord;
-  dkim: DnsRecord;
-  dmarc: DnsRecord;
+  spf?: DnsRecord;
+  dkim?: DnsRecord;
+  dmarc?: DnsRecord;
   /**
    * Extra records beyond the fixed set — e.g. the outbound-relay send-hop
    * records (SES DKIM CNAMEs + MAIL FROM). Rendered after the standard records.
@@ -355,6 +355,7 @@ export interface MailSSEDnsRecords {
 export interface MailSSEComplete {
   event: "complete";
   success: boolean;
+  relayConfigured?: boolean;
   domain: string;
   mailDomain: string;
   finishedAt: number;
@@ -524,12 +525,17 @@ export const mailApi = {
     serverId: string,
     domain: string,
     startStep: number | undefined,
-    config: { adminPassword: string; storageBackend?: "mariadb" | "postgresql" } | undefined,
+    options: {
+      adminPassword?: string;
+      storageBackend?: "mariadb" | "postgresql";
+      relay?: "smtp" | ManagedSetupRelay;
+    } | undefined,
     onEvent: (event: MailSSEEvent) => void,
     onDone?: () => void,
     signal?: AbortSignal,
   ): Promise<void> => {
     const url = new URL(endpoints.mail.setup, getApiBaseUrl());
+    const { relay, ...config } = options ?? {};
     // Direct fetch bypasses the standard api client, so we must attach
     // X-Organization-Id ourselves — otherwise the server scopes by
     // cookie (`activeOrganizationId`) only, which can be stale in a
@@ -547,7 +553,9 @@ export const mailApi = {
         serverId,
         domain,
         ...(startStep ? { startStep } : {}),
-        ...(config ? { config } : {}),
+        ...(Object.keys(config).length ? { config } : {}),
+        ...(relay && { outboundDelivery: "relay" }),
+        ...(relay && relay !== "smtp" && { managedRelay: relay }),
       }),
       signal,
     });

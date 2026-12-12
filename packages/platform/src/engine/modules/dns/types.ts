@@ -22,6 +22,7 @@
  */
 
 import { AppError } from "@repo/core";
+import { dnsTxtValue } from "../../lib/dns-txt";
 
 export type DnsProviderName = "cloudflare" | "digitalocean";
 
@@ -41,6 +42,8 @@ export interface DnsRecordInput {
   name: string;
   /** Value / target (IPv4 address, target hostname, TXT string). */
   content: string;
+  /** Add this TXT value without replacing other values at the same name. */
+  append?: true;
   /** TTL in seconds; omit for provider-automatic. */
   ttl?: number;
   /** Provider-specific proxying (Cloudflare's orange cloud). */
@@ -164,6 +167,28 @@ export interface DnsProvider {
 /** True when this record carries our ownership marker, i.e. we wrote it. */
 export function isOpenshipManaged(record: DnsRecord): boolean {
   return record.comment?.trim() === OPENSHIP_RECORD_COMMENT;
+}
+
+export function mailTxtPolicy(name: string, value: string) {
+  const text = dnsTxtValue(value);
+  const version = /^v=(spf1|dmarc1|dkim1)\b/i.exec(text)?.[1]?.toLowerCase();
+  if (version) return version;
+  // The version tag is optional on a DKIM selector's public-key record.
+  if (name.toLowerCase().includes("._domainkey.") && /(?:^|;)\s*p\s*=/.test(text)) return "dkim1";
+}
+
+export function selectDnsRecord(existing: DnsRecord[], content: string, input: DnsRecordInput) {
+  if (input.append) return { target: existing.find((record) => record.content === content), conflict: false };
+  // Verification TXT values and mail policies can share a DNS name. Preserve
+  // unrelated values and leave an existing external policy for manual review.
+  const policy = input.type === "TXT" && mailTxtPolicy(input.name, content);
+  if (policy) {
+    const matches = existing.filter(record => mailTxtPolicy(input.name, record.content) === policy);
+    const target = matches[0];
+    return { target, conflict: matches.length > 1 || (!!target && target.content !== content && !isOpenshipManaged(target)) };
+  }
+  const target = existing.length > 1 ? existing.find(isOpenshipManaged) : existing[0];
+  return { target, conflict: existing.length > 1 && !target };
 }
 
 /* ────── Typed errors ───────────────────────────────────────────── */

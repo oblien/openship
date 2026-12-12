@@ -816,13 +816,20 @@
       "enabled": "Aktiviert",
       "disabled": "Deaktiviert",
       "edit": "Bearbeiten",
-      "updated": "Kanal aktualisiert"
+      "updated": "Kanal aktualisiert",
+      "connectX": "X verbinden",
+      "reconnectX": "X erneut verbinden",
+      "xConnected": "X-Konto verbunden. Sende einen Test, um die Zustellung zu prüfen.",
+      "xCancelled": "X-Verbindung abgebrochen",
+      "xExpired": "Die X-Verbindung ist abgelaufen. Versuche es erneut.",
+      "xFailed": "X-Verbindung fehlgeschlagen. Versuche es erneut."
     },
     "describe": {
       "slackWebhook": "Slack-Webhook",
       "discordWebhook": "Discord-Webhook",
       "msteamsWebhook": "Microsoft Teams-Webhook",
-      "inApp": "Glockensymbol im Dashboard"
+      "inApp": "Glockensymbol im Dashboard",
+      "xNotConnected": "X-Konto nicht verbunden"
     },
     "kinds": {
       "email": "E-Mail",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "In-App"
+      "in_app": "In-App",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Bezeichnung (z. B. Bereitschafts-E-Mail)",
@@ -842,6 +850,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "Bot-Token von @BotFather",
       "telegramChatPlaceholder": "Chat-ID (z. B. -1001234567890)",
+      "telegramTopicPlaceholder": "Optional: Forum-Themen-ID (z. B. 42)",
       "telegramHint": "Erstelle mit @BotFather einen Bot und schreibe ihm dann eine Nachricht (oder füge ihn deiner Gruppe hinzu), damit er antworten darf.",
       "adding": "Wird hinzugefügt…",
       "addChannel": "Kanal hinzufügen",
@@ -852,7 +861,8 @@
         "address": "E-Mail-Adresse",
         "url": "Webhook-URL",
         "botToken": "Bot-Token",
-        "chatId": "Chat-ID"
+        "chatId": "Chat-ID",
+        "topicId": "Themen-ID"
       },
       "saving": "Wird gespeichert…",
       "editHint": "Lassen Sie Zugangsdaten leer, um gespeicherte Geheimnisse zu behalten. Änderungen am Ziel erfordern einen neuen Zustellungstest.",
@@ -860,7 +870,8 @@
       "secretHint": "Kopieren Sie dieses Geheimnis jetzt, um Webhook-Signaturen zu prüfen. Es wird nur einmal angezeigt.",
       "noEmailTransport": "Auf dieser Instanz ist kein E-Mail-Server eingerichtet, daher werden E-Mail-Benachrichtigungen nicht zugestellt.",
       "setUpSmtp": "SMTP einrichten →",
-      "otherAddress": "Andere Adresse…"
+      "otherAddress": "Andere Adresse…",
+      "xHint": "Beiträge auf X sind öffentlich. Speichere den Kanal und verbinde dann dein X-Konto. Gepostet werden nur Überschriften, Projektnamen und Links, niemals Fehlerdetails oder Logs."
     },
     "subscriptions": {
       "title": "Worüber benachrichtigt werden",
@@ -1589,6 +1600,15 @@
     "namePlaceholder": "z. B. GHCR nur lesen",
     "secretKeptPlaceholder": "•••••••• (gespeichert — leer lassen zum Beibehalten)",
     "selectPlaceholder": "Auswählen…",
+    "gitlab": {
+      "continue": "Weiter mit GitLab",
+      "useToken": "Zugriffstoken verwenden",
+      "useCli": "GitLab CLI verwenden",
+      "createToken": "Token auf GitLab erstellen",
+      "oauthHelp": "Erlaube OpenShip, mit deinem GitLab-Konto deine Repositorys zu lesen und Deployment-Webhooks zu verwalten.",
+      "cliHelp": "Melde dich auf dem Rechner an, auf dem OpenShip läuft. Durch die Verbindung kann dieser Arbeitsbereich das CLI-Konto für Repositoryzugriffe und Builds auf diesem Rechner verwenden.",
+      "connectionName": "Verbindungsname (optional)"
+    },
     "verifyNote": "OpenShip prüft die Zugangsdaten beim Anbieter, bevor sie gespeichert werden.",
     "confirmDelete": "\"{name}\" löschen? Alles, was darauf angewiesen ist, funktioniert nicht mehr.",
     "toast": {
@@ -1602,6 +1622,31 @@
       "verifyFailed": "Der Anbieter hat die Zugangsdaten abgelehnt"
     },
     "providers": {
+      "gitea": {
+        "summary": "Repositorys von einer Gitea-Instanz deployen.",
+        "createToken": "Token auf Gitea erstellen",
+        "selector": {
+          "label": "Gitea-URL"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Zugriffstoken",
+            "help": "Verwende read:user und read:repository. Deployments nach einem Push erfordern außerdem write:repository und Administratorrechte für das Repository."
+          }
+        }
+      },
+      "gitlab": {
+        "selector": {
+          "label": "GitLab-URL",
+          "help": "Für GitLab.com leer lassen."
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Zugriffstoken",
+            "help": "Verwende read_api und read_repository zum Durchsuchen und Klonen. Für Deployments bei einem Push wähle zusätzlich api und verwende ein Konto, das Projekt-Webhooks verwalten darf."
+          }
+        }
+      },
       "docker-registry": {
         "label": "Container-Registry",
         "summary": "Private Images während des Deployments aus einer Registry laden.",

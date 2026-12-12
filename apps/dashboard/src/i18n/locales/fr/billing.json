@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "Retour à OpenShip",
+    "browser": "Si cet onglet reste ouvert, revenez à l’onglet d’origine pour vérifier votre offre et continuer.",
+    "desktop": "Revenez à OpenShip Desktop pour vérifier votre offre et continuer."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "Prêt à lancer ?",
@@ -137,6 +142,9 @@
     "monthly": "Mensuelle",
     "annual": "Annuelle",
     "billedAnnually": "Facturation annuelle",
+    "saveAnnual": "Économisez {percent} %",
+    "saveAnnualUpTo": "Économisez jusqu'à {percent} %",
+    "perMonthBilledYearly": "{price}/mois, facturé annuellement",
     "annualTotal": "{price} facturés par an, renouvellement annulable à tout moment"
   },
   "topups": {
@@ -346,6 +354,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "E-mail gratuit",
+    "recipientsPerMonth": "{count} destinataires/mois",
+    "mailboxOne": "{count} boîte mail",
+    "mailboxesMany": "{count} boîtes mail",
+    "mailDomainOne": "{count} domaine de messagerie",
+    "mailDomainsMany": "{count} domaines de messagerie",
     "concurrentBuilds": "Builds simultanés",
     "title": "Comprendre l’utilisation du Cloud",
     "credits": "Crédits Cloud",
@@ -740,6 +754,8 @@
     },
     "extras": "Les serveurs mensuels incluent du trafic Internet géré ; consultez votre quota dans Facturation. Les sauvegardes utilisent leur destination configurée. Après la fin de la couverture, le stockage conservé est facturé jusqu’à sa suppression.",
     "paidThrough": "Payé jusqu’au {date}",
+    "renewalPending": "Renouvellement en attente",
+    "renewalGrace": "Vous pouvez déployer sur ce serveur pendant le délai de grâce, qui se termine le {date}.",
     "recovery": "Vérifiez le renouvellement ou le paiement pour rétablir l’accès au calcul.",
     "storageDue": "Solde du stockage conservé : {amount}",
     "details": "Utilisation, trafic et conditions de stockage",
@@ -808,6 +824,9 @@
     }
   },
   "managementPlans": {
+    "checkingAccess": "Vérification de l’accès à la gestion…",
+    "accessUnavailable": "Impossible de vérifier l’accès à la gestion",
+    "checkingAccessHint": "Vous pouvez saisir vos informations SSH pendant la vérification de cet espace de travail.",
     "label": "Offre de support",
     "basic": "Basic",
     "priority": "Priorité",

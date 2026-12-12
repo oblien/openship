@@ -39,6 +39,8 @@
     "portHint": "コンテナが公開するポート（EXPOSE または CMD から取得）"
   },
   "buildSettings": {
+    "runtimeInstallCommandLabel": "実行イメージのインストールコマンド",
+    "runtimeInstallCommandDesc": "ビルド時にアプリのファイルをコピーする前に、最終イメージにシステムツールをインストールします。",
     "installCommandLabel": "インストールコマンド",
     "installCommandDesc": "依存関係をインストールするコマンド",
     "buildCommandLabel": "ビルドコマンド",

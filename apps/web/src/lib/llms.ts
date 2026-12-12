@@ -1,5 +1,6 @@
 import { docsSource } from "@/lib/source";
 import { SITE_URL } from "@/lib/sitemap-builder";
+import { expandInstallTabs } from "@/lib/install-commands";
 
 /**
  * Helpers for the llms.txt catalog + per-doc raw-markdown routes.
@@ -35,7 +36,7 @@ export async function pageToMarkdown(page: LlmPage): Promise<string> {
   const { title, description, getText } = page.data;
   const head = [`# ${title}`, `URL: ${SITE_URL}${page.url}`];
   if (description) head.push("", description);
-  const body = stripFrontmatter(await getText("processed"));
+  const body = expandInstallTabs(stripFrontmatter(await getText("processed")));
   return `${head.join("\n")}\n\n${body}`.trimEnd() + "\n";
 }
 

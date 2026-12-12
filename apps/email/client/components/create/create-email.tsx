@@ -2,7 +2,6 @@ import { undoStorageKey } from '@/lib/undo-storage';
 import { useUndoSend, type EmailData } from '@/hooks/use-undo-send';
 import { useActiveConnection } from '@/hooks/use-connections';
 import { Dialog, DialogClose } from '@/components/ui/dialog';
-import { useEmailAliases } from '@/hooks/use-email-aliases';
 import { cleanEmailAddresses } from '@/lib/email-utils';
 
 import { useSendMail } from '@/hooks/use-send-mail';
@@ -23,6 +22,7 @@ import './prosemirror.css';
 type DraftType = {
   id: string;
   content?: string;
+  fromName?: string;
   subject?: string;
   to?: string[];
   cc?: string[];
@@ -47,7 +47,6 @@ export function CreateEmail({
 }) {
   const { data: session } = useSession();
 
-  const { data: aliases } = useEmailAliases();
   const [draftId, setDraftId] = useQueryState('draftId');
   const {
     data: draft,
@@ -72,23 +71,16 @@ export function CreateEmail({
     }
   }, [draftError]);
 
-  const { data: activeAccount } = useActiveConnection();
-
-  const userEmail = activeAccount?.email || activeConnection?.email || session?.user?.email || '';
-  const userName = activeAccount?.name || activeConnection?.name || session?.user?.name || '';
-
   const handleSendEmail = async (data: {
+    fromName?: string;
     to: string[];
     cc?: string[];
     bcc?: string[];
     subject: string;
     message: string;
     attachments: File[];
-    fromEmail?: string;
     scheduleAt?: string;
   }) => {
-    const fromEmail = data.fromEmail || aliases?.[0]?.email || userEmail;
-
     const result = await sendEmail({
       to: data.to.map((email) => ({ email, name: email.split('@')[0] || email })),
       cc: data.cc?.map((email) => ({ email, name: email.split('@')[0] || email })),
@@ -96,7 +88,8 @@ export function CreateEmail({
       subject: data.subject,
       message: data.message,
       attachments: await serializeFiles(data.attachments),
-      fromEmail: userName.trim() ? `${userName.replace(/[<>]/g, '')} <${fromEmail}>` : fromEmail,
+      fromName: data.fromName,
+      fromEmail: activeConnection?.email ?? session?.user.email,
       draftId: draftId ?? undefined,
       scheduleAt: data.scheduleAt,
     });
@@ -105,13 +98,13 @@ export function CreateEmail({
     clearUndoData();
 
     handleUndoSend(result, {
+      fromName: data.fromName,
       to: data.to,
       cc: data.cc,
       bcc: data.bcc,
       subject: data.subject,
       message: data.message,
       attachments: data.attachments,
-      fromEmail: data.fromEmail,
       scheduleAt: data.scheduleAt,
     });
   };
@@ -247,6 +240,7 @@ export function CreateEmail({
               key={composerKey}
               className="mb-12 rounded-2xl border"
               onSendEmail={handleSendEmail}
+              initialFromName={undoEmailData?.fromName ?? typedDraft?.fromName}
               initialMessage={
                 undoEmailData?.message || 
                 typedDraft?.content || 

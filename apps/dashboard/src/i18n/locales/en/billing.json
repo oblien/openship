@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "Back to OpenShip",
+    "browser": "If this tab stays open, switch back to the original tab to check your plan and continue.",
+    "desktop": "Return to OpenShip Desktop to check your plan and continue."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "Ready to ship?",
@@ -137,6 +142,9 @@
     "monthly": "Monthly",
     "annual": "Yearly",
     "billedAnnually": "Billed yearly",
+    "saveAnnual": "Save {percent}%",
+    "saveAnnualUpTo": "Save up to {percent}%",
+    "perMonthBilledYearly": "{price}/mo, billed yearly",
     "annualTotal": "{price} billed yearly, cancel renewal anytime"
   },
   "topups": {
@@ -346,6 +354,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "Free email",
+    "recipientsPerMonth": "{count} recipients/mo",
+    "mailboxOne": "{count} mailbox",
+    "mailboxesMany": "{count} mailboxes",
+    "mailDomainOne": "{count} mail domain",
+    "mailDomainsMany": "{count} mail domains",
     "concurrentBuilds": "Concurrent builds",
     "title": "How Cloud usage works",
     "credits": "Cloud credits",
@@ -740,6 +754,8 @@
     },
     "extras": "Monthly plans include managed internet transfer; see Billing for your allowance. Backups use their configured destination. After coverage ends, retained storage is billed until deleted.",
     "paidThrough": "Paid through {date}",
+    "renewalPending": "Renewal pending",
+    "renewalGrace": "You can deploy to this server during the renewal grace period, which ends {date}.",
     "recovery": "Review your renewal or payment to restore compute access.",
     "storageDue": "Retained storage balance: {amount}",
     "details": "Usage, transfer and storage terms",
@@ -808,6 +824,9 @@
     }
   },
   "managementPlans": {
+    "checkingAccess": "Checking management access…",
+    "accessUnavailable": "Couldn’t check management access",
+    "checkingAccessHint": "You can enter your SSH details while we check this workspace.",
     "label": "Support plan",
     "basic": "Basic",
     "priority": "Priority",

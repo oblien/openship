@@ -279,8 +279,8 @@ export class LocalExecutor implements CommandExecutor {
     }
   }
 
-  async mkdir(path: string): Promise<void> {
-    await fsMkdir(path, { recursive: true });
+  async mkdir(path: string, opts?: { mode?: number }): Promise<void> {
+    await fsMkdir(path, { recursive: true, mode: opts?.mode });
   }
 
   async rm(path: string): Promise<void> {

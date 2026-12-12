@@ -11,6 +11,10 @@ type VerificationVerdict = { ok: boolean; reason?: string };
 
 // ─── Repository ──────────────────────────────────────────────────────────────
 
+function matchesSelector(selector: string | null) {
+  return selector === null ? isNull(credential.selector) : eq(credential.selector, selector);
+}
+
 /**
  * Storage for third-party credentials. Knows nothing about providers — the field split,
  * validation and verification all live above this layer, so a new provider never reaches
@@ -79,22 +83,24 @@ export function createCredentialRepo(db: Database) {
           eq(credential.organizationId, organizationId),
           eq(credential.provider, provider),
           eq(credential.status, "active"),
-          selector === null ? isNull(credential.selector) : eq(credential.selector, selector),
+          matchesSelector(selector),
         ),
         orderBy: (c, { desc }) => desc(c.createdAt),
       });
     },
 
-    /** Active credentials for a provider, whatever they are scoped to. */
+    /** Active credentials for a provider, optionally restricted to one destination. */
     async listActiveByProvider(
       organizationId: string,
       provider: string,
+      selector?: string | null,
     ): Promise<Credential[]> {
       return db.query.credential.findMany({
         where: and(
           eq(credential.organizationId, organizationId),
           eq(credential.provider, provider),
           eq(credential.status, "active"),
+          selector === undefined ? undefined : matchesSelector(selector),
         ),
         orderBy: (c, { desc }) => desc(c.createdAt),
       });
@@ -152,9 +158,7 @@ export function createCredentialRepo(db: Database) {
         verdict,
         and(
           eq(credential.provider, expected.provider),
-          expected.selector === null
-            ? isNull(credential.selector)
-            : eq(credential.selector, expected.selector),
+          matchesSelector(expected.selector),
           eq(credential.publicFields, expected.publicFields),
           eq(credential.secretsEnc, expected.secretsEnc),
           eq(credential.status, expected.status),

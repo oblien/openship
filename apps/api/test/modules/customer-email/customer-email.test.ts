@@ -86,13 +86,20 @@ describe("Cloud customer email delivery with real SQL", () => {
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         to: signup.email,
-        customerSender: "support",
+        cloudOnly: true,
+        sender: "support",
         replyTo: "support@openship.io",
         subject: "Welcome to OpenShip",
         messageId: expect.stringContaining("@openship.io>"),
       }),
     );
     expect(send.mock.calls[0][0].text).toContain("explore OpenShip Cloud whenever you're ready");
+    for (const body of [send.mock.calls[0][0].html, send.mock.calls[0][0].text]) {
+      expect(body).toContain("Hi Alex,");
+      expect(body).toContain("just reply");
+      expect(body).toContain("https://app.openship.io/support?new=1");
+      expect(body).toContain("OpenShip Support");
+    }
     await provisionUser(signup);
     await worker().flush();
     expect(send).toHaveBeenCalledOnce();
@@ -145,17 +152,20 @@ describe("Cloud customer email delivery with real SQL", () => {
     expect(send).toHaveBeenCalledTimes(2);
     const invoice = send.mock.calls
       .map(([mail]) => mail)
-      .find((mail) => mail.customerSender === "billing");
+      .find((mail) => mail.subject.startsWith("Your OpenShip invoice"));
     const welcome = send.mock.calls
       .map(([mail]) => mail)
-      .find((mail) => mail.customerSender === "support");
+      .find((mail) => mail.subject.startsWith("Welcome aboard"));
     expect(invoice.subject).toBe("Your OpenShip invoice — $24.00");
     expect(invoice.replyTo).toBeUndefined();
+    expect(invoice.sender).toBeUndefined();
     expect(invoice.text).toContain(
       `/billing/payment?organizationId=${f.orgId}&workspaceId=${f.workspace.id}`,
     );
     expect(invoice.text).toContain("Payment reference: in_initial");
     expect(welcome.replyTo).toBe("support@openship.io");
+    expect(welcome.sender).toBe("support");
+    expect(welcome.text).toContain("/support?new=1");
     expect(welcome.text).toContain("just reply");
     expect(welcome.text).not.toContain("server is ready");
     await commit(event(f));
@@ -274,12 +284,12 @@ describe("Cloud customer email delivery with real SQL", () => {
     await commit(input);
     await worker().flush();
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls.find(([mail]) => mail.customerSender === "billing")![0].text).toContain(
-      `/billing/manage?organizationId=${f.orgId}`,
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: "Your OpenShip receipt — $24.00",
+        text: expect.stringContaining(`/billing/manage?organizationId=${f.orgId}`),
+      }),
     );
-    expect(
-      send.mock.calls.find(([mail]) => mail.customerSender === "billing")![0].subject,
-    ).toContain("receipt");
   });
 
   it.each(["topup", "plan_change"])(
@@ -300,13 +310,13 @@ describe("Cloud customer email delivery with real SQL", () => {
       await worker().flush();
       expect(send).toHaveBeenCalledOnce();
       expect(send.mock.calls[0][0]).toMatchObject({
-        customerSender: "billing",
+        cloudOnly: true,
         subject: "Your OpenShip invoice — $12.50",
       });
     },
   );
 
-  it("retries SMTP failures after a restart with the same message identity and bounded attempts", async () => {
+  it("retries failed submissions after a restart with the same message identity and bounded attempts", async () => {
     const f = await fixture();
     await commit(event(f, { eventType: "subscription.renewed" }));
     send.mockRejectedValue(new Error("secret SMTP credential and customer email"));
@@ -472,7 +482,7 @@ describe("subscription cancellation email", () => {
     const mail = send.mock.calls[0][0];
     expect(mail).toMatchObject({
       to: (await repos.user.findById(f.userId))!.email,
-      customerSender: "support",
+      cloudOnly: true,
       replyTo: "support@openship.io",
       subject: "Your OpenShip subscription update",
     });

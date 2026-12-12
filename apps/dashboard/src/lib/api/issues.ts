@@ -1,3 +1,4 @@
+import type { IssueCounts } from "@repo/contracts";
 import { api, getActiveOrganizationId } from "./client";
 import { endpoints } from "./endpoints";
 
@@ -89,12 +90,7 @@ export function issueUpdateInProgress(issue: SystemIssue): boolean {
     (issue.kind === "update_available" && issue.details?.latestInProgress === true);
 }
 
-export interface IssueCounts {
-  outage: number;
-  actionRequired: number;
-  advisory: number;
-  total: number;
-}
+export type { IssueCounts } from "@repo/contracts";
 
 export interface IssueFeed {
   data: SystemIssue[];

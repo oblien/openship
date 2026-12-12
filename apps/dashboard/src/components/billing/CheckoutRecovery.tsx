@@ -17,6 +17,7 @@ import { useCloudResourceKey } from "@/context/CloudResourceContext";
 import { newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
 import { navigateToCheckout } from "@/lib/checkout-navigation";
 import { invalidatePayments } from "@/lib/billing-events";
+import { hasCheckoutStatus } from "@/lib/billing-presentation";
 import { ManagedServerActionFeedback } from "@/components/servers/managed/ManagedServerActionFeedback";
 import { useManagedServerActions } from "@/components/servers/managed/useManagedServerActions";
 import { useBillingScope } from "./BillingWorkspaceContext";
@@ -297,18 +298,20 @@ function CheckoutRow({
             {item.server.name}
           </Link>
         </div>
-        <div className="shrink-0 text-end">
-          <p className="text-lg font-semibold tabular-nums">
-            <bdi>
-              {new Intl.NumberFormat(locale, { style: "currency", currency: item.currency }).format(
-                item.amountCents / 100,
-              )}
-            </bdi>
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {item.interval ? copy[item.interval] : copy.oneTime}
-          </p>
-        </div>
+        {hasCheckoutStatus(item) && (
+          <div className="shrink-0 text-end">
+            <p className="text-lg font-semibold tabular-nums">
+              <bdi>
+                {new Intl.NumberFormat(locale, { style: "currency", currency: item.currency }).format(
+                  item.amountCents / 100,
+                )}
+              </bdi>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {item.interval ? copy[item.interval] : copy.oneTime}
+            </p>
+          </div>
+        )}
       </div>
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
         <Icon name={expired ? "check" : "clock"} className="size-4 shrink-0" aria-hidden="true" />

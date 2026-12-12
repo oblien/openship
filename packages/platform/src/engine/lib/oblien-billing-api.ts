@@ -1,7 +1,7 @@
 import { diagnosticTraceparent, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { withDiagnosticSpan } from "@repo/core/diagnostics/node";
 import { z } from "zod";
-import { AppError } from "@repo/core";
+import { AppError, hostedCheckoutUrl } from "@repo/core";
 import { OperationError } from "@repo/contracts";
 import { Oblien, oblienApiBaseUrl, oblienApiUrl, toOblienVmOffer, toOblienVmPolicy, cloudBillingContract } from "@repo/adapters";
 import { isDeepStrictEqual } from "node:util";
@@ -235,7 +235,7 @@ export function assertOblienEntitlementMatchesSubscription(entitlement: OblienEn
   // is still a draft, before attempting payment. An overdue renewal has the same
   // period split: expired capacity describes the last funded month. Accept this
   // uncovered state for billing/management reads without granting compute or
-  // inventing a grace period; billable work still requires provider coverage.
+  // inventing a grace period. The deployment guard checks continuity separately.
   const unpaidRenewal = monthly && subscription &&
     ["active", "past_due", "unpaid", "paused", "canceled"].includes(subscription.status) &&
     entitlement.status !== "active" && entitlement.computeCovered === false &&
@@ -260,6 +260,7 @@ export function assertOblienEntitlementMatchesSubscription(entitlement: OblienEn
 }
 
 const checkoutInput = z.object({
+  allowPromotionCodes: z.literal(false).optional(),
   namespace: z.string().min(1), successUrl: z.url(), cancelUrl: z.url(),
   idempotencyKey: z.string().min(1), offer: oblienOfferSchema, metadata: z.record(z.string(), z.string()),
 });
@@ -385,7 +386,9 @@ export class OblienBillingApi {
         ...diagnostic,
       });
       const known: Record<string, string> = {
-        affiliate_unavailable: "This referral code is no longer available or does not apply to your purchase. Remove it or choose an eligible Cloud plan.",
+        affiliate_unavailable: method === "POST" && path === "/billing/checkout"
+          ? "This referral code couldn’t be applied. You can’t use your own code or a workspace member’s code. Use an active code for your plan, or remove it before starting a new purchase."
+          : "This referral code is no longer available or does not apply to your purchase. Remove it or choose an eligible Cloud plan.",
         affiliate_paused: "Referral access is paused. Contact support.",
         affiliate_not_found: "This referral record was not found for your account.",
         affiliate_payout_minimum: "The payout amount is below your minimum. Refresh your balance to see the current minimum.",
@@ -688,7 +691,7 @@ export class OblienBillingApi {
     // Oblien validates admin-issued codes against the authenticated reseller
     // and this saved namespace offer before creating the Stripe session.
     const parsed = oblienCheckoutInputSchema.parse(input);
-    const request = { ...parsed, allowPromotionCodes: parsed.offer?.unitAmount !== 0 };
+    const request = { ...parsed, allowPromotionCodes: parsed.allowPromotionCodes ?? (parsed.offer?.unitAmount !== 0) };
     const offer = request.offer ? toOblienVmOffer(request.offer) : undefined;
     const result = await this.validate((request.offer?.billingMode === "service" || (request.kind === "subscription" && !!request.affiliateBuyer))
       ? this.request({ method: "POST", path: "/billing/checkout", body: { ...request, offer } })
@@ -698,14 +701,8 @@ export class OblienBillingApi {
   }
 
   private validateCheckoutUrl(value: string): void {
-    const url = new URL(value);
-    if (url.hostname === "api.oblien.com") {
-      this.validateHostedUrl(value, "api.oblien.com");
-      // This is the hosted browser page, not a versioned control-plane endpoint.
-      if (url.pathname === "/billing/pay" && !url.search && /^#[A-Za-z0-9_-]{43}$/.test(url.hash)) return;
+    if (!hostedCheckoutUrl(value))
       throw new AppError("Cloud billing returned an invalid hosted URL", 502, "OBLIEN_BILLING_INVALID_RESPONSE");
-    }
-    this.validateHostedUrl(value, "checkout.stripe.com");
   }
 
   private validateHostedUrl(value: string, hostname: string): void {

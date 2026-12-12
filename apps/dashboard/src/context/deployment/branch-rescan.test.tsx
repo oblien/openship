@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
   getEnv: vi.fn(),
   listServices: vi.fn(),
   syncServices: vi.fn(),
+  saveComposeSettings: vi.fn(),
   mergeServiceEnv: vi.fn(),
   setOptions: vi.fn(),
   setBranch: vi.fn(),
@@ -49,7 +50,7 @@ vi.mock("@/lib/api", () => ({
     setBranch: api.setBranch,
     ensure: api.ensure,
   },
-  servicesApi: { list: api.listServices, sync: api.syncServices, mergeEnv: api.mergeServiceEnv },
+  servicesApi: { list: api.listServices, sync: api.syncServices, saveComposeSettings: api.saveComposeSettings, mergeEnv: api.mergeServiceEnv },
   serviceKind: (service: { kind?: string }) => service.kind ?? "compose",
   systemApi: { listServers: async () => [] },
   githubApi: {},
@@ -61,6 +62,7 @@ vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 vi.mock("@/lib/api/settings", () => ({ settingsApi: { get: async () => ({}) } }));
 vi.mock("@/lib/api/projects", () => ({ projectsApi: { getBranchPage: api.getBranchPage } }));
 vi.mock("@/lib/api/github", () => ({ githubApi: { listBranches: api.getBranchPage } }));
+vi.mock("@/lib/api/git", () => ({ gitApi: () => ({ listBranches: api.getBranchPage }) }));
 vi.mock("@/context/CloudContext", () => ({
   useDefaultDomainType: () => "custom",
   useCloud: () => ({ requireCloud: async () => true }),
@@ -82,7 +84,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: api.push }),
   useSearchParams: () => new URLSearchParams(api.query),
 }));
-vi.mock("@/context/GitHubContext", () => ({ useGitHub: () => ({ state: {} }) }));
+vi.mock("@/context/GitContext", () => ({ useGit: () => ({ icon: "github", definition: { id: "github", webBaseUrl: "https://github.com" } }) }));
 vi.mock("@/components/github/ServerGitHubConnect", () => ({
   useServerGitHubConnectModal: () => vi.fn(),
 }));
@@ -100,7 +102,9 @@ vi.mock("@/app/(dashboard)/(deployment)/deploy/[slug]/components/BuildSummary", 
   default: () => null,
 }));
 
+const updatedAt = "2026-01-01T00:00:00.000Z";
 const services = ["web", "db", "cache"].map((name) => ({
+  updatedAt,
   name,
   image: `${name}:1`,
   ports: [],
@@ -221,8 +225,9 @@ beforeEach(async () => {
       },
     ],
   });
-  api.listServices.mockResolvedValue({ services });
+  api.listServices.mockResolvedValue({ services: services.map(service => ({ ...service, id: `svc-${service.name}` })) });
   api.syncServices.mockResolvedValue({ success: true, services });
+  api.saveComposeSettings.mockResolvedValue({ success: true, services: [] });
   api.mergeServiceEnv.mockResolvedValue({ success: true });
   api.setOptions.mockResolvedValue({});
   api.setBranch.mockResolvedValue({ success: true });
@@ -281,19 +286,15 @@ describe("deploy branch detection", () => {
     ];
     await act(async () =>
       current.updateConfig({
-        services: [
-          {
-            ...services[0]!,
-            serviceId: "svc-web",
-            environment: { POSTGRES_DB: "${POSTGRES_DB:-application}" },
-            advanced: { environmentTemplateKeys: ["POSTGRES_DB"] },
+        services: current.config.services.map(service => service.name === "web"
+          ? {
+            ...service,
             environmentDraft: {
               environment: "preview",
               baseline,
               rows: [{ ...baseline[0]!, value: "after" }],
             },
-          },
-        ],
+          } : service),
       }),
     );
     await act(async () => button(baseDictionary.deploy.sidebar.saveChanges).click());
@@ -302,10 +303,8 @@ describe("deploy branch detection", () => {
       upserts: [{ key: "POSTGRES_DB", value: "after", isSecret: false, sourceId: "env-db" }],
       deletes: [],
     });
-    expect(api.syncServices.mock.calls[0][1][0].environment).toEqual({
-      POSTGRES_DB: "${POSTGRES_DB:-application}",
-    });
-    expect(api.syncServices.mock.calls[0][1][0]).not.toHaveProperty("environmentDraft");
+    expect(api.saveComposeSettings).not.toHaveBeenCalled();
+    expect(api.syncServices).not.toHaveBeenCalled();
     expect(api.buildAccess).not.toHaveBeenCalled();
   });
 
@@ -323,30 +322,87 @@ describe("deploy branch detection", () => {
     expect(current.config.projectName).toBe("My project");
   });
 
-  it("saves Compose configuration with template provenance and does not start a deployment", async () => {
+  it("saves only the edited Compose service and explicit removal without importing source", async () => {
     const environmentTemplates = { BASE_URL: "${BASE_URL:-https://console.example.com}" };
     await act(async () =>
       current.updateConfig({
-        services: [
-          {
-            ...services[0]!,
+        services: current.config.services.filter(service => service.name !== "cache").map(service =>
+          service.name === "web" ? {
+            ...service,
             environment: { BASE_URL: "https://console.example.com" },
             environmentTemplates,
             advanced: { environmentTemplateKeys: ["BASE_URL"] },
-          },
-        ],
+          } : service),
       }),
     );
     await act(async () => button(baseDictionary.deploy.sidebar.saveChanges).click());
-    expect(api.syncServices).toHaveBeenCalledExactlyOnceWith("project-1", [
-      expect.objectContaining({
+    expect(api.saveComposeSettings).toHaveBeenCalledExactlyOnceWith("project-1", {
+      changed: [expect.objectContaining({
+        name: "web",
         environment: { BASE_URL: "https://console.example.com" },
         environmentTemplates,
         advanced: { environmentTemplateKeys: ["BASE_URL"] },
-      }),
-    ]);
+      })],
+      removed: ["svc-cache"],
+      expected: { "svc-web": updatedAt, "svc-cache": updatedAt },
+    });
+    expect(api.syncServices).not.toHaveBeenCalled();
     expect(api.buildAccess).not.toHaveBeenCalled();
     expect(api.push).toHaveBeenCalledWith("/projects/project-1/advanced");
+  });
+
+  it("preserves an existing portless Compose redirect on save and on a service edit", async () => {
+    const redirect = { customDomain: "www.example.com", domainType: "custom", redirectTo: "example.com", redirectStatus: 308 };
+    api.listServices.mockResolvedValueOnce({ services: [{ ...services[0], id: "svc-web", exposed: true,
+      publicEndpoints: [{ port: 80, customDomain: "example.com", domainType: "custom" }, redirect],
+    }] });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    await act(async () => { await build.startDeployment({ saveConfigOnly: true }); });
+    expect(api.saveComposeSettings).not.toHaveBeenCalled();
+
+    await act(async () => current.updateConfig({ services: [{ ...current.config.services[0]!, command: "nginx -g 'daemon off;'" }] }));
+    await act(async () => { await build.startDeployment({ saveConfigOnly: true }); });
+    expect(api.saveComposeSettings).toHaveBeenCalledExactlyOnceWith("project-1", {
+      changed: [expect.objectContaining({ publicEndpoints: [expect.any(Object), expect.objectContaining(redirect)] })],
+      removed: [], expected: { "svc-web": updatedAt },
+    });
+  });
+
+  it("opens a saved Compose file in service mode before any service rows exist", async () => {
+    api.listServices.mockResolvedValueOnce({ services: [] });
+    await act(async () => { await current.initializeFromProject("draft-project"); });
+    expect(current.config).toMatchObject({ projectType: "services", composePath: "infra/compose.yml", services: [] });
+    await act(async () => { expect(await build.startDeployment({ saveConfigOnly: true })).toBe("draft-project"); });
+    expect(api.saveComposeSettings).not.toHaveBeenCalled();
+    expect(api.buildAccess).not.toHaveBeenCalled();
+  });
+
+  it("saves a restored unsaved stack once and uses the new service IDs on the next edit", async () => {
+    await act(async () => current.updateConfig({
+      services: current.config.services.map(service => ({ ...service, serviceId: undefined })),
+      savedComposeServices: undefined,
+    }));
+    api.listServices.mockResolvedValueOnce({ services: [] });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    api.saveComposeSettings.mockResolvedValueOnce({ success: true,
+      services: services.map(service => ({ ...service, id: `new-${service.name}` })),
+    });
+    await act(async () => { expect(await build.startDeployment({ saveConfigOnly: true })).toBe("project-1"); });
+    expect(api.saveComposeSettings).toHaveBeenCalledExactlyOnceWith("project-1", {
+      changed: services.map(({ name }) => expect.objectContaining({ name })), removed: [], expected: {},
+    });
+    expect(current.config.services[0]?.serviceId).toBe("new-web");
+    await act(async () => { await build.startDeployment({ saveConfigOnly: true }); });
+    expect(api.saveComposeSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks a stale saved stack before writing project options or environment", async () => {
+    api.listServices.mockResolvedValueOnce({ services: [] });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    await act(async () => { expect(await build.startDeployment({ saveConfigOnly: true })).toBeNull(); });
+    expect(api.setOptions).not.toHaveBeenCalled();
+    expect(api.saveComposeSettings).not.toHaveBeenCalled();
+    expect(api.buildAccess).not.toHaveBeenCalled();
   });
 
   it("blocks cancel and duplicate saves while configuration is being saved", async () => {
@@ -884,18 +940,25 @@ describe("deploy branch detection", () => {
 
 
 describe("Cloud pricing is offered only at deployment time", () => {
-  async function configureCloud() {
+  async function configureCloud(target: "cloud" | "server" = "cloud") {
     await selectBranch("openship");
     api.selfHosted = false;
     api.query = "";
-    await act(async () => current.updateConfig({ deployTarget: "cloud", serverId: "managed-server", workspaceId: "workspace", noPublicRoute: true }));
+    await act(async () => current.updateConfig({
+      deployTarget: target,
+      serverId: target === "cloud" ? "managed-server" : "connected-vps",
+      workspaceId: target === "cloud" ? "workspace" : undefined,
+      noPublicRoute: true,
+    }));
   }
-  it("lets a paid Cloud deployment pass the former waitlist gate", async () => {
-    await configureCloud();
+  it.each(["cloud", "server"] as const)("submits the selected %s target without opening pricing on success", async target => {
+    await configureCloud(target);
     expect(api.showModal).not.toHaveBeenCalled();
     expect(api.buildAccess).not.toHaveBeenCalled();
     await act(async () => button(baseDictionary.deploy.sidebar.deploy).click());
-    expect(api.buildAccess).toHaveBeenCalledOnce();
+    const serverId = target === "cloud" ? "managed-server" : "connected-vps";
+    expect(api.ensure).toHaveBeenCalledWith(expect.objectContaining({ serverId }));
+    expect(api.buildAccess).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ serverId, deployTarget: target }));
     expect(api.push).toHaveBeenCalledWith("/build/deployment-1");
     expect(api.showModal).not.toHaveBeenCalled();
   });

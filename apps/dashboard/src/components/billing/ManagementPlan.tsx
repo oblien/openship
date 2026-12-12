@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { BillingOperations, ManagementPlanId } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
+import { preservedCheckoutMode } from "@/lib/checkout-navigation";
+import { useCheckoutNavigation } from "./useCheckoutNavigation";
 import { managementApi } from "@/lib/api/management";
 import { useResourceScope, useScopedMutation } from "@/hooks/use-scoped-resource";
 import { useManagementPlan, type ManagementPlanResource } from "./useManagementPlan";
@@ -15,6 +17,7 @@ import { PlanChangeModal } from "./PlanChangeModal";
 import { ManagementServers } from "./ManagementServers";
 import { managementMoney as money } from "./management-presentation";
 import { ManagementServerSlots } from "./ManagementServerSlots";
+import { ManagementPlanStatus } from "./ManagementPlanStatus";
 import { subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { getApiErrorMessage } from "@/lib/api/client";
 
@@ -115,7 +118,7 @@ export function ManagementPlan({
   embedded?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
-  const { data, error, loading, refresh } = resource;
+  const { data, error, loading, refreshing, refresh } = resource;
   const { t } = useI18n();
   const copy = t.billing.managementPlans;
   const supportChoiceId = useId();
@@ -137,6 +140,22 @@ export function ManagementPlan({
   // Reuse the original key after uncertain responses; changed selections are
   // refused by the server until the saved checkout has been recovered/canceled.
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
+  const navigate = useCheckoutNavigation(action.setError);
+  const [checkoutUrl, setCheckoutUrl] = useState<string>();
+  useEffect(() => {
+    if (!embedded) return;
+    if (!data?.pendingCheckout) {
+      if (!refreshing) setCheckoutUrl(undefined);
+      return;
+    }
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [embedded, data?.pendingCheckout, refresh, refreshing]);
+
+  function openCheckout(url: string) {
+    const destination = navigate(url, embedded);
+    if (embedded) setCheckoutUrl(destination);
+  }
   const run = async <T,>(work: () => Promise<T>, onSuccess?: (result: Awaited<T>) => void) => {
     const result = await action.execute(work);
     if (result !== null) onSuccess?.(result);
@@ -216,19 +235,8 @@ export function ManagementPlan({
   useEffect(() => {
     if (data?.change && !action.busy) setEditing(null);
   }, [data?.change, action.busy]);
-  if (loading)
-    return (
-      <p role="status" className="text-muted-foreground">
-        Loading your management plan…
-      </p>
-    );
-  if (!data)
-    return (
-      <div role="alert" className="space-y-3 rounded-2xl bg-card p-5">
-        <p>{error || "Could not load your management plan."}</p>
-        <Button onClick={refresh}>Try again</Button>
-      </div>
-    );
+  if (loading || !data)
+    return <ManagementPlanStatus pending={loading || refreshing} error={error} onRetry={refresh} />;
   const showingDetails = detailView && Boolean(data.subscription || data.pendingCheckout);
   const count =
     servers ??
@@ -255,9 +263,12 @@ export function ManagementPlan({
     monthly === data.subscription.priceCents;
   const purchase = () =>
     run(
-      () => managementApi.purchase({ servers: count, plan, idempotencyKey: requestKey }),
+      () => managementApi.purchase({
+        servers: count, plan, idempotencyKey: requestKey,
+        ...(embedded && { returnMode: preservedCheckoutMode() }),
+      }),
       (result) => {
-        if (result.url) window.location.assign(result.url);
+        if (result.url) openCheckout(result.url);
         else setQuote(result);
       },
     );
@@ -360,16 +371,22 @@ export function ManagementPlan({
             confirmation may take a moment.
           </p>
           <div className="flex flex-wrap gap-3">
-            <Button
-              disabled={action.busy}
-              onClick={() =>
-                void run(managementApi.resumeCheckout, (result) => {
-                  if (result.url) window.location.assign(result.url);
-                })
-              }
-            >
-              Resume checkout
-            </Button>
+            {checkoutUrl ? (
+              <Button asChild>
+                <a href={checkoutUrl} target="_blank" rel="noopener noreferrer">{t.billing.deployGate.continueCheckout}</a>
+              </Button>
+            ) : (
+              <Button
+                disabled={action.busy}
+                onClick={() =>
+                  void run(managementApi.resumeCheckout, (result) => {
+                    if (result.url) openCheckout(result.url);
+                  })
+                }
+              >
+                Resume checkout
+              </Button>
+            )}
             <Button
               variant="secondary"
               disabled={action.busy}

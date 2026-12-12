@@ -118,7 +118,7 @@ function serviceConfig(localPath: string, overrides: Partial<BuildConfig> = {}):
 }
 
 function runtimeFor(
-  transport: { kind: "ssh" | "local" | "socket" | "tcp"; description: string },
+  transport: { kind: "ssh" | "cloud" | "local" | "socket" | "tcp"; description: string },
   extra: Record<string, unknown>,
 ) {
   const runtime = Object.create(DockerRuntime.prototype) as DockerRuntime & Record<string, unknown>;
@@ -169,7 +169,7 @@ describe("remote docker build — declared build context (#634)", () => {
     const results = await runtime.buildImages(
       [
         spec(
-          serviceConfig(await makeRepo(), { buildArgs: { APP_PACKAGE: "@myorg/api" }, refreshBaseImages }),
+          serviceConfig(await makeRepo(), { buildArgs: { APP_PACKAGE: "@myorg/api" }, buildTarget: "api-release", refreshBaseImages }),
           new BuildLogger((entry) => logs.push(entry.message)),
         ),
       ],
@@ -188,6 +188,9 @@ describe("remote docker build — declared build context (#634)", () => {
     expect(buildCmd).not.toContain("svc/Dockerfile.api");
     expect(buildCmd.trimEnd().endsWith(" .")).toBe(true);
     expect(buildCmd).toContain("--build-arg 'APP_PACKAGE=@myorg/api'");
+    expect(buildCmd).toContain("--target 'api-release'");
+    expect(commands.some((command) => command.includes("OPENSHIP_BASES_PY"))).toBe(false);
+    expect(results[0]!.result.baseImages).toBeUndefined();
     expect(logs.join("\n")).toContain("values hidden");
     expect(logs.join("\n")).not.toContain("@myorg/api");
 
@@ -661,6 +664,89 @@ describe("dockerode docker build — declared build context (#634)", () => {
   });
 });
 
+describe("batch image preparation and protected worker ownership", () => {
+  it.each(["ssh", "cloud"] as const)("starts pulls after %s worker setup and drains them before cleanup", async kind => {
+    const executor = { exec: vi.fn(async () => "") };
+    const runtime = runtimeFor({ kind, description: kind }, {
+      connectionOptions: { executor }, transferBuildContext: vi.fn(async () => {}),
+      buildImageOnRemote: vi.fn(async () => undefined),
+      managedCacheReceipt: vi.fn(async () => undefined),
+    });
+    const setup = vi.fn(async () => {});
+    const cleanup = vi.fn(async () => {});
+    Object.assign(runtime, { startProtectedBuildWorker: setup, cleanupProtectedBuildWorker: cleanup });
+    const compiled = vi.fn();
+    let finishPull!: () => void;
+    const pendingPull = new Promise<void>(resolve => { finishPull = resolve; });
+    const prepareImages = vi.fn(async () => {
+      expect(setup).toHaveBeenCalledOnce();
+      await pendingPull;
+    });
+    const pending = runtime.buildImages([
+      { ...spec(serviceConfig(await makeRepo())), onResult: compiled },
+    ], new BuildLogger(() => {}), { prepareImages });
+    try {
+      await expect.poll(() => compiled.mock.calls.length).toBe(1);
+      expect(prepareImages).toHaveBeenCalledOnce();
+      expect(cleanup).not.toHaveBeenCalled();
+      finishPull();
+      expect((await pending)[0]!.result.status).toBe("deploying");
+      expect(cleanup).toHaveBeenCalledOnce();
+    } finally { finishPull(); await pending; }
+  });
+
+  it("settles a failed preparation before removing the shared worker", async () => {
+    const runtime = runtimeFor({ kind: "cloud", description: "cloud" }, {
+      connectionOptions: { executor: { exec: vi.fn(async () => "") } },
+      transferBuildContext: vi.fn(async () => {}), buildImageOnRemote: vi.fn(async () => undefined),
+      managedCacheReceipt: vi.fn(async () => undefined),
+    });
+    const cleanup = vi.fn(async () => {});
+    Object.assign(runtime, { cleanupProtectedBuildWorker: cleanup });
+    const compiled = vi.fn();
+    await expect(runtime.buildImages([
+      { ...spec(serviceConfig(await makeRepo())), onResult: compiled },
+    ], new BuildLogger(() => {}), {
+      prepareImages: async () => { throw new Error("registry unavailable"); },
+    })).rejects.toThrow("registry unavailable");
+    expect(compiled).toHaveBeenCalledOnce();
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("cancels pending pulls even after compilation finishes and drains before cleanup", async () => {
+    const runtime = runtimeFor({ kind: "cloud", description: "cloud" }, {
+      connectionOptions: { executor: { exec: vi.fn(async () => "") } },
+      _docker: { listContainers: vi.fn(async () => []) },
+      transferBuildContext: vi.fn(async () => {}), buildImageOnRemote: vi.fn(async () => undefined),
+      managedCacheReceipt: vi.fn(async () => undefined),
+    });
+    let pullSettled = false;
+    let finishPull!: () => void;
+    const pulling = new Promise<void>(resolve => { finishPull = resolve; });
+    const cleanup = vi.fn(async () => { expect(pullSettled).toBe(true); });
+    Object.assign(runtime, { cleanupProtectedBuildWorker: cleanup });
+    const compiled = vi.fn();
+    const sessionId = "cancel-pending-registry-pull";
+    const pending = runtime.buildImages([
+      { ...spec(serviceConfig(await makeRepo(), { sessionId })), onResult: compiled },
+    ], new BuildLogger(() => {}), {
+      prepareImages: async signal => {
+        signal.addEventListener("abort", finishPull, { once: true });
+        if (signal.aborted) finishPull();
+        try { await pulling; signal.throwIfAborted(); }
+        finally { pullSettled = true; }
+      },
+    });
+    try {
+      await expect.poll(() => compiled.mock.calls.length).toBe(1);
+      expect(cleanup).not.toHaveBeenCalled();
+      await runtime.cancelBuild(sessionId);
+      expect((await pending)[0]!.result.status).toBe("cancelled");
+      expect(cleanup).toHaveBeenCalledOnce();
+    } finally { finishPull(); await pending; }
+  });
+});
+
 const engineBuildCases = ([
   { mode: "single", transport: "socket" },
   { mode: "single", transport: "tcp" },
@@ -743,6 +829,29 @@ describe.each(engineBuildCases)(
   });
 });
 
+describe("named stages on a resource-limited Docker socket", () => {
+  it.each([false, true])("keeps the cap when BuildKit syntax is required: %s", async (requiresBuildKit) => {
+    const source = `${requiresBuildKit ? "# syntax=docker/dockerfile:1\n" : ""}FROM scratch AS api\n`;
+    const repo = await makeRepo(source);
+    const buildImage = vi.fn(async (body: Readable, _options: Record<string, unknown>) => {
+      await finished(body.resume());
+      return Readable.from([]);
+    });
+    const runtime = runtimeFor({ kind: "socket", description: "local capped build" }, {
+      _docker: { buildImage }, streamDockerodeBuild: vi.fn(async () => {}),
+    });
+    const config = serviceConfig(repo, { buildTarget: "api", resources: { cpuCores: 1, memoryMb: 256, diskMb: 0 } });
+    const [entry] = await runtime.buildImages([spec(config)], new BuildLogger());
+    if (requiresBuildKit) {
+      expect(entry?.result.errorMessage).toContain("cannot enforce");
+      expect(buildImage).not.toHaveBeenCalled();
+    } else {
+      expect(entry?.result.status).toBe("deploying");
+      expect(buildImage.mock.calls[0]?.[1]).toMatchObject({ target: "api", memory: 256 * 1024 * 1024 });
+    }
+  });
+});
+
 describe("shared batch worker lifecycle", () => {
   it("protects ordinary readers of a Dockerfile while a sibling pins its base images", async () => {
     const repo = await makeRepo();
@@ -772,6 +881,27 @@ describe("shared batch worker lifecycle", () => {
     const result = await work;
     expect(result.map(item => item.result.status)).toEqual(["deploying", "deploying", "deploying"]);
     expect(started.at(-1)).toBe("reader");
+  });
+
+  it("refreshes named stages of a shared Dockerfile concurrently", async () => {
+    const repo = await makeRepo();
+    const runtime = runtimeFor({ kind: "ssh", description: "named-stages" }, {
+      connectionOptions: { executor: { exec: vi.fn(async () => "") } },
+      transferBuildContext: vi.fn(async () => {}), batchBuildConcurrency: vi.fn(async () => 2),
+    });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const build = vi.fn(() => gate);
+    Object.assign(runtime, { buildImageOnRemote: build });
+    const work = runtime.buildImages(["api", "worker"].map(buildTarget => ({
+      ...spec(serviceConfig(repo, { sessionId: buildTarget, buildTarget, refreshBaseImages: true })), serviceName: buildTarget,
+    })), new BuildLogger(() => {}));
+    try {
+      await vi.waitFor(() => expect(build).toHaveBeenCalledTimes(2));
+    } finally {
+      release();
+      await work;
+    }
   });
 
   it("keeps one worker until every concurrent service finishes, including failure", async () => {

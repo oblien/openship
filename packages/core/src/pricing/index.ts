@@ -18,6 +18,7 @@
  */
 
 import { pricingCatalogSchema, type PricingCatalogRaw, type PricingCreditPackRaw } from "./schema";
+import { PAID_MAIL_PLANS, type PaidMailPlan, type MailProduct } from "../mail-server/managed-mail";
 import type { WorkloadType } from "../deployment-class";
 import { RESOURCE_TIER_SPECS, type FixedResourceTier } from "../resources";
 
@@ -62,6 +63,8 @@ export type PricingLocale = (typeof PRICING_LOCALES)[number];
 type PricingCopy = typeof copyEn;
 /** A translation may omit any key; the omission falls back to English. */
 type PartialCopy = {
+  mailProducts?: PricingCopy["mailProducts"];
+  mailPlans?: Partial<PricingCopy["mailPlans"]>;
   plans?: Record<string, { name?: string; tagline?: string }>;
   features?: Record<string, string>;
   selfHosted?: Partial<PricingCopy["selfHosted"]>;
@@ -81,6 +84,46 @@ const COPY: Record<PricingLocale, PartialCopy> = {
   zh: copyZh,
   ru: copyRu,
 };
+
+/** Included mail is shared once per organization. Legacy enterprise contracts retain their baseline. */
+export function includedComputeMail(tier: PlanTierId) {
+  if (tier === "free") return null;
+  return PRICING.plans.find(plan => plan.id === tier)?.includedMail ?? PRICING.mail.plans.included;
+}
+
+export function sendingAllowanceCents(recipients: number, centsPerThousand: number) {
+  return Math.round(recipients * centsPerThousand / 1000);
+}
+
+/** Checkout and the public catalog use the same retail price. */
+export function mailMonthlyCents(tier: PaidMailPlan, product: Exclude<MailProduct, "dedicated">) {
+  const plan = PRICING.mail.plans[tier];
+  return product === "sending"
+    ? sendingAllowanceCents(plan.recipients, PRICING.mail.sendingCentsPerThousand)
+    : plan.monthlyCents;
+}
+
+export function resolveMailPricing(locale: PricingLocale = "en") {
+  const { plans, popularTier, features } = PRICING.mail;
+  return {
+    sendingCentsPerThousand: PRICING.mail.sendingCentsPerThousand,
+    recipientPacks: PRICING.mail.recipientPacks,
+    features,
+    products: COPY[locale].mailProducts ?? copyEn.mailProducts,
+    dedicatedStorage: PRICING.mail.dedicated.storage,
+    tiers: PAID_MAIL_PLANS.map(id => {
+      const plan = plans[id];
+      const copy = COPY[locale].mailPlans?.[id] ?? copyEn.mailPlans[id];
+      return {
+        id, name: copy.name, description: copy.tagline, popular: id === popularTier,
+        checkoutPlan: plan.checkoutAvailable ? id : null,
+        monthlyCents: mailMonthlyCents(id, "mailboxes"), domains: plan.domains, mailboxes: plan.mailboxes,
+        storageMB: plan.storageMB, recipients: plan.recipients, mailboxRecipients: plan.mailboxRecipients,
+        sendingMonthlyCents: mailMonthlyCents(id, "sending"),
+      };
+    }),
+  };
+}
 
 /**
  * Narrow any locale-ish string to a supported pricing locale: an exact match,
@@ -573,6 +616,19 @@ export function pricingUi(locale: PricingLocale = "en") {
 export const ANNUAL_ENABLED = PRICING.annual.enabled;
 /** Months waived on an annual term, for the "N months free" badge. */
 export const ANNUAL_MONTHS_FREE = PRICING.annual.monthsFree;
+/**
+ * Whole-percent saving of an annual term against twelve monthly payments, for
+ * the "Save N%" badge. Null when either price is missing or the year is not
+ * cheaper, so callers show no badge instead of "Save 0%".
+ */
+export function annualSavingsPercent(
+  monthlyCents: number | null | undefined,
+  annualCents: number | null | undefined,
+): number | null {
+  if (!monthlyCents || !annualCents || monthlyCents <= 0 || annualCents <= 0) return null;
+  const percent = Math.round((1 - annualCents / (monthlyCents * 12)) * 100);
+  return percent > 0 ? percent : null;
+}
 /** Suffix of the managed free domain, e.g. `.opsh.io`. */
 export const FREE_DOMAIN_SUFFIX = PRICING.freeDomainSuffix;
 

@@ -1,6 +1,8 @@
 {
   "shared": {
     "dnsRecords": {
+      "copyAll": "Copy all",
+      "priorityLabel": "Priority",
       "priority": "priority {n}",
       "recommended": "recommended",
       "name": "Name",

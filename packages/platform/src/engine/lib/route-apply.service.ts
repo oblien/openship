@@ -380,7 +380,9 @@ export async function reconcileProjectRoutes(
             // or the resolved upstream.
             ...(r.notFound
               ? { notFound: true as const }
-              : r.staticRoot ? { staticRoot: r.staticRoot } : { targetUrl: r.targetUrl! }),
+              : r.staticRoot ? { staticRoot: r.staticRoot } : { targetUrl: r.targetUrl!,
+                ...(opts.controlPlanePort && loopbackHostPortFromUrl(r.targetUrl) === opts.controlPlanePort
+                  ? { controlPlaneDashboard: true } : {}) }),
             // Project-wide tunables, applied on the LIVE path too so raising an upload
             // limit takes effect on save rather than waiting for a redeploy — the same
             // treatment a domain/port edit already gets.

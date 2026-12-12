@@ -60,7 +60,8 @@ export interface RestorePlanUI {
 
 export type PrepareProjectSource = { projectId?: string; includeEnv?: boolean; rootDirectory?: string } & (
   | {
-      source?: "github";
+      source?: "git" | "github";
+      provider?: string;
       serverId?: string;
       owner: string;
       repo: string;
@@ -118,6 +119,7 @@ export interface PrepareAppConfig {
   packageManager: string;
   buildCommand: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   buildImage: string;
   runtimeVersion?: string | null;
@@ -152,6 +154,7 @@ export interface PrepareMonorepoApp {
   packageManager: string;
   buildCommand: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   buildImage: string;
   outputDirectory: string;

@@ -19,6 +19,7 @@ export const NotificationChannelKindSchema = Type.Union(
     Type.Literal("discord"),
     Type.Literal("msteams"),
     Type.Literal("telegram"),
+    Type.Literal("x"),
   ],
   { description: "Channel delivery kind." },
 );

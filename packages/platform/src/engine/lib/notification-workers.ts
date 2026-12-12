@@ -23,12 +23,22 @@ import {
 } from "@repo/core/diagnostics";
 import { createHmac } from "node:crypto";
 import { repos, type NotificationChannel, type NotificationDelivery } from "@repo/db";
-import { sendMail } from "@repo/platform/engine/lib/mail";
-import { decrypt } from "@repo/platform/engine/lib/encryption";
+import { CLOUD_MAIL_UNAVAILABLE, sendMail } from "@repo/platform/engine/lib/mail";
+import { isSaasDeployment } from "../config/saas-deployment";
+import { decrypt, encrypt } from "@repo/platform/engine/lib/encryption";
 import { findCategory, headlineForEventType } from "@repo/platform/engine/lib/notification-categories";
 import { env } from "@repo/platform/engine/config/env";
 import { safeFetch } from "@repo/platform/engine/lib/safe-fetch";
 import { trackBackgroundWork } from "./background-work";
+import {
+  buildXPostText,
+  xChannelLock,
+  postToX,
+  refreshXTokens,
+  X_REFRESH_SKEW_MS,
+  XProviderError,
+  type XChannelConfig,
+} from "@repo/platform/engine/lib/notification-x";
 import { canReceiveNotification } from "./notification-access";
 import { notificationPreferenceAllows } from "./notification-preferences";
 
@@ -296,6 +306,10 @@ async function sendEmail(
     subject: `[Openship] ${title}`,
     text: body,
     html: renderEmailHtml(delivery),
+    // The one-off channel test uses a synthetic ID shared by all test sends.
+    ...(isSaasDeployment && delivery.id !== "test"
+      ? { messageId: `<notification-${delivery.id}@openship.io>` }
+      : {}),
     organizationId: delivery.organizationId,
   });
   // THROW when nothing could carry it. `sendMail` only warns on an empty transport
@@ -309,8 +323,10 @@ async function sendEmail(
   // endpoint's catch now refuses to verify the channel.
   if (!delivered) {
     throw new NotificationDeliveryError(
-      "No email transport is configured on this instance, so the message could not be " +
-        "sent. Configure SMTP in Settings → Email.",
+      isSaasDeployment
+        ? CLOUD_MAIL_UNAVAILABLE
+        : "No email transport is configured on this instance, so the message could not be " +
+          "sent. Configure SMTP in Settings → Email.",
     );
   }
 }
@@ -571,6 +587,91 @@ async function sendTelegram(
   }
 }
 
+/** Public-safe post content: no error text, logs, commits or resource ids. */
+export function buildXPost(delivery: NotificationDelivery): string {
+  const { title, description, message } = notificationContent(delivery);
+  const payload = (delivery.payload ?? {}) as Record<string, unknown>;
+  // Delivery messages and deep links can contain incident details, IDs or signed URLs.
+  const url = typeof payload.url === "string" && URL.canParse(payload.url) ? new URL(payload.url) : undefined;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  return buildXPostText({
+    title,
+    message: delivery.category === "test" ? message : description,
+    project: str(payload.projectName),
+    service: str(payload.serviceName),
+    url: url && (url.protocol === "https:" || url.protocol === "http:") ? url.origin : undefined,
+  });
+}
+
+function xFailure(error: unknown): NotificationDeliveryError {
+  if (error instanceof XProviderError) {
+    const message = providerFailureMessage({ status: error.status }, error.message);
+    return error.permanent ? new PermanentNotificationError(message) : new NotificationDeliveryError(message);
+  }
+  return new NotificationDeliveryError(providerFailureMessage(error, "X delivery failed"));
+}
+
+/**
+ * A usable access token for the channel, refreshing it when it is about to
+ * expire. X rotates the refresh token on every use, so two concurrent
+ * refreshes would burn each other's grant: the refresh runs under a
+ * per-channel lock, re-reads the row inside it, and swaps the config only if
+ * nobody changed it meanwhile. The caller's `channel.config` is updated in
+ * place so the test endpoint's verify-if-unchanged check sees the new tokens.
+ */
+async function xAccessToken(channel: NotificationChannel): Promise<string> {
+  const current = channel.config as XChannelConfig;
+  if (!current?.accessToken || !current.refreshToken) {
+    throw new PermanentNotificationError("X channel is not connected to an account");
+  }
+  const fresh = (cfg: XChannelConfig) =>
+    !!cfg.expiresAt && Date.parse(cfg.expiresAt) - Date.now() > X_REFRESH_SKEW_MS;
+  if (fresh(current)) return decrypt(current.accessToken);
+
+  return xChannelLock(channel.id).run(async () => {
+    const row = await repos.notificationChannel.findById(channel.id);
+    const cfg = row?.config as XChannelConfig | undefined;
+    if (!row || !cfg?.accessToken || !cfg.refreshToken) {
+      throw new PermanentNotificationError("X channel is not connected to an account");
+    }
+    if (cfg.accountId !== current.accountId || (channel.verified && (!row.verified || !row.enabled))) {
+      throw new PermanentNotificationError("X channel changed before delivery");
+    }
+    if (fresh(cfg)) {
+      channel.config = row.config;
+      return decrypt(cfg.accessToken);
+    }
+    let tokens;
+    try {
+      tokens = await refreshXTokens(decrypt(cfg.refreshToken));
+    } catch (error) {
+      throw xFailure(error);
+    }
+    const next: XChannelConfig = {
+      ...cfg,
+      accessToken: encrypt(tokens.accessToken),
+      refreshToken: tokens.refreshToken ? encrypt(tokens.refreshToken) : cfg.refreshToken,
+      expiresAt: new Date(Date.now() + tokens.expiresInSeconds * 1000).toISOString(),
+    };
+    const saved = await repos.notificationChannel.replaceConfigIfUnchanged(row, next as Record<string, unknown>);
+    if (!saved) throw new NotificationDeliveryError("X channel changed while its token was refreshed");
+    channel.config = saved.config;
+    return tokens.accessToken;
+  });
+}
+
+async function sendX(delivery: NotificationDelivery, channel: NotificationChannel): Promise<void> {
+  const accessToken = await xAccessToken(channel);
+  let text = buildXPost(delivery);
+  // X refuses identical posts from one account, so repeated tests need a unique suffix.
+  if (delivery.category === "test") text = `${text} (${new Date().toISOString().slice(0, 19).replace("T", " ")} UTC)`;
+  try {
+    await postToX(accessToken, text);
+  } catch (error) {
+    throw xFailure(error);
+  }
+}
+
 /* ─── Worker registry ─────────────────────────────────────────────────────── */
 
 const WORKERS: Record<
@@ -584,6 +685,7 @@ const WORKERS: Record<
   discord: sendDiscord,
   msteams: sendMSTeams,
   telegram: sendTelegram,
+  x: sendX,
 };
 
 /**

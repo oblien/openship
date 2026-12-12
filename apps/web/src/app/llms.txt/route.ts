@@ -1,5 +1,6 @@
 import { PRODUCT_SUMMARY, CONTROL_PLANE_MODES, PRODUCT_ADVANTAGES } from "@/lib/product";
 import { SITE_URL } from "@/lib/sitemap-builder";
+import { SELF_HOSTED_COMPARISON_PATH, SELF_HOSTED_TITLE } from "@/lib/self-hosted-comparison";
 
 export const dynamic = "force-static";
 
@@ -19,8 +20,11 @@ export function GET() {
     "## Product and migration",
     `- [Complete feature catalog](${SITE_URL}/features.md): feature details, availability, deployment modes and common questions.`,
     `- [Platform comparisons](${SITE_URL}/compare.md): OpenShip advantages, provider capabilities, official sources and migration paths.`,
+    `- [${SELF_HOSTED_TITLE}](${SITE_URL}${SELF_HOSTED_COMPARISON_PATH}.md): one table comparing six self-hosted deployment platforms, with first-party sources for every cell.`,
     `- [Migration guides](${SITE_URL}/migrate): guided platform imports, Docker server imports and repository/data migration.`,
-    `- [Pricing](${SITE_URL}/pricing): current managed Cloud and server-management plans.`,
+    `- [App deployments](${SITE_URL}/deployments): GitHub and Docker Compose hosting on your own VPS or OpenShip Cloud.`,
+    `- [Pricing](${SITE_URL}/pricing.md): current self-hosted, OpenShip Cloud and server-management prices.`,
+    `- [OpenShip Mail](${SITE_URL}/email.md): Sending API, shared and dedicated mailboxes, mail included with Cloud plans, prices and AI agent access.`,
     `- [Cloud SLA](${SITE_URL}/sla): coverage, service credits and claim requirements.`,
     "",
     "## Technical documentation",

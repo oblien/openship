@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "Voltar ao OpenShip",
+    "browser": "Se este separador continuar aberto, volte ao separador original para verificar o seu plano e continuar.",
+    "desktop": "Volte ao OpenShip Desktop para verificar o seu plano e continuar."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "Pronto para lançar?",
@@ -137,6 +142,9 @@
     "monthly": "Mensal",
     "annual": "Anual",
     "billedAnnually": "Cobrança anual",
+    "saveAnnual": "Economize {percent}%",
+    "saveAnnualUpTo": "Economize até {percent}%",
+    "perMonthBilledYearly": "{price}/mês, cobrado anualmente",
     "annualTotal": "{price} cobrados por ano; cancele a renovação quando quiser"
   },
   "topups": {
@@ -346,6 +354,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "E-mail grátis",
+    "recipientsPerMonth": "{count} destinatários/mês",
+    "mailboxOne": "{count} caixa de correio",
+    "mailboxesMany": "{count} caixas de correio",
+    "mailDomainOne": "{count} domínio de e-mail",
+    "mailDomainsMany": "{count} domínios de e-mail",
     "concurrentBuilds": "Compilações simultâneas",
     "title": "Como funciona o uso do Cloud",
     "credits": "Créditos Cloud",
@@ -740,6 +754,8 @@
     },
     "extras": "Servidores mensais incluem tráfego de internet gerenciado; consulte sua franquia em Cobrança. Os backups usam o destino configurado. Após o fim da cobertura, o armazenamento retido é cobrado até ser excluído.",
     "paidThrough": "Pago até {date}",
+    "renewalPending": "Renovação pendente",
+    "renewalGrace": "Você pode implantar neste servidor durante o período de carência, que termina em {date}.",
     "recovery": "Verifique a renovação ou o pagamento para restaurar o acesso à computação.",
     "storageDue": "Saldo do armazenamento retido: {amount}",
     "details": "Uso, tráfego e condições de armazenamento",
@@ -808,6 +824,9 @@
     }
   },
   "managementPlans": {
+    "checkingAccess": "Verificando o acesso ao gerenciamento…",
+    "accessUnavailable": "Não foi possível verificar o acesso ao gerenciamento",
+    "checkingAccessHint": "Você pode inserir os dados de SSH enquanto verificamos este workspace.",
     "label": "Plano de suporte",
     "basic": "Básico",
     "priority": "Prioritário",

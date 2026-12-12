@@ -44,6 +44,7 @@ vi.mock("@repo/db", () => ({
     domain: {
       findByHostname: vi.fn(async (hostname: string) => h.domains.get(hostname) ?? null),
       updateSsl: h.updateSsl,
+      recordSslFailure: vi.fn(),
     },
     project: {
       findById: vi.fn(async (id: string) => ({
@@ -96,6 +97,7 @@ vi.mock("@repo/platform/engine/config/env", () => ({
 }));
 
 import { repos } from "@repo/db";
+import { env } from "@repo/platform/engine/config/env";
 import { resolveDeploymentPlatform } from "@repo/platform/engine/lib/deployment-runtime";
 import {
   manageDomainSsl,
@@ -271,7 +273,37 @@ describe("manageDomainSsl — refuses to issue what it doesn't own", () => {
   });
 });
 
-describe("manageDomainSsl — a never-deployed project issues on its bound server", () => {
+describe("manageDomainSsl — serving server selection", () => {
+  it("uses the bound server for an older SaaS release without a saved server ID", async () => {
+    domain("app.example.com");
+    vi.mocked(resolveDeploymentPlatform).mockClear();
+    env.CLOUD_MODE = true;
+    try {
+      await vi.mocked(repos.project.findById).withImplementation(
+        async () => ({ id: "proj_1", organizationId: "org_1", activeDeploymentId: "dep_1", serverId: "srv_bound" }) as never,
+        async () => { await manageDomainSsl("app.example.com", { action: "provision" }); },
+      );
+      expect(resolveDeploymentPlatform).toHaveBeenCalledWith(
+        { deployTarget: "server", serverId: "srv_bound" }, { organizationId: "org_1" },
+      );
+    } finally {
+      env.CLOUD_MODE = false;
+    }
+  });
+
+  it("stops SaaS certificate setup if the active release is unavailable", async () => {
+    domain("app.example.com");
+    vi.mocked(repos.deployment.findById).mockResolvedValueOnce(undefined);
+    env.CLOUD_MODE = true;
+    try {
+      await expect(manageDomainSsl("app.example.com", { action: "provision" }))
+        .rejects.toMatchObject({ code: "DOMAIN_SSL_TARGET_REQUIRED" });
+      expect(h.provisionCert).not.toHaveBeenCalled();
+    } finally {
+      env.CLOUD_MODE = false;
+    }
+  });
+
   it("resolves the provider from project.serverId, not the local host", async () => {
     domain("app.example.com");
     const findById = vi.mocked(repos.project.findById);

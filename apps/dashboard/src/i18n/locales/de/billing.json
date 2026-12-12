@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "Zurück zu OpenShip",
+    "browser": "Falls dieser Tab offen bleibt, wechsle zum ursprünglichen Tab, um deinen Tarif zu prüfen und fortzufahren.",
+    "desktop": "Kehre zu OpenShip Desktop zurück, um deinen Tarif zu prüfen und fortzufahren."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "Bereit zum Start?",
@@ -137,6 +142,9 @@
     "monthly": "Monatlich",
     "annual": "Jährlich",
     "billedAnnually": "Jährliche Abrechnung",
+    "saveAnnual": "{percent} % sparen",
+    "saveAnnualUpTo": "Bis zu {percent} % sparen",
+    "perMonthBilledYearly": "{price}/Monat, jährliche Abrechnung",
     "annualTotal": "{price} jährlich abgerechnet, Verlängerung jederzeit kündbar"
   },
   "topups": {
@@ -346,6 +354,12 @@
     }
   },
   "resourcesGuide": {
+    "freeEmail": "Kostenlose E-Mail",
+    "recipientsPerMonth": "{count} Empfänger/Monat",
+    "mailboxOne": "{count} Postfach",
+    "mailboxesMany": "{count} Postfächer",
+    "mailDomainOne": "{count} Mail-Domain",
+    "mailDomainsMany": "{count} Mail-Domains",
     "concurrentBuilds": "Gleichzeitige Builds",
     "title": "So funktioniert die Cloud-Nutzung",
     "credits": "Cloud-Credits",
@@ -740,6 +754,8 @@
     },
     "extras": "Monatliche Server enthalten verwalteten Internet-Datenverkehr; dein Kontingent findest du unter Abrechnung. Backups nutzen ihr konfiguriertes Ziel. Nach Ende der Abdeckung wird aufbewahrter Speicher bis zur Löschung berechnet.",
     "paidThrough": "Bezahlt bis {date}",
+    "renewalPending": "Verlängerung ausstehend",
+    "renewalGrace": "Du kannst während der Verlängerungsfrist bis {date} weiterhin auf diesem Server deployen.",
     "recovery": "Prüfe Verlängerung oder Zahlung, um die Rechenleistung wieder zu nutzen.",
     "storageDue": "Offener Betrag für aufbewahrten Speicher: {amount}",
     "details": "Nutzung, Datenverkehr und Speicherbedingungen",
@@ -808,6 +824,9 @@
     }
   },
   "managementPlans": {
+    "checkingAccess": "Zugriff auf die Serververwaltung wird geprüft…",
+    "accessUnavailable": "Zugriff auf die Serververwaltung konnte nicht geprüft werden",
+    "checkingAccessHint": "Du kannst die SSH-Daten eingeben, während wir diesen Arbeitsbereich prüfen.",
     "label": "Supportplan",
     "basic": "Basic",
     "priority": "Priority",

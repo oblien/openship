@@ -69,7 +69,7 @@ export interface PendingAction {
   resolveWith: PendingActionResolution[];
 }
 
-/** Fixed rollback limit: project override, otherwise the instance default (5). */
+/** Fixed rollback limit: project override or the default for this installation. */
 export type RollbackCapacityUI = RollbackCapacity;
 
 /** Build + runtime options accepted by POST /:id/options (updateOptions). All
@@ -84,6 +84,7 @@ export interface ProjectOptionsBody {
   runtimeVersion?: string | null;
   runtimeImage?: string | null;
   installCommand?: string;
+  runtimeInstallCommand?: string | null;
   buildCommand?: string;
   startCommand?: string;
   releaseCommands?: string[] | null;
@@ -288,6 +289,7 @@ export const projectsApi = {
     packageManager?: string;
     installCommand?: string;
     buildCommand?: string;
+    runtimeInstallCommand?: string | null;
     outputDirectory?: string;
     productionPaths?: string;
     rootDirectory?: string;
@@ -345,6 +347,7 @@ export const projectsApi = {
     buildCommand?: string;
     installCommand?: string;
     outputDirectory?: string;
+    runtimeInstallCommand?: string | null;
     rootDirectory?: string;
     startCommand?: string;
     productionPaths?: string;
@@ -452,6 +455,7 @@ export const projectsApi = {
       reachable?: boolean | null;
       classification?: "free" | "ours" | "known" | "unknown";
       canProceedClean?: boolean;
+      staleUpstreams?: string[];
       managed?: "cloud";
       reason?: string;
       occupants?: Array<{ port: number; proxy: string | null; label: string | null }>;
@@ -605,6 +609,17 @@ export const projectsApi = {
     },
   ) => api.patch<{ upserted: number; deleted: number; warnings?: string[] }>(endpoints.projects.env(id), body),
 
+  /** Real values for named keys in the shared (project-level) env store only. */
+  revealEnv: (
+    id: string | number,
+    keys: string[],
+    environment?: "production" | "preview" | "development",
+  ) =>
+    api.post<{ success: boolean; environment: Record<string, string> }>(
+      endpoints.projects.envReveal(id),
+      { keys, ...(environment ? { environment } : {}) },
+    ),
+
   /** Get environment variables (secret values returned masked) */
   getEnv: (id: string | number) =>
     api.get<{
@@ -626,7 +641,7 @@ export const projectsApi = {
   /** Link a GitHub repo to an existing project + register webhook */
   linkRepo: (
     id: string | number,
-    body: { owner: string; repo: string; branch?: string; installationId?: number },
+    body: { provider?: string; owner: string; repo: string; branch?: string; installationId?: number },
   ) => api.post<any>(endpoints.projects.gitLink(id), body),
 
   /** Atomically transition a single-app project to a tracked prebuilt image. */

@@ -816,13 +816,20 @@
       "enabled": "已启用",
       "disabled": "已禁用",
       "edit": "编辑",
-      "updated": "渠道已更新"
+      "updated": "渠道已更新",
+      "connectX": "连接 X",
+      "reconnectX": "重新连接 X",
+      "xConnected": "X 账号已连接。发送测试以验证投递。",
+      "xCancelled": "已取消连接 X",
+      "xExpired": "X 连接已过期，请重试。",
+      "xFailed": "X 连接失败，请重试。"
     },
     "describe": {
       "slackWebhook": "Slack webhook",
       "discordWebhook": "Discord webhook",
       "msteamsWebhook": "Microsoft Teams webhook",
-      "inApp": "仪表盘铃铛图标"
+      "inApp": "仪表盘铃铛图标",
+      "xNotConnected": "X 账号未连接"
     },
     "kinds": {
       "email": "电子邮件",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "应用内"
+      "in_app": "应用内",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "标签（例如 值班邮箱）",
@@ -842,6 +850,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "来自 @BotFather 的机器人令牌",
       "telegramChatPlaceholder": "聊天 ID（例如 -1001234567890）",
+      "telegramTopicPlaceholder": "可选：论坛话题 ID（例如 42）",
       "telegramHint": "先用 @BotFather 创建机器人，然后向它发送一条消息（或把它加入群组），它才能回复。",
       "adding": "正在添加…",
       "addChannel": "添加渠道",
@@ -852,7 +861,8 @@
         "address": "电子邮件地址",
         "url": "Webhook 地址",
         "botToken": "机器人令牌",
-        "chatId": "聊天 ID"
+        "chatId": "聊天 ID",
+        "topicId": "话题 ID"
       },
       "saving": "正在保存…",
       "editHint": "凭据字段留空可保留已存储的密钥。更改目标后需要重新测试以验证发送。",
@@ -860,7 +870,8 @@
       "secretHint": "请立即复制此密钥以验证 Webhook 签名。密钥仅显示一次。",
       "noEmailTransport": "此实例上未配置邮件服务器，因此邮件通知将无法送达。",
       "setUpSmtp": "配置 SMTP →",
-      "otherAddress": "其他地址…"
+      "otherAddress": "其他地址…",
+      "xHint": "X 上的帖子是公开的。先保存渠道，再连接你的 X 账号。只会发布标题、项目名称和链接，绝不会发布错误详情或日志。"
     },
     "subscriptions": {
       "title": "要接收哪些通知",
@@ -1589,6 +1600,15 @@
     "namePlaceholder": "例如：GHCR 只读",
     "secretKeptPlaceholder": "••••••••（已保存——留空即保持不变）",
     "selectPlaceholder": "请选择…",
+    "gitlab": {
+      "continue": "使用 GitLab 继续",
+      "useToken": "使用访问令牌",
+      "useCli": "使用 GitLab CLI",
+      "createToken": "在 GitLab 上创建令牌",
+      "oauthHelp": "授权 OpenShip 使用你的 GitLab 账户读取仓库并管理部署 Webhook。",
+      "cliHelp": "请在运行 OpenShip 的机器上登录。连接后，此工作区可以使用该 CLI 账户访问仓库，并在这台机器上执行构建。",
+      "connectionName": "连接名称（可选）"
+    },
     "verifyNote": "保存前，OpenShip 会向提供方校验该凭据。",
     "confirmDelete": "删除“{name}”？依赖它的功能将停止工作。",
     "toast": {
@@ -1602,6 +1622,31 @@
       "verifyFailed": "提供方拒绝了该凭据"
     },
     "providers": {
+      "gitea": {
+        "summary": "从 Gitea 实例部署仓库。",
+        "createToken": "在 Gitea 上创建令牌",
+        "selector": {
+          "label": "Gitea 地址"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "访问令牌",
+            "help": "请选择 read:user 和 read:repository。推送时部署还需要 write:repository 和仓库管理员权限。"
+          }
+        }
+      },
+      "gitlab": {
+        "selector": {
+          "label": "GitLab 地址",
+          "help": "使用 GitLab.com 时请留空。"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "访问令牌",
+            "help": "浏览和克隆仓库需要 read_api 和 read_repository。如需在推送时部署，请同时选择 api 权限，并使用可以管理项目 Webhook 的账户。"
+          }
+        }
+      },
       "docker-registry": {
         "label": "容器镜像仓库",
         "summary": "在部署期间从镜像仓库拉取私有镜像。",

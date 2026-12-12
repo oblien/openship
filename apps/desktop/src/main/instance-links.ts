@@ -1,5 +1,5 @@
 import type { App } from "electron";
-import { parseDesktopInstanceLink, type DesktopInstanceLinkRequest } from "@repo/core";
+import { DESKTOP_INSTANCE_SCHEME, DESKTOP_CHECKOUT_LINK, parseDesktopInstanceLink, type DesktopInstanceLinkRequest } from "@repo/core";
 
 /** Keep links in memory until confirmation or dismissal. A renderer reload
  * cannot lose an invitation, and a second link cannot replace a connection
@@ -43,14 +43,18 @@ export function registerInstanceLinks(
     app.quit();
     return false;
   }
+  const isCheckoutReturn = (value: string) =>
+    value === DESKTOP_CHECKOUT_LINK || value === DESKTOP_CHECKOUT_LINK + "/";
   const receiveArgs = (args: string[]) => {
     for (const value of args) {
-      if (parseDesktopInstanceLink(value)) receive(value);
+      if (value.startsWith(`${DESKTOP_INSTANCE_SCHEME}://`) && !isCheckoutReturn(value)) receive(value);
     }
   };
   app.on("open-url", (event, url) => {
     event.preventDefault();
-    receive(url);
+    // Just foreground the existing form. Windows/Linux already do this on second-instance.
+    if (isCheckoutReturn(url)) activate();
+    else receive(url);
   });
   app.on("second-instance", (_event, args) => {
     receiveArgs(args);

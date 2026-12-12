@@ -26,6 +26,8 @@ export * from "./mail-image-ref";
 export {
   buildImageRef,
   isMutableImageRef,
+  imageRepository,
+  canonicalRegistryDigest,
   type BaseImageReceipt,
   type RuntimeImageReceipts,
   DOCKER_HUB_REGISTRY,
@@ -38,7 +40,7 @@ export * from "./domain-retry";
 export * from "./utils";
 export * from "./runtime-version";
 export * from "./errors";
-export { assertLocalHostExecutionAllowed } from "./local-execution-policy";
+export { assertLocalHostExecutionAllowed, isLocalHostExecutionAllowed } from "./local-execution-policy";
 export * from "./operation-state";
 export * from "./service-routing";
 export * from "./volume-spec";
@@ -88,6 +90,7 @@ export * from "./app-settings";
 export * from "./project-source";
 export * from "./deployment-class";
 export * from "./build-commands";
+export * from "./sub-app-recipe";
 export * from "./deployment-ownership";
 export * from "./updates";
 export * from "./proxy-settings";
@@ -102,6 +105,7 @@ export * from "./network";
 export * from "./sse-terminal";
 export * from "./data-transfer";
 export * from "./instance-address";
+export * from "./checkout";
 export * from "./analytics-domain";
 export * from "./deployment-events";
 export * from "./deployment-resource-issue";
@@ -148,3 +152,5 @@ export * from "./migration-links";
 export * from "./edge-response";
 export * from "./edge-pages";
 export * from "./deploy-link";
+
+export * from "./git-providers";

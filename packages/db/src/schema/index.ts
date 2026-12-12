@@ -13,7 +13,7 @@ export { gitSource } from "./git-source";
 export { gitInstallation } from "./github";
 export { githubInstallState, type GithubInstallStatePayload } from "./github-install-state";
 export { projectGroup, project, envVar } from "./project";
-export { deployment, buildSession } from "./deployment";
+export { deployment, deploymentRegistryCleanup, buildSession } from "./deployment";
 export { domain } from "./domain";
 export { acmeAccount, domainDnsChallenge } from "./domain-dns-challenge";
 export { routeProtection } from "./route-protection";
@@ -132,3 +132,5 @@ export * from "./assistant-automations";
 export * from "./assistant-agents";
 
 export * from "./oauth-provider";
+
+export { managedMailService, managedMailAccount, managedMailPack, managedMailSender, managedMailSubmission, managedMailHost, mailTenantAccess } from "./managed-mail";

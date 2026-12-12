@@ -30,6 +30,7 @@
   "currentValue": "القيمة الحالية",
   "desiredValue": "القيمة الجديدة",
   "checkAgain": "تحقق مجدداً",
+  "providerSetup": "الإعداد عبر مزوّد DNS",
   "manualSetup": "إعداد DNS يدوياً",
   "recordsFailed": "تعذّر تحميل سجلات DNS. أعد المحاولة.",
   "connection": {

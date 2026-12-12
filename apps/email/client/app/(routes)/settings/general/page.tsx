@@ -5,6 +5,7 @@ import {
   FormField,
   FormItem,
   FormLabel,
+  FormMessage,
 } from '@/components/ui/form';
 import {
   Select,
@@ -33,6 +34,7 @@ import { useSettings } from '@/hooks/use-settings';
 import { locales as localesData } from '@/locales';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 // import { useRevalidator } from 'react-router';
 import { m } from '@/paraglide/messages';
 import { cn } from '@/lib/utils';
@@ -118,6 +120,7 @@ export default function GeneralPage() {
 
   const { data, refetch: refetchSettings } = useSettings();
   const { data: aliases } = useEmailAliases();
+  const sender = aliases?.find((alias) => alias.primary);
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const { mutateAsync: saveUserSettings } = useMutation(trpc.settings.save.mutationOptions());
@@ -135,6 +138,7 @@ export default function GeneralPage() {
       customPrompt: '',
       zeroSignature: true,
       defaultEmailAlias: '',
+      senderDisplayName: '',
       animations: false,
     },
   });
@@ -158,14 +162,21 @@ export default function GeneralPage() {
   async function onSubmit(values: z.infer<typeof userSettingsSchema>) {
     setIsSaving(true);
     const saved = data?.settings ? { ...data.settings } : undefined;
+    const patch: Partial<typeof values> = { ...values };
+    if (!form.getFieldState('senderDisplayName').isDirty) {
+      delete patch.senderDisplayName;
+    }
 
     try {
       queryClient.setQueryData(trpc.settings.get.queryKey(), (updater) => {
         if (!updater) return;
-        return { settings: { ...updater.settings, ...values } };
+        return { settings: { ...updater.settings, ...patch } };
       });
-      await saveUserSettings(values);
-      await refetchSettings();
+      await saveUserSettings(patch);
+      await Promise.all([
+        refetchSettings(),
+        queryClient.invalidateQueries({ queryKey: trpc.mail.getEmailAliases.queryKey() }),
+      ]);
 
       toast.success(m['common.settings.saved']());
     } catch (error) {
@@ -317,6 +328,30 @@ export default function GeneralPage() {
       >
         <Form {...form}>
           <form id="general-form" onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
+            {sender && (
+              <FormField
+                control={form.control}
+                name="senderDisplayName"
+                render={({ field }) => (
+                  <FormItem className="max-w-xl">
+                    <FormLabel>{m['pages.settings.general.senderDisplayName']()}</FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        value={field.value ?? ''}
+                        disabled={!data?.settings}
+                        maxLength={128}
+                        placeholder={sender.email}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {m['pages.settings.general.senderDisplayNameHint']()}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
             <div className="flex w-full flex-col items-start gap-4 md:flex-row md:items-center">
               <FormField
                 control={form.control}

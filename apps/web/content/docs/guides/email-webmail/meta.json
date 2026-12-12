@@ -1,4 +1,4 @@
 {
   "title": "Email & webmail",
-  "pages": ["index", "relays", "relay-oci"]
+  "pages": ["index", "switch-from-resend", "ai-agents", "relays", "relay-oci"]
 }

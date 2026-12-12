@@ -48,6 +48,7 @@ export interface MonorepoAppConfig {
   buildImage: string;
   rootDirectory: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   buildCommand: string;
   startCommand: string;
   outputDirectory: string;
@@ -129,6 +130,8 @@ export type RawComposeService = {
     domain?: string | null;
     customDomain?: string | null;
     domainType?: "free" | "custom" | null;
+    redirectTo?: string | null;
+    redirectStatus?: number | null;
   }> | null;
 };
 
@@ -193,6 +196,8 @@ export function normalizeComposeService(raw: RawComposeService): ComposeServiceI
               domain: endpoint.domain ?? "",
               customDomain: endpoint.customDomain ?? "",
               domainType: endpoint.domainType === "custom" ? "custom" : "free",
+              redirectTo: endpoint.redirectTo ?? undefined,
+              redirectStatus: endpoint.redirectStatus ?? undefined,
             }),
           )
         : undefined,
@@ -309,6 +314,7 @@ export interface DeploymentOptions {
   outputDirectory: string;
   productionPaths: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   productionPort: string;
   rootDirectory: string;
@@ -390,6 +396,7 @@ export interface DeploymentConfig {
   projectName: string;
   repo: string;
   owner: string;
+  gitProvider?: string;
   /** Absolute path for local projects (mutually exclusive with owner/repo git source) */
   localPath?: string;
   /**
@@ -402,6 +409,8 @@ export interface DeploymentConfig {
   composePath?: string;
   composeRevision?: string;
   composeChanges?: ComposeChanges;
+  /** Services loaded from the saved project, used to compute the settings edit. */
+  savedComposeServices?: import("./compose-service-payload").SavedComposeServices;
   /** Folder-upload deploy: the upload session whose workspace/staging dir holds
    *  the source. Sent to buildAccess so the build adopts that uploaded source. */
   uploadSessionId?: string;
@@ -977,6 +986,7 @@ export interface DeploymentContextType {
     repo: string,
     force?: string,
     context?: {
+      provider?: string;
       branch?: string;
       serverId?: string;
       projectId?: string;

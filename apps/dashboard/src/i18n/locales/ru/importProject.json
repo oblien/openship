@@ -39,6 +39,8 @@
     "portHint": "Порт, открываемый вашим контейнером (из EXPOSE или CMD)"
   },
   "buildSettings": {
+    "runtimeInstallCommandLabel": "Команда установки в конечный образ",
+    "runtimeInstallCommandDesc": "Устанавливает системные инструменты в конечный образ во время сборки, до копирования файлов приложения.",
     "installCommandLabel": "Команда установки",
     "installCommandDesc": "Команда для установки зависимостей",
     "buildCommandLabel": "Команда сборки",

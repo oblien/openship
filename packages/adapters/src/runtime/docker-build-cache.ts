@@ -1,7 +1,7 @@
 import type Dockerode from "dockerode";
 import { AppError } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
-import type { CommandExecutor } from "../types";
+import type { ExecOnly } from "../types";
 import { projectBuildKitWorker } from "./docker-buildkit-worker";
 import { sq } from "./build-pipeline";
 
@@ -23,7 +23,7 @@ export interface BuildStorage {
 }
 
 const BUILD_STORAGE_READ =
-  '[ -d "$root" ] || exit 1; ' +
+  '[ -d "$root" ] || { printf "%s\\n" "Docker storage is not accessible at $root from the build-cache host. Check that the SSH host and Docker daemon share a filesystem." >&2; exit 1; }; ' +
   `df -Pk "$root" | awk 'NR==2{print "OPENSHIP_STORAGE",$2,$4}'; ` +
   `df -Pi "$root" 2>/dev/null | awk 'NR==2{print "OPENSHIP_INODES",$2,$4}'`;
 
@@ -34,6 +34,22 @@ export const DOCKER_BUILD_STORAGE_COMMAND =
 /** The caller resolved this path through its Docker client before elevation. */
 export function dockerBuildStorageCommand(root: string): string {
   return `root=${sq(root)}; ` + BUILD_STORAGE_READ;
+}
+
+export interface BuildCacheFilesystem extends ExecOnly {
+  readStorage(options?: { timeout?: number }): Promise<string>;
+  measureVolume(path: string, timeout: number): Promise<string>;
+  readMtime(path: string): Promise<string>;
+}
+
+/** Host-local cache I/O, used when the shell shares the daemon's filesystem. */
+export function buildCacheFilesystem(executor: ExecOnly): BuildCacheFilesystem {
+  return {
+    exec: (command, options) => executor.exec(command, options),
+    readStorage: (options) => executor.exec(DOCKER_BUILD_STORAGE_COMMAND, options),
+    measureVolume: (path, timeout) => executor.exec(`du -sk -- ${sq(path)}`, { timeout }),
+    readMtime: (path) => executor.exec(`if [ -f ${sq(path)} ]; then stat -c %Y ${sq(path)}; fi`),
+  };
 }
 
 export function parseBuildStorage(raw: string): BuildStorage {
@@ -224,7 +240,7 @@ export function managedBuildCaches(raw: unknown): ManagedBuildCache[] {
  * No image, application volume, or another builder's state is a candidate. */
 export async function pruneManagedBuildCaches(
   docker: CacheDocker,
-  executor: CommandExecutor,
+  filesystem: BuildCacheFilesystem,
   options: {
     keepBytes?: number;
     /** Maintenance sweeps can spend longer measuring than build admission. */
@@ -244,7 +260,7 @@ export async function pruneManagedBuildCaches(
   // When admission is already blocked on storage, deferring a slow idle cache
   // guarantees another failed deployment. Give that measurement the same bounded
   // budget as explicit cleanup; healthy hosts keep the short best-effort scan.
-  let storage = parseBuildStorage(await executor.exec(DOCKER_BUILD_STORAGE_COMMAND));
+  let storage = parseBuildStorage(await filesystem.readStorage());
   const storageBlocked =
     storage.freeBytes < buildStorageReserve(storage) || storage.freeInodes === 0;
   const measurementTimeoutMs =
@@ -274,9 +290,7 @@ export async function pruneManagedBuildCaches(
         throw new Error("Build-cache volume has no host storage path");
       let raw: string;
       try {
-        raw = await executor.exec(`du -sk -- ${sq(volume.Mountpoint)}`, {
-          timeout: measurementTimeoutMs,
-        });
+        raw = await filesystem.measureVolume(volume.Mountpoint, measurementTimeoutMs);
       } catch (error) {
         // Accounting is optional during automatic retention. A large idle cache
         // can take longer to walk than a command deadline; retain that volume
@@ -312,7 +326,7 @@ export async function pruneManagedBuildCaches(
     throw new AppError("The project's build cache is still in use", 409, "BUILD_CACHE_IN_USE");
   let total = caches.reduce((sum, cache) => sum + cache.bytes, 0);
   // Other, attached builders can consume storage during a long measurement.
-  storage = parseBuildStorage(await executor.exec(DOCKER_BUILD_STORAGE_COMMAND));
+  storage = parseBuildStorage(await filesystem.readStorage());
   const keepBytes = Math.min(
     requestedKeepBytes,
     pressureAdjustedKeepBytes(
@@ -329,9 +343,7 @@ export async function pruneManagedBuildCaches(
   );
   const ages = await Promise.all(
     idle.map(async (cache) => {
-      const raw = await executor.exec(
-        `if [ -f ${sq(stamp(cache.name))} ]; then stat -c %Y ${sq(stamp(cache.name))}; fi`,
-      );
+      const raw = await filesystem.readMtime(stamp(cache.name));
       const seconds = Number(raw.trim());
       return {
         ...cache,
@@ -376,15 +388,15 @@ export async function pruneManagedBuildCaches(
     total -= cache.bytes;
     result.cachesDeleted.push(cache.name);
     result.spaceReclaimed += cache.bytes;
-    await executor.exec(`rm -f -- ${sq(stamp(cache.name))}`);
-    storage = parseBuildStorage(await executor.exec(DOCKER_BUILD_STORAGE_COMMAND));
+    await filesystem.exec(`rm -f -- ${sq(stamp(cache.name))}`);
+    storage = parseBuildStorage(await filesystem.readStorage());
   }
   return result;
 }
 
 /** Touch only after worker attachment, under the bootstrap lock. */
 export async function touchProjectBuildCache(
-  executor: CommandExecutor,
+  executor: ExecOnly,
   projectId: string,
 ): Promise<void> {
   await executor.exec(

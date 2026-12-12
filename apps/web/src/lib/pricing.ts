@@ -1,6 +1,12 @@
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { cache } from "react";
-import { CLOUD_API_URL, pricingUi, resolveStandard, type AppLocale } from "@repo/core";
+import {
+  CLOUD_API_URL,
+  annualSavingsPercent,
+  pricingUi,
+  resolveStandard,
+  type AppLocale,
+} from "@repo/core";
 import { BillingPlansSchema, parseInput, type BillingPlans } from "@repo/contracts";
 import type { Copy } from "@/i18n/copy";
 
@@ -9,12 +15,17 @@ export const STANDARD = resolveStandard("en");
 export const CURRENCY_LD = "USD";
 export type CloudPlan = BillingPlans["plans"][number];
 export type PricedPlan = CloudPlan & { price: { monthly: number; annual: number | null } };
+
+export type MailPricing = NonNullable<BillingPlans["mail"]>;
+
 export interface CloudPricing {
   available: boolean;
   annual: BillingPlans["annual"];
   tiers: PricedPlan[];
+  freeTier?: CloudPlan;
   customTiers: CloudPlan[];
   management?: BillingPlans["management"];
+  mail?: MailPricing;
 }
 
 /** A single public catalog feeds checkout, the dashboard, and marketing.
@@ -43,6 +54,8 @@ export const getCloudPricing = cache(async (locale: AppLocale = "en"): Promise<C
       available: tiers.length > 0,
       annual: data.annual,
       management: data.management,
+      mail: data.mail,
+      freeTier: data.plans.find((plan) => plan.id === "free"),
       tiers,
       customTiers: data.plans.filter((plan) => plan.price.monthly === null),
     };
@@ -110,4 +123,18 @@ export function paidLadder(pricing: CloudPricing): string {
   return pricing.tiers
     .map((plan) => `${plan.name} at ${money(plan.price.monthly)}${UI.perMonth}`)
     .join(", ");
+}
+
+/** "Save N%" for the Yearly toggle, from the live plan prices. "Save up to N%"
+ * when plans save different amounts; null when no plan is cheaper yearly. */
+export function annualSavingsBadge(pricing: CloudPricing, copy: Copy): string | null {
+  if (!pricing.annual.enabled) return null;
+  const percents = pricing.tiers
+    .map((plan) => annualSavingsPercent(plan.price.monthly, plan.price.annual))
+    .filter((percent): percent is number => percent !== null);
+  if (percents.length === 0) return null;
+  const best = Math.max(...percents);
+  return percents.every((percent) => percent === best)
+    ? copy("Save {percent}%", { percent: best })
+    : copy("Save up to {percent}%", { percent: best });
 }

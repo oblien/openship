@@ -7,7 +7,7 @@ import { persistRouteProtectionDrafts, clearRouteProtectionDrafts } from "./rout
 import { actionsApi } from "@/lib/api/actions";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { IconName } from "@repo/ui/icons";
-import type { DeploymentVerification } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, hasProjectRepository, type DeploymentVerification } from "@repo/core";
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { Terminal } from "@xterm/xterm";
 import { useToast } from "@/context/ToastContext";
@@ -16,19 +16,17 @@ import { useCloud } from "@/context/CloudContext";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
 import { canUseCloudConnection, usePlatform } from "@/context/PlatformContext";
 import { useModal } from "@/context/ModalContext";
-import { useGitHub } from "@/context/GitHubContext";
+import { useGit } from "@/context/GitContext";
 import type { BuildLog } from "@/utils/deploymentPhaseDetector";
 import { useBuildStream } from "@/hooks/useSSEConnection";
 import { deployApi, projectsApi, servicesApi } from "@/lib/api";
-import { serializeComposeService } from "./compose-service-payload";
+import { composeServiceSettingsChanges, serializeComposeService, snapshotComposeServices } from "./compose-service-payload";
 import { serviceEnvironmentChanges } from "@/lib/service-environment-editor";
 import { randomUUID } from "@/lib/random-uuid";
 import { redirectPayloadFields } from "@/lib/public-endpoint-payload";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
 import { refreshSecurityAfterDeployment } from "@/components/updates/useUpdates";
 import { ApiError, getActiveOrganizationId, getApiErrorMessage } from "@/lib/api/client";
-import { DeployCredentialModal } from "@/components/deployments/DeployCredentialModal";
-import { useServerGitHubConnectModal } from "@/components/github/ServerGitHubConnect";
 import type { DeploymentConfig, DeploymentState, DeploymentStatus, ServiceDeployStatus } from "./types";
 import { syncActiveModeSnapshot } from "./mode-config";
 import {
@@ -40,6 +38,7 @@ import {
   BUILD_PHASES,
   DEFAULT_CONFIG,
   INITIAL_STATE,
+  carryServiceIds,
   ensurePublicEndpoints,
   resolveBuildElapsedMs,
   syncPublicEndpointState,
@@ -261,8 +260,12 @@ export function useDeploymentBuild(
   const cloudScope = useCloudResourceKey();
   const { baseDomain, selfHosted, deployMode } = usePlatform();
   const { showModal, hideModal } = useModal();
-  const openGithubConnect = useServerGitHubConnectModal();
-  const { installUrl, state: githubState } = useGitHub();
+  const { credentialRecovery } = useGit(
+    config.owner !== "local" && !config.isApp && !config.localPath && !config.uploadSessionId &&
+    hasProjectRepository({ gitProvider: config.gitProvider, gitOwner: config.owner, gitRepo: config.repo })
+      ? config.gitProvider ?? DEFAULT_GIT_PROVIDER
+      : undefined,
+  );
   const [state, setState] = useState<DeploymentState>(INITIAL_STATE);
   const showComposeReview = useComposeReview(state.projectId || config.projectId);
   useEffect(() => {
@@ -625,62 +628,24 @@ export function useDeploymentBuild(
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
-  // Single place that turns a github-credential error CODE into the
-  // DeployCredentialModal. Shared by every deploy entry point (startDeployment,
-  // redeploy) so "any required GitHub → the modal, never a bare toast" holds
-  // everywhere, and the choice→action wiring lives in ONE spot. Returns true
-  // when it opened the modal (caller then skips the toast).
+  // One shared recovery entry point; the selected provider owns credential UX.
   const maybeOpenCredentialModal = useCallback(
-    (
-      errorCode: string | null | undefined,
-      opts?: { trigger?: "preflight-fail" | "build-fail"; onResolved?: () => void },
-    ): boolean => {
-      const isCredential =
-        errorCode === "GITHUB_REMOTE_TOKEN_REQUIRED" ||
-        errorCode === "GITHUB_APP_INSTALLATION_REQUIRED" ||
-        errorCode === "GITHUB_CLI_REMOTE_BUILD_REJECTED" ||
-        errorCode === "GITHUB_TOKEN_REQUIRED";
-      if (!isCredential || !config.owner) return false;
-      // onResolved lets a caller retry the deploy after the user picks a fix
-      // (the build-progress page auto-redeploys); the pre-deploy gate leaves it
-      // undefined so the user re-clicks Deploy themselves.
-      const onResolved = opts?.onResolved;
+    (errorCode: string | null | undefined, opts?: { trigger?: "preflight-fail" | "build-fail"; onResolved?: () => void }): boolean => {
+      if (!errorCode || !credentialRecovery?.matches(errorCode) || !config.owner) return false;
       let modalId = "";
       modalId = showModal({
-        customContent: (
-          <DeployCredentialModal
-            trigger={opts?.trigger ?? "preflight-fail"}
-            owner={config.owner}
-            installUrl={installUrl ?? null}
-            projectId={config.projectId ?? null}
-            serverId={config.serverId ?? null}
-            deployTarget={config.deployTarget}
-            buildStrategy={config.buildStrategy}
-            selfHosted={selfHosted}
-            ghCliAvailable={!!githubState?.sources.ghCli.available}
-            onChoice={(choice) => {
-              hideModal(modalId);
-              if (choice.kind === "build-local") {
-                setConfig((prev) => ({ ...prev, buildStrategy: "local" }));
-                onResolved?.();
-              } else if (choice.kind === "install-app") {
-                onResolved?.();
-              } else if (choice.kind === "connect-server-github" && config.serverId) {
-                openGithubConnect(config.serverId, {
-                  onConnected:
-                    onResolved ??
-                    (() => showToast("GitHub connected — deploy again to continue.", "success", "GitHub")),
-                });
-              }
-            }}
-            onDismiss={() => hideModal(modalId)}
-          />
-        ),
+        customContent: credentialRecovery.render({
+          owner: config.owner, projectId: config.projectId, serverId: config.serverId,
+          deployTarget: config.deployTarget, buildStrategy: config.buildStrategy,
+          trigger: opts?.trigger ?? "preflight-fail", onResolved: opts?.onResolved,
+          onBuildLocal: () => setConfig(prev => ({ ...prev, buildStrategy: "local" })),
+          onDismiss: () => hideModal(modalId),
+        }),
         maxWidth: "640px",
       });
       return true;
     },
-    [config, installUrl, selfHosted, githubState, showModal, hideModal, openGithubConnect, setConfig, showToast],
+    [config, credentialRecovery, showModal, hideModal, setConfig],
   );
 
   const startDeployment = useCallback(async (
@@ -807,8 +772,24 @@ export function useDeploymentBuild(
           return null;
         }
         try {
+          const saved = config.savedComposeServices;
+          const saveServices = usesServiceDeployment(config);
+          if (saveServices && saved?.projectId !== projectId) throw new Error("Reload the project before saving its services");
+          const changes = saveServices && saved ? composeServiceSettingsChanges(config.services, saved) : undefined;
+          let services = config.services;
           const savedProtection = await persistRouteProtectionDrafts(projectId, config);
           if (savedProtection.size) setConfig(prev => syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)));
+          if (changes && saved && (changes.changed.length || changes.removed.length)) {
+            const synced = await servicesApi.saveComposeSettings(projectId, changes);
+            if (!synced.success) throw new Error("Failed to save service configuration");
+            const savedComposeServices = snapshotComposeServices(projectId, services, synced.services, saved);
+            services = services.map(service => ({
+              ...service, serviceId: savedComposeServices.services.get(service.name)?.id ?? service.serviceId,
+            }));
+            setConfig(prev => prev.projectId === projectId && prev.savedComposeServices === saved
+              ? { ...prev, services: carryServiceIds(prev.services, services), savedComposeServices }
+              : prev);
+          }
           await projectsApi.setOptions(projectId, {
             ...(!isSourceless ? { gitBranch: config.branch } : {}),
             framework: config.framework,
@@ -817,6 +798,7 @@ export function useDeploymentBuild(
             runtimeVersion: config.runtimeVersion,
             runtimeImage: config.runtimeImage,
             installCommand: config.options.installCommand,
+            runtimeInstallCommand: config.options.runtimeInstallCommand,
             buildCommand: config.options.buildCommand,
             startCommand: config.options.startCommand,
             releaseCommands: config.releaseCommands,
@@ -850,11 +832,7 @@ export function useDeploymentBuild(
             if (!saved.success) throw new Error("Failed to save app configuration");
           }
           await persistProjectEnvDiff(projectId, envPlan.merge);
-          if (usesServiceDeployment(config)) {
-            const synced = await servicesApi.sync(projectId, config.services.map(serializeComposeService));
-            if (!synced.success) throw new Error("Failed to save service configuration");
-            await persistServiceEnvironmentDrafts(projectId, config.services);
-          }
+          if (saveServices) await persistServiceEnvironmentDrafts(projectId, services);
           if (config.actions) await actionsApi.updateProjectPolicy({ ...config.actions, projectId });
           showToast("Configuration saved", "success", "Saved");
           return projectId;
@@ -884,7 +862,7 @@ export function useDeploymentBuild(
         localPath: config.localPath || undefined,
         // Folder-upload projects: mark the source so it renders correctly and
         // can later be switched to a GitHub repo (Source tab / linkRepo).
-        gitProvider: isUpload ? "upload" : undefined,
+        gitProvider: isUpload ? "upload" : isSourceless ? undefined : config.gitProvider,
         framework: config.framework,
         packageManager: config.packageManager,
         buildImage: config.buildImage,
@@ -897,6 +875,7 @@ export function useDeploymentBuild(
         outputDirectory: config.options.outputDirectory || undefined,
         productionPaths: config.options.productionPaths || undefined,
         installCommand: config.options.installCommand,
+        runtimeInstallCommand: config.options.runtimeInstallCommand,
         startCommand: config.options.startCommand,
         rootDirectory: config.options.rootDirectory,
         // Always sent, never omitted: the API normalizes blank to NULL, so this
@@ -1110,7 +1089,7 @@ export function useDeploymentBuild(
       setState((prev) => ({ ...prev, isDeploying: false }));
       return null;
     }
-  }, [baseDomain, cloudConnected, cloudScope, config, deployMode, hideModal, installUrl, maybeOpenCredentialModal, openGithubConnect, requireCloud, selfHosted, setConfig, showCloudPricing, showComposeReview, showModal, showToast]);
+  }, [baseDomain, cloudConnected, cloudScope, config, deployMode, hideModal, maybeOpenCredentialModal, requireCloud, selfHosted, setConfig, showCloudPricing, showComposeReview, showModal, showToast]);
 
   // `startBuild` controls which SSE endpoint to hit:
   //   - true  → POST /:id/build, which ALSO kicks off the build. Now only
@@ -1416,6 +1395,7 @@ export function useDeploymentBuild(
               outputDirectory: apiConfig.outputDirectory || prev.options.outputDirectory,
               productionPaths: apiConfig.productionPaths || prev.options.productionPaths,
               installCommand: apiConfig.installCommand || prev.options.installCommand,
+              runtimeInstallCommand: apiConfig.runtimeInstallCommand ?? "",
               startCommand: apiConfig.startCommand || prev.options.startCommand,
               productionPort: apiHasServer
                 ? (normalizedEndpoints[0]?.port || prev.options.productionPort)
