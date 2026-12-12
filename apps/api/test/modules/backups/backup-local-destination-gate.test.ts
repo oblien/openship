@@ -1,7 +1,7 @@
 import "../mail/_setup-env";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
  * `kind: "local"` backup destinations write and DELETE on the filesystem of the box
@@ -103,10 +103,15 @@ describe("local backup destinations are gated at the consumer", () => {
 });
 
 describe("assertLocalDestinationAllowed", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
   it("refuses in cloud mode regardless of the allow flag", async () => {
-    process.env.CLOUD_MODE = "true";
-    process.env.BACKUP_ALLOW_LOCAL_DESTINATION = "true";
-    process.env.BACKUP_LOCAL_ROOT = "/var/lib/openship/backups";
+    vi.stubEnv("BETTER_AUTH_SECRET", crypto.randomUUID());
+    vi.stubEnv("CLOUD_MODE", "true");
+    vi.stubEnv("BACKUP_ALLOW_LOCAL_DESTINATION", "true");
+    vi.stubEnv("BACKUP_LOCAL_ROOT", "/var/lib/openship/backups");
     vi.resetModules();
     const { assertLocalDestinationAllowed } = await import(
       "@repo/platform/engine/modules/backup-destinations/local-gate"
@@ -117,9 +122,9 @@ describe("assertLocalDestinationAllowed", () => {
   });
 
   it("refuses a local row with no endpoint rather than resolving against CWD", async () => {
-    process.env.CLOUD_MODE = "";
-    process.env.BACKUP_ALLOW_LOCAL_DESTINATION = "true";
-    process.env.BACKUP_LOCAL_ROOT = "/var/lib/openship/backups";
+    vi.stubEnv("CLOUD_MODE", "");
+    vi.stubEnv("BACKUP_ALLOW_LOCAL_DESTINATION", "true");
+    vi.stubEnv("BACKUP_LOCAL_ROOT", "/var/lib/openship/backups");
     vi.resetModules();
     const { assertLocalDestinationAllowed } = await import(
       "@repo/platform/engine/modules/backup-destinations/local-gate"

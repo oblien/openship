@@ -1,4 +1,6 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { isIPv6 } from "node:net";
+import { isPrivateIp } from "@repo/adapters/outbound-target";
 import { SYSTEM } from "@repo/core";
 import { repos } from "@repo/db";
 import { env } from "../config/env";
@@ -255,7 +257,20 @@ export async function resolveEdgeTargetHost(
 ): Promise<EdgeTargetResult> {
   const { serverId, preferHost } = opts;
   if (serverId) {
-    const server = await repos.server.getInOrganization(serverId, organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/edge-target"); return null; });
+    const server = await repos.server.getInOrganization(serverId, organizationId);
+    if (!server) return { host: null, reason: "the target server no longer exists in this organization" };
+    if (server.oblienCredentialId && server.oblienVmId) {
+      try {
+        const { oblienEdgeAddress } = await import("./connected-oblien-vm");
+        const address = await oblienEdgeAddress(organizationId, server.oblienCredentialId, server.oblienVmId);
+        if (address && isIPv6(address) && !isPrivateIp(address))
+          return { host: `[${address}]` };
+        return { host: null, reason: "Enable inbound public IPv6 on port 80 on the connected Oblien VM." };
+      } catch (error) {
+        observeCaughtError(error, "platform/engine/lib/edge-target");
+        return { host: null, reason: "OpenShip could not verify the VM's public address in Oblien. Check access to its network settings." };
+      }
+    }
     if (server && !server.isLocal) {
       const host = hostFrom(server.sshHost);
       if (!host) return { host: null, reason: "the target server has no host address" };

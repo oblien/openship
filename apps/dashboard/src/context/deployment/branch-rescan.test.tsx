@@ -12,6 +12,8 @@ import type { PrepareProjectResponse } from "@/lib/api/deploy";
 import type { DeploymentContextType } from "./types";
 import { useDeploymentConfig } from "./useDeploymentConfig";
 import { useDeploymentBuild } from "./useDeploymentBuild";
+import { updateHostingRoutes } from "@/lib/deployment-dns";
+import { awsComposePlacementLocked, composePort, updateAwsComposeService } from "./aws/compose";
 import { ApiError } from "@/lib/api/client";
 import { CloudDeployPlanModal } from "@/components/billing/CloudDeployPlanModal";
 import DnsRecordsModal from "@/components/domains/DnsRecordsModal";
@@ -525,6 +527,67 @@ describe("deploy branch detection", () => {
     expect(current.config.roles).toEqual(roles);
     await act(async () => { await build.startDeployment(); });
     expect(api.ensure).toHaveBeenCalledWith(expect.objectContaining({ roles }));
+  });
+
+  it.each(["cloudflare", "aws"] as const)("keeps the %s account and routes in sync with framework and workload edits", async (deployTarget) => {
+    await act(async () => { await current.initializeFromRepo("example", "fresh"); });
+    const destination = deployTarget === "cloudflare" ? "cloudflareRelease" : "awsRelease";
+    const hostingRoutes = [{ id: "primary", hostname: "app.example.org" }];
+    await act(async () => current.updateConfig({
+      deployTarget, hostingRoutes,
+      [destination]: { credentialId: "account", kind: "node", entrypoint: "api.js", ...(deployTarget === "aws" && { region: "us-east-1" }) },
+    }));
+    await act(async () => current.updateOptions({ workloadType: "static", hasServer: false }));
+    expect(current.config[destination]).toMatchObject({ credentialId: "account", kind: "static" });
+    expect(current.config[destination]?.entrypoint).toBeUndefined();
+    await act(async () => current.updateConfig({
+      framework: "nextjs", options: { ...current.config.options, workloadType: "web", hasServer: true },
+    }));
+    expect(current.config[destination]).toMatchObject({ credentialId: "account", kind: "node" });
+    expect(current.config.hostingRoutes).toEqual(hostingRoutes);
+  });
+
+  it.each(["aws", "cloudflare", "server"] as const)("submits only the routing settings used by the %s destination", async (deployTarget) => {
+    const routingConfig = { cleanUrls: true };
+    await act(async () => { await current.initializeFromRepo("example", "fresh"); });
+    await act(async () => current.updateConfig({
+      options: { ...current.config.options, workloadType: "static", hasServer: false },
+      deployTarget, routingConfig, hostingHostname: "APP.example.net", hostingDnsCredentialId: "dns-1",
+      ...(deployTarget === "aws" ? { awsRelease: { credentialId: "account", kind: "static", region: "us-east-1" } }
+        : deployTarget === "cloudflare" ? { cloudflareRelease: { credentialId: "worker", kind: "static" } } : { serverId: "server-1" }),
+    }));
+    await act(async () => { await build.startDeployment(); });
+    if (deployTarget === "cloudflare") {
+      expect(api.ensure.mock.calls.at(-1)?.[0]).toMatchObject({
+        cloudflareRelease: { credentialId: "worker", kind: "static" },
+        awsRelease: undefined, serverId: undefined,
+      });
+    }
+    expect(api.ensure).toHaveBeenCalledWith(expect.objectContaining({
+      routingConfig: deployTarget === "server" ? routingConfig : undefined,
+    }));
+    const request = api.buildAccess.mock.calls.at(-1)?.[0];
+    expect(request).toBeDefined();
+    expect(request.hostingDomains).toEqual(deployTarget === "aws" ? [{ hostname: "app.example.net", dnsCredentialId: "dns-1" }]
+      : deployTarget === "cloudflare" ? [{hostname: "app.example.net"}] : undefined);
+    if (deployTarget === "cloudflare") expect(request).toMatchObject({ deployTarget, publicEndpoints: [] });
+  });
+
+  it("submits the DNS account and review for each active hosted alias, without server routes or draft IDs", async () => {
+    await act(async () => { await current.initializeFromRepo("example", "fresh"); });
+    await act(async () => current.updateConfig({
+      deployTarget: "aws", awsRelease: { credentialId: "account", kind: "static", region: "us-east-1" },
+      hostingRoutes: [
+        { id: "first", hostname: "EXAMPLE.org", dnsCredentialId: "cf", replacement: "a".repeat(64) },
+        { id: "second", hostname: "docs.example.com", dnsCredentialId: "do" },
+      ],
+    }));
+    await act(async () => { await build.startDeployment(); });
+    expect(api.buildAccess.mock.calls.at(-1)?.[0]).toMatchObject({ publicEndpoints: [], hostingDomains: [
+      { hostname: "example.org", dnsCredentialId: "cf", replacement: "a".repeat(64) },
+      { hostname: "docs.example.com", dnsCredentialId: "do" },
+    ] });
+    expect(api.buildAccess.mock.calls.at(-1)?.[0].hostingDomains.every((route: object) => !("id" in route))).toBe(true);
   });
 
   it("does not send roles for a scan that declared none", async () => {
@@ -1122,5 +1185,231 @@ describe("Compose source review deployment", () => {
     expect(modal.props.targets).toEqual([
       { hostname: "api.example.com", includeWww: false, domainId: "domain-api" },
     ]);
+  });
+});
+
+describe("AWS Compose deployment draft", () => {
+  const rows = [
+    { ...services[0], image: "acme/web:2", exposed: true, exposedPort: "8080", domain: "old-server", domainType: "free" as const,
+      expose: ["9000"], commandArgv: ["node", "entry point.js"] },
+    { ...services[1], image: "postgres:16", volumes: ["db:/data"] },
+  ];
+  const destination = {
+    kind: "compose" as const, credentialId: "account", region: "us-east-1",
+    compose: { confirmed: true, services: {
+      web: { target: "fargate" as const, path: "/", port: 8080 }, db: { target: "postgres" as const },
+    } },
+  };
+
+  it("requires approval for this plan, sends the same services to ensure and build, and resets approval on change", async () => {
+    api.prepare.mockResolvedValueOnce(scan("main", { projectType: "services", services: rows }));
+    await act(async () => { await current.initializeFromRepo("example", "fresh"); });
+    await act(async () => current.updateConfig({
+      deployTarget: "aws", awsRelease: { ...destination, compose: { ...destination.compose, confirmed: false } },
+      hostingHostname: "APP.example.net", hostingDnsCredentialId: "dns-1",
+      routingDnsConnections: { "unused.example.org": "server" },
+    }));
+    await act(async () => { await build.startDeployment(); });
+    expect(api.ensure).not.toHaveBeenCalled();
+    await act(async () => current.updateConfig({ awsRelease: destination }));
+    await act(async () => { await build.startDeployment(); });
+    expect(api.ensure).toHaveBeenCalledOnce();
+    const ensured = api.ensure.mock.lastCall![0];
+    expect(ensured).toMatchObject({ awsRelease: destination, projectType: "services", publicEndpoints: [], serverId: undefined });
+    expect(ensured.services).toMatchObject([
+      { name: "web", exposed: true, exposedPort: "8080", domain: undefined, publicEndpoints: undefined,
+        ports: ["9000"], commandArgv: ["node", "entry point.js"] },
+      { name: "db", exposed: false, volumes: ["db:/data"] },
+    ]);
+    const request = api.buildAccess.mock.lastCall![0];
+    expect(request.services).toEqual(ensured.services);
+    expect(request.routingDns).toBeUndefined();
+    expect(request.hostingDomains).toEqual([{ hostname: "app.example.net", dnsCredentialId: "dns-1" }]);
+    await act(async () => current.updateConfig({ awsRelease: { ...destination, region: "eu-west-1" } }));
+    expect(current.config.awsRelease?.compose?.confirmed).toBe(false);
+  });
+
+  it("sends service hostnames in the ECS plan and scopes DNS authorization to build access", async () => {
+    const apiService = { ...rows[0], name: "api", exposedPort: "4000" };
+    api.prepare.mockResolvedValueOnce(scan("main", { projectType: "services", services: [...rows, apiService] }));
+    await act(async () => { await current.initializeFromRepo("example", "fresh"); });
+    const plan = { ...destination.compose.services,
+      api: { target: "fargate" as const, port: 4000, path: "/", hostnames: [""] } };
+    await act(async () => current.updateConfig({
+      deployTarget: "aws", awsRelease: { ...destination, compose: { confirmed: false, services: plan } },
+    }));
+    await act(async () => current.updateConfig(config => updateHostingRoutes(config, [
+      { id: "route", hostname: "Api.example.net", dnsCredentialId: "dns-api" },
+    ], "api")));
+    await act(async () => current.updateConfig(config => ({
+      awsRelease: { ...config.awsRelease!, compose: { ...config.awsRelease!.compose!, confirmed: true } },
+    })));
+    await act(async () => { await build.startDeployment(); });
+    const ensured = api.ensure.mock.lastCall![0];
+    expect(ensured.awsRelease.compose.services.api).toEqual({
+      target: "fargate", path: "/", port: 4000, hostnames: ["api.example.net"],
+    });
+    expect(ensured).not.toHaveProperty("composeDomainDrafts");
+    const request = api.buildAccess.mock.lastCall![0];
+    expect(request.routingDns).toBeUndefined();
+    expect(request.hostingDomains).toEqual([{ hostname: "api.example.net", dnsCredentialId: "dns-api" }]);
+  });
+
+  it("uses images from an uploaded Compose file without transferring the folder or creating a Git binding", async () => {
+    api.folderScan.mockResolvedValueOnce({
+      ...scan("main", { projectType: "services", services: rows }), name: "Uploaded Compose",
+    });
+    await act(async () => { await current.initializeFromUpload("uploaded-folder", { stack: "docker-compose" }); });
+    await act(async () => current.updateConfig({
+      deployTarget: "aws", awsRelease: { ...destination, compose: { ...destination.compose, confirmed: false } },
+    }));
+    await act(async () => current.updateConfig({ awsRelease: destination }));
+    await act(async () => { await build.startDeployment(); });
+    expect(api.ensure.mock.lastCall![0]).toMatchObject({
+      awsRelease: destination, projectType: "services", gitProvider: undefined,
+      gitOwner: undefined, gitRepo: undefined, gitBranch: undefined,
+    });
+    expect(api.buildAccess.mock.lastCall![0]).toMatchObject({
+      deployTarget: "aws", uploadSessionId: undefined, branch: undefined,
+    });
+  });
+
+  const savedProject = {
+    id: "project-1", name: "Saved stack", framework: "docker-compose", gitOwner: "example", gitRepo: "demo",
+    gitBranch: "main", deployTarget: "aws", activeDeploymentId: null, latestDeploymentId: null, latestDeploymentStatus: null,
+    awsRelease: { ...destination, compose: { confirmed: true, services: {
+      web: { target: "fargate", efs: true }, api: { target: "fargate" }, db: { target: "postgres" },
+    } } },
+  };
+  const savedRows = [
+    { ...services[0], ports: ["127.0.0.1:3090:3000"], volumes: ["files:/files"] },
+    { ...services[0], name: "api", ports: ["4000"] },
+    rows[1],
+  ];
+
+  it("resumes a private saved draft, binds both domains and submits the original project after approval", async () => {
+    api.getInfo.mockResolvedValue({ data: { project: savedProject } });
+    api.listServices.mockResolvedValue({ services: savedRows });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    expect(api.prepare).not.toHaveBeenCalled();
+    expect(awsComposePlacementLocked(current.config)).toBe(false);
+    expect(current.config.awsRelease?.compose?.confirmed).toBe(false);
+    expect(savedProject.awsRelease.compose.confirmed).toBe(true);
+    for (const [index, name] of ["web", "api"].entries()) {
+      await act(async () => current.updateConfig(config => updateAwsComposeService(config, name, {
+        ...config.awsRelease!.compose!.services[name], port: composePort(config.services[index]),
+        path: "/", ...(index === 1 ? { hostnames: [""] } : {}),
+      })));
+      await act(async () => current.updateConfig(config => updateHostingRoutes(config, [
+        { id: name, hostname: name + ".example.org", dnsCredentialId: "dns-" + name },
+      ], index === 1 ? name : undefined)));
+    }
+    await act(async () => { await build.startDeployment(); });
+    expect(api.ensure).not.toHaveBeenCalled();
+    await act(async () => current.updateConfig(config => ({
+      awsRelease: { ...config.awsRelease!, compose: { ...config.awsRelease!.compose!, confirmed: true } },
+    })));
+    await act(async () => { await build.startDeployment(); });
+    expect(api.ensure).toHaveBeenCalledOnce();
+    const ensured = api.ensure.mock.lastCall![0];
+    expect(ensured).toMatchObject({
+      projectId: "project-1", expectDraft: true, awsRelease: { credentialId: "account", region: "us-east-1", compose: {
+        confirmed: true, services: { web: { path: "/", port: 3000, efs: true }, api: { port: 4000, hostnames: ["api.example.org"] } },
+      } },
+      services: [{ name: "web", exposed: true, exposedPort: "3000" }, { name: "api", exposed: true }, { name: "db", exposed: false }],
+    });
+    expect(api.buildAccess.mock.lastCall![0]).toMatchObject({
+      projectId: "project-1", services: ensured.services,
+      hostingDomains: [
+        { hostname: "web.example.org", dnsCredentialId: "dns-web" },
+        { hostname: "api.example.org", dnsCredentialId: "dns-api" },
+      ],
+    });
+  });
+
+  it.each([
+    { latestDeploymentId: "failed-1", latestDeploymentStatus: "failed" },
+    { latestDeploymentId: "queued-1", latestDeploymentStatus: "queued" },
+    { activeDeploymentId: "active-1" },
+    { providerUrl: "https://active.cloudfront.net" },
+    { latestDeploymentId: undefined },
+    { deletionInProgress: true },
+  ])("locks a saved placement when deployment history is nonempty or uncertain %o", async (history) => {
+    api.getInfo.mockResolvedValue({ data: { project: { ...savedProject, ...history } } });
+    api.listServices.mockResolvedValue({ services: savedRows });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    expect(awsComposePlacementLocked(current.config)).toBe(true);
+  });
+
+  it("keeps draft routes across a rescan and drops wizard DNS grants on a fresh open", async () => {
+    api.getInfo.mockResolvedValue({ data: { project: savedProject } });
+    api.listServices.mockResolvedValue({ services: savedRows });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    await act(async () => current.updateConfig(config => ({
+      ...updateAwsComposeService(config, "web", { target: "fargate", port: 3000, path: "/", efs: true }),
+      hostingRoutes: [{ id: "primary", hostname: "web.example.org", dnsCredentialId: "dns-1", replacement: "grant" }],
+    })));
+    api.prepare.mockResolvedValueOnce(scan("main", { projectType: "services", services: savedRows }));
+    await act(async () => { await current.rescanWithComposePath("compose.yaml"); });
+    expect(current.config.awsRelease?.compose?.services.web.path).toBe("/");
+    expect(current.config.hostingRoutes?.[0].hostname).toBe("web.example.org");
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    expect(current.config.hostingRoutes).toBeUndefined();
+    expect(current.config.awsRelease?.compose?.services.web.path).toBeUndefined();
+  });
+
+  it("deploys an image-only draft without inventing a Git source from the display name or default branch", async () => {
+    api.getInfo.mockResolvedValue({ data: { project: { ...savedProject, gitOwner: null, gitRepo: null } } });
+    api.listServices.mockResolvedValue({ services: savedRows });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    expect(current.config.branch).toBe("");
+    await act(async () => current.updateConfig(config => ({
+      awsRelease: { ...config.awsRelease!, compose: { ...config.awsRelease!.compose!, confirmed: true } },
+    })));
+    await act(async () => { await build.startDeployment(); });
+    expect(api.ensure.mock.lastCall![0]).toMatchObject({ projectId: "project-1", gitRepo: undefined, gitOwner: undefined });
+    expect(api.buildAccess.mock.lastCall![0].branch).toBeUndefined();
+  });
+
+  it("saves a reviewed capacity change via the authorized service plan without starting a release", async () => {
+    api.getInfo.mockResolvedValue({ data: { project: {
+      id: "project-1", name: "AWS app", framework: "docker-compose", gitOwner: "example", gitRepo: "demo",
+      gitBranch: "main", deployTarget: "aws", awsRelease: destination,
+    } } });
+    api.listServices.mockResolvedValue({ services: rows });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    const scaled = { ...destination, compose: { ...destination.compose, services: {
+      ...destination.compose.services, web: { ...destination.compose.services.web, replicas: 3 },
+    } } };
+    await act(async () => current.updateConfig({ awsRelease: scaled }));
+    expect(current.config.awsRelease?.compose?.confirmed).toBe(false);
+    await act(async () => { await build.startDeployment({ saveConfigOnly: true }); });
+    expect(api.ensure).not.toHaveBeenCalled();
+    await act(async () => current.updateConfig({ awsRelease: scaled }));
+    await act(async () => { expect(await build.startDeployment({ saveConfigOnly: true })).toBe("project-1"); });
+    expect(api.ensure).toHaveBeenCalledOnce();
+    expect(api.ensure.mock.lastCall![0]).toMatchObject({
+      projectId: "project-1", projectType: "services", awsRelease: scaled,
+      services: [{ name: "web" }, { name: "db" }], publicEndpoints: undefined,
+    });
+    expect(api.setOptions).not.toHaveBeenCalled();
+    expect(api.syncServices).not.toHaveBeenCalled();
+    expect(api.buildAccess).not.toHaveBeenCalled();
+  });
+
+  it("loads a bound project with its saved service plan, including a repository rescan", async () => {
+    const project = {
+      id: "project-1", name: "AWS app", framework: "docker-compose", gitOwner: "example", gitRepo: "demo",
+      gitBranch: "main", deployTarget: "aws", awsRelease: destination,
+    };
+    api.getInfo.mockResolvedValue({ data: { project } });
+    api.listServices.mockResolvedValue({ services: rows });
+    await act(async () => { await current.initializeFromProject("project-1"); });
+    expect(current.config).toMatchObject({ deployTarget: "aws", awsRelease: destination, projectType: "services" });
+    api.prepare.mockResolvedValueOnce(scan("main", { projectType: "services", services: rows }));
+    await act(async () => { await current.initializeFromRepo("example", "demo", undefined, { projectId: "project-1" }); });
+    expect(current.config).toMatchObject({ deployTarget: "aws", awsRelease: destination, serverId: undefined });
+    await act(async () => { await build.startDeployment(); });
+    expect(api.buildAccess.mock.lastCall![0]).toMatchObject({ deployTarget: "aws", serviceDeploymentMode: "services" });
   });
 });

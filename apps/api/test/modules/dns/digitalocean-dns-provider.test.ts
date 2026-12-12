@@ -507,3 +507,14 @@ describe("digitaloceanDnsProvider", () => {
     });
   });
 });
+
+it("preserves the project marker on a CloudFront CNAME and a separate certificate-validation marker", async () => {
+  const zone = "example.com";
+  h.fetch = fakeZone(zone, []).fetchMock;
+  const credentials = { apiToken: "test" };
+  for (const [name, comment] of [["app.example.com", "Managed by OpenShip project proj-1"], ["_abc.app.example.com", "AWS certificate validation"]]) {
+    await digitaloceanDnsProvider.createRecord!(credentials, zone, { type: "CNAME", name, content: "target.example.net", comment });
+    const records = await digitaloceanDnsProvider.listRecords(credentials, zone, { name });
+    expect(records).toEqual([expect.objectContaining({ type: "CNAME", comment })]);
+  }
+});

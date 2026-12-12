@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "团队",
       "notifications": "通知",
-      "credentials": "连接",
+      "credentials": "集成",
       "cloud": "云",
       "infrastructure": "基础设施",
       "instance": "实例",
@@ -519,6 +519,7 @@
         "stopped": "已停止",
         "pauseTitle": "全部暂停",
         "pauseBody": "停止每个项目但保留工作区 — 随时可以恢复。",
+        "pauseManagedUnavailable": "此工作区中的一个项目当前无法暂停。",
         "pauseButton": "停止所有项目",
         "deleteTitle": "删除工作区",
         "deleteBody": "销毁所有 {count} 个项目（容器和路由）并删除工作区。卷数据保持可恢复状态。此操作无法撤销。",
@@ -1610,7 +1611,7 @@
       "connectionName": "连接名称（可选）"
     },
     "verifyNote": "保存前，OpenShip 会向提供方校验该凭据。",
-    "confirmDelete": "删除“{name}”？依赖它的功能将停止工作。",
+    "confirmDelete": "OpenShip 将移除此工作区中保存的凭据。资源将保留在提供商处。",
     "toast": {
       "loadFailed": "无法加载凭据",
       "created": "已添加凭据",
@@ -1626,7 +1627,8 @@
         "summary": "从 Gitea 实例部署仓库。",
         "createToken": "在 Gitea 上创建令牌",
         "selector": {
-          "label": "Gitea 地址"
+          "label": "Gitea 地址",
+          "help": "请输入公网 HTTPS 地址，不含端口或仓库路径。"
         },
         "fields": {
           "apiToken": {
@@ -1666,11 +1668,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "让 OpenShip 自动写入自定义域名所需的 DNS 记录，无需手动粘贴。",
+        "summary": "使用同一个 Cloudflare 连接管理 DNS 和部署 Workers。",
         "fields": {
           "apiToken": {
             "label": "API 令牌",
-            "help": "对您希望 OpenShip 管理的区域拥有 Zone:Read 和 DNS:Edit 权限的令牌。请在 My Profile → API Tokens 中创建。"
+            "help": "管理域名需要 Zone Read 和 DNS Edit 权限，部署 Workers 需要相应账户的 Workers Scripts Write 权限。"
+          },
+          "manageDns": {
+            "label": "管理 DNS 记录"
+          },
+          "manageWorkers": {
+            "label": "部署 Workers"
+          },
+          "accountId": {
+            "label": "Workers 账户 ID",
+            "help": "OpenShip 用于部署 Workers 的 Cloudflare 账户。"
           }
         }
       },
@@ -1683,8 +1695,33 @@
             "help": "具有域名读取、创建、更新和删除自定义权限范围的令牌。请在 API → Tokens 中创建。"
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Azure 订阅 Owner",
+            "help": "向应用授予所选订阅的 Owner 角色，包括管理访问权限。关闭后仅授予所选资源组的 Contributor 角色。"
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Google Cloud 项目 Owner",
+            "help": "向服务账号授予所选项目的 Owner 角色，包括管理访问权限。关闭后授予 Compute Admin 角色。"
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "云服务",
+    "otherConnections": "其他连接",
+    "notConnected": "未连接",
+    "addAccount": "添加账号",
+    "connectionName": "连接名称",
+    "connectionType": "连接类型",
+    "integrationUnavailable": "此工作区无法使用此集成。",
+    "cloudAccounts": "云账户",
+    "disconnectTitle": "断开与“{name}”的连接？"
   },
   "accountSecurity": {
     "title": "双重验证",

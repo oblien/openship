@@ -36,6 +36,8 @@ export type SendMailOptions = {
   text?: string;
   /** Cloud customer welcomes use the Support mailbox as their From address. */
   sender?: "support";
+  /** Display label for platform-authored messages. The sending address is selected separately. */
+  fromName?: "OpenShip Accounts" | "OpenShip Password Reset" | "OpenShip Billing" | "OpenShip Support";
   /** Validated by the caller; never used as the SMTP envelope sender. */
   replyTo?: string;
   /** Stable identity for durable deliveries retried after a process restart. */
@@ -420,6 +422,7 @@ async function sendCloudSystemMail(opts: SendMailOptions): Promise<boolean> {
     : randomUUID();
   const message = {
     from: opts.sender === "support" ? SUPPORT_EMAIL : "noreply@openship.io",
+    fromName: opts.fromName ?? (opts.sender === "support" ? "OpenShip Support" : "OpenShip"),
     to: [opts.to],
     subject: opts.subject,
     ...(opts.html ? { html: opts.html } : {}),

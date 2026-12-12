@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 import type { CredentialProvider } from "@repo/core";
-import type { ConnectionAuthorizationInput, CompleteConnectionAuthorizationInput } from "@repo/contracts";
+import { CLOUDFLARE_REVOCATION_CONFIRMED, type ConnectionAuthorizationInput, type CompleteConnectionAuthorizationInput } from "@repo/contracts";
 
 /**
  * Third-party credentials — registry logins, DNS tokens, and whatever comes next.
@@ -46,6 +46,7 @@ export const credentialsApi = {
   list: () => api.get<{ data: Credential[] }>(endpoints.credentials.list),
 
   create: (input: {
+    dnsAccess?: "discovery";
     provider: string;
     name: string;
     selector?: string | null;
@@ -61,10 +62,14 @@ export const credentialsApi = {
    */
   update: (
     id: string,
-    input: { name?: string; selector?: string | null; values?: Record<string, string> },
+    input: { name?: string; selector?: string | null; values?: Record<string, string>; useControllerIdentity?: boolean },
   ) => api.patch<{ data: Credential }>(endpoints.credentials.byId(id), input),
 
-  remove: (id: string) => api.delete<{ success: boolean }>(endpoints.credentials.byId(id)),
+  remove: (id: string, confirmed = false) =>
+    api.delete<{ success: boolean }>(
+      endpoints.credentials.byId(id),
+      confirmed ? { params: { revokedInCloudflare: CLOUDFLARE_REVOCATION_CONFIRMED } } : undefined,
+    ),
 
   /** Re-check with the provider and record the verdict (so "invalid" becomes visible). */
   verify: (id: string) => api.post<{ data: Credential }>(endpoints.credentials.verify(id), {}),

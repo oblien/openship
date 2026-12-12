@@ -46,6 +46,7 @@ vi.mock("../credentials/verify", () => ({
   verifyCredentialValues: async () => ({ ok: true }),
 }));
 vi.mock("../domains/project-route.service", () => ({ reapplyProjectLiveRoutes: h.route }));
+import { createCredential, deleteCredential } from "../credentials/credential.service";
 import * as ingress from "./service";
 let db: Awaited<ReturnType<typeof createDatabase>>;
 let calls: Array<{ path: string; method: string; body: any }>,
@@ -207,7 +208,45 @@ async function setup() {
   expect(row.status).toBe("ready");
   return row;
 }
+it("keeps a manually supplied discovery token out of Tunnel setup", async () => {
+  const row = await createCredential("org", {
+    provider: "cloudflare",
+    name: "Zone browser",
+    dnsAccess: "discovery",
+    values: { apiToken: "fixture" },
+  });
+  expect(row.publicFields.dnsAccess).toBe("discovery");
+  await expect(ingress.discover(ctx, { credentialId: row.id })).rejects.toMatchObject({
+    code: "INGRESS_CREDENTIAL_REQUIRED",
+  });
+  expect(calls).toHaveLength(0);
+});
+
+it("allows local removal of an unreadable OAuth grant after manual revocation", async () => {
+  await db.db.insert(s.credential).values({
+    id: "unreadable-grant",
+    organizationId: "org",
+    provider: "cloudflare",
+    name: "Old OAuth",
+    publicFields: { authorization: "oauth" },
+    secretsEnc: "enc1:unreadable",
+  });
+  await expect(deleteCredential("org", "unreadable-grant")).rejects.toMatchObject({
+    statusCode: 409,
+  });
+  await deleteCredential("org", "unreadable-grant", true);
+  expect(await h.repos.credential.findById("org", "unreadable-grant")).toBeFalsy();
+});
+
 describe("domain lifecycle through the real database and Cloudflare adapter", () => {
+  it("preserves the credential needed to operate an active Tunnel", async () => {
+    const connection = await setup();
+    await expect(deleteCredential("org", connection.credentialId)).rejects.toThrow(
+      /Disconnect the Cloudflare Tunnel/,
+    );
+    expect((await h.repos.ingress.get("org", connection.id)).status).toBe("ready");
+  });
+
   it("shows the credential name only in the settings-scoped ingress status", async () => {
     await setup();
     const domain = await h.repos.domain.create({

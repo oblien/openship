@@ -48,12 +48,14 @@ it("blocks a changed hostname or unsupported target instead of silently publishi
   await expect(
     persistRouteProtectionDrafts("proj", { ...DEFAULT_CONFIG, publicEndpoints: [endpoint] }),
   ).rejects.toThrow(/hostname changed/);
-  await expect(
-    persistRouteProtectionDrafts("proj", {
-      ...DEFAULT_CONFIG,
-      deployTarget: "cloud",
-      publicEndpoints: [{ ...endpoint, customDomain: draft.hostname }],
-    }),
-  ).rejects.toThrow(/self-hosted/);
+  for (const deployTarget of ["cloud", "aws"] as const) {
+    await expect(
+      persistRouteProtectionDrafts("proj", {
+        ...DEFAULT_CONFIG,
+        deployTarget,
+        publicEndpoints: [{ ...endpoint, customDomain: draft.hostname }],
+      }),
+    ).rejects.toThrow(/self-hosted/);
+  }
   expect(save).not.toHaveBeenCalled();
 });

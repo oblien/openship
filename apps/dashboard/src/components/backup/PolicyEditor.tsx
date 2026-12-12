@@ -555,11 +555,14 @@ export function PolicyEditor({
   if (showDestinationEditor) {
     return (
       <CreateDestinationModal
+        useExisting
+        destinations={destinations}
         isOpen
         onClose={() => setShowDestinationEditor(false)}
         onSaved={(destination) => {
           setDestinations((current) => [
-            ...current.filter((item) => item.id !== destination.id),
+            ...current.filter((item) => item.id !== destination.id)
+              .map((item) => destination.isDefault ? { ...item, isDefault: false } : item),
             destination,
           ]);
           setDestinationId(destination.id);
@@ -702,7 +705,7 @@ export function PolicyEditor({
                   options={destinations.map((d) => ({
                     value: d.id,
                     label: d.name,
-                    description: kindLabel(d.kind, t.misc.backups),
+                    description: kindLabel(d, t.misc.backups),
                   }))}
                   emptyMessage={
                     destinationsLoading

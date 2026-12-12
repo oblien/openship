@@ -131,6 +131,7 @@ describe("DNS-01 ACME challenge support in domain-ssl", () => {
     h.updateSsl.mockClear();
     h.recordSslFailure.mockClear();
     h.markVerifiedActive.mockClear();
+    h.markCredentialInvalid.mockClear();
     h.disposePlatform.mockClear();
     h.provisionCert.mockClear();
     h.renewCert.mockClear();
@@ -511,20 +512,21 @@ printf '%s' '{"Answer":[{"type":16,"data":"\\"test_validation\\""}]}'
     );
   });
 
-  it("fails when DNS provider credential was rejected", async () => {
+  it.each([true, false])("rejects DNS failures and respects the reconnect verdict (%s)", async (reconnect) => {
     h.dnsManagerResult = {
       status: "unauthorized",
       credentialId: "cred_1",
       provider: "cloudflare",
       reason: "Invalid token",
+      reconnect,
     } as unknown as typeof h.dnsManagerResult;
     domain("app.example.com", { sslChallenge: "dns-01" });
 
     await expect(manageDomainSsl("app.example.com", { action: "provision" })).rejects.toThrow(
       /DNS provider credential rejected: Invalid token/,
     );
-    // Marked like every other rejection, so the dashboard shows it needs reconnecting.
-    expect(h.markCredentialInvalid).toHaveBeenCalledWith(expect.any(String), "cred_1");
+    if (reconnect) expect(h.markCredentialInvalid).toHaveBeenCalledWith(expect.any(String), "cred_1");
+    else expect(h.markCredentialInvalid).not.toHaveBeenCalled();
     expect(h.provisionCert).not.toHaveBeenCalled();
     expect(h.recordSslFailure).toHaveBeenCalledWith(
       "dom_app.example.com",

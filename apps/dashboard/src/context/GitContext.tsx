@@ -16,7 +16,7 @@ export interface GitCredentialRecoveryProps {
   owner: string;
   projectId?: string | null;
   serverId?: string | null;
-  deployTarget?: "local" | "server" | "cloud" | "cluster" | null;
+  deployTarget?: import("@repo/core").DeployTarget | null;
   buildStrategy?: "local" | "server" | null;
   trigger: "preflight-fail" | "build-fail";
   onBuildLocal(): void;

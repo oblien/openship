@@ -52,7 +52,7 @@ const BRAND_LOGO: Record<
   // slug it used to resolve left the card on the generic app glyph. Vendored brand SVG
   // instead (indigo gradient, so it reads on light and dark alike — no invert).
   nocodb: { src: "/app-logos/nocodb.svg" },
-  // Grafana's mark stays colored; Gitea's tea-cup mark is fine as-is.
+  // Grafana and Gitea keep their brand colors on all themes.
   grafana: { slug: "grafana" },
   appwrite: { slug: "appwrite" },
   alertmanager: { slug: "prometheus" },
@@ -62,7 +62,7 @@ const BRAND_LOGO: Record<
   // simpleicons has no Loki mark, so the official logo is vendored.
   loki: { src: "/app-logos/loki.png" },
   victoriametrics: { slug: "victoriametrics" },
-  gitea: { slug: "gitea" },
+  gitea: { src: "/app-logos/gitea.svg" },
   "paperless-ngx": { src: "/app-logos/paperless-ngx.svg" },
   "wiki-js": { src: "/app-logos/wiki-js.png", fill: true },
   homepage: { src: "/app-logos/homepage.png", fill: true },

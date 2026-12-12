@@ -34,7 +34,7 @@ import { resolveEdgeProviderOptions } from "../../lib/edge-provider-options";
 import { manageDomainSsl, tlsIssuedElsewhere } from "../../lib/domain-ssl";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { createProvisionLock } from "../../lib/provision-lock";
-import { sshManager } from "../../lib/ssh-manager";
+import { withServerExecution } from "../../lib/server-execution";
 import { canRouteSelfApp } from "../../lib/self-app-routing";
 import { findLocalServer } from "../../lib/startup/self-server";
 import { resolveProjectLiveDeployTarget } from "../projects/project-deploy-target";
@@ -221,7 +221,7 @@ export async function prepareServerEdge(
   }
   const scope = server.isLocal ? "provision:local" : `provision:server:${serverId}`;
   await createProvisionLock(scope).run(() =>
-    sshManager.withExecutor(serverId, async (executor) => {
+    withServerExecution(organizationId, serverId, async (executor) => {
       await recoverInterruptedTakeover(executor, opts.onLog);
       await deliverManagedImage({
         kind: "edge",

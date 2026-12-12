@@ -11,6 +11,15 @@ export function projectReadFilter(ctx: ExecutionContext) {
   });
 }
 
+/** The query must already be scoped to the authorized organization. */
+export async function readableProjects<T extends { id: string }>(ctx: ExecutionContext | null, rows: T[]): Promise<T[]> {
+  const canRead = ctx && projectReadFilter(ctx);
+  if (!canRead) return rows;
+  const visible: T[] = [];
+  for (const row of rows) if (await canRead(row.id)) visible.push(row);
+  return visible;
+}
+
 /** Enumerate a tenant's projects without the old 1,000-row ceiling, filtering before aggregation. */
 export async function listAuthorizedProjects(ctx: ExecutionContext | null, organizationId: string): Promise<Project[]> {
   const projects: Project[] = [];

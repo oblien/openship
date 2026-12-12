@@ -66,6 +66,7 @@ vi.mock("@repo/db", () => ({
     cloudBuildActivity: { cancelReservation: mocks.cancelReservation },
     cloudDockerWorkspace: { find: (...args: unknown[]) => mocks.findCloudDockerBinding(...args) },
     deployment: {
+      pinExternalSecrets: async (_id: string, _org: string, pins: unknown[]) => pins,
       setVerification: vi.fn(async () => true),
       setContainerId: vi.fn(async () => undefined),
       listPendingRoleHandovers: async () => [],
@@ -92,7 +93,12 @@ vi.mock("@repo/db", () => ({
       listByProject: vi.fn(async () => []),
       remove: vi.fn(async () => undefined),
     },
-    project: { findById: mocks.findProjectById, update: vi.fn(async () => undefined), getEnvMap: vi.fn(async () => ({})) },
+    project: {
+      findById: mocks.findProjectById,
+      update: vi.fn(async () => undefined),
+      getEnvMap: vi.fn(async () => ({})),
+      listEnvironmentKeys: vi.fn(async () => []),
+    },
   },
 }));
 
@@ -230,6 +236,7 @@ vi.mock("@repo/platform/engine/modules/backups/triggers/pre-deploy", () => ({
 vi.mock("@repo/platform/engine/modules/deployments/deployment-lifecycle", () => ({
   beginBuildTiming: vi.fn(),
   completeBuildTiming: vi.fn(),
+  recordBuildPhase: vi.fn(async () => {}),
   onFailure: (...args: unknown[]) => mocks.onFailure(...args),
   onSuccess: (...args: unknown[]) => mocks.onSuccess(...args),
   onCancelled: (...args: unknown[]) => mocks.onCancelled(...args),
@@ -343,6 +350,8 @@ import { env } from "@repo/platform/engine/config/index";
 import { platform } from "@repo/platform/engine/lib/platform-config";
 import { resolveDeploymentPlatform, resolveDeploymentRuntime } from "@repo/platform/engine/lib/deployment-runtime";
 import { runDeployPipeline as runRealDeployPipeline } from "../../../../../packages/adapters/src/runtime/deploy-pipeline";
+import { executeRuntimeRelease, type RuntimeReleaseStages } from "@repo/platform/engine/modules/deployments/runtime-release/execute";
+import { publishRuntimeRelease } from "@repo/platform/engine/modules/deployments/runtime-release/deploy";
 import { verifyDeployedContainers } from "@repo/platform/engine/modules/deployments/stability-audit.service";
 import {
   buildProjectRouteDomains,
@@ -565,6 +574,52 @@ describe("single-app prebuilt release-image pipeline", () => {
       usesManagedRouting: true,
     } as never;
     vi.mocked(resolveDeploymentPlatform).mockResolvedValue(resolvedPlatform);
+  });
+
+  it.each([undefined, "server", "local", "cloud", "cluster"])(
+    "passes the frozen %s destination through to the existing runtime resolver",
+    async deployTarget => {
+      const meta = { ...snapshot(), ...(deployTarget && { deployTarget }) };
+      await run(deployment({ meta }));
+      await drainDeploymentExecutions();
+      expect(resolveDeploymentPlatform).toHaveBeenCalledWith(
+        expect.objectContaining(meta),
+        expect.objectContaining({ organizationId: "org-1" }),
+      );
+      expect(mocks.onSuccess).toHaveBeenCalledOnce();
+      expect(mocks.deploy).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("settles an unknown target before backups or runtime work", async () => {
+    await run(deployment({ meta: { ...snapshot(), deployTarget: "unregistered" } }));
+    await drainDeploymentExecutions();
+    expect(mocks.updateDeploymentStatus).toHaveBeenCalledWith(
+      "deployment-1", "failed", { errorMessage: "Unsupported deployment target." },
+    );
+    expect(firePreDeployBackups).not.toHaveBeenCalled();
+    expect(resolveDeploymentPlatform).not.toHaveBeenCalled();
+    expect(mocks.acknowledgeBuildExecutionFinished).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("hands the selected artifact to publication (prebuilt: %s)", async prebuilt => {
+    const produced = `registry.example/app@sha256:${"a".repeat(64)}`;
+    const build = vi.fn<RuntimeReleaseStages["build"]>(async ({ ctx }) => ({
+      sessionId: ctx.buildSessionId, status: "deploying", imageRef: produced, artifactOwned: false,
+    }));
+    const dep = prebuilt ? deployment() : deployment({
+      meta: { ...snapshot(), source: "git", build: "dockerfile", releaseImageRef: undefined },
+    });
+    await executeRuntimeRelease({
+      project: project(), dep, buildSessionId: "build-session-1",
+      cancellationSignal: new AbortController().signal, initialLogs: [], onBuildFinished: async () => {},
+    }, { build, publish: publishRuntimeRelease });
+    expect(build).toHaveBeenCalledTimes(prebuilt ? 0 : 1);
+    expect(mocks.prepareImage).toHaveBeenCalledTimes(prebuilt ? 1 : 0);
+    expect(mocks.deploy).toHaveBeenCalledWith(
+      expect.objectContaining({ imageRef: prebuilt ? RESOLVED_IMAGE : produced }), expect.anything(),
+    );
+    expect(mocks.onSuccess).toHaveBeenCalledOnce();
   });
 
   it.each([false, true])("routes a hostname verified during the first build and surfaces edge failures (write fails: %s, #1281)", async (writeFails) => {

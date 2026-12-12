@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon } from "@repo/ui/icons";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
@@ -17,7 +18,7 @@ export function ProjectApplicationListItem() {
   return (
     <WorkloadListItem
       name={projectData.name}
-      href={`/projects/${id}/services/application`}
+      href={projectEnvironmentHref(id, "services", "application")}
       icon={<Icon name="window" className="size-5 text-muted-foreground" />}
       address={domain || t.projects.services.application}
       port={port}

@@ -14,7 +14,7 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import type { AmbientGitVia } from "../types";
+import type { AmbientGitVia, BuildConfig } from "../types";
 import { shellQuote } from "@repo/core";
 
 export type { AmbientGitVia };
@@ -68,7 +68,7 @@ export function gitCredentialPair(
 ): { username: string; password: string } {
   if (hostname === "gitlab.com") return { username: "oauth2", password: token };
   // Exact host, not a suffix match. Every other host — GitHub Enterprise on its
-  // own domain, Gitea — takes the x-access-token form, which works
+  // own domain, for example — takes the x-access-token form, which works
   // wherever an arbitrary username is accepted. Narrowing this test can only
   // route a host to the general form, never strand one without a credential.
   if (hostname === "github.com" && !token.startsWith("ghs_")) {
@@ -119,6 +119,7 @@ export function toGitHubSshUrl(repoUrl: string): string {
 export interface GitCloneAuth {
   repoUrl: string;
   gitToken?: string;
+  gitTokenIdentity?: BuildConfig["gitTokenIdentity"];
   /** Exact repository grant for App tokens; otherwise use the URL's namespace. */
   gitTokenRepositories?: string[];
   gitCredentialHelperPath?: string;
@@ -221,7 +222,24 @@ const SCOPED_TOKEN_HELPER = `!f() {
 }; f`;
 
 function scopedTokenInvocation(auth: GitCloneAuth): GitCloneInvocation {
-  const url = new URL(auth.repoUrl);
+  // A provider login (e.g. Gitea) is valid only for the repository it authorized.
+  // Clone the canonical .git URL even when an older snapshot omits the suffix.
+  const identity = auth.gitTokenIdentity;
+  const url = new URL(identity?.repoUrl ?? auth.repoUrl);
+  if (
+    identity &&
+    ((auth.repoUrl !== identity.repoUrl && auth.repoUrl + ".git" !== identity.repoUrl) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !identity.username ||
+      /[:\s\x00-\x1f\x7f]/.test(identity.username) ||
+      !auth.gitToken?.trim() ||
+      /[\r\n\0]/.test(auth.gitToken) ||
+      auth.gitTokenRepositories?.length !== 1)
+  )
+    throw new Error("Invalid login or repository for this Git credential.");
   const segments = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
   const parent = segments.pop();
   const namespace = segments.join("/").toLowerCase();
@@ -245,7 +263,10 @@ function scopedTokenInvocation(auth: GitCloneAuth): GitCloneInvocation {
     throw new Error("The clone grant does not include the parent repository.");
   url.username = "";
   url.password = "";
-  const pair = gitCredentialPair(url.hostname, auth.gitToken!.trim());
+  const token = auth.gitToken!.trim();
+  const pair = identity
+    ? { username: identity.username, password: token }
+    : gitCredentialPair(url.hostname, token);
   const base = `https://${url.host}/`;
   const repoUrl = `${base}${url.pathname.replace(/^\/+/, "")}`;
   const namespaceUrl = `${base}${segments.join("/")}/`;
@@ -405,8 +426,9 @@ export function assembleGitClone(auth: GitCloneAuth): GitCloneInvocation {
   // user tokens retain their GitHub permissions within the same host/namespace.
   // Tokens never live in origin URLs or host-wide credential configuration.
   if (
-    auth.gitToken?.trim() &&
-    (auth.gitTokenRepositories !== undefined || /^https:\/\//i.test(auth.repoUrl.trimStart()))
+    auth.gitTokenIdentity ||
+    (auth.gitToken?.trim() &&
+      (auth.gitTokenRepositories !== undefined || /^https:\/\//i.test(auth.repoUrl.trimStart())))
   )
     return scopedTokenInvocation(auth);
   return invocation(

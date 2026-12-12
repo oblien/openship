@@ -272,7 +272,7 @@ describe("compiled vercel.json rules — every project vhost writer carries them
   });
 
   it("carries them on the single-app / static deploy path, and reports what it refused", () => {
-    const pipeline = source("../../../../packages/platform/src/engine/modules/deployments/build-pipeline.ts");
+    const pipeline = source("../../../../packages/platform/src/engine/modules/deployments/runtime-release/deploy.ts");
     expect(pipeline).toContain("compileProjectRoutingFields(project.routingConfig");
     // This is the one path with no topology-aware pass behind it, so a refused rule is
     // genuinely not live and the deploy log has to say so.

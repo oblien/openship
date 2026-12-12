@@ -51,6 +51,47 @@ beforeEach(() => {
 });
 
 describe("build status uses the durable outcome (#919)", () => {
+  it("reopens an AWS attempt with total, command and publication times from their owners", async () => {
+    const at = (seconds: number) => new Date(seconds * 1000);
+    mocks.session.mockReturnValue(undefined);
+    mocks.load.mockResolvedValue({
+      project: { id: "project-1" },
+      dep: { id: "dep-1", status: "ready", createdAt: at(0), buildDurationMs: 7000 },
+    });
+    const entry = (seconds: number, fields: object) => ({
+      timestamp: at(seconds).toISOString(), level: "info", message: "", ...fields,
+    });
+    mocks.row.mockResolvedValue({
+      status: "ready", createdAt: at(1), startedAt: at(5), finishedAt: at(218),
+      logs: [
+        entry(12, { phaseTiming: { phase: "installCommand", durationMs: 4000 } }),
+        entry(12, { phaseTiming: { phase: "buildCommand", durationMs: 750 } }),
+        entry(13, { step: "deploy", stepStatus: "running" }),
+        entry(15, { step: "deploy", stepStatus: "completed", serviceId: "other" }),
+        entry(216, { phaseTiming: { phase: "edgePublish", durationMs: 201000 } }),
+        entry(217, { step: "deploy", stepStatus: "completed" }),
+      ],
+    });
+    expect(await getBuildSessionStatus("dep-1")).toMatchObject({
+      deploymentStartedAt: at(0).toISOString(), deploymentFinishedAt: at(218).toISOString(),
+      buildDurationMs: 7000,
+      phaseDurations: { installCommand: 4000, buildCommand: 750, deploy: 204000, edgePublish: 201000 },
+    });
+  });
+  it("shows the stored reason when an older AWS deployment stopped logging before its failure", async () => {
+    const time = new Date();
+    const failed = { timestamp: time.toISOString(), level: "error", message: "Error: S3 lookup failed", seq: 13 };
+    mocks.load.mockResolvedValue({ project: { id: "project-1" },
+      dep: { id: "dep-1", status: "failed", errorMessage: "S3 lookup failed", meta: { awsRelease: { kind: "static" } } } });
+    for (const existing of [[], [failed]]) {
+      mocks.row.mockResolvedValue({ status: "failed", finishedAt: time, logs: [
+        { timestamp: time.toISOString(), level: "info", message: "Publishing", seq: 12 }, ...existing,
+      ] });
+      const result = await getBuildSessionStatus("dep-1");
+      expect(result.logs).toBe("Publishing\nError: S3 lookup failed");
+      expect(result.lastEventId).toBe(13);
+    }
+  });
   const verification = { startedAt: "2026-11-09T10:00:00Z", urls: ["https://example.test"] };
 
   it("restores verification and published links without the original controller session", async () => {
@@ -181,4 +222,12 @@ it("projects a queued Cloud build without an in-memory session as waiting", asyn
   mocks.session.mockReturnValue(null);
   mocks.queue.mockResolvedValue(queue);
   expect(await getBuildSessionStatus("dep-1")).toMatchObject({ status: "queued", queue, is_active: false, buildStartedAt: null, progress: 0, completionPending: false });
+});
+
+it("restores the provider-issued URL from the completed AWS deployment", async () => {
+  const dep = { id: "dep-1", organizationId: "org-1", status: "ready", url: "https://assigned.cloudfront.net", meta: { deployTarget: "aws", awsRelease: { kind: "static", region: "us-east-1", credentialId: "cred" } } };
+  mocks.load.mockResolvedValue({ dep, project: { id: "project-1" } });
+  expect(await getBuildSessionStatus(dep.id)).toMatchObject({ publishedUrl: dep.url, config: { deployTarget: "aws", awsRelease: dep.meta.awsRelease } });
+  mocks.load.mockResolvedValue({ dep: { ...dep, status: "failed" }, project: { id: "project-1" } });
+  expect(await getBuildSessionStatus(dep.id)).not.toHaveProperty("publishedUrl");
 });

@@ -37,6 +37,8 @@ export type SystemJobAvailability = "available" | "unavailable" | "unknown";
  * this platform. Keeping this check here lets every caller share the same gate
  * without creating a second scheduler or health-watch implementation. */
 export function systemJobAvailability(key: string): SystemJobAvailability {
+  // Keep historical runs, but retire the superseded schedule on upgraded installations.
+  if (key === "domains:verify-hosting") return "unavailable";
   const def = SYSTEM_JOB_BY_KEY.get(key);
   if (!def) return "unknown";
   return def.available && !def.available() ? "unavailable" : "available";
@@ -58,6 +60,11 @@ export async function ensureSystemJob(key: string): Promise<Job> {
   });
 }
 
+export function hasRecurringSchedule(row: Job): boolean {
+  return row.enabled && row.scheduleType === "recurring" && !!row.cronExpression &&
+    validateCronExpression(row.cronExpression).valid;
+}
+
 /** Register or unregister a single job on the runner based on its current row.
  *  Only `recurring` jobs with a valid cron register on the runner; `once` jobs
  *  fire via the jobs:oneshot dispatcher and `manual` jobs only via Run-now /
@@ -72,12 +79,7 @@ async function syncJob(row: Job): Promise<boolean> {
     await SYSTEM_JOB_BY_KEY.get(row.key)?.onDisabled?.();
     return false;
   }
-  const recurring =
-    row.enabled &&
-    row.scheduleType === "recurring" &&
-    !!row.cronExpression &&
-    validateCronExpression(row.cronExpression).valid;
-  if (!recurring) {
+  if (!hasRecurringSchedule(row)) {
     await runner.removeRecurring(row.key);
     await SYSTEM_JOB_BY_KEY.get(row.key)?.onDisabled?.();
     return false;
@@ -100,8 +102,7 @@ async function syncJob(row: Job): Promise<boolean> {
 export async function runScheduledJob(key: string): Promise<void> {
   assertNativeJobs();
   const row = await repos.job.findByKey(key);
-  if (!row?.enabled || row.scheduleType !== "recurring" || !row.cronExpression ||
-      !validateCronExpression(row.cronExpression).valid || systemJobAvailability(key) === "unavailable") return;
+  if (!row || !hasRecurringSchedule(row) || systemJobAvailability(key) === "unavailable") return;
   if (row.actionType === "workflow") {
     await startWorkflowJob(row, "schedule");
   } else if (row.actionType === "command") {

@@ -578,6 +578,9 @@ export interface DnsHookScripts {
  * they exist in the same local/SSH/container filesystem in which Certbot runs. */
 export function createDnsHookScripts(manager: MatchedDnsManager): DnsHookScripts {
   switch (manager.provider.name) {
+    case "aws-compute":
+    case "azure-compute":
+      throw new ValidationError("Cloud-account DNS challenges run on the controller.");
     case "digitalocean":
       return digitaloceanHookScripts(manager);
     case "cloudflare":
@@ -628,7 +631,7 @@ function cloudflareHookScripts(manager: MatchedDnsManager): DnsHookScripts {
   if (!/^[A-Za-z0-9_-]+$/.test(manager.zone.id)) {
     throw new Error("DNS provider returned an invalid zone identifier");
   }
-  if (!/^[A-Za-z0-9_-]+$/.test(manager.credentials.apiToken)) {
+  if (!manager.credentials.apiToken || !/^[A-Za-z0-9_-]+$/.test(manager.credentials.apiToken)) {
     throw new Error("DNS provider returned an invalid API token");
   }
   const authScript = `#!/bin/sh
@@ -671,7 +674,7 @@ function digitaloceanHookScripts(manager: MatchedDnsManager): DnsHookScripts {
   if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(zone)) {
     throw new Error("DNS provider returned an invalid zone identifier");
   }
-  if (!/^[A-Za-z0-9_-]+$/.test(manager.credentials.apiToken)) {
+  if (!manager.credentials.apiToken || !/^[A-Za-z0-9_-]+$/.test(manager.credentials.apiToken)) {
     throw new Error("DNS provider returned an invalid API token");
   }
   const authScript = `#!/bin/sh
@@ -731,7 +734,7 @@ async function resolveDns01Hooks(
 ): Promise<
   Pick<
     ProvisionCertOptions,
-    "dnsAuthHook" | "dnsCleanupHook" | "dnsAuthHookScript" | "dnsCleanupHookScript"
+    "dnsAuthHook" | "dnsCleanupHook" | "dnsAuthHookScript" | "dnsCleanupHookScript" | "issueDnsCertificate"
   >
 > {
   if (opts?.dnsAuthHook) {
@@ -751,6 +754,10 @@ async function resolveDns01Hooks(
 
   const dnsLookup = await resolveDnsManager(organizationId, domainRecord.hostname);
   if (dnsLookup.status === "matched") {
+    if (dnsLookup.manager.credentials.cloudDns) {
+      const { issueManagedDnsCertificate } = await import("../modules/domains/dns-certificate-order");
+      return { issueDnsCertificate: provider => issueManagedDnsCertificate(organizationId, domainRecord.hostname, dnsLookup.manager, provider) };
+    }
     const hooks = createDnsHookScripts(dnsLookup.manager);
     return {
       dnsAuthHookScript: hooks.authHookScript,
@@ -759,7 +766,7 @@ async function resolveDns01Hooks(
   }
 
   if (dnsLookup.status === "unauthorized") {
-    await markCredentialInvalid(organizationId, dnsLookup.credentialId);
+    if (dnsLookup.reconnect) await markCredentialInvalid(organizationId, dnsLookup.credentialId);
     throw new Error(`DNS provider credential rejected: ${dnsLookup.reason}`);
   }
   if (dnsLookup.status === "unavailable") {

@@ -24,6 +24,7 @@ import type {
   StackRole,
   ProjectLifecycleOperation,
 } from "@repo/core";
+import { credential } from "./credential";
 import { organization } from "./organization";
 import { service } from "./service";
 import { servers } from "./servers";
@@ -86,6 +87,10 @@ export const project = pgTable(
   "project",
   {
     id: text("id").primaryKey(), // "proj_..."
+    cloudflareRelease: jsonb("cloudflare_release").$type<import("@repo/core").CloudflareReleaseDestination>(),
+    cloudflareCredentialId: text("cloudflare_credential_id").generatedAlwaysAs(sql`cloudflare_release->>'credentialId'`).references(() => credential.id),
+    awsCredentialId: text("aws_credential_id").generatedAlwaysAs(sql`aws_release->>'credentialId'`).references(() => credential.id),
+    awsRelease: jsonb("aws_release").$type<import("@repo/core").AwsReleaseDestination>(),
     /** Org that owns this project — THE access primitive. Creator info
      *  lives in audit_event (event_type='project.create'). */
     organizationId: text("organization_id")
@@ -527,6 +532,8 @@ export const project = pgTable(
   },
   (table) => [
     uniqueIndex("project_owner_unique").on(table.id, table.organizationId),
+    check("project_cloudflare_target_check", sql`${table.cloudflareRelease} IS NULL OR (${table.cloudflareCredentialId} IS NOT NULL AND ${table.awsRelease} IS NULL AND ${table.serverId} IS NULL AND ${table.workspaceId} IS NULL AND ${table.clusterId} IS NULL)`),
+    check("project_aws_target_check", sql`${table.awsRelease} IS NULL OR (${table.awsCredentialId} IS NOT NULL AND ${table.serverId} IS NULL AND ${table.workspaceId} IS NULL AND ${table.clusterId} IS NULL)`),
     check("project_workspace_target_check", sql`${table.workspaceId} IS NULL OR (${table.serverId} IS NOT NULL AND ${table.clusterId} IS NULL)`),
     foreignKey({ columns: [table.workspaceId, table.organizationId], foreignColumns: [cloudWorkspace.id, cloudWorkspace.organizationId], name: "project_workspace_owner_fk" }).onDelete("restrict"),
     foreignKey({ columns: [table.serverId, table.workspaceId, table.organizationId], foreignColumns: [servers.id, servers.workspaceId, servers.organizationId], name: "project_server_workspace_fk" }).onDelete("restrict"),
@@ -559,6 +566,8 @@ export const envVar = pgTable(
     key: text("key").notNull(),
     /** Encrypted value */
     value: text("value").notNull(),
+    phase: text("phase").$type<import("@repo/core").EnvPhase>().notNull().default("both"),
+    externalSecret: jsonb("external_secret").$type<import("@repo/core").ExternalSecretRef>(),
     /** Environments where this var is active */
     environment: text("environment").notNull().default("production"), // production | preview | development
 
@@ -569,6 +578,7 @@ export const envVar = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    check("env_var_phase_check", sql`${t.phase} IN ('both', 'build', 'runtime')`),
     // Env resolution runs on every build — covers project + service +
     // environment filtering used by buildPipelineEnv.
     index("idx_env_var_project_env_service").on(t.projectId, t.environment, t.serviceId),

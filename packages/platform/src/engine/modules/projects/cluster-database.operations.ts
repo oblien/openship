@@ -1,3 +1,4 @@
+import { assertProjectClusterAccess } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { randomBytes, createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -36,7 +37,6 @@ import { decrypt, encrypt } from "../../lib/encryption";
 import { resolveClusterBackupStorage as backupStorage } from "../../lib/cluster-backup-storage";
 import { fleetAdmin } from "../system/managed-network.operations";
 import {
-  assertClusterManagementAvailable,
   authorizeMember,
 } from "../system/server-cluster.operations";
 import {
@@ -83,11 +83,28 @@ export function presentClusterDatabase(row: ClusterDatabaseRecord): ClusterDatab
   };
 }
 async function project(ctx: ExecutionContext, id: string) {
-  assertClusterManagementAvailable();
   const row = await repos.project.findById(id);
   assertResourceInOrg(row, "Project", ctx.organizationId, id);
+  await assertProjectClusterAccess(ctx.organizationId, row.clusterId);
   return row;
 }
+// A database can be provisioned before the application is bound to a cluster.
+async function database(ctx: ExecutionContext, id: string, databaseId: string) {
+  const p = await project(ctx, id);
+  const row = await repos.clusterDatabase.get(ctx.organizationId, id, databaseId);
+  if (row.clusterId !== p.clusterId) await assertProjectClusterAccess(ctx.organizationId, row.clusterId);
+  return row;
+}
+
+async function listDatabases(ctx: ExecutionContext, id: string) {
+  const p = await project(ctx, id);
+  const rows = await repos.clusterDatabase.list(ctx.organizationId, id);
+  for (const clusterId of new Set(rows.map((row) => row.clusterId))) {
+    if (clusterId !== p.clusterId) await assertProjectClusterAccess(ctx.organizationId, clusterId);
+  }
+  return rows.map(presentClusterDatabase);
+}
+
 const safe = (error: unknown) =>
   networkSetupMessage(error instanceof Error ? error.message : String(error));
 function retainedObservation(observation: ClusterDatabaseObservation): ClusterDatabaseObservation {
@@ -387,8 +404,7 @@ export function createClusterDatabaseOperations(
     await fleetAdmin(ctx);
     assertNetworkSetupAcceptingWork();
     const result = await withLiveProjectRuntimeMutation(id, async () => {
-      await project(ctx, id);
-      const current = await repos.clusterDatabase.get(ctx.organizationId, id, input.databaseId);
+      const current = await database(ctx, id, input.databaseId);
       if (input.config?.backup) await backupStorage(ctx, input.config.backup.destinationId);
       if (action === "remove" && input.name !== current.name)
         throw new AppError(
@@ -413,16 +429,14 @@ export function createClusterDatabaseOperations(
   };
   return {
     async listClusterDatabases(ctx, id) {
-      await project(ctx, id);
-      return (await repos.clusterDatabase.list(ctx.organizationId, id)).map(presentClusterDatabase);
+      return listDatabases(ctx, id);
     },
     async listClusterDatabaseImports(ctx, id) {
       await project(ctx, id);
       return listDatabaseImports(ctx, id);
     },
     async getClusterDatabase(ctx, id, input) {
-      await project(ctx, id);
-      let row = await repos.clusterDatabase.get(ctx.organizationId, id, input.databaseId);
+      let row = await database(ctx, id, input.databaseId);
       if (input.observe && (row.status === "ready" || row.status === "retained")) {
         const connection = await openClusterApi(ctx.organizationId, row.clusterId, row.runtimeId);
         try {
@@ -485,6 +499,7 @@ export function createClusterDatabaseOperations(
               409,
               "CLUSTER_TARGET_REQUIRED",
             );
+          if (!p.clusterId) await assertProjectClusterAccess(ctx.organizationId, clusterId);
           const existing = await repos.clusterDatabase.findByRequest(
             ctx.organizationId,
             id,
@@ -682,8 +697,7 @@ export function createClusterDatabaseOperations(
     removeClusterDatabase: (ctx, id, input) => change(ctx, id, input, "remove"),
     async connectClusterDatabase(ctx, id, input) {
       const result = await withLiveProjectRuntimeMutation(id, async () => {
-        await project(ctx, id);
-        const row = await repos.clusterDatabase.get(ctx.organizationId, id, input.databaseId);
+        const row = await database(ctx, id, input.databaseId);
         const value = input.envKey
           ? encrypt(clusterDatabaseUrl(row.id, row.config, decrypt(row.secretEncrypted)))
           : null;
@@ -730,10 +744,7 @@ export async function* clusterDatabaseEvents(
       resourceId: projectId,
       action: "read",
     });
-    await project(ctx, projectId);
-    return (await repos.clusterDatabase.list(ctx.organizationId, projectId)).map(
-      presentClusterDatabase,
-    );
+    return listDatabases(ctx, projectId);
   };
   await load();
   yield* durableRunEvents({

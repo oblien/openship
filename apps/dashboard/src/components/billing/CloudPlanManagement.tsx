@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonList } from "@/components/ui/Skeleton";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -31,6 +32,7 @@ import {
   subscriptionNeedsPayment,
 } from "@/lib/billing-presentation";
 import { cloudSpaceHref, type CloudPlanTab } from "@/lib/cloud-spaces";
+import { NamespaceDashboardLink } from "@/components/servers/NamespaceDashboardLink";
 import { CloudPlanPicker } from "./CloudPlanPicker";
 
 type PlanProps = {
@@ -120,6 +122,9 @@ function PlanContent({
     <div className="space-y-5">
       {header(
         state?.plan?.name ?? (server.planTierId === "free" ? pendingPurchase?.name : undefined),
+      )}
+      {state?.capabilities?.namespaceDashboard && (
+        <NamespaceDashboardLink key={workspaceId} workspaceId={workspaceId} />
       )}
       <PlanDetailTabs
         value={tab}
@@ -216,9 +221,7 @@ function PlanContent({
                 <h2 className="text-base font-medium">{t.servers.resources.capacity}</h2>
                 {resources && <CapacitySummary resources={resources} />}
                 {billing.loading && (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {t.billing.workspaces.loading}
-                  </p>
+                  <SkeletonList label={t.billing.workspaces.loading} count={2} />
                 )}
               </section>
             )}
@@ -235,9 +238,7 @@ function PlanContent({
             {tab === "topups" && <BillingTopups state={state} />}
           </>
         ) : tab !== "overview" && tab !== "activity" && billing.loading ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t.billing.workspaces.loading}
-          </p>
+          <SkeletonList label={t.billing.workspaces.loading} count={2} />
         ) : null}
         {tab === "payment" && (
           <BillingPaymentsPanel

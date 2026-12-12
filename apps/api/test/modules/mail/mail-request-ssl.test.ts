@@ -54,15 +54,23 @@ describe("step 12 — issuance goes through platform.ssl", () => {
   test.each([false, true])("keeps the provider alive through delayed issuance (failure: %s)", async (fail) => {
     let finish!: () => void;
     const gate = new Promise<void>((resolve) => { finish = resolve; });
+    let started!: () => void;
+    const issuing = new Promise<void>((resolve) => { started = resolve; });
     mocks.provisionCert.mockImplementationOnce(async () => {
+      started();
       await gate;
       if (fail) throw new Error("issuance failed");
       return { domain: "mail.example.com", expiresAt: "2030-01-01T00:00:00.000Z", issuer: "R11", verified: true, reason: "issued" as const };
     });
     const pending = stepRequestSSL(fakeExecutor().executor, "example.com", () => {}, TARGET);
-    await vi.waitFor(() => expect(mocks.provisionCert).toHaveBeenCalledOnce());
-    expect(mocks.disposePlatform).not.toHaveBeenCalled();
-    finish();
+    try {
+      // Wait for the actual provider call, including cold module initialization.
+      await Promise.race([issuing, pending]);
+      expect(mocks.provisionCert).toHaveBeenCalledOnce();
+      expect(mocks.disposePlatform).not.toHaveBeenCalled();
+    } finally {
+      finish();
+    }
     expect((await pending).success).toBe(!fail);
     expect(mocks.disposePlatform).toHaveBeenCalledExactlyOnceWith({ ssl: { provisionCert: mocks.provisionCert, verifyCert: mocks.verifyCert } });
   });

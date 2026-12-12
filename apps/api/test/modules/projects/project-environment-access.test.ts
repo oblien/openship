@@ -6,6 +6,8 @@ import type { ExecutionContext } from "@repo/platform";
 vi.mock("@repo/platform/engine/lib/auth", () => ({ auth: {} }));
 
 const h = vi.hoisted(() => ({
+  authorize: vi.fn(),
+  account: vi.fn(),
   project: {
     findById: vi.fn(),
     listByOrganization: vi.fn(),
@@ -16,6 +18,10 @@ const h = vi.hoisted(() => ({
   projectGroup: { findById: vi.fn() },
   deployment: { findLatestByProject: vi.fn() },
   domain: { getPrimaryByProject: vi.fn() },
+}));
+vi.mock("@repo/platform/engine/lib/authorization", () => ({ authorization: { authorize: h.authorize } }));
+vi.mock("@repo/platform/engine/modules/deployments/managed-release", () => ({
+  requireManagedReleaseAccount: h.account,
 }));
 vi.mock("@repo/db", () => ({ repos: h, db: {}, schema: {}, getDriver: () => "postgres" }));
 vi.mock("@repo/platform/engine/modules/domains/project-route.service", () => ({
@@ -104,6 +110,27 @@ describe("project environment access", () => {
     expect(h.deployment.findLatestByProject).toHaveBeenCalledTimes(1);
     expect(h.deployment.findLatestByProject).toHaveBeenCalledWith("production");
     expect(h.domain.getPrimaryByProject).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["aws", "cloudflare"])("checks %s placement and connection before granting a sibling", async (provider) => {
+    const release = { kind: "static", credentialId: "owner-account", ...(provider === "aws" && { region: "us-east-1" }) };
+    const binding = { [provider + "Release"]: release };
+    h.project.findById.mockResolvedValue({ ...project("production"), ...binding });
+    const ctx = { userId: "caller", organizationId: "org", tokenScope: { tokenId: "writer" } } as ExecutionContext;
+    const create = () => createProjectEnvironment("production", ctx, {
+      environmentName: "Staging", environmentSlug: "staging",
+    });
+    h.authorize.mockRejectedValueOnce(new Error("fleet admin required"));
+    await expect(create()).rejects.toThrow("fleet admin required");
+    expect(h.authorize).toHaveBeenCalledWith({ ...ctx, scopeMode: "fixed" },
+      { resourceType: "server", resourceId: "*", action: "admin" });
+    expect(h.account).not.toHaveBeenCalled();
+    h.account.mockRejectedValueOnce(new Error("connection inactive"));
+    await expect(create()).rejects.toThrow("connection inactive");
+    expect(h.project.create).not.toHaveBeenCalled();
+    await create();
+    expect(h.account).toHaveBeenCalledWith("org", expect.objectContaining({ provider, ...release }));
+    expect(h.project.create).toHaveBeenCalledWith(expect.objectContaining(binding), ctx.tokenScope);
   });
 
   it("passes the creating credential into the atomic project-and-grant transaction", async () => {

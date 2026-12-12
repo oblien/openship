@@ -69,6 +69,7 @@ import { untrackedSiteFor } from "../../lib/edge-orphans.service";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import type { UntrackedEdgeSite } from "@repo/core";
 import { isCloudManagedHostname, publicEndpointHostname, resolveServicePublicEndpoints } from "../../lib/public-endpoints";
+import { diagnoseServerConnection } from "../../lib/server-execution";
 import { sshManager } from "../../lib/ssh-manager";
 import {
   resolveServerIdForProject,
@@ -86,7 +87,7 @@ import type { AdoptedCert, CloudInfraProvider, ManualCert } from "@repo/adapters
 // routes file mounts the HTTP route table as a side effect of importing a service.
 import {
   planRecords,
-  provisionRecords,
+  applyReviewedRecords,
   releaseRecords,
   type DnsPlanResult,
   type DnsProvisionResult,
@@ -179,6 +180,7 @@ export async function addDomain(
 ): Promise<AddDomainResult> {
   const project = await repos.project.findById(data.projectId);
   assertResourceInOrg(project, "Project", ctx.organizationId, data.projectId);
+  if (project.awsRelease || project.cloudflareRelease) throw new ValidationError("Manage custom domains through the hosting provider for this release.");
 
   // Reject obviously-bogus shapes before they ever reach the DB.
   const hostname = normalizeCustomHostname(data.hostname);
@@ -571,13 +573,21 @@ async function desiredDnsInputs(
   targetServerId?: string,
 ): Promise<{ hostname: string; inputs: DnsRecordInput[] }> {
   const { domain, project } = await getDomainWithAuth(domainId, ctx.organizationId);
+  return dnsInputsForRoute(project, domain, targetServerId);
+}
+
+export async function dnsInputsForRoute(
+  project: Project,
+  domain: Pick<Domain, "hostname" | "verificationToken" | "externalIngress">,
+  targetServerId?: string,
+) {
   const token = domain.verificationToken ?? generateToken(domain.hostname);
   const built = await buildRecords(
     domain.hostname,
     token,
     project,
     domain.externalIngress,
-    ctx.organizationId,
+    project.organizationId,
     false,
     targetServerId,
   );
@@ -599,9 +609,11 @@ export async function planDomainDns(
   ctx: RequestContext,
   domainId: string,
   targetServerId?: string,
+  credentialId?: string,
 ): Promise<DnsPlanResult> {
   const { hostname, inputs } = await desiredDnsInputs(ctx, domainId, targetServerId);
-  return planRecords(ctx.organizationId, hostname, inputs);
+  const scope = { domainId, userId: ctx.userId, serverId: targetServerId };
+  return planRecords(ctx.organizationId, hostname, inputs, scope, credentialId);
 }
 
 /**
@@ -616,7 +628,9 @@ export async function planDomainDns(
 export async function applyDomainDns(
   ctx: RequestContext,
   domainId: string,
+  planId: string,
   targetServerId?: string,
+  deploymentRoute?: { replacement?: string },
 ): Promise<DnsProvisionResult> {
   const { hostname, inputs } = await desiredDnsInputs(ctx, domainId, targetServerId);
   if (inputs.some((record) => record.append)) {
@@ -627,7 +641,14 @@ export async function applyDomainDns(
     });
     await requireOrganizationAdmin(ctx);
   }
-  return provisionRecords(ctx.organizationId, hostname, inputs);
+  return applyReviewedRecords(
+    ctx.organizationId,
+    hostname,
+    inputs,
+    { domainId, userId: ctx.userId, serverId: targetServerId },
+    planId,
+    deploymentRoute,
+  );
 }
 
 /**
@@ -1005,9 +1026,9 @@ async function checkDomain(
         .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; });
       if (server && !server.isLocal) {
         log(`Connecting to ${server.name || server.sshHost || "the server"}…`);
-        const reachable = await sshManager.probeReachable(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return false; });
+        const { reachable } = await diagnoseServerConnection(ctx.organizationId, server);
         if (!reachable) {
-          const message = `Can't reach ${server.sshHost || "the server"} over SSH — check it's online and reachable, then Verify again.`;
+          const message = `Can't reach ${server.sshHost || "the server"} — check that its connection is online, then Verify again.`;
           log(message);
           const attempts = await repos.domain.recordVerifyFailure(domainId, message);
           return {

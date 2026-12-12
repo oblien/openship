@@ -74,7 +74,6 @@ export default function AppearancePage() {
       setIsSaving(true);
       toast.promise(
         saveUserSettings({
-          ...data.settings,
           colorTheme: values.colorTheme as Theme,
         }),
         {

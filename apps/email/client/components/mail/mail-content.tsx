@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { defaultUserSettings } from '@zero/server/schemas';
 import { useTRPC } from '@/providers/query-provider';
 import { getBrowserTimezone } from '@/lib/timezones';
 import { renderSanitizedMailHtml } from '@/lib/mail-html';
@@ -38,13 +37,8 @@ export function MailContent({ id, html, senderEmail }: MailContentProps) {
 
   const { mutateAsync: trustSender } = useMutation({
     mutationFn: async () => {
-      const existingSettings = data?.settings ?? {
-        ...defaultUserSettings,
-        timezone: getBrowserTimezone(),
-      };
-
       const { success } = await saveUserSettings({
-        ...existingSettings,
+        ...(!data?.settings && { timezone: getBrowserTimezone() }),
         trustedSenders: data?.settings?.trustedSenders
           ? data.settings.trustedSenders.concat(senderEmail)
           : [senderEmail],

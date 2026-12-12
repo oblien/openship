@@ -470,6 +470,13 @@ describe("pickCanonicalDomainRow", () => {
 });
 
 describe("resolveProjectAccess", () => {
+  it("uses the active provider endpoint without creating a domain route", () => {
+    const providerUrl = "https://published.cloudfront.net";
+    expect(resolveProjectAccess({ target: "aws", providerUrl, rows: [], port: null })).toEqual({
+      url: providerUrl, host: "published.cloudfront.net", urls: [providerUrl], kind: "provider", isLocal: false,
+    });
+    expect(resolveProjectAccess({ target: "aws", providerUrl: "https://user@invalid.example", rows: [], port: 3000 }).url).toBeNull();
+  });
   it("keeps wildcard routes out of canonical access links and service URL substitutions", () => {
     const wildcard = row({ hostname: "*.example.com", verified: true, isPrimary: true });
     expect(pickCanonicalDomainRow([wildcard])).toBeNull();

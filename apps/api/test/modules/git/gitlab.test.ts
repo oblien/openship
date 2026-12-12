@@ -75,6 +75,11 @@ it("verifies and encrypts a GitLab connection and uses it only for its workspace
   };
   const grant = await adapter.resolveCloneCredentials(clone);
   expect(grant).toMatchObject({ token, tokenRepositories: [ref.name] });
+  const source = { ...clone, commit: "c".repeat(40), signal: new AbortController().signal };
+  expect(await adapter.buildCheckout!(source)).toEqual({
+    method: "git", url: clone.repoUrl, commit: source.commit, auth: { username: "oauth2", token },
+  });
+  await expect(adapter.buildCheckout!({ ...source, repoUrl: "https://other.example/widgets.git" })).rejects.toThrow("origin");
   const invocation = assembleGitClone({
     repoUrl: clone.repoUrl,
     gitToken: grant.token,
@@ -93,6 +98,19 @@ it("verifies and encrypts a GitLab connection and uses it only for its workspace
   const otherCtx = buildBackgroundContext({ ...other, label: "test" });
   expect(await adapter.listRepositories(otherCtx)).toBeNull();
   await expect(adapter.repository(otherCtx, ref).info()).rejects.toMatchObject({ statusCode: 404 });
+});
+
+it("checks out public GitLab projects on a remote builder without sending a credential", async () => {
+  const ctx = buildBackgroundContext({ ...(await seedOrg()), label: "test" });
+  const commit = "c".repeat(40);
+  vi.stubGlobal("fetch", vi.fn(async (url: URL, init: RequestInit) => {
+    expect(url.pathname).toBe("/api/v4/projects/acme%2Fplatform%2Fwidgets");
+    expect(new Headers(init.headers).has("Authorization")).toBe(false);
+    return Response.json({ ...repo, visibility: "public" });
+  }));
+  expect(await adapter.buildCheckout!({
+    ctx, projectId: "test", owner: ref.namespace, repo: ref.name, commit, signal: new AbortController().signal,
+  })).toEqual({ method: "git", url: repo.web_url + ".git", commit });
 });
 
 it("offers reconnection for a revoked token and preserves retryable provider errors", async () => {

@@ -1,0 +1,30 @@
+services:
+  wordpress:
+    image: wordpress:6-php8.3-apache
+    ports: ["127.0.0.1::80"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: mysql:3306
+      WORDPRESS_DB_USER: openship
+      WORDPRESS_DB_PASSWORD: sample
+      WORDPRESS_DB_NAME: openship
+    volumes: [uploads:/var/www/html/wp-content/uploads]
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: local-test-only
+      MYSQL_DATABASE: openship
+      MYSQL_USER: openship
+      MYSQL_PASSWORD: sample
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      # An empty volume requires two MySQL startups before TCP is available.
+      start_period: 10m
+      interval: 5s
+      retries: 36
+    volumes: [dbdata:/var/lib/mysql]
+volumes:
+  uploads:
+  dbdata:

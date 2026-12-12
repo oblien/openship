@@ -10,7 +10,10 @@ import { domainsApi } from "@/lib/api";
 import { usePlatform } from "@/context/PlatformContext";
 import { useModal } from "@/context/ModalContext";
 import { CustomSelect } from "@/components/ui/CustomSelect";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { RoutingCustomDomain } from "@/components/domains/RoutingCustomDomain";
+import { useOptionalDeployment } from "@/context/DeploymentContext";
 import DnsConfiguration from "@/app/(dashboard)/(deployment)/deploy/[slug]/components/DnsConfiguration";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { normalizeSubdomain, normalizeSubdomainInput } from "@/utils/subdomain";
@@ -47,6 +50,7 @@ export interface RoutingSettingsCardProps {
   /** Place the exposed-port field to the RIGHT of the domain input (label above)
    *  instead of on its own row below — saves height when there's horizontal room. */
   portInline?: boolean;
+  compactProviders?: boolean;
   /** Hide the Free/Custom segmented — the caller drives `domainType` from its
    *  own outer control (avoids a redundant nested toggle). */
   hideTypeToggle?: boolean;
@@ -94,6 +98,7 @@ export function RoutingSettingsCard({
   saveMode = "change",
   actionSlot,
   portInline = false,
+  compactProviders = false,
   hideTypeToggle = false,
   stripWww = false,
   redirect,
@@ -102,7 +107,8 @@ export function RoutingSettingsCard({
   const { t } = useI18n();
   const w = t.widgets.routing.settingsCard;
   const portListId = useId();
-  const { showModal } = useModal();
+  const deployment = useOptionalDeployment();
+  const { showModal, hideModal } = useModal();
   const [dnsRecords, setDnsRecords] = useState<DomainDnsRecord[]>([]);
   const [dnsMode, setDnsMode] = useState<"cloud" | "selfhosted" | "external">("cloud");
   const [loadingRecords, setLoadingRecords] = useState(false);
@@ -208,7 +214,16 @@ export function RoutingSettingsCard({
   // Clean a typed `www.` off the PRIMARY hostname (apex input only) — see stripWww.
   const cleanCustomHost = (value: string) => {
     const lowered = value.toLowerCase();
-    return stripWww ? lowered.replace(/^www\./, "") : lowered;
+    return stripWww && !deployment?.config.routingDnsConnections?.[lowered] ? lowered.replace(/^www\./, "") : lowered;
+  };
+
+  const dnsSelection = deployment?.config.routingDnsConnections?.[customDomain];
+  const clearDnsSelection = () => {
+    const selected = deployment?.config.routingDnsConnections;
+    if (!selected?.[customDomain]) return;
+    const next = { ...selected };
+    delete next[customDomain];
+    deployment?.updateConfig({ routingDnsConnections: next });
   };
 
   const commitCustomDomain = () => {
@@ -415,50 +430,49 @@ export function RoutingSettingsCard({
             </div>
           ) : (
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <div className="min-w-0 flex-1 flex items-center gap-2">
-                  <Input
-                    dir="ltr"
-                    variant="filled"
-                    value={saveMode === "explicit" ? draftCustomDomain : customDomain}
-                    onChange={(event) => {
-                      const next = event.target.value.toLowerCase();
-                      if (saveMode === "explicit") {
-                        setDraftCustomDomain(next);
-                      } else {
-                        void onCustomDomainChange(next);
-                      }
-                    }}
-                    onBlur={handleCustomDomainBlur}
-                    aria-label={t.projectSettings.domains.add.domainName}
-                    placeholder="app.example.com"
-                    className="min-w-0 flex-1"
-                  />
-                {saveMode === "explicit" && draftCustomDomain !== customDomain && (
-                  <button
-                    type="button"
-                    onClick={commitCustomDomain}
-                    disabled={disabled}
-                    className="px-3 py-2 rounded-xl text-[12px] font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
-                  >
-                    {w.save}
-                  </button>
-                )}
-                </div>
-                {portInline && portInlineField}
-                {actionsInline && actionSlot}
-              </div>
-
-              {/* DNS hint — shown ONLY once records actually resolve. The
-                  "checking…" loading state was dropped: it flashed on every
-                  keystroke and jittered the card height. DNS isn't required up
-                  front (verified later at preflight / in domain settings). */}
+              <RoutingCustomDomain
+                compact={compactProviders}
+                hostname={saveMode === "explicit" ? draftCustomDomain : customDomain}
+                selectedId={typeof dnsSelection === "string" ? dnsSelection : dnsSelection?.credentialId}
+                replacement={typeof dnsSelection === "object" ? dnsSelection.replacement : undefined}
+                recordType={dnsMode === "cloud" ? "CNAME" : "A"}
+                autoConfigure={!!deployment}
+                onManual={clearDnsSelection}
+                disabled={disabled}
+                onBlur={handleCustomDomainBlur}
+                onHostnameChange={value => {
+                  const next = value.toLowerCase();
+                  clearDnsSelection();
+                  if (saveMode === "explicit") setDraftCustomDomain(next);
+                  else void onCustomDomainChange(next);
+                }}
+                onChoose={(hostname, credentialId, replacement) => {
+                  setDraftCustomDomain(hostname);
+                  void onCustomDomainChange(hostname);
+                  if (deployment) {
+                    const next = { ...deployment.config.routingDnsConnections };
+                    delete next[customDomain];
+                    next[hostname] = replacement ? { credentialId, replacement } : credentialId;
+                    deployment.updateConfig({ routingDnsConnections: next });
+                  }
+                }}
+                actions={<>
+                  {saveMode === "explicit" && draftCustomDomain !== customDomain && (
+                    <button type="button" onClick={commitCustomDomain} disabled={disabled}
+                      className="px-3 py-2 rounded-xl text-xs font-medium bg-primary text-primary-foreground">
+                      {w.save}
+                    </button>
+                  )}
+                  {portInline && portInlineField}
+                  {actionsInline && actionSlot}
+                </>}
+              />
               {(saveMode === "explicit" ? draftCustomDomain : customDomain).trim().startsWith("*.") && (
                 <p className="text-sm leading-relaxed text-muted-foreground">{dnsMode === "selfhosted"
                   ? t.projectSettings.domains.wildcard.notice
                   : t.projectSettings.domains.wildcard.scope}</p>
               )}
-              {hasRecords && (
+              {hasRecords && !deployment?.config.routingDnsConnections?.[customDomain] && (
                 <div className="rounded-xl bg-card overflow-hidden">
                   <div className="flex items-center gap-2 px-3 py-2">
                     <UiIcon name="server" className="size-3 text-muted-foreground shrink-0" />

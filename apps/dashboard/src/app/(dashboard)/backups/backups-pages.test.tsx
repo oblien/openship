@@ -3,7 +3,7 @@ import { errorReporter } from "@repo/core/diagnostics";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { I18nProvider } from "@/components/i18n-provider";
+import { I18nProvider, interpolate } from "@/components/i18n-provider";
 import { baseDictionary } from "@/i18n";
 import { ApiError, type BackupDestinationSummary } from "@/lib/api";
 import type { BackupDestinationRun } from "@repo/contracts";
@@ -18,12 +18,25 @@ const mocks = vi.hoisted(() => ({
   getRun: vi.fn(),
   toast: vi.fn(),
   params: vi.fn(),
+  search: vi.fn(),
+  replace: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ useParams: mocks.params }));
+vi.mock("next/navigation", () => ({
+  useParams: mocks.params,
+  useSearchParams: mocks.search,
+  useRouter: () => ({ replace: mocks.replace }),
+}));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: mocks.toast }) }));
 vi.mock("@/components/backup/CreateDestinationModal", () => ({
-  CreateDestinationModal: ({ isOpen }: { isOpen: boolean }) =>
-    isOpen ? <div role="dialog" aria-label="Add backup destination" /> : null,
+  CreateDestinationModal: ({ isOpen, initialManaged, onClose }: {
+    isOpen: boolean;
+    initialManaged?: BackupDestinationSummary["managed"];
+    onClose: () => void;
+  }) => isOpen ? (
+    <div role="dialog" aria-label="Add backup destination" data-account={initialManaged?.credentialId}>
+      <button onClick={onClose}>Dismiss</button>
+    </div>
+  ) : null,
 }));
 vi.mock("@/components/backup/BackupRunCard", () => ({
   BackupRunCard: ({ runId }: { runId: string }) => <div data-run={runId} />,
@@ -114,6 +127,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  mocks.search.mockReturnValue(new URLSearchParams());
   id = "storage";
   mocks.params.mockImplementation(() => ({ id }));
   destination = {
@@ -350,4 +364,27 @@ it("never mistakes legacy attempt totals for saved backups", async () => {
   await render();
   expect(stat(m.summaryBackups)).toBe("—");
   expect(host.textContent).toContain(`8 ${m.statsRuns}`);
+});
+
+
+it("opens the requested managed connection and clears the handoff on dismissal", async () => {
+  mocks.search.mockReturnValue(new URLSearchParams("provider=cloudflare&credentialId=cf-prod&from=providers"));
+  await render();
+  expect(host.querySelector('[role="dialog"]')?.getAttribute("data-account")).toBe("cf-prod");
+  await click("Dismiss");
+  expect(mocks.replace).toHaveBeenCalledWith("/backups?from=providers", { scroll: false });
+});
+
+it("shows the backing service and retained bucket before removing a managed destination", async () => {
+  destination = {
+    ...destination,
+    kind: "s3_compatible",
+    bucket: "app-archives",
+    managed: { provider: "cloudflare", credentialId: "cf-prod" },
+  };
+  await render();
+  expect(host.textContent).toContain("Cloudflare R2");
+  await click(`${b.destinations.manage} · ${destination.name}`);
+  await click(m.deleteAction);
+  expect(document.body.textContent).toContain(interpolate(m.bucketRetained, { bucket: "app-archives" }));
 });

@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { createHash } from "node:crypto";
 import {
@@ -22,7 +23,6 @@ import { createProvisionLock } from "../../lib/provision-lock";
 import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { inspectHostIssuedIdentity } from "../../lib/host-port-target";
 import {
-  assertClusterManagementAvailable,
   authorizeMember,
   onServer,
   eachMember,
@@ -429,7 +429,7 @@ export const networkPreparationCollection = {
     return presentNetworkPreparation(result.preparation);
   },
   async getManagedNetworkPreparation(ctx, input) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     return presentNetworkPreparation(
       await repos.networkPreparation.get(ctx.organizationId, input.preparationId),
     );
@@ -449,7 +449,7 @@ export const networkPreparationCollection = {
     return presentNetworkPreparation(result.preparation!);
   },
   async listManagedNetworkPreparations(ctx) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     return repos.networkPreparation.list(ctx.organizationId);
   },
 } satisfies Pick<

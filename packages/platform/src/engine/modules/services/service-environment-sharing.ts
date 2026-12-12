@@ -76,7 +76,7 @@ export async function reviewSharedServiceEnvironment(
   const snapshot = await repos.project.environmentSnapshot(projectId, input.environment);
   const current = snapshot.services.find((service) => service.id === serviceId);
   if (!current) sharedEnvironmentChanged();
-  const projectRows = snapshot.vars.filter((row) => !row.serviceId);
+  const projectRows = snapshot.vars.filter((row) => !row.serviceId && row.phase !== "build");
   const project = Object.fromEntries(projectRows.map((row) => [row.key, decrypt(row.value)]));
   const layers = snapshot.services.map((service) => ({
     service,

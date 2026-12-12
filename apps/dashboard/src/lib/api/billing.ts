@@ -1,3 +1,4 @@
+import { ProviderBillingPaths, type ProviderBillingReport } from "@repo/contracts";
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 import type { PlanTierId, CreditPackDefinition, CustomServerResources } from "@repo/core";
@@ -40,7 +41,7 @@ export interface BillingState {
   plan?: ApiPlan | null;
   subscription?: BillingSubscription | null;
   complimentary?: BillingStateContract["complimentary"];
-  capabilities?: { portal: boolean; cancellation: boolean; resumption?: boolean; subscriptionChange: boolean };
+  capabilities?: { namespaceDashboard?: boolean; portal: boolean; cancellation: boolean; resumption?: boolean; subscriptionChange: boolean };
   /** Included milli-credits: zero without a plan; null for unknown or custom allowances. */
   monthlyCreditLimit: number | null;
   /** Display-only: out of credits (Oblien is the real enforcer). */
@@ -177,7 +178,15 @@ interface Envelope<T> {
 /*  Client                                                            */
 /* ------------------------------------------------------------------ */
 
+type NamespaceLink = { workspaces: Array<{ id: string; name: string }> } | { url: string; workspaceId: string; organizationId: string };
+
 export const billingApi = {
+  listProviderBilling: (month: string) => api.get<{ data: ProviderBillingReport[] }>(
+    "billing" + ProviderBillingPaths.listProviderBilling + "?" + new URLSearchParams({ month, scopes: "all" })),
+  importProviderBilling: (credentialId: string, month: string) => api.post<{ data: ProviderBillingReport }>(
+    "billing" + ProviderBillingPaths.importProviderBilling, { credentialId, month }),
+  namespaceLink: async (input: { workspaceId?: string }): Promise<NamespaceLink> =>
+    (await api.post<Envelope<NamespaceLink>>(endpoints.billing.namespaceLink, input)).data,
   getActionsBudget: async (): Promise<ActionBudget> =>
     (await api.get<Envelope<ActionBudget>>(endpoints.billing.actions)).data,
   getActionsPurchase: async (purchaseId: string): Promise<ActionCreditPurchase> =>

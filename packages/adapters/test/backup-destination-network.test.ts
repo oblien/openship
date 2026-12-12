@@ -60,6 +60,52 @@ describe("backup destination network boundary", () => {
     expect(target.hit).not.toHaveBeenCalled();
   });
 
+  it("signs the complete managed probe with a temporary session without stored keys", async () => {
+    const requests: { method?: string; path?: string; session?: string }[] = [];
+    const server = createServer((req, res) => {
+      requests.push({ method: req.method, path: req.url?.split("?")[0], session: req.headers["x-amz-security-token"] as string });
+      req.resume();
+      res.writeHead(200);
+      res.end(req.method === "GET" ? "ok" : "");
+    });
+    servers.push(server);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const destination = resolveDestination({
+      ...row(endpoint, false),
+      accessKeyIdEnc: null,
+      secretAccessKeyEnc: null,
+      s3Credentials: async () => ({
+        accessKeyId: "temporary", secretAccessKey: "secret", sessionToken: "ephemeral",
+        expiration: new Date(Date.now() + 3600_000),
+      }),
+    });
+    expect(await destination.preflight()).toEqual({ ok: true });
+    expect(requests.map(item => item.method)).toEqual(["PUT", "GET", "DELETE"]);
+    expect(requests.every(item => item.session === "ephemeral")).toBe(true);
+    expect(requests[0].path).toMatch(/^\/test\/\.openship-probe-/);
+    expect(new Set(requests.map(item => item.path)).size).toBe(1);
+  });
+
+  it("aborts an oversized, unfinished probe response and still removes the test object", async () => {
+    const methods: string[] = [];
+    const server = createServer((req, res) => {
+      methods.push(req.method!);
+      req.resume();
+      res.writeHead(200);
+      if (req.method === "GET") res.write("ok plus an unbounded response");
+      else res.end();
+    });
+    servers.push(server);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const destination = resolveDestination(row(url, false));
+    await expect(destination.preflight()).resolves.toMatchObject({ ok: false, reason: expect.stringContaining("invalid backup probe") });
+    expect(methods).toEqual(["PUT", "GET", "DELETE"]);
+  });
+
   it("keeps private object storage working for self-hosted operators", async () => {
     const target = await endpoint();
     await resolveDestination(row(target.url, false)).head("manifest.json");

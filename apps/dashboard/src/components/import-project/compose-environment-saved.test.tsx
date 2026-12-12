@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/components/i18n-provider";
 import { DEFAULT_CONFIG, type DeploymentConfig } from "@/context/deployment/types";
 import { baseDictionary } from "@/i18n";
-import ComposeServices from "./ComposeServices";
+import { ComposeEnvironment } from "./ComposeEnvironment";
 import { serviceEnvironmentChanges } from "@/lib/service-environment-editor";
 
 const TestDeployment = createContext<any>(null);
@@ -59,13 +59,13 @@ function Harness() {
   h.config = config;
   h.value = {
     config,
-    updateConfig: (patch: Partial<DeploymentConfig>) =>
-      setConfig((before) => ({ ...before, ...patch })),
+    updateConfig: (patch: Partial<DeploymentConfig> | ((current: DeploymentConfig) => Partial<DeploymentConfig>)) =>
+      setConfig((before) => ({ ...before, ...(typeof patch === "function" ? patch(before) : patch) })),
   };
   return (
     <TestDeployment.Provider value={h.value}>
       <I18nProvider>
-        <ComposeServices />
+        <ComposeEnvironment />
       </I18nProvider>
     </TestDeployment.Provider>
   );

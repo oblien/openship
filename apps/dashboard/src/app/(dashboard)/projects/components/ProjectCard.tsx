@@ -14,49 +14,21 @@ import { useModal } from "@/context/ModalContext";
 import { useToast } from "@/context/ToastContext";
 import { projectsApi, getApiErrorMessage } from "@/lib/api";
 import { timeAgo } from "@/lib/time";
-import type { Dictionary } from "@/i18n";
-
-/* ── Helpers ──────────────────────────────────────────────────────── */
-
-/* Exported for ProjectGridCard: the tile view shows the same hosting label as this
-   row, so both read it from here instead of deriving their own (which is how the
-   two views would drift). Relative time moved to `@/lib/time` once the Health tab
-   and the issue feed needed it too. */
-
-export function getHostingLabel(
-  deployTarget: string | null | undefined,
-  serverName: string | null | undefined,
-  t: Dictionary,
-): { icon: React.ReactNode; label: string } | null {
-  if (!deployTarget) return null;
-  if (deployTarget === "cloud")
-    return { icon: <UiIcon name="cloud" className="size-3.5 shrink-0" />, label: t.projects.hosting.cloud };
-  if (deployTarget === "server")
-    return {
-      icon: <UiIcon name="server" className="size-3.5 shrink-0" />,
-      label: serverName || t.projects.hosting.server,
-    };
-  if (deployTarget === "local")
-    return { icon: <UiIcon name="hard-drive" className="size-3.5 shrink-0" />, label: t.projects.hosting.local };
-  return null;
-}
+import { getHostingLabel } from "./project-hosting";
 
 /* ── Component ────────────────────────────────────────────────────── */
 
 interface Props {
-  /** `primaryDomain` — the project's PRIMARY persisted route — is enriched onto
-   *  every row by the projects list and `/info`, but isn't declared on `Project`
-   *  (constants/mock) yet, so it's spelled out here rather than cast away. */
-  project: Project & { primaryDomain?: string | null };
-  /** Show an "update available" badge (fed by the update scan). Off by default
-   *  so the Projects page is unaffected. */
+  project: Project;
+  iconTone?: "neutral" | "tinted";
+  /** Show an "update available" badge from the update scan. */
   updateAvailable?: boolean;
   /** Called after a draft app is deleted from its card menu, so the list can
    *  refresh. Only wired on the Apps page. */
   onChanged?: () => void;
 }
 
-const ProjectCard: React.FC<Props> = ({ project, updateAvailable, onChanged }) => {
+const ProjectCard: React.FC<Props> = ({ project, iconTone = "tinted", updateAvailable, onChanged }) => {
   const { t } = useI18n();
   const { showModal, hideModal } = useModal();
   const { showToast } = useToast();
@@ -71,8 +43,8 @@ const ProjectCard: React.FC<Props> = ({ project, updateAvailable, onChanged }) =
   const hasMultipleServices =
     project.hasMultipleServices === true || Number(project.serviceCount ?? 0) > 1;
 
-  const hosting = getHostingLabel(project.deployTarget, project.serverName, t);
-  const appTemplateId = (project as { appTemplateId?: string }).appTemplateId;
+  const hosting = getHostingLabel(project, t);
+  const appTemplateId = project.appTemplateId;
   // A not-yet-deployed app reopens the install wizard (adopting its draft);
   // a deployed app opens as a normal project.
   const isDraftApp = !!project.isApp && status === "draft" && !!appTemplateId;
@@ -111,13 +83,13 @@ const ProjectCard: React.FC<Props> = ({ project, updateAvailable, onChanged }) =
           (lifted with z-10), which stays independently clickable. */}
       <Link href={clickTarget} aria-label={project.name} className="absolute inset-0 z-0" />
 
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-3.5 @xl/project-row:flex @xl/project-row:gap-4 @xl/project-row:px-5">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3.5 @xl/project-row:flex @xl/project-row:gap-4 @xl/project-row:px-5">
         <div className="w-10 h-10 rounded-xl bg-muted/60 flex items-center justify-center shrink-0 group-hover:bg-muted transition-colors overflow-hidden">
-          <ProjectIcon project={project} appTemplateId={appTemplateId} />
+          <ProjectIcon project={project} appTemplateId={appTemplateId} fallbackSeed={iconTone === "tinted" ? project.id : undefined} />
         </div>
 
         {/* Name + domain */}
-        <div className="min-w-0 text-start @xl/project-row:w-44 @xl/project-row:flex-none @3xl/project-row:w-56">
+        <div className="col-span-2 min-w-0 text-start @xl/project-row:w-44 @xl/project-row:flex-none @3xl/project-row:w-56">
           <div className="flex min-w-0 items-center gap-1.5">
             <p className="min-w-0 truncate text-sm font-medium text-foreground" title={project.name}>{project.name}</p>
             {project.activeVersion != null && (
@@ -141,9 +113,9 @@ const ProjectCard: React.FC<Props> = ({ project, updateAvailable, onChanged }) =
 
         {/* Keep metadata on one line; reveal secondary fields when the row itself
             has room, including when the Projects sidebar narrows a desktop list. */}
-        <div className="hidden min-w-0 flex-1 items-center gap-3 whitespace-nowrap @xl/project-row:flex">
+        <div className="col-span-2 flex min-w-0 flex-1 items-center gap-3 whitespace-nowrap">
           {/* Stack */}
-          <span className="inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1.5 px-2 py-0.5 rounded-md bg-secondary text-xs th-text-body" title={fw.name}>
+          <span className="hidden min-w-0 max-w-[40%] shrink-0 items-center gap-1.5 px-2 py-0.5 rounded-md bg-secondary text-xs th-text-body @xl/project-row:inline-flex" title={fw.name}>
             <span className="truncate">{fw.name}</span>
           </span>
 
@@ -156,10 +128,10 @@ const ProjectCard: React.FC<Props> = ({ project, updateAvailable, onChanged }) =
 
           {/* Hosting target */}
           {hosting && (
-            <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={hosting.label}>
+            <div className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={hosting.label}>
               {hosting.icon}
               <span className="truncate">{hosting.label}</span>
-            </span>
+            </div>
           )}
 
           {/* Source */}
@@ -195,7 +167,7 @@ const ProjectCard: React.FC<Props> = ({ project, updateAvailable, onChanged }) =
         </div>
 
         {/* Right side */}
-        <div className="col-start-2 flex min-w-0 max-w-full items-center gap-3 whitespace-nowrap @xl/project-row:shrink-0">
+        <div className="flex min-w-0 max-w-full items-center gap-3 whitespace-nowrap @xl/project-row:shrink-0">
           {/* Time */}
           <span className="hidden text-xs text-muted-foreground @4xl/project-row:block">
             {timeAgo(project.updatedAt || project.createdAt, t)}

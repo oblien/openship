@@ -1,25 +1,25 @@
 "use client";
-import { gitRepositoryLink } from "@repo/core";
+import { gitRepositoryLink, isProviderManagedRelease } from "@repo/core";
 import { useGit } from "@/context/GitContext";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React, { useCallback } from "react";
-import { useI18n, interpolate } from "@/components/i18n-provider";
+import { useI18n } from "@/components/i18n-provider";
 import { RepositoryBranchSelect } from "@/components/github/RepositoryBranchSelect";
 import DropdownMenu from "@/components/ui/DropdownMenu";
 import { Button } from "@/components/ui/button";
-import DomainSettings from "./DomainSettings";
-import { MonorepoDomains } from "@/components/import-project/MonorepoDomains";
 import BuildSummary from "./BuildSummary";
+import type { SetupStep } from "./DeploymentSetup";
+import { SetupSidebar, SourceCard } from "./SetupLayout";
+import { SkeletonBlock, SkeletonRegion } from "@/components/ui/Skeleton";
 import type { ServerSelection } from "@/components/shared/ServerSelector";
 import { DeployButton } from "./DeployButton";
 import { LocalDeployComingSoonModal } from "@/components/LocalDeployComingSoonModal";
 import { useLocalDeployGate } from "@/hooks/useLocalDeployGate";
 import DnsRecordsModal from "@/components/domains/DnsRecordsModal";
 import { useCloneStrategyGate } from "./CloneStrategyNudge";
-import { serviceDisplayHost } from "@/utils/route-display";
 import { useDeployment } from "@/context/DeploymentContext";
 import {
   publicEndpointsNeedCloud,
@@ -34,132 +34,23 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
 import { projectsApi, getApiErrorMessage } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
-import { attachDeploymentDomainIds, deploymentDnsTargets } from "@/lib/deployment-dns";
-
-// ─── Deploy checklist for compose ────────────────────────────────────────────
-
-const ComposeChecklist: React.FC = () => {
-  const { config } = useDeployment();
-  const { t } = useI18n();
-  const { baseDomain } = usePlatform();
-  const services = config.services || [];
-  if (services.length === 0) return null;
-
-  const exposedServices = services.filter((s) => s.exposed);
-  // Only services that HAVE a route belong in a list of domains. This used to
-  // print `<service-name>.<baseDomain>` for a service with no chosen subdomain —
-  // a host the deploy never creates. Port-only services are still counted in the
-  // "exposed" checklist row above; they just aren't domains.
-  const routedServices = exposedServices
-    .map((svc) => ({
-      svc,
-      host: serviceDisplayHost(svc, { projectLabel: config.projectName ?? "", baseDomain }),
-    }))
-    .filter((entry): entry is { svc: typeof entry.svc; host: string } => !!entry.host);
-  const exposableServices = services.filter((s) => s.ports.length > 0);
-  const envConfigured = services.filter(
-    (s) => Object.keys(s.environment).length > 0,
-  ).length;
-  const totalEnvVars = services.reduce(
-    (acc, s) => acc + Object.keys(s.environment).length,
-    0,
-  );
-  const buildServices = services.filter((s) => s.build);
-
-  const checks = [
-    {
-      label: t.deploy.checklist.servicesDetected,
-      value: interpolate(t.deploy.checklist.servicesCount, { count: String(services.length) }),
-      ok: services.length > 0,
-      icon: "layers" as const,
-    },
-    {
-      label: t.deploy.checklist.publicDomains,
-      value: exposedServices.length > 0
-        ? interpolate(t.deploy.checklist.exposedOf, { exposed: String(exposedServices.length), exposable: String(exposableServices.length) })
-        : interpolate(t.deploy.checklist.canBeExposed, { count: String(exposableServices.length) }),
-      ok: exposedServices.length > 0,
-      warn: exposedServices.length === 0 && exposableServices.length > 0,
-      icon: "globe" as const,
-    },
-    ...(buildServices.length > 0
-      ? [{
-          label: t.deploy.checklist.buildServices,
-          value: interpolate(t.deploy.checklist.toBuild, { count: String(buildServices.length) }),
-          ok: true,
-          icon: "layers" as const,
-        }]
-      : []),
-    {
-      label: t.deploy.checklist.environment,
-      value: totalEnvVars > 0
-        ? interpolate(t.deploy.checklist.varsAcross, { vars: String(totalEnvVars), services: String(envConfigured) })
-        : t.deploy.checklist.noEnvVars,
-      ok: totalEnvVars > 0,
-      icon: "key" as const,
-    },
-  ];
-
-  return (
-    <div className="bg-card rounded-xl border border-border/50 p-4 space-y-3">
-      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-        {t.deploy.checklist.title}
-      </p>
-      <div className="space-y-2">
-        {checks.map((check) => {
-          const Icon = check.icon;
-          return (
-            <div key={check.label} className="flex items-start gap-2.5">
-              <div className={`mt-0.5 p-1 rounded-md ${
-                check.ok
-                  ? "bg-success-bg text-success"
-                  : (check as any).warn
-                    ? "bg-warning-bg text-warning"
-                    : "bg-muted/50 text-muted-foreground/50"
-              }`}>
-                {check.ok ? (
-                  <UiIcon name="check" className="size-3" />
-                ) : (check as any).warn ? (
-                  <UiIcon name="alert-circle" className="size-3" />
-                ) : (
-                  <UiIcon name={Icon} className="size-3" />
-                )}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-foreground leading-tight">
-                  {check.label}
-                </p>
-                <p className="text-xs text-muted-foreground leading-snug">
-                  {check.value}
-                </p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Exposed domains quick list */}
-      {routedServices.length > 0 && (
-        <div className="pt-2 border-t border-border/30 space-y-1.5">
-          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-            {t.deploy.checklist.domains}
-          </p>
-          {routedServices.map(({ svc, host }) => (
-            <div key={svc.name} className="flex items-center gap-2">
-              <UiIcon name="globe" className="size-3 text-primary" />
-              <span className="text-sm text-primary font-medium truncate">{host}</span>
-              <span className="text-xs text-muted-foreground ms-auto">{svc.name}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
+import { selectedDeploymentDns, attachDeploymentDomainIds, deploymentDnsTargets } from "@/lib/deployment-dns";
 
 // ─── Sidebar ─────────────────────────────────────────────────────────────────
 
-const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerSelection }> = ({ destinationReady, reviewDestination }) => {
+interface SidebarProps {
+  destinationReady: boolean;
+  reviewDestination?: ServerSelection;
+  step?: SetupStep;
+  sidebarHeader?: React.ReactNode;
+  onReviewServices?: () => void;
+  navigation?: React.ReactNode;
+  approval?: React.ReactNode;
+}
+
+const Sidebar: React.FC<SidebarProps> = ({
+  destinationReady, reviewDestination, step, sidebarHeader, navigation, approval, onReviewServices,
+}) => {
   const { config, state, updateConfig, startDeployment, rescanWithBranch, isRescanning } =
     useDeployment();
   const { t } = useI18n();
@@ -171,6 +62,7 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
   const { showToast } = useToast();
   const router = useRouter();
   const isServices = usesServiceDeployment(config);
+  const showFinish = !step || step === "review";
   const [branchError, setBranchError] = React.useState<string | null>(null);
   const handleBranchChange = useCallback(
     async (branch: string) => {
@@ -245,6 +137,15 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
         deploymentDnsTargets(config, projectInfo?.data?.project), domainRows,
       );
     }
+    if (config.routingDnsConnections) {
+      const managed = new Set(selectedDeploymentDns(config).map(route => route.hostname));
+      dnsTargets = dnsTargets.flatMap(target => {
+        if (!target.includeWww) return managed.has(target.hostname) ? [] : [target];
+        const www = `www.${target.hostname}`;
+        if (managed.has(target.hostname)) return managed.has(www) ? [] : [{ hostname: www, includeWww: false }];
+        return [{ ...target, includeWww: !managed.has(www) }];
+      });
+    }
     if (dnsTargets.length > 0) {
       let modalId = "";
       modalId = showModal({
@@ -276,7 +177,7 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
     // redeployable, so nobody is stranded mid-work. Building locally is
     // untouched; only the deploy destination is gated.
     if (
-      !config.projectId &&
+      !isProviderManagedRelease(config) && !config.projectId &&
       localDeployGate.blocks({ deployTarget: config.deployTarget, serverId: config.serverId })
     ) {
       let modalId = "";
@@ -330,7 +231,7 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
       !isServices &&
       (!config.noPublicRoute ||
         (config.projectType === "monorepo" && config.serviceDeploymentMode !== "single")) &&
-      canConnectCloud &&
+      canConnectCloud && !isProviderManagedRelease(config) &&
       config.deployTarget !== "cloud" &&
       publicEndpointsNeedCloud(
         config.projectType === "monorepo" && config.serviceDeploymentMode !== "single"
@@ -344,11 +245,11 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
     }
 
     // Compose services with free managed domains require cloud
-    if (isServices && servicesNeedCloud(config.services)) {
+    if (isServices && !isProviderManagedRelease(config) && servicesNeedCloud(config.services)) {
       if (!(await requireCloud("managed-compose-domains", { domain: baseDomain }))) return;
     }
 
-    if (isServices && shouldWarnAboutUnreachableServices(config.services)) {
+    if (isServices && !isProviderManagedRelease(config) && shouldWarnAboutUnreachableServices(config.services)) {
       let modalId = "";
       modalId = showModal({
         customContent: (
@@ -373,7 +274,10 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
               <button
                 type="button"
                 className="rounded-lg border border-border bg-muted px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted/80"
-                onClick={() => hideModal(modalId)}
+                onClick={() => {
+                  hideModal(modalId);
+                  onReviewServices?.();
+                }}
               >
                 {t.deploy.sidebar.reviewServices}
               </button>
@@ -418,6 +322,7 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
     hideModal,
     isServices,
     localDeployGate,
+    onReviewServices,
     requireCloud,
     selfHosted,
     showModal,
@@ -458,20 +363,74 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
     router.push(`/projects/${config.projectId}/advanced`);
   };
 
+  const actionRow = (
+    <div className="flex items-center gap-2">
+      {navigation}
+      {showFinish && <div className="min-w-0 flex-1">
+        {isConfigMode ? (
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-w-0 flex-1 whitespace-normal"
+              onClick={handleCancel}
+              disabled={isSaving || isRescanning || !config.projectId}
+            >
+              {t.projectSettings.settingSection.cancel}
+            </Button>
+            <Button
+              type="button"
+              onClick={handleSave}
+              disabled={isSaving || isRescanning || !destinationReady}
+              className="min-w-0 flex-1 whitespace-normal"
+            >
+              {isSaving ? (
+                <>
+                  <UiIcon name="spinner" className="size-4 animate-spin" />
+                  {t.deploy.sidebar.saving}
+                </>
+              ) : (
+                <>
+                  <UiIcon name="check" className="size-4" />
+                  {t.deploy.sidebar.saveChanges}
+                </>
+              )}
+            </Button>
+          </div>
+        ) : (
+          <DeployButton
+            key={reviewDestination?.resourceKey}
+            review={reviewDestination}
+            destinationReady={destinationReady}
+            projectName={config.projectName || config.repo}
+            branch={!config.isApp && !config.localPath && !config.uploadSessionId ? config.branch : undefined}
+            onDeploy={handleDeploy}
+            deploying={state.isDeploying}
+            disabled={
+              state.isDeploying ||
+              isRescanning ||
+              (config.projectType === "monorepo" &&
+                config.serviceDeploymentMode !== "single" &&
+                !config.monorepoApps?.some((app) => app.enabled))
+            }
+          />
+        )}
+      </div>}
+    </div>
+  );
+
+  const actions = <>{actionRow}{showFinish && approval}</>;
+
   return (
-    <div className="lg:sticky lg:top-6 h-fit space-y-4">
+    <SetupSidebar>
+      {sidebarHeader}
+      {step && actions}
       {/* Repository Info */}
-      <div className="border border-border/50 rounded-xl bg-card overflow-hidden">
-        <div className="flex items-center gap-1.5 px-4 pt-3 pb-0">
-          <span className="w-2.5 h-2.5 rounded-full bg-foreground/15" />
-          <span className="w-2.5 h-2.5 rounded-full bg-foreground/10" />
-          <span className="w-2.5 h-2.5 rounded-full bg-foreground/[0.07]" />
-        </div>
-        <div className="p-4 pt-3">
+      <SourceCard hidden={!!config.savedImagesOnly || (!!step && step !== "configuration")}>
           <div className="flex items-center gap-3">
             <UiIcon name={icon} className="size-4 text-muted-foreground shrink-0" />
             <div className="flex-1 min-w-0">
-              {config.owner && config.owner !== "local" && config.repo ? (
+              {config.owner && config.owner !== "local" && config.repo && !config.isApp && !config.uploadSessionId ? (
                 <a
                   href={gitRepositoryLink(definition.id, config.owner, config.repo)}
                   target="_blank"
@@ -488,7 +447,7 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
                 </p>
               )}
             </div>
-            {cloneCommand && config.owner && config.owner !== "local" && config.repo && (
+            {cloneCommand && config.owner && config.owner !== "local" && config.repo && !config.isApp && !config.uploadSessionId && (
               <DropdownMenu
                 align="right"
                 triggerClassName="p-1.5 -me-1 rounded-lg text-muted-foreground hover:bg-muted transition-colors"
@@ -526,13 +485,9 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
                   : undefined}
               />
               {isRescanning && (
-                <p
-                  role="status"
-                  className="flex items-center gap-2 mt-2 text-sm text-muted-foreground"
-                >
-                  <UiIcon name="spinner" className="size-3.5 animate-spin" aria-hidden="true" />
-                  {t.importProject.buildSettings.composePath.scanning}
-                </p>
+                <SkeletonRegion label={t.importProject.buildSettings.composePath.scanning} className="mt-2">
+                  <SkeletonBlock className="h-4 w-32" />
+                </SkeletonRegion>
               )}
               {branchError && (
                 <p role="alert" className="mt-2 text-sm text-danger break-words">
@@ -547,92 +502,13 @@ const Sidebar: React.FC<{ destinationReady: boolean; reviewDestination?: ServerS
               {config.branch}
             </div>
           )}
-        </div>
-      </div>
+      </SourceCard>
 
-      {config.projectType === "monorepo" && config.serviceDeploymentMode !== "single" ? (
-        <MonorepoDomains />
-      ) : isServices ? (
-        <ComposeChecklist />
-      ) : (
-        <DomainSettings
-          serverId={config.serverId}
-          projectId={config.projectId}
-          projectName={config.projectName}
-          endpoints={config.publicEndpoints}
-          hasServer={config.options.hasServer}
-          runtimePort={config.options.productionPort}
-          setEndpoints={(publicEndpoints, nextRuntimePort) => updateConfig({
-            publicEndpoints,
-            ...(nextRuntimePort !== undefined
-              ? {
-                  options: {
-                    ...config.options,
-                    productionPort: nextRuntimePort,
-                  },
-                }
-              : {}),
-          })}
-          noPublicRoute={config.noPublicRoute ?? false}
-          setNoPublicRoute={(noPublicRoute) => updateConfig({ noPublicRoute })}
-        />
-      )}
-
-      {/* Finish: Save (edit mode) or Deploy (create/first-deploy). Editing
-          config from the project Runtime page SAVES without deploying — deploy
-          is the separate "Redeploy" action. */}
-      {isConfigMode ? (
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            className="min-w-0 flex-1 whitespace-normal"
-            onClick={handleCancel}
-            disabled={isSaving || isRescanning || !config.projectId}
-          >
-            {t.projectSettings.settingSection.cancel}
-          </Button>
-          <Button
-            type="button"
-            onClick={handleSave}
-            disabled={isSaving || isRescanning || !destinationReady}
-            className="min-w-0 flex-1 whitespace-normal"
-          >
-            {isSaving ? (
-              <>
-                <UiIcon name="spinner" className="size-4 animate-spin" />
-                {t.deploy.sidebar.saving}
-              </>
-            ) : (
-              <>
-                <UiIcon name="check" className="size-4" />
-                {t.deploy.sidebar.saveChanges}
-              </>
-            )}
-          </Button>
-        </div>
-      ) : (
-        <DeployButton
-          key={reviewDestination?.resourceKey}
-          review={reviewDestination}
-          destinationReady={destinationReady}
-          projectName={config.projectName || config.repo}
-          branch={!config.isApp && !config.localPath && !config.uploadSessionId ? config.branch : undefined}
-          onDeploy={handleDeploy}
-          deploying={state.isDeploying}
-          disabled={
-            state.isDeploying ||
-            isRescanning ||
-            (config.projectType === "monorepo" &&
-              config.serviceDeploymentMode !== "single" &&
-              !config.monorepoApps?.some((app) => app.enabled))
-          }
-        />
-      )}
+      {!step && actions}
 
       {/* Build Summary */}
-      <BuildSummary />
-    </div>
+      {!step && <BuildSummary showBuildLocation={config.projectType === "monorepo" && !isServices} />}
+    </SetupSidebar>
   );
 };
 

@@ -15,7 +15,15 @@ A **restore** replaces current data with a selected archive.
 
 Open **Backups → Add Destination**. Destinations are reusable across project backup policies.
 
-### Pick the kind of storage
+### Review storage costs
+
+Select a connected AWS or Cloudflare account to create a managed private bucket. For AWS, choose the region. You can also use an existing bucket with its own storage credentials.
+
+Expand **Estimated monthly cost** to adjust archive size, copies kept, backups per month and restores per month. These controls only change the estimate. They leave your backup schedule and retention policy unchanged. Turn off the included allowance if other workloads already use it.
+
+Estimates use public [S3 Standard](https://aws.amazon.com/s3/pricing/) or [R2 Standard](https://developers.cloudflare.com/r2/pricing/) rates for storage, requests and downloads. To review actual account charges, open [Connected providers](/docs/guides/cloud-account-destinations#connected-provider-billing).
+
+### Use existing storage
 
 | Destination | Required configuration |
 | --- | --- |

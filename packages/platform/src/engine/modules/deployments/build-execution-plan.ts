@@ -53,7 +53,7 @@ export function resolveBuildRuntimeModes(input: {
   workload: WorkloadType;
   serverId: string | null | undefined;
   baseTarget: "desktop" | "selfhosted" | "cloud";
-  effectiveTarget: "local" | "server" | "cloud" | "cluster";
+  effectiveTarget: import("@repo/core").DeployTarget;
   willRunServices: boolean;
   /** A single-app OCI image is already built, but still needs a container
    * runtime to pull and run it. Bare mode cannot consume that artifact. */

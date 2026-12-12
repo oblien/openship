@@ -188,6 +188,7 @@ export const endpoints = {
     providers: "dns/providers",
     credentials: "dns/credentials",
     credentialById: (id: string) => `dns/credentials/${encodeURIComponent(id)}`,
+    inspectRoute: "dns/inspect-route",
     verifyZone: "dns/verify-zone",
   },
 
@@ -334,6 +335,8 @@ export const endpoints = {
     installSession: "system/install/session",
     monitorStream: "system/monitor/stream",
     servers: "system/servers",
+    serverPurchaseProviders: "system/servers/purchase-providers",
+    serverPurchaseLink: "system/servers/purchase-link",
     server: (id: string) => `system/servers/${id}`,
     serverReachability: (id: string) => `system/servers/${id}/reachability`,
     serverDeletionPreview: (id: string) => `system/servers/${id}/deletion-preview`,
@@ -625,6 +628,7 @@ export const endpoints = {
   /*  Billing (Oblien-managed — SaaS + local proxy)                  */
   /* ---------------------------------------------------------------- */
   billing: {
+    namespaceLink: "billing/namespace-link",
     actions: "billing/actions",
     actionsPurchase: "billing/actions/purchase",
     actionsCheckout: "billing/actions/checkout",

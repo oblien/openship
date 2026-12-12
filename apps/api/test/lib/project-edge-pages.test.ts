@@ -124,7 +124,7 @@ it("drops unchanged overrides for deleted domains without accepting new unowned-
   });
   expect(saved.config).toEqual({ hosts: {} });
 });
-it.each(["cloud", "cluster"])("guards a move to %s only while pages need an edge", (target) => {
+it.each(["cloud", "cluster", "aws"] as const)("guards a move to %s only while pages need an edge", (target) => {
   expect(() =>
     assertProjectEdgePagesTarget({ routingConfig: { edgePages: config } }, target),
   ).toThrow("Remove their assignments");

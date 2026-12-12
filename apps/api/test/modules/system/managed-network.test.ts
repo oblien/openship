@@ -88,6 +88,7 @@ vi.mock("@repo/platform/engine/lib/background-work", () => ({
 vi.mock("@repo/db", () => ({
   withAdvisoryLock: async (_key: string, fn: () => Promise<unknown>) => fn(),
   repos: {
+    computeDestination: {clusterHosts: async () => []},
     networkPreparation: {
       start: h.prepStart,
       get: h.prepGet,

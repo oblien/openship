@@ -1,10 +1,20 @@
 "use client";
 
-import { Icon as UiIcon } from "@repo/ui/icons";
-
-import { useEffect, useState } from "react";
-import { PageContainer } from "@/components/ui/PageContainer";
 import { useI18n } from "@/components/i18n-provider";
+import { Icon } from "@repo/ui/icons";
+import { ComposeServiceSkeleton } from "@/components/import-project/ComposeServiceSkeleton";
+import { providerChoiceGrid } from "@/components/shared/ProviderChoiceCards";
+import { PageContainer } from "@/components/ui/PageContainer";
+import { SkeletonBlock, SkeletonRegion, SkeletonRow } from "@/components/ui/Skeleton";
+import { cn } from "@/lib/utils";
+import {
+  ProjectNameCard,
+  SetupColumns,
+  SetupSidebar,
+  SetupViewSwitch,
+  SourceCard,
+  type SetupView,
+} from "./SetupLayout";
 
 type LoadingSource =
   | { kind: "repo"; owner: string; repo: string; branch?: string }
@@ -13,157 +23,181 @@ type LoadingSource =
   | null;
 
 interface SkeletonLoaderProps {
-  source?: LoadingSource;
+  source: LoadingSource;
+  view: SetupView;
+  onViewChange: (view: SetupView) => void;
+  configureFirst: boolean;
+  reviewCompose: boolean;
+  providerSlots: number;
 }
 
-const Shimmer = ({ className }: { className?: string }) => (
-  <div className={`bg-muted animate-pulse rounded-lg ${className ?? ""}`} />
-);
-
-function sourceLabel(source: LoadingSource): string | null {
-  if (!source) return null;
-  if (source.kind === "local") return source.path;
-  if (source.kind === "settings") return source.label ?? null;
-  return source.branch ? `${source.owner}/${source.repo} · ${source.branch}` : `${source.owner}/${source.repo}`;
-}
-
-const StatusHeader = ({ source }: { source: LoadingSource }) => {
+function DestinationSkeleton({ providerSlots }: { providerSlots: number }) {
   const { t } = useI18n();
-  const label = sourceLabel(source);
-  const s = t.deploy.skeleton;
-  // Config-edit hydrates from saved data (settings); local scans the folder;
-  // otherwise we're pulling from the remote repo.
-  const phases =
-    source?.kind === "settings"
-      ? [s.settings1, s.settings2]
-      : source?.kind === "local"
-        ? [s.local1, s.local2, s.local3]
-        : [s.repo1, s.repo2, s.repo3];
-  const [phase, setPhase] = useState(0);
-
-  useEffect(() => {
-    const id = setInterval(() => setPhase((p) => (p + 1) % phases.length), 1600);
-    return () => clearInterval(id);
-  }, [phases.length]);
-
   return (
-    <div className="bg-card rounded-2xl border border-border/50 px-5 py-4 mb-6 overflow-hidden">
-      <div className="flex items-center gap-3">
-        <UiIcon name="spinner" size={18} className="animate-spin text-foreground/70" />
-        <div className="min-w-0 flex-1">
-          <div
-            key={phase}
-            className="text-[13px] text-muted-foreground tracking-tight transition-opacity duration-300"
-            style={{ animation: "deploy-fade 0.32s ease-out both" }}
-          >
-            {phases[phase]}
-            <span className="inline-block w-4 text-start">
-              <span
-                className="inline-block"
-                style={{ animation: "deploy-dots 1.2s steps(4, end) infinite" }}
-              >
-                …
-              </span>
-            </span>
-          </div>
-          {label && (
-            <div className="mt-0.5 text-[14px] font-medium text-foreground tracking-tight truncate">
-              {label}
+    <div className="@container/options space-y-4 rounded-2xl bg-card p-5">
+      <p className="text-sm font-semibold">{t.billing.workspaces.destination}</p>
+      {providerSlots > 0 && (
+        <div className={cn(providerChoiceGrid(providerSlots), "border-b border-border/50 pb-4")}>
+          {Array.from({ length: providerSlots }, (_, index) => (
+            <div key={index} className="flex items-center gap-3 rounded-xl bg-muted/50 p-3.5">
+              <SkeletonBlock className="size-10 shrink-0 rounded-xl" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <SkeletonBlock className="h-3.5 w-2/3" />
+                <SkeletonBlock className="h-3 w-full" />
+              </div>
+              <SkeletonBlock className="size-4 shrink-0 rounded-full" />
             </div>
-          )}
+          ))}
         </div>
-      </div>
-      <style>{`
-        @keyframes deploy-fade { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
-        @keyframes deploy-dots {
-          0%   { clip-path: inset(0 100% 0 0); }
-          25%  { clip-path: inset(0 66% 0 0); }
-          50%  { clip-path: inset(0 33% 0 0); }
-          75%  { clip-path: inset(0 0 0 0); }
-          100% { clip-path: inset(0 0 0 0); }
-        }
-      `}</style>
+      )}
+      <SkeletonBlock className="h-16 rounded-xl" />
     </div>
   );
-};
+}
 
-const SkeletonLoader = ({ source = null }: SkeletonLoaderProps) => (
-  <PageContainer>
-      <StatusHeader source={source} />
-      <div className="grid lg:grid-cols-[1fr_340px] gap-6">
-        {/* Main column */}
-        <div className="space-y-5">
-          {/* Project Settings */}
-          <div className="bg-card rounded-2xl border border-border/50 p-5 space-y-4">
-            <div className="flex items-center gap-3">
-              <Shimmer className="w-8 h-8 rounded-lg" />
-              <Shimmer className="h-5 w-32" />
-            </div>
-            <Shimmer className="h-10 rounded-xl" />
-            <div className="grid grid-cols-3 gap-3">
-              {[1, 2, 3, 4, 5, 6].map((i) => (
-                <Shimmer key={i} className="h-14 rounded-lg" />
-              ))}
-            </div>
-            <Shimmer className="h-10 rounded-xl" />
+function ConfigurationSkeleton({ compose }: { compose: boolean }) {
+  return (
+    <>
+      {compose ? (
+        <>
+          <div className="rounded-2xl bg-card px-5 py-4">
+            <SkeletonRow />
           </div>
-
-          {/* Build Settings */}
-          <div className="bg-card rounded-2xl border border-border/50 p-5 space-y-4">
-            <div className="flex items-center gap-3">
-              <Shimmer className="w-8 h-8 rounded-lg" />
-              <Shimmer className="h-5 w-28" />
+          <ComposeServiceSkeleton />
+        </>
+      ) : (
+        <>
+          <div className="space-y-5 rounded-2xl bg-card p-5">
+            <SkeletonBlock className="h-4 w-24" />
+            <div className="p-3.5">
+              <SkeletonRow />
             </div>
-            {[1, 2, 3].map((i) => (
-              <div key={i}>
-                <Shimmer className="h-4 w-24 mb-2" />
-                <Shimmer className="h-10 rounded-xl" />
+          </div>
+          <div className="space-y-5 rounded-2xl bg-card p-5">
+            <SkeletonRow />
+            {["w-32", "w-28", "w-24"].map((width) => (
+              <div key={width} className="space-y-2">
+                <SkeletonBlock className={cn("h-3", width)} />
+                <SkeletonBlock className="h-11 rounded-xl" />
               </div>
             ))}
           </div>
-
-          {/* Environment Variables */}
-          <div className="bg-card rounded-2xl border border-border/50 p-5 space-y-4">
-            <div className="flex items-center gap-3">
-              <Shimmer className="w-8 h-8 rounded-lg" />
-              <Shimmer className="h-5 w-40" />
-            </div>
-            {[1, 2].map((i) => (
-              <div key={i} className="flex gap-3">
-                <Shimmer className="flex-1 h-10 rounded-xl" />
-                <Shimmer className="flex-1 h-10 rounded-xl" />
-                <Shimmer className="w-10 h-10 rounded-xl" />
-              </div>
-            ))}
-          </div>
-
-          {/* Project Name */}
-          <div className="bg-card rounded-2xl border border-border/50 p-5 space-y-4">
-            <Shimmer className="h-4 w-24" />
-            <Shimmer className="h-10 rounded-xl" />
-            <Shimmer className="h-4 w-56" />
-          </div>
-        </div>
-
-        {/* Sidebar */}
-        <div className="space-y-4">
-          <div className="bg-card rounded-2xl border border-border/50 p-4">
-            <div className="flex items-center gap-3">
-              <Shimmer className="w-8 h-8 rounded-lg" />
-              <div className="flex-1 space-y-1.5">
-                <Shimmer className="h-4 w-32" />
-                <Shimmer className="h-3 w-20" />
-              </div>
-            </div>
-          </div>
-          <div className="bg-card rounded-2xl border border-border/50 p-4 space-y-3">
-            <Shimmer className="h-4 w-16" />
-            <Shimmer className="h-9 rounded-xl" />
-          </div>
-          <Shimmer className="h-10 rounded-xl" />
-        </div>
+        </>
+      )}
+      <div className="rounded-2xl bg-card p-5">
+        <SkeletonRow />
       </div>
-  </PageContainer>
-);
+    </>
+  );
+}
 
-export default SkeletonLoader;
+function StepsSkeleton({ configureFirst }: { configureFirst: boolean }) {
+  const current = configureFirst ? 1 : 0;
+  return (
+    <ol aria-hidden="true" className="space-y-1 rounded-2xl bg-card p-3">
+      {["w-24", "w-28", "w-16", "w-24", "w-14"].map((width, index) => (
+        <li
+          key={index}
+          className={cn(
+            "relative flex h-15 items-center gap-3 rounded-xl px-3",
+            "after:absolute after:start-[1.625rem] after:top-12 after:h-7 after:w-px after:bg-border last:after:hidden",
+            index === current && "bg-primary/5",
+          )}
+        >
+          <SkeletonBlock
+            className={cn("size-7 shrink-0 rounded-full", index === current && "bg-foreground/20")}
+          />
+          <div className="space-y-2">
+            <SkeletonBlock className={cn("h-3.5", width)} />
+            {index < current && <SkeletonBlock className="h-3 w-32" />}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export default function SkeletonLoader({
+  source,
+  view,
+  onViewChange,
+  configureFirst,
+  reviewCompose,
+  providerSlots,
+}: SkeletonLoaderProps) {
+  const { t } = useI18n();
+  const copy = t.deploy.skeleton;
+  const guided = view === "guided";
+  const destination = guided && !configureFirst;
+  const label =
+    source?.kind === "repo"
+      ? `${source.owner}/${source.repo}`
+      : source?.kind === "local"
+        ? source.path
+        : source?.label;
+  const branch = source?.kind === "repo" ? source.branch : undefined;
+  const status =
+    source?.kind === "settings" ? copy.settings1 : source?.kind === "local" ? copy.local1 : copy.repo2;
+  const sourceCard = (
+    <SourceCard>
+      <div className="flex items-center gap-3">
+        <SkeletonBlock className="size-4 shrink-0 rounded-full" />
+        {label ? (
+          <p className="truncate text-sm font-medium" dir="auto">
+            {label}
+          </p>
+        ) : (
+          <SkeletonBlock className="h-5 w-2/3" />
+        )}
+      </div>
+      {branch ? (
+        <div className="mt-3 flex h-10 items-center gap-2 rounded-xl bg-muted/30 px-3 text-sm">
+          <Icon name="git-branch" aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <bdi className="truncate">{branch}</bdi>
+        </div>
+      ) : (
+        <SkeletonBlock className="mt-3 h-10 rounded-xl" />
+      )}
+    </SourceCard>
+  );
+
+  return (
+    <PageContainer className="@container/setup">
+      <SetupColumns>
+        <SkeletonRegion
+          label={[status, label, branch].filter(Boolean).join(" · ")}
+          className="min-w-0 space-y-5"
+        >
+          {(!guided || destination) && (
+            <ProjectNameCard loading>
+              <SkeletonBlock className="h-11 rounded-xl" />
+            </ProjectNameCard>
+          )}
+          {!guided && <SkeletonBlock className="h-12 rounded-xl" />}
+          {destination ? (
+            <DestinationSkeleton providerSlots={providerSlots} />
+          ) : (
+            <ConfigurationSkeleton compose={reviewCompose} />
+          )}
+        </SkeletonRegion>
+        <SetupSidebar>
+          <SetupViewSwitch view={view} onChange={onViewChange} />
+          {guided ? <StepsSkeleton configureFirst={configureFirst} /> : sourceCard}
+          <div className="flex gap-2">
+            {guided && configureFirst && <SkeletonBlock className="h-10 w-22 rounded-xl" />}
+            <SkeletonBlock className="h-10 flex-1 rounded-xl" />
+          </div>
+          {guided && configureFirst && sourceCard}
+          {!guided && (
+            <div className="space-y-4 rounded-2xl bg-card p-4">
+              <SkeletonBlock className="h-3.5 w-28" />
+              <SkeletonRow />
+              <SkeletonRow />
+              <SkeletonBlock className="h-20 rounded-xl" />
+            </div>
+          )}
+        </SetupSidebar>
+      </SetupColumns>
+    </PageContainer>
+  );
+}

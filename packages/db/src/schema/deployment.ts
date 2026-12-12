@@ -136,6 +136,7 @@ export const deployment = pgTable(
     meta: jsonb("meta"),
     /** JSON: encrypted environment variables snapshot for this deployment */
     envVars: jsonb("env_vars"),
+    externalSecretPins: jsonb("external_secret_pins").$type<import("@repo/core").ExternalSecretPin[]>(),
     /** Error message if failed */
     errorMessage: text("error_message"),
     /**

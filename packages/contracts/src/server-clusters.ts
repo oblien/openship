@@ -532,6 +532,7 @@ export const ServerClusterSchema = Type.Object({
 });
 export type ServerCluster = Static<typeof ServerClusterSchema>;
 export const ClusterCapabilitiesSchema = Type.Object({
+  serverIds: Type.Optional(Type.Array(Type.String())),
   available: Type.Boolean(),
   reason: nullableText,
   canManage: Type.Boolean(),

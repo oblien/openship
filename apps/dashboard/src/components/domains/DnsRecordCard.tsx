@@ -21,8 +21,10 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 export default function DnsRecordCard({
   record,
   onCopy,
+  purpose: customPurpose,
 }: {
-  record: DomainDnsRecord;
+  record: Pick<DomainDnsRecord, "host" | "value"> & { type: DomainDnsRecord["type"] | "ALIAS"; name?: string };
+  purpose?: string;
   /** Host-level copy (toast). Clipboard is written here when omitted. */
   onCopy?: (text: string) => void | Promise<void>;
 }) {
@@ -59,7 +61,7 @@ export default function DnsRecordCard({
       ? interpolate(r.purposeA, { hostname })
       : record.type === "TXT"
         ? interpolate(r.purposeTxt, { hostname: verifiedHostname })
-        : isAliasCname
+        : record.type === "ALIAS" || isAliasCname
           ? interpolate(r.purposeCnameAlias, { hostname, target: record.value })
           : interpolate(r.purposeCname, { hostname });
 
@@ -69,7 +71,7 @@ export default function DnsRecordCard({
         <span className="mt-px shrink-0 rounded-md bg-foreground px-2 py-0.5 text-xs font-bold tracking-wide text-background">
           {record.type}
         </span>
-        <p className="text-sm leading-relaxed text-muted-foreground">{purpose}</p>
+        <p className="text-sm leading-relaxed text-muted-foreground">{customPurpose ?? purpose}</p>
       </div>
 
       <div className="space-y-1 px-4 py-3">
@@ -110,7 +112,7 @@ export default function DnsRecordCard({
           copied={copied === "value"}
           onCopy={() => copy(record.value, "value")}
         />
-        <FieldRow label={r.fieldTtl} value={r.ttlValue} muted />
+        {record.type !== "ALIAS" && <FieldRow label={r.fieldTtl} value={r.ttlValue} muted />}
       </div>
 
       {isAddress ? (

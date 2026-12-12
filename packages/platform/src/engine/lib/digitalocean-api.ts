@@ -16,18 +16,22 @@ const MAX_PAGES = 50;
 type RequestOptions = { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: string };
 
 /** Fixed API origin, bounded responses, no redirects or upstream error bodies. */
-export async function digitaloceanRequest<T>(
-  token: string,
-  path: string,
-  options: RequestOptions = {},
-): Promise<T> {
+export async function digitaloceanRequest<T>(token: string, path: string, options: RequestOptions = {}): Promise<T> {
+  return request<T>(token, path, options, "DNS");
+}
+
+export async function digitaloceanBillingRequest<T>(token: string, path: string): Promise<T> {
+  return request<T>(token, path, {}, "billing");
+}
+
+async function request<T>(token: string, path: string, options: RequestOptions, access: "billing" | "DNS"): Promise<T> {
   if (!token.trim()) throw new DigitalOceanApiError(401, "API token is missing.");
   const url = new URL(`https://api.digitalocean.com/v2${path}`);
-  if (
-    url.origin !== "https://api.digitalocean.com" ||
-    !/^\/v2\/domains(?:\/|$)/.test(url.pathname)
-  ) {
-    throw new DigitalOceanApiError(400, "Invalid DNS API path.");
+  const allowed = access === "DNS"
+    ? /^\/v2\/domains(?:\/|$)/
+    : /^\/v2\/(?:account|customers\/my\/invoices(?:\/(?:preview|[a-fA-F0-9-]{32,36}))?)$/;
+  if (url.origin !== "https://api.digitalocean.com" || !allowed.test(url.pathname)) {
+    throw new DigitalOceanApiError(400, `Invalid ${access} API path.`);
   }
   try {
     const res = await safeFetch(url.href, {

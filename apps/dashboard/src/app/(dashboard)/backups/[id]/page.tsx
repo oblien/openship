@@ -19,6 +19,7 @@ import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import {
   KIND_ICONS,
+  DestinationIcon,
   EDITABLE_KINDS,
   kindLabel,
   describeDestination,
@@ -136,14 +137,14 @@ export default function BackupDestinationDetailPage() {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted/50 text-muted-foreground">
-            <UiIcon name={Icon} className="size-5" />
+            <DestinationIcon destination={dest} className={dest.managed ? "size-11 rounded-xl" : "size-5"} />
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-2xl font-medium text-foreground" title={dest.name}>
               {dest.name}
             </h1>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>{kindLabel(dest.kind, m)}</span>
+              <span>{kindLabel(dest, m)}</span>
               {dest.isDefault && (
                 <span className="inline-flex items-center gap-1">
                   <UiIcon name="star" className="size-3" />

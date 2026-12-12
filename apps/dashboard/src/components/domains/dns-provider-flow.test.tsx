@@ -65,6 +65,7 @@ function plan(id: string, inSync = false) {
   return h.connected
     ? {
         status: "matched",
+        planId: `review-${id}`,
         provider: "cloudflare",
         zoneName: "example.com",
         records: [
@@ -162,6 +163,10 @@ async function render(persisted = true) {
 }
 async function connect() {
   await click("Connect a DNS provider");
+  const name = fieldInput("Connection name")!;
+  expect(name.value).toBe("");
+  expect(name.required).toBe(true);
+  await fill(name, "Team DNS");
   const token = fieldInput("API token")!;
   expect(token).not.toBeNull();
   await fill(token, "token-for-tests-only");
@@ -181,7 +186,7 @@ beforeEach(() => {
         name: "cloudflare",
         displayName: "Cloudflare",
         requiredScopes: ["Zone:Read", "DNS:Edit"],
-        tokenUrl: "https://dash.cloudflare.com/profile/api-tokens",
+        tokenUrl: "https://dash.cloudflare.com/?to=/:account/api-tokens",
       },
     ],
   });
@@ -245,16 +250,16 @@ describe("in-context DNS connection", () => {
     await fill(draft, "Draft survives DNS setup");
     await connect();
     expect(
-      document.querySelector('a[href="https://dash.cloudflare.com/profile/api-tokens"]'),
+      document.querySelector('a[href="https://dash.cloudflare.com/?to=/:account/api-tokens"]'),
     ).not.toBeNull();
-    expect(document.body.textContent).toContain("Zone:Read and DNS:Edit");
+    expect(document.body.textContent).toContain("Zone Read and DNS Edit");
     expect(document.body.textContent).not.toContain("Registry host");
     await click("Add connection");
     expect(h.create).toHaveBeenCalledExactlyOnceWith({
       provider: "cloudflare",
-      name: "Cloudflare · api.example.com",
+      name: "Team DNS",
       selector: null,
-      values: { apiToken: "token-for-tests-only" },
+      values: { apiToken: "token-for-tests-only", manageDns: "on", manageWorkers: "off", readBilling: "off" },
     });
     expect(fieldInput("API token")).toBeNull();
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
@@ -265,7 +270,11 @@ describe("in-context DNS connection", () => {
     expect(h.dnsApply).not.toHaveBeenCalled();
     expect(h.deploy).not.toHaveBeenCalled();
     await click("Auto-configure DNS");
-    expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith("dom-api", "server-selected");
+    expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(
+      "dom-api",
+      "review-dom-api",
+      "server-selected",
+    );
     expect(document.body.textContent).toContain("All records in place");
     await click("Deploy");
     expect(h.deploy).toHaveBeenCalledOnce();
@@ -575,6 +584,46 @@ describe("shared credential form secret handling", () => {
     });
   });
 
+  it("connects R2 storage with the account and token only, even when DNS authorization is available", async () => {
+    const provider = getCredentialProvider("cloudflare")!;
+    const accountId = "a".repeat(32);
+    const onSaved = vi.fn();
+    await act(async () =>
+      root.render(
+        <I18nProvider>
+          <CredentialForm
+            provider={{ ...provider, authorization: { available: true } }}
+            cloudflareService="backups"
+            onCancel={() => {}}
+            onSaved={onSaved}
+            submitLabel="Connect R2"
+          />
+        </I18nProvider>,
+      ),
+    );
+    expect(host.textContent).toContain("Workers R2 Storage Write");
+    expect(host.textContent).not.toMatch(/Deploy Workers|Manage DNS records|Verify R2 storage/);
+    expect(fieldInput("Cloudflare account ID", host)!.required).toBe(true);
+    await fill(fieldInput("Connection name", host)!, "Backup storage");
+    await fill(fieldInput("Cloudflare account ID", host)!, accountId);
+    await fill(fieldInput("API token", host)!, "cfat_fixture");
+    await click("Connect R2");
+    expect(h.create).toHaveBeenCalledExactlyOnceWith({
+      name: "Backup storage",
+      selector: null,
+      provider: "cloudflare",
+      values: {
+        accountId,
+        apiToken: "cfat_fixture",
+        manageDns: "off",
+        manageWorkers: "off",
+        readBilling: "off",
+        verifyR2: "on",
+      },
+    });
+    expect(onSaved).toHaveBeenCalledWith(saved);
+  });
+
   it("omits blank saved secrets when editing a label", async () => {
     await act(async () =>
       root.render(
@@ -589,12 +638,42 @@ describe("shared credential form secret handling", () => {
       ),
     );
     expect(fieldInput("API token", host)!.value).toBe("");
-    await fill(fieldInput("Label", host)!, "New label");
+    expect(fieldInput("Connection name", host)!.value).toBe(saved.name);
+    await fill(fieldInput("Connection name", host)!, "New label");
     await click("Save changes");
     expect(h.update).toHaveBeenCalledExactlyOnceWith(saved.id, {
       name: "New label",
       selector: null,
       values: {},
+    });
+  });
+
+  it("adds an R2 account ID to an existing DNS token without resubmitting its secret or grants", async () => {
+    const accountId = "b".repeat(32);
+    await act(async () =>
+      root.render(
+        <I18nProvider>
+          <CredentialForm
+            provider={getCredentialProvider("cloudflare")!}
+            existing={{ ...saved, publicFields: { manageDns: "on" } }}
+            cloudflareService="backups"
+            onCancel={() => {}}
+            onSaved={() => {}}
+          />
+        </I18nProvider>,
+      ),
+    );
+    const token = fieldInput("API token", host)!;
+    expect(token.required).toBe(false);
+    expect(token.placeholder).toContain("leave blank to keep");
+    expect(token.value).toBe("");
+    await fill(fieldInput("Cloudflare account ID", host)!, accountId);
+    await click("Save changes");
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.update).toHaveBeenCalledExactlyOnceWith(saved.id, {
+      name: saved.name,
+      selector: null,
+      values: { accountId, verifyR2: "on" },
     });
   });
 

@@ -1,3 +1,4 @@
+import { SECRET_STORE_PROVIDERS, secretStoreGrants, validSecretStoreGrant, digitalOceanDnsEnabled, cloudflareCanListZones, cloudflareDnsEnabled, cloudflareWorkersEnabled, isGoogleServiceAccountKey } from "@repo/core";
 /**
  * "Does this credential actually work?" — asked before it is stored, and again on demand.
  *
@@ -19,6 +20,7 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import {
+  AppError, COMPUTE_PROVIDERS, type ComputeProvider,
   safeErrorMessage,
   normalizeGitInstanceUrl,
   GITEA_PROVIDER,
@@ -30,22 +32,28 @@ import {
 import { env } from "../../config/env";
 import { instanceRequest, isInstanceStatus } from "../git/instance-client";
 import { DigitalOceanApiError, digitaloceanRequest } from "../../lib/digitalocean-api";
+import { checkCloudflareZoneAccess, CloudflareApiError } from "../../lib/cloudflare-api";
+import { checkCloudflareR2Access } from "../backup-destinations/cloudflare/r2";
+import { cloudflareBilling } from "../billing/cloudflare/billing";
 import { safeFetch, type SafeFetchOptions, type SafeFetchResponse } from "../../lib/safe-fetch";
 import { readRegistryToken, trustedRegistryRealm } from "../../lib/registry-auth";
 import { verifyProviderAccess, type MigrationProvider } from "./provider-api";
+import { accountEmail, cloudflareUserEmail } from "./account-identity";
 
 /** Reasons are redacted and may be shown to the operator. */
 export type VerifyResult =
-  | { ok: true; unverifiedReason?: string }
+  | { ok: true; unverifiedReason?: string; email?: string; billingScope?: string }
   | { ok: false; reason?: string; credentialRejected?: boolean };
 
 /** Secrets as decrypted, keyed by the provider's field keys. */
 export type CredentialSecrets = Record<string, string>;
 
 type Verifier = (args: {
+  organizationId?: string;
   selector: string | null;
   publicFields: Record<string, string>;
   secrets: CredentialSecrets;
+  cloudflareChecks?: ReturnType<typeof cloudflareServiceChecks>;
 }) => Promise<VerifyResult>;
 
 /** Bound so a hostile or misconfigured registry cannot hang a settings request. */
@@ -208,35 +216,85 @@ const verifyDockerRegistry: Verifier = async ({ selector, publicFields, secrets 
   }
 };
 
-/**
- * Cloudflare, via the token self-verify endpoint.
- *
- * Deliberately the same check the DNS provider's own preflight makes, so a token stored
- * here behaves identically to one stored the old way. Reusing that module directly would
- * pull the whole DNS provider graph into settings; this is one documented request.
- */
-const verifyCloudflare: Verifier = async ({ secrets }) => {
+// For a multi-service token, billing access is checked on import. Only a
+// billing-only token needs billing history to verify the connection itself.
+function cloudflareBillingOnly(fields: Record<string, string>) {
+  return fields.authorization !== "oauth" && fields.readBilling === "on" &&
+    fields.verifyR2 !== "on" && !cloudflareWorkersEnabled(fields) && !cloudflareCanListZones(fields);
+}
+
+/** A saved token only needs a new probe for a newly requested service or account. */
+export function cloudflareServiceChecks(fields: Record<string, string>, previous?: Record<string, string>) {
+  const billing = cloudflareBillingOnly(fields) && (!previous || !cloudflareBillingOnly(previous) ||
+    fields.accountId !== previous.accountId);
+  return {
+    ...(billing && { billing: true }),
+    zones: cloudflareCanListZones(fields) && (!previous || !cloudflareCanListZones(previous) ||
+      (cloudflareDnsEnabled(fields) && !cloudflareDnsEnabled(previous))),
+    workers: cloudflareWorkersEnabled(fields) && (!previous || !cloudflareWorkersEnabled(previous) ||
+      fields.accountId !== previous.accountId),
+    backups: fields.verifyR2 === "on" && (previous?.verifyR2 !== "on" || fields.accountId !== previous.accountId),
+  };
+}
+
+const verifyCloudflare: Verifier = async ({ secrets, publicFields, cloudflareChecks }) => {
   const apiToken = secrets.apiToken ?? "";
   if (!apiToken) return { ok: false, reason: "An API token is required." };
+  const checks = cloudflareChecks ?? cloudflareServiceChecks(publicFields);
+  if (!Object.values(checks).some(Boolean))
+    return { ok: false, credentialRejected: false, reason: "Choose a Cloudflare service to verify this token." };
+  let service = "list zones";
   try {
-    const res = await fetchWithTimeout("https://api.cloudflare.com/client/v4/user/tokens/verify", {
-      headers: { authorization: `Bearer ${apiToken}` },
-    });
-    if (res.status === 200) return { ok: true };
-    if (res.status === 401 || res.status === 403) {
-      return { ok: false, reason: "Cloudflare rejected this token." };
+    if (checks.billing) {
+      service = "read billing history in the selected account";
+      await cloudflareBilling(publicFields.accountId, apiToken).verify();
     }
-    return { ok: false, reason: `Cloudflare answered ${res.status}.` };
-  } catch (diagnosticFailure) {
-    observeCaughtError(diagnosticFailure, "platform/engine/modules/credentials/verify");
-    return { ok: false, reason: "Cloudflare could not be reached." };
+    if (checks.zones) await checkCloudflareZoneAccess(apiToken);
+    if (checks.workers) {
+      service = "access Workers in the selected account";
+      const { cloudflareWorkerAccount } = await import("../compute/cloudflare/workers");
+      await cloudflareWorkerAccount(publicFields.accountId, apiToken).verify();
+    }
+    if (checks.backups) {
+      service = "list R2 buckets in the selected account";
+      await checkCloudflareR2Access(publicFields.accountId, apiToken);
+    }
+    const email = await cloudflareUserEmail(apiToken);
+    return email ? { ok: true, email } : { ok: true };
+  } catch (error) {
+    // diagnostics-ignore: Only the classified verification result can leave this boundary. Responses may contain tokens.
+    if (error instanceof CloudflareApiError && error.providerStatus === 401)
+      return { ok: false, credentialRejected: true, reason: "Cloudflare rejected the token. Check its value or expiry." };
+    const reason = error instanceof CloudflareApiError && error.providerStatus === 403
+      ? `Cloudflare denied permission to ${service} with this token.`
+      : error instanceof AppError && error.code === "COMPUTE_WORKER_SUBDOMAIN" ? error.message
+      : `Could not ${service} in Cloudflare. Try again.`;
+    return { ok: false, credentialRejected: false, reason };
   }
 };
 
 /** A DNS-only token must not need account:read. Write scopes are checked on use. */
-const verifyDigitalOcean: Verifier = async ({ secrets }) => {
+const verifyDigitalOcean: Verifier = async ({ secrets, publicFields }) => {
   const apiToken = secrets.apiToken ?? "";
   if (!apiToken) return { ok: false, reason: "An API token is required." };
+  if (!digitalOceanDnsEnabled(publicFields)) {
+    if (publicFields.readBilling !== "on") return { ok: false, reason: "Select DNS or billing for this connection." };
+    try {
+      const { digitalOceanBilling } = await import("../billing/digitalocean/billing");
+      const billing = await digitalOceanBilling(apiToken);
+      await billing.verify();
+      return { ok: true, billingScope: billing.scope };
+    } catch (error) {
+      // diagnostics-ignore: Expose permission status without echoing tokens or API payloads.
+      return {
+        ok: false,
+        reason: (error instanceof DigitalOceanApiError && [401, 403].includes(error.providerStatus)) ||
+          (error instanceof AppError && error.statusCode === 403)
+          ? "Grant account:read and billing:read to this DigitalOcean team token."
+          : "DigitalOcean could not verify team billing. Try again.",
+      };
+    }
+  }
   try {
     await digitaloceanRequest(apiToken, "/domains?per_page=1");
     return { ok: true };
@@ -273,7 +331,68 @@ async function verifyGitAccess(provider: InstanceGitProvider, list: () => Promis
   };
 }
 
+/** These reasons reach both the form and stored verification results. Never forward SDK error messages. */
+function awsVerificationReason(error: unknown): string {
+  if (error instanceof AppError && error.code) {
+    switch (error.code) {
+      case "COMPUTE_ROLE_TRUST":
+      case "AWS_ACCOUNT_POLICY":
+      case "COMPUTE_AWS_INPUT":
+      case "COMPUTE_ZONE_ACCESS":
+      case "COMPUTE_PLACEMENT_UNAVAILABLE":
+      case "COMPUTE_AUTH":
+        return error.message;
+    }
+  }
+  switch (error instanceof Error ? error.name : undefined) {
+    case "CredentialsProviderError":
+      return env.OPENSHIP_AWS_PROVISIONER_ROLE_ARN
+        ? "OpenShip could not load credentials for its configured AWS role. Ask the OpenShip administrator to check the host’s AWS identity."
+        : "This host has no AWS credentials. Choose Cloud Shell and paste the workspace credentials printed by the setup command, or enter your source credentials here.";
+    case "ExpiredToken":
+    case "ExpiredTokenException":
+      return "The AWS source session has expired. Refresh the credentials on the OpenShip host or enter a fresh access key ID, secret access key and session token.";
+    case "InvalidClientTokenId":
+    case "UnrecognizedClientException":
+    case "SignatureDoesNotMatch":
+      return "AWS rejected the source credentials. Check that the access key ID and secret access key belong together. For temporary credentials, include their matching session token.";
+    case "AccessDenied":
+    case "AccessDeniedException":
+      return "AWS denied sts:AssumeRole. Check that the source identity can assume this deployment role and that the role trusts it with this workspace’s external ID.";
+    default:
+      return "OpenShip could not complete AWS role verification. Retry and check connectivity to AWS STS if the issue persists.";
+  }
+}
+
 const VERIFIERS: Record<string, Verifier> = {
+  ...Object.fromEntries(SECRET_STORE_PROVIDERS.map(provider => [provider, async (args: Parameters<Verifier>[0]) => {
+    const grants = secretStoreGrants(args.publicFields.grants ?? "");
+    if (!grants.every(validSecretStoreGrant))
+      return { ok: false, reason: "Specify exact OpenShip project ID/environment pairs." };
+    try {
+      const { openSecretStore } = await import("../external-secrets/provider");
+      await openSecretStore(provider, args.selector, args.publicFields, args.secrets);
+      return { ok: true };
+    } catch {
+      // diagnostics-ignore: provider responses and tokens must never enter diagnostics.
+      return { ok: false, reason: "Could not authenticate to the secret store. Check its HTTPS origin and machine credentials." };
+    }
+  }])),
+  oblien: async ({ publicFields, secrets }) => {
+    const { Oblien, OblienError } = await import("@repo/adapters");
+    if (publicFields.authorization !== "oauth" || !publicFields.vmId || !secrets.apiToken)
+      return { ok: false, reason: "Reconnect this VM through Oblien." };
+    try {
+      const vm = await new Oblien({ token: secrets.apiToken, baseUrl: "https://api.oblien.com/v2" }).vm(publicFields.vmId).get();
+      return vm.id === publicFields.vmId && (vm.namespace ?? "") === publicFields.namespace
+        ? { ok: true } : { ok: false, reason: "The authorized VM changed." };
+    } catch (error) {
+      if (error instanceof OblienError && [401, 403, 404].includes(error.status ?? 0))
+        return { ok: false, reason: "Access to the authorized VM is unavailable. Reconnect in Oblien." };
+      observeCaughtError(error, "platform/engine/modules/credentials/verify");
+      return { ok: true, unverifiedReason: "Oblien could not be reached. Retry verification." };
+    }
+  },
   gitlab: async ({ secrets, publicFields, selector }) => {
     if (publicFields.authorization === "host-cli") {
       const { resolveGlabToken } = await import("../gitlab/cli");
@@ -296,6 +415,31 @@ const VERIFIERS: Record<string, Verifier> = {
       return request("user/repos", { limit: "1" });
     });
   },
+  ...Object.fromEntries(Object.entries(COMPUTE_PROVIDERS).map(([id, descriptor]) => [
+    descriptor.credential, async (args: Parameters<Verifier>[0]): Promise<VerifyResult> => {
+      if (!args.organizationId) return { ok: false, reason: "Select an organization." };
+      try {
+        const { cloudAccount } = await import("./cloud-account");
+        await cloudAccount(id as ComputeProvider, args.organizationId, args.publicFields, args.secrets).verify();
+        if (id === "gcp") {
+          // Google has authenticated this exact service account. Only retain its public principal.
+          const key: unknown = JSON.parse(args.secrets.serviceAccountKey);
+          if (isGoogleServiceAccountKey(key)) return { ok: true, email: accountEmail(key.client_email) };
+        }
+        return { ok: true };
+      } catch (err) {
+        // diagnostics-ignore: Return a sanitized verification result. Provider error bodies may contain credentials.
+        if (err instanceof AppError && ((id === "gcp" && err.code?.startsWith("COMPUTE_GCP_")) || (id === "azure" && err.code === "COMPUTE_AZURE_OWNER")))
+          return { ok: false, reason: err.message };
+        if (id === "aws") {
+          const placementOnly = err instanceof AppError &&
+            (err.code === "COMPUTE_ZONE_ACCESS" || err.code === "COMPUTE_PLACEMENT_UNAVAILABLE");
+          return { ok: false, reason: awsVerificationReason(err), ...(placementOnly && { credentialRejected: false }) };
+        }
+        return { ok: false, reason: `${descriptor.label} could not verify this connection. Check its account, credentials and permissions.` };
+      }
+    }
+  ])),
   "docker-registry": verifyDockerRegistry,
   cloudflare: verifyCloudflare,
   digitalocean: verifyDigitalOcean,
@@ -325,11 +469,7 @@ export function hasVerifier(providerId: string): boolean {
 
 export async function verifyCredentialValues(
   provider: CredentialProvider,
-  args: {
-    selector: string | null;
-    publicFields: Record<string, string>;
-    secrets: CredentialSecrets;
-  },
+  args: Parameters<Verifier>[0],
 ): Promise<VerifyResult> {
   if (provider.capability === "git" && args.selector && !normalizeGitInstanceUrl(args.selector))
     return {

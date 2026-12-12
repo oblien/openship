@@ -15,7 +15,9 @@ import {
   createKubernetesApi,
   privilegedExecutor,
 } from "@repo/adapters";
+import { assertClusterManagementAvailable } from "./cluster-access";
 import { env } from "../config";
+import { assertManagementAccess } from "../modules/billing/management.service";
 import { inspectHostIssuedIdentity } from "./host-port-target";
 import { resolveHostPortTargetIdentity } from "./host-port-target";
 import { sshManager } from "./ssh-manager";
@@ -34,13 +36,9 @@ export async function requireClusterDeploymentTarget(
   clusterId: string,
   runtimeId?: string,
 ) {
-  if (env.CLOUD_MODE)
-    throw new AppError(
-      "Server clusters are available on self-hosted OpenShip.",
-      404,
-      "CAPABILITY_UNAVAILABLE",
-    );
   const cluster = await repos.computeCluster.get(organizationId, clusterId);
+  await assertClusterManagementAvailable(organizationId,cluster.serverIds);
+  if (env.CLOUD_MODE) for (const serverId of cluster.serverIds) await assertManagementAccess(organizationId,serverId);
   const runtime = await repos.clusterRuntime.get(organizationId, clusterId);
   if (
     !runtime ||
@@ -170,7 +168,7 @@ export async function openClusterApi(
     connect: async () => {
       const executor = await sshManager.acquire(gateway.serverId);
       if (executor.forwardPort) return executor.forwardPort(gateway.privateIp, 6443);
-      if (!target.isLocal)
+      if (env.CLOUD_MODE || !target.isLocal)
         throw new Error("Enable SSH TCP forwarding to reach the private cluster API.");
       return net.connect({ host: gateway.privateIp, port: 6443 });
     },

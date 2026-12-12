@@ -1,6 +1,9 @@
 import { interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
-import { resolveWorkload, type WorkloadType } from "@repo/core";
+import { CLOUD_ACCOUNTS, resolveWorkload, type AwsReleaseDestination, type CloudflareReleaseDestination, type WorkloadType } from "@repo/core";
+
+export const awsComposeLabel = "Managed containers";
+export const awsComposeDestination = `${awsComposeLabel} · ${CLOUD_ACCOUNTS.aws.hosting.compose}`;
 
 /**
  * WHERE this deploy lands and WHERE it builds, as display strings.
@@ -17,10 +20,17 @@ import { resolveWorkload, type WorkloadType } from "@repo/core";
  * started); only the row LABELS are per-screen.
  */
 export function describeBuildTarget(
-  config: { deployTarget: string; serverName?: string },
+  config: { deployTarget: string; serverName?: string; awsRelease?: AwsReleaseDestination; cloudflareRelease?: CloudflareReleaseDestination },
   t: Dictionary,
 ): string {
   const dp = t.importProject.deploymentProcessing;
+  if (config.deployTarget === "aws") {
+    if (config.awsRelease?.kind === "compose") return awsComposeDestination;
+    return config.awsRelease ? CLOUD_ACCOUNTS.aws.hosting[config.awsRelease.kind] : CLOUD_ACCOUNTS.aws.label;
+  }
+  if (config.deployTarget === "cloudflare") {
+    return config.cloudflareRelease ? CLOUD_ACCOUNTS.cloudflare.hosting[config.cloudflareRelease.kind] : CLOUD_ACCOUNTS.cloudflare.label;
+  }
   if (config.deployTarget === "cloud") return dp.targetOpenshipCloud;
   if (config.deployTarget === "cluster") return "Server cluster";
   if (config.deployTarget === "server") {
@@ -48,7 +58,7 @@ interface BuildLocationConfig {
  * See resolveBuildRuntimeModes in the deployment engine and #535 for local Docker.
  */
 export function resolveBuildLocation(config: BuildLocationConfig): "local" | "target" {
-  if (config.deployTarget === "local") return "local";
+  if (config.deployTarget === "local" || config.deployTarget === "cloudflare") return "local";
   if (
     config.deployTarget !== "server" ||
     config.buildStrategy !== "local" ||
@@ -73,6 +83,8 @@ export function resolveBuildLocation(config: BuildLocationConfig): "local" | "ta
  *  Concise so it fits the narrow info column without truncating. */
 export function describeBuildStrategy(config: BuildLocationConfig, t: Dictionary): string {
   const dp = t.importProject.deploymentProcessing;
+  if (config.deployTarget === "aws") return "AWS CodeBuild";
+  if (config.deployTarget === "cloudflare") return "OpenShip · Docker";
   if (resolveBuildLocation(config) === "local") return dp.strategyLocal;
   if (config.deployTarget === "cloud") return dp.strategyCloud;
   if (config.deployTarget === "cluster") return "Cluster build server";

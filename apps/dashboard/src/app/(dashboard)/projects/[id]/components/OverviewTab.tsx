@@ -1,20 +1,24 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
 import React from "react";
-import { gitRepositoryLink } from "@repo/core";
+import { CLOUD_ACCOUNTS, gitRepositoryLink, managedReleaseTarget, managedDestination, projectTrafficCapabilities } from "@repo/core";
 import Link from "next/link";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { workloadOf } from "@/context/deployment/types";
 import { AnalyticsError } from "@/components/monitoring/AnalyticsError";
+import { formatCount } from "@/components/monitoring/format";
+import { requestStat } from "@/components/monitoring/request-stat";
 import { ServiceIcon } from "@/components/services/ServiceIcon";
+import { AwsComposeSummary } from "@/components/import-project/aws/AwsComposeSummary";
 import { OverviewStatCard } from "@/components/shared/OverviewStatCard";
 import { ConnectionCard } from "./ConnectionCard";
 import { ConnectedServicesCard } from "./ConnectedServicesCard";
 import { UsedByCard } from "./UsedByCard";
 import { TrafficChart } from "./general/TrafficChart";
-import { useProjectInfo, useAnalyticsData, retryProjectRequests } from "@/hooks/useProjectEndpoints";
+import { useProjectInfo, useAnalyticsData, useAnalyticsGeo, retryProjectRequests } from "@/hooks/useProjectEndpoints";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
 import { hasSeparateApplication } from "@/lib/project-application";
@@ -32,17 +36,24 @@ export const OverviewTab = () => {
   } = useProjectSettings();
   const { t } = useI18n();
 
-  // Analytics are traffic-to-a-domain — with no assigned domain the whole
-  // section stays empty (a port-only app / DB has no hostname to log). Hide it
-  // until a domain exists rather than show empty charts.
-  const hasDomain =
-    !!(selectedDomain || domain) || (domainsData?.domains?.length ?? 0) > 0;
-  const hasDeployedDomain = hasDomain && !!projectData.activeDeploymentId;
+  // A distribution can receive traffic before a custom domain is attached.
+  // Port-only apps and databases still need a tracked hostname.
+  const { scope, provider, detailedTraffic, responseTime, bandwidth } = projectTrafficCapabilities(projectData);
+  const hasDomain = !!(selectedDomain || domain) || (domainsData?.domains?.length ?? 0) > 0;
+  const hasTrafficSource = scope !== "none" && (scope !== "domain" || hasDomain);
+  const published = hasTrafficSource && !!projectData.activeDeploymentId;
 
   // Project info and analytics load independently. Analytics share one
   // project-wide request and cache with Monitoring's default All scope.
   const projectInfoQuery = useProjectInfo(id);
-  const analytics = useAnalyticsData(projectData.id === id && hasDeployedDomain ? id : null);
+  const trafficId = projectData.id === id && published ? id : null;
+  const alias = provider && projectData.access?.kind === "custom" ? projectData.access.host : undefined;
+  const trafficHostname = scope === "zone" ? alias : undefined;
+  const analytics = useAnalyticsData(trafficId, trafficHostname);
+  // CloudFront totals cover every alias. Cloudflare can report visits only for
+  // an individual proxied hostname. Reuse Monitoring’s daily rollup for it.
+  const { data: geo } = useAnalyticsGeo(alias ? trafficId : null, alias);
+  const visits = alias && geo?.source === "cloudflare" ? geo.visits : undefined;
   const showAnalyticsError = !!analytics.error;
   const analyticsData = analytics.data;
   const services = servicesData.services;
@@ -54,8 +65,11 @@ export const OverviewTab = () => {
 
   // deployTarget comes from API (active deployment's meta), not from global dashboard mode
   const deployTarget = projectData.deployTarget as string | null;
+  const managedRelease = managedReleaseTarget(projectData);
+  const destination = managedDestination(projectData);
+  const compose = projectData.awsRelease?.kind === "compose" ? projectData.awsRelease.compose : undefined;
   const platformLabel =
-    deployTarget === "cloud"
+    managedRelease ? CLOUD_ACCOUNTS[managedRelease].label : deployTarget === "cloud"
       ? t.projects.overview.platformCloud
       : deployTarget === "server"
         ? t.projects.overview.platformServer
@@ -89,56 +103,54 @@ export const OverviewTab = () => {
           ? t.projects.overview.modeStandalone
           : t.projects.overview.modeServer;
 
-  const formatNumber = (num: number): string => {
-    if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
-    if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
-    return num?.toString() || "0";
-  };
-
   // Summary and chart come from the same snapshot; info has its own load.
   const showProjectInfoSkeleton = projectInfoQuery.isLoading;
   const showStatsSkeleton = analytics.isLoadingSummary;
   const showChartSkeleton = analytics.isLoadingPeriods;
+  const requests = requestStat(t, provider, analyticsData?.summary, trafficHostname);
   type Stat = {
     label: string;
     value: string;
     icon: React.ReactNode;
     subtext?: string;
   };
-  const detailedTraffic = deployTarget !== "cloud";
   const stats: Stat[] = [
     {
-      label: t.projects.stats.serverRequests,
-      value: formatNumber(analyticsData?.summary?.totalRequests ?? 0),
-      icon: <UiIcon name="server" className="size-4" />,
-      subtext: interpolate(t.projects.stats.requestsSubtext, {
-        total: formatNumber(analyticsData?.summary?.totalRequests ?? 0),
-        avg: String(analyticsData?.summary?.avgRequestsPerHour ?? 0),
-      }),
+      ...requests,
+      icon: <UiIcon name={requests.icon} className="size-4" />,
     },
-    ...(detailedTraffic ? [{
-      label: t.projects.stats.uniqueIPs,
-      value: formatNumber(analyticsData?.summary?.uniqueIPs ?? 0),
+    ...(visits != null ? [{
+      label: t.projects.monitoring.visits,
+      value: formatCount(visits),
       icon: <UiIcon name="users" className="size-4" />,
-      subtext: interpolate(t.projects.stats.uniqueIPsSubtext, {
-        pct: String(analyticsData?.summary?.uniqueIPsPercentage ?? 0),
+      subtext: [alias, t.projects.monitoring.dailyWindow, geo?.approximate && t.projects.monitoring.approximate].filter(Boolean).join(" · "),
+    }] : []),
+    ...(detailedTraffic && analyticsData?.summary.pageRequests !== null ? [{
+      label: t.projects.stats.pageRequests,
+      value: formatCount(analyticsData?.summary.pageRequests ?? 0),
+      icon: <UiIcon name="window" className="size-4" />,
+      subtext: interpolate(t.projects.stats.pageRequestsSubtext, {
+        pct: String(analyticsData?.summary.pageRequestsPercentage ?? 0),
       }),
     }] : []),
-    {
+    ...(responseTime ? [{
       label: t.projects.stats.avgResponse,
-      value: `${analyticsData?.performance?.avgResponseTimeMs?.toFixed(2) || "N/A "}ms`,
+      value: analyticsData?.performance?.avgResponseTimeMs == null ? "—" : `${analyticsData.performance.avgResponseTimeMs.toFixed(2)}ms`,
       icon: <UiIcon name="gauge" className="size-4" />,
       subtext: t.projects.stats.responseTime,
-    },
-    {
+    }] : []),
+    ...(bandwidth ? [{
       label: t.projects.stats.bandwidthOut,
-      value: analyticsData?.bandwidth?.totalOutFormatted || "N/A",
+      value: analyticsData?.bandwidth?.totalOutFormatted ?? "0 B",
       icon: <UiIcon name="arrows-up-down" className="size-4" />,
       subtext: interpolate(t.projects.stats.bandwidthInSubtext, {
         value: analyticsData?.bandwidth?.totalInFormatted ?? "0 B",
       }),
-    },
+    }] : []),
   ];
+  const statColumns = stats.length === 4
+    ? "grid-cols-2 lg:grid-cols-4"
+    : stats.length === 3 ? "grid-cols-1 sm:grid-cols-3" : stats.length === 2 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1";
 
   const trafficData = analyticsData?.trafficByHour || [];
   const topPaths = analyticsData?.topPaths || [];
@@ -174,13 +186,17 @@ export const OverviewTab = () => {
           />
           <Item
             label={t.projects.overview.mode}
-            value={modeLabel}
+            value={destination?.provider === "aws" ? CLOUD_ACCOUNTS.aws.hosting[destination.kind]
+              : destination ? CLOUD_ACCOUNTS.cloudflare.hosting[destination.kind] : modeLabel}
             loading={showProjectInfoSkeleton}
           />
+          {compose && destination?.region && (
+            <Item label={t.servers.providerPicker.region} value={destination.region} loading={showProjectInfoSkeleton} />
+          )}
           {/* project.port belongs to the single-app runtime. Service projects
               own their ports per service; showing this fallback for an adopted
               stack contradicts its actual routing (#506). */}
-          {serviceCount === 0 && (showProjectInfoSkeleton || workload === "web") && (
+          {!managedRelease && serviceCount === 0 && (showProjectInfoSkeleton || workload === "web") && (
             <Item
               label={t.projects.overview.port}
               value={String(projectData.port || 3000)}
@@ -262,11 +278,11 @@ export const OverviewTab = () => {
         </Card>
       </div>
 
-      {/* A reserved domain has no traffic source until the first deployment publishes. */}
-      {hasDomain && !hasDeployedDomain && (
+      {/* Provider metrics and host-based traffic both start after publication. */}
+      {hasTrafficSource && !published && (
         <p className="text-sm text-muted-foreground">{t.projects.monitoring.noDataDescription}</p>
       )}
-      {hasDeployedDomain && showAnalyticsError && (
+      {published && showAnalyticsError && (
         <AnalyticsError
           error={analytics.error!}
           onRetry={() => retryProjectRequests(id)}
@@ -274,30 +290,37 @@ export const OverviewTab = () => {
           hasData={!!analyticsData}
         />
       )}
-      {hasDeployedDomain && (!showAnalyticsError || analyticsData) && (
+      {published && (!showAnalyticsError || analyticsData) && (
         <>
-      {/* Compact stats row */}
-      <div className={detailedTraffic ? "grid grid-cols-2 lg:grid-cols-4 gap-3" : "grid grid-cols-1 sm:grid-cols-3 gap-3"}>
-        {stats.map(stat => <OverviewStatCard key={stat.label} {...stat} loading={showStatsSkeleton} />)}
-      </div>
+          <div className={`grid gap-3 ${statColumns}`}>
+            {stats.map(stat => <OverviewStatCard key={stat.label} {...stat} loading={showStatsSkeleton} />)}
+          </div>
 
-      <TrafficChart
-        trafficData={trafficData}
-        isLoading={showChartSkeleton}
-        totalRequests={analyticsData?.summary.totalRequests}
-        scopeLabel={t.projects.monitoring.allDomains}
-        compact
-      />
+          <TrafficChart
+            trafficData={trafficData}
+            isLoading={showChartSkeleton}
+            totalRequests={analyticsData?.summary.totalRequests}
+            scopeLabel={trafficHostname ?? t.projects.monitoring.allDomains}
+            compact
+          />
         </>
       )}
 
       {/* The primary application and configured services share one entry point. */}
+      {compose ? (
+        <section className="rounded-2xl bg-card px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold">Docker Compose · {Object.keys(compose.services).length}</h2>
+            <Link href={projectEnvironmentHref(id, "topology")} className="inline-flex items-center gap-1 text-sm hover:underline">
+              {t.projects.sidebar.tabs.topology}<UiIcon name="chevron-right" className="size-3.5 rtl:rotate-180" />
+            </Link>
+          </div>
+          <AwsComposeSummary plan={compose} publishedUrl={projectData.activeDeploymentId ? projectData.access?.url ?? projectData.providerUrl : undefined} />
+        </section>
+      ) : (
       <button
         onClick={() => {
-          const projectId = projectData.id || id;
-          if (!projectId || projectId === "undefined") return;
           setActiveTab("services");
-          window.history.replaceState({}, "", `/projects/${projectId}/services`);
         }}
         className="w-full bg-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-accent/50 transition-colors group"
       >
@@ -343,9 +366,10 @@ export const OverviewTab = () => {
           <UiIcon name="chevron-right" className="size-3.5 group-hover:translate-x-0.5 transition-transform rtl:rotate-180" />
         </div>
       </button>
+      )}
 
       {/* Top paths (compact) */}
-      {detailedTraffic && hasDomain && topPaths.length > 0 && (
+      {detailedTraffic && published && topPaths.length > 0 && (
         <div className="bg-card rounded-2xl border border-border/50 px-4 py-3.5">
           <div className="flex items-center gap-2 mb-3">
             <UiIcon name="chart-bar" className="size-3.5 text-primary" />

@@ -1,4 +1,6 @@
 "use client";
+import { oblienVmConsoleUrl } from "@repo/core";
+import { providerHref } from "@/lib/integration-navigation";
 import { ServerIngressCard } from "@/components/ingress/ServerIngressCard";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
@@ -24,6 +26,7 @@ import { PromptDetails } from "@/components/import-project/PromptDetails";
 import { ServerForm } from "@/components/servers/server-form";
 import { ServerSecurityRuns } from "@/components/updates/ServerSecurityRuns";
 import { OverviewTab } from "./_components/overview-tab";
+import { ServerFirewall } from "./_components/server-firewall";
 import { ComponentsTab } from "./_components/components-tab";
 import { ServerModuleUpdates } from "./_components/module-updates";
 import { ServerContainerUpdates } from "./_components/container-updates";
@@ -117,12 +120,13 @@ function ServerDetail({ serverId }: { serverId: string }) {
   const [requestedTab, setActiveTab] = useState<Tab>("overview");
   const visibleTabs = TABS.filter(tab => {
     if (tab.desktopOnly && !isDesktop) return false;
+    if (tab.key === "firewall") return !!server?.providerConsole;
     if (tab.key === "terminal") return canTerminal;
     if (tab.key === "components" || tab.key === "security") return canInspect;
     return tab.key === "overview" || hostConfiguration;
   });
   const activeTab = visibleTabs.some(tab => tab.key === requestedTab) ? requestedTab : "overview";
-  const fullWidth = activeTab === "migrations" || activeTab === "runs";
+  const fullWidth = activeTab === "migrations" || activeTab === "runs" || server?.connection === "oblien";
   // Follow real tab links and browser navigation as well as the initial URL.
   useEffect(() => {
     const tab = searchParams.get("tab");
@@ -641,10 +645,10 @@ function ServerDetail({ serverId }: { serverId: string }) {
   if (!server.isLocal && !connectionIssue) {
     serverActions.push({
       id: "remove",
-      label: t.servers.detail.removeServer,
+      label: server.cloudResource?.destinationId ? t.servers.accountInventory.deleteVm : server.cloudResource ? t.servers.accountInventory.disconnect : t.servers.detail.removeServer,
       icon: <UiIcon name="trash" className="size-4" />,
       variant: "danger",
-      onClick: handleDelete,
+      onClick: server.cloudResource?.destinationId ? () => router.push(providerHref(server.cloudResource!.provider, server.cloudResource!.credentialId, server.cloudResource!.destinationId, true)) : handleDelete,
     });
   }
 
@@ -687,6 +691,8 @@ function ServerDetail({ serverId }: { serverId: string }) {
             </h1>
           </div>
           <div className="flex items-center gap-1.5">
+            {server.providerConsole && <a href={oblienVmConsoleUrl(server.providerConsole.vmId)} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted">Open VM in Oblien <UiIcon name="external-link" className="size-3.5" /></a>}
             <button
               onClick={() => router.push(`/servers/${serverId}?edit=true`)}
               disabled={!!connectionIssue}
@@ -697,11 +703,12 @@ function ServerDetail({ serverId }: { serverId: string }) {
               <span className="hidden sm:inline">{t.servers.detail.edit}</span>
             </button>
             <Button variant="ghost" size="icon" disabled={refreshing || checking} aria-label={t.servers.networks.refresh} onClick={() => { void fetchData(); void runHealthCheck(); monitor.reconnect(); }}><UiIcon name="refresh" className={`size-4 ${refreshing || checking ? "animate-spin" : ""}`} /></Button>
+            {server.cloudResource && <Button size="sm" onClick={() => router.push(providerHref(server.cloudResource!.provider, server.cloudResource!.credentialId, server.cloudResource?.destinationId))}>{t.billing.providerReports.account}</Button>}
             {serverActions.length > 0 && <DropdownMenu triggerLabel={t.actions.title} actions={serverActions} />}
           </div>
           <div className="col-span-2 col-start-2 flex min-w-0 flex-wrap items-center gap-2 [.is-desktop_&]:col-start-1">
             <>
-              <p className="min-w-0 break-all text-sm text-muted-foreground font-mono">{server.sshUser ?? "root"}@<BlurIp>{server.sshHost ?? ""}</BlurIp></p>
+              <p className="min-w-0 break-all text-sm text-muted-foreground font-mono">{server.connection === "oblien" ? <>{server.destination ? `Connected through Oblien · ${server.destination.regionLabel}` : "Connected through Oblien"}</> : <>{server.sshUser ?? "root"}@<BlurIp>{server.sshHost ?? ""}</BlurIp></>}</p>
               {allHealthy ? <span className="rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">{t.servers.detail.healthy}</span> : components.length > 0 ? <span className="rounded-full bg-warning/10 text-xs px-2 py-0.5 text-warning">{t.servers.detail.issues}</span> : null}
             </>
           </div>
@@ -767,14 +774,15 @@ function ServerDetail({ serverId }: { serverId: string }) {
                 onReconnectMonitor={monitor.reconnect}
                 showComponents={canInspect}
               />}
-              {server.gpu && <GpuCard key={`${serverId}:${server.gpu.override ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
-              {server.buildCacheBudgetBytes !== undefined && server.capabilities?.buildCacheBudget && <BuildCacheCard key={`${serverId}:${server.buildCacheBudgetBytes ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
+              {server.gpu && <GpuCard key={`gpu:${serverId}:${server.gpu.override ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
+              {server.buildCacheBudgetBytes !== undefined && server.capabilities?.buildCacheBudget && <BuildCacheCard key={`build-cache:${serverId}:${server.buildCacheBudgetBytes ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
               {canInspect && components.some(component => component.name === "docker" && component.installed) && <ServerSwarm serverId={serverId} />}
               <ServerUsage serverId={serverId} showProjects metrics={!canMonitor} />
             </>}
 
             {activeTab === "runs" && <ServerSecurityRuns serverId={serverId} />}
 
+            {activeTab === "firewall" && <ServerFirewall serverId={serverId} />}
             {activeTab === "components" && (
               <>
               {hostConfiguration && <ServerContainerUpdates serverId={serverId} />}
@@ -852,7 +860,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
         </div>
 
         <ServerDeletionModal
-          isOpen={removeOpen}
+          isOpen={removeOpen && !server.cloudResource?.destinationId}
           onClose={() => setRemoveOpen(false)}
           onRemoved={() => router.push("/servers")}
           key={serverId}

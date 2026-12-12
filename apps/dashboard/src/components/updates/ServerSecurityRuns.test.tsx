@@ -137,6 +137,47 @@ it("keeps rejected plans visible and does not invent a successful run", async ()
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("server changed");
   expect(container.textContent).toContain(c.noRuns);
 });
+it("settles a failed status read and retries the read before enabling a host check", async () => {
+  h.get.mockRejectedValueOnce(new Error("Internal server error"));
+  await act(async () => render());
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Internal server error");
+  expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+  expect(container.textContent).not.toContain(c.noRuns);
+  expect(h.runs).not.toHaveBeenCalled();
+
+  await act(async () => button(baseDictionary.actions.retry).click());
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.textContent).toContain(c.noRuns);
+  expect(h.check).not.toHaveBeenCalled();
+  await act(async () => button(baseDictionary.projectSettings.securityAdvisories.checkAgain).click());
+  expect(h.check).toHaveBeenCalledExactlyOnceWith("customer-host");
+});
+it("retains security findings and retries only the history when that read fails", async () => {
+  h.runs.mockRejectedValueOnce(new Error("History unavailable"));
+  await act(async () => render());
+  expect(container.textContent).toContain("Host fixture notice");
+  expect(container.textContent).not.toContain(c.noRuns);
+  expect(button(c.reviewPatch).disabled).toBe(true);
+  await act(async () => button(baseDictionary.actions.retry).click());
+  expect(h.get).toHaveBeenCalledTimes(1);
+  expect(h.runs).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toContain(c.noRuns);
+  expect(button(c.reviewPatch).disabled).toBe(false);
+});
+it("explains when current advisories require no host inspection", async () => {
+  state = { ...state, checkedAt: null, findings: [] };
+  await act(async () => render());
+  expect(container.textContent).toContain(c.noInspectionRequired);
+  expect(h.check).not.toHaveBeenCalled();
+});
+it("shows findings to a read-only user without requesting admin-only run history", async () => {
+  state = { ...state, canManage: false, findings: state.findings.map(f => ({ ...f, canPatch: false })) };
+  await act(async () => render());
+  expect(container.textContent).toContain("Host fixture notice");
+  expect(h.runs).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain(c.noRuns);
+  expect(button(baseDictionary.projectSettings.securityAdvisories.checkAgain).disabled).toBe(true);
+});
 it("refreshes the accepted run even while an older status request is pending", async () => {
   await act(async () => render());
   let resolve!: (value: { data: ServerSecurityResult }) => void;

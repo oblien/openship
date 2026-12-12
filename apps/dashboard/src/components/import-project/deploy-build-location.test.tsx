@@ -28,9 +28,6 @@ vi.mock("@/components/shared/ServerSelector", () => ({ ServerSelectorView: () =>
 vi.mock("@/app/(dashboard)/(deployment)/deploy/[slug]/components/ServerRuntimePicker", () => ({
   default: () => null,
 }));
-vi.mock("@/app/(dashboard)/(deployment)/deploy/[slug]/components/RollbackBackupPanel", () => ({
-  RollbackBackupPanel: () => null,
-}));
 vi.mock("@/components/deploy/ResourceTierPicker", () => ({
   ResourceTierPicker: () => null,
   useResourceTierLabels: () => ({ name: (tier: string) => tier }),
@@ -151,6 +148,20 @@ describe("build-location controls", () => {
     config = { ...config, runtimeMode: "bare" };
     await render(<BuildSummary />);
     expect(host.textContent).toContain(baseDictionary.deploy.buildSummary.localMachine);
+  });
+  it("keeps the framework and domain visible with build commands folded underneath", async () => {
+    config = {...config, projectType: "app", framework: "nextjs", deployTarget: "aws", options: {
+      ...config.options, installCommand: "npm ci", buildCommand: "npm run build", outputDirectory: ".next",
+    }};
+    await render(<BuildSummary showBuildLocation={false} />);
+    const settings = host.querySelector("details")!;
+    expect(settings.open).toBe(false);
+    expect(settings.querySelector("summary")?.textContent).toContain("Next.js");
+    expect(settings.querySelector("summary")?.textContent).toContain("CloudFront HTTPS");
+    expect(settings.querySelector("summary")?.textContent).not.toContain("npm ci");
+    await act(async () => settings.querySelector("summary")!.click());
+    expect(settings.open).toBe(true);
+    expect([...settings.querySelectorAll("dd")].map(d => d.textContent)).toEqual(["npm ci", "npm run build", ".next"]);
   });
   it("preserves enabled monorepo app and public-service counts from main", async () => {
     config.projectType = "monorepo";

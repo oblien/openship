@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonRegion, SkeletonRow } from "@/components/ui/Skeleton";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
@@ -223,9 +224,7 @@ function GitHubSourceManager({ revision, onExternalFlowStarted }: {
   return (
     <>
       {loading ? (
-        <div className="flex items-center gap-2 py-3 text-sm text-muted-foreground">
-          <UiIcon name="spinner" className="size-4 animate-spin" /> {t.settings.common.loading}
-        </div>
+        <SkeletonRegion label={t.settings.common.loading} className="rounded-xl bg-card p-4"><SkeletonRow /></SkeletonRegion>
       ) : (
         <div className="space-y-4">
           {!configuration?.publicReady && (

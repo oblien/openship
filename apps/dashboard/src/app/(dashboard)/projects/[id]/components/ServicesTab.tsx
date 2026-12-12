@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { serviceRepositorySource } from "./services/repository-source";
 
 import {
@@ -47,6 +48,7 @@ import { RuntimeRolesCard } from "@/components/services/RuntimeRoles";
 import { useRuntimeRoles } from "@/hooks/useRuntimeRoles";
 import { ProjectApplicationListItem } from "./services/ProjectApplicationListItem";
 import { ProjectApplicationPanel } from "./services/ProjectApplicationPanel";
+import { AwsComposeServices } from "./services/AwsComposeServices";
 
 /** Render a drift diff value (arrays → csv, objects → keys, scalars → string). */
 const fmtDriftVal = (v: unknown): string => {
@@ -62,6 +64,14 @@ const fmtDriftVal = (v: unknown): string => {
 /* ── Main Component ─────────────────────────────────────────────────── */
 
 export const ServicesTab = () => {
+  const { projectData } = useProjectSettings();
+  const release = projectData.awsRelease;
+  if (release?.kind === "compose" && release.compose)
+    return <AwsComposeServices plan={release.compose} region={release.region} />;
+  return <ServerServicesTab />;
+};
+
+const ServerServicesTab = () => {
   const { id, slug, projectData, servicesData, refreshServices } = useProjectSettings();
   const { baseDomain } = usePlatform();
   const { showToast } = useToast();
@@ -205,7 +215,7 @@ export const ServicesTab = () => {
 
   const closeService = () => {
     if (!hasProjectId) return;
-    router.push(`/projects/${id}/services`);
+    router.push(projectEnvironmentHref(id, "services"));
   };
 
   const handleCreateService = async (data: ServiceInput) => {
@@ -239,7 +249,7 @@ export const ServicesTab = () => {
         "success",
         t.projects.services.toastServiceTitle,
       );
-      router.push(`/projects/${id}/services/${newServiceId}`);
+      router.push(projectEnvironmentHref(id, "services", newServiceId));
       return;
     }
 
@@ -253,7 +263,7 @@ export const ServicesTab = () => {
     const showStartFailure = async (message: string) => {
       await fetchData();
       showToast(message, "error", data.name);
-      router.push(`/projects/${id}/services/${newServiceId}`);
+      router.push(projectEnvironmentHref(id, "services", newServiceId));
     };
     servicesApi
       .start(id, newServiceId)
@@ -268,7 +278,7 @@ export const ServicesTab = () => {
           t.projects.services.toastServiceTitle,
         );
         await fetchData();
-        router.push(`/projects/${id}/services/${newServiceId}`);
+        router.push(projectEnvironmentHref(id, "services", newServiceId));
       })
       .catch(async (err) => {
         if (
@@ -276,7 +286,7 @@ export const ServicesTab = () => {
             const result = await servicesApi.start(id, newServiceId);
             if (result?.success === false) throw new Error(t.projects.services.toastDeployFailed);
             await fetchData();
-            router.push(`/projects/${id}/services/${newServiceId}`);
+            router.push(projectEnvironmentHref(id, "services", newServiceId));
           })
         ) {
           await fetchData();
@@ -647,7 +657,7 @@ export const ServicesTab = () => {
             />
           )}
           <Button asChild variant="ghost" size="sm">
-            <Link href={`/projects/${id}/topology`}>
+            <Link href={projectEnvironmentHref(id, "topology")}>
               <UiIcon name="network" />
               {t.projects.sidebar.tabs.topology}
             </Link>
@@ -743,7 +753,7 @@ export const ServicesTab = () => {
               key={service.id}
               service={service}
               status={getServiceStatus(service, containerFor(service.id), containersLoading)}
-              href={`/projects/${id}/services/${applicationServiceRoute(service)}`}
+              href={projectEnvironmentHref(id, "services", applicationServiceRoute(service))}
               resolvedUrl={resolveServiceUrl(service)}
             />
           ))}

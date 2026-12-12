@@ -4,58 +4,21 @@
  * project.
  */
 
-import type { BackupDestinationStats, BackupDestinationHistory, ListBackupDestinationRunsInput, ListBackupRunsInput } from "@repo/contracts";
+import type {
+  BackupDestination,
+  BackupDestinationHistory,
+  CreateBackupDestinationInput,
+  ListBackupDestinationRunsInput,
+  ListBackupRunsInput,
+  PreflightBackupDestinationInput,
+  UpdateBackupDestinationInput,
+} from "@repo/contracts";
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 
-// ─── Destination shapes (matches SerializedDestination from apps/api) ────────
-
-export interface BackupDestinationSummary {
-  id: string;
-  name: string;
-  kind: "s3_compatible" | "sftp" | "openship_server" | "local" | "http_upload";
-  endpoint: string | null;
-  region: string | null;
-  bucket: string | null;
-  pathPrefix: string | null;
-  sshHost: string | null;
-  sshPort: number | null;
-  sshUser: string | null;
-  serverId: string | null;
-  hasAccessKeyId: boolean;
-  hasSecretAccessKey: boolean;
-  hasSftpPassword: boolean;
-  hasSftpPrivateKey: boolean;
-  hasSftpKeyPassphrase: boolean;
-  lastVerifiedAt: string | null;
-  lastVerifyError: string | null;
-  isDefault: boolean;
-  createdAt: string;
-  updatedAt: string;
-  /** Stored bytes and separate counts for saved backups and other outcomes. */
-  stats: BackupDestinationStats | null;
-}
-
-export interface CreateDestinationInput {
-  name: string;
-  kind: BackupDestinationSummary["kind"];
-  endpoint?: string | null;
-  region?: string | null;
-  bucket?: string | null;
-  pathPrefix?: string | null;
-  sshHost?: string | null;
-  sshPort?: number | null;
-  sshUser?: string | null;
-  serverId?: string | null;
-  accessKeyId?: string | null;
-  secretAccessKey?: string | null;
-  sftpPassword?: string | null;
-  sftpPrivateKey?: string | null;
-  sftpKeyPassphrase?: string | null;
-  isDefault?: boolean;
-}
-
-export type UpdateDestinationInput = Partial<CreateDestinationInput>;
+export type BackupDestinationSummary = BackupDestination & { kind: CreateBackupDestinationInput["kind"] };
+export type CreateDestinationInput = CreateBackupDestinationInput;
+export type UpdateDestinationInput = UpdateBackupDestinationInput;
 
 // ─── Policy + run shapes ─────────────────────────────────────────────────────
 
@@ -217,7 +180,7 @@ export const backupDestinationsApi = {
     ),
   /** Test an unsaved destination. Pass `id` to reuse stored secrets for
    *  fields left blank (edit mode). Nothing is persisted. */
-  preflightDraft: (body: CreateDestinationInput & { id?: string }) =>
+  preflightDraft: (body: PreflightBackupDestinationInput) =>
     api.post<{ data: { ok: boolean; reason?: string } }>(
       endpoints.backupDestinations.preflightDraft,
       body,

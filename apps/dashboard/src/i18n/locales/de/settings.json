@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "Team",
       "notifications": "Benachrichtigungen",
-      "credentials": "Verbindungen",
+      "credentials": "Integrationen",
       "cloud": "Cloud",
       "infrastructure": "Infrastruktur",
       "instance": "Instanz",
@@ -519,6 +519,7 @@
         "stopped": "Gestoppt",
         "pauseTitle": "Alles anhalten",
         "pauseBody": "Alle Projekte stoppen, aber den Workspace behalten — jederzeit fortsetzbar.",
+        "pauseManagedUnavailable": "Ein Projekt in diesem Arbeitsbereich kann im aktuellen Zustand nicht pausiert werden.",
         "pauseButton": "Alle Projekte stoppen",
         "deleteTitle": "Workspace löschen",
         "deleteBody": "Entfernt alle {count} Projekte (Container und Routen) und löscht den Workspace. Volume-Daten bleiben wiederherstellbar. Kann nicht rückgängig gemacht werden.",
@@ -1610,7 +1611,7 @@
       "connectionName": "Verbindungsname (optional)"
     },
     "verifyNote": "OpenShip prüft die Zugangsdaten beim Anbieter, bevor sie gespeichert werden.",
-    "confirmDelete": "\"{name}\" löschen? Alles, was darauf angewiesen ist, funktioniert nicht mehr.",
+    "confirmDelete": "OpenShip entfernt die gespeicherten Zugangsdaten aus diesem Arbeitsbereich. Die Ressourcen beim Anbieter bleiben erhalten.",
     "toast": {
       "loadFailed": "Zugangsdaten konnten nicht geladen werden",
       "created": "Zugangsdaten hinzugefügt",
@@ -1626,7 +1627,8 @@
         "summary": "Repositorys von einer Gitea-Instanz deployen.",
         "createToken": "Token auf Gitea erstellen",
         "selector": {
-          "label": "Gitea-URL"
+          "label": "Gitea-URL",
+          "help": "Gib die öffentliche HTTPS-Adresse ohne Port und Repository-Pfad ein."
         },
         "fields": {
           "apiToken": {
@@ -1666,11 +1668,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "OpenShip die benötigten DNS-Einträge für benutzerdefinierte Domains automatisch schreiben lassen.",
+        "summary": "DNS verwalten und Workers über eine Cloudflare-Verbindung bereitstellen.",
         "fields": {
           "apiToken": {
             "label": "API-Token",
-            "help": "Ein Token mit Zone:Read und DNS:Edit für die Zonen, die OpenShip verwalten soll. Erstellen Sie ihn unter My Profile → API Tokens."
+            "help": "Verwende für Domains ein Token mit Zone Read und DNS Edit, für Workers mit Workers Scripts Write im gewünschten Konto."
+          },
+          "manageDns": {
+            "label": "DNS-Einträge verwalten"
+          },
+          "manageWorkers": {
+            "label": "Workers bereitstellen"
+          },
+          "accountId": {
+            "label": "Workers-Konto-ID",
+            "help": "Das Cloudflare-Konto, in dem OpenShip Workers veröffentlicht."
           }
         }
       },
@@ -1683,8 +1695,33 @@
             "help": "Ein Token mit benutzerdefinierten Scopes zum Lesen, Erstellen, Aktualisieren und Löschen von Domains. Erstellen Sie ihn unter API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Owner des Azure-Abonnements",
+            "help": "Die Anwendung erhält die Rolle Owner im gewählten Abonnement und kann Zugriffsrechte verwalten. Deaktivieren für die Rolle Contributor in der gewählten Ressourcengruppe."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Owner des Google Cloud-Projekts",
+            "help": "Das Dienstkonto erhält die Rolle Owner im gewählten Projekt und kann Zugriffsrechte verwalten. Deaktivieren für Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Cloud-Anbieter",
+    "otherConnections": "Weitere Verbindungen",
+    "notConnected": "Nicht verbunden",
+    "addAccount": "Konto hinzufügen",
+    "connectionName": "Verbindungsname",
+    "connectionType": "Verbindungstyp",
+    "integrationUnavailable": "Diese Integration ist in diesem Arbeitsbereich nicht verfügbar.",
+    "cloudAccounts": "Cloud-Konten",
+    "disconnectTitle": "Verbindung „{name}“ trennen?"
   },
   "accountSecurity": {
     "title": "Zwei-Faktor-Authentifizierung",

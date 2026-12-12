@@ -1,3 +1,4 @@
+import { inspectDnsRoute } from "./route-review";
 import * as ingress from "../ingress/service";
 import { NotFoundError } from "@repo/core";
 import type { DnsDependencies } from "../../../dns";
@@ -18,7 +19,9 @@ export const dnsDependencies: DnsDependencies = {
     removeIngress: ingress.disconnect,
     getDomainIngress: ingress.getDomain,
     setDomainIngress: ingress.setDomain,
+    inspectRoute: (ctx, { credentialId, hostname, recordType, projectId, zoneId }) => inspectDnsRoute(ctx.organizationId, credentialId, hostname, recordType, projectId, zoneId),
     listProviders: async () => describeDnsProviders(),
+    listCredentialZones: (ctx, id) => service.listCredentialZones(ctx.organizationId, id),
     listCredentials: (ctx) => service.listCredentials(ctx.organizationId),
     async getCredential(ctx, id) {
       const credential = await service.getCredential(ctx.organizationId, id);

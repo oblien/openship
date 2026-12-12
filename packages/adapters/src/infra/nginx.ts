@@ -2931,6 +2931,11 @@ ${serveLocation}
       }
     }
 
+    if (opts?.issueDnsCertificate) {
+      const certificate = await opts.issueDnsCertificate(await this.dnsChallengeProvider());
+      return this.installCert(domain, certificate);
+    }
+
     const lineage =
       (await this.findCertbotLineage(domain)) ?? (await this.unusedCertbotLineageName(domain));
 

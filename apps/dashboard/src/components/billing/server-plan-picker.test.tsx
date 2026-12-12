@@ -32,7 +32,7 @@ vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import
 vi.mock("@/lib/api/system", () => ({ systemApi: { createManagedServer: h.create, availableManagedServers: h.available, connectManagedServer: h.connect, getServerById: h.readServer, removeManagedServer: h.remove } }));
 vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ isPending: h.sessionPending, data: { user: { id: h.user }, session: { activeOrganizationId: h.org } } }) }));
 vi.mock("@/context/CloudContext", () => ({ useCloud: () => ({ connected: h.connected, startConnect: vi.fn() }) }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URL(window.location.href).searchParams, useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname, useSearchParams: () => new URL(window.location.href).searchParams, useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 
 const copy = baseDictionary.billing;
 const plans: ApiPlan[] = (["hobby", "starter", "pro", "team", "enterprise"] as const).map(id => {

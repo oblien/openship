@@ -22,6 +22,7 @@ export function collapseTerminalLogs(entries: LogEntry[]): LogEntry[] {
       timestamp: state.entry.timestamp, message, level: state.entry.level,
       serviceName: state.entry.serviceName, serviceId: state.entry.serviceId,
       ...(state.entry.resourceIssue ? { resourceIssue: state.entry.resourceIssue } : {}),
+      ...(state.entry.phaseTiming ? { phaseTiming: state.entry.phaseTiming } : {}),
     });
     state.line = "";
     state.carriageReturn = false;

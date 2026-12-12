@@ -29,7 +29,7 @@ export function createRemoteCredentialOperations(http: HttpClient): CredentialOp
     ...createRemoteResourceOperations(http, CredentialResourceSchemas, {
       get: { method: "GET", path, envelope: "data" },
       update: { method: "PATCH", path, envelope: "data" },
-      remove: { method: "DELETE", path },
+      remove: { method: "DELETE", path, inputLocation: "query" },
       verify: { method: "POST", path: (id) => path(id) + "/verify", envelope: "data" },
     }),
   });

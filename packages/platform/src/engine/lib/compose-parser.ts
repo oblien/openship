@@ -682,6 +682,14 @@ function parseAdvanced(
     if (Object.keys(conditions).length) advanced.dependsOnConditions = conditions;
   }
 
+  const interpolates = (input: unknown) =>
+    (Array.isArray(input) ? input : [input]).some(
+      part => typeof part === "string" && hasComposeInterpolation(part.replaceAll("$$", "")),
+    );
+  if (interpolates(svc.entrypoint)) advanced.interpolatedTaskFields = ["entrypoint"];
+  if (interpolates((svc.healthcheck as { test?: unknown } | undefined)?.test))
+    (advanced.interpolatedTaskFields ??= []).push("healthcheck");
+
   const healthcheck = parseHealthcheck(svc.healthcheck, env);
   if (healthcheck) advanced.healthcheck = healthcheck;
 

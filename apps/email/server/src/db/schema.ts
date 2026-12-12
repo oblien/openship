@@ -51,7 +51,7 @@ export const session = sqliteTable(
 
 export const userSettings = sqliteTable('user_settings', {
   email: text('email').primaryKey(),
-  settings: text('settings', { mode: 'json' }).$type<UserSettings>().notNull(),
+  settings: text('settings', { mode: 'json' }).$type<Partial<UserSettings>>().notNull(),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
 });

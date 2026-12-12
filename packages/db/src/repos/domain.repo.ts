@@ -23,7 +23,7 @@ import {
   resolveRedirectStatus,
 } from "@repo/core";
 import type { Database } from "../client";
-import { domain, orphanedResource, project, service, ingressConnection, ingressHostname } from "../schema";
+import { domain, hostedDnsRecord, orphanedResource, project, service, ingressConnection, ingressHostname } from "../schema";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -291,6 +291,33 @@ export function createDomainRepo(db: Database) {
   }
 
   const repository = {
+    async saveHostedDnsRecord(record: typeof hostedDnsRecord.$inferInsert) {
+      await db.insert(hostedDnsRecord).values(record).onConflictDoUpdate({
+        target: [hostedDnsRecord.organizationId, hostedDnsRecord.projectId, hostedDnsRecord.hostname, hostedDnsRecord.credentialId, hostedDnsRecord.zoneId],
+        set: { target: record.target, recordId: record.recordId, zoneName: record.zoneName, provider: record.provider },
+      });
+    },
+
+    async listHostedDnsRecords(organizationId: string, projectId: string) {
+      return db.select().from(hostedDnsRecord).where(and(
+        eq(hostedDnsRecord.organizationId, organizationId), eq(hostedDnsRecord.projectId, projectId),
+      ));
+    },
+
+    async forgetHostedDnsRecord(org: string, projectId: string, target: string, hostname: string) {
+      await db.delete(hostedDnsRecord).where(and(
+        eq(hostedDnsRecord.organizationId, org), eq(hostedDnsRecord.projectId, projectId),
+        eq(hostedDnsRecord.target, target), eq(hostedDnsRecord.hostname, hostname),
+      ));
+    },
+
+    async usesHostedDnsCredential(organizationId: string, credentialId: string) {
+      const [use] = await db.select({ id: hostedDnsRecord.projectId }).from(hostedDnsRecord).where(and(
+        eq(hostedDnsRecord.organizationId, organizationId), eq(hostedDnsRecord.credentialId, credentialId),
+      )).limit(1);
+      return !!use;
+    },
+
     async findById(id: string) {
       return db.query.domain.findFirst({
         where: eq(domain.id, id),

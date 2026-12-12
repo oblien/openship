@@ -1,6 +1,6 @@
 import { activeDeploymentForProject, findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import type { Deployment, Project } from "@repo/db";
-import { deriveProjectDeployTarget, type DeployTarget } from "@repo/core";
+import { deriveProjectDeployTarget, managedReleaseTarget, type DeployTarget } from "@repo/core";
 import type { DeploymentMeta } from "../../lib/deployment-runtime";
 
 /**
@@ -13,7 +13,7 @@ import type { DeploymentMeta } from "../../lib/deployment-runtime";
  * a Cloud-bound project back into a server project in the dashboard/API.
  */
 export function readDeployMeta(
-  project: Pick<Project, "activeDeploymentId"> & Partial<Pick<Project, "serverId" | "clusterId" | "workspaceId">>,
+  project: Pick<Project, "activeDeploymentId"> & Partial<Pick<Project, "serverId" | "clusterId" | "workspaceId" | "awsRelease" | "cloudflareRelease">>,
   activeDeployment: Deployment | null | undefined,
 ): { deployTarget: DeployTarget | null; serverId: string | null } {
   const meta = (activeDeployment?.meta ?? null) as {
@@ -27,6 +27,8 @@ export function readDeployMeta(
       ? meta.deployTarget
       : null;
 
+  const managed = managedReleaseTarget(project);
+  if (managed) return { deployTarget: managed, serverId: null };
   if (project.workspaceId) {
     return { deployTarget: "cloud", serverId: project.serverId ?? null };
   }
@@ -96,9 +98,11 @@ export async function resolveProjectDeployTarget(
  * deployment snapshot or they can mutate a future server after a target edit.
  */
 export async function resolveProjectLiveDeployTarget(
-  project: Pick<Project, "id" | "organizationId" | "activeDeploymentId"> & Partial<Pick<Project, "serverId" | "clusterId" | "workspaceId">>,
+  project: Pick<Project, "id" | "organizationId" | "activeDeploymentId"> & Partial<Pick<Project, "serverId" | "clusterId" | "workspaceId" | "awsRelease" | "cloudflareRelease">>,
   deployment?: Deployment | null,
 ): Promise<{ deployTarget: DeployTarget | null; serverId: string | null }> {
+  const managed = managedReleaseTarget(project);
+  if (managed && project.activeDeploymentId) return { deployTarget: managed, serverId: null };
   if (!project.activeDeploymentId) return { deployTarget: null, serverId: null };
   const active = deployment === undefined
     ? await findActiveDeployment(project)

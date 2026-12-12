@@ -1,4 +1,4 @@
-import { ENV_MASK, isMaskedValue } from "@repo/core";
+import { ENV_MASK, isMaskedValue, type EnvPhase } from "@repo/core";
 import type { EnvironmentVariableRow } from "@/components/import-project/types";
 import { parseDotenv, serializeDotenv } from "./dotenv";
 
@@ -44,4 +44,46 @@ export function environmentFromText(
       return { ...original, key };
     return { ...original, key, value, preserveValue: false, visible: true };
   });
+}
+
+/** File imports keep existing entries. Explicit pastes replace values in the
+ * selected scope. Check the entire import before changing the shared draft. */
+export function mergeEnvironmentImport(
+  rows: EnvironmentVariableRow[],
+  entries: ReturnType<typeof parseDotenv>,
+  scope: EnvPhase | undefined,
+  keepExisting: boolean,
+  emptyRow?: EnvironmentVariableRow,
+) {
+  const indices = new Map(rows.map((row, index) => [row.key.trim(), index]));
+  const next = [...rows];
+  const changed: EnvironmentVariableRow[] = [];
+  let added = 0;
+
+  for (const { key, value } of entries) {
+    const index = indices.get(key);
+    if (index === undefined) {
+      const row = { key, value, visible: true, ...(scope && scope !== "both" && { phase: scope }) };
+      indices.set(key, next.length);
+      next.push(row);
+      changed.push(row);
+      added++;
+    } else {
+      const existing = next[index];
+      if (scope && (existing.phase ?? "both") !== scope) {
+        return { ok: false as const, key, phase: existing.phase ?? "both" };
+      }
+      if (keepExisting) continue;
+      const row = { ...existing, value, preserveValue: false };
+      next[index] = row;
+      changed.push(row);
+    }
+  }
+  return {
+    ok: true as const,
+    rows: emptyRow && !emptyRow.key && !emptyRow.value ? next.filter(row => row !== emptyRow) : next,
+    changed,
+    added,
+    updated: changed.length - added,
+  };
 }

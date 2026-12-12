@@ -66,6 +66,7 @@ export function LibraryContent() {
   }, [migrating, requestedSource]);
 
   const importUrl = () => setActiveTab("url");
+  const onImportUrl = selfHosted && connection.definition.webBaseUrl ? importUrl : undefined;
   const selectOwner = (login: string) => {
     setActiveTab("repositories");
     if (login) setSelectedOwner(login);
@@ -83,7 +84,7 @@ export function LibraryContent() {
         onSelectOwner={selectOwner}
         onAddAccount={addAccount}
         addingAccount={loading || connecting}
-        onImportUrl={selfHosted ? importUrl : undefined}
+        onImportUrl={onImportUrl}
         importingUrl={importingUrl}
       />
     </div>
@@ -165,6 +166,7 @@ export function LibraryContent() {
           connection={connection}
           counts={libRepos.meta}
           showProviderSelect={activeTab === "repositories" || activeTab === "apps"}
+          onImportClone={() => setActiveTab("folder")}
         />
 
         {/* ── LEFT COLUMN ────────────────────────────────────────── */}
@@ -201,7 +203,7 @@ export function LibraryContent() {
               installUrl={installUrl}
               onInstall={addAccount}
               installing={connecting}
-              onImportUrl={selfHosted ? importUrl : undefined}
+              onImportUrl={onImportUrl}
               server={{
                 search: libRepos.search,
                 onSearch: libRepos.setSearch,

@@ -126,6 +126,9 @@ export function createInstanceProvider(protocol: InstanceProtocol): GitProvider 
     return {
       token,
       tokenRepositories: [ref.name],
+      ...(protocol.cloneUsername && {
+        tokenIdentity: { username: await protocol.cloneUsername(connection.request), repoUrl: expected },
+      }),
       ...(allowApiHostFallback && source === "cli" ? { apiHostFallback: true } : {}),
     };
   }
@@ -185,6 +188,17 @@ export function createInstanceProvider(protocol: InstanceProtocol): GitProvider 
       return instanceProject(definition, ref).web + ".git";
     },
     resolveCloneCredentials: resolveClone,
+    async buildCheckout(options) {
+      if (!/^[a-f0-9]{40}$/i.test(options.commit))
+        throw new AppError(`Select a full ${name} commit SHA.`, 400);
+      const { web } = instanceProject(definition, { provider: id, namespace: options.owner, name: options.repo });
+      const { token, tokenIdentity, anonymous } = await resolveClone({ ...options, buildStrategy: "server" });
+      if (!token && !anonymous) throw connectionError();
+      return {
+        method: "git", url: web + ".git", commit: options.commit,
+        ...(token && { auth: { username: tokenIdentity?.username ?? "oauth2", token } }),
+      };
+    },
     preflight: {
       async isPublicRepository(url, owner, repo) {
         const parsed = url && parseGitRepositoryUrl(url);

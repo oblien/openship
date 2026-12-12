@@ -179,6 +179,18 @@ export async function clearBuildCache(c: Context) {
 
 // ─── Environment variables ───────────────────────────────────────────────────
 
+export async function externalSecretOptions(c: Context) {
+  const result = await getPlatformKernel().projects.externalSecretOptions(operationContext(c), param(c, "id"), c.req.query() as import("@repo/contracts").ExternalSecretScope);
+  applyOperationContext(c, result.context);
+  return c.json({ data: result.data });
+}
+
+export async function linkExternalSecret(c: Context) {
+  const result = await getPlatformKernel().projects.linkExternalSecret(operationContext(c), param(c, "id"), await c.req.json());
+  applyOperationContext(c, result.context);
+  return c.json({ data: result.data });
+}
+
 export async function listEnvVars(c: Context) {
   const result = await getPlatformKernel().projects.listEnvVars(
     operationContext(c),
@@ -399,7 +411,7 @@ async function clusterResourceStream(c: Context, kind: "database" | "volume") {
           event: "error",
           data: JSON.stringify({
             type: "error",
-            error: error instanceof Error ? error.message : "Live status disconnected",
+            error: error instanceof AppError && error.statusCode < 500 ? error.message : "Live status disconnected",
           }),
         });
     } finally {

@@ -67,7 +67,7 @@ export const buildDependencies: BuildDependencies = {
     const project = body.projectId ? await repos.project.findById(body.projectId) : undefined;
     if (body.projectId) assertResourceInOrg(project, "Project", ctx.organizationId, body.projectId);
     const storedEnv = project
-      ? decryptEnvMap(await repos.project.getEnvMap(project.id, "production", null))
+      ? decryptEnvMap(await repos.project.getEnvMap(project.id, "production", null, "build"))
       : undefined;
     const input = await preparationSource(ctx, {
       ...body,

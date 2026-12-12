@@ -45,7 +45,7 @@ vi.mock("@repo/platform/engine/lib/notification-dispatcher", () => ({
   notification: { emit: vi.fn() },
 }));
 vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
-  sshManager: { probeReachable: mocks.probe },
+  sshManager: { diagnoseReachability: mocks.probe },
 }));
 vi.mock("@repo/platform/engine/lib/domain-ssl", async (original) => ({
   ...(await original<typeof import("@repo/platform/engine/lib/domain-ssl")>()),
@@ -139,7 +139,7 @@ beforeEach(() => {
     Object.assign(get(id), { status: "failed", lastVerifyError: message });
     return 1;
   });
-  mocks.probe.mockResolvedValue(true);
+  mocks.probe.mockResolvedValue({ reachable: true, code: "ok" });
   mocks.authorize.mockImplementation(async (ctx) => ctx);
   mocks.verifyCert.mockResolvedValue({ verified: true, issuer: "certbot", expiresAt });
   mocks.provisionCert.mockResolvedValue({ verified: false, reason: "missing" });
@@ -204,9 +204,9 @@ describe("routing repair domain verification", () => {
 
   it("reports an unreachable remote host without inventing a missing certificate or changing SSL state", async () => {
     rows = [domain("api", 4010, { sslStatus: "active" })];
-    mocks.probe.mockResolvedValue(false);
+    mocks.probe.mockResolvedValue({ reachable: false, code: "unknown" });
     const warnings = await verifyProjectRoutingDomains(context, "project-a");
-    expect(warnings[0]).toContain("Can't reach 192.0.2.5 over SSH");
+    expect(warnings[0]).toBe("api.example.com: Can't reach 192.0.2.5 — check that its connection is online, then Verify again.");
     expect(get("dom-api").sslStatus).toBe("active");
     expect(mocks.verifyCert).not.toHaveBeenCalled();
     expect(mocks.provisionCert).not.toHaveBeenCalled();

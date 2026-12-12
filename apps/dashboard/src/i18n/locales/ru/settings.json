@@ -140,7 +140,7 @@
       "notifications": "Уведомления",
       "email": "Email",
       "systemSender": "Системный отправитель",
-      "credentials": "Подключения",
+      "credentials": "Интеграции",
       "cloud": "Cloud",
       "infrastructure": "Инфраструктура",
       "instance": "Инстанс"
@@ -590,6 +590,7 @@
         "stopped": "Остановлен",
         "pauseTitle": "Приостановить все",
         "pauseBody": "Остановить все проекты, но сохранить воркспейс — возобновите в любое время.",
+        "pauseManagedUnavailable": "Один из проектов этого пространства сейчас нельзя приостановить.",
         "pauseButton": "Остановить все проекты",
         "deleteTitle": "Удалить воркспейс",
         "deleteBody": "Удаляет все {count} проектов (контейнеры и маршруты) и удаляет воркспейс. Данные томов остаются доступными для восстановления. Нельзя отменить.",
@@ -1696,7 +1697,7 @@
       "connectionName": "Название подключения (необязательно)"
     },
     "verifyNote": "OpenShip проверяет учетные данные у провайдера перед их сохранением.",
-    "confirmDelete": "Удалить «{name}»? Все службы, зависящие от этих данных, перестанут работать.",
+    "confirmDelete": "OpenShip удалит сохранённые учётные данные из рабочей области. Ресурсы останутся у провайдера.",
     "toast": {
       "loadFailed": "Не удалось загрузить учетные данные",
       "created": "Учетные данные добавлены",
@@ -1712,7 +1713,8 @@
         "summary": "Развёртывайте репозитории из своего экземпляра Gitea.",
         "createToken": "Создать токен в Gitea",
         "selector": {
-          "label": "URL Gitea"
+          "label": "URL Gitea",
+          "help": "Укажите публичный HTTPS-адрес без порта и пути к репозиторию."
         },
         "fields": {
           "apiToken": {
@@ -1752,11 +1754,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "Позволить OpenShip автоматически создавать DNS-записи для пользовательских доменов вместо ручной вставки.",
+        "summary": "Управляйте DNS и публикуйте Workers через одно подключение Cloudflare.",
         "fields": {
           "apiToken": {
             "label": "API токен",
-            "help": "Токен с правами Zone:Read и DNS:Edit для зон, которыми должен управлять OpenShip. Создайте его в разделе My Profile → API Tokens."
+            "help": "Для доменов нужны разрешения Zone Read и DNS Edit, для аккаунта Workers — Workers Scripts Write."
+          },
+          "manageDns": {
+            "label": "Управлять DNS-записями"
+          },
+          "manageWorkers": {
+            "label": "Развертывать Workers"
+          },
+          "accountId": {
+            "label": "Идентификатор аккаунта Workers",
+            "help": "Аккаунт Cloudflare, в котором OpenShip публикует Workers."
           }
         }
       },
@@ -1769,8 +1781,33 @@
             "help": "Токен с пользовательскими правами на чтение, создание, обновление и удаление доменов (domain). Создайте его в разделе API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Роль Owner в подписке Azure",
+            "help": "Приложение получит роль Owner в выбранной подписке и сможет управлять доступом. Отключите, чтобы выдать роль Contributor в выбранной группе ресурсов."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Роль Owner в проекте Google Cloud",
+            "help": "Сервисный аккаунт получит роль Owner в выбранном проекте и сможет управлять доступом. Отключите, чтобы выдать роль Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Облако",
+    "otherConnections": "Другие подключения",
+    "notConnected": "Не подключено",
+    "addAccount": "Добавить аккаунт",
+    "connectionName": "Название подключения",
+    "connectionType": "Тип подключения",
+    "integrationUnavailable": "Эта интеграция недоступна в этом рабочем пространстве.",
+    "cloudAccounts": "Облачные аккаунты",
+    "disconnectTitle": "Отключить «{name}»?"
   },
   "accountSecurity": {
     "title": "Двухфакторная аутентификация",

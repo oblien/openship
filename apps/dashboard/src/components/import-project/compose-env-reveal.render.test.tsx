@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "@/components/i18n-provider";
 import { DEFAULT_CONFIG, type DeploymentConfig } from "@/context/deployment/types";
 import type EnvironmentVariables from "./EnvironmentVariables";
-import ComposeServices from "./ComposeServices";
+import { ComposeEnvironment } from "./ComposeEnvironment";
 import { baseDictionary } from "@/i18n";
 
 type EditorProps = ComponentProps<typeof EnvironmentVariables>;
@@ -58,7 +58,7 @@ function render() {
   h.editors.length = 0;
   const html = renderToStaticMarkup(
     <I18nProvider>
-      <ComposeServices />
+      <ComposeEnvironment />
     </I18nProvider>,
   );
   const editor = h.editors.find((props) =>
@@ -89,7 +89,7 @@ describe("shared Compose environment editor", () => {
       { key: "POSTGRES_PASSWORD", value: "source-password", visible: false },
       { key: "NODE_ENV", value: "test", visible: true },
     ]);
-    expect(h.update).toHaveBeenCalledWith({
+    expect(h.update.mock.calls[0][0](h.config)).toEqual({
       services: [
         expect.objectContaining({
           environment: {
@@ -118,7 +118,7 @@ describe("shared Compose environment editor", () => {
         },
       };
       h.update.mockImplementation((patch) => {
-        h.config = { ...h.config, ...patch };
+        h.config = { ...h.config, ...(typeof patch === "function" ? patch(h.config) : patch) };
       });
       const label = baseDictionary.importProject.environmentVariables.resolution.needsValue;
       const initial = render();
@@ -208,7 +208,7 @@ describe("shared Compose environment editor", () => {
 
     renderToStaticMarkup(
       <I18nProvider>
-        <ComposeServices />
+        <ComposeEnvironment />
       </I18nProvider>,
     );
 
@@ -237,7 +237,7 @@ describe("shared Compose environment editor", () => {
 
     renderToStaticMarkup(
       <I18nProvider>
-        <ComposeServices />
+        <ComposeEnvironment />
       </I18nProvider>,
     );
 

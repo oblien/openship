@@ -266,6 +266,8 @@ export async function cloneProjectToServer(input: {
         .filter((v) => !v.serviceId || cloningIds.has(v.serviceId))
         .map((v) => ({
           sourceServiceId: v.serviceId ?? null,
+          externalSecret: v.externalSecret,
+          phase: v.phase,
           key: v.key,
           value: v.value,
           environment: v.environment,

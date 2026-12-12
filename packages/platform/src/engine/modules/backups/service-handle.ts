@@ -40,7 +40,7 @@ async function resolveServiceEnv(
   const [projectLevel, serviceScoped] = await Promise.all([
     // serviceId === null is what pins this to project-level rows only; omitting it
     // is what made the query return everything.
-    repos.project.getEnvMap(serviceRow.projectId, environment, null).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/service-handle"); return ({}); }),
+    repos.project.getEnvMap(serviceRow.projectId, environment, null, "runtime").catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/service-handle"); return ({}); }),
     repos.project.getEnvMap(serviceRow.projectId, environment, serviceRow.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/service-handle"); return ({}); }),
   ]);
   const resolved = mergeServiceDeployEnv(

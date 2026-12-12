@@ -21,6 +21,7 @@ import { serviceDependencies } from "../modules/services/service.operations";
 import { domainDependencies } from "../modules/domains/domain.operations";
 import { dnsDependencies } from "../modules/dns/dns.operations";
 import { credentialDependencies } from "../modules/credentials/credential.operations";
+import { providerDependencies } from "../modules/compute/provider.operations";
 import { serverDependencies } from "../modules/system/server.operations";
 import { systemDependencies } from "../modules/system/system.operations";
 import { getDeploymentPendingActions } from "../modules/projects/pending-actions.service";
@@ -69,6 +70,7 @@ export function getPlatformKernel(): PlatformKernel {
     dns: dnsDependencies,
     credentials: credentialDependencies,
     servers: serverDependencies,
+    providers: providerDependencies,
     system: systemDependencies,
     apps: appDependencies,
     backupDestinations: backupDestinationDependencies,

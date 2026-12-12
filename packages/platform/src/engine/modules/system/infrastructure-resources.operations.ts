@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { createHash } from "node:crypto";
 import type {
   ComputeCluster,
@@ -10,7 +11,6 @@ import type { ServerDependencies } from "../../../servers";
 import type { ExecutionContext } from "../../../context";
 import {
   serverClusterCollection,
-  assertClusterManagementAvailable,
   authorizeMember,
   presentCluster,
   record,
@@ -21,7 +21,7 @@ import { NotFoundError } from "@repo/core";
 
 export const infrastructureResources = {
   async infrastructure(ctx, serverId) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId,[serverId]);
     if (!(await repos.server.getInOrganization(serverId, ctx.organizationId)))
       throw new NotFoundError("Server");
     const [value, canBrowse] = await Promise.all([
@@ -94,9 +94,9 @@ function config(input: ComputeClusterConfig): ComputeClusterConfig {
   };
 }
 async function manage<T>(ctx: ExecutionContext, action: () => Promise<T>) {
-  assertClusterManagementAvailable();
+  await assertClusterManagementAvailable(ctx.organizationId);
   return withServerInventoryLock(ctx.organizationId, async () => {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     await authorization.authorize(ctx, {
       resourceType: "server",
       resourceId: "*",
@@ -108,7 +108,7 @@ async function manage<T>(ctx: ExecutionContext, action: () => Promise<T>) {
 }
 export const computeClusterCollection = {
   async listComputeClusters(ctx) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     return Promise.all(
       (await repos.computeCluster.list(ctx.organizationId)).map((row) =>
         presentComputeCluster(ctx.organizationId, row),
@@ -116,7 +116,7 @@ export const computeClusterCollection = {
     );
   },
   async getComputeCluster(ctx, input) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     return presentComputeCluster(
       ctx.organizationId,
       await repos.computeCluster.get(ctx.organizationId, input.clusterId),
