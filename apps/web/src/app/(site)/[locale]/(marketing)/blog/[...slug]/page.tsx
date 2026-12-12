@@ -57,14 +57,15 @@ export async function generateMetadata(
   if (!rawPage) return {};
   const page = rawPage as unknown as RPage;
 
-  const title = `${page.data.title} – OpenShip Blog`;
+  const title = page.data.title;
+  const socialTitle = `${title} – OpenShip Blog`;
   const description = page.data.description ?? "An article from the OpenShip team.";
 
   const metadata: Metadata = {
     title,
     description,
     openGraph: {
-      title,
+      title: socialTitle,
       description,
       url: `${SITE_URL}${localizedHref(page.url, locale)}`,
       siteName: "OpenShip",
@@ -74,7 +75,7 @@ export async function generateMetadata(
     },
     twitter: {
       card: "summary_large_image",
-      title,
+      title: socialTitle,
       description,
     },
     alternates: {

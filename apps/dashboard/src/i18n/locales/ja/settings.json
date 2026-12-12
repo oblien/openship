@@ -850,6 +850,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "@BotFather で取得したボットトークン",
       "telegramChatPlaceholder": "チャットID（例: -1001234567890）",
+      "telegramTopicPlaceholder": "任意: フォーラムのトピックID（例: 42）",
       "telegramHint": "@BotFather でボットを作成し、返信を許可するためにボットにメッセージを送る（またはグループに追加する）必要があります。",
       "adding": "追加中…",
       "addChannel": "チャンネルを追加",
@@ -860,7 +861,8 @@
         "address": "メールアドレス",
         "url": "Webhook の URL",
         "botToken": "ボットトークン",
-        "chatId": "チャットID"
+        "chatId": "チャットID",
+        "topicId": "トピックID"
       },
       "saving": "保存中…",
       "editHint": "認証情報を空欄にすると保存済みのシークレットを保持します。送信先の変更後は再テストが必要です。",

@@ -51,6 +51,7 @@ export function NotificationChannelForm({
   const [webhookUrl, setWebhookUrl] = useState("");
   const [botToken, setBotToken] = useState("");
   const [chatId, setChatId] = useState(String(channel?.config.chatId ?? ""));
+  const [topicId, setTopicId] = useState(String(channel?.config.messageThreadId ?? ""));
   const [signingSecret, setSigningSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -103,7 +104,10 @@ export function NotificationChannelForm({
     else if (kind === "webhook") config = { url: url.trim() };
     else if (kind === "slack" || kind === "discord" || kind === "msteams")
       config = { webhookUrl: webhookUrl.trim() };
-    else if (kind === "telegram") config = { botToken: botToken.trim(), chatId: chatId.trim() };
+    else if (kind === "telegram") {
+      config = { botToken: botToken.trim(), chatId: chatId.trim() };
+      if (topicId.trim()) config.messageThreadId = topicId.trim();
+    }
 
     inFlight.current = true;
     setError(null);
@@ -123,12 +127,14 @@ export function NotificationChannelForm({
             changedConfig.channelName = channel.config.channelName;
         } else if (
           kind === "telegram" &&
-          (botToken.trim() || chatId.trim() !== channel.config.chatId)
+          (botToken.trim() ||
+            chatId.trim() !== channel.config.chatId ||
+            topicId.trim() !== String(channel.config.messageThreadId ?? ""))
         ) {
+          // The server replaces the whole config, so an empty topic clears it.
           changedConfig = { chatId: chatId.trim() };
           if (botToken.trim()) changedConfig.botToken = botToken.trim();
-          if (channel.config.messageThreadId != null)
-            changedConfig.messageThreadId = channel.config.messageThreadId;
+          if (topicId.trim()) changedConfig.messageThreadId = topicId.trim();
         }
       }
       const result = channel
@@ -328,7 +334,7 @@ export function NotificationChannelForm({
           />
         </label>
       )}
-      {/* The only kind needing two inputs: a bot identity plus a destination. */}
+      {/* A bot identity plus a destination chat, optionally narrowed to a forum topic. */}
       {kind === "telegram" && (
         <>
           <label className="block space-y-2 text-sm text-foreground">
@@ -352,6 +358,18 @@ export function NotificationChannelForm({
               placeholder={t.settings.notifications.form.telegramChatPlaceholder}
               value={chatId}
               onChange={(e) => setChatId(e.target.value)}
+            />
+          </label>
+          <label className="block space-y-2 text-sm text-foreground">
+            <span>{t.settings.notifications.form.labels.topicId}</span>
+            <Input
+              variant="filled"
+              disabled={busy}
+              type="text"
+              inputMode="numeric"
+              placeholder={t.settings.notifications.form.telegramTopicPlaceholder}
+              value={topicId}
+              onChange={(e) => setTopicId(e.target.value)}
             />
           </label>
           <p className="text-xs text-muted-foreground">

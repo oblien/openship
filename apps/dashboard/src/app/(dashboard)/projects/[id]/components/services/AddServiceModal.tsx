@@ -652,6 +652,7 @@ function AddServiceForm({
                 />
               ) : undefined
             }
+            projectId={projectId}
             projectName={projectName}
             selected={selected}
             name={name}
@@ -786,6 +787,7 @@ function CatalogCard({ entry, onClick }: { entry: ImageCatalogEntry; onClick: ()
 
 function ConfigureStep({
   repositoryFields,
+  projectId,
   projectName,
   selected,
   name,
@@ -814,6 +816,7 @@ function ConfigureStep({
   onSubmit,
 }: {
   repositoryFields?: React.ReactNode;
+  projectId?: string;
   projectName: string;
   selected: ImageCatalogEntry | null;
   name: string;
@@ -1001,6 +1004,7 @@ function ConfigureStep({
 
           <div className="rounded-2xl border border-border/50 bg-muted/10 p-4">
             <RoutingSettingsCard
+              projectId={projectId}
               projectName={projectName}
               domain={domain}
               customDomain={customDomain}

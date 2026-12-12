@@ -575,6 +575,8 @@ export interface BackupDestination {
   preflight(): Promise<{ ok: true } | { ok: false; reason: string }>;
 
   put(key: string, body: Readable, opts: PutOpts): Promise<PutResult>;
+  /** Reuse transport for a series of awaited puts within one upload. */
+  withUploadSession?<T>(work: (put: BackupDestination["put"]) => Promise<T>): Promise<T>;
   /** Ranges require the rangedGet capability; offsets are inclusive. */
   get(key: string, options?: { range?: { start: number; end: number } }): Promise<Readable>;
   head(key: string): Promise<HeadInfo | null>;

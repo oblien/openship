@@ -159,6 +159,7 @@ export const BillingCreditAlertSchema = Type.Object({
 export const BillingComputeSchema = Type.Object({
   billingMode: Type.Union([Type.Literal("monthly"), Type.Literal("payg")]),
   covered: Type.Boolean(), status: Type.String(), currentPeriod, autoRenew: Type.Boolean(),
+  renewalGraceUntil: Type.Optional(Type.String()),
   monthlyAmount: Type.Integer(), paygCapAmount: Type.Integer(),
   retention: Type.Object({ minimumDays: Type.Number(), automaticDeletion: Type.Literal(false), reviewAt: Type.String(),
     storagePerGiBMonth: Type.Number(), amountDue: Type.Number(), currency: Type.Literal("usd") }),

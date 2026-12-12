@@ -887,6 +887,7 @@
       "slackPlaceholder": "https://hooks.slack.com/services/...",
       "telegramTokenPlaceholder": "@BotFather'dan alınan bot jetonu",
       "telegramChatPlaceholder": "Sohbet kimliği (örn. -1001234567890)",
+      "telegramTopicPlaceholder": "İsteğe bağlı: forum konusu kimliği (örn. 42)",
       "telegramHint": "@BotFather ile bir bot oluşturun, ardından yanıt verebilmesi için bota bir mesaj gönderin (veya botu grubunuza ekleyin).",
       "adding": "Ekleniyor…",
       "addChannel": "Kanal ekle",
@@ -900,7 +901,8 @@
         "address": "E-posta adresi",
         "url": "Webhook URL’si",
         "botToken": "Bot belirteci",
-        "chatId": "Sohbet kimliği"
+        "chatId": "Sohbet kimliği",
+        "topicId": "Konu kimliği"
       },
       "saving": "Kaydediliyor…",
       "editHint": "Kayıtlı sırları korumak için kimlik bilgilerini boş bırakın. Hedef değişiklikleri teslimatı doğrulamak için yeni bir test gerektirir.",

@@ -850,6 +850,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "来自 @BotFather 的机器人令牌",
       "telegramChatPlaceholder": "聊天 ID（例如 -1001234567890）",
+      "telegramTopicPlaceholder": "可选：论坛话题 ID（例如 42）",
       "telegramHint": "先用 @BotFather 创建机器人，然后向它发送一条消息（或把它加入群组），它才能回复。",
       "adding": "正在添加…",
       "addChannel": "添加渠道",
@@ -860,7 +861,8 @@
         "address": "电子邮件地址",
         "url": "Webhook 地址",
         "botToken": "机器人令牌",
-        "chatId": "聊天 ID"
+        "chatId": "聊天 ID",
+        "topicId": "话题 ID"
       },
       "saving": "正在保存…",
       "editHint": "凭据字段留空可保留已存储的密钥。更改目标后需要重新测试以验证发送。",

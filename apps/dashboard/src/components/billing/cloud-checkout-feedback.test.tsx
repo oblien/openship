@@ -60,11 +60,14 @@ afterEach(async () => {
 });
 
 describe("checkout availability feedback", () => {
-  it("opens payment recovery from the compact offer instead of showing the unresolved checkout error", async () => {
+  it.each([
+    { code: "CLOUD_WORKSPACE_CHECKOUT_PENDING", workspaceId: "cws-selected" },
+    { code: "CLOUD_ORGANIZATION_CHECKOUT_PENDING", workspaceId: undefined },
+  ])("opens payment recovery with the scope of $code", async ({ code, workspaceId }) => {
     h.get.mockImplementation(async path => path === "billing/checkouts" ? { data: { items: [] } } : {
       data: { plans: [plan], ui: pricingUi("en"), annual: { enabled: false, monthsFree: 0 } },
     });
-    h.post.mockRejectedValueOnce(new ApiError(409, "Blocked", { code: "CLOUD_WORKSPACE_CHECKOUT_PENDING", error: "Raw blocked checkout" }));
+    h.post.mockRejectedValueOnce(new ApiError(409, "Blocked", { code, error: "Raw blocked checkout" }));
     await render(<CloudPlanOffer state={{ tier: "free", status: "inactive", billing: { enabled: true },
       balance: { quotaUsed: 0, quotaRemaining: 0, quotaLimit: 0 } } as BillingState} />);
     const choose = [...document.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent?.includes("Starter"));
@@ -73,7 +76,7 @@ describe("checkout availability feedback", () => {
     expect(dialog()?.textContent).toContain(baseDictionary.billing.pendingPayments.title);
     expect(dialog()?.textContent).toContain(baseDictionary.billing.pendingPayments.empty);
     expect(document.body.textContent).not.toContain("Raw blocked checkout");
-    expect(h.get).toHaveBeenCalledWith("billing/checkouts", { params: { workspaceId: "cws-selected" } });
+    expect(h.get).toHaveBeenCalledWith("billing/checkouts", { params: { workspaceId } });
   });
   it("shows the chosen offer and asks before sending an availability request", async () => {
     await render();

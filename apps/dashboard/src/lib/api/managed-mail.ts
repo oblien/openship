@@ -3,6 +3,8 @@ import type {
   BillingPlanChange,
   MailPlanChangeQuote,
   MailChangeSelection,
+  MailboxSmtpPasswords,
+  MailboxSmtpSettings,
   ManagedMailSummary,
   InboxDnsRequest,
   ManagedMailReceipt,
@@ -24,6 +26,17 @@ const changePath = (target: string) =>
   "mail/managed/plans/" + encodeURIComponent(target) + "/change";
 
 const inboxDomainPath = (id: string) => "mail/managed/services/" + encodeURIComponent(id) + "/inbox-domain";
+
+const mailboxPasswordsPath = (serverId: string, email: string) =>
+  `mail/managed/services/${encodeURIComponent(serverId)}/mailboxes/${encodeURIComponent(email)}/smtp-passwords`;
+
+export const mailboxSmtpApi = {
+  list: (serverId: string, email: string) => api.get<MailboxSmtpPasswords>(mailboxPasswordsPath(serverId, email)),
+  generate: (serverId: string, email: string, label: string) =>
+    api.post<{ settings: MailboxSmtpSettings; secret: string }>(mailboxPasswordsPath(serverId, email), { label }),
+  revoke: (serverId: string, email: string, id: string) =>
+    api.delete(mailboxPasswordsPath(serverId, email) + "/" + encodeURIComponent(id)),
+};
 
 export function createManagedMailApi(serviceId?: string) {
   const scoped = (path: string) => mailSendingPath(path, serviceId);
