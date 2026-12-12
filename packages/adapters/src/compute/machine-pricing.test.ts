@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { awsMachineEstimate } from "./aws-public-catalog";
-import { azureMachineEstimate } from "./azure-retail-prices";
+import { awsMachineEstimate } from "./aws/public-catalog";
+import { azureMachineEstimate } from "./azure/retail-prices";
 
 afterEach(() => vi.restoreAllMocks());
 

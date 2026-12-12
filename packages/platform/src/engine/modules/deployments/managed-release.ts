@@ -1,4 +1,5 @@
-import { planAwsCompose, awsComposeRequest } from "./compose/aws-plan";
+import { configureReleaseDomains, releaseDomainValidation } from "../projects/aws/domains";
+import { planAwsCompose, awsComposeRequest } from "./compose/aws/plan";
 import type { ManagedReleaseRequest } from "@repo/adapters/compute";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import {
@@ -88,7 +89,7 @@ export async function cancelManagedRelease(dep: Deployment, project: Project) {
     dest.credentialId,
     dest.region,
   );
-  if (!capabilities.cancelRelease || capabilities.provider !== dest.provider)
+  if (capabilities.provider !== dest.provider || !capabilities.cancelRelease)
     throw unsupported("The hosting connection is unavailable.");
   if (dest.kind === "compose" && capabilities.cancelCompose)
     return capabilities.cancelCompose(project.id, dep.id, snapshot?.awsBuildId);
@@ -117,7 +118,7 @@ export async function requireManagedReleaseAccount(
     destination.credentialId,
     destination.region,
   );
-  if (!capabilities.releases || capabilities.provider !== destination.provider)
+  if (capabilities.provider !== destination.provider || !capabilities.releases)
     throw unsupported("Choose an active hosting account for this destination.");
   if (
     destination.provider === "cloudflare" &&
@@ -440,7 +441,7 @@ export async function executeManagedRelease({
               logger.log(domainWarning, "warn");
             };
             const hosting = routes.length
-              ? await import("../projects/hosting-domains.operations")
+              ? await import("../projects/hosting-domain-access")
               : undefined;
             const log = (message: string) => logger.log(message);
             const previous = managedReleaseUrls(live);
@@ -457,7 +458,7 @@ export async function executeManagedRelease({
               primaryHostname = previousAlias(result.url);
               if (hosting) {
                 try {
-                  const adapter = await hosting.releaseDomains(
+                  const { adapter } = await hosting.releaseDomains(
                     dep.organizationId,
                     project.id,
                     dest,
@@ -487,7 +488,7 @@ export async function executeManagedRelease({
                         hosting.availableHostingHostname(project.id, route.hostname),
                       ),
                     ),
-                    writeValidation: hosting.releaseDomainValidation(
+                    writeValidation: releaseDomainValidation(
                       dep.organizationId,
                       routes,
                       log,
@@ -520,14 +521,14 @@ export async function executeManagedRelease({
                 );
               } else if (hosting && !domainWarning && !domainSetup) {
                 try {
-                  const adapter = await hosting.releaseDomains(
+                  const { adapter } = await hosting.releaseDomains(
                     dep.organizationId,
                     project.id,
                     dest,
                     result.url,
                   );
                   const { configured, failures, failedHostnames } =
-                    await hosting.configureReleaseDomains(
+                    await configureReleaseDomains(
                       dep.organizationId,
                       project.id,
                       adapter,

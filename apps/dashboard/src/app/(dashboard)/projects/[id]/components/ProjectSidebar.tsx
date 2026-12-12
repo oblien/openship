@@ -1,6 +1,6 @@
 "use client";
 
-import { awsRoutingAction } from "@/lib/aws-compose-editor";
+import { awsRoutingAction } from "@/lib/aws/compose-editor";
 import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon } from "@repo/ui/icons";
 

@@ -7,7 +7,7 @@ import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureP
 import { ProviderChoiceCards } from "@/components/shared/ProviderChoiceCards";
 import { usesServiceDeployment, workloadOf, type DeploymentConfig } from "@/context/deployment/types";
 import { awsComposeDestination } from "@/components/import-project/deploy-target-label";
-import { awsComposeDefaults } from "@/context/deployment/aws-compose";
+import { awsComposeDefaults } from "@/context/deployment/aws/compose";
 import type { Dictionary } from "@/i18n";
 
 interface DestinationOption {

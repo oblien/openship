@@ -22,7 +22,7 @@ import type { BuildLog } from "@/utils/deploymentPhaseDetector";
 import { useBuildStream } from "@/hooks/useSSEConnection";
 import { deployApi, projectsApi, servicesApi } from "@/lib/api";
 import { composeServiceSettingsChanges, serializeComposeService, serializeAwsComposeService, snapshotComposeServices } from "./compose-service-payload";
-import { awsComposeDraftIssue } from "./aws-compose";
+import { awsComposeDraftIssue } from "./aws/compose";
 import { serviceEnvironmentChanges } from "@/lib/service-environment-editor";
 import { randomUUID } from "@/lib/random-uuid";
 import { redirectPayloadFields } from "@/lib/public-endpoint-payload";

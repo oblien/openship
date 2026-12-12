@@ -1,6 +1,6 @@
 import { isValidCustomHostname, isWildcardHostname, normalizeCustomHostname, projectDomainCapabilities } from "@repo/core";
 
-import { awsComposePlacementLocked, updateAwsComposeService } from "@/context/deployment/aws-compose";
+import { awsComposePlacementLocked, updateAwsComposeService } from "@/context/deployment/aws/compose";
 import { deploymentRouteSource, type DeploymentConfig, type HostingRouteDraft } from "@/context/deployment/types";
 
 export function deploymentHostingRoutes(config: DeploymentConfig, service?: string): HostingRouteDraft[] {

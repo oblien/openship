@@ -239,6 +239,14 @@ it("allows local removal of an unreadable OAuth grant after manual revocation", 
 });
 
 describe("domain lifecycle through the real database and Cloudflare adapter", () => {
+  it("preserves the credential needed to operate an active Tunnel", async () => {
+    const connection = await setup();
+    await expect(deleteCredential("org", connection.credentialId)).rejects.toThrow(
+      /Disconnect the Cloudflare Tunnel/,
+    );
+    expect((await h.repos.ingress.get("org", connection.id)).status).toBe("ready");
+  });
+
   it("shows the credential name only in the settings-scoped ingress status", async () => {
     await setup();
     const domain = await h.repos.domain.create({

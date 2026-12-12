@@ -182,3 +182,10 @@ test("mail factories expose scoped worker routes and preserve Cloud-only DNS ope
     assert.equal(find("PUT", "/sending/caps/" + kind).access, "billing:admin");
   }
 });
+
+test("resolves only shared public route constants, including renamed imports", () => {
+  const route = 'r.post("/:id" + paths.routes, { tag: "project:write" }, handler);';
+  const routes = parse('import { ProjectHostingPaths as paths } from "@repo/contracts";' + route);
+  assert.equal(routes[0].path, "/api/system/:id/hosting/routes");
+  assert.throws(() => parse('import { ProjectHostingPaths as paths } from "other";' + route));
+});

@@ -43,7 +43,7 @@ vi.mock("@repo/adapters/compute", async (original) => ({
   ...(await original<object>()),
   awsBackupStorage: ({ region }: { region: string }) => ({ ...cloud, endpoint: null, region }),
 }));
-vi.mock("@repo/platform/engine/modules/backup-destinations/cloudflare-r2", () => ({
+vi.mock("@repo/platform/engine/modules/backup-destinations/cloudflare/r2", () => ({
   checkCloudflareR2Access: vi.fn(async () => {}),
   cloudflareBackupStorage: (accountId: string, token: string) => ({
     ...cloud,

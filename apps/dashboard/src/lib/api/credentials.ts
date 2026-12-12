@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 import type { CredentialProvider } from "@repo/core";
-import type { ConnectionAuthorizationInput, CompleteConnectionAuthorizationInput } from "@repo/contracts";
+import { CLOUDFLARE_REVOCATION_CONFIRMED, type ConnectionAuthorizationInput, type CompleteConnectionAuthorizationInput } from "@repo/contracts";
 
 /**
  * Third-party credentials — registry logins, DNS tokens, and whatever comes next.
@@ -68,7 +68,7 @@ export const credentialsApi = {
   remove: (id: string, confirmed = false) =>
     api.delete<{ success: boolean }>(
       endpoints.credentials.byId(id),
-      confirmed ? { params: { revokedInCloudflare: "confirmed" } } : undefined,
+      confirmed ? { params: { revokedInCloudflare: CLOUDFLARE_REVOCATION_CONFIRMED } } : undefined,
     ),
 
   /** Re-check with the provider and record the verdict (so "invalid" becomes visible). */

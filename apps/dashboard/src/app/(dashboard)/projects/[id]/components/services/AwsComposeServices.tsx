@@ -10,8 +10,8 @@ import type { DeliveryTopology } from "@repo/contracts";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/i18n-provider";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
-import { hasTaskEnvironment } from "@/context/deployment/aws-compose";
-import { awsComposeEditor, awsRoutingAction } from "@/lib/aws-compose-editor";
+import { hasTaskEnvironment } from "@/context/deployment/aws/compose";
+import { awsComposeEditor, awsRoutingAction } from "@/lib/aws/compose-editor";
 import { endpoints } from "@/lib/api/endpoints";
 import { projectsApi } from "@/lib/api/projects";
 import { getApiErrorMessage } from "@/lib/api/client";
@@ -22,7 +22,7 @@ import {
   awsComposeServiceDescription,
   awsComposeServiceInfo,
   awsComposeServiceLabel,
-} from "@/components/import-project/AwsComposeSummary";
+} from "@/components/import-project/aws/AwsComposeSummary";
 import { WorkloadDetailHeader, type WorkloadTab } from "./WorkloadDetailHeader";
 import { ServiceEnvironmentPanel } from "./ServiceEnvironmentPanel";
 import { TerminalLogs } from "../logs/TerminalLogs";

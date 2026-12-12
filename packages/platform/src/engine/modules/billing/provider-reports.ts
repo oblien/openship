@@ -11,7 +11,7 @@ import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { requireOrganizationAdmin } from "../../lib/organization-authorization";
 import { cloudAccount } from "../credentials/cloud-account";
 import { decodeCredentialSecrets } from "../credentials/credential.service";
-import { digitalOceanBilling } from "./digitalocean-billing";
+import { digitalOceanBilling } from "./digitalocean/billing";
 
 // Billing is an account capability. A DNS or backup connection does not need
 // to be authorized for virtual machines or Workers to read its own invoices.

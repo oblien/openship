@@ -29,8 +29,9 @@
  */
 
 import { normalizeGitInstanceUrl, gitProviderDefinition } from "./git-providers";
-import { CLOUD_ACCOUNTS, CLOUD_ACCOUNT_DNS_GRANT, cloudBackupProviderForCredential, cloudflareCanListZones, cloudflareDnsEnabled, digitalOceanDnsEnabled, cloudflareWorkersEnabled } from "./cloud-accounts";
-import { COMPUTE_PROVIDERS } from "./compute-destinations";
+import { CLOUD_ACCOUNTS, CLOUD_ACCOUNT_DNS_GRANT, cloudBackupProviderForCredential, digitalOceanDnsEnabled } from "./providers/accounts";
+import { cloudflareCanListZones, cloudflareDnsEnabled, cloudflareWorkersEnabled } from "./providers/cloudflare/account";
+import { COMPUTE_PROVIDERS } from "./compute/destinations";
 import { normalizeRegistryHost } from "./image-ref";
 
 /** What a credential is FOR. Consumers ask by capability, never by provider id. */

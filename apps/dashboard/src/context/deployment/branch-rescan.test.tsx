@@ -13,7 +13,7 @@ import type { DeploymentContextType } from "./types";
 import { useDeploymentConfig } from "./useDeploymentConfig";
 import { useDeploymentBuild } from "./useDeploymentBuild";
 import { updateHostingRoutes } from "@/lib/deployment-dns";
-import { awsComposePlacementLocked, composePort, updateAwsComposeService } from "./aws-compose";
+import { awsComposePlacementLocked, composePort, updateAwsComposeService } from "./aws/compose";
 import { ApiError } from "@/lib/api/client";
 import { CloudDeployPlanModal } from "@/components/billing/CloudDeployPlanModal";
 import DnsRecordsModal from "@/components/domains/DnsRecordsModal";

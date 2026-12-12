@@ -23,7 +23,7 @@
 import { repos, RESOURCE_BUCKET_MINUTES, SINGLE_APP_SERVICE_KEY } from "@repo/db";
 import { NotFoundError } from "@repo/core";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
-import { composeMonitor } from "./aws-compose";
+import { composeMonitor } from "./aws/compose";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 

@@ -600,10 +600,10 @@
       "description": "Inspect the active release’s delivery routes, edge services and origins.",
       "route": "GET /api/projects/:id/topology/delivery"
     },
-    "projects.updateAwsComposeRoutes": {
+    "projects.updateHostingRoutes": {
       "page": "projects",
       "section": "Routing and monitoring",
-      "description": "Update public paths and ports for a running AWS Compose project without rebuilding images.",
+      "description": "Update public paths and ports on an active deployment that supports in-place routing, without rebuilding images.",
       "route": "POST /api/projects/:id/hosting/routes"
     },
     "projects.setHostingPrimaryDomain": {

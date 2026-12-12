@@ -1,5 +1,7 @@
 /** HTTP adapters for project-owned edge rules. */
+import type { ExecutionContext, OperationResult } from "@repo/platform";
 import type { Context } from "hono";
+import { ProjectRoutingSchemas, parseInput } from "@repo/contracts";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { operationContext, operationData } from "../../lib/operation-context";
 import { param } from "../../lib/controller-helpers";
@@ -34,30 +36,33 @@ export async function updateEdgePages(c: Context) {
   return c.json(await operationData(c, operations().updateEdgePages(operationContext(c), param(c, "id"), await c.req.json())));
 }
 
-export async function updateAwsComposeRoutes(c: Context) {
-  return c.json(await operationData(c, operations().updateAwsComposeRoutes(operationContext(c), param(c, "id"), await c.req.json())));
+// Body validation and permissions come from the same registered routing operation
+// for HTTP, MCP and the native SDK. Resolve the kernel inside each request.
+function routingWrite<Input, Output extends object>(
+  select: (projects: ReturnType<typeof operations>) =>
+    (context: ExecutionContext, id: string, input: Input) => Promise<OperationResult<Output>>,
+) {
+  return async (c: Context) => {
+    const write = select(operations());
+    const result = write(operationContext(c), param(c, "id"), await c.req.json<Input>());
+    return c.json(await operationData(c, result));
+  };
 }
+
+export const updateHostingRoutes = routingWrite((projects) => projects.updateHostingRoutes);
+export const retryHostingDomainVerification = routingWrite((projects) => projects.retryHostingDomainVerification);
+export const setHostingPrimaryDomain = routingWrite((projects) => projects.setHostingPrimaryDomain);
+export const detachHostingDomain = routingWrite((projects) => projects.detachHostingDomain);
+export const attachHostingDomain = routingWrite((projects) => projects.attachHostingDomain);
+export const configureHostingDomainDns = routingWrite((projects) => projects.configureHostingDomainDns);
+
 export async function getDeliveryTopology(c: Context) {
   return c.json(await operationData(c, operations().getDeliveryTopology(operationContext(c), param(c, "id"))));
 }
 export async function getHostingDomains(c: Context) {
   return c.json(await operationData(c, operations().getHostingDomains(operationContext(c), param(c, "id"))));
 }
-export async function retryHostingDomainVerification(c: Context) {
-  return c.json(await operationData(c, operations().retryHostingDomainVerification(operationContext(c), param(c, "id"), await c.req.json())));
-}
-export async function setHostingPrimaryDomain(c: Context) {
-  return c.json(await operationData(c, operations().setHostingPrimaryDomain(operationContext(c), param(c, "id"), await c.req.json())));
-}
-export async function detachHostingDomain(c: Context) {
-  return c.json(await operationData(c, operations().detachHostingDomain(operationContext(c), param(c, "id"), await c.req.json())));
-}
-export async function attachHostingDomain(c: Context) {
-  return c.json(await operationData(c, operations().attachHostingDomain(operationContext(c), param(c, "id"), await c.req.json())));
-}
 export async function getHostingDomainDns(c: Context) {
-  return c.json(await operationData(c, operations().getHostingDomainDns(operationContext(c), param(c, "id"), { hostname: c.req.query("hostname") ?? "" })));
-}
-export async function configureHostingDomainDns(c: Context) {
-  return c.json(await operationData(c, operations().configureHostingDomainDns(operationContext(c), param(c, "id"), await c.req.json())));
+  const input = parseInput(ProjectRoutingSchemas.getHostingDomainDns.input, c.req.query());
+  return c.json(await operationData(c, operations().getHostingDomainDns(operationContext(c), param(c, "id"), input)));
 }

@@ -1,3 +1,6 @@
+import { AwsBuildSizeSchema, AwsReleaseDestinationSchema } from "./compute/aws/release";
+import { CloudflareReleaseDestinationSchema } from "./compute/cloudflare/release";
+export { AwsReleaseDestinationSchema, CloudflareReleaseDestinationSchema };
 import { EnvPhasesSchema } from "./environment-scope";
 import { GitNamespace, GitRepositoryName } from "./git-inputs";
 import { ProjectEdgePagesSchema } from "./edge-pages";
@@ -11,8 +14,6 @@ import { Type, type Static, type TLiteral } from "@sinclair/typebox";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
   DEFAULT_GIT_PROVIDER,
-  AWS_BUILD_MACHINES,
-  AWS_COMPOSE_TARGETS,
   STACK_IDS,
   MAX_IMAGE_URL_LENGTH,
   RUNTIME_VERSION_PATTERN,
@@ -389,42 +390,6 @@ export const SetReleaseSourceBody = Type.Object({
   artifactKind: Type.Literal("image"),
   imageTemplate: Type.String({ minLength: 1, maxLength: 500 }),
 });
-
-const AwsBuildSizeSchema = Type.Union(AWS_BUILD_MACHINES.map(machine => Type.Literal(machine.size)));
-const AwsComposeOverrideSchema = Type.Object({
-  target: Type.Union(AWS_COMPOSE_TARGETS.map(k => Type.Literal(k))),
-  cpu: Type.Optional(Type.Integer()),
-  memory: Type.Optional(Type.Integer()),
-  replicas: Type.Optional(Type.Integer()),
-  storageGiB: Type.Optional(Type.Integer()),
-  databaseMode: Type.Optional(Type.Union([Type.Literal("rds"), Type.Literal("aurora")])),
-  efs: Type.Optional(Type.Boolean()),
-  port: Type.Optional(Type.Integer()),
-  path: Type.Optional(Type.String({maxLength:128})),
-  hostnames: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 100 })),
-  healthPath: Type.Optional(Type.String({maxLength:128})),
-  schedule: Type.Optional(Type.String({maxLength:256})),
-  endpoint: Type.Optional(Type.String({maxLength:253})),
-}, {additionalProperties:false});
-export const AwsReleaseDestinationSchema = Type.Object({
-  credentialId: Type.String({ minLength: 1, maxLength: 200 }),
-  region: Type.String({ pattern: "^[a-z]{2}-[a-z]+(-[a-z]+)?-[0-9]+$" }),
-  kind: Type.Union([Type.Literal("static"), Type.Literal("node"), Type.Literal("compose")]),
-  compose: Type.Optional(Type.Object({
-    confirmed: Type.Boolean(),
-    services: Type.Record(Type.String(), AwsComposeOverrideSchema, {minProperties:1, maxProperties:32}),
-  }, {additionalProperties:false})),
-  entrypoint: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
-  buildSize: Type.Optional(AwsBuildSizeSchema),
-  buildCache: Type.Optional(Type.Boolean()),
-  pageCache: Type.Optional(Type.Boolean()),
-}, { additionalProperties: false });
-
-export const CloudflareReleaseDestinationSchema = Type.Object({
-  credentialId: AwsReleaseDestinationSchema.properties.credentialId,
-  kind: Type.Union([Type.Literal("static"), Type.Literal("node")]),
-  entrypoint: AwsReleaseDestinationSchema.properties.entrypoint,
-}, { additionalProperties: false });
 
 export const CreateProjectBody = Type.Object({
   cloudflareRelease: Type.Optional(CloudflareReleaseDestinationSchema),

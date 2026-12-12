@@ -1,5 +1,5 @@
 import { changeProjectDelivery } from "./project-delivery";
-import { composeMonitor } from "../monitoring/aws-compose";
+import { composeMonitor } from "../monitoring/aws/compose";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { isArtifactRef } from "../../lib/container-ref";
 /**

@@ -5,7 +5,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 import React from "react";
 import { useDeployment } from "@/context/DeploymentContext";
 import { getPublicEndpointHosts, usesServiceDeployment } from "@/context/deployment/types";
-import { publicAwsServices } from "@/context/deployment/aws-compose";
+import { publicAwsServices } from "@/context/deployment/aws/compose";
 import { usePlatform } from "@/context/PlatformContext";
 import { getFrameworkConfig } from "@/components/import-project/Frameworks";
 import { activeHostingRoutes, selectedHostingDomains } from "@/lib/deployment-dns";

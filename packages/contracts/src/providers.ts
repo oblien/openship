@@ -3,18 +3,14 @@ import { HOSTING_KINDS, CLOUD_ACCOUNT_PROVIDER_IDS } from "@repo/core";
 import {
   ComputeDestinationOperations,
   ProviderFleetAdmin,
-  ComputeDestinationSchema,
-  vmPowerActionSchema,
-} from "./compute-destinations";
+} from "./compute/destinations";
+import { ComputeDestinationSchema, vmPowerActionSchema } from "./compute/schemas";
 import type { ScopedOperations } from "./resource-operations";
 
 export const providerBinding = {
   provider: Type.Union(CLOUD_ACCOUNT_PROVIDER_IDS.map((id) => Type.Literal(id))),
   credentialId: Type.String(),
 };
-export const PROVIDER_ATTACHED_SERVERS_PATH = "/provider-resources/attached-servers";
-
-export const PROVIDER_RESOURCES_PATH = "/provider-resources";
 const resourceIdentity = { ...providerBinding, id: Type.String(), name: Type.String() };
 const providerResource = Type.Union([
   Type.Object({
@@ -37,10 +33,6 @@ const providerResource = Type.Union([
 ]);
 export type ProviderResource = Static<typeof providerResource>;
 
-export const ConnectedVmPaths = {
-  getConnectedVmPower: "/provider-resources/vm/power-state",
-  setConnectedVmPower: "/provider-resources/vm/power",
-} as const;
 const vmRef = {
   credentialId: Type.String({ minLength: 1, maxLength: 128 }),
   vmId: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,128}$" }),
@@ -49,7 +41,6 @@ const vmState = Type.Object(
   { state: Type.String(), actions: Type.Array(vmPowerActionSchema) },
   { additionalProperties: false },
 );
-export const RELEASE_PRICING_PATH = "/provider-resources/release-pricing";
 const price = Type.Union([Type.Number({ minimum: 0 }), Type.Null()]);
 const releasePricing = Type.Object({
   currency: Type.Literal("USD"),

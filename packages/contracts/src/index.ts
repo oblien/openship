@@ -136,7 +136,11 @@ export type { GitRepositorySummary, GitRepositoryInfo } from "./git-types";
 export * from "./git";
 
 export * from "./managed-mail";
-export * from "./compute-destinations";
+export * from "./compute/destinations";
+export { ComputeDestinationCreate, ComputeDestinationSchema, SourceMachineSchema, vmPowerActionSchema } from "./compute/schemas";
+export type { ComputeDestinationCreateInput, ComputeDestinationSummary, ComputeMachineSize, ComputePriceEstimate, DiscoveredMachine, MachineInventoryPage, MachineInventorySelection, ManagedMachine } from "./compute/schemas";
+export { WorkerAssetSchema, WorkerBundleSchema, type WorkerBundle } from "./compute/cloudflare/workers";
+export * from "./provider-paths";
 export * from "./providers";
 export * from "./provider-billing";
 export * from "./hosting-domains";

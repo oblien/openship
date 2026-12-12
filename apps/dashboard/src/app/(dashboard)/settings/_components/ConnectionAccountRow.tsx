@@ -8,7 +8,7 @@ import {
   type GitProviderDefinition,
 } from "@repo/core";
 import { Icon as UiIcon } from "@repo/ui/icons";
-import { AwsAccountPermissions } from "@/components/credentials/compute-setup/AwsAccountPermissions";
+import { AwsAccountPermissions } from "@/components/credentials/compute-setup/aws/AwsAccountPermissions";
 import { SavedAccountPermissions } from "@/components/credentials/compute-setup/AccountPermissions";
 import { CredentialForm } from "@/components/credentials/CredentialForm";
 import {

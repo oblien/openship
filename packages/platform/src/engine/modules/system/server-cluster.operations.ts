@@ -648,7 +648,7 @@ async function visibleHostedClusterHosts(ctx: ExecutionContext) {
 export const serverClusterCollection = {
   async clusterCapabilities(ctx) {
     const hosts = await visibleHostedClusterHosts(ctx);
-    const reason = hosts?.length === 0 ? "Connect an AWS or Azure deployment server to enable clusters." : null;
+    const reason = hosts?.length === 0 ? "Connect a provider-managed deployment server to enable clusters." : null;
     return {
       available: !reason,
       ...(hosts && { serverIds: hosts }),

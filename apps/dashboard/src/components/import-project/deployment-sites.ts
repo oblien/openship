@@ -1,7 +1,7 @@
 import { isProviderManagedRelease, isValidCustomHostname, isWildcardHostname, type AwsComposeOverride } from "@repo/core";
 import { usesServiceDeployment, type DeploymentConfig, type ServiceDeployStatus } from "@/context/deployment/types";
 import { resolvePublicEndpointHostname } from "@/lib/public-endpoint-payload";
-import { publicAwsServices } from "@/context/deployment/aws-compose";
+import { publicAwsServices } from "@/context/deployment/aws/compose";
 
 export interface DeploymentSite {
   hostname: string;

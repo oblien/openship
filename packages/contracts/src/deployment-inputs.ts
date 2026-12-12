@@ -4,7 +4,7 @@ import { EnvPhasesSchema } from "./environment-scope";
  * Deployment validation schemas - Shared TypeBox operation contracts.
  */
 
-import { DOCKER_BUILD_STAGE_NAME } from "@repo/core";
+import { DEPLOY_TARGETS, DOCKER_BUILD_STAGE_NAME } from "@repo/core";
 import { ComposeRevisionSchema } from "./compose-review";
 import { DeploymentHostname, HostingDomainInput } from "./hosting-domains";
 
@@ -165,7 +165,7 @@ export const BuildAccessBody = Type.Object({
     }),
   ),
   deployTarget: Type.Optional(
-    Type.Union([Type.Literal("local"), Type.Literal("server"), Type.Literal("cloud"), Type.Literal("cluster"), Type.Literal("aws"), Type.Literal("cloudflare")], {
+    Type.Union(DEPLOY_TARGETS.map((target) => Type.Literal(target)), {
       description: "Usually omit for folder uploads — the upload session mode decides.",
     }),
   ),

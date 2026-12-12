@@ -24,7 +24,9 @@ import {
   ProjectControlSchemas,
   RouteRuleInputSchema,
   RouteProtectionInputSchema,
-  ConnectProjectDomainInputSchema, UpdateAwsComposeRoutesInput, AttachHostingDomainInput, HostedAliasInput, DetachHostingDomainInput, ConfigureHostingDomainDnsInput, HostingDomainInput,
+  ConnectProjectDomainInputSchema,
+  ProjectHostingPaths,
+  ProjectRoutingSchemas,
   SourceScanOptionsSchema,
   UpdateCloneTokenSchema,
   ProjectClusterSchemas,
@@ -1174,22 +1176,91 @@ r.post(
   ctrl.deploymentSession,
 );
 
-r.post("/:id/hosting/routes", { tag: "project:write", auditHandledByOperation: true, body: UpdateAwsComposeRoutesInput,
-  mcp: { description: "Change the active AWS Compose HTTPS routes without a build. Confirm first publication or withdrawal and supply the distribution revision when withdrawing." } }, routeRules.updateAwsComposeRoutes);
-r.get("/:id/topology/delivery", { tag: "project:read", mcp: { description: "Inspect the active release’s delivery services and public traffic routes." } }, routeRules.getDeliveryTopology);
-r.get("/:id/hosting/domains", { tag: "project:read", mcp: { description: "List hostnames and propagation status from the live hosting distribution." } }, routeRules.getHostingDomains);
-r.post("/:id/hosting/domains", { tag: "project:write", auditHandledByOperation: true, body: AttachHostingDomainInput,
-  mcp: { description: "Attach a hostname using the active provider and the revision from getHostingDomains." } }, routeRules.attachHostingDomain);
-r.post("/:id/hosting/domains/primary", { tag: "project:write", auditHandledByOperation: true, body: HostedAliasInput,
-  mcp: { description: "Set the primary project URL to an active shared hostname on this distribution." } }, routeRules.setHostingPrimaryDomain);
-r.post("/:id/hosting/domains/detach", { tag: "project:write", auditHandledByOperation: true, body: DetachHostingDomainInput,
-  mcp: { description: "Detach an OpenShip-managed custom hostname from its Cloudflare Worker." } }, routeRules.detachHostingDomain);
-r.post("/:id/hosting/domains/verify", { tag: "project:write", auditHandledByOperation: true, body: HostingDomainInput,
-  mcp: { description: "Retry verification for a previously requested hosted domain." } }, routeRules.retryHostingDomainVerification);
-r.get("/:id/hosting/domains/dns", { tag: "project:read", query: HostingDomainInput,
-  mcp: { description: "Check DNS for one attached hostname and list the available DNS actions." } }, routeRules.getHostingDomainDns);
-r.post("/:id/hosting/domains/dns", { tag: "project:write", auditHandledByOperation: true, body: ConfigureHostingDomainDnsInput,
-  mcp: { description: "Create the missing DNS record for an attached hostname in its connected zone." } }, routeRules.configureHostingDomainDns);
+r.post(
+  "/:id" + ProjectHostingPaths.routes,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.updateHostingRoutes.input,
+    mcp: { description: "Update HTTPS service routes on the active deployment without rebuilding. Confirm changes to public access and supply the current revision when withdrawing access." },
+  },
+  routeRules.updateHostingRoutes,
+);
+r.get(
+  "/:id" + ProjectHostingPaths.topology,
+  {
+    tag: "project:read",
+    mcp: { description: "Inspect the active deployment’s delivery services and public traffic routes." },
+  },
+  routeRules.getDeliveryTopology,
+);
+r.get(
+  "/:id" + ProjectHostingPaths.domains,
+  {
+    tag: "project:read",
+    mcp: { description: "List the active deployment’s hostnames, verification progress and current revision." },
+  },
+  routeRules.getHostingDomains,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.domains,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.attachHostingDomain.input,
+    mcp: { description: "Attach a hostname through the active hosting provider using the revision from getHostingDomains." },
+  },
+  routeRules.attachHostingDomain,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.primary,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.setHostingPrimaryDomain.input,
+    mcp: { description: "Set an active hostname as the primary project URL." },
+  },
+  routeRules.setHostingPrimaryDomain,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.detach,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.detachHostingDomain.input,
+    mcp: { description: "Detach a custom hostname or disable the default address where the active provider supports it." },
+  },
+  routeRules.detachHostingDomain,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.verify,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.retryHostingDomainVerification.input,
+    mcp: { description: "Retry verification for a previously requested hostname." },
+  },
+  routeRules.retryHostingDomainVerification,
+);
+r.get(
+  "/:id" + ProjectHostingPaths.dns,
+  {
+    tag: "project:read",
+    query: ProjectRoutingSchemas.getHostingDomainDns.input,
+    mcp: { description: "Check DNS for an attached hostname and list available actions." },
+  },
+  routeRules.getHostingDomainDns,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.dns,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.configureHostingDomainDns.input,
+    mcp: { description: "Create the missing DNS record for an attached hostname in its connected zone." },
+  },
+  routeRules.configureHostingDomainDns,
+);
 
 /* ─── Custom domain ────────────────────────────────────────────────────── */
 r.post(

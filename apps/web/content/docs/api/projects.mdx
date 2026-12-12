@@ -580,7 +580,7 @@ IDs.
 | Remove the specified edge route rule. | `projects.removeRouteRule(id, input)` | `DELETE /api/projects/:id/route-rules/:ruleId`<br />`project:write` |
 | Read open and resolved health incidents. | `projects.getIncidents(id)` | `GET /api/projects/:id/incidents`<br />`project:read` |
 | Inspect the active release’s delivery routes, edge services and origins. | `projects.getDeliveryTopology(id)` | `GET /api/projects/:id/topology/delivery`<br />`project:read` |
-| Update public paths and ports for a running AWS Compose project without rebuilding images. | `projects.updateAwsComposeRoutes(id, input)` | `POST /api/projects/:id/hosting/routes`<br />`project:write` |
+| Update public paths and ports on an active deployment that supports in-place routing, without rebuilding images. | `projects.updateHostingRoutes(id, input)` | `POST /api/projects/:id/hosting/routes`<br />`project:write` |
 | Choose the active hostname to use as the primary project URL. | `projects.setHostingPrimaryDomain(id, input)` | `POST /api/projects/:id/hosting/domains/primary`<br />`project:write` |
 | List custom domains and propagation status from the active hosting provider. | `projects.getHostingDomains(id)` | `GET /api/projects/:id/hosting/domains`<br />`project:read` |
 | Attach a hostname to the active distribution using a matching TLS certificate. | `projects.attachHostingDomain(id, input)` | `POST /api/projects/:id/hosting/domains`<br />`project:write` |

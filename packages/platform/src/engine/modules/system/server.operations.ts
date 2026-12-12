@@ -208,11 +208,12 @@ async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
     const { requireOrganizationAdmin } = await import("../../lib/organization-authorization");
     await requireOrganizationAdmin(ctx);
     const { inspectOblienVm } = await import("../../lib/connected-oblien-vm");
-    const existing = await repos.server.getByOblienCredential(ctx.organizationId, body.oblienCredentialId);
-    if (existing) return serializeServer(existing);
-    const vm = await inspectOblienVm(ctx.organizationId, body.oblienCredentialId);
     return withServerInventoryLock(ctx.organizationId, async () => {
       await authorization.authorize(ctx, { resourceType: "server", resourceId: "*", action: "write" });
+      // Concurrent retries must see the first attachment before opening another runtime.
+      const existing = await repos.server.getByOblienCredential(ctx.organizationId, body.oblienCredentialId);
+      if (existing) return serializeServer(existing);
+      const vm = await inspectOblienVm(ctx.organizationId, body.oblienCredentialId);
       const server = await repos.server.attachOblienVm(ctx.organizationId, ctx.userId, body.oblienCredentialId, vm.id, vm.name || vm.id);
       audit.recordAsync(operationAuditContext(ctx), { eventType: "server.added", resourceType: "server", resourceId: server.id, after: { vmId: vm.id } });
       return serializeServer(server);
@@ -589,10 +590,9 @@ async function serverDeletionPreview(ctx: ExecutionContext, id: string) {
 
   // Gates the "also destroy on the server" option: offering to stop containers on a
   // box that isn't answering would either hang the request or silently orphan every
-  // resource. Never throws — an unreachable host is a `false`, not a 500.
-  const reachable = server.isLocal
-    ? true
-    : (await diagnoseServerConnection(ctx.organizationId, server)).reachable;
+  // resource. A failed diagnostic means we don't know whether the host is reachable.
+  const diagnosis = server.isLocal ? null : await diagnoseServerConnection(ctx.organizationId, server);
+  const reachable = !diagnosis ? true : diagnosis.code === "unknown" ? null : diagnosis.reachable;
 
   return {
     ok: true,

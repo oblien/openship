@@ -1,4 +1,4 @@
-import { AppError, cloudProjectActivityScope, managedDestination, managedReleaseTarget, sameManagedDestination } from "@repo/core";
+import { AppError, cloudProjectActivityScope, managedReleaseTarget, matchingManagedDestination } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { repos, type Deployment, type Project } from "@repo/db";
 import { tryWithCloudWorkspaceActivity } from "../../lib/cloud-workspace-lock";
@@ -32,10 +32,8 @@ async function resumeManagedRelease(candidate: {
       session.projectId !== project.id || !session.executionFenced || !session.startedAt || session.finishedAt)
     return false;
   const snapshot = dep.meta as DeploymentConfigSnapshot | null;
-  const saved = snapshot && managedDestination(snapshot);
-  const destination = managedDestination(project);
-  if (!saved || saved.provider !== snapshot?.deployTarget || !destination ||
-      !sameManagedDestination(saved, destination)) return false;
+  const saved = matchingManagedDestination(project, snapshot);
+  if (!snapshot || !saved) return false;
 
   const { releaseExecutorFor, finishReleaseExecution } = await import("./release-executor");
   const executor = releaseExecutorFor(saved.provider);

@@ -4,7 +4,7 @@ import {
   getCredentialProvider,
   validateCredentialValues,
 } from "@repo/core";
-import { cloudflareBilling } from "../src/engine/modules/billing/cloudflare-billing";
+import { cloudflareBilling } from "../src/engine/modules/billing/cloudflare/billing";
 import {
   cloudflareServiceChecks,
   verifyCredentialValues,

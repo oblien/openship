@@ -1,4 +1,4 @@
-import { updateAwsComposeRoutes } from "@repo/platform/engine/modules/projects/aws-compose-routing";
+import { updateHostingRoutes } from "@repo/platform/engine/modules/projects/hosting-routes";
 import { afterEach, expect, it, vi } from "vitest";
 import { db, repos, schema } from "@repo/db";
 import type { AwsReleaseRequest } from "@repo/adapters/compute";
@@ -388,12 +388,18 @@ it("publishes an existing private stack, edits the port and path, then withdraws
   const web = { name: "web", path: "/", port: 80 };
   const api = { name: "api", path: "/api", port: 8000 };
   const input = { deploymentId, live: [], saved: [], routes: [web], confirmPublicAccessChange: true };
+  const selected = (await repos.project.findById(id))!.awsRelease!;
+  await repos.project.update(id, { awsRelease: { ...selected, region: "us-west-2" } });
+  await expect(updateHostingRoutes(ctx, id, input)).rejects.toMatchObject({
+    code: "HOSTING_RELEASE_MISMATCH",
+  });
+  await repos.project.update(id, { awsRelease: selected });
   const foreign = await seedOrg();
-  await expect(updateAwsComposeRoutes(buildBackgroundContext({ ...foreign, role: "owner" }), id, input)).rejects.toThrow();
-  await expect(updateAwsComposeRoutes(ctx, id, { ...input, deploymentId: "old" })).rejects.toThrow(/active/);
-  await expect(updateAwsComposeRoutes(ctx, id, { ...input, confirmPublicAccessChange: false })).rejects.toThrow(/Confirm/);
-  await expect(updateAwsComposeRoutes(ctx, id, { ...input, routes: [api] })).rejects.toThrow(/root path/);
-  await expect(updateAwsComposeRoutes(ctx, id, { ...input, routes: [web, web] })).rejects.toThrow(/once/);
+  await expect(updateHostingRoutes(buildBackgroundContext({ ...foreign, role: "owner" }), id, input)).rejects.toThrow();
+  await expect(updateHostingRoutes(ctx, id, { ...input, deploymentId: "old" })).rejects.toThrow(/active/);
+  await expect(updateHostingRoutes(ctx, id, { ...input, confirmPublicAccessChange: false })).rejects.toThrow(/Confirm/);
+  await expect(updateHostingRoutes(ctx, id, { ...input, routes: [api] })).rejects.toThrow(/root path/);
+  await expect(updateHostingRoutes(ctx, id, { ...input, routes: [web, web] })).rejects.toThrow(/once/);
   expect(aws.updateRoutes).not.toHaveBeenCalled();
 
   const wait = async () => vi.waitFor(async () => {
@@ -402,14 +408,14 @@ it("publishes an existing private stack, edits the port and path, then withdraws
     return project!;
   }, { timeout: 5000 });
   aws.updateRoutes.mockRejectedValueOnce(new Error("AWS stack busy"));
-  expect(await updateAwsComposeRoutes(ctx, id, input)).toEqual({ queued: true });
+  expect(await updateHostingRoutes(ctx, id, input)).toEqual({ queued: true });
   expect((await wait()).lifecycleOperation).toMatchObject({ status: "failed", kind: "routing" });
   expect((await inspection.getInfo!(ctx, id)).project).toMatchObject({ activeAwsRoutes: [] });
   let live: typeof web[] = [];
   for (const routes of [[web], [api, web], [{ ...api, path: "/v2" }, web], []]) {
     const url = routes.length ? "https://qa.cloudfront.net" : "";
     aws.updateRoutes.mockResolvedValueOnce({ url });
-    await updateAwsComposeRoutes(ctx, id, { ...input, live, saved: live, routes, distributionRevision: "etag" });
+    await updateHostingRoutes(ctx, id, { ...input, live, saved: live, routes, distributionRevision: "etag" });
     const done = await wait();
     expect(done.lifecycleOperation).toBeNull();
     const info = (await inspection.getInfo!(ctx, id)).project;
@@ -422,7 +428,7 @@ it("publishes an existing private stack, edits the port and path, then withdraws
     const current = await repos.deployment.findById(deploymentId);
     expect(current?.meta).toMatchObject({ awsPublication: { revision: "v5", resource: "cluster", url } });
     expect(current?.meta).not.toMatchObject({ awsRelease: { compose: { services: { web: { replicas: 3 } } } } });
-    if (routes.length) await expect(updateAwsComposeRoutes(ctx, id, input)).rejects.toThrow(/changed/);
+    if (routes.length) await expect(updateHostingRoutes(ctx, id, input)).rejects.toThrow(/changed/);
     live = routes;
   }
   expect(aws.run).toHaveBeenCalledTimes(5);

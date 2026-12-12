@@ -1,13 +1,9 @@
+import { BILLING_ACCESS_STATUSES, REPORTING_PROVIDERS } from "@repo/core";
 import { Type, type Static } from "@sinclair/typebox";
 
 const month = Type.String({ pattern: "^\\d{4}-(0[1-9]|1[0-2])$" });
 const charge = Type.Object({ amount: Type.String(), currency: Type.String() });
-const access = Type.Union([
-  Type.Literal("available"),
-  Type.Literal("portal"),
-  Type.Literal("permission"),
-  Type.Literal("unavailable"),
-]);
+const access = Type.Union(BILLING_ACCESS_STATUSES.map((status) => Type.Literal(status)));
 const report = Type.Object({
   credentialId: Type.Optional(Type.String()),
   previousCostsAt: Type.Optional(Type.String()),
@@ -21,12 +17,7 @@ const report = Type.Object({
     Type.Array(Type.Object({ name: Type.String(), value: Type.String(), unit: Type.String() })),
   ),
   scope: Type.String(),
-  provider: Type.Union([
-    Type.Literal("aws"),
-    Type.Literal("azure"),
-    Type.Literal("cloudflare"),
-    Type.Literal("digitalocean"),
-  ]),
+  provider: Type.Union(REPORTING_PROVIDERS.map((provider) => Type.Literal(provider))),
   accountName: Type.String(),
   month,
   importedAt: Type.String(),

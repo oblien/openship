@@ -52,7 +52,7 @@ import {
   usesServiceDeployment,
   workloadOf,
 } from "./types";
-import { awsComposeDefaults } from "./aws-compose";
+import { awsComposeDefaults } from "./aws/compose";
 import { buildSingleModeSnapshot, syncActiveModeSnapshot } from "./mode-config";
 import { mergePreparedSourceEnv } from "./env-payload";
 import { createProjectEnvEditState, type ProjectEnvEditState } from "@/lib/project-env-diff";

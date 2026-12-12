@@ -411,7 +411,7 @@ async function clusterResourceStream(c: Context, kind: "database" | "volume") {
           event: "error",
           data: JSON.stringify({
             type: "error",
-            error: error instanceof Error ? error.message : "Live status disconnected",
+            error: error instanceof AppError && error.statusCode < 500 ? error.message : "Live status disconnected",
           }),
         });
     } finally {

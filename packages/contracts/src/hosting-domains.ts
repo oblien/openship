@@ -26,6 +26,7 @@ export const AttachHostingDomainInput = Type.Object(
 );
 export type AttachHostingDomainInput = Static<typeof AttachHostingDomainInput>;
 export const HostedAliasInput = Type.Pick(AttachHostingDomainInput, ["hostname", "revision"], { additionalProperties: false });
+export type HostedAliasInput = Static<typeof HostedAliasInput>;
 export const DetachHostingDomainInput = HostedAliasInput;
 const domainSetupPhase = Type.Union([
   Type.Literal("certificate"), Type.Literal("edge"), Type.Literal("dns"), Type.Literal("failed"),

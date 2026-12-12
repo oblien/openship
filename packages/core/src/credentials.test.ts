@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { cloudBackupConnectionCandidate, CLOUD_ACCOUNTS } from "./cloud-accounts";
+import { cloudBackupConnectionCandidate, CLOUD_ACCOUNTS } from "./providers/accounts";
 import {
   computeProviderForCredential,
   isVmProvider,
   usesVmAuthorization,
   VM_PROVIDER_IDS,
-} from "./compute-destinations";
+} from "./compute/destinations";
 import type { CredentialProvider } from "./credentials";
 import {
   CREDENTIAL_MASK,

@@ -12,8 +12,8 @@ import {
   type CloudAccountProvider,
   type HostingKind,
 } from "@repo/core";
-import { AwsComposeSummary } from "@/components/import-project/AwsComposeSummary";
-import { AwsComposeTopology } from "@/components/import-project/AwsComposeTopology";
+import { AwsComposeSummary } from "@/components/import-project/aws/AwsComposeSummary";
+import { AwsComposeTopology } from "@/components/import-project/aws/AwsComposeTopology";
 import { AppLogo } from "@/components/AppLogo";
 import { Tabs } from "@/components/ui/Tabs";
 import { useI18n } from "@/components/i18n-provider";

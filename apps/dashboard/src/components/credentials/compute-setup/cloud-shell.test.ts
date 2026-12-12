@@ -11,7 +11,7 @@ import {
   parseAwsConnection,
   parseAzureConnection,
 } from "./cloud-shell";
-import template from "./aws-role.json";
+import template from "./aws/aws-role.json";
 
 const externalId = "openship-" + "a".repeat(64);
 const principalArn = "arn:aws:iam::111122223333:role/deploy/OpenShip";

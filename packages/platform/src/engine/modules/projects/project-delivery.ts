@@ -1,3 +1,4 @@
+import { hostingProvider } from "./hosting-provider";
 import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import {
   AppError,
@@ -6,8 +7,7 @@ import {
   mapConcurrent,
   normalizeServedHostname,
   safeErrorMessage,
-  managedDestination,
-  sameManagedDestination,
+  matchingManagedDestination,
 } from "@repo/core";
 import { repos, type Project, type Deployment } from "@repo/db";
 import type { DeliveryTopology } from "@repo/contracts";
@@ -21,18 +21,10 @@ import { resolveDnsManager } from "../dns/dns-credential.service";
 export async function activeDelivery(project: Project, deployment?: Deployment) {
   const meta = deployment?.meta as
     import("../deployments/build.service").DeploymentConfigSnapshot | null;
-  const dest = meta && managedDestination(meta);
-  const saved = managedDestination(project);
-  const privateStack = dest?.kind === "compose" && meta?.awsPublication?.private === true;
-  const providerUrl = privateStack ? "" : managedReleaseUrls(deployment)?.providerUrl;
-  if (
-    !activeDeploymentForProject(project, deployment) ||
-    providerUrl === undefined ||
-    meta?.deployTarget !== dest?.provider ||
-    !dest ||
-    !saved ||
-    !sameManagedDestination(dest, saved)
-  )
+  const dest = matchingManagedDestination(project, meta);
+  const receipt = dest && meta && hostingProvider(dest).compose?.receipt(meta);
+  const providerUrl = receipt?.private ? "" : managedReleaseUrls(deployment)?.providerUrl;
+  if (!activeDeploymentForProject(project, deployment) || !dest || providerUrl === undefined)
     throw new AppError(
       "The active release does not match this hosting destination.",
       409,
@@ -43,7 +35,7 @@ export async function activeDelivery(project: Project, deployment?: Deployment) 
     dest.credentialId,
     dest.region,
   );
-  if (!capabilities.delivery || capabilities.provider !== dest.provider)
+  if (capabilities.provider !== dest.provider)
     throw new AppError(
       "This account cannot manage the active release.",
       409,
@@ -51,12 +43,11 @@ export async function activeDelivery(project: Project, deployment?: Deployment) 
     );
   const release = { project: project.id, url: providerUrl };
   if (dest.kind === "compose") {
-    if (!capabilities.composeDelivery) throw new AppError("ECS management is unavailable.", 409);
+    if (!("composeDelivery" in capabilities)) throw new AppError("Managed container delivery is unavailable.", 409, "HOSTING_DELIVERY_UNAVAILABLE");
     const adapter = capabilities.composeDelivery;
-    const receipt = meta?.awsPublication;
     if (!receipt?.resource || !receipt.revision)
       throw new AppError(
-        "The active ECS release is missing its deployment receipt.",
+        "The active container release is missing its deployment receipt.",
         409,
         "HOSTING_RELEASE_MISMATCH",
       );
@@ -74,6 +65,7 @@ export async function activeDelivery(project: Project, deployment?: Deployment) 
     };
   }
   const adapter = capabilities.delivery;
+  if (!adapter) throw new AppError("Site delivery is unavailable.", 409, "HOSTING_DELIVERY_UNAVAILABLE");
   const site = { ...release, kind: dest.kind };
   return {
     provider: dest.provider,

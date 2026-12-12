@@ -938,7 +938,7 @@ async function stepRuntimeCleanup(
       const { resolveCloudAccount } = await import("../credentials/cloud-account");
       const { credentialId, region, kind } = destination;
       const { capabilities } = await resolveCloudAccount(project.organizationId, credentialId, region);
-      if (!capabilities.removeRelease || capabilities.provider !== destination.provider) throw new Error("Hosting connection is unavailable.");
+      if (capabilities.provider !== destination.provider || !capabilities.removeRelease) throw new Error("Hosting connection is unavailable.");
       const onProgress = async (message:string) => {
         if (!(await repos.project.beginDeletionCleanup(project.id, message)))
           throw new Error("Project cleanup is no longer claimed.");

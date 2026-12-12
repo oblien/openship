@@ -998,7 +998,7 @@ async function validateComposeImport(data: ResolvedCreateProjectBody) {
   if (data.awsRelease?.kind !== "compose") return;
   if (!data.services?.length || data.monorepoApps?.length || data.serverId || data.cloudflareRelease)
     throw new ValidationError("Select one AWS destination and include the full Compose service list.");
-  const { planAwsCompose } = await import("../deployments/compose/aws-plan");
+  const { planAwsCompose } = await import("../deployments/compose/aws/plan");
   const plan = planAwsCompose({
     awsRelease: data.awsRelease,
     rootDirectory: data.rootDirectory ?? "",

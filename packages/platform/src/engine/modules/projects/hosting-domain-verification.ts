@@ -9,7 +9,8 @@ import {
 } from "../../lib/project-runtime-lock";
 import type { DeploymentConfigSnapshot, HostingDomainSetup } from "../deployments/build.service";
 import { sanitizeLogText } from "../deployments/build-log-sanitize";
-import { configureReleaseDomains, releaseDomains } from "./hosting-domains.operations";
+import { configureReleaseDomains } from "./aws/domains";
+import { releaseDomains } from "./hosting-domain-access";
 
 /** A code-only redeploy inherits unfinished routing work for the same distribution. */
 export function nextDomainSetup(
@@ -95,7 +96,7 @@ export async function verifyHostingDomains(projectId: string, id: string) {
     withClaim(current => store({ ...state, events, removeDefaultAfter: current.removeDefaultAfter }));
   let progress: HostingDomainSetup = setup;
   try {
-    const adapter = await releaseDomains(org, projectId, { ...dest, provider: "aws" }, url);
+    const { adapter } = await releaseDomains(org, projectId, { ...dest, provider: "aws" }, url);
     if (setup.access) {
       const { access } = setup;
       note(access.enabled ? "Restoring the default address" : "Removing the default route");

@@ -9,7 +9,7 @@ import {
   digitaloceanList,
   digitaloceanRequest,
 } from "@repo/platform/engine/lib/digitalocean-api";
-import { digitalOceanBilling } from "@repo/platform/engine/modules/billing/digitalocean-billing";
+import { digitalOceanBilling } from "@repo/platform/engine/modules/billing/digitalocean/billing";
 import { verifyCredentialValues } from "@repo/platform/engine/modules/credentials/verify";
 
 const token = "dop_v1_private";

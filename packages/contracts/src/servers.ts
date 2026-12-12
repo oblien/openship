@@ -54,7 +54,7 @@ export const ResourceUsageSampleSchema = Type.Pick(CloudWorkspaceUsageSchema, [
 ]);
 export type ResourceUsageSample = Static<typeof ResourceUsageSampleSchema>;
 
-import { SourceMachineSchema } from "./compute-destinations";
+import { SourceMachineSchema } from "./compute/schemas";
 const nullableString = Type.Union([Type.String(), Type.Null()]);
 export const ServerNetworkSettingsSchema = Type.Object({
   internetAccess: Type.Union([Type.Boolean(), Type.Null()]),

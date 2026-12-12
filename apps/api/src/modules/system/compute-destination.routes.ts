@@ -26,7 +26,7 @@ const fleetAdmin = {
 } as const;
 
 r.get(
-  "/provider-resources/release-pricing" satisfies typeof RELEASE_PRICING_PATH,
+  RELEASE_PRICING_PATH,
   {
     query: ProviderOperationSchemas.releasePricing.input,
     tag: "project:list",
@@ -39,7 +39,7 @@ r.get(
 );
 
 r.post(
-  "/provider-resources/vm/power" satisfies typeof ConnectedVmPaths.setConnectedVmPower,
+  ConnectedVmPaths.setConnectedVmPower,
   {
     ...fleetAdmin,
     auditHandledByOperation: true,
@@ -59,7 +59,7 @@ r.post(
 );
 
 r.post(
-  "/provider-resources/vm/power-state" satisfies typeof ConnectedVmPaths.getConnectedVmPower,
+  ConnectedVmPaths.getConnectedVmPower,
   {
     ...fleetAdmin,
     readOnly: true,
@@ -79,7 +79,7 @@ r.post(
 );
 
 r.get(
-  "/provider-resources" satisfies typeof PROVIDER_RESOURCES_PATH,
+  PROVIDER_RESOURCES_PATH,
   {
     query: ProviderOperationSchemas.listProviderResources.input,
     tag: "settings:read",
@@ -104,7 +104,7 @@ r.get(
 );
 
 r.get(
-  "/provider-resources/attached-servers" satisfies typeof PROVIDER_ATTACHED_SERVERS_PATH,
+  PROVIDER_ATTACHED_SERVERS_PATH,
   {
     query: ProviderOperationSchemas.listProviderAttachments.input,
     tag: "server:list",
@@ -128,7 +128,7 @@ r.get(
 r.use(paths.publishComputeWorker, bodyLimit({ maxSize: 4_500_000 }));
 
 r.post(
-  "/compute-destinations/estimate" satisfies typeof paths.estimateComputeDestination,
+  paths.estimateComputeDestination,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -154,7 +154,7 @@ r.post(
 );
 
 r.post(
-  "/compute-destinations/sizes" satisfies typeof paths.listComputeSizes,
+  paths.listComputeSizes,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -176,7 +176,7 @@ r.post(
 );
 
 r.post(
-  "/compute-destinations/machine" satisfies typeof paths.getComputeMachine,
+  paths.getComputeMachine,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -198,7 +198,7 @@ r.post(
 );
 
 r.post(
-  "/compute-destinations/machines" satisfies typeof paths.listComputeMachines,
+  paths.listComputeMachines,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -220,7 +220,7 @@ r.post(
 );
 
 r.get(
-  "/compute-destinations" satisfies typeof paths.listComputeDestinations,
+  paths.listComputeDestinations,
   {
     query: operations.listComputeDestinations.input,
     ...fleetAdmin,
@@ -241,7 +241,7 @@ r.get(
 );
 
 r.post(
-  "/compute-destinations" satisfies typeof paths.createComputeDestination,
+  paths.createComputeDestination,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -249,7 +249,7 @@ r.post(
     body: operations.createComputeDestination.input,
     mcp: {
       description:
-        "Provision a destination with an organization-owned cloud connection. AWS and Azure bill the connected account.",
+        "Provision a destination with an organization-owned cloud connection. The provider may charge the connected account.",
     },
   },
   async (c) => {
@@ -267,7 +267,7 @@ r.post(
 );
 
 r.post(
-  "/compute-destinations/power" satisfies typeof paths.setComputePower,
+  paths.setComputePower,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -290,7 +290,7 @@ r.post(
 );
 
 r.post(
-  "/compute-destinations/resize" satisfies typeof paths.resizeComputeDestination,
+  paths.resizeComputeDestination,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -316,7 +316,7 @@ r.post(
 );
 
 r.post(
-  "/compute-destinations/retry" satisfies typeof paths.retryComputeDestination,
+  paths.retryComputeDestination,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -341,7 +341,7 @@ r.post(
 );
 
 r.post(
-  "/compute-destinations/remove" satisfies typeof paths.removeComputeDestination,
+  paths.removeComputeDestination,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -367,7 +367,7 @@ r.post(
 );
 
 r.post(
-  "/compute-destinations/worker/publish" satisfies typeof paths.publishComputeWorker,
+  paths.publishComputeWorker,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",
@@ -390,7 +390,7 @@ r.post(
 );
 
 r.post(
-  "/compute-destinations/worker/domain" satisfies typeof paths.setComputeWorkerDomain,
+  paths.setComputeWorkerDomain,
   {
     ...fleetAdmin,
     rateLimit: "write-authed",

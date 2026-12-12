@@ -6,12 +6,12 @@ import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { useI18n } from "@/components/i18n-provider";
 import { EnvironmentEditorModal } from "@/components/import-project/EnvironmentEditorModal";
-import { AwsComposeServiceIcon } from "@/components/import-project/AwsComposeSummary";
+import { AwsComposeServiceIcon } from "@/components/import-project/aws/AwsComposeSummary";
 import { ProjectEnvironmentPanel } from "@/components/project-settings/ProjectEnvironmentPanel";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useServiceEnvironmentApply } from "@/hooks/useServiceEnvironmentApply";
 import { ServiceEnvironmentPanel } from "./services/ServiceEnvironmentPanel";
-import { hasTaskEnvironment } from "@/context/deployment/aws-compose";
+import { hasTaskEnvironment } from "@/context/deployment/aws/compose";
 
 type Props = { projectId: string; isOpen: boolean; onClose: () => void };
 

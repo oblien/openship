@@ -2479,7 +2479,7 @@ export async function getServiceRuntimeLogs(
   deploymentId?: string,
 ) {
   const target = await serviceRuntimeTarget(ctx, projectId, serviceId, deploymentId);
-  const { composeMonitor } = await import("../monitoring/aws-compose");
+  const { composeMonitor } = await import("../monitoring/aws/compose");
   const monitor = await composeMonitor(target.project, target.dep);
   if (monitor) return monitor.logs(tail, target.svc.name);
   const { runtime, containerId } = await resolveServiceContainer(ctx, projectId, serviceId, target);
@@ -2543,7 +2543,7 @@ export async function streamServiceRuntimeLogs(
   opts?: RuntimeLogStreamOptions & Pick<RuntimeLogsInput, "deploymentId">,
 ) {
   const target = await serviceRuntimeTarget(ctx, projectId, serviceId, opts?.deploymentId);
-  const { composeMonitor } = await import("../monitoring/aws-compose");
+  const { composeMonitor } = await import("../monitoring/aws/compose");
   const monitor = await composeMonitor(target.project, target.dep);
   if (monitor) return monitor.stream(onLog, opts, target.svc.name);
   const { runtime, containerId, serverId } = await resolveServiceContainer(

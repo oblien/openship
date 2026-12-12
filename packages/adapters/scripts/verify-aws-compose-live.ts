@@ -5,13 +5,13 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { CloudFormationClient } from "@aws-sdk/client-cloudformation";
 import type { AwsComposeService } from "@repo/core";
-import { awsAccountAccess } from "../src/compute/aws-account";
-import { awsManagedReleases } from "../src/compute/aws-release";
-import { awsReleaseName, removeAwsRelease } from "../src/compute/aws-release/remove";
-import { readOwnedStack } from "../src/compute/aws-release/stacks";
-import { awsComposeDelivery } from "../src/compute/aws-compose/delivery";
-import { awsComposeObservability } from "../src/compute/aws-compose/observability";
-import { cancelComposeBuild } from "../src/compute/aws-compose/build";
+import { awsAccountAccess } from "../src/compute/aws/account";
+import { awsManagedReleases } from "../src/compute/aws/release";
+import { awsReleaseName, removeAwsRelease } from "../src/compute/aws/release/remove";
+import { readOwnedStack } from "../src/compute/aws/release/stacks";
+import { awsComposeDelivery } from "../src/compute/aws/compose/delivery";
+import { awsComposeObservability } from "../src/compute/aws/compose/observability";
+import { cancelComposeBuild } from "../src/compute/aws/compose/build";
 
 const {
   AWS_REGION: region,

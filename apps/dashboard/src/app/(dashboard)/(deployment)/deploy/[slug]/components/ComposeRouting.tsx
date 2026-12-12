@@ -4,8 +4,8 @@ import { Icon } from "@repo/ui/icons";
 import { awsComposePublic, type AwsComposeOverride } from "@repo/core";
 import { useI18n } from "@/components/i18n-provider";
 import { InternalServiceNotice } from "@/components/import-project/ComposeServices";
-import { AwsComposeRouteFields } from "@/components/import-project/AwsComposeRouteFields";
-import { AwsComposeServiceIcon, awsComposeServiceInfo } from "@/components/import-project/AwsComposeSummary";
+import { AwsComposeRouteFields } from "@/components/import-project/aws/AwsComposeRouteFields";
+import { AwsComposeServiceIcon, awsComposeServiceInfo } from "@/components/import-project/aws/AwsComposeSummary";
 import PublicEndpointsCard from "@/components/routing/PublicEndpointsCard";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { resolvePublicEndpointHostname } from "@/lib/public-endpoint-payload";
@@ -14,7 +14,7 @@ import { usePlatform } from "@/context/PlatformContext";
 import { Switch } from "@/components/ui/Switch";
 import { Tabs } from "@/components/ui/Tabs";
 import { useDeployment } from "@/context/DeploymentContext";
-import { composePort, privateComposeRoute, publicComposeRoute, updateAwsComposeService } from "@/context/deployment/aws-compose";
+import { composePort, privateComposeRoute, publicComposeRoute, updateAwsComposeService } from "@/context/deployment/aws/compose";
 import { useUpdateComposeService } from "@/context/deployment/use-update-compose-service";
 import {
   createPublicEndpoint,

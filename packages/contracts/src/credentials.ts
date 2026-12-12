@@ -121,6 +121,8 @@ export const CredentialCollectionSchemas = {
 export type ConnectionAuthorizationInput = Static<typeof CredentialCollectionSchemas.authorize.input>;
 export type CompleteConnectionAuthorizationInput = Static<typeof CredentialCollectionSchemas.completeAuthorization.input>;
 
+/** Explicit attestation that the admin revoked the OAuth grant in Cloudflare. */
+export const CLOUDFLARE_REVOCATION_CONFIRMED = "confirmed" as const;
 export const CredentialResourceSchemas = {
   get: { action: "read", output: CredentialSchema },
   update: { action: "admin", input: UpdateCredentialBody, output: CredentialSchema },
@@ -128,7 +130,7 @@ export const CredentialResourceSchemas = {
     action: "admin",
     optionalInput: true,
     input: Type.Object(
-      { revokedInCloudflare: Type.Optional(Type.Literal("confirmed")) },
+      { revokedInCloudflare: Type.Optional(Type.Literal(CLOUDFLARE_REVOCATION_CONFIRMED)) },
       { additionalProperties: false },
     ),
     output: Type.Object({ success: Type.Literal(true) }),

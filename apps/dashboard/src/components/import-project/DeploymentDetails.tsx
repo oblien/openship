@@ -11,7 +11,7 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 import { awsComposeDestination, awsComposeLabel, describeBuildStrategy } from "./deploy-target-label";
 import { DeployTargetValue } from "./DeployTargetValue";
 import { getDeploymentSites } from "./deployment-sites";
-import { AwsComposeResourceButton } from "./AwsComposeResourceButton";
+import { AwsComposeResourceButton } from "./aws/AwsComposeResourceButton";
 import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
 import { DeploymentConfigurationAction } from "./DeploymentActions";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";

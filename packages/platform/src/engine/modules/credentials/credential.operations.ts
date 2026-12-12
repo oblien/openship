@@ -1,3 +1,4 @@
+import { CLOUDFLARE_REVOCATION_CONFIRMED } from "@repo/contracts";
 import { cloudCredentialSetup } from "./cloud-account";
 import { canLinkGlab, connectGlab } from "../gitlab/cli";
 import { CREDENTIAL_PROVIDERS, getCredentialProvider, splitCredentialValues, supportsConnectionOAuth } from "@repo/core";
@@ -76,11 +77,8 @@ export const credentialDependencies: CredentialDependencies = {
     },
     async remove(ctx, id, input = {}) {
       const before = await service.getCredential(ctx.organizationId, id);
-      await service.deleteCredential(
-        ctx.organizationId,
-        id,
-        input.revokedInCloudflare === "confirmed",
-      );
+      const revokedInCloudflare = input.revokedInCloudflare === CLOUDFLARE_REVOCATION_CONFIRMED;
+      await service.deleteCredential(ctx.organizationId, id, revokedInCloudflare);
       audit.recordAsync(operationAuditContext(ctx), {
         eventType: "credential.deleted",
         resourceType: "credential",
@@ -89,7 +87,7 @@ export const credentialDependencies: CredentialDependencies = {
           provider: before.provider,
           name: before.name,
           selector: before.selector,
-          ...(input.revokedInCloudflare && { revokedInCloudflare: true }),
+          ...(revokedInCloudflare && { revokedInCloudflare }),
         },
       });
       return { success: true };

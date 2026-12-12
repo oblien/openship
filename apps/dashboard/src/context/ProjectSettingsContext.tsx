@@ -1,6 +1,6 @@
 "use client";
 
-import { routingProgress } from "@/lib/aws-compose-editor";
+import { routingProgress } from "@/lib/aws/compose-editor";
 import { useProjectTabNavigation } from "@/hooks/useProjectTabNavigation";
 import { isProviderManagedRelease, projectDomainCapabilities, gitProviderDefinition, gitRepositoryLink } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";

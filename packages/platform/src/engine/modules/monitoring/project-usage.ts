@@ -24,7 +24,7 @@ import {
 } from "./usage-targets";
 import { systemDebug } from "@repo/platform/engine/lib/system-debug";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
-import { composeMonitor } from "./aws-compose";
+import { composeMonitor } from "./aws/compose";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 

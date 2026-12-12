@@ -10,7 +10,7 @@ import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { Button } from "@/components/ui/button";
 import { ProjectStatusBadge } from "@/components/shared/ProjectStatusBadge";
 import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
-import { AwsComposeSummary } from "@/components/import-project/AwsComposeSummary";
+import { AwsComposeSummary } from "@/components/import-project/aws/AwsComposeSummary";
 import { describeBuildTarget } from "@/components/import-project/deploy-target-label";
 import { getFrameworkConfig } from "@/components/import-project/Frameworks";
 import { DeploymentsContent } from "@/app/(dashboard)/deployments/components";

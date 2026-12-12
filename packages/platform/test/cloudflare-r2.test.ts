@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cloudflareBackupStorage } from "../src/engine/modules/backup-destinations/cloudflare-r2";
+import { cloudflareBackupStorage } from "../src/engine/modules/backup-destinations/cloudflare/r2";
 
 const accountId = "a".repeat(32);
 const bucket = `openship-backup-${"b".repeat(32)}`;

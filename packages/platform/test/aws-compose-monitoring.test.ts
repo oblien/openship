@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ExecutionContext } from "../src";
 import type { Deployment, Project } from "@repo/db";
-import { composeMonitor } from "../src/engine/modules/monitoring/aws-compose";
+import { composeMonitor } from "../src/engine/modules/monitoring/aws/compose";
 import { openProjectUsageSampler } from "../src/engine/modules/monitoring/project-usage";
 import { getProjectUsageHistory } from "../src/engine/modules/monitoring/usage-history";
 

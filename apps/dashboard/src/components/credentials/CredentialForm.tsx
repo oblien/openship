@@ -33,7 +33,7 @@ import { AccountPermissions } from "./compute-setup/AccountPermissions";
 import { CloudflareTokenLinks } from "./CloudflareTokenLinks";
 import { permissionFieldIcon } from "@/components/providers/provider-services";
 import { ProviderIconTile } from "@/components/providers/ProviderIconTile";
-import { AwsAccountPermissions } from "./compute-setup/AwsAccountPermissions";
+import { AwsAccountPermissions } from "./compute-setup/aws/AwsAccountPermissions";
 import { SecretStoreGrants } from "./SecretStoreGrants";
 import CopyCommand from "@/components/shared/CopyCommand";
 

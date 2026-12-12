@@ -1,4 +1,4 @@
-import { assertClusterManagementAvailable } from "../../lib/cluster-access";
+import { assertProjectClusterAccess } from "../../lib/cluster-access";
 import { AppError, type ClusterVolumeSnapshot } from "@repo/core";
 import { createHash } from "node:crypto";
 import { repos } from "@repo/db";
@@ -27,9 +27,9 @@ async function volumeSnapshot(
   projectId: string,
   signal?: AbortSignal,
 ): Promise<ClusterVolumeSnapshot> {
-  await assertClusterManagementAvailable(ctx.organizationId);
   const project = await repos.project.findById(projectId);
   assertResourceInOrg(project, "Project", ctx.organizationId, projectId);
+  await assertProjectClusterAccess(ctx.organizationId, project.clusterId);
   if (!project.clusterId) return { volumes: [], backups: [] };
   const storage = await repos.clusterStorage.get(ctx.organizationId, project.clusterId);
   if (!storage || storage.status === "removed") return { volumes: [], backups: [] };
@@ -62,11 +62,11 @@ export function createClusterVolumeOperations(
     mutate: boolean,
     work: (adapter: ClusterVolumeAdapter) => Promise<T>,
   ): Promise<T> => {
-    await assertClusterManagementAvailable(ctx.organizationId);
     if (mutate) await fleetAdmin(ctx);
     const operate = async () => {
       const project = await repos.project.findById(projectId);
       assertResourceInOrg(project, "Project", ctx.organizationId, projectId);
+      await assertProjectClusterAccess(ctx.organizationId, project.clusterId);
       if (!project.clusterId || project.deletionInProgress)
         throw new AppError(
           "Choose an available server cluster for this project first.",

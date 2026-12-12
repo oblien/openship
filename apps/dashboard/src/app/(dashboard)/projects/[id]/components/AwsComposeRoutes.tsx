@@ -22,10 +22,10 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Switch } from "@/components/ui/Switch";
-import { AwsComposeServiceIcon } from "@/components/import-project/AwsComposeSummary";
-import { AwsComposeRouteFields } from "@/components/import-project/AwsComposeRouteFields";
-import { composePort, privateComposeRoute, publicComposeRoute } from "@/context/deployment/aws-compose";
-import { awsComposeEditor, routingProgress } from "@/lib/aws-compose-editor";
+import { AwsComposeServiceIcon } from "@/components/import-project/aws/AwsComposeSummary";
+import { AwsComposeRouteFields } from "@/components/import-project/aws/AwsComposeRouteFields";
+import { composePort, privateComposeRoute, publicComposeRoute } from "@/context/deployment/aws/compose";
+import { awsComposeEditor, routingProgress } from "@/lib/aws/compose-editor";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { projectsApi } from "@/lib/api/projects";
 import { getApiErrorMessage } from "@/lib/api/client";
@@ -208,7 +208,7 @@ export function AwsComposeRoutes({
     setSubmitting(true);
     setError("");
     try {
-      const result = await projectsApi.updateAwsComposeRoutes(id, {
+      const result = await projectsApi.updateHostingRoutes(id, {
         deploymentId: draft.deploymentId,
         live: draft.live,
         saved: draft.saved,

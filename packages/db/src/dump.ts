@@ -1948,7 +1948,11 @@ export async function restoreSubgraphInTransaction(
           const set = Object.fromEntries(
             Object.entries(columns)
               .filter(
-                ([key]) => key !== "id" && !secretNames.has(key) && batch.some((row) => key in row),
+                // PostgreSQL derives generated columns from their source fields.
+                // Drizzle omits them on insert. The explicit conflict SET must too.
+                ([key, column]) =>
+                  key !== "id" && !column.generated && !secretNames.has(key) &&
+                  batch.some((row) => key in row),
               )
               .map(([key, column]) => [key, sql`excluded.${sql.identifier(column.name)}`]),
           );

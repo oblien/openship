@@ -13,7 +13,7 @@ async function hostingAccount(org: string, source: Hosted) {
     source.destination.credentialId,
     source.kind === "cloudfront" ? source.destination.region : undefined,
   );
-  if (!capabilities.hostingTraffic || capabilities.provider !== source.deployTarget)
+  if (capabilities.provider !== source.deployTarget || !capabilities.hostingTraffic)
     throw new AppError(
       "Select the account that owns this release.",
       409,
@@ -31,7 +31,7 @@ export async function hostedHours(
 ): Promise<Hour[]> {
   const account = await hostingAccount(org, source);
   if (source.kind === "worker") {
-    if (source.alias && account.zoneTrafficAccess) {
+    if (source.alias && "zoneTrafficAccess" in account) {
       const { token, zoneId } = await account.zoneTrafficAccess(
         project,
         source.domain,
@@ -60,7 +60,7 @@ export async function hostedGeo(
   if (!host) return;
   if (source.kind === "worker") {
     const account = await hostingAccount(org, source);
-    if (!account.zoneTrafficAccess) return;
+    if (!("zoneTrafficAccess" in account)) return;
     const zone = await account.zoneTrafficAccess(project, source.domain, host);
     return cloudflareZoneGeo(zone.token, zone.zoneId, host, from, to, collectPaths);
   }

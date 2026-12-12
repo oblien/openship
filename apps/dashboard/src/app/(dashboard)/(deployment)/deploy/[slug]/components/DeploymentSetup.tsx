@@ -15,7 +15,7 @@ import { AwsComposeApproval, AwsComposeEstimate, ReleaseEstimate, useAwsComposeA
 import { usePlatform } from "@/context/PlatformContext";
 import { ComposeEnvironment } from "@/components/import-project/ComposeEnvironment";
 import { ComposeRouting, duplicateComposeHosts } from "./ComposeRouting";
-import { awsComposeConfigIssue, awsComposePlacementLocked } from "@/context/deployment/aws-compose";
+import { awsComposeConfigIssue, awsComposePlacementLocked } from "@/context/deployment/aws/compose";
 import BuildSummary from "./BuildSummary";
 import { ComposeChecklist } from "./ComposeChecklist";
 import { ComposeChangeSummary } from "@/hooks/useComposeReview";

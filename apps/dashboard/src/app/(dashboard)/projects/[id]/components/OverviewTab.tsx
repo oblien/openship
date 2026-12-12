@@ -12,7 +12,7 @@ import { AnalyticsError } from "@/components/monitoring/AnalyticsError";
 import { formatCount } from "@/components/monitoring/format";
 import { requestStat } from "@/components/monitoring/request-stat";
 import { ServiceIcon } from "@/components/services/ServiceIcon";
-import { AwsComposeSummary } from "@/components/import-project/AwsComposeSummary";
+import { AwsComposeSummary } from "@/components/import-project/aws/AwsComposeSummary";
 import { OverviewStatCard } from "@/components/shared/OverviewStatCard";
 import { ConnectionCard } from "./ConnectionCard";
 import { ConnectedServicesCard } from "./ConnectedServicesCard";

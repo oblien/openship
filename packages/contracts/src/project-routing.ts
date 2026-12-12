@@ -105,7 +105,7 @@ export const RouteProtectionInputSchema = Type.Union([
 ]);
 export type RouteProtectionInput = Static<typeof RouteProtectionInputSchema>;
 
-const awsRoutes = Type.Array(Type.Object({
+const hostingRoutes = Type.Array(Type.Object({
   name: Type.String({ minLength: 1, maxLength: 255 }),
   path: Type.String({ minLength: 1, maxLength: 126 }),
   port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
@@ -113,18 +113,18 @@ const awsRoutes = Type.Array(Type.Object({
   hostnames: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 100 })),
 }, { additionalProperties: false }), { maxItems: 100 });
 
-export const UpdateAwsComposeRoutesInput = Type.Object({
+export const UpdateHostingRoutesInput = Type.Object({
   deploymentId: ResourceIdSchema,
-  live: awsRoutes,
-  saved: awsRoutes,
-  routes: awsRoutes,
+  live: hostingRoutes,
+  saved: hostingRoutes,
+  routes: hostingRoutes,
   confirmPublicAccessChange: Type.Boolean(),
   distributionRevision: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 }, { additionalProperties: false });
-export type UpdateAwsComposeRoutesInput = Static<typeof UpdateAwsComposeRoutesInput>;
+export type UpdateHostingRoutesInput = Static<typeof UpdateHostingRoutesInput>;
 
 export const ProjectRoutingSchemas = {
-  updateAwsComposeRoutes: { action: "write", input: UpdateAwsComposeRoutesInput, output: Type.Object({ queued: Type.Boolean() }) },
+  updateHostingRoutes: { action: "write", input: UpdateHostingRoutesInput, output: Type.Object({ queued: Type.Boolean() }) },
   getDeliveryTopology: { action: "read", output: DeliveryTopologySchema },
   getHostingDomains: { action: "read", output: HostingDomainsSchema },
   setHostingPrimaryDomain: { action: "write", input: HostedAliasInput, output: HostingDomainsSchema },
@@ -146,3 +146,6 @@ export const ProjectRoutingSchemas = {
   getIncidents: { action: "read", output: ProjectIncidentsSchema },
   connectDomain: { action: "write", input: ConnectProjectDomainInputSchema, output: Type.Composite([CreateDomainResultSchema, Type.Object({ success: Type.Literal(true) })]) },
 } as const satisfies Record<string, ResourceOperationSchema>;
+
+export type UpdateHostingRoutesResult = Static<typeof ProjectRoutingSchemas.updateHostingRoutes.output>;
+export type RetryHostingDomainVerificationResult = Static<typeof ProjectRoutingSchemas.retryHostingDomainVerification.output>;

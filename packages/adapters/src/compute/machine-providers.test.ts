@@ -16,10 +16,10 @@ import {
   type DescribeInstancesCommandOutput,
 } from "@aws-sdk/client-ec2";
 import { collectMachineSizes } from "./machine-sizes";
-import { awsAccountAccess } from "./aws-account";
-import { awsMachineProvider } from "./aws";
-import { awsMachineTemplate } from "./aws-template";
-import { azureMachineProvider } from "./azure";
+import { awsAccountAccess } from "./aws/account";
+import { awsMachineProvider } from "./aws/machine";
+import { awsMachineTemplate } from "./aws/template";
+import { azureMachineProvider } from "./azure/machine";
 import { machineBootstrap, type MachineRequest } from "./machine";
 
 afterEach(() => vi.restoreAllMocks());

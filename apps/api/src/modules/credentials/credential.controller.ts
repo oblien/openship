@@ -1,5 +1,6 @@
 /** HTTP envelopes over shared credential authorization, verification and audit. */
 import type { Context } from "hono";
+import { CredentialResourceSchemas, parseInput } from "@repo/contracts";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { param } from "../../lib/controller-helpers";
 import { operationContext, operationData } from "../../lib/operation-context";
@@ -43,9 +44,7 @@ export async function deleteCredential(c: Context) {
       operations().remove(
         operationContext(c),
         param(c, "id"),
-        c.req.query("revokedInCloudflare") === "confirmed"
-          ? { revokedInCloudflare: "confirmed" }
-          : {},
+        parseInput(CredentialResourceSchemas.remove.input, c.req.query()),
       ),
     ),
   );

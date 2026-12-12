@@ -9,7 +9,7 @@ import {
   type AwsComposeOptions,
 } from "@repo/core";
 import { parseComposeFile } from "@repo/platform/engine/lib/compose-parser";
-import { planAwsCompose } from "@repo/platform/engine/modules/deployments/compose/aws-plan";
+import { planAwsCompose } from "@repo/platform/engine/modules/deployments/compose/aws/plan";
 import type { DeploymentConfigSnapshot } from "@repo/platform/engine/modules/deployments/build.service";
 
 const from = (folder: string, services: AwsComposeOptions["services"]) => {

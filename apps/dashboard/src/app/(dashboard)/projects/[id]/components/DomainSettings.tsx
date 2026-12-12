@@ -43,7 +43,7 @@ import {
 import { useLocalhostForward } from "@/hooks/useLocalhostForward";
 import { HostedDomainPicker } from "@/components/domains/HostedDomainPicker";
 import { hostingRouteIssue } from "@/lib/deployment-dns";
-import { routingProgress } from "@/lib/aws-compose-editor";
+import { routingProgress } from "@/lib/aws/compose-editor";
 import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { ServiceIcon } from "@/components/services/ServiceIcon";

@@ -9,7 +9,7 @@ import {
   isAzureResourceGroupName,
   type CredentialProvider,
 } from "@repo/core";
-import roleTemplate from "./aws-role.json";
+import roleTemplate from "./aws/aws-role.json";
 
 export const awsCloudShellUrl = "https://console.aws.amazon.com/cloudshell/home";
 

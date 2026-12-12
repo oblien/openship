@@ -1,4 +1,4 @@
-import type { ProjectEdgePagesStatus, RemoveProjectInput } from "@repo/contracts";
+import { ProjectHostingPaths, type ProjectEdgePagesStatus, type RemoveProjectInput } from "@repo/contracts";
 import type { ProjectEdgePages } from "@repo/core";
 import { api } from "./client";
 import type { PrepareComposeService, PrepareProjectResponse } from "./deploy";
@@ -13,6 +13,14 @@ import type {
   DeploymentHistoryQuery,
 } from "@repo/core";
 import type {
+  AttachHostingDomainInput,
+  DeliveryTopology,
+  HostedAliasInput,
+  HostingDomainDns,
+  HostingDomains,
+  RetryHostingDomainVerificationResult,
+  UpdateHostingRoutesInput,
+  UpdateHostingRoutesResult,
   EnsureProjectInput,
   DeploymentPage,
   ProjectControlOperations,
@@ -262,6 +270,10 @@ export interface RouteRuleInput {
   pathPrefix?: string | null;
   spec?: RouteRuleSpec;
   enabled?: boolean;
+}
+
+function hostingPath(id: string, key: keyof typeof ProjectHostingPaths) {
+  return "/projects/" + encodeURIComponent(id) + ProjectHostingPaths[key];
 }
 
 export const projectsApi = {
@@ -562,24 +574,25 @@ export const projectsApi = {
   getEdgeConfig: (id: string | number) =>
     api.get<EdgeConfigReport>(endpoints.projects.edgeConfig(id)),
 
-  /* ── Route rules (self-hosted edge: rate-limit / ban / allow-deny) ── */
-  deliveryTopology: (id: string) => api.get<import("@repo/contracts").DeliveryTopology>(`/projects/${id}/topology/delivery`, { timeout: 60_000 }),
-  updateAwsComposeRoutes: (id: string, input: import("@repo/contracts").UpdateAwsComposeRoutesInput) =>
-    api.post<{ queued: boolean }>(`/projects/${id}/hosting/routes`, input),
+  /* ── Hosted routes and domains ── */
+  deliveryTopology: (id: string) =>
+    api.get<DeliveryTopology>(hostingPath(id, "topology"), { timeout: 60_000 }),
+  updateHostingRoutes: (id: string, input: UpdateHostingRoutesInput) =>
+    api.post<UpdateHostingRoutesResult>(hostingPath(id, "routes"), input),
   getHostingDomains: (id: string, signal?: AbortSignal) =>
-    api.get<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains`, { signal, dedupe: false }),
-  attachHostingDomain: (id: string, input: import("@repo/contracts").AttachHostingDomainInput) =>
-    api.post<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains`, input),
-  setHostingPrimaryDomain: (id: string, input: { hostname: string; revision: string }) =>
-    api.post<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains/primary`, input),
-  detachHostingDomain: (id: string, input: { hostname: string; revision: string }) =>
-    api.post<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains/detach`, input),
+    api.get<HostingDomains>(hostingPath(id, "domains"), { signal, dedupe: false }),
+  attachHostingDomain: (id: string, input: AttachHostingDomainInput) =>
+    api.post<HostingDomains>(hostingPath(id, "domains"), input),
+  setHostingPrimaryDomain: (id: string, input: HostedAliasInput) =>
+    api.post<HostingDomains>(hostingPath(id, "primary"), input),
+  detachHostingDomain: (id: string, input: HostedAliasInput) =>
+    api.post<HostingDomains>(hostingPath(id, "detach"), input),
   hostingDomainDns: (id: string, hostname: string) =>
-    api.get<import("@repo/contracts").HostingDomainDns>(`/projects/${id}/hosting/domains/dns?hostname=${encodeURIComponent(hostname)}`),
+    api.get<HostingDomainDns>(hostingPath(id, "dns") + "?hostname=" + encodeURIComponent(hostname)),
   retryHostingDomainVerification: (id: string, hostname: string) =>
-    api.post<{ queued: boolean; phase?: Exclude<import("@repo/contracts").HostingDomainSetupPhase, "failed"> }>(`/projects/${id}/hosting/domains/verify`, { hostname }),
+    api.post<RetryHostingDomainVerificationResult>(hostingPath(id, "verify"), { hostname }),
   configureHostingDomainDns: (id: string, hostname: string, proxied = false) =>
-    api.post<import("@repo/contracts").HostingDomainDns>(`/projects/${id}/hosting/domains/dns`, { hostname, proxied }),
+    api.post<HostingDomainDns>(hostingPath(id, "dns"), { hostname, proxied }),
   getEdgePages: (id: string) => api.get<ProjectEdgePagesStatus>(`/projects/${id}/edge-pages`),
   updateEdgePages: (id: string, config: ProjectEdgePages, expectedRevision: string) =>
     api.put<ProjectEdgePagesStatus>(`/projects/${id}/edge-pages`, { config, expectedRevision }),

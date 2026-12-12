@@ -15,7 +15,7 @@ const mock = vi.hoisted(() => ({
 }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => mock.search }));
 vi.mock("@/lib/api/projects", () => ({
-  projectsApi: { updateAwsComposeRoutes: mock.save },
+  projectsApi: { updateHostingRoutes: mock.save },
 }));
 vi.mock("@/lib/api/client", () => ({ getApiErrorMessage: (e: Error) => e.message }));
 vi.mock("@/hooks/useProjectEndpoints", () => ({ invalidateProjectCaches: mock.invalidate }));

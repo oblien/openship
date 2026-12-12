@@ -1848,16 +1848,17 @@ export async function requestBuildAccess(
   const requestedDomains = input.hostingDomains ?? (input.hostingDomain ? [input.hostingDomain] : []);
   const hostingDomains: DeploymentHostingDomain[] = [];
   if (requestedDomains.some(route => route.dnsCredentialId) || input.routingDns?.length) {
-    const { requireRoutingDnsAccess } = await import("../projects/hosting-domains.operations");
+    const { requireRoutingDnsAccess } = await import("../projects/hosting-domain-access");
     await requireRoutingDnsAccess(ctx);
   }
   if (requestedDomains.length) {
-    if (!isHostedTarget(resolvedTarget.deployTarget) || !managedDestination(project))
+    const destination = managedDestination(project);
+    if (!destination || destination.provider !== resolvedTarget.deployTarget)
       throw new ValidationError("Choose a managed hosting destination for these custom domains.");
-    const { reviewHostingDomain } = await import("../projects/hosting-domains.operations");
+    const { reviewHostingDomain } = await import("../projects/hosting-domain-access");
     const seen = new Set<string>();
     for (const route of requestedDomains) {
-      const reviewed = await reviewHostingDomain(ctx.organizationId, project.id, resolvedTarget.deployTarget === "cloudflare", route);
+      const reviewed = await reviewHostingDomain(ctx.organizationId, project.id, destination, route);
       if (seen.has(reviewed.hostname)) throw new ValidationError(`The hostname ${reviewed.hostname} is listed twice.`);
       seen.add(reviewed.hostname);
       hostingDomains.push(reviewed);

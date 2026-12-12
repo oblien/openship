@@ -33,8 +33,8 @@ import { env } from "../../config/env";
 import { instanceRequest, isInstanceStatus } from "../git/instance-client";
 import { DigitalOceanApiError, digitaloceanRequest } from "../../lib/digitalocean-api";
 import { checkCloudflareZoneAccess, CloudflareApiError } from "../../lib/cloudflare-api";
-import { checkCloudflareR2Access } from "../backup-destinations/cloudflare-r2";
-import { cloudflareBilling } from "../billing/cloudflare-billing";
+import { checkCloudflareR2Access } from "../backup-destinations/cloudflare/r2";
+import { cloudflareBilling } from "../billing/cloudflare/billing";
 import { safeFetch, type SafeFetchOptions, type SafeFetchResponse } from "../../lib/safe-fetch";
 import { readRegistryToken, trustedRegistryRealm } from "../../lib/registry-auth";
 import { verifyProviderAccess, type MigrationProvider } from "./provider-api";
@@ -252,7 +252,7 @@ const verifyCloudflare: Verifier = async ({ secrets, publicFields, cloudflareChe
     if (checks.zones) await checkCloudflareZoneAccess(apiToken);
     if (checks.workers) {
       service = "access Workers in the selected account";
-      const { cloudflareWorkerAccount } = await import("../compute/cloudflare-workers");
+      const { cloudflareWorkerAccount } = await import("../compute/cloudflare/workers");
       await cloudflareWorkerAccount(publicFields.accountId, apiToken).verify();
     }
     if (checks.backups) {
@@ -280,7 +280,7 @@ const verifyDigitalOcean: Verifier = async ({ secrets, publicFields }) => {
   if (!digitalOceanDnsEnabled(publicFields)) {
     if (publicFields.readBilling !== "on") return { ok: false, reason: "Select DNS or billing for this connection." };
     try {
-      const { digitalOceanBilling } = await import("../billing/digitalocean-billing");
+      const { digitalOceanBilling } = await import("../billing/digitalocean/billing");
       const billing = await digitalOceanBilling(apiToken);
       await billing.verify();
       return { ok: true, billingScope: billing.scope };

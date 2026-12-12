@@ -5,7 +5,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { Tabs } from "@/components/ui/Tabs";
 import { CloudAccountSetup } from "./CloudAccountSetup";
-import { AwsAccountPermissions } from "./AwsAccountPermissions";
+import { AwsAccountPermissions } from "./aws/AwsAccountPermissions";
 import type { ConnectionShell } from "./cloud-shell";
 
 export type ComputeEntryMethod = "shell" | "result" | "manual";

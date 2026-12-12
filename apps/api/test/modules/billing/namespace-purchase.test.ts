@@ -44,7 +44,7 @@ it.each([
   expect(f.checkout.mock.calls[0]).toEqual(f.checkout.mock.calls[1]);
   expect(f.checkout.mock.calls[0][0]).toEqual({ userId: "member", organizationId: "studio" });
   expect(f.checkout.mock.calls[0][4]).toBe("studio-host");
-  expect(f.checkout.mock.calls[0][7]).toBe("oblien-portal");
+  expect(f.checkout.mock.calls[0].slice(6)).toEqual([undefined, undefined, "oblien-portal"]);
   expect(f.permitted).toHaveBeenLastCalledWith("member", "studio", {
     resourceType: "billing",
     resourceId: "*",

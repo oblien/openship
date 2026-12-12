@@ -1,4 +1,4 @@
-import { awsComposePublic, type AwsComposeOptions } from "./aws-compose";
+import { awsComposePublic, type AwsComposeOptions } from "./providers/aws/compose";
 import { managedReleaseTarget } from "./managed-release";
 import type { DeployTarget } from "./types";
 

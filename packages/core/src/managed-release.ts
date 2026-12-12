@@ -1,19 +1,10 @@
 import { STACKS, type StackId } from "./stacks";
 import type { DeployTarget } from "./types";
-import type { HostingKind } from "./cloud-accounts";
-import type { AwsReleaseDestination } from "./aws-release";
+import { isHostedTarget, type HostingKind } from "./providers/accounts";
+import type { AwsReleaseDestination } from "./providers/aws/release";
 
-export interface CloudflareReleaseDestination {
-  credentialId: string;
-  kind: HostingKind;
-  entrypoint?: string;
-}
-
-export type HostedTarget = "aws" | "cloudflare";
-
-export function isHostedTarget(target: unknown): target is HostedTarget {
-  return target === "aws" || target === "cloudflare";
-}
+import type { CloudflareReleaseDestination } from "./providers/cloudflare/release";
+export type { CloudflareReleaseDestination } from "./providers/cloudflare/release";
 
 interface HostingBinding {
   awsRelease?: unknown;
@@ -27,10 +18,12 @@ export function managedReleaseTarget(project: HostingBinding) {
   if (isHostedTarget(project.deployTarget)) return project.deployTarget;
 }
 
-export function managedDestination(project: {
+interface ReleaseBinding {
   awsRelease?: AwsReleaseDestination | null;
   cloudflareRelease?: CloudflareReleaseDestination | null;
-}) {
+}
+
+export function managedDestination(project: ReleaseBinding) {
   if (project.cloudflareRelease)
     return { ...project.cloudflareRelease, provider: "cloudflare" as const, region: undefined };
   if (project.awsRelease) return { ...project.awsRelease, provider: "aws" as const };
@@ -46,6 +39,28 @@ export function sameManagedDestination(left: ManagedDestination, right: ManagedD
     left.kind === right.kind &&
     left.region === right.region
   );
+}
+
+/** A live operation may use a release only on its original account, region and runtime. */
+export function matchingManagedDestination(
+  project: ReleaseBinding,
+  snapshot: (ReleaseBinding & { deployTarget?: unknown }) | null | undefined,
+) {
+  if (
+    !snapshot ||
+    (snapshot.cloudflareRelease && snapshot.awsRelease) ||
+    (project.cloudflareRelease && project.awsRelease)
+  )
+    return;
+  const deployed = managedDestination(snapshot);
+  const saved = managedDestination(project);
+  if (
+    deployed &&
+    saved &&
+    snapshot.deployTarget === deployed.provider &&
+    sameManagedDestination(deployed, saved)
+  )
+    return deployed;
 }
 
 export function safeReleasePath(path: string): boolean {

@@ -1,7 +1,8 @@
 import { CostExplorerClient } from "@aws-sdk/client-cost-explorer";
 import { InvoicingClient } from "@aws-sdk/client-invoicing";
 import { afterEach, expect, it, vi } from "vitest";
-import { awsBilling, azureBilling } from "./provider-billing";
+import { awsBilling } from "./aws/billing";
+import { azureBilling } from "./azure/billing";
 
 const period = { start: "2026-02-01", end: "2026-03-01", current: false };
 const account = "123456789012";

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudflareBuildOutput, WorkerAlias } from "@repo/adapters/compute";
 import { createProvisionLock } from "../src/engine/lib/provision-lock";
-import { cloudflareWorkerAccount } from "../src/engine/modules/compute/cloudflare-workers";
+import { cloudflareWorkerAccount } from "../src/engine/modules/compute/cloudflare/workers";
 
 vi.mock("../src/engine/lib/provision-lock", () => ({
   createProvisionLock: vi.fn(() => ({ run: (callback: () => Promise<unknown>) => callback() })),

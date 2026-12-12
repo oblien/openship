@@ -211,6 +211,9 @@ it.each([
       envPhases: { BUILD_ONLY: "build", RUNTIME_ONLY: "runtime" },
     });
     const release = await waitForRelease(id);
+    await expect(hostingDomainOperations.updateHostingRoutes(ctx, projectId, {
+      deploymentId: id, live: [], saved: [], routes: [], confirmPublicAccessChange: false,
+    })).rejects.toMatchObject({ code: "HOSTING_DELIVERY_UNAVAILABLE" });
     expect(release).toMatchObject({
       url: primary,
       containerId: null,

@@ -15,7 +15,9 @@ const h = vi.hoisted(() => ({
   trigger: vi.fn(),
   builds: vi.fn(),
   audit: vi.fn(),
-  available: vi.fn(),
+  hosted: false,
+  cluster: vi.fn(),
+  clusterHosts: vi.fn(),
   services: vi.fn(async () => [] as Array<{ enabled: boolean }>),
   protection: vi.fn(),
   runtime: vi.fn(),
@@ -24,6 +26,8 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@repo/db", () => ({
   repos: {
+    computeCluster: { get: h.cluster },
+    computeDestination: { clusterHosts: h.clusterHosts },
     routeProtection: { list: h.protection },
     project: { findById: h.find },
     deployment: { findLatestByProject: h.latest },
@@ -49,7 +53,9 @@ vi.mock("@repo/platform/engine/modules/system/managed-network.operations", () =>
 }));
 vi.mock("@repo/platform/engine/modules/system/server-cluster.operations", () => ({
   authorizeMember: h.authorize,
-  assertClusterManagementAvailable: h.available,
+}));
+vi.mock("@repo/platform/engine/lib/platform-mode", () => ({
+  isOblienConfigured: () => h.hosted,
 }));
 vi.mock("@repo/platform/engine/modules/deployments/build.service", () => ({
   triggerDeployment: h.trigger,
@@ -72,6 +78,7 @@ const project = () => ({
 const operations = createProjectClusterOperations(h.audit);
 beforeEach(() => {
   vi.resetAllMocks();
+  h.hosted = false;
   h.find.mockResolvedValue(project());
   h.protection.mockResolvedValue([]);
   h.services.mockResolvedValue([]);
@@ -85,6 +92,48 @@ beforeEach(() => {
 });
 
 describe("project cluster lifecycle admission", () => {
+  it.each([
+    { cluster: { serverIds: ["a", "b"] }, eligible: ["a"] },
+    { cluster: { serverIds: ["a"] }, eligible: ["unrelated"] },
+    { cluster: { serverIds: [] }, eligible: ["unrelated"] },
+    { cluster: null, eligible: ["unrelated"] },
+  ])("checks every selected host before hosted reads or scaling with %j", async ({ cluster, eligible }) => {
+    h.hosted = true;
+    h.cluster.mockResolvedValue(cluster);
+    h.clusterHosts.mockResolvedValue(eligible);
+    await expect(operations.getClusterWorkload(ctx, "project")).rejects.toMatchObject({
+      code: "CAPABILITY_UNAVAILABLE",
+    });
+    await expect(operations.scaleClusterWorkload(ctx, "project", {
+      replicas: 4,
+      expectedDeploymentId: "release",
+      expectedUpdatedAt: now.toISOString(),
+    })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    expect(h.cluster).toHaveBeenCalledWith("org", "cluster");
+    expect(h.bind).not.toHaveBeenCalled();
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
+
+  it("accepts a hosted cluster consisting entirely of the tenant's eligible VMs", async () => {
+    h.hosted = true;
+    h.cluster.mockResolvedValue({ serverIds: ["a", "b"] });
+    h.clusterHosts.mockResolvedValue(["b", "a"]);
+    await expect(operations.getClusterWorkload(ctx, "project")).resolves.toMatchObject({
+      activeClusterId: "cluster",
+    });
+    expect(h.clusterHosts).toHaveBeenCalledWith("org", ["a", "b"]);
+  });
+
+  it("rejects an empty cloud target change when the tenant has no eligible VMs", async () => {
+    h.hosted = true;
+    h.find.mockResolvedValue({ ...project(), clusterId: null });
+    h.clusterHosts.mockResolvedValue([]);
+    await expect(operations.setClusterTarget(ctx, "project", {
+      clusterId: null, expectedUpdatedAt: now.toISOString(),
+    })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    expect(h.bind).not.toHaveBeenCalled();
+  });
+
   it("refuses an unsupported target before changing a private site's destination", async () => {
     h.find.mockResolvedValue({ ...project(), clusterId: null });
     h.protection.mockResolvedValue([{ enabled: true }]);
