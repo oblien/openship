@@ -20,8 +20,7 @@ const credentialRepo = vi.hoisted(() => ({
   nameTaken: vi.fn(async () => false),
 }));
 
-const findByHostname = vi.hoisted(() => vi.fn());
-vi.mock("@repo/db", () => ({ repos: { credential: credentialRepo, domain: { findByHostname } } }));
+vi.mock("@repo/db", () => ({ repos: { credential: credentialRepo } }));
 
 const decrypt = vi.hoisted(() => vi.fn());
 vi.mock("@repo/platform/engine/lib/credential-encryption", () => ({
@@ -111,7 +110,6 @@ const rec = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  findByHostname.mockReset();
   registered.names = ["cloudflare"];
   provider.formatContent.mockImplementation((_type: string, content: string) => content);
   decrypt.mockImplementation((v: string) => String(v).replace(/^enc1:/, ""));
@@ -556,7 +554,7 @@ describe("releaseRecords", () => {
     ]);
     doProvider.deleteRecord.mockResolvedValue(undefined);
 
-    const out = await releaseRecords("org_1", "app.example.com", null);
+    const out = await releaseRecords("org_1", "app.example.com", ["app.example.com"]);
     expect(out).toEqual({ deleted: 1 });
     expect(doProvider.deleteRecord).toHaveBeenCalledExactlyOnceWith(
       { apiToken: "cf-token" },
@@ -571,16 +569,13 @@ describe("releaseRecords", () => {
     // The apex of a custom domain IS the zone apex. Name-matching alone would
     // take the operator's MX and SPF with it.
     provider.listRecords.mockResolvedValue([
-      rec({ id: "rec_ours", name: "example.com", type: "A", comment: OPENSHIP_RECORD_COMMENT }),
-      rec({ id: "managed_mx", name: "example.com", type: "MX" }),
-      rec({ id: "managed_spf", name: "example.com", type: "TXT" }),
-      rec({ id: "other_route", name: "www.example.com" }),
+      rec({ id: "rec_ours", type: "A", comment: OPENSHIP_RECORD_COMMENT }),
       rec({ id: "rec_mx", type: "MX", comment: undefined, content: "mail.example.com" }),
       rec({ id: "rec_spf", type: "TXT", comment: "operator's SPF", content: "v=spf1 -all" }),
     ]);
     provider.deleteRecord.mockResolvedValue(undefined);
 
-    const out = await releaseRecords("org_1", "example.com", null);
+    const out = await releaseRecords("org_1", "example.com", ["example.com"]);
 
     expect(out.deleted).toBe(1);
     expect(provider.deleteRecord).toHaveBeenCalledTimes(1);
@@ -590,35 +585,23 @@ describe("releaseRecords", () => {
   it("deletes nothing when the zone holds only the operator's records", async () => {
     provider.listRecords.mockResolvedValue([rec({ id: "rec_mx", comment: undefined })]);
 
-    const out = await releaseRecords("org_1", "example.com", null);
+    const out = await releaseRecords("org_1", "example.com", ["example.com"]);
 
     expect(out.deleted).toBe(0);
     expect(provider.deleteRecord).not.toHaveBeenCalled();
   });
 
-  it("keeps a hostname claimed by another domain during provider lookup", async () => {
-    provider.listRecords.mockResolvedValue([rec()]);
-    findByHostname.mockResolvedValueOnce({ id: "new-domain" });
-    expect(await releaseRecords("org_1", "app.example.com", null)).toEqual({ deleted: 0 });
-    expect(provider.deleteRecord).not.toHaveBeenCalled();
-  });
-
-  it("releases the route and only its proof TXT for the current domain", async () => {
-    const challenge = "_openship-challenge.app.example.com";
-    provider.listRecords.mockResolvedValueOnce([rec({ type: "AAAA" })]).mockResolvedValueOnce([
-      rec({ name: challenge, type: "TXT", id: "proof" }),
-      rec({ name: challenge, type: "A", id: "unrelated" }),
-    ]);
-    findByHostname.mockResolvedValue({ id: "current-domain" });
-    expect(await releaseRecords("org_1", "app.example.com", "current-domain")).toEqual({ deleted: 2 });
-    expect(provider.deleteRecord.mock.calls.map(call => call[2])).toEqual(["rec_1", "proof"]);
+  it("de-duplicates the requested names", async () => {
+    provider.listRecords.mockResolvedValue([]);
+    await releaseRecords("org_1", "example.com", ["example.com", "example.com"]);
+    expect(provider.listRecords).toHaveBeenCalledTimes(1);
   });
 
   it("reports a reason instead of throwing when the provider is unreachable", async () => {
     // A domain must stay removable from Openship when Cloudflare is down.
     provider.listRecords.mockRejectedValue(new DnsApiError("cloudflare", 503, "unavailable"));
 
-    const out = await releaseRecords("org_1", "example.com", null);
+    const out = await releaseRecords("org_1", "example.com", ["example.com"]);
 
     expect(out.deleted).toBe(0);
     expect(out.reason).toContain("503");
@@ -634,29 +617,27 @@ describe("releaseRecords", () => {
       name: "example.com",
       status: "active",
     });
-    doProvider.listRecords
-      .mockResolvedValueOnce([rec({ id: "rec_ours", name: "example.com" })])
-      .mockResolvedValueOnce([rec({ id: "proof", type: "TXT", name: "_openship-challenge.example.com" })]);
+    doProvider.listRecords.mockResolvedValue([rec({ id: "rec_ours" })]);
     doProvider.deleteRecord.mockResolvedValue(undefined);
     doProvider.pruneOrphanedMarkers.mockRejectedValueOnce(
       new DnsApiError("digitalocean", 429, "Rate limited"),
     );
 
-    const out = await releaseRecords("org_1", "example.com", null);
+    const out = await releaseRecords("org_1", "example.com", ["example.com", "www.example.com"]);
 
     expect(out).toEqual({ deleted: 2 });
     expect(doProvider.pruneOrphanedMarkers).toHaveBeenCalledTimes(2);
     expect(doProvider.pruneOrphanedMarkers).toHaveBeenCalledWith(
       expect.anything(),
       "example.com",
-      "_openship-challenge.example.com",
+      "www.example.com",
     );
   });
 
   it("is a no-op when no connected provider hosts the zone", async () => {
     provider.findZone.mockResolvedValue(null);
 
-    const out = await releaseRecords("org_1", "example.com", null);
+    const out = await releaseRecords("org_1", "example.com", ["example.com"]);
 
     expect(out).toEqual({ deleted: 0 });
     expect(provider.listRecords).not.toHaveBeenCalled();

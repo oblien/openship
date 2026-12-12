@@ -1,5 +1,6 @@
 "use client";
 
+import { FormSkeleton } from "@/components/ui/Skeleton";
 import { useEffect, useId, useRef, useState } from "react";
 import type { CredentialProvider } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
@@ -164,10 +165,7 @@ export function DnsProviderConnectModal({
       </div>
 
       {loading ? (
-        <div role="status" className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-          <Icon name="spinner" className="size-4 animate-spin" />
-          {t.settings.common.loading}
-        </div>
+        <FormSkeleton label={t.settings.common.loading} />
       ) : denied ? (
         <p role="alert" className="rounded-xl bg-muted/50 p-4 text-sm text-muted-foreground">
           {copy.adminRequired}

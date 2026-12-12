@@ -19,11 +19,13 @@
 
 import { repos, type Credential } from "@repo/db";
 import {
-  CREDENTIAL_MASK,
+  CREDENTIAL_MASK, computeProviderForCredential,
   getCredentialProvider,
   normalizeCredentialSelector,
   supportsConnectionOAuth,
   splitCredentialValues,
+  secretStoreGrants,
+  validSecretStoreGrant,
   validateCredentialValues,
   type CredentialProvider,
 } from "@repo/core";
@@ -90,16 +92,16 @@ export function sanitizeCredential(row: Credential): SanitizedCredential {
  * sealed with the source instance's key). Callers must treat empty as "re-enter this
  * credential", exactly as the DNS service does today — never as "no credential needed".
  */
-export function readCredentialSecrets(row: Credential): CredentialSecrets {
+export function decodeCredentialSecrets(row: Credential): CredentialSecrets | undefined {
   try {
     // The DECRYPT is inside the try, not before it. A rotated `BETTER_AUTH_SECRET` makes
     // `decryptSecretField` THROW, and letting that escape turned "this credential needs
     // re-connecting" into a crash on every read path — including the plain listing of
     // every OTHER credential in the org.
     const plain = decryptSecretField(row.secretsEnc);
-    if (!plain) return {};
+    if (!plain) return undefined;
     const parsed = JSON.parse(plain) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
     const out: CredentialSecrets = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
       if (typeof v === "string") out[k] = v;
@@ -108,8 +110,12 @@ export function readCredentialSecrets(row: Credential): CredentialSecrets {
   } catch {
     // Undecryptable or not JSON — same handling as empty. Deliberately not thrown: one
     // unreadable credential must not break the listing of every other one.
-    return {};
+    return undefined;
   }
+}
+
+export function readCredentialSecrets(row: Credential): CredentialSecrets {
+  return decodeCredentialSecrets(row) ?? {};
 }
 
 export function writeCredentialSecrets(secrets: CredentialSecrets): string {
@@ -169,6 +175,7 @@ export async function createCredential(
   organizationId: string,
   input: CredentialInput,
 ): Promise<SanitizedCredential> {
+  if (input.provider === "oblien") throw new ValidationError("Connect the VM through Oblien authorization.");
   const provider = requireProvider(input.provider);
   const name = input.name.trim();
   if (!name) throw new ValidationError("A name is required.");
@@ -188,7 +195,7 @@ export async function createCredential(
   }
 
   const { publicFields, secrets } = splitCredentialValues(provider, input.values);
-  const lastVerifiedAt = await verifyBeforeSaving(provider, { selector, publicFields, secrets });
+  const lastVerifiedAt = await verifyBeforeSaving(provider, { organizationId, selector, publicFields, secrets });
 
   const row = await repos.credential.create({
     organizationId,
@@ -253,15 +260,22 @@ async function updateCredentialUnlocked(
 
   // "Leave blank to keep" applies only while the credential stays bound to the same
   // destination. In that case the stored secret counts as present during validation.
-  const held = readCredentialSecrets(row);
   const submitted = input.values ?? {};
+  const split = splitCredentialValues(provider, submitted);
+  if (provider.capability === "secret-store" && (selector !== row.selector ||
+      Object.entries(split.publicFields)
+        .some(([key, value]) => key !== "grants" && row.publicFields[key] !== value)))
+    throw new ConflictError("Create a new connection to change the source of linked secrets.");
+  const held = readCredentialSecrets(row);
+  if (row.provider === "aws-compute" && !decodeCredentialSecrets(row) && !submitted.secretAccessKey)
+    throw new ConflictError("Restore the encryption key or enter fresh AWS source credentials.");
   // A stored secret is bound to the destination it was entered for. Reusing it after an
   // admin changes the selector would turn this write-only store into a secret-export
   // primitive: point the credential at a server they control, leave the masked field
   // blank, and let verification send the old secret there. A new destination therefore
   // requires new secret material; optional held secrets are dropped rather than carried.
   const mayReuseHeldSecrets = selector === row.selector;
-  const errors = validateCredentialValues(provider, submitted, {
+  const errors = validateCredentialValues(provider, { ...row.publicFields, ...submitted }, {
     existingSecretKeys: mayReuseHeldSecrets ? Object.keys(held) : [],
   });
   if (errors.length) throw new ValidationError(errors.join("; "));
@@ -270,12 +284,36 @@ async function updateCredentialUnlocked(
     throw new ConflictError(`A ${provider.label} credential named "${name}" already exists.`);
   }
 
-  const split = splitCredentialValues(provider, submitted);
   const publicFields = { ...row.publicFields, ...split.publicFields };
+  if (provider.capability === "secret-store" && submitted.grants !== undefined) publicFields.grants = submitted.grants.trim();
+  const compute = computeProviderForCredential(row.provider);
+  if (compute === "aws" && submitted.defaultRegion?.trim() === "") delete publicFields.defaultRegion;
+  const regionChanged = compute === "aws" && publicFields.defaultRegion !== row.publicFields.defaultRegion;
+  const sameComputeAccount = compute && Object.entries(split.publicFields).every(([key, value]) =>
+    row.publicFields[key] === value ||
+    (compute === "aws" && key === "defaultRegion") ||
+    provider.fields.some(field => field.key === key && field.permission)
+  );
+  if (provider.capability === "secret-store" && !secretStoreGrants(publicFields.grants ?? "").every(validSecretStoreGrant))
+    throw new ValidationError("Specify exact OpenShip project ID/environment pairs.");
+  // Local grants can be revoked while the provider is offline. Never carry them
+  // across a destination change or mark an unchecked credential as verified.
+  const onlyGrants = provider.capability === "secret-store" ||
+    (sameComputeAccount && !regionChanged && mayReuseHeldSecrets && submitted.readBilling !== undefined &&
+      row.publicFields.manageDns === publicFields.manageDns &&
+      row.publicFields.administratorAccess === publicFields.administratorAccess);
+  if (onlyGrants && !Object.keys(split.secrets).length) {
+    const updated = await repos.credential.update(organizationId, id, { name, publicFields });
+    if (!updated) throw new NotFoundError("Credential", id);
+    return sanitizeCredential(updated);
+  }
+  if (compute && !sameComputeAccount &&
+      await repos.computeDestination.forCredential(organizationId, id))
+    throw new ConflictError("Create a new connection to change the account of an active destination.");
   const secrets = mayReuseHeldSecrets ? { ...held, ...split.secrets } : split.secrets;
 
   // A change to the username, destination or secret requires a fresh check.
-  const lastVerifiedAt = await verifyBeforeSaving(provider, { selector, publicFields, secrets });
+  const lastVerifiedAt = await verifyBeforeSaving(provider, { organizationId, selector, publicFields, secrets });
 
   const updated = await repos.credential.update(organizationId, id, {
     name,
@@ -305,6 +343,19 @@ export async function deleteCredential(organizationId: string, id: string): Prom
       throw new ConflictError(
         "Finish the migration and temporary access cleanup before removing this connection.",
       );
+    if (row.provider === "aws-compute" && await repos.credential.usedByAwsRelease(organizationId, id))
+      throw new ConflictError("Remove the AWS-hosted projects using this connection before disconnecting the account.");
+    if (computeProviderForCredential(row.provider) && await repos.computeDestination.forCredential(organizationId, id))
+      throw new ConflictError("Remove this connection’s compute destinations before disconnecting the account.");
+    if (row.provider === "oblien") {
+      if (await repos.server.getByOblienCredential(organizationId, id))
+        throw new ConflictError("Remove the connected server before disconnecting its Oblien grant.");
+      const { revokeOblienConnection } = await import("./connection-authorization");
+      const { _refreshToken: token, _oauthPublicClient } = readCredentialSecrets(row);
+      if (!token)
+        throw new ConflictError("The grant cannot be decrypted. Restore the connection encryption key or revoke access in Oblien.");
+      await revokeOblienConnection(token, _oauthPublicClient);
+    }
     await repos.credential.remove(organizationId, id);
   });
 }
@@ -358,7 +409,7 @@ async function checkStoredCredential(row: Credential): Promise<string | void> {
     row = refreshed;
     secrets = readCredentialSecrets(row);
   }
-  if (Object.keys(secrets).length === 0) {
+  if (Object.keys(secrets).length === 0 && (row.provider !== "aws-compute" || !decodeCredentialSecrets(row))) {
     // The restore case: the row survived a cross-instance move but its secret could not.
     const reason = "The stored secret is empty — re-enter it.";
     await repos.credential.recordVerification(row, { ok: false, reason });
@@ -366,13 +417,15 @@ async function checkStoredCredential(row: Credential): Promise<string | void> {
   }
 
   const verdict = await verifyCredentialValues(provider, {
+    organizationId: row.organizationId,
     selector: row.selector,
     publicFields: row.publicFields ?? {},
     secrets,
   });
   if (verdict.ok && verdict.unverifiedReason) return verdict.unverifiedReason;
+  // A VM placement check can fail for a working account that still owns running servers.
   if (!verdict.ok && verdict.credentialRejected === false)
-    return verdict.reason ?? `Could not verify ${provider.label} access.`;
+    return verdict.reason ?? "Could not verify the requested permissions.";
   if (row.provider === "docker-registry" && !verdict.ok && !verdict.credentialRejected) {
     return verdict.reason ?? "Could not verify the registry login.";
   }
@@ -425,7 +478,6 @@ export async function resolveCredentialSecrets(opts: {
  * completely different fix.
  */
 export interface ProviderCredential {
-  selector: string | null;
   id: string;
   createdAt: Date;
   publicFields: Record<string, string>;
@@ -437,15 +489,14 @@ export interface ProviderCredential {
 export async function listProviderCredentials(
   organizationId: string,
   provider: string,
-  filter: { selector?: string | null } = {},
 ): Promise<ProviderCredential[]> {
-  const rows = await repos.credential.listActiveByProvider(organizationId, provider, filter.selector);
+  const rows = await repos.credential.listActiveByProvider(organizationId, provider);
   return rows.map((row) => {
-    const secrets = readCredentialSecrets(row);
-    const readable = Object.keys(secrets).length > 0;
+    const decoded = decodeCredentialSecrets(row);
+    const secrets = decoded ?? {};
+    const readable = !!decoded && (Object.keys(secrets).length > 0 || row.provider === "aws-compute");
     return {
       id: row.id,
-      selector: row.selector,
       createdAt: row.createdAt,
       publicFields: row.publicFields ?? {},
       secrets,

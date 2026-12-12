@@ -1,11 +1,9 @@
 "use client";
 
-import type { DomainDnsRecord } from "@/lib/api/domains";
-
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { domainsApi } from "@/lib/api";
 import { usePlatform } from "@/context/PlatformContext";
 import { useModal } from "@/context/ModalContext";
@@ -15,10 +13,14 @@ import DnsConfiguration from "@/app/(dashboard)/(deployment)/deploy/[slug]/compo
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { normalizeSubdomain, normalizeSubdomainInput } from "@/utils/subdomain";
 
+interface DnsRecord {
+  type: "CNAME" | "A" | "TXT";
+  host: string;
+  value: string;
+}
+
 export interface RoutingSettingsCardProps {
   projectName: string;
-  projectId?: string;
-  serverId?: string;
   domain: string;
   customDomain: string;
   domainType: "free" | "custom";
@@ -73,8 +75,6 @@ export interface RoutingSettingsCardProps {
 
 export function RoutingSettingsCard({
   projectName,
-  projectId,
-  serverId,
   domain,
   customDomain,
   domainType,
@@ -103,7 +103,7 @@ export function RoutingSettingsCard({
   const w = t.widgets.routing.settingsCard;
   const portListId = useId();
   const { showModal } = useModal();
-  const [dnsRecords, setDnsRecords] = useState<DomainDnsRecord[]>([]);
+  const [dnsRecords, setDnsRecords] = useState<DnsRecord[]>([]);
   const [dnsMode, setDnsMode] = useState<"cloud" | "selfhosted" | "external">("cloud");
   const [loadingRecords, setLoadingRecords] = useState(false);
   const [draftDomain, setDraftDomain] = useState(domain);
@@ -144,29 +144,33 @@ export function RoutingSettingsCard({
   const previewHostname = domainType === "custom" ? draftCustomDomain : "";
   const freePreview = `${draftDomain || projectName || "my-project"}.${baseDomain}`;
 
+  const fetchRecords = useCallback(async (hostname: string) => {
+    if (!hostname || hostname.length < 3 || !hostname.includes(".")) return;
+    setLoadingRecords(true);
+    try {
+      const res = await domainsApi.previewRecords(hostname);
+      setDnsRecords(res.data.records);
+      setDnsMode(res.data.mode);
+    } catch (diagnosticFailure) {
+      observeCaughtError(diagnosticFailure, "dashboard/components/routing/RoutingSettingsCard");
+      setDnsRecords([]);
+    } finally {
+      setLoadingRecords(false);
+    }
+  }, []);
+
   useEffect(() => {
-    setDnsRecords([]);
-    setLoadingRecords(false);
-    if (previewHostname.length < 3 || !previewHostname.includes(".")) return;
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      setLoadingRecords(true);
-      try {
-        const { data } = await domainsApi.previewRecords(previewHostname, false, serverId, projectId);
-        if (cancelled) return;
-        setDnsRecords(data.records);
-        setDnsMode(data.mode);
-      } catch (error) {
-        observeCaughtError(error, "dashboard/components/routing/RoutingSettingsCard");
-      } finally {
-        if (!cancelled) setLoadingRecords(false);
-      }
+    if (domainType !== "custom" || !previewHostname) {
+      setDnsRecords([]);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void fetchRecords(previewHostname);
     }, 400);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [previewHostname, serverId, projectId]);
+
+    return () => clearTimeout(timer);
+  }, [domainType, previewHostname, fetchRecords]);
 
   const hasRecords = dnsRecords.length > 0 && dnsRecords.every((record) => record.value);
 

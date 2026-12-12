@@ -1,5 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
-import { CREDENTIAL_MASK, CONNECTION_OAUTH_PROVIDERS } from "@repo/core";
+import { CREDENTIAL_CAPABILITIES, CREDENTIAL_MASK, CONNECTION_OAUTH_PROVIDERS } from "@repo/core";
 import { CreateCredentialBody, UpdateCredentialBody } from "./credential-inputs";
 import type {
   ResourceOperationSchema,
@@ -26,17 +26,24 @@ export const CredentialSchema = Type.Object(
   { additionalProperties: false },
 );
 export type PublicCredential = Static<typeof CredentialSchema>;
+const credentialCapability = Type.Union(CREDENTIAL_CAPABILITIES.map((value) => Type.Literal(value)));
 export const CredentialProviderSchema = Type.Object({
   id: Type.String(),
   label: Type.String(),
   icon: Type.String(),
   summary: Type.String(),
-  capability: Type.Union([
-    Type.Literal("image-pull"),
-    Type.Literal("dns"),
-    Type.Literal("migration"),
-    Type.Literal("git"),
-  ]),
+  integration: Type.Optional(Type.Object({
+    id: Type.String(),
+    section: Type.Union([Type.Literal("cloud"), Type.Literal("other")]),
+    label: Type.Optional(Type.String()),
+  })),
+  capability: credentialCapability,
+  optionalCapabilities: Type.Optional(Type.Array(Type.Object({
+    capability: credentialCapability,
+    field: Type.String(),
+    value: Type.String(),
+  }))),
+  awsTrust: Type.Optional(Type.Object({ externalId: Type.String(), principalArn: Type.Optional(Type.String()) })),
   authorization: Type.Optional(
     Type.Object({ available: Type.Boolean(), hostCli: Type.Optional(Type.Boolean()) }),
   ),
@@ -53,6 +60,8 @@ export const CredentialProviderSchema = Type.Object({
     Type.Object({
       key: Type.String(),
       label: Type.String(),
+      permission: Type.Optional(Type.Boolean()),
+      fullAccessValue: Type.Optional(Type.String()),
       type: Type.Union([Type.Literal("text"), Type.Literal("secret"), Type.Literal("select")]),
       inputType: Type.Optional(Type.Union([Type.Literal("text"), Type.Literal("password")])),
       required: Type.Optional(Type.Boolean()),
@@ -73,6 +82,7 @@ export const CredentialCollectionSchemas = {
     input: Type.Object(
       {
         provider: Type.Union(CONNECTION_OAUTH_PROVIDERS.map((id) => Type.Literal(id))),
+        setup: Type.Optional(Type.Literal("new")),
         desktop: Type.Optional(Type.Boolean()),
         name: Type.String({ minLength: 1, maxLength: 100 }),
       },

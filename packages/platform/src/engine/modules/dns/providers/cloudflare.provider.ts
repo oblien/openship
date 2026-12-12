@@ -1,3 +1,4 @@
+import { dnsApiToken } from "../types";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 /**
  * Cloudflare DNS provider.
@@ -82,8 +83,19 @@ function toRecord(r: CfDnsRecordItem): DnsRecord {
   };
 }
 
+function cloudflareZoneUrl(zone: DnsZone, section: string) {
+  if (!zone.accountId) return undefined;
+  return "https://dash.cloudflare.com/" + encodeURIComponent(zone.accountId) + "/" + encodeURIComponent(zone.name) + "/" + section;
+}
+
 export const cloudflareDnsProvider: DnsProvider = {
   name: "cloudflare",
+  supportsApexCname: true,
+  supportsProxiedCname: true,
+  dnsUrl: zone => cloudflareZoneUrl(zone, "dns/records"),
+  rulesUrl: (zone, record) => record.proxied
+    ? cloudflareZoneUrl(zone, "rules/overview")
+    : undefined,
 
   formatContent(type, content) { return type === "TXT" ? quotedDnsTxt(content) : content; },
 
@@ -97,13 +109,13 @@ export const cloudflareDnsProvider: DnsProvider = {
   },
 
   async preflight(credentials: DnsProviderCredentials) {
-    if (!credentials.apiToken.trim()) {
+    if (!dnsApiToken(credentials).trim()) {
       return { ok: false, reason: "Cloudflare API token is missing." };
     }
 
     try {
       const result = await cfFetch<CfTokenVerifyResult>(
-        credentials.apiToken,
+        dnsApiToken(credentials),
         "/user/tokens/verify",
         { method: "GET" },
       );
@@ -129,14 +141,14 @@ export const cloudflareDnsProvider: DnsProvider = {
       // swallowed 429 here becomes "no provider manages this domain", which
       // reads as a configuration mistake the operator did not make.
       const zones = await cfFetch<CfZoneItem[]>(
-        credentials.apiToken,
+        dnsApiToken(credentials),
         `/zones?name=${encodeURIComponent(candidate)}&status=active${credentials.accountId?`&account.id=${encodeURIComponent(credentials.accountId)}`:""}`,
         { method: "GET" },
       );
 
       const zone = zones?.find(zone=>!credentials.accountId || zone.account?.id===credentials.accountId);
       if (zone) {
-        return { id: zone.id, name: zone.name, status: zone.status };
+        return { id: zone.id, name: zone.name, status: zone.status, ...(zone.account?.id && { accountId: zone.account.id }) };
       }
     }
 
@@ -156,7 +168,7 @@ export const cloudflareDnsProvider: DnsProvider = {
       if (filter?.type) params.set("type", filter.type);
 
       const body = await cfRequest<CfDnsRecordItem[]>(
-        credentials.apiToken,
+        dnsApiToken(credentials),
         `/zones/${encodeURIComponent(zoneId)}/dns_records?${params.toString()}`,
         { method: "GET" },
       );
@@ -208,7 +220,7 @@ export const cloudflareDnsProvider: DnsProvider = {
       if (unchanged) return target;
 
       const updated = await cfFetch<CfDnsRecordItem>(
-        credentials.apiToken,
+        dnsApiToken(credentials),
         `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(target.id)}`,
         {
           method: "PUT",
@@ -228,8 +240,16 @@ export const cloudflareDnsProvider: DnsProvider = {
 
     // Nothing was there, so this record IS ours — mark it, and only this branch
     // does, which is what makes the marker mean "Openship created this".
+    return this.createRecord!(credentials, zoneId, input);
+  },
+
+  async createRecord(credentials, zoneId, input) {
+    const name = normalizeName(input.name);
+    const content = this.formatContent!(input.type, input.content);
+    const desiredTtl = input.ttl ?? 1;
+    const ownMarker = input.comment ?? OPENSHIP_RECORD_COMMENT;
     const created = await cfFetch<CfDnsRecordItem>(
-      credentials.apiToken,
+      dnsApiToken(credentials),
       `/zones/${encodeURIComponent(zoneId)}/dns_records`,
       {
         method: "POST",
@@ -254,7 +274,7 @@ export const cloudflareDnsProvider: DnsProvider = {
   ): Promise<void> {
     try {
       await cfFetch<{ id: string }>(
-        credentials.apiToken,
+        dnsApiToken(credentials),
         `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(recordId)}`,
         { method: "DELETE" },
       );

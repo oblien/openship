@@ -1,3 +1,4 @@
+import { dnsApiToken } from "../types";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 /**
  * DigitalOcean DNS provider.
@@ -344,7 +345,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
   },
 
   async preflight(credentials: DnsProviderCredentials) {
-    if (!credentials.apiToken.trim()) {
+    if (!dnsApiToken(credentials).trim()) {
       return { ok: false, reason: "DigitalOcean API token is missing." };
     }
 
@@ -353,7 +354,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     // write, through `doRequest`'s 403 mapping.
     try {
       // Not /account: that needs account:read, which a DNS-only token rightly lacks.
-      await doRequest(credentials.apiToken, "/domains?per_page=1", { method: "GET" });
+      await doRequest(dnsApiToken(credentials), "/domains?per_page=1", { method: "GET" });
       return {
         ok: true,
         detail:
@@ -376,7 +377,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     if (candidates.length === 0) return null;
     // One paginated list instead of a GET per suffix. Not caught: an auth failure
     // or a 429 must reach the caller, or it reads as "no provider manages this".
-    const domains = await doList<DoDomainItem>(credentials.apiToken, "/domains", "domains");
+    const domains = await doList<DoDomainItem>(dnsApiToken(credentials), "/domains", "domains");
     const hosted = new Set(domains.map((d) => normalizeName(d.name)));
     // Candidates run most specific first, so the longest hosted suffix wins.
     const zone = candidates.find((candidate) => hosted.has(candidate));
@@ -389,7 +390,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     zoneId: string,
     filter?: { name?: string; type?: DnsRecordType },
   ): Promise<DnsRecord[]> {
-    return listOwned(credentials.apiToken, zoneId, filter);
+    return listOwned(dnsApiToken(credentials), zoneId, filter);
   },
 
   async upsertRecord(
@@ -397,7 +398,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     zoneId: string,
     input: DnsRecordInput,
   ): Promise<DnsRecord> {
-    const token = credentials.apiToken;
+    const token = dnsApiToken(credentials);
     const fqdn = normalizeName(input.name);
     const data = formatContent(input.type, input.content);
 
@@ -466,7 +467,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     zoneId: string,
     recordId: string,
   ): Promise<void> {
-    const token = credentials.apiToken;
+    const token = dnsApiToken(credentials);
     let record: DoRecordItem;
     try {
       const body = await doRequest<{ domain_record: DoRecordItem }>(
@@ -494,7 +495,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     zoneId: string,
     name: string,
   ): Promise<void> {
-    const token = credentials.apiToken;
+    const token = dnsApiToken(credentials);
     const fqdn = normalizeName(name);
     const markers = await doList<DoRecordItem>(
       token,

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { AppError, ConflictError, DESKTOP_CONNECTION_STATE_PREFIX, CONNECTION_OAUTH_TTL_SECONDS, NotFoundError, type ConnectionOAuthProvider } from "@repo/core";
+import { AppError, ConflictError, DESKTOP_CONNECTION_STATE_PREFIX, connectionAuthorizationLifetime, NotFoundError, type ConnectionOAuthProvider } from "@repo/core";
 import { repos } from "@repo/db";
+import { env } from "../../config/env";
 import type { ConnectionAuthorizationInput, CompleteConnectionAuthorizationInput } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
 import { cacheStore } from "../../lib/cache-store";
@@ -21,6 +22,7 @@ import {
 
 const CALLBACK = "/connections/callback";
 const tokenEndpoints: Record<ConnectionOAuthProvider, string> = {
+  oblien: "https://api.oblien.com/v2/oauth/token",
   gitlab: "https://gitlab.com/oauth/token",
   railway: "https://backboard.railway.com/oauth/token",
   vercel: "https://api.vercel.com/v2/oauth/access_token",
@@ -33,9 +35,12 @@ interface AuthorizationState {
   provider: ConnectionOAuthProvider;
   name: string;
   verifier: string;
+  publicClientId?: string;
   redirectUri: string;
 }
 interface TokenResponse {
+  vm_id?: string;
+  scope?: string;
   access_token?: string;
   refresh_token?: string;
   expires_in?: number;
@@ -44,14 +49,48 @@ interface TokenResponse {
   configuration_id?: string;
 }
 
+function nativeOblien(provider: ConnectionOAuthProvider) {
+  return provider === "oblien" && env.DEPLOY_MODE === "desktop" && !env.CLOUD_MODE;
+}
+
+const oblienScopes = () => [
+  "vm.read", "vm.runtime",
+  ...(process.env.OPENSHIP_CONNECTION_OBLIEN_FIREWALL_READ === "true" ? ["vm.firewall.read"] : []),
+  ...(process.env.OPENSHIP_CONNECTION_OBLIEN_POWER === "true" ? ["vm.power"] : []),
+].join(" ");
+
+async function nativeClientId(redirectUri: string) {
+  const callback = new URL(redirectUri);
+  if (callback.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(callback.hostname))
+    throw new AppError("The native OAuth client requires a local callback.", 400, "CONNECTION_CALLBACK_INVALID");
+  const key = callback.origin + ":" + oblienScopes();
+  return createProvisionLock(`connection:public-registration:${digest(key)}`).run(async () => {
+    const store = await cacheStore<string>("oblien-public-client", { maxSize: 5 });
+    const cached = await store.get(key);
+    if (cached) return cached;
+    const registered = await providerJson<{ client_id?: string }>(new URL("https://api.oblien.com/v2/oauth/register"), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "OpenShip Desktop", redirect_uris: [redirectUri],
+        response_types: ["code"], grant_types: ["authorization_code", "refresh_token"],
+        token_endpoint_auth_method: "none", scope: oblienScopes() }),
+    });
+    if (!registered.client_id || registered.client_id.length > 512)
+      throw new AppError("Oblien could not register this Desktop installation.", 502, "CONNECTION_REGISTRATION_FAILED");
+    await store.set(key, registered.client_id, 24 * 60 * 60_000);
+    return registered.client_id;
+  });
+}
+
 function application(provider: ConnectionOAuthProvider) {
   const prefix = `OPENSHIP_CONNECTION_${provider.toUpperCase()}`;
-  const clientId = process.env[`${prefix}_CLIENT_ID`]?.trim();
-  const clientSecret = process.env[`${prefix}_CLIENT_SECRET`]?.trim();
+  const nativeClient = nativeOblien(provider);
+  const publicId = nativeClient && process.env.OPENSHIP_DESKTOP_OBLIEN_CLIENT_ID?.trim();
+  const clientId = publicId || process.env[`${prefix}_CLIENT_ID`]?.trim();
+  const clientSecret = publicId ? undefined : process.env[`${prefix}_CLIENT_SECRET`]?.trim();
   const slug = process.env[`${prefix}_INTEGRATION_SLUG`]?.trim();
   if (
     !clientId ||
-    !clientSecret ||
+    (!clientSecret && !nativeClient) ||
     (provider === "vercel" && (!slug || !/^[a-z0-9-]+$/.test(slug)))
   )
     return null;
@@ -59,7 +98,7 @@ function application(provider: ConnectionOAuthProvider) {
 }
 
 export function connectionAuthorizationAvailable(provider: ConnectionOAuthProvider): boolean {
-  return !!application(provider);
+  return !!application(provider) || nativeOblien(provider);
 }
 
 /** Organization connection grants are separate from Better Auth sign-in accounts.
@@ -69,7 +108,9 @@ export async function beginConnectionAuthorization(
   ctx: ExecutionContext,
   input: ConnectionAuthorizationInput,
 ) {
-  const app = application(input.provider);
+  const redirectUri = new URL(CALLBACK, resolveDashboardPublicUrl()).href;
+  const configured = application(input.provider);
+  const app = configured ?? (nativeOblien(input.provider) ? { clientId: await nativeClientId(redirectUri), clientSecret: undefined, slug: undefined } : null);
   if (!app)
     throw new AppError(
       "This connection's OAuth application is not configured. Use an API token.",
@@ -82,7 +123,6 @@ export async function beginConnectionAuthorization(
     throw new ConflictError("A connection with this name already exists");
   const state = (input.desktop ? DESKTOP_CONNECTION_STATE_PREFIX : "") + randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
-  const redirectUri = new URL(CALLBACK, resolveDashboardPublicUrl()).href;
   const binding: AuthorizationState = {
     organizationId: ctx.organizationId,
     userId: ctx.userId,
@@ -90,12 +130,15 @@ export async function beginConnectionAuthorization(
     provider: input.provider,
     name: input.name.trim(),
     verifier,
+    ...(!app.clientSecret && { publicClientId: app.clientId }),
     redirectUri,
   };
   const store = await cacheStore<string>("connection-authorization", { maxSize: 1000 });
-  await store.set(digest(state), encrypt(JSON.stringify(binding)), CONNECTION_OAUTH_TTL_SECONDS);
+  await store.set(digest(state), encrypt(JSON.stringify(binding)), connectionAuthorizationLifetime(input.provider));
   const url =
-    input.provider === "railway"
+    input.provider === "oblien"
+      ? new URL("https://api.oblien.com/v2/oauth/authorize")
+      : input.provider === "railway"
       ? new URL("https://backboard.railway.com/oauth/auth")
       : input.provider === "gitlab"
         ? new URL("https://gitlab.com/oauth/authorize")
@@ -106,7 +149,9 @@ export async function beginConnectionAuthorization(
       response_type: "code",
       client_id: app.clientId,
       redirect_uri: redirectUri,
-      ...(input.provider === "railway"
+      ...(input.provider === "oblien"
+        ? { resource: "https://api.oblien.com/v2", scope: oblienScopes(), ...(input.setup === "new" && { setup: "new" }) }
+        : input.provider === "railway"
         ? { scope: "openid email profile offline_access workspace:member", prompt: "consent" }
         : { scope: "api read_repository" }),
       code_challenge: digest(verifier),
@@ -120,8 +165,9 @@ export async function beginConnectionAuthorization(
 async function exchange(
   provider: ConnectionOAuthProvider,
   fields: Record<string, string>,
+  publicClientId?: string,
 ): Promise<TokenResponse> {
-  const app = application(provider);
+  const app = provider === "oblien" && publicClientId ? { clientId: publicClientId, clientSecret: undefined } : application(provider);
   if (!app)
     throw new AppError(
       "Reconnect after configuring the provider's OAuth application",
@@ -130,11 +176,12 @@ async function exchange(
     );
   const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
   const body = new URLSearchParams(fields);
+  if (provider === "oblien") body.set("resource", "https://api.oblien.com/v2");
   if (provider === "railway")
     headers.Authorization = `Basic ${Buffer.from(`${app.clientId}:${app.clientSecret}`).toString("base64")}`;
   else {
     body.set("client_id", app.clientId);
-    body.set("client_secret", app.clientSecret);
+    if (app.clientSecret) body.set("client_secret", app.clientSecret);
   }
   const result = await providerJson<TokenResponse>(new URL(tokenEndpoints[provider]), {
     method: "POST",
@@ -153,7 +200,7 @@ async function exchange(
     );
   if (
     provider !== "vercel" &&
-    ((provider === "gitlab" && !result.refresh_token) ||
+    (((provider === "gitlab" || provider === "oblien") && !result.refresh_token) ||
       !Number.isFinite(result.expires_in) ||
       result.expires_in! <= 0 ||
       result.expires_in! > 31_536_000 ||
@@ -167,6 +214,11 @@ async function exchange(
       502,
       "CONNECTION_TOKEN_INVALID",
     );
+  if (provider === "oblien" && (typeof result.vm_id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(result.vm_id) ||
+    typeof result.scope !== "string" || !["vm.read", "vm.runtime"].every(scope => result.scope!.split(" ").includes(scope)))) {
+    await revokeOblienConnection(result.refresh_token!, publicClientId);
+    throw new AppError("Authorize VM read and runtime access before connecting this VM.", 403, "SERVER_RUNTIME_CONSENT_REQUIRED");
+  }
   return result;
 }
 
@@ -177,6 +229,7 @@ function tokenSecrets(
   return {
     ...previous,
     apiToken: token.access_token!,
+    ...(token.vm_id && { _vmPower: token.scope?.split(" ").includes("vm.power") ? "on" : "off" }),
     _authorization: "oauth",
     ...(typeof token.refresh_token === "string" ? { _refreshToken: token.refresh_token } : {}),
     ...(typeof token.expires_in === "number" && token.expires_in > 0
@@ -220,16 +273,46 @@ export async function completeConnectionAuthorization(
       ...(state.provider !== "vercel"
         ? { grant_type: "authorization_code", code_verifier: state.verifier }
         : {}),
-    });
+    }, state.publicClientId);
     const publicFields: Record<string, string> = { authorization: "oauth" };
     if (state.provider === "railway") publicFields.tokenType = "oauth";
     if (state.provider === "vercel" && typeof token.team_id === "string")
       publicFields.teamId = token.team_id;
     const secrets = tokenSecrets(
       token,
-      state.provider === "gitlab" ? { _redirectUri: state.redirectUri } : {},
+      state.provider === "gitlab" ? { _redirectUri: state.redirectUri } : state.publicClientId ? { _oauthPublicClient: state.publicClientId } : {},
     );
-    if (state.provider === "gitlab") {
+    if (state.provider === "oblien") {
+      // The one-use code has already been spent. Keep the grant encrypted and
+      // unusable until the VM's identity and namespace have both been verified.
+      const refresh = secrets._refreshToken!;
+      let pending: Awaited<ReturnType<typeof repos.credential.create>> | undefined;
+      try {
+        pending = await repos.credential.create({
+          organizationId: ctx.organizationId, provider: "oblien", name: state.name, selector: null,
+          publicFields: { ...publicFields, vmId: token.vm_id! }, secretsEnc: writeCredentialSecrets(secrets),
+          status: "invalid", lastError: "VM verification is incomplete. Disconnect and authorize again.",
+        });
+        const { Oblien } = await import("@repo/adapters");
+        const client = new Oblien({ token: secrets.apiToken, baseUrl: "https://api.oblien.com/v2" });
+        const vm = await client.vm(token.vm_id!).get();
+        if (vm.id !== token.vm_id) throw new ConflictError("The authorized VM changed. Connect again.");
+        const saved = await repos.credential.update(ctx.organizationId, pending.id, {
+          publicFields: { ...publicFields, vmId: vm.id, vmName: vm.name || vm.id, namespace: vm.namespace ?? "" },
+          status: "active", lastError: null, lastVerifiedAt: new Date(),
+        });
+        if (!saved) throw new ConflictError("The connection was removed during authorization.");
+        return sanitizeCredential(saved);
+      } catch (error) {
+        try {
+          await revokeOblienConnection(refresh, state.publicClientId);
+        } catch {
+          throw new AppError("VM verification failed and Oblien could not confirm revocation. Revoke the grant in Oblien Connected applications.", 502, "CONNECTION_REVOCATION_PENDING");
+        }
+        if (pending) await repos.credential.remove(ctx.organizationId, pending.id);
+        throw error;
+      }
+    } else if (state.provider === "gitlab") {
       const { verifyGitLabToken } = await import("../gitlab/client");
       await verifyGitLabToken(secrets.apiToken);
     } else {
@@ -279,20 +362,29 @@ export async function getConnectionAccess<P extends ConnectionOAuthProvider>(
           409,
           "CONNECTION_RECONNECT_REQUIRED",
         );
-      secrets = tokenSecrets(
-        await exchange(row.provider, {
+      const next = await exchange(row.provider, {
           grant_type: "refresh_token",
           refresh_token: secrets._refreshToken,
           ...(row.provider === "gitlab" && { redirect_uri: secrets._redirectUri }),
-        }),
-        secrets,
-      );
+        }, secrets._oauthPublicClient);
+      if (row.provider === "oblien" && next.vm_id !== row.publicFields.vmId)
+        throw new ConflictError("The authorized VM changed. Reconnect this server.");
+      secrets = tokenSecrets(next, secrets);
       const updated = await repos.credential.update(organizationId, row.id, {
         secretsEnc: writeCredentialSecrets(secrets),
       });
       if (!updated) throw new NotFoundError("Connection", connectionId);
     }
     return { provider: row.provider, publicFields: row.publicFields, secrets };
+  });
+}
+
+export async function revokeOblienConnection(token: string, publicClientId?: string) {
+  const app = publicClientId ? { clientId: publicClientId, clientSecret: undefined } : application("oblien");
+  if (!app) throw new AppError("Configure the registered Oblien application to disconnect this grant.", 503, "CONNECTION_OAUTH_UNAVAILABLE");
+  await providerJson(new URL("https://api.oblien.com/v2/oauth/revoke"), {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token, token_type_hint: "refresh_token", client_id: app.clientId, ...(app.clientSecret && { client_secret: app.clientSecret }) }).toString(),
   });
 }
 

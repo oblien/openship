@@ -1,3 +1,4 @@
+import { cloudCredentialSetup } from "./cloud-account";
 import { canLinkGlab, connectGlab } from "../gitlab/cli";
 import { CREDENTIAL_PROVIDERS, supportsConnectionOAuth } from "@repo/core";
 import type { CredentialDependencies } from "../../../credentials";
@@ -19,7 +20,7 @@ export const credentialDependencies: CredentialDependencies = {
     async listProviders(ctx) {
       const hostCli = await canLinkGlab(ctx);
       return CREDENTIAL_PROVIDERS.filter((provider) => hasVerifier(provider.id)).map((provider) => ({
-        ...provider,
+        ...cloudCredentialSetup(provider, ctx.organizationId),
         ...(supportsConnectionOAuth(provider.id) && {
           authorization: {
             available: connectionAuthorizationAvailable(provider.id),

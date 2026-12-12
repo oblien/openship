@@ -1,4 +1,5 @@
 "use client";
+import { SkeletonList } from "@/components/ui/Skeleton";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { useCallback, useEffect, useId, useState } from "react";
 import type { IngressConnectInput } from "@repo/contracts";
@@ -262,10 +263,7 @@ export function IngressConnectForm({
                   </Button>
                 </p>
               ) : discovery.loading ? (
-                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Icon name="spinner" className="size-4 animate-spin" />
-                  {copy.loading}
-                </p>
+                <SkeletonList label={copy.loading} count={2} />
               ) : (
                 accountId && (
                   <>

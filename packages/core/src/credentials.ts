@@ -28,15 +28,20 @@
  * the settings page.
  */
 
-import { normalizeGitInstanceUrl, gitProviderDefinition } from "./git-providers";
+import { CLOUD_ACCOUNTS, CLOUD_ACCOUNT_DNS_GRANT } from "./cloud-accounts";
+import { COMPUTE_PROVIDERS } from "./compute-destinations";
 import { normalizeRegistryHost } from "./image-ref";
 
 /** What a credential is FOR. Consumers ask by capability, never by provider id. */
-export type CredentialCapability = "image-pull" | "dns" | "migration" | "git";
+export const CREDENTIAL_CAPABILITIES = ["image-pull", "dns", "migration", "git", "server", "secret-store"] as const;
+export type CredentialCapability = (typeof CREDENTIAL_CAPABILITIES)[number];
 
-export const CONNECTION_OAUTH_PROVIDERS = ["railway", "vercel", "gitlab"] as const;
+export const CONNECTION_OAUTH_PROVIDERS = ["railway", "vercel", "gitlab", "oblien"] as const;
 export type ConnectionOAuthProvider = (typeof CONNECTION_OAUTH_PROVIDERS)[number];
 export const CONNECTION_OAUTH_TTL_SECONDS = 600;
+
+export const connectionAuthorizationLifetime = (provider: ConnectionOAuthProvider) =>
+  provider === "oblien" ? 3600 : CONNECTION_OAUTH_TTL_SECONDS;
 
 export function supportsConnectionOAuth(provider: string): provider is ConnectionOAuthProvider {
   return CONNECTION_OAUTH_PROVIDERS.some((id) => id === provider);
@@ -49,6 +54,9 @@ export interface CredentialField {
   readonly key: string;
   readonly label: string;
   readonly type: CredentialFieldType;
+  readonly permission?: boolean;
+  /** Value selected for this permission when connecting with full OpenShip access. */
+  readonly fullAccessValue?: string;
   /** Input appearance only; secret fields still use encrypted storage. */
   readonly inputType?: "text" | "password";
   readonly required?: boolean;
@@ -79,6 +87,18 @@ export interface CredentialProvider {
   readonly id: string;
   readonly label: string;
   readonly capability: CredentialCapability;
+  /** Additional services enabled by an explicit public account setting. */
+  readonly optionalCapabilities?: readonly {
+    readonly capability: CredentialCapability;
+    readonly field: string;
+    readonly value: string;
+  }[];
+  /** Groups related credentials in Settings without changing their grants. */
+  readonly integration?: {
+    readonly id: string;
+    readonly section: "cloud" | "other";
+    readonly label?: string;
+  };
   /**
    * Devicon SLUG for the brand logo — not a URL.
    *
@@ -92,6 +112,8 @@ export interface CredentialProvider {
   readonly fields: readonly CredentialField[];
   /** One sentence in the picker: what holding this lets Openship do. */
   readonly summary: string;
+  /** Public trust parameters for setup in this organization’s AWS account. */
+  readonly awsTrust?: { readonly externalId: string; readonly principalArn?: string };
   /** Connection methods available to this caller on this controller. */
   readonly authorization?: { readonly available: boolean; readonly hostCli?: boolean };
 }
@@ -103,46 +125,126 @@ export interface CredentialProvider {
  * union of the real ids instead of widening to `string` — a typo in a consumer is then a
  * compile error too.
  */
+const managedDnsField = (service: string) => ({ key: CLOUD_ACCOUNT_DNS_GRANT.field, label: `DNS (${service})`, type: "select", permission: true, fullAccessValue: CLOUD_ACCOUNT_DNS_GRANT.value,
+  options: [{ value: "off", label: "Configure separately" }, { value: CLOUD_ACCOUNT_DNS_GRANT.value, label: "Manage records in this account" }] } as const);
+
+/** Without an account this describes the catalog. With one it respects the optional DNS grant. */
+export function credentialSupportsCapability(
+  provider: CredentialProvider,
+  capability: CredentialCapability,
+  publicFields?: Readonly<Record<string, string>>,
+) {
+  return provider.capability === capability || !!provider.optionalCapabilities?.some(
+    (grant) => grant.capability === capability &&
+      (publicFields === undefined || publicFields[grant.field] === grant.value),
+  );
+}
+
+function administratorAccess(label: string, help: string) {
+  return {
+    key: "administratorAccess",
+    label,
+    help,
+    type: "select",
+    permission: true,
+    fullAccessValue: "on",
+    options: [
+      { value: "off", label: "Limited access" },
+      { value: "on", label },
+    ],
+  } as const;
+}
+
+const providerBillingField = { key: "readBilling", label: "Provider billing", type: "select", permission: true, fullAccessValue: "on",
+  help: "Allow workspace administrators to import provider charges for this account. Billing access must also be granted by the provider.",
+  options: [{ value: "off", label: "Off" }, { value: "on", label: "Allow billing imports" }] } as const;
+
+const vaultOrigin = { label: "HTTPS origin", required: true, placeholder: "https://vault.example.com" };
+const vaultGrants = { key: "grants", label: "Allowed project environments", type: "text",
+  help: "Grant access only to environments that may use this identity." } as const;
+
+const cloudflareIntegration = { id: "cloudflare", section: "cloud", label: "Cloudflare" } as const;
+
 export const CREDENTIAL_PROVIDERS = [
+  { id: "openbao", label: "OpenBao", icon: "openbao", capability: "secret-store", selector: vaultOrigin,
+    summary: "Read runtime secrets from an OpenBao KV v2 mount.",
+    fields: [
+      vaultGrants,
+      { key: "mount", label: "KV v2 mount", type: "text", required: true, placeholder: "secret" },
+      { key: "roleId", label: "AppRole role ID", type: "text", required: true },
+      { key: "secretId", label: "AppRole secret ID", type: "secret", required: true },
+    ] },
+  { id: "infisical", label: "Infisical", icon: "infisical", capability: "secret-store", selector: { ...vaultOrigin, placeholder: "https://us.infisical.com" },
+    summary: "Read runtime secrets through an Infisical machine identity.",
+    fields: [
+      vaultGrants,
+      { key: "project", label: "Infisical project ID", type: "text", required: true },
+      { key: "environment", label: "Infisical environment slug", type: "text", required: true },
+      { key: "clientId", label: "Machine identity client ID", type: "text", required: true },
+      { key: "clientSecret", label: "Machine identity client secret", type: "secret", required: true },
+    ] },
+  {
+    id: CLOUD_ACCOUNTS.aws.credential, label: CLOUD_ACCOUNTS.aws.label, integration: { id: "aws", section: "cloud" }, capability: "server", icon: "amazonwebservices", selector: null,
+    optionalCapabilities: [CLOUD_ACCOUNT_DNS_GRANT],
+    summary: "Connect an AWS account to manage its services from OpenShip.",
+    fields: [
+      administratorAccess("AWS administrator access", "Grant the workspace role access to all AWS services, including services OpenShip does not manage yet."),
+      managedDnsField("Route 53"), { ...providerBillingField, help: "Read spend and invoice summaries for this AWS account." },
+      { key: "roleArn", label: "Deployment role ARN", type: "text", required: true, placeholder: "arn:aws:iam::123456789012:role/OpenShipDeployment" },
+      { key: "defaultRegion", label: "Default region", type: "text", placeholder: COMPUTE_PROVIDERS.aws.region, help: "OpenShip starts server setup in this region." },
+      { key: "accessKeyId", label: "Source access key ID", type: "secret", help: "Leave both keys empty to use the controller’s AWS identity." },
+      { key: "secretAccessKey", label: "Source secret access key", type: "secret" },
+      { key: "sessionToken", label: "Source session token", type: "secret" },
+    ],
+  },
+  {
+    id: CLOUD_ACCOUNTS.gcp.credential, label: CLOUD_ACCOUNTS.gcp.label, integration: { id: "gcp", section: "cloud" }, capability: "server", icon: "googlecloud", selector: null,
+    summary: "Create and manage Compute Engine servers in a Google Cloud project.",
+    fields: [
+      administratorAccess("Google Cloud project Owner", "Grant the service account Owner on the selected project, including permission to manage access. Turn off for Compute Admin."),
+      { key: "projectId", label: "Google Cloud project ID", type: "text", required: true, placeholder: "my-cloud-project" },
+      { key: "serviceAccountKey", label: "Service account JSON key", type: "secret", required: true,
+        help: "Paste the downloaded JSON key for a service account with the selected permissions on this project. Enable the Compute Engine API in the project." },
+    ],
+  },
+  {
+    id: CLOUD_ACCOUNTS.azure.credential, label: CLOUD_ACCOUNTS.azure.label, integration: { id: "azure", section: "cloud" }, capability: "server", icon: "azure", selector: null,
+    optionalCapabilities: [CLOUD_ACCOUNT_DNS_GRANT],
+    summary: "Provision virtual machines in an existing Azure resource group.",
+    fields: [
+      administratorAccess("Azure subscription Owner", "Grant the application Owner on the selected subscription, including permission to manage access. Turn off for Contributor on the selected resource group."),
+      managedDnsField("Azure DNS"), { ...providerBillingField, fullAccessValue: "subscription", help: "Choose the scope that this workspace may import. Subscription reports include charges outside the deployment resource group and subscription invoices.",
+        options: [{ value: "off", label: "Off" }, { value: "on", label: "Resource group spend" }, { value: "subscription", label: "Subscription spend and invoices" }] },
+      { key: "tenantId", label: "Directory (tenant) ID", type: "text", required: true },
+      { key: "subscriptionId", label: "Subscription ID", type: "text", required: true },
+      { key: "resourceGroup", label: "Resource group", type: "text", required: true },
+      { key: "clientId", label: "Application (client) ID", type: "text", required: true },
+      { key: "clientSecret", label: "Client secret", type: "secret", required: true },
+    ],
+  },
+  {
+    id: CLOUD_ACCOUNTS.cloudflare.credential, label: CLOUD_ACCOUNTS.cloudflare.label, integration: cloudflareIntegration, capability: "server", icon: "cloudflare", selector: null,
+    summary: "Publish Worker modules and static assets to your Cloudflare account.",
+    fields: [
+      { key: "accountId", label: "Account ID", type: "text", required: true },
+      { key: "apiToken", label: "Workers API token", type: "secret", required: true,
+        help: "Grant Workers Scripts Write on the account that owns the Worker and its custom domains." },
+      { ...providerBillingField, help: "Allow account billing history and invoice references. Grant Billing Read on the connected account." },
+    ],
+  },
+  { id: CLOUD_ACCOUNTS.oblien.credential, label: CLOUD_ACCOUNTS.oblien.label, integration: { id: "oblien", section: "cloud" }, capability: "server", icon: "server", selector: null, fields: [],
+    summary: "Connect a VM owned and billed by your Oblien account." },
   {
     id: "gitlab",
     label: "GitLab",
     capability: "git",
     icon: "gitlab",
-    summary: "Deploy repositories from GitLab, including projects in subgroups.",
-    selector: {
-      label: "GitLab URL",
-      placeholder: "https://gitlab.com",
-      help: "Leave blank for GitLab.com.",
-      required: false,
-    },
-    fields: [
-      {
-        key: "apiToken",
-        label: "Access token",
-        type: "secret",
-        required: true,
-        placeholder: "glpat-…",
-        help: "Use read_api and read_repository for browsing and cloning. Automatic deployments require api scope and permission to manage project webhooks.",
-      },
-    ],
-  },
-  {
-    id: "gitea",
-    label: "Gitea",
-    capability: "git",
-    icon: "gitea",
-    summary: "Deploy repositories from a Gitea instance.",
-    selector: { label: "Gitea URL", placeholder: "https://git.example.com", required: true },
-    fields: [
-      {
-        key: "apiToken",
-        label: "Access token",
-        type: "secret",
-        required: true,
-        help: "Use read:user and read:repository. Managing push webhooks requires write:repository and repository administrator access.",
-      },
-    ],
+    summary: "Deploy repositories from GitLab.com, including projects in subgroups.",
+    selector: null,
+    fields: [{
+      key: "apiToken", label: "Access token", type: "secret", required: true, placeholder: "glpat-…",
+      help: "Use read_api and read_repository for browsing and cloning. Automatic deployments require api scope and permission to manage project webhooks.",
+    }],
   },
   {
     id: "railway",
@@ -235,6 +337,7 @@ export const CREDENTIAL_PROVIDERS = [
   },
   {
     id: "cloudflare",
+    integration: cloudflareIntegration,
     label: "Cloudflare",
     capability: "dns",
     icon: "cloudflare",
@@ -256,6 +359,7 @@ export const CREDENTIAL_PROVIDERS = [
   },
   {
     id: "digitalocean",
+    integration: { id: "digitalocean", section: "cloud" },
     label: "DigitalOcean",
     capability: "dns",
     icon: "digitalocean",
@@ -370,13 +474,5 @@ export function normalizeCredentialSelector(
   if (!provider.selector) return null;
   const trimmed = (raw ?? "").trim();
   if (!trimmed) return null;
-  if (provider.capability === "git") {
-    const origin = normalizeGitInstanceUrl(trimmed);
-    // Keep malformed input distinct from the default host. Verification rejects it.
-    if (!origin) return trimmed;
-    return !provider.selector.required && origin === gitProviderDefinition(provider.id)?.webBaseUrl
-      ? null
-      : origin;
-  }
   return provider.id === "docker-registry" ? normalizeRegistryHost(trimmed) : trimmed.toLowerCase();
 }

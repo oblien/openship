@@ -11,7 +11,7 @@
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { ConflictError, ENV_MASK, NotFoundError, safeErrorMessage } from "@repo/core";
+import { cloudAccountDnsEnabled, computeProviderForCredential, ConflictError, ENV_MASK, NotFoundError, safeErrorMessage } from "@repo/core";
 import { repos, type DnsCredential } from "@repo/db";
 import { encryptSecretField, decryptSecretField } from "../../lib/credential-encryption";
 import { listDnsProviders, resolveDnsProvider } from "./registry";
@@ -22,6 +22,7 @@ import {
   DnsProviderNotReadyError,
   isOpenshipManaged,
   selectDnsRecord,
+  type DnsProviderCredentials,
   type DnsProvider,
   type DnsProviderName,
   type DnsRecordInput,
@@ -87,10 +88,14 @@ function isDnsProvider(provider: string): boolean {
   return (listDnsProviders() as string[]).includes(provider);
 }
 
+function isDnsConnection(row: { provider: string; publicFields: Record<string, string> }) {
+  return isDnsProvider(row.provider) && (!computeProviderForCredential(row.provider) || cloudAccountDnsEnabled(row.publicFields));
+}
+
 export async function listCredentials(organizationId: string): Promise<SanitizedDnsCredential[]> {
   const rows = await credentialService.listCredentials(organizationId);
   return rows
-    .filter((r) => isDnsProvider(r.provider))
+    .filter(isDnsConnection)
     .map((r) => asDnsCredential(organizationId, r));
 }
 
@@ -99,7 +104,7 @@ export async function getCredential(
   id: string,
 ): Promise<SanitizedDnsCredential | null> {
   const row = await credentialService.getCredential(organizationId, id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/dns/dns-credential.service"); return null; });
-  if (!row || !isDnsProvider(row.provider)) return null;
+  if (!row || !isDnsConnection(row)) return null;
   return asDnsCredential(organizationId, row);
 }
 
@@ -122,7 +127,11 @@ export async function addCredential(
 
 export async function removeCredential(organizationId: string, id: string): Promise<void> {
   const existing = await credentialService.getCredential(organizationId, id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/dns/dns-credential.service"); return null; });
-  if (!existing || !isDnsProvider(existing.provider)) throw new NotFoundError("DNS credential", id);
+  if (!existing || !isDnsConnection(existing)) throw new NotFoundError("DNS credential", id);
+  if (computeProviderForCredential(existing.provider)) {
+    await credentialService.updateCredential(organizationId, id, { values: { manageDns: "off" } });
+    return;
+  }
   await credentialService.deleteCredential(organizationId, id);
 }
 
@@ -132,7 +141,7 @@ export interface MatchedDnsManager {
   credentialId: string;
   provider: DnsProvider;
   zone: DnsZone;
-  credentials: { apiToken: string };
+  credentials: DnsProviderCredentials;
 }
 
 /**
@@ -189,6 +198,8 @@ export async function resolveDnsManager(
   let unavailable: string | null = null;
 
   for (const cred of credentials) {
+    const cloud = computeProviderForCredential(cred.providerName);
+    if (cloud && !cloudAccountDnsEnabled(cred.publicFields)) continue;
     if (!cred.readable) {
       // Almost always a rotated BETTER_AUTH_SECRET, or a cross-instance restore that
       // blanked the envelope. Same operator action as a revoked token: re-paste it. Kept
@@ -201,7 +212,7 @@ export async function resolveDnsManager(
       continue;
     }
     const apiToken = cred.secrets.apiToken?.trim();
-    if (!apiToken) {
+    if (!apiToken && !cloud) {
       // A row without a token can only be re-entered; never send an empty bearer.
       unauthorized ??= {
         credentialId: cred.id,
@@ -213,13 +224,20 @@ export async function resolveDnsManager(
 
     try {
       const provider = resolveDnsProvider(cred.providerName);
-      const zone = await provider.findZone({ apiToken }, hostname);
+      let access: DnsProviderCredentials;
+      if (cloud) {
+        const { cloudAccount } = await import("../credentials/cloud-account");
+        const account = cloudAccount(cloud, organizationId, cred.publicFields, cred.secrets);
+        if (!account.dns) continue;
+        access = { cloudDns: { ...account.dns(), organizationId } };
+      } else access = { apiToken };
+      const zone = await provider.findZone(access, hostname);
       // Writes require an active zone. Cleanup also needs access to owned records
       // left in a zone after the operator moved their nameservers elsewhere.
       if (zone && (zone.status === "active" || options.allowInactiveZone)) {
         return {
           status: "matched",
-          manager: { credentialId: cred.id, provider, zone, credentials: { apiToken } },
+          manager: { credentialId: cred.id, provider, zone, credentials: access },
         };
       }
     } catch (err) {
@@ -325,7 +343,7 @@ export interface DnsPlanResult {
  */
 async function classifyRecord(
   provider: DnsProvider,
-  credentials: { apiToken: string },
+  credentials: DnsProviderCredentials,
   zone: DnsZone,
   desired: DnsRecordInput,
 ): Promise<{ action: RecordPlanAction; current?: string }> {
@@ -509,14 +527,16 @@ export async function provisionRecords(
 }
 
 /**
- * Release a route and its verification TXT. Mail records may use the same
- * hostname and ownership marker. Single-domain removal still owns its row,
- * while project teardown expects the row to have been deleted (null).
+ * Delete the records Openship created for `names`, and only those.
+ *
+ * Ownership is read off the provider-side comment marker. Name matching alone is
+ * not enough: for an apex domain these names ARE the zone apex, where the
+ * operator's MX, SPF TXT and CAA also live.
  */
 export async function releaseRecords(
   organizationId: string,
   hostname: string,
-  expectedDomainId: string | null,
+  names: string[],
 ): Promise<{ deleted: number; reason?: string }> {
   const lookup = await resolveDnsManager(organizationId, hostname, { allowInactiveZone: true });
   if (lookup.status === "unauthorized") {
@@ -532,16 +552,10 @@ export async function releaseRecords(
   const { provider, zone, credentials } = lookup.manager;
   let deleted = 0;
 
-  const host = hostname.toLowerCase();
-  for (const name of [host, `_openship-challenge.${host}`]) {
+  for (const name of new Set(names)) {
     try {
       const found = await provider.listRecords(credentials, zone.id, { name });
-      for (const record of found) {
-        if (!isOpenshipManaged(record) || record.name.toLowerCase() !== name) continue;
-        if (name === host ? !["A", "AAAA", "CNAME"].includes(record.type) : record.type !== "TXT") continue;
-        // A new project may already have claimed this name during provider I/O.
-        const domain = await repos.domain.findByHostname(host);
-        if ((domain?.id ?? null) !== expectedDomainId) return { deleted };
+      for (const record of found.filter(isOpenshipManaged)) {
         await provider.deleteRecord(credentials, zone.id, record.id);
         deleted++;
       }

@@ -24,7 +24,7 @@
 import { AppError } from "@repo/core";
 import { dnsTxtValue } from "../../lib/dns-txt";
 
-export type DnsProviderName = "cloudflare" | "digitalocean";
+export type DnsProviderName = "cloudflare" | "digitalocean" | "aws-compute" | "azure-compute";
 
 export type DnsRecordType = "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "NS" | "SRV";
 
@@ -72,6 +72,7 @@ export interface DnsRecord {
 }
 
 export interface DnsZone {
+  accountId?: string;
   /** Provider-assigned zone ID. */
   id: string;
   /** Apex zone name (e.g. "example.com"). */
@@ -83,9 +84,14 @@ export interface DnsZone {
 
 export interface DnsProviderCredentials {
   /** Decrypted API token. */
-  apiToken: string;
+  apiToken?: string;
+  cloudDns?: import("@repo/adapters/compute").CloudDnsClient & { organizationId: string };
   /** Optional provider account ID. */
   accountId?: string;
+}
+
+export function dnsApiToken(credentials: DnsProviderCredentials): string {
+  return credentials.apiToken ?? "";
 }
 
 /** Operator-facing description of a provider, surfaced by GET /dns/providers. */
@@ -105,6 +111,10 @@ export interface DnsProvider {
    * TXT records converge and legacy unquoted records can be repaired. */
   formatContent?(type: DnsRecordType, content: string): string;
   readonly name: DnsProviderName;
+  readonly supportsApexCname?: boolean;
+  readonly supportsProxiedCname?: boolean;
+  dnsUrl?(zone: DnsZone): string | undefined;
+  rulesUrl?(zone: DnsZone, record: DnsRecord): string | undefined;
 
   /** Rendered by the dashboard's provider picker. Lives on the provider so a new
    *  provider cannot be added without also describing itself. */
@@ -144,6 +154,9 @@ export interface DnsProvider {
     zoneId: string,
     input: DnsRecordInput,
   ): Promise<DnsRecord>;
+
+  /** Create without replacing any existing record, including concurrent external edits. */
+  createRecord?(credentials: DnsProviderCredentials, zoneId: string, input: DnsRecordInput): Promise<DnsRecord>;
 
   /** Delete a record by ID. Idempotent — an already-gone record is a success. */
   deleteRecord(
