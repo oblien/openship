@@ -980,6 +980,13 @@
       "servesPathHint": "发送到此域名的请求将从构建产物中的该路径提供服务。",
       "servesPathRedeploy": "新路径将在下次部署时生效。",
       "externalIngress": "外部 ingress 与 TLS",
+      "operatorOrigin": "自行管理回源路由",
+      "operatorOriginHint": "OpenShip 会保留现有代理配置。您需要自行维护指向服务的路由。",
+      "operatorOriginSaved": "现在由您管理 {hostname} 的回源路由。",
+      "openshipOriginSaved": "此路由将由 OpenShip 管理。选择「重试路由」即可立即应用。",
+      "operatorRoutes": "您管理的回源路由",
+      "openshipRoutes": "其他回源路由由 OpenShip 管理。",
+      "openshipRoute": "回源路由由 OpenShip 管理",
       "externalIngressDesc": "TLS 在您的反向代理（Cloudflare Tunnel、Nginx Proxy Manager 或负载均衡器）处终止。域名无需指向此服务器，OpenShip 也不会颁发证书。",
       "noWww": "该域名已存在于此项目中。"
     },
