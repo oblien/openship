@@ -149,6 +149,16 @@ details[open] > .disclosure-summary > .disclosure-chevron {
     background-color: var(--th-bg-page);
     color: var(--th-text-body);
   }
+  /* Match native menus to the selected dashboard palette, including when the OS
+   * uses a different appearance. Some browsers paint options independently. */
+  :root select { color-scheme: light; }
+  [data-theme="dim"] select,
+  [data-theme="dark"] select { color-scheme: dark; }
+  select option,
+  select optgroup {
+    background-color: var(--th-bg-card);
+    color: var(--th-text-heading);
+  }
 }
 
 ::-webkit-scrollbar {
