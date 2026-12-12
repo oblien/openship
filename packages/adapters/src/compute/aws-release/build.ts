@@ -202,6 +202,7 @@ export async function buildRelease(
       }
     }, signal);
     if (!legacy && cachePrefix) await saveJobCache(s3, bucket, cachePrefix, workspace, AbortSignal.any([signal, AbortSignal.timeout(30_000)])).catch(() => {
+      diagnostics.warn("aws-release", "Could not persist the build cache.");
       signal.throwIfAborted();
       progress("Build completed without saving a shared cache snapshot");
     });

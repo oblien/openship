@@ -97,7 +97,7 @@ export function RoutingCustomDomain({
         else if (autoConfigure) clearUnavailableSelection();
       })
       .catch(() => {
-        /* The selected credential can be retried from its provider card. */
+        // diagnostics-ignore: Keep the saved selection on a transient read failure so the user can retry.
       });
     return () => {
       current = false;

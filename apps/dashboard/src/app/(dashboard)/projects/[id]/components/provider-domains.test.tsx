@@ -195,6 +195,27 @@ it("refreshes project links after creating the first traffic record from Domains
   expect(box.querySelector('a[aria-label="Visit"]')?.getAttribute("href")).toBe("https://" + hostname);
 });
 
+it("acknowledges one retry immediately and polls even if the first read fails", async () => {
+  vi.useFakeTimers();
+  const host = "retry.example.org";
+  const failed = { ...site, verification: { hostnames: [host], phase: "failed" } };
+  api.getHostingDomains.mockResolvedValueOnce(failed)
+    .mockRejectedValueOnce(new Error("temporary outage"))
+    .mockResolvedValue({ ...site, aliases: [host], primaryHostname: host });
+  api.retryHostingDomainVerification.mockResolvedValue({ queued: true, phase: "certificate" });
+  await act(async () => root.render(<DomainSettings />));
+  const button = [...box.querySelectorAll("button")].find(b => b.textContent?.includes("Retry routing"))!;
+  const initialRead = api.getHostingDomains.mock.calls[0][1];
+  await act(async () => { button.click(); button.click(); });
+  expect(api.retryHostingDomainVerification).toHaveBeenCalledTimes(1);
+  expect(initialRead.aborted).toBe(true);
+  expect(box.textContent).not.toContain("Retry routing");
+  expect(box.textContent).toContain("temporary outage");
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+  expect(box.textContent).not.toContain("temporary outage");
+  expect(box.querySelector(`a[href="https://${host}"]`)).not.toBeNull();
+});
+
 it("retries verification, survives a transient read error and refreshes the primary link once", async () => {
   vi.useFakeTimers();
   const host = "new.example.org";

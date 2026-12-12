@@ -451,6 +451,8 @@
       "building": "Derleniyor"
     },
     "detailsTitle": "Dağıtım Detayları",
+    "viewResources": "Kaynakları görüntüle",
+    "awsResources": "AWS kaynakları",
     "detailStatus": "Durum",
     "detailInstance": "Kurulum",
     "detailBuild": "Derleme",

@@ -45,6 +45,8 @@
     "updateAvailable": "Обновить"
   },
   "hosting": {
+    "aws": "Под управлением AWS",
+    "cluster": "Кластер серверов",
     "cloud": "Облако",
     "server": "Сервер",
     "local": "Локально"

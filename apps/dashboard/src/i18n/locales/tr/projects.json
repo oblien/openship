@@ -45,6 +45,8 @@
     "updateAvailable": "Güncelle"
   },
   "hosting": {
+    "aws": "AWS yönetiminde",
+    "cluster": "Sunucu kümesi",
     "cloud": "Bulut",
     "server": "Sunucu",
     "local": "Yerel"

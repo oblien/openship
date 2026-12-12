@@ -451,6 +451,8 @@
       "building": "Сборка"
     },
     "detailsTitle": "Сведения о деплое",
+    "viewResources": "Посмотреть ресурсы",
+    "awsResources": "Ресурсы AWS",
     "detailStatus": "Статус",
     "detailInstance": "Инстанс",
     "detailBuild": "Сборка",

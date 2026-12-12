@@ -1,3 +1,4 @@
+import { diagnostics } from "@repo/core/diagnostics";
 import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import {
   AppError,
@@ -236,6 +237,7 @@ export async function configureReleaseDomains(
           log(`Custom domain attached: ${route.hostname}. Check its DNS record in Domains & Routes.`);
         }
       } catch (error) {
+        diagnostics.warn("project-routing", "A domain could not complete DNS cutover.");
         failedHostnames.push(route.hostname);
         failures.push(`${route.hostname}: ${safeErrorMessage(error)}`);
       }
@@ -367,21 +369,23 @@ export const hostingDomainOperations: ResourceServices<Operations> = {
   },
   retryHostingDomainVerification(ctx, id, { hostname }) {
     return withProjectRuntimeLock(id, async () => {
-      const { active, urls, adapter } = await liveDomainContext(ctx, id);
-      const setup = (active?.meta as DeploymentConfigSnapshot | null)?.awsPublication?.domainSetup;
+      const { active, urls, adapter, project, setup } = await liveDomainContext(ctx, id);
+      if (project.disabledAt || project.lifecycleOperation)
+        throw new AppError("Finish the current project operation before retrying a domain.", 409);
       if (!active || !urls || !setup || !setup.routes.some(route => route.hostname === hostname))
         throw new AppError("The domain verification has changed. Refresh the domain list.", 409, "HOSTING_DOMAIN_CHANGED");
       if (setup.routes.some(route => route.dnsCredentialId)) await requireRoutingDnsAccess(ctx);
+      const phase = setup.phase === "failed" ? (setup.access ? "edge" : "certificate") : setup.phase;
       if (setup.phase === "failed") {
         const access = setup.access && { ...setup.access, revision: (await adapter()).revision };
         if (!await repos.deployment.updateHostingDomainSetup(active.id, id, ctx.organizationId, urls.providerUrl, {
-          phase: access ? "edge" : "certificate", access, routes: setup.routes, preservePrimary: setup.preservePrimary,
+          phase, access, routes: setup.routes, preservePrimary: setup.preservePrimary, removeDefaultAfter: setup.removeDefaultAfter,
         })) throw new AppError("The active release changed. Refresh and try again.", 409);
       }
       const { startHostingDomainVerification } = await import("./hosting-domain-verification");
       startHostingDomainVerification(id, active.id);
       record(ctx, id, hostname, "hostingDomain.retryVerification");
-      return { queued: true };
+      return { queued: true, phase };
     });
   },
   attachHostingDomain(ctx, id, input) {

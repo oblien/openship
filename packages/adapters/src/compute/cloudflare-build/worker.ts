@@ -147,7 +147,10 @@ export async function createWorker(
       // Input travels on stdin, never in Docker metadata, environment or argv.
       // Bind completion first so even immediate cancellation is observed.
       let streamError: Error | undefined;
-      stdout.on("error", (error) => stream.destroy(error));
+      stdout.on("error", (error) => {
+        // diagnostics-ignore: Forward the output failure to the stream consumer.
+        stream.destroy(error);
+      });
       demuxDockerStream(stream, stdout, stderr, (error) => {
         streamError = error;
         stream.destroy(error);

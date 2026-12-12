@@ -3,7 +3,7 @@
 import { projectEnvironmentHref } from "@/context/project-environments";
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { projectTabLink } from "@/hooks/useProjectTabNavigation";
 import { Icon } from "@repo/ui/icons";
 import { awsComposeRoutes, changedAwsRoutes, type AwsComposeOptions } from "@repo/core";
 import type { DeliveryTopology } from "@repo/contracts";
@@ -69,16 +69,16 @@ export function AwsComposeServices({ plan, region }: StackProps) {
       {pendingRoutes.size > 0 && (
         <p className="py-2 text-sm text-muted-foreground">
           Saved routes differ from live traffic.{" "}
-          <Link href={projectEnvironmentHref(id, "domains")} className="underline">
+          <Link {...projectTabLink(id, projectEnvironmentHref(id, "domains"))} className="underline">
             Compare with live routes
           </Link>
         </p>
       )}
       <AwsComposeSummary
         plan={plan}
-        serviceHref={(name) => {
+        serviceLink={(name) => {
           const row = rows.find((s) => s.name === name);
-          return row && projectEnvironmentHref(id, "services", row.id);
+          return row && projectTabLink(id, projectEnvironmentHref(id, "services", row.id));
         }}
         publishedUrl={
           projectData.activeDeploymentId && !pendingRoutes.size
@@ -135,7 +135,6 @@ function ServiceInspector({
   rows,
 }: StackProps & { service: Service; rows: Service[] }) {
   const { id, slug, projectData, setActiveTab } = useProjectSettings();
-  const router = useRouter();
   const { t } = useI18n();
   const choice = plan.services[service.name];
   const task = hasTaskEnvironment(choice);
@@ -177,8 +176,8 @@ function ServiceInspector({
           icon: <AwsComposeServiceIcon service={plan.services[row.name]} />,
         }))}
         busy={busy || dirty}
-        onBack={() => router.push(serviceHref())}
-        onSwitch={(next) => router.push(serviceHref(next, current))}
+        onBack={() => setActiveTab("services")}
+        onSwitch={(next) => setActiveTab("services", next, current)}
         actions={
           task &&
           !dirty &&
@@ -223,7 +222,7 @@ function ServiceInspector({
           )}
           <Link
             className="inline-flex items-center gap-2 py-4 text-sm font-medium hover:underline"
-            href={projectEnvironmentHref(id, "topology")}
+            {...projectTabLink(id, projectEnvironmentHref(id, "topology"))}
           >
             Inspect resources in Topology{" "}
             <Icon name="arrow-right" className="size-4 rtl:rotate-180" />
@@ -244,7 +243,7 @@ function ServiceInspector({
           </p>
           <div className="flex flex-wrap gap-2">
             <Button asChild size="sm">
-              <Link href={routing.href}>{routing.label}</Link>
+              <Link {...projectTabLink(id, routing.href)}>{routing.label}</Link>
             </Button>
           </div>
         </section>

@@ -593,7 +593,8 @@ it.each(["static", "nextjs", "express"] as const)("selects a Workers connection 
   expect(options.some(option => option.textContent === "other.com")).toBe(false);
   await act(async () => options.find(option => option.textContent === "example.com")!.click());
   await act(async () => container.querySelector<HTMLInputElement>('input[type="radio"][value="root"]')!.click());
-  expect(api.config.hostingRoutes).toMatchObject([{ hostname: "example.com", dnsCredentialId: undefined }]);
+  expect(api.config.hostingRoutes).toMatchObject([{ hostname: "example.com" }]);
+  expect(api.config.hostingRoutes![0].dnsCredentialId).toBeUndefined();
   expect(button(next)?.disabled).toBe(false);
   await click(next);
   await click(next);

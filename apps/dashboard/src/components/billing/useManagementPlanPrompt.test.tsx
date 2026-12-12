@@ -100,10 +100,10 @@ it("opens checkout on Add and preserves the form with one billing read", async (
   await click("Add server");
   expect(h.get).toHaveBeenCalledTimes(1);
   expect(form()).not.toBeNull();
-  expect(host.querySelector('a[href="/billing/manage"]')).toBeNull();
-  expect(host.textContent).toContain("OpenShip Manage");
-  expect(host.textContent).not.toContain("Need dedicated hardware?");
-  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  expect(document.querySelector('a[href="/billing/manage"]')).toBeNull();
+  expect(document.body.textContent).toContain("OpenShip Manage");
+  expect(document.body.textContent).not.toContain("Need dedicated hardware?");
+  const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
   h.purchase.mockImplementation(async () => {
     state.pendingCheckout = true;
     return { url: "https://checkout.stripe.com/inline" };
@@ -115,38 +115,38 @@ it("opens checkout on Add and preserves the form with one billing read", async (
     returnMode: "tab",
     idempotencyKey: expect.any(String),
   });
-  expect(open).toHaveBeenCalledWith("https://checkout.stripe.com/inline", "_blank", "noopener,noreferrer");
-  expect(host.querySelector('a[href="https://checkout.stripe.com/inline"]')?.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(openWindow).toHaveBeenCalledWith("https://checkout.stripe.com/inline", "_blank", "noopener,noreferrer");
+  expect(document.querySelector('a[href="https://checkout.stripe.com/inline"]')?.getAttribute("rel")).toBe("noopener noreferrer");
   await act(async () => { window.dispatchEvent(new Event("focus")); });
-  expect(form()).toBeNull();
+  expect(form()).not.toBeNull();
   Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 2 });
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(form()).not.toBeNull();
 });
 
 it("keeps an invalid provider link out of checkout and its fallback", async () => {
-  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
   h.purchase.mockResolvedValue({ url: "https://outside.example.test/private-session" });
-  await render();
+  await open();
   await click("Continue to checkout");
-  expect(open).not.toHaveBeenCalled();
-  expect(host.innerHTML).not.toContain("private-session");
-  expect(host.textContent).toContain(baseDictionary.billing.checkoutUnavailable.checkoutTitle);
-  expect(form()).toBeNull();
+  expect(openWindow).not.toHaveBeenCalled();
+  expect(document.body.innerHTML).not.toContain("private-session");
+  expect(document.body.textContent).toContain(baseDictionary.billing.checkoutUnavailable.checkoutTitle);
+  expect(form()).not.toBeNull();
 });
 
 it("selects Priority through the shared plan and submits its identity without granting access", async () => {
-  await render();
-  expect(host.querySelector<HTMLInputElement>('input[type="radio"][value="basic"]')?.checked).toBe(true);
-  expect(host.textContent).toContain("Email support");
-  expect(host.textContent).toContain("Priority support");
-  expect(host.textContent).toContain("$20");
-  await act(async () => host.querySelector<HTMLInputElement>('input[type="radio"][value="priority"]')!.click());
+  await open();
+  expect(document.querySelector<HTMLInputElement>('input[type="radio"][value="basic"]')?.checked).toBe(true);
+  expect(document.body.textContent).toContain("Email support");
+  expect(document.body.textContent).toContain("Priority support");
+  expect(document.body.textContent).toContain("$20");
+  await act(async () => document.querySelector<HTMLInputElement>('input[type="radio"][value="priority"]')!.click());
   vi.stubGlobal("desktop", { isDesktop: true });
   h.purchase.mockResolvedValue({ url: null, kind: "quote", monthlyCents: 2000, amountDueNow: 1500, quoteId: "priority-quote" });
   await click("Continue to checkout");
   expect(h.purchase).toHaveBeenCalledWith({ servers: 2, plan: "priority", returnMode: "desktop", idempotencyKey: expect.any(String) });
-  expect(form()).toBeNull();
+  expect(form()).not.toBeNull();
 });
 
 it.each([
@@ -169,7 +169,7 @@ it.each([
 
 it("resumes or cancels a saved checkout before offering another purchase", async () => {
   state.pendingCheckout = true;
-  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
   h.resumeCheckout.mockResolvedValue({ url: "https://checkout.stripe.com/saved" });
   h.cancelCheckout.mockImplementation(async () => {
     state.pendingCheckout = false;
@@ -178,7 +178,7 @@ it("resumes or cancels a saved checkout before offering another purchase", async
   await open();
   expect(document.body.textContent).not.toContain("Continue to checkout");
   await click("Resume checkout");
-  expect(open).toHaveBeenCalledWith("https://checkout.stripe.com/saved", "_blank", "noopener,noreferrer");
+  expect(openWindow).toHaveBeenCalledWith("https://checkout.stripe.com/saved", "_blank", "noopener,noreferrer");
   await click("Cancel checkout");
   expect(h.cancelCheckout).toHaveBeenCalledTimes(1);
   expect(button("Continue to checkout").disabled).toBe(false);
@@ -289,15 +289,15 @@ it.each(["user", "org", "cloud"] as const)(
           finish = resolve;
         }),
     );
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
-    await render();
+    const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
+    await open();
     await click("Continue to checkout");
     h[scope] = "another";
     await render();
     await act(async () => finish({ url: "https://checkout.stripe.com/previous" }));
-    expect(open).not.toHaveBeenCalled();
-    expect(button("Continue to checkout").disabled).toBe(false);
-    expect(form()).toBeNull();
+    expect(openWindow).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+    expect(form()).not.toBeNull();
   },
 );
 

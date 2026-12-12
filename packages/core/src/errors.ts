@@ -1,3 +1,4 @@
+import { redactAuthentication } from "./redact-authentication";
 import { redactUrlCredentials } from "./url-credentials";
 /**
  * Shared error classes used across the monorepo.
@@ -107,5 +108,5 @@ export function safeErrorMessage(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   // Drizzle includes SQL and parameter values in the message itself.
   if (/\bfailed query\s*:/i.test(message)) return "A database operation failed. Please retry.";
-  return redactUrlCredentials(message).slice(0, 2000);
+  return redactAuthentication(redactUrlCredentials(message).slice(0, 16_384)).slice(0, 2000);
 }

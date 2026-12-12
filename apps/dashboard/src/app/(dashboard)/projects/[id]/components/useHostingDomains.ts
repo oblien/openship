@@ -19,16 +19,20 @@ export function useHostingDomains(id: string, enabled: boolean) {
   const [addedHost, setAddedHost] = useState("");
   const refresh = useCallback(() => setRetry((n) => n + 1), []);
   const version = useRef(0);
+  const writing = useRef(false);
   const supersededRevision = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (!enabled) return;
     const generation = ++version.current;
     let timeout: ReturnType<typeof setTimeout>;
-    let retries = 0;
+    // A read started before a write must never be reused for its confirmation.
+    const controller = new AbortController();
+    let retries = retry ? 3 : 0;
     async function read() {
+      if (version.current !== generation) return;
       try {
-        const result = await projectsApi.getHostingDomains(id);
+        const result = await projectsApi.getHostingDomains(id, controller.signal);
         if (version.current !== generation) return;
         if (result.revision === supersededRevision.current) {
           retries = 3;
@@ -54,12 +58,14 @@ export function useHostingDomains(id: string, enabled: boolean) {
     void read();
     return () => {
       version.current++;
+      controller.abort();
       clearTimeout(timeout);
     };
   }, [id, enabled, retry, copy.error]);
 
   async function changeDomain(action: "attach" | "detach" | "primary" | "restore", name = hostname, revision = site?.revision) {
-    if (!site || !revision || saving) return;
+    if (!site || !revision || writing.current) return;
+    writing.current = true;
     setSaving(true);
     setFormError("");
     try {
@@ -88,19 +94,31 @@ export function useHostingDomains(id: string, enabled: boolean) {
         setRetry((n) => n + 1);
       }
     } finally {
+      writing.current = false;
       setSaving(false);
     }
   }
 
   async function retryVerification(hostname: string) {
-    if (saving) return;
+    if (writing.current) return;
+    writing.current = true;
     setSaving(true);
+    setError("");
     try {
-      await projectsApi.retryHostingDomainVerification(id, hostname);
-      setRetry(n => n + 1);
+      const { phase } = await projectsApi.retryHostingDomainVerification(id, hostname);
+      version.current++;
+      if (phase) {
+        setSite(current => {
+          const check = current?.verification;
+          if (!current || !check?.hostnames.includes(hostname)) return current;
+          return { ...current, verification: { ...check, phase, detail: undefined, events: undefined } };
+        });
+      }
+      refresh();
     } catch (err) {
       setError(getApiErrorMessage(err, copy.error));
     } finally {
+      writing.current = false;
       setSaving(false);
     }
   }

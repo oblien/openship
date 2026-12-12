@@ -1,3 +1,4 @@
+import { diagnostics } from "@repo/core/diagnostics";
 import { STACKS, type StackDefinition } from "@repo/core";
 import type { CloudFormationClient } from "@aws-sdk/client-cloudformation";
 import { GetWebFunctionEndpointCommand, GetWebFunctionRevisionCommand, type LambdaWebClient } from "@aws-sdk/client-lambda-web";
@@ -210,7 +211,10 @@ export async function publishRelease(
     // On a new site these resources have no live traffic and can provision concurrently.
     const cacheController = new AbortController();
     const firstCache = cached && !previousSite
-      ? prepareCache(AbortSignal.any([signal, cacheController.signal])).then(() => ({ ok: true as const }), error => ({ ok: false as const, error }))
+      ? prepareCache(AbortSignal.any([signal, cacheController.signal])).then(() => ({ ok: true as const }), error => {
+          // diagnostics-ignore: Cache preparation runs concurrently. Its caller handles the rejection after publishing.
+          return { ok: false as const, error };
+        })
       : undefined;
     progress("Publishing the Lambda revision");
     const publication = await publishWebFunction(
@@ -231,6 +235,7 @@ export async function publishRelease(
             await retireReleaseEndpoint(lambda, name, retire, signal);
             retire = undefined;
           } catch {
+            diagnostics.warn("aws-release", "Previous Lambda endpoint cleanup remains pending.");
             // Preserve the receipt if cleanup is temporarily unavailable.
           }
         }
@@ -269,6 +274,7 @@ export async function publishRelease(
                 await retireReleaseEndpoint(lambda, name, endpoint, signal);
               }
             } catch {
+              diagnostics.warn("aws-release", "Could not confirm candidate Lambda endpoint cleanup.");
               progress("Could not confirm cleanup of the candidate Lambda endpoint.");
             }
           }
@@ -293,6 +299,7 @@ export async function publishRelease(
               await restorePageCacheRelease(stacks, cacheReceipt, cleanup);
           }
         } catch {
+          diagnostics.warn("aws-release", "Could not confirm the serving cache generation.");
           progress("Could not confirm the serving cache generation. Lambda checks the generation before sharing HTML.");
         }
       }
@@ -303,6 +310,7 @@ export async function publishRelease(
     });
     if (retire) {
       await retireReleaseEndpoint(lambda, name, retire, signal).catch(() => {
+        diagnostics.warn("aws-release", "Deferring release endpoint cleanup until the next deployment.");
         progress(
           "The release is live. OpenShip will retry retiring the previous Lambda endpoint on the next deployment.",
         );

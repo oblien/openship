@@ -129,11 +129,11 @@ export function awsComposeServiceDescription(service: AwsComposeOverride) {
 export function AwsComposeSummary({
   plan,
   publishedUrl,
-  serviceHref,
+  serviceLink,
 }: {
   plan: AwsComposeOptions;
   publishedUrl?: string | null;
-  serviceHref?: (name: string) => string | undefined;
+  serviceLink?: (name: string) => React.ComponentProps<typeof Link> | undefined;
 }) {
   const routed = publicAwsServices(plan).length > 0;
   return (
@@ -150,14 +150,14 @@ export function AwsComposeSummary({
         </div>
       )}
       {Object.entries(plan.services).map(([name, service]) => {
-        const href = serviceHref?.(name);
+        const link = serviceLink?.(name);
         const sites = awsComposeSites(publishedUrl, service, name);
         return (
           <div
             key={name}
             className="relative flex flex-col gap-x-4 gap-y-1 py-3 @xl:flex-row @xl:items-center @xl:justify-between"
           >
-            {href && <Link href={href} aria-label={`Inspect ${name}`}
+            {link && <Link {...link} aria-label={`Inspect ${name}`}
               className="absolute inset-y-0 -inset-x-3 rounded-xl hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-ring" />}
             <div className="flex min-w-0 items-center gap-2.5">
               <AwsComposeServiceIcon service={service} />
@@ -168,7 +168,7 @@ export function AwsComposeSummary({
                 </div>
               </div>
             </div>
-            <div className={`min-w-0 ps-8.5 text-xs text-muted-foreground [overflow-wrap:anywhere] @xl:ps-0 ${href ? "pe-6" : ""}`}>
+            <div className={`min-w-0 ps-8.5 text-xs text-muted-foreground [overflow-wrap:anywhere] @xl:ps-0 ${link ? "pe-6" : ""}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <bdi>{awsComposeServiceDescription(service)}</bdi>
                 {service.efs && (
@@ -189,7 +189,7 @@ export function AwsComposeSummary({
                 </a>
               ))}
             </div>
-            {href && <Icon name="chevron-right" className="pointer-events-none absolute end-0 top-1/2 size-4 -translate-y-1/2 text-muted-foreground rtl:rotate-180" />}
+            {link && <Icon name="chevron-right" className="pointer-events-none absolute end-0 top-1/2 size-4 -translate-y-1/2 text-muted-foreground rtl:rotate-180" />}
           </div>
         );
       })}

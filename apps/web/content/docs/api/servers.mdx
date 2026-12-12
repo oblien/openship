@@ -799,11 +799,11 @@ shared storage before removing the cluster runtime.
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| List the server’s port-forward configurations. | `servers.listTunnels(id)` | `GET /api/system/servers/:id/tunnels`<br />`server:read` |
-| Create or update a port-forward configuration. | `servers.saveTunnel(id, input)` | `POST /api/system/servers/:id/tunnels`<br />`server:write` |
-| Start an authorized port forward. | `servers.startTunnel(id, input)` | `POST /api/system/servers/:id/tunnels/:tunnelId/start`<br />`server:write` |
-| Stop a port forward. | `servers.stopTunnel(id, input)` | `POST /api/system/servers/:id/tunnels/:tunnelId/stop`<br />`server:write` |
-| Remove a port-forward configuration. | `servers.removeTunnel(id, input)` | `DELETE /api/system/servers/:id/tunnels/:tunnelId`<br />`server:write` |
+| List the server’s port-forward configurations. | `servers.listTunnels(id)` | `GET /api/system/servers/:id/tunnels`<br />`server:read` · Self-hosted |
+| Create or update a port-forward configuration. | `servers.saveTunnel(id, input)` | `POST /api/system/servers/:id/tunnels`<br />`server:write` · Self-hosted |
+| Start an authorized port forward. | `servers.startTunnel(id, input)` | `POST /api/system/servers/:id/tunnels/:tunnelId/start`<br />`server:write` · Self-hosted |
+| Stop a port forward. | `servers.stopTunnel(id, input)` | `POST /api/system/servers/:id/tunnels/:tunnelId/stop`<br />`server:write` · Self-hosted |
+| Remove a port-forward configuration. | `servers.removeTunnel(id, input)` | `DELETE /api/system/servers/:id/tunnels/:tunnelId`<br />`server:write` · Self-hosted |
 | Read server error pages and the fallback for unmatched hosts or direct IP requests. | `servers.getEdgePages(id)` | `GET /api/system/servers/:id/edge-pages`<br />`server:read` |
 | Update default edge pages for this server; project and hostname overrides take precedence. | `servers.updateEdgePages(id, input)` | `PUT /api/system/servers/:id/edge-pages`<br />`server:admin` |
 | Read per-server request rate-limit configuration. | `servers.getRateLimit(id)` | `GET /api/system/servers/:id/rate-limit`<br />`server:read` |

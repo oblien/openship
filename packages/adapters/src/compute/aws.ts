@@ -392,7 +392,10 @@ export function awsMachineProvider(options: AwsAccountOptions): MachineProvider 
           // Events only refine progress. An unavailable event feed must not fail the stack.
           const events = await client
             .send(new DescribeStackEventsCommand({ StackName: stack.StackId }))
-            .catch(() => undefined);
+            .catch(() => {
+              // diagnostics-ignore: CloudFormation may deny optional events while allowing status reads.
+              return undefined;
+            });
           const machine = events?.StackEvents?.find(
             (event) => event.LogicalResourceId === "Machine",
           );

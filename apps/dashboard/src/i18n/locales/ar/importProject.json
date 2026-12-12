@@ -431,6 +431,8 @@
       "building": "قيد البناء"
     },
     "detailsTitle": "تفاصيل النشر",
+    "viewResources": "عرض الموارد",
+    "awsResources": "موارد AWS",
     "detailStatus": "الحالة",
     "detailInstance": "المثيل",
     "detailBuild": "البناء",

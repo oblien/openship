@@ -43,6 +43,7 @@ export async function withInitialSiteDomains<T>(
     domains.writeValidation,
     progress,
   ).catch((error) => {
+    // diagnostics-ignore: The domain callback owns certificate errors. Cancellation is expected on publish failure.
     if (!signal.aborted && !stop.signal.aborted) domains.onFailure(error);
     return undefined;
   }).finally(() => domains.measureCertificate?.(Math.round(performance.now() - started)));

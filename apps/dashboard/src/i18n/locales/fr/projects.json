@@ -45,6 +45,8 @@
     "updateAvailable": "Update"
   },
   "hosting": {
+    "aws": "Géré par AWS",
+    "cluster": "Cluster de serveurs",
     "cloud": "Cloud",
     "server": "Serveur",
     "local": "Local"

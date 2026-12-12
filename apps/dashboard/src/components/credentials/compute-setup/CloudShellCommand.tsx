@@ -18,6 +18,7 @@ export function useCloudShellCopy(command: string | undefined, disabled = false)
       setCopyState("copied");
       return true;
     } catch {
+      // diagnostics-ignore: Clipboard access is optional. The control switches to manual copy.
       setCopyState("failed");
       return false;
     }

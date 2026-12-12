@@ -115,6 +115,7 @@ async function readCosts(
     report.costAccess = "available";
     report.usageAccess = "available";
   } catch (error) {
+    // diagnostics-ignore: Return cost and usage permissions without logging the billing response.
     report.costAccess = failedAccess(error);
     report.usageAccess = report.costAccess;
     return report;
@@ -123,7 +124,7 @@ async function readCosts(
     try {
       return { ...report, ...(await breakdown()).result() };
     } catch (error) {
-      // Discard every detail page on failure. The monthly total still stands.
+      // diagnostics-ignore: A denied breakdown must not discard the visible monthly total.
       report.usageAccess = failedAccess(error);
     }
   }
@@ -245,6 +246,7 @@ export function awsBilling(options: AwsAccountOptions) {
           } while (token);
           report.invoiceAccess = "available";
         } catch (error) {
+          // diagnostics-ignore: Report missing invoice access separately from cost access.
           report.invoiceAccess = failedAccess(error);
           report.invoices = [];
         }
@@ -346,6 +348,7 @@ export function azureBilling(options: AzureAccountOptions, subscriptionWide: boo
         } while (next);
         report.invoiceAccess = "available";
       } catch (error) {
+        // diagnostics-ignore: Some accounts only support portal invoices. Return the classified access status.
         report.invoiceAccess =
           error instanceof AppError && error.statusCode === 400 ? "portal" : failedAccess(error);
         report.invoices = [];

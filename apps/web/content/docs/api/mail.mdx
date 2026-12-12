@@ -23,12 +23,12 @@ By default, replies go to the `from` address. To receive them, the domain’s MX
 curl https://api.openship.io/api/mail/send \
   -H "Authorization: Bearer $OPENSHIP_MAIL_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"from":"noreply@example.com","replyTo":["support@example.com"],"to":["reader@example.org"],"subject":"Welcome","text":"Your account is ready.","idempotencyKey":"welcome-user-123"}'
+  -d '{"from":"noreply@example.com","fromName":"Acme","replyTo":["support@example.com"],"to":["reader@example.org"],"subject":"Welcome","text":"Your account is ready.","idempotencyKey":"welcome-user-123"}'
 ```
 
 Supply `text`, `html`, or both. Each recipient in `to`, `cc` and `bcc` counts toward your sending allowance, with up to 50 recipients per request. Use a distinct `idempotencyKey` per message. Reuse the same key and payload when retrying. Changing the payload with the same key returns HTTP 409.
 
-Set `from` to the bare address and optionally set `fromName` to the name recipients should see. For example, `"from": "support@example.com", "fromName": "Alex from Support"` displays as `Alex from Support <support@example.com>`. The API and SDK accept a single-line Unicode name of up to 128 characters. Omit `fromName` to send with just the address. Permissions and sending limits use `from`. [Sender names in webmail](/docs/dashboard/emails#sender-names-in-webmail)
+The example sets the From header to `Acme <noreply@example.com>`. Keep the address in `from` and pass the display name separately in `fromName`. The API and SDK accept a single-line Unicode name of up to 128 characters. Omitting `fromName` sends just the address, even if the same mailbox has a name saved in Webmail. Permissions and sending limits use the address.
 
 HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":null}`. A queued receipt means OpenShip has accepted the submission for processing. Delivery can occur later.
 
@@ -108,6 +108,8 @@ If a send returns HTTP 429, check the selected plan's usage and any sender or do
 
 ### SDK example
 
+To reuse a default across messages, keep the sender in your app’s configuration and pass it to each send. You can override `fromName` for a particular message, such as `Acme Billing` for an invoice.
+
 ```ts
 import { OpenshipClient } from "openship/client";
 
@@ -116,8 +118,13 @@ const client = new OpenshipClient({
   token: process.env.OPENSHIP_MAIL_API_KEY,
 });
 
-await client.mail.send({
+const defaultSender = {
   from: "noreply@example.com",
+  fromName: "Acme",
+};
+
+await client.mail.send({
+  ...defaultSender,
   replyTo: ["support@example.com"],
   to: ["reader@example.org"],
   subject: "Welcome",

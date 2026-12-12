@@ -157,6 +157,7 @@ export function updateAwsComposeRoutes(
           primaryHostname: result.url && sharedPrimary ? sharedPrimary : null,
         });
       } catch (error) {
+        diagnostics.warn("project-routing", "The routing operation failed.");
         await repos.project.update(id, {
           lifecycleOperation: {
             kind: "routing",

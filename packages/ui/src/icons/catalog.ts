@@ -56,6 +56,7 @@ export const outlineModern = {
   "cloud": mask("cloud-18-1689139238.png", [2.0625, 4.6875, 18.9375, 14.625]),
   "cloud-off": mask("cloud block-101-1658236830.png", [2.25, 3.1875, 19.5, 17.625]),
   "cloud-upload": mask("cloud upload-128-1658236831.png", [2.25, 3.75, 19.5, 16.5]),
+  "clouds": mask("clouds-49-1689139238.png", [2.0625, 3.1875, 18.9375, 17.625]),
   "cluster": mask("sitemap-166-1681196175.png", [2.625, 2.625, 18.75, 18.0]),
   "code": mask("code-21-1658431404.png", [2.0625, 5.25, 19.875, 13.5]),
   "coins": mask("coins 1-162-1658432931.png", [3.0, 2.25, 18.0, 19.5]),

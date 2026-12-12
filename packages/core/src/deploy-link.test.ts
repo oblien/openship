@@ -169,7 +169,14 @@ describe("provider UI links", () => {
     expect(gitRepositoryUrl("gitea", owner, "app")).toBe(url + ".git");
     expect(gitRepositoryLink("gitea", owner, "app", "123")).toBe(url + "/commit/123");
     expect(parseGitRepositoryReference(url + ".git", "gitea")).toEqual({
-      owner, repo: "app", url, provider: "gitea",
+      owner: "@" + owner, repo: "app", url, provider: "gitea",
+    });
+    expect(gitRepositoryUrl("gitea", "@" + owner, "app")).toBe(url + ".git");
+    for (const host of ["http://git.example.org", "https://user@git.example.org", "https://git.example.org/.."]) {
+      expect(parseGitRepositoryReference(host + "/acme/app", "gitea")).toBeNull();
+    }
+    expect(parseGitRepositoryReference("https://git.example.org:8443/acme/app.git", "gitea")).toMatchObject({
+      owner: "@git.example.org:8443/acme", repo: "app",
     });
     expect(parseGitRepositoryUrl(url)).toBeNull();
     expect(() => parseDeploySource({ repo: url })).toThrow();
@@ -181,6 +188,7 @@ describe("provider UI links", () => {
     "git.example.org/team/user/app", "git.example.org/../app", "user@git.example.org/team/app",
     "git.example.org/team/%2F", "git.example.org/team/app?redirect=x", "http://git.example.org/team/app",
     "git.example.org:8080/team/app", "github.com/team/app", "gitlab.com/team/app",
+    "https://github.com/team/app", "https://www.gitlab.com/team/app",
   ])("rejects an ambiguous or unsafe Gitea reference %s", (value) => {
     expect(parseGitRepositoryReference(value, "gitea")).toBeNull();
   });

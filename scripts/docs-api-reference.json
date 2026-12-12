@@ -600,6 +600,18 @@
       "description": "Inspect the active release’s delivery routes, edge services and origins.",
       "route": "GET /api/projects/:id/topology/delivery"
     },
+    "projects.updateAwsComposeRoutes": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Update public paths and ports for a running AWS Compose project without rebuilding images.",
+      "route": "POST /api/projects/:id/hosting/routes"
+    },
+    "projects.setHostingPrimaryDomain": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Choose the active hostname to use as the primary project URL.",
+      "route": "POST /api/projects/:id/hosting/domains/primary"
+    },
     "projects.getHostingDomains": {
       "page": "projects",
       "section": "Routing and monitoring",
@@ -615,7 +627,7 @@
     "projects.detachHostingDomain": {
       "page": "projects",
       "section": "Routing and monitoring",
-      "description": "Detach an OpenShip-managed custom hostname from its Cloudflare Worker.",
+      "description": "Detach an OpenShip-managed hostname from the active hosting provider.",
       "route": "POST /api/projects/:id/hosting/domains/detach"
     },
     "projects.retryHostingDomainVerification": {

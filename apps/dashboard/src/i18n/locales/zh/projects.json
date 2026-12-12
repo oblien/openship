@@ -45,6 +45,8 @@
     "appBadge": "应用"
   },
   "hosting": {
+    "aws": "由 AWS 管理",
+    "cluster": "服务器集群",
     "cloud": "云端",
     "server": "服务器",
     "local": "本地"

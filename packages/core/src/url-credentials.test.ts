@@ -46,6 +46,18 @@ describe("redactUrlCredentials", () => {
 });
 
 describe("safeErrorMessage", () => {
+  it.each([
+    "Authorization: Bearer sensitive-value",
+    '{"X-Auth-Key":"sensitive-value"}',
+    "HTTP 403: Basic sensitive-value",
+    '{"secretAccessKey":"sensitive-value"}',
+    "https://storage.example.test/object?X-Amz-Signature=sensitive-value",
+    "-----BEGIN PRIVATE KEY-----\nsensitive-value",
+  ])("removes provider credentials from persisted errors (%s)", (detail) => {
+    const output = safeErrorMessage(new Error("Request failed. " + detail));
+    expect(output).toContain("Request failed.");
+    expect(output).not.toContain("sensitive-value");
+  });
   it("never exposes query text or parameters from a nested database error", () => {
     const message = 'example.org: Failed query: insert into "records" values ($1)\nparams: private-value';
     for (const error of [message, new Error(message)])

@@ -45,6 +45,8 @@
     "appBadge": "App"
   },
   "hosting": {
+    "aws": "Gerenciado pela AWS",
+    "cluster": "Cluster de servidores",
     "cloud": "Cloud",
     "server": "Servidor",
     "local": "Local"

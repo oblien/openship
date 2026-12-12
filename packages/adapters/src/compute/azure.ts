@@ -127,7 +127,10 @@ export function azureMachineProvider(options: AzureAccountOptions): MachineProvi
         // The stack owns creation. A VM read only refines progress while ARM materializes its resources.
         const vm = request.existingHostKey
           ? undefined
-          : await inspectVm(request.id).catch(() => undefined);
+          : await inspectVm(request.id).catch(() => {
+            // diagnostics-ignore: ARM may not have created the VM yet. Stack state drives provisioning.
+            return undefined;
+          });
         const step =
           vm?.properties.provisioningState?.toLowerCase() === "succeeded"
             ? "booting"

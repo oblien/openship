@@ -132,6 +132,7 @@ export async function digitalOceanBilling(token: string) {
         report.services = [...services].map(([name, amount]) => ({ name, amount: usd(amount) }));
         report.usageAccess = "available";
       } catch (error) {
+        // diagnostics-ignore: Keep accessible invoices when usage permission is missing.
         report.usageAccess = denied(error) ? "permission" : "unavailable";
       }
       return report;

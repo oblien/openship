@@ -3,6 +3,7 @@
 import { projectEnvironmentHref } from "@/context/project-environments";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import Link from "next/link";
+import { projectTabLink } from "@/hooks/useProjectTabNavigation";
 import { useSearchParams } from "next/navigation";
 import {
   awsComposePublic,
@@ -140,8 +141,8 @@ export function AwsComposeRoutes({
   }));
 
   useEffect(() => {
-    if (search?.get("edit") !== "routing" || !deploymentId) return;
-    if (!busy) start(search.get("service") ?? undefined);
+    if (search?.get("edit") !== "routing" || !deploymentId || busy) return;
+    start(search.get("service") ?? undefined);
     const url = new URL(window.location.href);
     url.searchParams.delete("edit");
     url.searchParams.delete("service");
@@ -303,7 +304,7 @@ export function AwsComposeRoutes({
                   <AwsComposeServiceIcon service={service} />
                   {row && !editing ? (
                     <Link
-                      href={projectEnvironmentHref(id, "services", row.id)}
+                      {...projectTabLink(id, projectEnvironmentHref(id, "services", row.id))}
                       className="truncate hover:underline"
                     >
                       {name}

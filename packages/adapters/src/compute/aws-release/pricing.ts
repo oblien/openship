@@ -55,7 +55,7 @@ async function readRates(service: Service, region: string): Promise<Rates> {
       return result;
     })
     .catch(() => {
-      // Keep successful services usable when a regional offer is absent or unavailable.
+      // diagnostics-ignore: Some regions have no public offer. Evict the failed lookup and keep other rates.
       if (cache.get(path)?.rates === rates) cache.delete(path);
       return new Map<string, number[]>();
     });

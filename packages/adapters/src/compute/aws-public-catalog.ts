@@ -1,3 +1,4 @@
+import { diagnostics } from "@repo/core/diagnostics";
 import { AppError } from "@repo/core";
 import { publicCatalogJson, catalogRate, optionalCatalogRate } from "./public-catalog";
 import type { ComputeMachineSize, ComputePriceEstimate } from "@repo/contracts";
@@ -68,6 +69,7 @@ export async function priceAwsMachineSizes(region: string, sizes: ComputeMachine
   try {
     return applyHourlyRates(sizes, await regionalLinuxRows(region));
   } catch {
+    diagnostics.warn("aws-release", "The public EC2 price list is unavailable. Showing sizes without prices.");
     // The public pricing service is independent of authenticated EC2 discovery.
     return sizes;
   }

@@ -431,6 +431,8 @@
       "building": "构建中"
     },
     "detailsTitle": "部署详情",
+    "viewResources": "查看资源",
+    "awsResources": "AWS 资源",
     "detailStatus": "状态",
     "detailInstance": "实例",
     "detailBuild": "构建",

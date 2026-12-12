@@ -566,7 +566,8 @@ export const projectsApi = {
   deliveryTopology: (id: string) => api.get<import("@repo/contracts").DeliveryTopology>(`/projects/${id}/topology/delivery`, { timeout: 60_000 }),
   updateAwsComposeRoutes: (id: string, input: import("@repo/contracts").UpdateAwsComposeRoutesInput) =>
     api.post<{ queued: boolean }>(`/projects/${id}/hosting/routes`, input),
-  getHostingDomains: (id: string) => api.get<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains`),
+  getHostingDomains: (id: string, signal?: AbortSignal) =>
+    api.get<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains`, { signal, dedupe: false }),
   attachHostingDomain: (id: string, input: import("@repo/contracts").AttachHostingDomainInput) =>
     api.post<import("@repo/contracts").HostingDomains>(`/projects/${id}/hosting/domains`, input),
   setHostingPrimaryDomain: (id: string, input: { hostname: string; revision: string }) =>
@@ -576,7 +577,7 @@ export const projectsApi = {
   hostingDomainDns: (id: string, hostname: string) =>
     api.get<import("@repo/contracts").HostingDomainDns>(`/projects/${id}/hosting/domains/dns?hostname=${encodeURIComponent(hostname)}`),
   retryHostingDomainVerification: (id: string, hostname: string) =>
-    api.post<{ queued: boolean }>(`/projects/${id}/hosting/domains/verify`, { hostname }),
+    api.post<{ queued: boolean; phase?: Exclude<import("@repo/contracts").HostingDomainSetupPhase, "failed"> }>(`/projects/${id}/hosting/domains/verify`, { hostname }),
   configureHostingDomainDns: (id: string, hostname: string, proxied = false) =>
     api.post<import("@repo/contracts").HostingDomainDns>(`/projects/${id}/hosting/domains/dns`, { hostname, proxied }),
   getEdgePages: (id: string) => api.get<ProjectEdgePagesStatus>(`/projects/${id}/edge-pages`),

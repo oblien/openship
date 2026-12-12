@@ -1,4 +1,5 @@
 import ssh2 from "ssh2";
+import { legacyDockerBootCommand } from "../system/environment-ops";
 import {
   AppError,
   type ComputeSpec,
@@ -109,7 +110,7 @@ export function machineBootstrap({ publicKey, spec }: Pick<MachineRequest, "publ
     "    chmod 600 /root/.ssh/authorized_keys",
     ...(legacy
       ? [
-          "    systemctl enable --now docker",
+          `    ${legacyDockerBootCommand}`,
           "    docker info >/dev/null",
           "    docker compose version >/dev/null",
         ]

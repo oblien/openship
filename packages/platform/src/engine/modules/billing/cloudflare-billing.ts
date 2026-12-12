@@ -148,10 +148,12 @@ export function cloudflareBilling(account: string, token: string) {
     async read(period: Period): Promise<ProviderBillingData> {
       const [transactions, costs] = await Promise.all([
         history(token, base, period).catch((error) => ({
+          // diagnostics-ignore: Invoices and usage have separate grants. Return the invoice permission state.
           invoices: [],
           invoiceAccess: accessFailure(error),
         })),
         meteredUsage(token, base, account, period).catch((error) => {
+          // diagnostics-ignore: Return the independent metering permission state without provider response data.
           const access = accessFailure(error);
           return { charges: [], costAccess: access, usageAccess: access };
         }),

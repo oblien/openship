@@ -1,3 +1,4 @@
+import { diagnostics } from "@repo/core/diagnostics";
 import { managedDestination } from "@repo/core";
 /**
  * Atomic project teardown.
@@ -946,6 +947,7 @@ async function stepRuntimeCleanup(
       else await capabilities.removeRelease(project.id, kind, onProgress);
       push({ step: "runtime_cleanup", status: "ok", details: "Removed the managed application and its provider resources." });
     } catch (error) {
+      diagnostics.warn("project-teardown", "The provider did not confirm removal of the managed application.");
       push({ step: "runtime_cleanup", status: "failed", error: safeErrorMessage(error) });
     }
     return { orphans: [], forceOrphanEligible: false };

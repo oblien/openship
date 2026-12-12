@@ -539,9 +539,14 @@ export function normalizeCredentialSelector(
   const trimmed = (raw ?? "").trim();
   if (!trimmed) return null;
   if (provider.capability === "git") {
-    const origin = normalizeGitInstanceUrl(trimmed);
-    // Keep malformed input distinct from the default host. Verification rejects it.
-    if (!origin) return trimmed;
+    // A required host can accept a bare DNS name without interpreting a
+    // scheme or port. A custom port always requires an explicit HTTPS URL.
+    const host = provider.selector.required && /^[a-z0-9.-]+$/i.test(trimmed)
+      ? "https://" + trimmed
+      : trimmed;
+    const origin = normalizeGitInstanceUrl(host);
+    // An invalid optional origin must never fall back to the public host.
+    if (!origin) return provider.selector.required ? null : trimmed;
     return !provider.selector.required && origin === gitProviderDefinition(provider.id)?.webBaseUrl
       ? null
       : origin;

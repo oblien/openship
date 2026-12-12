@@ -177,6 +177,17 @@ export function gitInstanceNamespace(provider: GitProviderDefinition, origin: st
 
 export function gitInstanceLocation(provider: GitProviderDefinition, owner: string) {
   const separator = owner.indexOf("/");
+  // Preview Gitea projects stored host/owner before instance namespaces
+  // acquired the @ prefix. Only Gitea forbids nested namespaces here.
+  if (provider.id === GITEA_PROVIDER.id && separator > 0 && !owner.startsWith("@")) {
+    const host = owner.slice(0, separator);
+    const namespace = owner.slice(separator + 1);
+    const origin = normalizeGitInstanceUrl("https://" + host);
+    if (!origin || origin !== "https://" + host || host.includes(":") || !host.includes(".") ||
+        PUBLIC_GIT_PROVIDERS.some(p => p.webBaseUrl === origin) || !isGitNamespace(provider, namespace))
+      return null;
+    return { origin, namespace };
+  }
   if (!owner.startsWith("@"))
     return { origin: provider.webBaseUrl, namespace: owner };
   if (separator < 2 || !provider.capabilities.customOrigins) return null;
@@ -257,12 +268,23 @@ export function parseGitRepositoryReference(
   const definition = gitProviderDefinition(provider);
   if (!definition) return null;
   const input = value.trim();
-  if (!definition.webBaseUrl) {
-    const parts = input.replace(/^https:\/\//i, "").replace(/\/$/, "").split("/");
+  if (definition.capabilities.customOrigins) {
+    if (input.length > 2000) return null;
+    const remote = /^(https:\/\/[^/?#@\\\s]+)\/(.+)$/i.exec(input);
+    const origin = remote ? normalizeGitInstanceUrl(remote[1]!) : definition.webBaseUrl;
+    if (!origin) return null;
+    const parts = (remote?.[2] ?? input).replace(/\/$/, "").split("/");
     const repo = parts.pop()?.replace(/\.git$/, "");
-    const owner = parts.join("/");
+    const owner = remote
+      ? gitInstanceNamespace(definition, origin, parts.join("/"))
+      : parts.join("/");
+    const location = gitInstanceLocation(definition, owner);
+    if (!repo || !location || !isGitRepositoryPath(definition, location.namespace, repo)) return null;
+    const hostname = new URL(location.origin).hostname.replace(/^www\./, "");
+    if (PUBLIC_GIT_PROVIDERS.some(p => p.id !== provider && new URL(p.webBaseUrl).hostname === hostname))
+      return null;
     const url = gitRepositoryLink(provider, owner, repo);
-    return repo && url ? { provider, owner, repo, url } : null;
+    return url ? { provider, owner, repo, url } : null;
   }
   const parsed = parseGitRepositoryUrl(input.includes(":") ? input : `${definition.webBaseUrl}/${input}`);
   return parsed?.provider === definition.id ? parsed : null;

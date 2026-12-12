@@ -69,6 +69,7 @@ export function codeBuildOutput(
       }
       if (terminal) log("More build output in CloudWatch: " + consoleUrl);
     } catch (error) {
+      // diagnostics-ignore: CloudWatch may not have a stream yet. Report sustained failures through the build log.
       signal.throwIfAborted();
       const name = error instanceof Error ? error.name : "";
       if (name === "ResourceNotFoundException" && !terminal) return; // Stream creation is asynchronous.

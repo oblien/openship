@@ -431,6 +431,8 @@
       "building": "Compilation"
     },
     "detailsTitle": "Détails du déploiement",
+    "viewResources": "Voir les ressources",
+    "awsResources": "Ressources AWS",
     "detailStatus": "Statut",
     "detailInstance": "Instance",
     "detailBuild": "Compilation",

@@ -67,6 +67,7 @@ vi.mock("@repo/platform/engine/lib/edge-reconcile", () => ({
 }));
 vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
   sshManager: {
+    diagnoseReachability: async () => ({ reachable: true }),
     probeReachable: async () => true,
     withExecutor: async (_id: string, work: (exec: unknown) => unknown) =>
       work(h.resolved.platform.executor),

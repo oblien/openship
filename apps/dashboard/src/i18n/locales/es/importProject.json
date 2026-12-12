@@ -431,6 +431,8 @@
       "building": "Compilando"
     },
     "detailsTitle": "Detalles del despliegue",
+    "viewResources": "Ver recursos",
+    "awsResources": "Recursos de AWS",
     "detailStatus": "Estado",
     "detailInstance": "Instancia",
     "detailBuild": "Compilación",

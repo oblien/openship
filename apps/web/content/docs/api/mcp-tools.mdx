@@ -5,7 +5,7 @@ description: Generated tool descriptions, API mappings, availability, and intent
 
 This catalog is generated from the route metadata used by MCP discovery. Run `tools/list` against your instance for its current input schemas and the tools available to your credential. See [MCP setup](/docs/mcp), [protocol and arguments](/docs/api/mcp), and the [cluster/scaling workflow](/docs/guides/mcp-clusters-and-scaling).
 
-The current API has **611 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
+The current API has **614 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
 
 ## Tools
 
@@ -461,9 +461,9 @@ The current API has **611 unique tools**. Permission tags below describe the rou
 | Tool and HTTP route | Description | Access |
 | --- | --- | --- |
 | `delete_projects_by_id`<br />`DELETE /api/projects/:id` | Delete this project and its owned deployment resources. Inspect deletion-preview first. Volumes are preserved unless query.wipeVolumes is explicitly true; force-orphan and record-only options can leave remote resources behind. Set deleteDnsRecords to true to remove Openship-managed routing and verification records for custom domains. Record-only deletion preserves DNS. | `project:admin` |
-| `delete_projects_by_id_cluster_databases`<br />`DELETE /api/projects/:id/cluster/databases` | Stop a managed database and retain its volumes when deleteData:false, or permanently delete owned database data when true. Requires its exact name and latest expectedSequence. Retained data continues to block project/runtime cleanup; poll inspection until the operation finishes. | `project:write`<br />Self-hosted |
-| `delete_projects_by_id_cluster_volumes`<br />`DELETE /api/projects/:id/cluster/volumes` | Permanently delete an unmounted project volume with its resourceVersion, matching confirmName and deleteData:true. Disconnect and redeploy first. External backups are preserved. | `project:write`<br />Self-hosted |
-| `delete_projects_by_id_cluster_volumes_backups`<br />`DELETE /api/projects/:id/cluster/volumes/backups` | Permanently delete a project file backup archive. Confirm the exact backupName using confirmName; the source volume is preserved. | `project:write`<br />Self-hosted |
+| `delete_projects_by_id_cluster_databases`<br />`DELETE /api/projects/:id/cluster/databases` | Stop a managed database and retain its volumes when deleteData:false, or permanently delete owned database data when true. Requires its exact name and latest expectedSequence. Retained data continues to block project/runtime cleanup; poll inspection until the operation finishes. | `project:write` |
+| `delete_projects_by_id_cluster_volumes`<br />`DELETE /api/projects/:id/cluster/volumes` | Permanently delete an unmounted project volume with its resourceVersion, matching confirmName and deleteData:true. Disconnect and redeploy first. External backups are preserved. | `project:write` |
+| `delete_projects_by_id_cluster_volumes_backups`<br />`DELETE /api/projects/:id/cluster/volumes/backups` | Permanently delete a project file backup archive. Confirm the exact backupName using confirmName; the source volume is preserved. | `project:write` |
 | `delete_projects_by_id_connections_by_linkId`<br />`DELETE /api/projects/:id/connections/:linkId` | Remove a database/app connection and its injected env var. | `project:admin` |
 | `delete_projects_by_id_incoming_webhooks_by_hookId`<br />`DELETE /api/projects/:id/incoming-webhooks/:hookId` | Delete an incoming webhook. | `project:write` |
 | `delete_projects_by_id_route_rules_by_ruleId`<br />`DELETE /api/projects/:id/route-rules/:ruleId` | Delete this project’s edge traffic rule and synchronize routing. Removing a restriction changes which traffic is allowed. | `project:write` |
@@ -543,7 +543,9 @@ The current API has **611 unique tools**. Permission tags below describe the rou
 | `post_projects_by_id_hosting_domains`<br />`POST /api/projects/:id/hosting/domains` | Attach a hostname using the active provider and the revision from getHostingDomains. | `project:write` |
 | `post_projects_by_id_hosting_domains_detach`<br />`POST /api/projects/:id/hosting/domains/detach` | Detach an OpenShip-managed custom hostname from its Cloudflare Worker. | `project:write` |
 | `post_projects_by_id_hosting_domains_dns`<br />`POST /api/projects/:id/hosting/domains/dns` | Create the missing DNS record for an attached hostname in its connected zone. | `project:write` |
+| `post_projects_by_id_hosting_domains_primary`<br />`POST /api/projects/:id/hosting/domains/primary` | Set the primary project URL to an active shared hostname on this distribution. | `project:write` |
 | `post_projects_by_id_hosting_domains_verify`<br />`POST /api/projects/:id/hosting/domains/verify` | Retry verification for a previously requested hosted domain. | `project:write` |
+| `post_projects_by_id_hosting_routes`<br />`POST /api/projects/:id/hosting/routes` | Change the active AWS Compose HTTPS routes without a build. Confirm first publication or withdrawal and supply the distribution revision when withdrawing. | `project:write` |
 | `post_projects_by_id_incoming_webhooks`<br />`POST /api/projects/:id/incoming-webhooks` | Create an incoming webhook that fires a deploy or job when its URL is called. | `project:write` |
 | `post_projects_by_id_incoming_webhooks_by_hookId_invoke`<br />`POST /api/projects/:id/incoming-webhooks/:hookId/invoke` | Invoke an enabled incoming webhook with the current and saved actor's permissions. | `project:write` |
 | `post_projects_by_id_incoming_webhooks_by_hookId_rotate`<br />`POST /api/projects/:id/incoming-webhooks/:hookId/rotate` | Rotate an incoming webhook's token / HMAC secret, immediately invalidating its previous credentials. Update webhook senders to use the returned credentials. | `project:write` |

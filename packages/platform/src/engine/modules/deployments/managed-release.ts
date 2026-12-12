@@ -434,7 +434,7 @@ export async function executeManagedRelease({
                     },
                   ]
                 : []);
-            const reportDomainFailure = (error: unknown) => {
+            const reportFailure = (error: unknown) => {
               cancellationSignal.throwIfAborted();
               domainWarning = `Custom domain setup needs attention. ${logger.errorMessage(error)} Finish setup in Domains & Routes.`;
               logger.log(domainWarning, "warn");
@@ -472,7 +472,7 @@ export async function executeManagedRelease({
                       primaryHostname;
                   else logger.log("Cloudflare is preparing HTTPS for the custom domain.");
                 } catch (error) {
-                  reportDomainFailure(error);
+                  reportFailure(error);
                 }
               }
             } else {
@@ -492,11 +492,11 @@ export async function executeManagedRelease({
                       routes,
                       log,
                     ),
-                    onFailure: reportDomainFailure,
+                    onFailure: reportFailure,
                     measureCertificate,
                   };
                 } catch (error) {
-                  reportDomainFailure(error);
+                  reportFailure(error);
                 }
               }
               publishing = true;
@@ -545,10 +545,10 @@ export async function executeManagedRelease({
                       detail,
                       !!primary,
                     );
-                    reportDomainFailure(new Error(detail));
+                    reportFailure(new Error(detail));
                   }
                 } catch (error) {
-                  reportDomainFailure(error);
+                  reportFailure(error);
                 }
               }
               if (domainWarning && !domainSetup)

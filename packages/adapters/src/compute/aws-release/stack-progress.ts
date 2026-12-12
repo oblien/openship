@@ -106,7 +106,7 @@ export function stackProgress(
           }
         }
       } catch (error) {
-        signal.throwIfAborted();
+        // diagnostics-ignore: Stack events are optional. The status poll remains authoritative and warns on denied access.
         // Events enrich the stream. DescribeStacks remains authoritative for completion.
         denied =
           error instanceof Error && ["AccessDenied", "AccessDeniedException"].includes(error.name);

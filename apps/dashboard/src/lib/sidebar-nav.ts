@@ -91,7 +91,7 @@ export function getNavSections(
   settingsItems.push({ key: "audit", href: "/audit", icon: "clipboard-list" });
 
   const infraItems: NavItem[] = [
-    { key: "providers", href: "/providers", icon: "cloud" },
+    { key: "providers", href: "/providers", icon: "clouds" },
     { key: "servers", href: "/servers", icon: "server" },
     ...(cloudMail ? [] : [EMAILS_ITEM]),
     { key: "jobs", href: "/jobs", icon: "clock" },

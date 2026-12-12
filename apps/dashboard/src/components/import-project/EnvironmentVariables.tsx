@@ -597,7 +597,7 @@ const EnvironmentVariables: React.FC<EnvironmentVariablesPropsOptional> = ({
       if (editingText) text.appendFile(content);
       else importTarget.current(content, scope, "file");
     } catch {
-      // A browser may revoke access to a dropped file before it is read.
+      // diagnostics-ignore: The browser can revoke file access. Show the import error without logging file contents.
       showToast(ev.invalidFile, "error", ev.toast.title);
     }
   };

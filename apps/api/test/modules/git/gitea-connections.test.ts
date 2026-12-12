@@ -70,6 +70,11 @@ beforeEach(() => {
         return respond([branch]);
       case "repos/team/widgets/branches/feat%2Fnew":
         return respond(branch);
+      case "repos/team/widgets/git/commits/main":
+      case "repos/team/widgets/git/commits/HEAD":
+      case "repos/team/widgets/git/commits/" + "b".repeat(40):
+      case "repos/team/widgets/git/commits/feat%2Fnew":
+        return respond({ sha });
       case "repos/team/widgets/commits":
         return respond([
           {
@@ -135,7 +140,7 @@ it("keeps identically named projects on two hosts separate and provides usable r
     { path: "src/app.js", type: "file" },
     { path: ".env", type: "file" },
   ]);
-  expect(send.mock.calls.some(([url]) => url.includes("/commits?sha=feat%2Fnew"))).toBe(true);
+  expect(send.mock.calls.some(([url]) => new URL(url).pathname.endsWith("/commits") && new URL(url).searchParams.get("sha") === branch.name)).toBe(true);
   expect(await adapter.connections.strategy()).toBe("none");
   expect(repositoryWebhooks(ctx, ref)).toBeDefined();
 });

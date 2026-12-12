@@ -1,3 +1,4 @@
+import { diagnostics } from "@repo/core/diagnostics";
 import { AppError, managedDestination, sameManagedDestination, type LogEntry } from "@repo/core";
 import type { Project, Deployment } from "@repo/db";
 import type { RuntimeLogStreamOptions } from "@repo/adapters";
@@ -78,8 +79,9 @@ export async function composeMonitor(project: Project, deployment: Deployment) {
         timer = setTimeout(() => {
           read(false).catch((error) => {
             if (controller.signal.aborted) return;
+            diagnostics.warn("aws-monitoring", "The CloudWatch log stream stopped.");
             if (opts?.onEnd)
-              opts.onEnd(error instanceof Error ? error : new Error("AWS log stream failed"));
+              opts.onEnd(new Error("AWS log stream failed"));
             else
               onLog({
                 timestamp: new Date().toISOString(),

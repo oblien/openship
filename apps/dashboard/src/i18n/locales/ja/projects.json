@@ -45,6 +45,8 @@
     "appBadge": "アプリ"
   },
   "hosting": {
+    "aws": "AWS マネージド",
+    "cluster": "サーバークラスター",
     "cloud": "クラウド",
     "server": "サーバー",
     "local": "ローカル"

@@ -45,6 +45,8 @@
     "appBadge": "تطبيق"
   },
   "hosting": {
+    "aws": "بإدارة AWS",
+    "cluster": "مجموعة خوادم",
     "cloud": "السحابة",
     "server": "خادم",
     "local": "محلي"

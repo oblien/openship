@@ -6,6 +6,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { projectTabLink } from "@/hooks/useProjectTabNavigation";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useLocalhostForward } from "@/hooks/useLocalhostForward";
 import { useI18n, interpolate } from "@/components/i18n-provider";
@@ -169,7 +170,7 @@ export const ProjectSidebar = () => {
             ) : stack ? (
               routing ? (
                 <Link
-                  href={routing.href}
+                  {...projectTabLink(projectData.id, routing.href)}
                   className="inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
                 >
                   <UiIcon

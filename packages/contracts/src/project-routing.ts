@@ -131,7 +131,9 @@ export const ProjectRoutingSchemas = {
   detachHostingDomain: { action: "write", input: DetachHostingDomainInput, output: HostingDomainsSchema },
   attachHostingDomain: { action: "write", input: AttachHostingDomainInput, output: HostingDomainsSchema },
   getHostingDomainDns: { action: "read", input: HostingDomainInput, output: HostingDomainDnsSchema },
-  retryHostingDomainVerification: { action: "write", input: HostingDomainInput, output: Type.Object({ queued: Type.Boolean() }) },
+  retryHostingDomainVerification: { action: "write", input: HostingDomainInput, output: Type.Object({
+    queued: Type.Boolean(), phase: Type.Optional(Type.Union([Type.Literal("edge"), Type.Literal("certificate"), Type.Literal("dns")])),
+  }) },
   configureHostingDomainDns: { action: "write", input: ConfigureHostingDomainDnsInput, output: HostingDomainDnsSchema },
   getEdgePages: { action: "read", output: ProjectEdgePagesStatusSchema },
   updateEdgePages: { action: "write", input: UpdateProjectEdgePagesSchema, output: ProjectEdgePagesStatusSchema },

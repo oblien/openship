@@ -126,6 +126,7 @@ async function addProxyRoutes(
     try {
       return await check(host);
     } catch {
+      // diagnostics-ignore: An inconclusive proxy check is unknown, never proof that DNS is direct.
       return null;
     }
   });

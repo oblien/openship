@@ -26,7 +26,7 @@ vi.mock("@repo/platform/engine/lib/platform-config", () => ({
   platform: () => ({ target: "selfhosted" }),
 }));
 vi.mock("@repo/platform/engine/lib/server-target", async original => ({
-  ...await original<object>(), resolveProjectServerHost: serverHost,
+  ...await original<object>(), localServerAddress: () => null, resolveInstancePublicIp: serverHost,
 }));
 
 beforeEach(() => {

@@ -292,6 +292,7 @@ export async function stageProjectJob(
         workspace,
         AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       ).catch(() => {
+        // diagnostics-ignore: A cache miss starts a cold build and is announced in its progress stream.
         signal.throwIfAborted();
         progress("Starting with a cold build cache");
       })

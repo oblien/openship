@@ -262,6 +262,7 @@ const verifyCloudflare: Verifier = async ({ secrets, publicFields, cloudflareChe
     const email = await cloudflareUserEmail(apiToken);
     return email ? { ok: true, email } : { ok: true };
   } catch (error) {
+    // diagnostics-ignore: Only the classified verification result can leave this boundary. Responses may contain tokens.
     if (error instanceof CloudflareApiError && error.providerStatus === 401)
       return { ok: false, credentialRejected: true, reason: "Cloudflare rejected the token. Check its value or expiry." };
     const reason = error instanceof CloudflareApiError && error.providerStatus === 403
@@ -284,6 +285,7 @@ const verifyDigitalOcean: Verifier = async ({ secrets, publicFields }) => {
       await billing.verify();
       return { ok: true, billingScope: billing.scope };
     } catch (error) {
+      // diagnostics-ignore: Expose permission status without echoing tokens or API payloads.
       return {
         ok: false,
         reason: (error instanceof DigitalOceanApiError && [401, 403].includes(error.providerStatus)) ||

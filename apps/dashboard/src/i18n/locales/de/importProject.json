@@ -431,6 +431,8 @@
       "building": "Wird gebaut"
     },
     "detailsTitle": "Bereitstellungsdetails",
+    "viewResources": "Ressourcen anzeigen",
+    "awsResources": "AWS-Ressourcen",
     "detailStatus": "Status",
     "detailInstance": "Instanz",
     "detailBuild": "Build",
