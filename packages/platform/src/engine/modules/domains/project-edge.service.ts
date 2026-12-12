@@ -110,6 +110,7 @@ export async function staleProjectEdgeUpstreams(
   const addCandidate = (domain: Domain, ref: string | null | undefined, containerPort: number | undefined) => {
     const hostname = domain.hostname.toLowerCase();
     const containerId = usableRef(ref);
+    if (domain.operatorManagedOrigin) return;
     if (containerId && containerPort && !isArtifactRef(containerId) && !topologyHosts.has(hostname) && !domain.targetPath) {
       candidates.push({ hostname, containerId, containerPort });
     }

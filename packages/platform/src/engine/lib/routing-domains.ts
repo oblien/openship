@@ -237,6 +237,8 @@ export function buildProjectRouteDomains(opts: {
   runtimeName: string;
   /** Cloud certificates belong to the provider, independently of the runtime. */
   certificateManagement?: SslProvider["certificateManagement"];
+  /** Port allocation still needs the operator's upstream even without a vhost. */
+  includeOperatorManaged?: boolean;
   usesManagedRouting: boolean;
   /**
    * #345: a static (file-served) deploy has NO port to proxy to — it serves the
@@ -295,6 +297,7 @@ export function buildProjectRouteDomains(opts: {
 
     const managed = resolveManagedHostname(normalized);
     const domainRow = domainByHostname.get(normalized);
+    if (!opts.includeOperatorManaged && domainRow?.operatorManagedOrigin) return;
     const isVerified = managed.isManaged
       ? true
       : route.verified ?? domainRow?.verified ?? false;
@@ -499,6 +502,8 @@ interface ServiceRouteContext {
   runtimeName: string;
   /** Cloud certificates belong to the provider, independently of the runtime. */
   certificateManagement?: SslProvider["certificateManagement"];
+  /** Port allocation still needs the operator's upstream even without a vhost. */
+  includeOperatorManaged?: boolean;
   usesManagedRouting: boolean;
   /** The project's domain rows keyed by hostname. Drives per-host SSL gating —
    *  same as the single-app path in add(): an external-ingress row serves plain
@@ -546,6 +551,7 @@ export function buildServiceRouteDomains(opts: ServiceRouteContext & { service: 
 
     const managed = resolveManagedHostname(hostname);
     const domainRow = opts.domainByHostname?.get(normalized);
+    if (!opts.includeOperatorManaged && domainRow?.operatorManagedOrigin) continue;
     const external = !!domainRow?.externalIngress;
     const manualSsl = !!domainRow?.manualSsl;
     // Only certbot a custom domain that has passed DNS verification — mirrors

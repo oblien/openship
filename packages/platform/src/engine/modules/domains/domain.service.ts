@@ -31,7 +31,7 @@ import {
   SYSTEM,
   DOMAIN_VERIFY_GRACE_MS,
 } from "@repo/core";
-import { assertResourceInOrg } from "../../lib/resource-access";
+import { assertResourceInOrg, isControlPlaneProject } from "../../lib/resource-access";
 import { authorization } from "../../lib/authorization";
 import { requireOrganizationAdmin } from "../../lib/organization-authorization";
 import { platform } from "../../lib/platform-config";
@@ -159,8 +159,49 @@ export interface AddDomainResult {
   preexistingEdgeSite?: UntrackedEdgeSite;
 }
 
-export async function addDomain(
+/** Retry emits one route failure per line. Deploy groups host failures in a
+ * separate advisory from TLS, health and other warnings. Keep unknown formats. */
+async function clearOriginRouteWarning(project: Project, hostname: string) {
+  const deployment = await findActiveDeployment(project);
+  const meta = deployment?.meta as { deployWarning?: string; edgeUnsynced?: boolean } | null;
+  const warning = meta?.deployWarning;
+  if (!deployment || !meta?.edgeUnsynced || typeof warning !== "string") return;
+
+  const remaining = warning.split("\n").flatMap(line => {
+    const retry = /^\[route-apply\] (?:fallback )?(?:registerRoute|removeRoute) (\S+) failed \(non-fatal\):/.exec(line);
+    if (retry?.[1]?.toLowerCase() === hostname) return [];
+    const sections = line.split(" · ").flatMap(section => {
+      const marker = "Retry from the Domains tab: ";
+      const index = section.indexOf(marker);
+      if (index < 0) return [section];
+      const start = index + marker.length;
+      const issues = section.slice(start).split("; ").filter(issue => !issue.toLowerCase().startsWith(hostname + ": "));
+      return issues.length ? [section.slice(0, start) + issues.join("; ")] : [];
+    });
+    return sections.length ? [sections.join(" · ")] : [];
+  }).join("\n");
+  if (remaining !== warning) {
+    await repos.deployment.clearRoutingWarning(deployment.id, warning, remaining);
+  }
+}
+
+export async function addDomain(ctx: RequestContext, data: TAddDomainBody): Promise<AddDomainResult> {
+  const project = await repos.project.findById(data.projectId);
+  assertResourceInOrg(project, "Project", ctx.organizationId, data.projectId);
+  if (data.operatorManagedOrigin === undefined) return saveDomain(ctx, project, data);
+
+  // Serialize handoffs with Retry, teardown and live endpoint edits.
+  const result = await withLiveProjectRuntimeMutation(project.id, async (live) => {
+    assertResourceInOrg(live, "Project", ctx.organizationId, data.projectId);
+    return saveDomain(ctx, live, data);
+  });
+  if (!result) throw new NotFoundError("Project", project.id);
+  return result;
+}
+
+async function saveDomain(
   ctx: RequestContext,
+  project: Project,
   data: TAddDomainBody,
   opts: {
     /**
@@ -177,9 +218,6 @@ export async function addDomain(
     extraOwnedHostnames?: string[];
   } = {},
 ): Promise<AddDomainResult> {
-  const project = await repos.project.findById(data.projectId);
-  assertResourceInOrg(project, "Project", ctx.organizationId, data.projectId);
-
   // Reject obviously-bogus shapes before they ever reach the DB.
   const hostname = normalizeCustomHostname(data.hostname);
 
@@ -231,10 +269,23 @@ export async function addDomain(
   }
 
   const existing = await repos.domain.findByHostname(hostname);
-  if (existing) {
-    if (existing.projectId !== data.projectId) {
-      throw new ConflictError(`Domain "${hostname}" is already in use`);
+  if (existing && existing.projectId !== data.projectId) {
+    throw new ConflictError(`Domain "${hostname}" is already in use`);
+  }
+  if (data.operatorManagedOrigin ?? existing?.operatorManagedOrigin) {
+    if (!(data.externalIngress ?? existing?.externalIngress) || existing?.manualSsl || redirect.redirectTo || existing?.redirectTo) {
+      throw new ValidationError("Operator-managed routing requires external ingress without an OpenShip certificate or redirect.");
     }
+    if (platform().target === "cloud" || project.workspaceId || project.clusterId || isControlPlaneProject(project) ||
+        (existing && existing.domainType !== "custom")) {
+      throw new ValidationError("Only self-hosted custom domains support operator-managed routing.");
+    }
+    const { deployTarget } = await resolveProjectLiveDeployTarget(project);
+    if (deployTarget === "cloud" || deployTarget === "cluster" || (existing && await repos.ingress.forDomain(existing.id))) {
+      throw new ValidationError("OpenShip manages the origin for this deployment or tunnel.");
+    }
+  }
+  if (existing) {
 
     // Connecting a custom domain is a two-step dashboard flow: create the
     // pending domain row, then attach it to publicEndpoints. If the second
@@ -248,6 +299,9 @@ export async function addDomain(
     if (data.externalIngress !== undefined && existing.externalIngress !== data.externalIngress) {
       patch.externalIngress = data.externalIngress;
     }
+    if (data.operatorManagedOrigin !== undefined && existing.operatorManagedOrigin !== data.operatorManagedOrigin) {
+      patch.operatorManagedOrigin = data.operatorManagedOrigin;
+    }
     // A plain re-save must not clear a separately configured redirect.
     if (
       redirect.redirectTo &&
@@ -260,12 +314,13 @@ export async function addDomain(
     if (Object.keys(patch).length > 0) {
       await repos.domain.update(existing.id, patch);
     }
+    if (data.operatorManagedOrigin) await clearOriginRouteWarning(project, hostname);
     if (data.isPrimary && !existing.isPrimary) {
       await repos.domain.setPrimary(data.projectId, existing.id);
     }
     // Re-saving with the toggle on must be able to ADD the www row that a first
     // save (or an older build) never created.
-    const resaveWww = data.includeWww ? await addWwwSibling(ctx, data, hostname) : null;
+    const resaveWww = data.includeWww ? await addWwwSibling(ctx, project, data, hostname) : null;
 
     const domain = {
       ...existing,
@@ -312,6 +367,7 @@ export async function addDomain(
     status: "pending",
     isPrimary: data.isPrimary ?? false,
     externalIngress: data.externalIngress ?? false,
+    operatorManagedOrigin: data.operatorManagedOrigin ?? false,
     sslChallenge,
     verificationToken: token,
     redirectTo: redirect.redirectTo,
@@ -329,7 +385,7 @@ export async function addDomain(
   // Best-effort: the apex is what the caller asked for and already succeeded. A www
   // that can't be claimed (already taken by another project, invalid) must not undo
   // it — the apex stays, and the operator can add www by hand.
-  const www = data.includeWww ? await addWwwSibling(ctx, data, hostname) : null;
+  const www = data.includeWww ? await addWwwSibling(ctx, project, data, hostname) : null;
 
   const records = await recordsAfterDomainSave(domain, project, ctx.organizationId, !!data.includeWww);
 
@@ -372,14 +428,16 @@ export async function addDomain(
  */
 async function addWwwSibling(
   ctx: RequestContext,
+  project: Project,
   data: TAddDomainBody,
   hostname: string,
 ): Promise<{ www?: { id: string; hostname: string }; wwwError?: string }> {
   const www = wwwSiblingHostname(hostname);
   if (!www) return {};
   try {
-    const result = await addDomain(
+    const result = await saveDomain(
       ctx,
+      project,
       {
         projectId: data.projectId,
         hostname: www,
@@ -1457,6 +1515,7 @@ export async function verifyDomainSsl(ctx: RequestContext, domainId: string) {
 export async function uploadDomainCert(ctx: RequestContext, domainId: string, cert: ManualCert) {
   const { domain } = await getDomainWithAuth(domainId, ctx.organizationId);
 
+  if (domain.operatorManagedOrigin) throw new ValidationError("Manage the certificate on your own origin.");
   const result = await installDomainCert(domain.hostname, cert, {
     projectId: domain.projectId ?? undefined,
   });

@@ -138,6 +138,7 @@ export const projectRoutingOperations: ResourceServices<typeof ProjectRoutingSch
     try {
       const result = await domainDependencies.collection.create(ctx, id, {
         hostname, isPrimary: !isWildcardHostname(hostname), externalIngress: input.externalIngress ?? false,
+        operatorManagedOrigin: input.operatorManagedOrigin,
         sslChallenge: input.sslChallenge, includeWww: input.includeWww ?? false,
       });
       return { success: true, ...(result as AddDomainResult) };

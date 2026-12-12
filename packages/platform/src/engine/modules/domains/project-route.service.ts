@@ -713,6 +713,7 @@ export async function reapplyProjectLiveRoutes(
     const routingFields = compileProjectRoutingFields(project.routingConfig);
 
     for (const domain of current) {
+      if (domain.operatorManagedOrigin) continue;
       if (topologyHostnames.has(domain.hostname.toLowerCase())) continue;
       const redirectHost = resolveRouteRedirect(domain, liveHostnames);
       const common = {

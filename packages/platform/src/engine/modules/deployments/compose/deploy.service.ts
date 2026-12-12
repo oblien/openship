@@ -4655,6 +4655,7 @@ async function deployComposeServicesCore(
       };
       const composite = buildCompositeRegistration({
         services: enabled,
+        domainByHostname: routeContext.domainByHostname,
         routingConfig: project.routingConfig,
         resolveTargetUrl,
         // A static frontend has no upstream — the composite serves it from disk and
@@ -4669,8 +4670,9 @@ async function deployComposeServicesCore(
                 project,
                 service: svc,
                 runtimeName: runtime.name,
-          certificateManagement: opts?.ssl?.certificateManagement,
+                certificateManagement: opts?.ssl?.certificateManagement,
                 usesManagedRouting: routeContext.usesManagedRouting,
+                domainByHostname: routeContext.domainByHostname,
               })[0] ?? null)
             : null;
           return domain
@@ -4678,7 +4680,9 @@ async function deployComposeServicesCore(
             : null;
         },
       });
-      if (cutover.pending && !composite && planCompositeRoute(enabled, { rewrites: project.routingConfig?.rewrites })) {
+      if (cutover.pending && !composite && planCompositeRoute(enabled, {
+        rewrites: project.routingConfig?.rewrites, domainByHostname: routeContext.domainByHostname,
+      })) {
         throw new Error("The existing single-domain topology could not resolve every upstream and hostname.");
       }
       const fanoutRegistrations = buildDomainFanoutRegistrations({

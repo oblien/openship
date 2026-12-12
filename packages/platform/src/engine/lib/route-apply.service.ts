@@ -160,9 +160,8 @@ export async function reconcileProjectRoutes(
     errorDiagnostics.warn("platform/engine/lib/route-apply.service", message);
     opts.onWarning?.(message);
   };
-  const registers = opts.registers ?? [];
-  const removes = opts.removes ?? [];
-  if (registers.length === 0 && removes.length === 0) return;
+  const { registers: requested = [], removes: dropped = [] } = opts;
+  if (requested.length === 0 && dropped.length === 0) return;
 
   if (opts.deployment && !activeDeploymentForProject(project, opts.deployment)) {
     throw new AppError("The active deployment changed. Refresh the project and retry routing.", 409, "DEPLOYMENT_CHANGED");
@@ -175,16 +174,25 @@ export async function reconcileProjectRoutes(
   // Cloud: page/workspace primitives. The webhook proxy is an nginx concern, so
   // it does not apply here (cloud webhook delivery uses a different path).
   if (target.deployTarget === "cloud") {
-    for (const r of removes) await removeCloudProjectRoute(project, r);
-    if (registers.length) {
+    for (const r of dropped) await removeCloudProjectRoute(project, r);
+    if (requested.length) {
       // Recompile the desired project table once. A per-domain root-only write
       // would erase rewrites, headers and composite service routes during retry.
       const { applyProjectRouting } = await import("../modules/domains/routing-apply.service");
       await applyProjectRouting(project.id, { onWarning: opts.onWarning, onLog: opts.onLog });
-      for (const route of registers) opts.onLog?.(`Applied route ${route.hostname}.`);
+      for (const route of requested) opts.onLog?.(`Applied route ${route.hostname}.`);
     }
     return;
   }
+
+  // Apply ownership before resolving a server, including fallback removals and
+  // callers that build register/remove lists directly from endpoint changes.
+  const domains = await repos.domain.listByProject(project.id);
+  const operators = new Set(domains.filter(d => d.operatorManagedOrigin).map(d => d.hostname.toLowerCase()));
+  const managed = (route: { hostname: string }) => !operators.has(route.hostname.toLowerCase());
+  const registers = requested.filter(managed);
+  const removes = dropped.filter(managed);
+  if (!registers.length && !removes.length) return;
 
   // Self-hosted: the deployment's own routing provider, resolved once.
   //
@@ -341,7 +349,7 @@ export async function reconcileProjectRoutes(
       const successfulPublishes: ObservedLoopbackPublish[] = [];
 
       const externalHosts = new Set(
-        (registers.length ? await repos.domain.listByProject(project.id) : [])
+        domains
           .filter(d => d.externalIngress).map(d => d.hostname),
       );
 

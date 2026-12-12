@@ -88,6 +88,8 @@ export const domain = pgTable(
      * outside Openship.
      */
     externalIngress: boolean("external_ingress").notNull().default(false),
+    /** The operator owns the origin vhost. External TLS alone still needs our route. */
+    operatorManagedOrigin: boolean("operator_managed_origin").notNull().default(false),
 
     /**
      * Origin TLS from an operator-supplied certificate (bring-your-own /

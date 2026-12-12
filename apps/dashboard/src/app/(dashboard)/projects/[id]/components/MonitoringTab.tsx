@@ -93,6 +93,9 @@ export const MonitoringTab = () => {
     const list = (projectData?.domains ?? []) as Array<{ domain?: string }>;
     return Array.from(new Set(list.map((d) => d.domain?.trim()).filter((d): d is string => !!d)));
   }, [projectData?.domains]);
+  const operatorDomains = (projectData?.domains ?? []).filter(row => row.operatorManagedOrigin).map(row => row.domain);
+  const visibleOperators = domainScope ? operatorDomains.filter(host => host === domainScope) : operatorDomains;
+  const copy = t.projectSettings.domains.add;
   // Primary-first, so the live-stream cap (MAX_STREAMS) drops the least-used tail, not the
   // domain that matters most. Mirrors ServerLogs so the map's default All scope fans out
   // across every route instead of tailing only the primary — a busy secondary domain must
@@ -404,6 +407,16 @@ export const MonitoringTab = () => {
       previewVariant={mock}
       onPreviewChange={PREVIEW_ALLOWED ? setMock : undefined}
       domains={domains}
+      originNotice={operatorDomains.length > 0 ? (
+        <p className="break-words text-sm text-muted-foreground">
+          {visibleOperators.length ? (
+            <>
+              {copy.operatorRoutes} · {visibleOperators.join(", ")}
+              {!domainScope && domains.length > operatorDomains.length && <span className="block">{copy.openshipRoutes}</span>}
+            </>
+          ) : copy.openshipRoute}
+        </p>
+      ) : undefined}
       domainScope={domainScope}
       live={{
         enabled: liveOn,

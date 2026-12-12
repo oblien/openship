@@ -2022,7 +2022,8 @@ class MigrationOrchestratorImpl {
   ): Promise<void> {
     const source = await repos.server.getInOrganization(sourceServerId, organizationId);
     try {
-      const hostnames = (await repos.domain.listByProject(projectId)).map((d) => d.hostname);
+      const hostnames = (await repos.domain.listByProject(projectId))
+        .filter((d) => !d.operatorManagedOrigin).map((d) => d.hostname);
       if (source?.workspaceId) {
         const run = runId ? await repos.dockerMigrationRun.findById(runId) : undefined;
         const oldDeploymentId = run?.recovery?.sourceProject?.activeDeploymentId;

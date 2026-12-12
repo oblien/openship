@@ -1131,10 +1131,12 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
 
     /** Clear only routing metadata. A domain delete can condition this on the
      * exact warning it observed so it cannot clear a concurrent failure. */
-    async clearRoutingWarning(id: string, expectedWarning?: string): Promise<void> {
+    async clearRoutingWarning(id: string, expectedWarning?: string, remainingWarning?: string): Promise<void> {
       await db.update(deployment)
         .set({
-          meta: sql`${deployment.meta} - 'edgeUnsynced' - 'deployWarning'`,
+          meta: remainingWarning
+            ? sql`jsonb_set(${deployment.meta}, '{deployWarning}', to_jsonb(${remainingWarning}::text))`
+            : sql`${deployment.meta} - 'edgeUnsynced' - 'deployWarning'`,
           updatedAt: new Date(),
         })
         .where(and(

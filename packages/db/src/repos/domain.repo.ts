@@ -218,6 +218,8 @@ export function createDomainRepo(db: Database) {
           )).limit(1);
         connection = binding?.connection;
         if (connection) {
+          if (row.operatorManagedOrigin)
+            throw new ConflictError("Disable automatic Cloudflare Tunnel connections on this server before managing your own origin.");
           if (row.hostname.startsWith("*."))
             throw new ConflictError("Use an exact hostname with the managed Cloudflare Tunnel, or disable the server's automatic domain connection first.");
           row.externalIngress = true;

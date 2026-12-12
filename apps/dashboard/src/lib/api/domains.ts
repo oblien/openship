@@ -41,6 +41,8 @@ export interface DomainState {
 }
 
 export const domainsApi = {
+  setOriginOwner: (projectId: string, hostname: string, operatorManagedOrigin: boolean) =>
+    api.post<{ data: Domain }>("domains", { projectId, hostname, externalIngress: true, operatorManagedOrigin }),
   dnsChallenge: (domainId: string) =>
     api.get<{ data: DomainDnsChallenge | null }>(`${endpoints.domains.byId(domainId)}/dns/challenge`),
   startDnsChallenge: (domainId: string, input: StartDomainDnsChallenge) =>

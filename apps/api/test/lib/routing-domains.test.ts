@@ -426,6 +426,18 @@ describe("buildProjectRouteDomains", () => {
     }
   });
 
+  it("does not plan an operator-managed project vhost from either a row or a saved endpoint", () => {
+    const hostname = "query.example.com";
+    expect(buildProjectRouteDomains({
+      project: { slug: "my-app" } as never,
+      projectDomains: [{ hostname, verified: true, externalIngress: true, operatorManagedOrigin: true }] as never,
+      publicEndpoints: [{ port: 3000, customDomain: hostname, domainType: "custom" }],
+      defaultTargetPort: 3000,
+      runtimeName: "docker",
+      usesManagedRouting: true,
+    })).toEqual([]);
+  });
+
   it("does not prepare certbot for external-ingress custom routes", () => {
     const [route] = buildProjectRouteDomains({
       project: { slug: "my-app" } as any,
@@ -584,6 +596,16 @@ describe("buildProjectRouteDomains", () => {
 
 describe("buildServiceRouteDomains — custom-domain SSL gate", () => {
   const project = { slug: "my-app", name: "My App" } as any;
+
+  it("skips an operator-managed Compose route without losing its upstream port", () => {
+    const hostname = "api.example.com";
+    const context = {
+      project, service: customSvc, runtimeName: "docker", usesManagedRouting: true,
+      domainByHostname: new Map([[hostname, { hostname, verified: true, externalIngress: true, operatorManagedOrigin: true } as never]]),
+    };
+    expect(buildServiceRouteDomains(context)).toEqual([]);
+    expect(buildServiceRouteDomains({ ...context, includeOperatorManaged: true })).toMatchObject([{ hostname }]);
+  });
 
   it("does NOT provision SSL for a custom domain with no verified row (pending)", () => {
     // No domain map → row unknown → treated as unverified → no certbot attempt.

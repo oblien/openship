@@ -292,6 +292,7 @@ export async function applyProjectRouting(
 
     const composite = buildCompositeRegistration({
       services: defs,
+      domainByHostname,
       routingConfig: project.routingConfig,
       resolveTargetUrl,
       resolveStaticRoot,
@@ -313,7 +314,7 @@ export async function applyProjectRouting(
     // throwing would turn that into an "Action Required" warning on a stack nobody
     // asked to be running.
     if (!composite) {
-      const plan = planCompositeRoute(defs, { rewrites: project.routingConfig?.rewrites });
+      const plan = planCompositeRoute(defs, { rewrites: project.routingConfig?.rewrites, domainByHostname });
       if (plan) {
         const frontendRoute = serviceRoutePlans.find(
           ({ service }) => service.id === plan.frontendServiceId,

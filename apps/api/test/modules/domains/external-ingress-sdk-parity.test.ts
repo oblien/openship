@@ -71,6 +71,38 @@ describe("self-hosted external ingress (#706)", () => {
     expect(external.certificate).not.toHaveBeenCalled();
   });
 
+  it("hands off an existing hostname without clearing another hostname's alert (#2018)", async () => {
+    const owner = await seedOwner();
+    const project = await seedProject(owner.orgId);
+    const hostname = "query.example.com";
+    const domain = await repos.domain.create({
+      projectId: project.id, hostname, domainType: "custom", externalIngress: true,
+      verified: true, sslStatus: "external", status: "active",
+    });
+    expect(domain.operatorManagedOrigin).toBe(false);
+    const failure = (host: string) => `[route-apply] registerRoute ${host} failed (non-fatal): Permission denied`;
+    const other = failure("api.example.com");
+    const deployment = (await repos.deployment.create({
+      projectId: project.id, organizationId: owner.orgId, branch: "main", status: "ready",
+      meta: { deployTarget: "local", edgeUnsynced: true, deployWarning: [failure(hostname), other].join("\n") },
+    }))!;
+    await repos.project.setActiveDeployment(project.id, deployment.id);
+    const client = new OpenshipClient({
+      baseUrl: "http://openship.test", token: owner.token, organizationId: owner.orgId,
+      fetch: ((url, init) => app.request(url as string, init)) as typeof fetch,
+    });
+    const input = { hostname, externalIngress: true };
+    await client.domains.create(project.id, { ...input, operatorManagedOrigin: true });
+    expect(await repos.domain.findById(domain.id)).toMatchObject({
+      operatorManagedOrigin: true, verified: true, sslStatus: "external",
+    });
+    expect((await repos.deployment.findById(deployment.id))?.meta).toMatchObject({
+      deployTarget: "local", edgeUnsynced: true, deployWarning: other,
+    });
+    await client.domains.create(project.id, { ...input, operatorManagedOrigin: false });
+    expect(await repos.domain.findById(domain.id)).toMatchObject({ operatorManagedOrigin: false, externalIngress: true });
+  });
+
   it("does not let another organization verify the private domain", async () => {
     const owner = await seedOwner(),
       other = await seedOwner();

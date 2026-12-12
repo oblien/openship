@@ -18,6 +18,14 @@ const infra = vi.hoisted(() => ({
   verifyManagedDomain: vi.fn(),
 }));
 
+const active = vi.hoisted(() => ({
+  findById: vi.fn(), clearRoutingWarning: vi.fn(), listPendingRoleHandovers: async () => [],
+}));
+const tunnel = vi.hoisted(() => vi.fn());
+vi.mock("@repo/platform/engine/lib/cloud-workspace-lock", () => ({
+  withCloudWorkspaceActivity: async (_id: unknown, work: () => Promise<unknown>) => work(),
+}));
+
 const projectRepo = vi.hoisted(() => ({
   findById: vi.fn(),
 }));
@@ -27,8 +35,11 @@ vi.mock("@repo/platform/engine/lib/openship-cloud", () => ({
 }));
 
 vi.mock("@repo/db", () => ({
+  withAdvisoryLock: async (_key: string, fn: () => Promise<unknown>) => fn(),
   repos: {
     domain: domainRepo,
+    deployment: active,
+    ingress: { forDomain: tunnel },
     project: projectRepo,
     server: { findLocal: vi.fn(), getInOrganization: vi.fn().mockResolvedValue(null) },
   },
@@ -116,6 +127,55 @@ describe("addDomain retries", () => {
     projectRepo.findById.mockReset();
     projectRepo.findById.mockResolvedValue(project);
     provisionRecords.mockClear();
+  });
+
+  describe("operator-managed origin", () => {
+    const input = { projectId: project.id, hostname: existingDomain.hostname, externalIngress: true, operatorManagedOrigin: true };
+    const row = { ...existingDomain, domainType: "custom", externalIngress: true };
+    const write = "[route-apply] registerRoute example.com failed (non-fatal): Permission denied";
+    const other = "[route-apply] registerRoute www.example.com failed (non-fatal): Permission denied";
+    const prefix = "Some domain updates could not be confirmed — Retry from the Domains tab: ";
+    const tls = "HTTPS could not be confirmed for 1 domain";
+    beforeEach(() => {
+      domainRepo.findByHostname.mockResolvedValue(row);
+      active.clearRoutingWarning.mockClear();
+      tunnel.mockReset();
+    });
+
+    it.each([
+      [write, ""],
+      [write + "\n" + other, other],
+      [prefix + "example.com: Permission denied; www.example.com: failed · " + tls, prefix + "www.example.com: failed · " + tls],
+    ])("retires only this host's warning on handoff (%s)", async (deployWarning, remaining) => {
+      projectRepo.findById.mockResolvedValue({ ...project, activeDeploymentId: "dep_1" });
+      active.findById.mockResolvedValue({
+        id: "dep_1", projectId: project.id, organizationId: project.organizationId,
+        meta: { deployTarget: "server", serverId: "srv_1", edgeUnsynced: true, deployWarning },
+      });
+      await addDomain(context as any, input);
+      expect(domainRepo.update).toHaveBeenCalledWith(row.id, { operatorManagedOrigin: true });
+      expect(active.clearRoutingWarning).toHaveBeenCalledExactlyOnceWith("dep_1", deployWarning, remaining);
+    });
+
+    it("keeps external TLS on an ordinary re-save and when returning the vhost to OpenShip", async () => {
+      domainRepo.findByHostname.mockResolvedValue({ ...row, operatorManagedOrigin: true });
+      await addDomain(context as any, { ...input, operatorManagedOrigin: undefined });
+      expect(domainRepo.update).not.toHaveBeenCalled();
+      await addDomain(context as any, { ...input, operatorManagedOrigin: false });
+      expect(domainRepo.update).toHaveBeenCalledExactlyOnceWith(row.id, { operatorManagedOrigin: false });
+    });
+
+    it("rejects Cloud, local TLS, managed tunnels and another project's hostname", async () => {
+      infra.target = "cloud";
+      await expect(addDomain(context as any, input)).rejects.toThrow(/self-hosted/);
+      infra.target = "local";
+      await expect(addDomain(context as any, { ...input, externalIngress: false })).rejects.toThrow(/external ingress/);
+      tunnel.mockResolvedValueOnce({ id: "tunnel" });
+      await expect(addDomain(context as any, input)).rejects.toThrow(/tunnel/);
+      domainRepo.findByHostname.mockResolvedValue({ ...row, projectId: "someone_else" });
+      await expect(addDomain(context as any, input)).rejects.toThrow(ConflictError);
+      expect(domainRepo.update).not.toHaveBeenCalled();
+    });
   });
 
   it.each([301, 302, 307, 308])("accepts a Cloud redirect to another project-owned hostname (%s)", async redirectStatus => {
