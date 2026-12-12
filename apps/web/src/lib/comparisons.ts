@@ -243,6 +243,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "dokku",
     name: "Dokku",
     group: "self-hosted",
+    logo: "dokku",
     summary: "Give your Git-push workflow a complete operations workspace.",
     choose: {
       provider:
@@ -272,6 +273,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "caprover",
     name: "CapRover",
     group: "self-hosted",
+    logo: "caprover",
     summary: "Move beyond individual app deployments to a connected project workflow.",
     choose: {
       provider:
@@ -301,6 +303,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "render",
     name: "Render",
     group: "cloud",
+    logo: "render",
     summary: "Keep managed convenience, with a route to infrastructure ownership.",
     choose: {
       provider:
@@ -334,6 +337,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "fly-io",
     name: "Fly.io",
     group: "cloud",
+    logo: "fly-io",
     summary: "Put your application stack, data and operations in one workspace.",
     choose: {
       provider:
@@ -363,6 +367,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "heroku",
     name: "Heroku",
     group: "cloud",
+    logo: "heroku",
     summary: "Bring your processes and data together, with ownership built in.",
     choose: {
       provider:
@@ -392,6 +397,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "netlify",
     name: "Netlify",
     group: "cloud",
+    logo: "netlify",
     summary: "Give your site and its supporting services the same home.",
     choose: {
       provider:
@@ -421,6 +427,7 @@ export const COMPARISONS: readonly Comparison[] = [
     slug: "digitalocean-app-platform",
     name: "DigitalOcean App Platform",
     group: "cloud",
+    logo: "digitalocean-app-platform",
     summary: "Choose your hosting provider without giving up a deployment platform.",
     choose: {
       provider:
