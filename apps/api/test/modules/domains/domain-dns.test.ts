@@ -13,9 +13,8 @@ const projectRepo = vi.hoisted(() => ({
 }));
 
 const serverTarget = vi.hoisted(() => ({
-  resolveProjectServerHost: vi.fn(),
-  resolveSelectedServerHost: vi.fn(),
-  resolveDomainEdgeIpv6: vi.fn(),
+  findLocal: vi.fn(),
+  withExecutor: vi.fn(),
 }));
 
 const cloud = vi.hoisted(() => ({
@@ -36,7 +35,7 @@ vi.mock("@repo/platform/engine/lib/domain-ssl", async (original) => ({
 }));
 vi.mock("@repo/platform/engine/lib/ssh-manager", async (original) => ({
   ...(await original<typeof import("@repo/platform/engine/lib/ssh-manager")>()),
-  sshManager: { probeReachable: edge.probeReachable },
+  sshManager: { probeReachable: edge.probeReachable, withExecutor: serverTarget.withExecutor },
 }));
 vi.mock("@repo/platform/engine/lib/cloud-workspace-scope", () => ({
   workspaceForServer: cloud.workspaceForServer,
@@ -53,7 +52,7 @@ vi.mock("@repo/platform/engine/lib/openship-cloud", () => ({ getNamespaceClient:
 vi.mock("@repo/db", () => ({
   repos: {
     domain: domainRepo, project: projectRepo, deployment: { findById: cloud.findDeployment },
-    server: { getInOrganization: edge.resolveServer },
+    server: { getInOrganization: edge.resolveServer, findLocal: serverTarget.findLocal },
     ingress: { forDomain: vi.fn().mockResolvedValue(null) },
   },
 }));
@@ -63,20 +62,10 @@ vi.mock("../../../src/lib/controller-helpers", async (importOriginal) => {
   return { ...actual, platform: () => ({ target: cloud.enabled ? "cloud" : "local", runtime: {} }) };
 });
 
-vi.mock("@repo/platform/engine/modules/domains/domain-edge-ipv6", () => ({
-  resolveDomainEdgeIpv6: serverTarget.resolveDomainEdgeIpv6,
+vi.mock("@repo/platform/engine/lib/server-target", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/platform/engine/lib/server-target")>()),
+  resolveInstancePublicIp: vi.fn().mockResolvedValue(null),
 }));
-
-vi.mock("@repo/platform/engine/lib/server-target", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@repo/platform/engine/lib/server-target")>();
-  return {
-    ...actual,
-    resolveProjectServerHost: serverTarget.resolveProjectServerHost,
-    resolveServerHost: serverTarget.resolveSelectedServerHost,
-    resolveInstancePublicIp: vi.fn().mockResolvedValue(null),
-    resolveLocalServerHost: vi.fn().mockResolvedValue(null),
-  };
-});
 
 // Capture what the domain layer hands the DNS primitives — the mapping (which
 // hostname, which records) is the whole contract this file guards. The primitives
@@ -93,6 +82,7 @@ import {
   applyDomainDns,
   getDomainRecords,
   planDomainDns,
+  previewRecords,
   verifyDomain,
 } from "@repo/platform/engine/modules/domains/domain.service";
 import { generateToken } from "@repo/platform/engine/lib/domain-token";
@@ -115,17 +105,25 @@ const domain = {
 };
 
 describe("domain DNS plan/apply mapping", () => {
+  const local = { id: "server_local", isLocal: true, sshHost: "203.0.113.10" };
+  const remote = { id: "server_new", isLocal: false, sshHost: "198.51.100.42" };
+  const ipv6 = "2606:4700:100::8";
+
+  function enableIpv6() {
+    serverTarget.withExecutor.mockImplementation(async (_id, run) =>
+      run({ exec: async () => "2: eth0 inet6 " + ipv6 + "/64 scope global permanent" }));
+  }
+
   beforeEach(() => {
     cloud.enabled = false;
     domainRepo.findById.mockReset();
     domainRepo.findById.mockResolvedValue(domain);
     projectRepo.findById.mockReset();
     projectRepo.findById.mockResolvedValue(project);
-    serverTarget.resolveProjectServerHost.mockReset();
-    serverTarget.resolveProjectServerHost.mockResolvedValue("203.0.113.10");
-    serverTarget.resolveDomainEdgeIpv6.mockReset().mockResolvedValue(null);
-    serverTarget.resolveSelectedServerHost.mockReset();
-    serverTarget.resolveSelectedServerHost.mockResolvedValue("198.51.100.42");
+    serverTarget.findLocal.mockReset().mockResolvedValue(local);
+    edge.resolveServer.mockReset().mockResolvedValue(remote);
+    serverTarget.withExecutor.mockReset().mockResolvedValue(null);
+    cloud.findDeployment.mockReset();
     planRecords.mockClear();
     provisionRecords.mockClear();
   });
@@ -156,12 +154,10 @@ describe("domain DNS plan/apply mapping", () => {
   });
 
   it("plans and applies the serving edge’s IPv6 address alongside IPv4", async () => {
-    serverTarget.resolveDomainEdgeIpv6.mockResolvedValue("2606:4700:100::8");
+    enableIpv6();
     await planDomainDns(ctx, "dom_1", "server_new");
     await applyDomainDns(ctx, "dom_1", "server_new");
-    expect(serverTarget.resolveDomainEdgeIpv6).toHaveBeenCalledWith(expect.objectContaining({
-      organizationId: "org_123", targetServerId: "server_new", preferred: "198.51.100.42",
-    }));
+    expect(serverTarget.withExecutor).toHaveBeenCalledWith(remote.id, expect.any(Function));
     const records = [
       { type: "A", name: "example.com", content: "198.51.100.42" },
       { type: "AAAA", name: "example.com", content: "2606:4700:100::8" },
@@ -171,12 +167,64 @@ describe("domain DNS plan/apply mapping", () => {
   });
 
   it("does not suggest an A record when the serving edge only has IPv6", async () => {
-    serverTarget.resolveProjectServerHost.mockResolvedValue("2606:4700:100::8");
-    serverTarget.resolveDomainEdgeIpv6.mockResolvedValue("2606:4700:100::8");
+    serverTarget.findLocal.mockResolvedValue({ ...local, sshHost: ipv6 });
+    enableIpv6();
     const { records } = await getDomainRecords(ctx, "dom_1");
     expect(records).toEqual([
       { type: "AAAA", host: "@", name: "example.com", value: "2606:4700:100::8" },
     ]);
+  });
+
+  it.each([
+    ["local release without a server ID", "local", local],
+    ["remote release with a different next target", "server", remote],
+    ["remote draft without a deployment", null, remote],
+  ] as const)("uses the same edge for preview, saved records, plan and apply on a %s", async (_, deployTarget, server) => {
+    enableIpv6();
+    const selected = {
+      ...project, serverId: deployTarget ? "next-server" : remote.id,
+      activeDeploymentId: deployTarget ? "release" : null,
+    };
+    projectRepo.findById.mockResolvedValue(selected);
+    cloud.findDeployment.mockResolvedValue({
+      id: "release", projectId: project.id, organizationId: ctx.organizationId,
+      meta: { deployTarget, serverId: deployTarget === "server" ? remote.id : undefined },
+    });
+    const preview = await previewRecords(domain.hostname, ctx.organizationId, false, undefined, selected.id);
+    expect(preview.records.map(r => r.value)).toEqual([server.sshHost, ipv6]);
+    expect(await getDomainRecords(ctx, domain.id)).toEqual(preview);
+    await planDomainDns(ctx, domain.id);
+    await applyDomainDns(ctx, domain.id);
+    const inputs = [
+      { type: "A", name: domain.hostname, content: server.sshHost },
+      { type: "AAAA", name: domain.hostname, content: ipv6 },
+    ];
+    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname, inputs);
+    expect(provisionRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname, inputs);
+    expect(serverTarget.withExecutor.mock.calls.map(([id]) => id)).toEqual(Array(4).fill(server.id));
+    if (server.isLocal) {
+      expect(edge.resolveServer).not.toHaveBeenCalled();
+    } else {
+      expect(serverTarget.findLocal).not.toHaveBeenCalled();
+      expect(edge.resolveServer.mock.calls.map(([id]) => id)).toEqual(Array(4).fill(remote.id));
+    }
+  });
+
+  it("never guesses local or the next server for a missing active release", async () => {
+    projectRepo.findById.mockResolvedValue({ ...project, activeDeploymentId: "missing", serverId: remote.id });
+    await planDomainDns(ctx, domain.id);
+    expect(planRecords).toHaveBeenCalledWith(ctx.organizationId, domain.hostname, []);
+    expect(serverTarget.findLocal).not.toHaveBeenCalled();
+    expect(edge.resolveServer).not.toHaveBeenCalled();
+    expect(serverTarget.withExecutor).not.toHaveBeenCalled();
+  });
+
+  it("never falls back to this machine for an unavailable remote server", async () => {
+    edge.resolveServer.mockResolvedValue(null);
+    await expect(applyDomainDns(ctx, domain.id, "missing")).rejects.toMatchObject({ code: "SERVER_TARGET_UNAVAILABLE" });
+    expect(serverTarget.findLocal).not.toHaveBeenCalled();
+    expect(serverTarget.withExecutor).not.toHaveBeenCalled();
+    expect(provisionRecords).not.toHaveBeenCalled();
   });
 
   it("uses the explicit pre-deploy server for records, plan and apply", async () => {
@@ -184,8 +232,8 @@ describe("domain DNS plan/apply mapping", () => {
     await planDomainDns(ctx, "dom_1", "server_new");
     await applyDomainDns(ctx, "dom_1", "server_new");
 
-    expect(serverTarget.resolveSelectedServerHost).toHaveBeenCalledTimes(3);
-    expect(serverTarget.resolveSelectedServerHost).toHaveBeenCalledWith("org_123", "server_new");
+    expect(edge.resolveServer).toHaveBeenCalledTimes(3);
+    expect(edge.resolveServer).toHaveBeenCalledWith("server_new", "org_123");
     expect(records.records).toEqual([
       { type: "A", host: "@", name: "example.com", value: "198.51.100.42" },
     ]);
@@ -200,9 +248,7 @@ describe("domain DNS plan/apply mapping", () => {
   it("drops a record whose target is unknown rather than planning an empty write", async () => {
     // No resolvable server IP → buildRecords emits value "" for the A record;
     // desiredDnsInputs must filter it out, leaving nothing to plan.
-    const serverTarget = await import("@repo/platform/engine/lib/server-target");
-    (serverTarget.resolveProjectServerHost as any).mockResolvedValueOnce(null);
-    (serverTarget.resolveInstancePublicIp as any).mockResolvedValueOnce(null);
+    serverTarget.findLocal.mockResolvedValue(null);
 
     await planDomainDns(ctx, "dom_1");
 
@@ -345,7 +391,7 @@ describe("connected server domains on SaaS", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     cloud.enabled = true;
-    cloud.workspaceForServer.mockResolvedValue({ workspace: null, server: { purpose: "deployment" } });
+    cloud.workspaceForServer.mockResolvedValue({ workspace: null, server: { id: connectedServer, sshHost: address, purpose: "deployment" } });
     cloud.authorize.mockReset().mockResolvedValue(ctx);
     cloud.requireAdmin.mockReset().mockResolvedValue(undefined);
     projectRepo.findById.mockResolvedValue({ ...project, serverId: connectedServer });
@@ -356,7 +402,7 @@ describe("connected server domains on SaaS", () => {
     edge.verifyCert.mockResolvedValue({ verified: false });
     edge.resolveRecords.mockResolvedValue([generateToken(domain.hostname, ctx.organizationId)]);
     edge.issueCert.mockResolvedValue({ verified: true, expiresAt: "2027-01-01", issuer: "Let's Encrypt" });
-    serverTarget.resolveSelectedServerHost.mockResolvedValue(address);
+    serverTarget.withExecutor.mockReset().mockResolvedValue(null);
   });
 
   it("plans and applies records for the connected server and does not consult the Cloud edge", async () => {
@@ -379,7 +425,7 @@ describe("connected server domains on SaaS", () => {
   });
 
   it.each(["10.0.0.7", "100.64.0.7", "ssh.example.com"])("leaves the A target blank for SSH address %s", async (sshHost) => {
-    serverTarget.resolveSelectedServerHost.mockResolvedValueOnce(sshHost);
+    cloud.workspaceForServer.mockResolvedValueOnce({ workspace: null, server: { id: connectedServer, sshHost, purpose: "deployment" } });
     expect((await getDomainRecords(ctx, domain.id)).records[0]).toMatchObject({ type: "A", value: "" });
   });
 
@@ -399,7 +445,7 @@ describe("connected server domains on SaaS", () => {
       meta: { deployTarget: "server", serverId: connectedServer },
     });
     expect((await getDomainRecords(ctx, domain.id)).mode).toBe("selfhosted");
-    expect(serverTarget.resolveSelectedServerHost).toHaveBeenCalledWith(ctx.organizationId, connectedServer);
+    expect(cloud.workspaceForServer).toHaveBeenCalledWith(ctx.organizationId, connectedServer);
     expect(cloud.getClient).not.toHaveBeenCalled();
   });
 

@@ -1,18 +1,11 @@
 "use client";
 
+import type { DomainDnsRecord } from "@/lib/api/domains";
+
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React, { useState } from "react";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-
-export interface DnsRecordCardRecord {
-  type: "CNAME" | "A" | "AAAA" | "TXT";
-  /** Zone-relative label (`@`, `app`) — what most provider forms want. */
-  host: string;
-  /** Fully-qualified record name — the always-correct fallback. */
-  name?: string;
-  value: string;
-}
 
 /**
  * One DNS record, laid out as the form the user is about to fill in at their
@@ -29,7 +22,7 @@ export default function DnsRecordCard({
   record,
   onCopy,
 }: {
-  record: DnsRecordCardRecord;
+  record: DomainDnsRecord;
   /** Host-level copy (toast). Clipboard is written here when omitted. */
   onCopy?: (text: string) => void | Promise<void>;
 }) {

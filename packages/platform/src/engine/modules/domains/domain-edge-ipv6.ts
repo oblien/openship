@@ -1,7 +1,7 @@
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { ipAddressVersion } from "@repo/core";
-import { repos, type Project } from "@repo/db";
-import { resolveServerIdForProject } from "../../lib/edge-host-executor";
+import type { Server } from "@repo/db";
+import { assertServerExecution } from "../system/server-access";
 import { sshManager } from "../../lib/ssh-manager";
 import { isPrivateIp } from "../../lib/ssrf-guard";
 
@@ -30,24 +30,10 @@ export function selectDomainIpv6(output: string, preferred?: string | null): str
     (addresses.length === 1 ? addresses[0]! : null);
 }
 
-export async function resolveDomainEdgeIpv6({
-  organizationId,
-  targetServerId,
-  project,
-  preferred,
-}: {
-  organizationId?: string;
-  targetServerId?: string;
-  project?: Project;
-  preferred?: string | null;
-}): Promise<string | null> {
-  if (!organizationId) return null;
+/** Probe only the same organization-scoped server that supplied the A record. */
+export async function resolveDomainEdgeIpv6(server: Server, preferred?: string | null): Promise<string | null> {
   try {
-    const serverId = targetServerId ??
-      (project ? await resolveServerIdForProject(project) : (await repos.server.findLocal(organizationId))?.id);
-    if (!serverId) return null;
-    const server = await repos.server.getInOrganization(serverId, organizationId);
-    if (!server || server.workspaceId || server.purpose === "migration_source") return null;
+    await assertServerExecution(server);
     return await sshManager.withExecutor(server.id, async (executor) =>
       selectDomainIpv6(await executor.exec(readAddresses, { timeout: 3000 }), preferred),
     );

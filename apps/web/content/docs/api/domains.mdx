@@ -79,6 +79,10 @@ curl -X POST "$OPENSHIP_URL/api/domains/preview" \
 </Tab>
 </Tabs>
 
+Pass `projectId` to preview the current deployment's records. Before the first
+deployment, OpenShip uses the project's selected server. Pass `serverId` to
+preview a specific destination instead.
+
 The response's `mode` tells you which setup applies. `selfhosted` returns address
 records for your server, including `AAAA` when a public IPv6 edge address is known.
 `cloud` returns a CNAME to Openship Cloud. In `external` mode, your own proxy

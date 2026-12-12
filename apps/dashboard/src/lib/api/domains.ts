@@ -1,7 +1,7 @@
 import { ApiError, api } from "./client";
 import { endpoints } from "./endpoints";
 import type { DnsPlanResult, DnsProvisionResult } from "./dns";
-import type { Domain, DomainDiagnostics, DomainDnsChallenge, StartDomainDnsChallenge } from "@repo/contracts";
+import type { Domain, DomainDiagnostics, DomainDnsChallenge, DomainRecords, StartDomainDnsChallenge } from "@repo/contracts";
 
 export interface DomainVerifyResult {
   verified: boolean;
@@ -14,17 +14,8 @@ export interface DomainVerifyResult {
 /** One DNS record to add. `host` = zone-relative label (`@`/`app`); `name` =
  *  the always-correct FQDN (what verification resolves) — show it as the
  *  fallback when the provider rejects the relative host (multi-part TLDs). */
-export interface DomainDnsRecord {
-  type: "CNAME" | "A" | "AAAA" | "TXT";
-  host: string;
-  name: string;
-  value: string;
-}
-
-export interface DomainDnsRecords {
-  mode: "cloud" | "selfhosted" | "external";
-  records: DomainDnsRecord[];
-}
+export type DomainDnsRecords = DomainRecords;
+export type DomainDnsRecord = DomainRecords["records"][number];
 
 export interface DomainSslVerifyResult {
   domain: string;
@@ -69,11 +60,11 @@ export const domainsApi = {
   /** Get DNS records preview for a hostname (no domain creation needed). */
   /** `includeWww` mirrors the Add-domain toggle so the panel shows the www
    *  sibling's record too — the toggle claims a SECOND hostname. */
-  previewRecords: (hostname: string, includeWww = false, serverId?: string) =>
+  previewRecords: (hostname: string, includeWww = false, serverId?: string, projectId?: string) =>
     api.post<{ data: DomainDnsRecords }>(endpoints.domains.preview, {
       hostname,
       includeWww,
-      ...(serverId ? { serverId } : {}),
+      ...(serverId ? { serverId } : { projectId }),
     }),
 
   /** Remove a domain/route (DELETE /domains/:id). Drops the route + its edge

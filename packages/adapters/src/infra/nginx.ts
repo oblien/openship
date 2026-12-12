@@ -238,6 +238,7 @@ const FORWARD_VARS = `    set $openship_connection close;
  * 5 — neutral default error pages and optional per-route maintenance/pages.
  * 6 — only request an upstream protocol upgrade when the client asks for one.
  * 7 — bind the free-domain client-IP header to trusted Cloud proxy addresses.
+ * 8 — add conditional IPv6 listeners to HTTP and TLS server blocks.
  */
 export const VHOST_GENERATION = 8;
 

@@ -60,9 +60,11 @@ a managed edge. Review these differences when moving a project between them.
 ### IPv6 on the self-hosted edge
 
 On a Linux host with IPv6 enabled, the edge listens on both IPv4 and IPv6 for
-HTTP and HTTPS. After upgrading the controller and edge image, redeploy an app
-or reapply its routing to refresh the saved virtual hosts. In **Domains → DNS
-records**, OpenShip shows an `AAAA` record when the serving host is listening on
+HTTP and HTTPS. When the new edge image starts, it adds IPv6 listeners to
+existing OpenShip-generated routes. You can keep the app running. If you
+manage custom Nginx configuration yourself, check its listeners before
+publishing IPv6 records. In **Domains → DNS records**, OpenShip shows an
+`AAAA` record when the serving host is listening on
 both IPv6 ports and OpenShip can identify a public IPv6 address on its uplink.
 Keep the `A` record alongside it if your host also has IPv4. Ensure TCP ports
 80 and 443 are reachable over IPv6 in the host and provider firewalls.

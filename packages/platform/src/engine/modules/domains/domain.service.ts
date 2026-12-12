@@ -16,7 +16,7 @@
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
-import { repos, normalizeRoutingFields, type Domain, type Project } from "@repo/db";
+import { repos, normalizeRoutingFields, type Domain, type Project, type Server } from "@repo/db";
 import {
   AppError,
   NotFoundError,
@@ -54,10 +54,9 @@ import { getNamespaceClient } from "../../lib/openship-cloud";
 import type { DeploymentMeta } from "../../lib/deployment-runtime";
 import {
   assertServerWorkspaceMatchesDeployment,
-  resolveProjectServerHost,
-  resolveLocalServerHost,
+  localServerAddress,
+  requireOrgServer,
   resolveInstancePublicIp,
-  resolveServerHost,
   isLoopbackHost,
 } from "../../lib/server-target";
 import { reconcileProjectRoutes } from "../../lib/route-apply.service";
@@ -95,6 +94,7 @@ import type { DnsRecordInput } from "../dns/types";
 import { normalizeName, zoneCandidates } from "../dns/names";
 import { assertServerExecutionTarget } from "../system/server-access";
 import { withDomainDiagnostics } from "./domain-diagnostics";
+import { readDeployMeta, resolveProjectLiveDeployTarget } from "../projects/project-deploy-target";
 import { resolveDomainEdgeIpv6 } from "./domain-edge-ipv6";
 
 // ─── List ────────────────────────────────────────────────────────────────────
@@ -519,9 +519,17 @@ export async function previewRecords(
   organizationId?: string,
   includeWww = false,
   serverId?: string,
+  projectId?: string,
 ) {
+  let project: Project | undefined;
+  if (projectId) {
+    if (!organizationId) throw new NotFoundError("Project", projectId);
+    const row = await repos.project.findById(projectId);
+    assertResourceInOrg(row, "Project", organizationId, projectId);
+    project = row;
+  }
   const token = generateToken(hostname);
-  return buildRecords(hostname, token, undefined, false, organizationId, includeWww, serverId);
+  return buildRecords(hostname, token, project, false, organizationId, includeWww, serverId);
 }
 
 // ─── Get DNS records (existing domain) ───────────────────────────────────────
@@ -989,7 +997,7 @@ async function checkDomain(
     // Fast-fail a dead/slow REMOTE server (~2.5s TCP probe) with a clear message
     // + immediate "connecting" feedback, instead of hanging on the full SSH
     // connect timeout while the modal sits on a blank "Connecting…".
-    const serverId = destination?.serverId ?? await resolveServerIdForProject(project);
+    const serverId = destination?.server.id ?? await resolveServerIdForProject(project);
     if (serverId) {
       const server = await repos.server
         .getInOrganization(serverId, ctx.organizationId)
@@ -1725,7 +1733,7 @@ function organizationDomainProof(hostname: string, organizationId: string): Extr
 
 type CloudDnsDestination =
   | { kind: "managed"; workspaceId: string }
-  | { kind: "connected"; serverId: string };
+  | { kind: "connected"; server: Server };
 
 async function resolveCloudDnsDestination(
   organizationId: string,
@@ -1737,7 +1745,7 @@ async function resolveCloudDnsDestination(
     assertServerWorkspaceMatchesDeployment(workspace?.id ?? null, snapshot);
     if (workspace) return { kind: "managed", workspaceId: workspace.id };
     await assertServerExecutionTarget(server);
-    return { kind: "connected", serverId: id };
+    return { kind: "connected", server };
   }
 
   if (serverId) {
@@ -1812,11 +1820,40 @@ async function recordsAfterDomainSave(domain: Domain, project: Project, organiza
       includeWww,
     );
   } catch (error) {
-    if (platform().target !== "cloud") throw error;
     observeCaughtError(error, "platform/engine/modules/domains/domain.service");
-    // The domain is already saved. A dedicated records read can be retried.
-    return { mode: "cloud" as const, records: [] };
+    // The domain is already saved. A missing destination must not make that
+    // write appear to have failed. Explicit records reads and DNS writes still fail closed.
+    return { mode: platform().target === "cloud" ? "cloud" as const : "selfhosted" as const, records: [] };
   }
+}
+
+/**
+ * Resolve both addresses from one destination. An explicit deployment selection
+ * wins. Otherwise use the live release, then the draft binding before first deploy.
+ * Only a local target may use the controller's own public address.
+ */
+async function selfHostedDnsTarget(organizationId?: string, project?: Project, serverId?: string) {
+  if (!serverId && project) {
+    const target = project.activeDeploymentId
+      ? await resolveProjectLiveDeployTarget(project)
+      : readDeployMeta(project, null);
+    if (target.deployTarget === "cloud" || (!target.deployTarget && project.activeDeploymentId)) return null;
+    if (target.deployTarget === "server" || target.deployTarget === "cluster") {
+      if (!target.serverId) return null;
+      serverId = target.serverId;
+    }
+  }
+  if (serverId && !organizationId) return null;
+  const server = !organizationId ? null : serverId
+    ? await requireOrgServer(serverId, organizationId)
+    : await repos.server.findLocal(organizationId);
+  if (server?.workspaceId) return null;
+  if (server && !server.isLocal) return { server, host: server.sshHost };
+  const host = localServerAddress(server) ?? await resolveInstancePublicIp().catch((error) => {
+    observeCaughtError(error, "platform/engine/modules/domains/domain.service");
+    return null;
+  });
+  return { server, host };
 }
 
 /**
@@ -1906,31 +1943,12 @@ async function buildRecords(
     // there's nothing for us to hand them.
     return { mode: "external", records: [] };
   }
-  // A record is GUIDANCE only ("point it here"). We never resolve it — a CDN in
-  // front would answer with its own IP — so it's a hint, not a gate. Read the
-  // box's public address (resolved once at ensure-server): the deployed project's
-  // server, else this org's "This Server" row for the pre-deploy preview.
   const connected = destination?.kind === "connected";
-  const serverId = connected ? destination.serverId : targetServerId;
-  let serverIp =
-    serverId && organizationId
-      ? await resolveServerHost(organizationId, serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; })
-      : ((await resolveProjectServerHost(project)) ??
-        (organizationId ? await resolveLocalServerHost(organizationId) : null));
-  // A loopback is the local row's display host when no public IP was known at
-  // registration — useless as "point your domain here". Re-detect live for this
-  // (user-initiated, off-hot-path) preview; leave EMPTY so the UI shows a
-  // placeholder rather than a dead `127.0.0.1` the operator would copy verbatim.
-  if ((!serverIp || isLoopbackHost(serverIp)) && !serverId) {
-    const detected = await resolveInstancePublicIp().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain.service"); return null; });
-    serverIp = detected && !isLoopbackHost(detected) ? detected : null;
-  }
-  const ipv6 = await resolveDomainEdgeIpv6({
-    organizationId,
-    targetServerId: serverId,
-    project,
-    preferred: serverIp,
-  });
+  const edge = connected
+    ? { server: destination.server, host: destination.server.sshHost }
+    : await selfHostedDnsTarget(organizationId, project, targetServerId);
+  const serverIp = edge?.host;
+  const ipv6 = edge?.server ? await resolveDomainEdgeIpv6(edge.server, serverIp) : null;
   // A connected server's SSH address may be private or a hostname for a tunnel.
   const ipv4 =
     serverIp && ipAddressVersion(serverIp) === 4 && !isLoopbackHost(serverIp) &&
