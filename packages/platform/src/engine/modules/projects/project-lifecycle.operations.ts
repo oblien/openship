@@ -137,6 +137,7 @@ export function createProjectLifecycleOperations(
           forceOrphan,
           wipeVolumes,
           recordOnly,
+          deleteDnsRecords,
           ok: result.ok,
           rowDeleted: result.rowDeleted,
           steps: result.steps,

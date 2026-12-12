@@ -1,3 +1,4 @@
+import type { RemoveProjectInput } from "@repo/contracts";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -31,7 +32,7 @@ import { ProjectIconSetting } from "@/components/project-settings/ProjectIconSet
 import { RuntimeSourceUpdateDialog } from "@/components/updates/RuntimeSourceUpdate";
 
 interface Props {
-  onDeleteProject: (wipeVolumes?: boolean, recordOnly?: boolean, deleteDnsRecords?: boolean) => void;
+  onDeleteProject: (options: RemoveProjectInput) => void;
 }
 
 const ICON_TONES = {

@@ -1,4 +1,5 @@
 "use client";
+import type { RemoveProjectInput } from "@repo/contracts";
 import { ProjectActions } from "@/components/actions/ProjectActions";
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -674,18 +675,7 @@ const ProjectSettingsContent = () => {
     unconfirmedDeletionFor,
   ]);
 
-  const handleDeleteProject = async (
-    wipeVolumes = false,
-    // Record-only (soft) delete — kept ahead of force/forceOrphan so the delete
-    // modal's (wipeVolumes, recordOnly) call maps positionally, and so it survives
-    // the force/forceOrphan retries below.
-    recordOnly = false,
-    // Release the Openship-managed DNS records of the project's domains. Also
-    // positional from the modal, and carried through the retries below.
-    deleteDnsRecords = false,
-    force = false,
-    forceOrphan = false,
-  ) => {
+  const handleDeleteProject = async (options: RemoveProjectInput = {}) => {
     const deletedId = projectData.id;
     setUnconfirmedDeletionFor(prev => prev === deletedId ? null : prev);
     const setDeletionState = (deletedAt: string | null) => {
@@ -729,13 +719,7 @@ const ProjectSettingsContent = () => {
     setDeletionState(new Date().toISOString());
 
     try {
-      const response = await projectsApi.delete(deletedId, {
-        wipeVolumes,
-        recordOnly,
-        deleteDnsRecords,
-        force,
-        forceOrphan,
-      });
+      const response = await projectsApi.delete(deletedId, options);
       // 200: full success. 207 (partial success — row deleted but some
       // external cleanup failed) lands here too because ApiClient only
       // throws on >=400. Surface it as a warning toast and STILL leave
@@ -838,9 +822,9 @@ const ProjectSettingsContent = () => {
         // Guard on `!force` so a forced call that somehow still reports active
         // work can't loop.
         if (body.code === "PROJECT_HAS_ACTIVE_WORK") {
-          if (!force) {
+          if (!options.force) {
             showToast(t.projects.delete.cancellingActiveWork, "success", t.projects.delete.cleaningUpTitle);
-            void handleDeleteProject(wipeVolumes, recordOnly, deleteDnsRecords, true, forceOrphan);
+            void handleDeleteProject({ ...options, force: true });
             return;
           }
           showToast(
@@ -904,7 +888,7 @@ const ProjectSettingsContent = () => {
                     type="button"
                     onClick={() => {
                       hideModal(modalId);
-                      void handleDeleteProject(wipeVolumes, recordOnly, deleteDnsRecords, force, true);
+                      void handleDeleteProject({ ...options, forceOrphan: true });
                     }}
                     className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-danger-solid px-4 text-sm font-medium text-white transition-colors hover:bg-danger-solid/90"
                   >
@@ -1104,9 +1088,9 @@ const ProjectSettingsContent = () => {
         projectId={id}
         projectName={projectData.name}
         selfHosted={projectData.deployTarget !== "cloud"}
-        onConfirm={(wipeVolumes, recordOnly, deleteDnsRecords) => {
+        onConfirm={(options) => {
           setRetryDeletionFor(null);
-          void handleDeleteProject(wipeVolumes, recordOnly, deleteDnsRecords);
+          void handleDeleteProject(options);
         }}
       />
     </>

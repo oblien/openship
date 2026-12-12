@@ -1,3 +1,4 @@
+import type { RemoveProjectInput } from "@repo/contracts";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import React, { useEffect, useId, useState } from "react";
@@ -10,7 +11,7 @@ import { useDialogFocus } from "@/hooks/useDialogFocus";
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (wipeVolumes: boolean, recordOnly: boolean, deleteDnsRecords: boolean) => void;
+  onConfirm: (options: RemoveProjectInput) => void;
   projectName: string;
   projectId?: string | number;
   /** Static self-hosted signal from the caller (not cloud-managed). Gates the
@@ -56,7 +57,7 @@ const DeletionModalContent = ({
   // only the Openship record. Self-hosted only (hidden for cloud below).
   const [recordOnly, setRecordOnly] = useState(false);
   // Release the Openship-managed DNS records (Cloudflare / DigitalOcean) of the
-  // project's custom domains. Default on — same as removing a single domain.
+  // project's custom domains only after explicit consent.
   const [deleteDnsRecords, setDeleteDnsRecords] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -123,23 +124,24 @@ const DeletionModalContent = ({
     if (group) group.envKeys.push(l.envKey);
     else linkedGroups.set(l.targetProjectId, { name: l.targetName, envKeys: [l.envKey] });
   }
+  const customDomains = preview?.customDomains ?? [];
+  const showDnsBlock = !previewLoading && customDomains.length > 0 && !recordOnly;
+
   // Record-only is offered only for self-hosted projects (cloud must fully
   // delete — the backend enforces this regardless of the UI). Gate on the
   // caller's static signal when given (so an imported/unreachable-server project
   // still shows it), else fall back to the live preview.
   const canRecordOnly = selfHosted ?? (!previewLoading && !!preview?.selfHosted);
   const showWipeBlock = !previewLoading && hasVolumes && !recordOnly;
-  const customDomains = preview?.customDomains ?? [];
-  const showDnsBlock = !previewLoading && customDomains.length > 0 && !recordOnly;
 
   const handleConfirm = () => {
     if (isConfirmDisabled) return;
     // Record-only keeps the workload serving, so its DNS must keep resolving.
-    onConfirm(
-      showWipeBlock ? wipeVolumes : false,
+    onConfirm({
+      wipeVolumes: showWipeBlock && wipeVolumes,
       recordOnly,
-      showDnsBlock && deleteDnsRecords,
-    );
+      deleteDnsRecords: showDnsBlock && deleteDnsRecords,
+    });
     onClose();
   };
 

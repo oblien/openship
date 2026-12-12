@@ -1,4 +1,4 @@
-import type { ProjectEdgePagesStatus } from "@repo/contracts";
+import type { ProjectEdgePagesStatus, RemoveProjectInput } from "@repo/contracts";
 import type { ProjectEdgePages } from "@repo/core";
 import { api } from "./client";
 import type { PrepareComposeService, PrepareProjectResponse } from "./deploy";
@@ -393,18 +393,7 @@ export const projectsApi = {
    *  `forceOrphan=true` drops the row even when a resource on a REACHABLE
    *  server keeps failing to destroy (records it for GC). Resources on an
    *  UNREACHABLE server are always orphaned regardless — enforced delete. */
-  delete: (
-    id: string | number,
-    body: {
-      wipeVolumes?: boolean;
-      force?: boolean;
-      forceOrphan?: boolean;
-      /** Record-only: drop the OpenShip row, keep the server workload (self-hosted). */
-      recordOnly?: boolean;
-      /** Delete Openship-managed DNS records of the project's custom domains when requested. */
-      deleteDnsRecords?: boolean;
-    } = {},
-  ) => {
+  delete: (id: string | number, body: RemoveProjectInput = {}) => {
     const { force, forceOrphan, recordOnly, ...rest } = body;
     const query = new URLSearchParams();
     if (force) query.set("force", "true");

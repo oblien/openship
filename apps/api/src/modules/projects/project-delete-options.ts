@@ -1,13 +1,7 @@
 import { AppError } from "@repo/core";
 import { normalizeProjectDeleteOptions } from "@repo/contracts";
 
-export interface ProjectDeleteOptions {
-  force: boolean;
-  forceOrphan: boolean;
-  wipeVolumes: boolean;
-  recordOnly: boolean;
-  deleteDnsRecords: boolean;
-}
+export type ProjectDeleteOptions = ReturnType<typeof normalizeProjectDeleteOptions>;
 
 type DeleteOptionName = keyof ProjectDeleteOptions;
 

@@ -1,5 +1,6 @@
 "use client";
 
+import type { RemoveProjectInput } from "@repo/contracts";
 import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -19,11 +20,7 @@ import { InvestigationLink } from "@/components/assistant/InvestigationLink";
 
 interface DraftProjectViewProps {
   /** Deletes this environment using the page's normal cleanup policy. */
-  onDeleteProject: (
-    wipeVolumes?: boolean,
-    recordOnly?: boolean,
-    deleteDnsRecords?: boolean,
-  ) => void | Promise<void>;
+  onDeleteProject: (options: RemoveProjectInput) => void | Promise<void>;
 }
 
 function relativeTime(iso: string | undefined, t: Dictionary): string {
@@ -116,13 +113,11 @@ export function DraftProjectView({ onDeleteProject }: DraftProjectViewProps) {
             : t.projects.draft.targetPending
   );
 
-  const handleConfirmDelete = async (
-    ...options: [wipeVolumes?: boolean, recordOnly?: boolean, deleteDnsRecords?: boolean]
-  ) => {
+  const handleConfirmDelete = async (options: RemoveProjectInput = {}) => {
     setShowDeleteDialog(false);
     setDeleting(true);
     try {
-      await onDeleteProject(...options);
+      await onDeleteProject(options);
     } finally {
       setDeleting(false);
     }
