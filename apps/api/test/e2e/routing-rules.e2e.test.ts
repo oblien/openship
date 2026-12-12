@@ -1540,16 +1540,30 @@ http {
       expect(response.headers["retry-after"]).toBe("1");
       // rps 1 + burst 1 per one-second window.
       expect(response.headers["ratelimit-policy"]).toBe('"rule";q=2;w=1');
-      expect(response.headers["ratelimit"]).toBe('"rule";r=0;t=1');
+      expect(response.headers["ratelimit"]).toBe('"rule";a=0;w=1');
     }
     // Requests the limit lets through are answered exactly as before.
     for (const response of responses.filter(({ status }) => status === 200)) {
       expect(response.headers["ratelimit"]).toBeUndefined();
+      expect(response.headers["ratelimit-policy"]).toBeUndefined();
     }
     expect((await ask(port, "/first", "other-rate.test")).status).toBe(200);
     expect((await ask(port, "/api/first", "rate.test")).status).toBe(200);
     await sleep(1_100);
     expect((await ask(port, "/next-window", "rate.test")).status).toBe(200);
+  });
+
+  it("keeps custom rate-limit statuses free of 429 quota headers", async () => {
+    await pushRules("other-rate.test", [
+      { pathPrefix: "/custom", spec: { rateLimit: { rps: 1, burst: 1, status: 403 } } },
+    ]);
+    const responses = await Promise.all(
+      Array.from({ length: 12 }, () => ask(port, "/custom", "other-rate.test")),
+    );
+    const custom = responses.find(({ status }) => status === 403);
+    expect(custom?.headers["retry-after"]).toBe("1");
+    expect(custom?.headers["ratelimit"]).toBeUndefined();
+    expect(custom?.headers["ratelimit-policy"]).toBeUndefined();
   });
 
   it("shares country results across access/log phases and caches repeated and unknown IPs", async () => {
