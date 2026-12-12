@@ -6,7 +6,7 @@ import type { ChannelKind } from "@/lib/api/notifications";
 import { AppLogo } from "@/components/AppLogo";
 
 /**
- * The mark for a notification channel — Slack, Discord, Telegram and Teams as their real
+ * The mark for a notification channel — Slack, Discord, Telegram, Teams and X as their real
  * brand logos, a catalog icon for the kinds that have none (email, webhook, in-app).
  *
  * Extracted from `NotificationsTab`, where it lived as a local helper. Anything that lists
@@ -24,6 +24,7 @@ export const CHANNEL_ICONS: Record<ChannelKind, IconName> = {
   discord: "message",
   msteams: "message",
   telegram: "send",
+  x: "send",
   in_app: "smartphone",
 };
 
@@ -33,6 +34,7 @@ export const CHANNEL_LOGOS: Partial<Record<ChannelKind, string>> = {
   discord: "discord",
   msteams: "microsoftteams",
   telegram: "telegram",
+  x: "x",
 };
 
 /** Display name per kind, so no caller has to capitalise a raw enum value itself. */
@@ -43,6 +45,7 @@ export const CHANNEL_LABELS: Record<ChannelKind, string> = {
   discord: "Discord",
   msteams: "Microsoft Teams",
   telegram: "Telegram",
+  x: "X",
   in_app: "In-app",
 };
 
