@@ -36,7 +36,7 @@ export async function assertServiceRedirects(
         { hostname: domain.hostname, redirectTo: domain.redirectTo },
       ]),
   );
-  const previous = new Map(domains.map((domain) => [domain.hostname, domain]));
+  const previous = new Map(domains.map((domain) => [domain.hostname.toLowerCase(), domain]));
   for (const service of changes) {
     const current = service.id ? storedById.get(service.id) : storedByName.get(service.name);
     // Compose sync retains omitted routing fields. Validate the same desired
@@ -54,5 +54,5 @@ export async function assertServiceRedirects(
         });
     }
   }
-  assertRedirectTargets([...hosts.values()]);
+  assertRedirectTargets([...hosts.values()], previous);
 }

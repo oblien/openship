@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   fetch: vi.fn(),
   listDomains: vi.fn(),
+  setOrigin: vi.fn(),
   verifySsl: vi.fn(),
   checkPorts: vi.fn(),
   edgeStatus: vi.fn(),
@@ -44,7 +45,7 @@ vi.mock("@/lib/api", async (original) => {
       listRouteProtection: async () => ({ data: [] }),
       listRouteRules: async () => ({ rules: [] }),
     },
-    domainsApi: { ...actual.domainsApi, list: mocks.listDomains, verifySsl: mocks.verifySsl },
+    domainsApi: { ...actual.domainsApi, list: mocks.listDomains, verifySsl: mocks.verifySsl, setOriginOwner: mocks.setOrigin },
     deployApi: {
       ...actual.deployApi,
       checkPorts: mocks.checkPorts,
@@ -631,6 +632,63 @@ async function openDomainDetails() {
     `[role="region"][aria-label="${detailsCopy.title}: api.example.com"]`,
   )!;
 }
+
+describe("origin route ownership", () => {
+  const toggle = () => host.querySelector<HTMLButtonElement>(
+    `[role="switch"][aria-label="${baseDictionary.projectSettings.domains.add.operatorOrigin}"]`,
+  );
+
+  function externalDomain(patch: Record<string, unknown> = {}) {
+    mocks.settings.projectData.deployTarget = "server";
+    mocks.settings.domainsData.domains = [savedDomain({
+      verified: true, status: "active", sslStatus: "external", externalIngress: true,
+      diagnostics: null, ...patch,
+    })];
+  }
+
+  it.each([true, false])("changes ownership from %s on a service domain", async (owned) => {
+    externalDomain({ operatorManagedOrigin: owned });
+    await render(false, { serviceId: "svc-api" });
+    expect(toggle()?.getAttribute("aria-checked")).toBe(String(owned));
+    await act(async () => toggle()!.click());
+    expect(mocks.setOrigin).toHaveBeenCalledExactlyOnceWith("project-a", "api.example.com", !owned);
+    expect(mocks.invalidate).toHaveBeenCalledWith("project-a");
+  });
+
+  it("shows ownership on the single-app endpoint", async () => {
+    mocks.settings.servicesData.services = [];
+    Object.assign(mocks.settings.projectData, {
+      serviceCount: 0,
+      publicEndpoints: [{ domainType: "custom", customDomain: "api.example.com", port: 4010 }],
+    });
+    externalDomain({ serviceId: null, operatorManagedOrigin: true });
+    await render();
+    expect(toggle()?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows ownership on an unattached domain", async () => {
+    externalDomain({ hostname: "other.example.com", serviceId: null, operatorManagedOrigin: true });
+    await render();
+    expect(toggle()?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it.each([
+    { deployTarget: "cluster" }, { deployTarget: "cloud" }, { workspaceId: "ws1" }, { appTemplateId: "openship" },
+  ])("hides the control on unsupported targets %j", async (target) => {
+    externalDomain();
+    Object.assign(mocks.settings.projectData, target);
+    await render(false, { serviceId: "svc-api" });
+    expect(toggle()).toBeNull();
+  });
+
+  it.each([
+    { externalIngress: false }, { manualSsl: true }, { redirectTo: "www.example.com" },
+  ])("hides the control for incompatible domains %j", async (patch) => {
+    externalDomain(patch);
+    await render(false, { serviceId: "svc-api" });
+    expect(toggle()).toBeNull();
+  });
+});
 
 describe("domain status details", () => {
   it("shows one repair action when the missing-route explanation is expanded", async () => {

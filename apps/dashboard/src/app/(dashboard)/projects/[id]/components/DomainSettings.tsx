@@ -26,7 +26,7 @@ import { getApiErrorMessage, projectsApi, deployApi, domainsApi, servicesApi, ty
 import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
-import type { DomainDiagnostics } from "@repo/contracts";
+import type { Domain, DomainDiagnostics } from "@repo/contracts";
 import { usePlatform } from "@/context/PlatformContext";
 import { useCloud } from "@/context/CloudContext";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
@@ -113,6 +113,7 @@ interface DomainSummaryItem {
    */
   externalIngress?: boolean;
   operatorManagedOrigin?: boolean;
+  manualSsl?: boolean;
   /** Canonical redirect: this hostname answers a 30x to `redirectTo` instead of
    *  serving. Shown on the card so a domain that deliberately serves nothing
    *  doesn't read as broken. */
@@ -131,6 +132,22 @@ interface DomainSummaryItem {
    * pills become pressable and open the diagnosis.
    */
   diagnosis?: DomainDiagnosis;
+}
+
+// Every card uses the persisted hostname's ownership and redirect settings.
+// An endpoint without a saved domain can only describe a redirect.
+function domainRouteSettings(
+  domain?: Pick<Domain, "externalIngress" | "operatorManagedOrigin" | "manualSsl" | "redirectTo" | "redirectStatus"> | null,
+  endpoint?: Pick<ServiceEndpoint, "redirectTo" | "redirectStatus">,
+) {
+  const route = domain ?? endpoint;
+  return {
+    externalIngress: domain?.externalIngress === true,
+    operatorManagedOrigin: domain?.operatorManagedOrigin === true,
+    manualSsl: domain?.manualSsl === true,
+    redirectTo: route?.redirectTo || undefined,
+    redirectStatus: route?.redirectStatus ?? undefined,
+  };
 }
 
 interface DomainDiagnosis extends Omit<DomainDiagnostics, "reason" | "retryAction"> {
@@ -1031,11 +1048,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
           needsVerify,
           ...describeDomainStatus(domain, projectData, t),
           ssl: resolveDomainSsl(hostname, domain, baseDomain, t),
-          // Read from the persisted ROW: a redirecting host still verifies and
-          // certs like any other, so the card must say why it serves no content.
-          redirectTo: typeof domain?.redirectTo === "string" ? domain.redirectTo : undefined,
-          redirectStatus:
-            typeof domain?.redirectStatus === "number" ? domain.redirectStatus : undefined,
+          ...domainRouteSettings(domain, endpoint),
         };
       })
       .filter((domain): domain is DomainSummaryItem => domain !== null);
@@ -2136,8 +2149,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
               liveUrl: `https://${hostname}`,
               isPrimary: domain?.isPrimary ?? false,
               needsVerify: !!domain && domain.verified === false,
-              externalIngress: domain?.externalIngress === true,
-              operatorManagedOrigin: domain?.operatorManagedOrigin === true,
+              ...domainRouteSettings(domain, endpoint),
               ...describeDomainStatus(statusSource, projectData, t, service.enabled && service.exposed),
               ssl: resolveDomainSsl(hostname, statusSource, baseDomain, t),
             },
@@ -2179,8 +2191,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
         liveUrl: `https://${domain?.hostname ?? hostname}`,
         isPrimary: domain?.isPrimary ?? false,
         needsVerify: domain?.verified === false,
-        externalIngress: domain?.externalIngress === true,
-        operatorManagedOrigin: domain?.operatorManagedOrigin === true,
+        ...domainRouteSettings(domain),
         ...describeDomainStatus(domain, projectData, t),
         ssl: resolveDomainSsl(hostname, domain, baseDomain, t),
       }));
@@ -2303,8 +2314,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
       <DomainOverviewCard
         key={item.id}
         domain={item}
-        originControl={supportsOperatorOrigin && item.domainId && item.externalIngress && !item.redirectTo &&
-          !domainRowsByHostname.get(item.hostname.toLowerCase())?.manualSsl ? (
+        originControl={supportsOperatorOrigin && item.domainId && item.externalIngress && !item.redirectTo && !item.manualSsl ? (
           <OriginRouteSwitch checked={!!item.operatorManagedOrigin} disabled={savingOrigin}
             onChange={(checked) => void saveOrigin(item.hostname, checked)} />
         ) : undefined}

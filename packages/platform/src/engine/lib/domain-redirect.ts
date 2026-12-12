@@ -73,7 +73,7 @@ export function normalizeRedirect(input: RedirectInput): {
  * deploy/save paths already hold the full desired set, so this is the natural
  * shape and it can't be fooled by validating rows one at a time.
  */
-export function assertRedirectTargets(hosts: RedirectHost[]): void {
+export function assertRedirectTargets(hosts: RedirectHost[], projectDomains?: RedirectDomainIndex): void {
   const known = new Map(
     hosts.map((h) => [normalizeCustomHostname(h.hostname), normalizeCustomHostname(h.hostname)]),
   );
@@ -82,6 +82,9 @@ export function assertRedirectTargets(hosts: RedirectHost[]): void {
   for (const host of hosts) {
     const from = normalizeCustomHostname(host.hostname);
     if (!host.redirectTo) continue;
+    if (projectDomains?.get(from)?.operatorManagedOrigin) {
+      throw new ValidationError(`Return the origin route for ${from} to OpenShip before adding a redirect.`);
+    }
     const to = normalizeCustomHostname(host.redirectTo);
 
     if (to === from) {
