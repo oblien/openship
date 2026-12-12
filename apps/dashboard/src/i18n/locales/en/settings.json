@@ -902,6 +902,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "Bot token from @BotFather",
       "telegramChatPlaceholder": "Chat ID (e.g. -1001234567890)",
+      "telegramTopicPlaceholder": "Optional: forum topic ID (e.g. 42)",
       "telegramHint": "Create a bot with @BotFather, then message the bot (or add it to your group) so it's allowed to reply.",
       "adding": "Adding…",
       "addChannel": "Add channel",
@@ -915,7 +916,8 @@
         "address": "Email address",
         "url": "Webhook URL",
         "botToken": "Bot token",
-        "chatId": "Chat ID"
+        "chatId": "Chat ID",
+        "topicId": "Topic ID"
       },
       "saving": "Saving…",
       "editHint": "Leave credential fields blank to keep stored secrets. Destination changes require a new test to verify delivery.",
