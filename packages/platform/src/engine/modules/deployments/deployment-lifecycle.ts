@@ -22,7 +22,7 @@ import {
   type ServiceDeployment,
   type Service,
 } from "@repo/db";
-import { DockerRuntime, isEdgeDownMessage, type BuildLogger, type LogEntry } from "@repo/adapters";
+import { DockerRuntime, type BuildLogger, type LogEntry } from "@repo/adapters";
 import type { RuntimeAdapter } from "@repo/adapters";
 import { SYSTEM, managedReleaseTarget, redactUrlCredentials, safeErrorMessage } from "@repo/core";
 import { env } from "../../config/index";
@@ -44,33 +44,7 @@ import { deploymentResourceFailure, type DeploymentFailureMeta } from "./resourc
 import { deploymentArtifacts } from "./deployment-artifacts";
 import { recheckRejectedRegistryCredential } from "../credentials/credential.service";
 
-/**
- * Shared routing/TLS advisory for a deploy whose workloads succeeded. Connection
- * errors don't prove an existing route or certificate stopped serving. Preserve
- * the specific failure and only prescribe an edge restart when it is known down.
- */
-export function routeIssuesWarning(issues: string[], tlsPending: string[] = []): string {
-  const parts: string[] = [];
-  if (issues.length > 0) {
-    const detail = issues.join("; ");
-    parts.push(
-      isEdgeDownMessage(detail)
-        ? `The app is deployed and running, but its domains aren't being served: the edge on this ` +
-            `server is down. Bring the edge back up, then Retry from the Domains tab: ${detail}`
-        : `Some domain updates could not be confirmed — the app is deployed and running. ` +
-            `Existing routes may still be serving; review the errors and Retry from the Domains tab: ${detail}`,
-    );
-  }
-  // A certificate may be missing/invalid, or its check may have been interrupted.
-  // Keep the per-host evidence without inferring a DNS failure or HTTPS outage.
-  if (tlsPending.length > 0) {
-    parts.push(
-      `HTTPS could not be confirmed for ${tlsPending.length} domain${tlsPending.length === 1 ? "" : "s"} — ` +
-        `review the certificate status and Verify from the Domains tab: ${tlsPending.join("; ")}`,
-    );
-  }
-  return parts.join(" · ");
-}
+export { routeIssuesWarning } from "../../lib/route-warnings";
 
 export interface LifecycleContext {
   /**

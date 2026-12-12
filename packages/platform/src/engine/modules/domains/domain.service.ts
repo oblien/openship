@@ -61,6 +61,7 @@ import {
   resolveInstancePublicIp,
   isLoopbackHost,
 } from "../../lib/server-target";
+import { withoutOriginRouteWarning } from "../../lib/route-warnings";
 import { reconcileProjectRoutes } from "../../lib/route-apply.service";
 import { isManagedEdgeWarningForHostname, releaseManagedHostnames } from "../../lib/managed-edge-proxy";
 import { generateToken } from "../../lib/domain-token";
@@ -169,19 +170,7 @@ async function clearOriginRouteWarning(project: Project, hostname: string) {
   const warning = meta?.deployWarning;
   if (!deployment || !meta?.edgeUnsynced || typeof warning !== "string") return;
 
-  const remaining = warning.split("\n").flatMap(line => {
-    const retry = /^\[route-apply\] (?:fallback )?(?:registerRoute|removeRoute) (\S+) failed \(non-fatal\):/.exec(line);
-    if (retry?.[1]?.toLowerCase() === hostname) return [];
-    const sections = line.split(" · ").flatMap(section => {
-      const marker = "Retry from the Domains tab: ";
-      const index = section.indexOf(marker);
-      if (index < 0) return [section];
-      const start = index + marker.length;
-      const issues = section.slice(start).split("; ").filter(issue => !issue.toLowerCase().startsWith(hostname + ": "));
-      return issues.length ? [section.slice(0, start) + issues.join("; ")] : [];
-    });
-    return sections.length ? [sections.join(" · ")] : [];
-  }).join("\n");
+  const remaining = withoutOriginRouteWarning(warning, hostname);
   if (remaining !== warning) {
     await repos.deployment.clearRoutingWarning(deployment.id, warning, remaining);
   }
@@ -190,7 +179,7 @@ async function clearOriginRouteWarning(project: Project, hostname: string) {
 export async function addDomain(ctx: RequestContext, data: TAddDomainBody): Promise<AddDomainResult> {
   const project = await repos.project.findById(data.projectId);
   assertResourceInOrg(project, "Project", ctx.organizationId, data.projectId);
-  if (data.operatorManagedOrigin === undefined) return saveDomain(ctx, project, data);
+  if (data.operatorManagedOrigin === undefined && !data.externalIngress) return saveDomain(ctx, project, data);
 
   // Serialize handoffs with Retry, teardown and live endpoint edits.
   const result = await withLiveProjectRuntimeMutation(project.id, async (live) => {
@@ -290,6 +279,13 @@ async function saveDomain(
       throw new ValidationError("OpenShip manages the origin for this deployment or tunnel.");
     }
   }
+
+  // Passwords can be saved before the domain exists. Serialize the transition
+  // with changeRouteProtection so an enabled policy remains enforceable.
+  if ((data.operatorManagedOrigin || (data.externalIngress && !existing?.externalIngress)) &&
+      (await repos.routeProtection.list(project.id)).some(policy => policy.hostname === hostname && policy.enabled)) {
+    throw new ValidationError("Remove password protection before handing this route to your own proxy.");
+  }
   if (existing) {
 
     // Connecting a custom domain is a two-step dashboard flow: create the
@@ -319,7 +315,12 @@ async function saveDomain(
     if (Object.keys(patch).length > 0) {
       await repos.domain.update(existing.id, patch);
     }
-    if (data.operatorManagedOrigin) await clearOriginRouteWarning(project, hostname);
+    if (data.operatorManagedOrigin) {
+      // A stale advisory must not make a saved handoff look like a failed request.
+      await clearOriginRouteWarning(project, hostname).catch(error => {
+        observeCaughtError(error, "platform/engine/modules/domains/domain.service");
+      });
+    }
     if (data.isPrimary && !existing.isPrimary) {
       await repos.domain.setPrimary(data.projectId, existing.id);
     }
@@ -1539,17 +1540,20 @@ export async function verifyDomainSsl(ctx: RequestContext, domainId: string) {
 export async function uploadDomainCert(ctx: RequestContext, domainId: string, cert: ManualCert) {
   const { domain } = await getDomainWithAuth(domainId, ctx.organizationId);
 
-  if (domain.operatorManagedOrigin) throw new ValidationError("Manage the certificate on your own origin.");
   const result = await installDomainCert(domain.hostname, cert, {
     projectId: domain.projectId ?? undefined,
+    // Persist under the same lock as the install so a handoff cannot slip
+    // between the proxy write and the manual certificate flag.
+    onInstalled: async (current, installed) => {
+      await repos.domain.updateSsl(current.id, {
+        manualSsl: true,
+        sslStatus: "active",
+        sslIssuer: "manual",
+        sslExpiresAt: installed.expiresAt ? new Date(installed.expiresAt) : undefined,
+      });
+    },
   });
-
-  await repos.domain.updateSsl(domainId, {
-    manualSsl: true,
-    sslStatus: "active",
-    sslIssuer: "manual",
-    sslExpiresAt: result.expiresAt ? new Date(result.expiresAt) : undefined,
-  });
+  if (!result.verified) throw new ValidationError("The server could not verify the uploaded certificate.");
 
   return {
     domain: domain.hostname,

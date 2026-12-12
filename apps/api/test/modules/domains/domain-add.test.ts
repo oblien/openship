@@ -40,6 +40,7 @@ vi.mock("@repo/db", () => ({
     domain: domainRepo,
     deployment: active,
     ingress: { forDomain: tunnel },
+    routeProtection: { list: async () => [] },
     project: projectRepo,
     server: { findLocal: vi.fn(), getInOrganization: vi.fn().mockResolvedValue(null) },
   },
