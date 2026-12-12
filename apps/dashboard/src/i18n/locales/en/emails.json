@@ -352,6 +352,10 @@
     "passwordPlaceholder": "Strong password",
     "passwordHint": "At least 12 characters. This is the password for your postmaster mailbox.",
     "relay": {
+      "whyManaged": "Why use OpenShip managed sending?",
+      "reputation": "We manage the sending IPs and their reputation to help your mail reach the inbox. Your server can send even if your host blocks outbound port 25.",
+      "afterCheckout": "What happens after checkout?",
+      "automaticKey": "Verify your domain and finish setup. OpenShip automatically installs a send-only key for that domain. Your inbox stays on your server.",
       "managed": "OpenShip managed sending",
       "custom": "Custom SMTP",
       "usePlan": "Use this plan",

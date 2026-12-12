@@ -384,6 +384,10 @@
     "generateTitle": "Ein starkes, zufälliges Passwort generieren",
     "generate": "Generieren",
     "relay": {
+      "whyManaged": "Warum den Versand über OpenShip nutzen?",
+      "reputation": "Wir verwalten die Versand-IPs und ihre Reputation, damit deine E-Mails besser im Posteingang ankommen. Du kannst auch senden, wenn dein Hoster den ausgehenden Port 25 sperrt.",
+      "afterCheckout": "Was passiert nach dem Bezahlen?",
+      "automaticKey": "Bestätige deine Domain und schließe die Einrichtung ab. OpenShip installiert automatisch einen Schlüssel nur für den Versand über diese Domain. Dein Postfach bleibt auf deinem Server.",
       "managed": "Versand über OpenShip",
       "custom": "Eigenes SMTP",
       "usePlan": "Diesen Tarif nutzen",

@@ -384,6 +384,10 @@
     "generateTitle": "Générer un mot de passe aléatoire fort",
     "generate": "Générer",
     "relay": {
+      "whyManaged": "Pourquoi confier l’envoi à OpenShip ?",
+      "reputation": "Nous gérons les adresses IP d’envoi et leur réputation pour améliorer la délivrabilité. Vous pouvez envoyer des messages même si votre hébergeur bloque le port 25 en sortie.",
+      "afterCheckout": "Que se passe-t-il après le paiement ?",
+      "automaticKey": "Vérifiez votre domaine et terminez la configuration. OpenShip installe automatiquement une clé réservée à l’envoi depuis ce domaine. Votre boîte de réception reste sur votre serveur.",
       "managed": "Envoi géré par OpenShip",
       "custom": "SMTP personnalisé",
       "usePlan": "Utiliser cette offre",

@@ -384,6 +384,10 @@
     "generateTitle": "強力なランダムパスワードを生成",
     "generate": "生成",
     "relay": {
+      "whyManaged": "OpenShip のマネージド送信を使う理由",
+      "reputation": "メールが受信トレイに届きやすくなるよう、送信元 IP とそのレピュテーションを管理します。ホスティング会社がポート 25 の送信を制限していても利用できます。",
+      "afterCheckout": "支払い後の手順",
+      "automaticKey": "ドメインを確認してセットアップを完了してください。OpenShip がそのドメインの送信専用キーを自動でインストールします。受信トレイはご自身のサーバーに残ります。",
       "managed": "OpenShip による送信管理",
       "custom": "カスタム SMTP",
       "usePlan": "このプランを使う",

@@ -384,6 +384,10 @@
     "generateTitle": "Gerar uma palavra-passe aleatória forte",
     "generate": "Gerar",
     "relay": {
+      "whyManaged": "Por que usar o envio gerenciado da OpenShip?",
+      "reputation": "Gerenciamos os IPs de envio e a reputação deles para ajudar seus e-mails a chegar à caixa de entrada. Você pode enviar mesmo se o provedor bloquear a saída pela porta 25.",
+      "afterCheckout": "O que acontece após o pagamento?",
+      "automaticKey": "Verifique seu domínio e conclua a configuração. A OpenShip instala automaticamente uma chave exclusiva para envio por esse domínio. Sua caixa de entrada continua no seu servidor.",
       "managed": "Envio gerenciado pela OpenShip",
       "custom": "SMTP personalizado",
       "usePlan": "Usar este plano",

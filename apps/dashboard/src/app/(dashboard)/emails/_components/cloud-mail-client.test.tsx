@@ -1852,6 +1852,9 @@ it("starts with managed sending and keeps setup open while connecting and paying
   await act(async () => buttonNamed("Continue").click());
   const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog().textContent).toContain("Sending API");
+  expect(dialog().textContent).toContain("Why use OpenShip managed sending?");
+  expect(dialog().textContent).toContain("sending IPs and their reputation");
+  expect(dialog().textContent).toContain("send-only key for that domain");
   expect(dialog().textContent).toContain("$5");
   expect(dialog().textContent).not.toContain("Mailboxes");
   expect(h.summary).not.toHaveBeenCalled();
@@ -1886,9 +1889,9 @@ it("starts with managed sending and keeps setup open while connecting and paying
   await act(async () => buttonNamed("Start Setup").click());
   expect(h.setup).toHaveBeenCalledOnce();
   expect(h.enableApiRelay).not.toHaveBeenCalled();
-  h.enableApiRelay.mockResolvedValueOnce({ configured: true });
-  await act(async () => h.setup.mock.calls[0]![4]({ event: "complete", success: true, domain: "studio.test", mailDomain: "mail.studio.test" }));
-  expect(h.enableApiRelay).toHaveBeenCalledExactlyOnceWith("my-vps", "sender-1");
+  expect(h.setup.mock.calls[0]![3].relay).toEqual({ senderId: "sender-1" });
+  await act(async () => h.setup.mock.calls[0]![4]({ event: "complete", success: true, relayConfigured: true, domain: "studio.test", mailDomain: "mail.studio.test" }));
+  expect(h.enableApiRelay).not.toHaveBeenCalled();
   expect(h.saveRelay).not.toHaveBeenCalled();
 });
 
@@ -1964,6 +1967,7 @@ it("uses the selected dedicated allowance and ignores a completion for a differe
   await act(async () => buttonNamed("Connect domain").click());
   h.setup.mockResolvedValueOnce(undefined);
   await act(async () => buttonNamed("Start Setup").click());
+  expect(h.setup.mock.calls[0]![3].relay).toEqual({ senderId: "own", serviceId: id });
   await act(async () => h.setup.mock.calls[0]![4]({ event: "complete", success: true, domain: "other.test" }));
   expect(h.enableApiRelay).not.toHaveBeenCalled();
   expect(h.saveRelay).not.toHaveBeenCalled();

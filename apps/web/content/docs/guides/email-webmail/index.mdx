@@ -93,8 +93,10 @@ Otherwise, keep setup open and choose a plan. After checkout, click **Back to se
 OpenShip Desktop. If you use a browser and the checkout tab stays open, switch back to the setup tab.
 Setup selects your plan once Cloud confirms payment. Click **Check plan** to refresh.
 
-Click **Connect domain**, publish any required DNS records, and click **Verify**. Your inboxes stay on
-your server. The API relay sends text and HTML from your verified domain.
+Click **Connect domain**, publish the requested DNS records, then click **Verify**.
+Once you finish installation, OpenShip automatically installs a send-only key for that domain
+using your linked Cloud account. You can check the relay in **Sending**. Your inboxes stay on
+your server. The API relay sends text and HTML over HTTPS, even when outbound port 25 is blocked.
 
 You can also choose **Custom SMTP** to enter your own provider's credentials, including for messages
 with attachments, or **Direct delivery** to send from your server's IP. Both work without a Cloud account.
@@ -133,10 +135,13 @@ records for you. Otherwise, copy them in by hand. For a gentler intro to DNS, se
 
 <Step>
 
-### Set reverse DNS (PTR)
+### Set reverse DNS (PTR) for direct delivery
 
-Next comes a second banner: **Set reverse DNS (PTR) before continuing**. This one is different — you set it at
-your **VPS provider's panel** (Hostinger, DigitalOcean, AWS, and so on), **not** at your DNS provider.
+Skip this step if you selected a relay. OpenShip managed sending handles the sending IPs
+and their reputation. Your domain and message content also affect inbox placement.
+
+For **Direct delivery**, setup displays **Set reverse DNS (PTR) before continuing**.
+Set the record in your **VPS provider's panel** (Hostinger, DigitalOcean, AWS, and so on).
 
 The banner shows your server's IP address and the value to point it at (`mail.yourdomain`). Set it there, wait
 a few minutes for it to take effect, then click **I've set the PTRs - continue**.

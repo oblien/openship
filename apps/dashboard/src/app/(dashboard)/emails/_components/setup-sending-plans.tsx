@@ -30,6 +30,7 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
 }) {
   const { t } = useI18n();
   const c = t.emails.cloudClient;
+  const relay = t.emails.setup.relay;
   const cloud = useCloud();
   const catalog = useCloudPlans();
   const mail = catalog.payload?.mail;
@@ -141,6 +142,16 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
             </MailTierCard>
           ))}
         </PricingCardRow>
+        <div className="grid gap-4 pt-2 text-sm @3xl/pricing:grid-cols-2 @3xl/pricing:gap-8">
+          <div>
+            <h3 className="font-medium">{relay.whyManaged}</h3>
+            <p className="mt-1 leading-relaxed text-muted-foreground">{relay.reputation}</p>
+          </div>
+          <div>
+            <h3 className="font-medium">{relay.afterCheckout}</h3>
+            <p className="mt-1 leading-relaxed text-muted-foreground">{relay.automaticKey}</p>
+          </div>
+        </div>
       </>
     );
   }

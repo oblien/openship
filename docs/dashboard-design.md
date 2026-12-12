@@ -1259,7 +1259,9 @@ Use a single row of pricing cards on wide screens and wrap the cards as space na
 In self-hosted Mail Server Setup, default to **OpenShip managed sending**. **Continue** opens the
 Sending API tier cards in the mail pricing dialog. Keep the form open during checkout and offer
 existing sending plans before asking for payment. Select the new plan once the linked workspace
-confirms the matching Sending API subscription. Keep domain setup and installation user-initiated.
+confirms the matching Sending API subscription. Below the pricing cards, explain who manages
+sending IP reputation and when the installer creates a domain-specific key. Keep domain setup
+and installation user-initiated. Show the reverse DNS prompt only for direct delivery.
 Use filled inputs without borders and a compact server summary with the next action on the right.
 Stack the summary below the form on narrow screens. Show provider credentials only for **Custom SMTP**.
 Keep **Direct delivery** available without linking a Cloud account.

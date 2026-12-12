@@ -93,8 +93,12 @@ Choose how the server sends outgoing mail. Incoming mail stays on your server in
   or choose a tier and keep setup open while you complete checkout. In Desktop, click **Back to setup**
   in the browser. In a browser, switch back if the checkout tab stays open. Setup selects your new plan
   once Cloud confirms payment. Click **Check plan** to refresh.
-  Press **Connect domain**, publish any requested DNS records and select **Verify**. The API relay
-  handles text and HTML for that domain. Choose **Custom SMTP** if you need attachments.
+  Press **Connect domain**, publish the requested DNS records and select **Verify**. Choose **Start Setup**
+  and complete the receiving DNS step. Desktop and self-hosted OpenShip use the linked Cloud account
+  to install a send-only key for the verified domain. You need admin access to billing and the mail
+  server. Setup reuses a valid installed key on retry. If setup reports a relay error, open **Sending**
+  on that server and enable the API relay for the domain.
+  The API relay handles text and HTML. Choose **Custom SMTP** if you need attachments.
 - **Custom SMTP** lets you choose a provider preset or enter your own SMTP host, port and credentials.
   The relay applies to all domains. You can change routing later in **Sending**.
 - **Direct delivery** uses your server's IP and requires outbound TCP port 25.
@@ -143,10 +147,12 @@ SSL-certificate step.
 Namecheap, Google Cloud DNS). Direct API push is not shipped yet — each provider currently shows a
 "coming soon" note, so publish the records manually for now.
 
-### PTR hold — set reverse DNS
+### Reverse DNS for direct delivery
 
-After you acknowledge DNS, a sky-blue banner appears: **Set reverse DNS (PTR) before continuing**. This is
-the step people miss most, so it's called out separately.
+If you selected **OpenShip managed sending** or **Custom SMTP**, the relay provider manages the
+sending IPs. Setup skips the reverse DNS prompt for your server.
+
+For **Direct delivery**, setup displays **Set reverse DNS (PTR) before continuing** after you acknowledge DNS.
 
 <Callout title="PTR lives at your VPS provider, not your DNS provider" type="warn">
 PTR (reverse DNS) records are configured in your **VPS provider's panel** (Hostinger, DigitalOcean, AWS,

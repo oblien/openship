@@ -32,7 +32,6 @@ import {
 } from "@/lib/api";
 import { mailHostname } from "@repo/core";
 import { useResourceScope } from "@/hooks/use-scoped-resource";
-import { createManagedMailApi } from "@/lib/api/managed-mail";
 import type { ServerOption } from "@/components/shared/ServerSelector";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { ConnectionNotice } from "@/components/shared/ConnectionNotice";
@@ -510,6 +509,13 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
     fetchStatusForServer(selectedServer.id);
   }, [selectedServer?.id, hintedServerId, fetchStatusForServer]);
 
+  const selectedRelay = useCallback(() => {
+    const pending = setupRelay.current;
+    if (!pending || pending.serverId !== selectedServer?.id || pending.scope !== scope ||
+        pending.domain !== domain.trim().toLowerCase()) return;
+    return pending.relay;
+  }, [selectedServer?.id, scope, domain]);
+
   // Start setup
   const handleStart = useCallback(
     async (fromStep?: number) => {
@@ -526,11 +532,16 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
       abortRef.current = controller;
 
       try {
+        const relay = selectedRelay();
         await mailApi.streamSetup(
           selectedServer.id,
           domain,
           fromStep,
-          adminPassword ? { adminPassword } : undefined,
+          {
+            adminPassword: adminPassword || undefined,
+            relay: relay?.kind === "managed" ? { senderId: relay.senderId, serviceId: relay.serviceId }
+              : relay?.kind === "smtp" ? "smtp" : undefined,
+          },
           (event: MailSSEEvent) => {
             if (controller.signal.aborted || abortRef.current !== controller) return;
             switch (event.event) {
@@ -617,7 +628,7 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
                 // the page would show its install-completed shell with no
                 // credentials/health info until manual refresh.
                 if (selectedServer?.id) {
-                  const pending = setupRelay.current;
+                  const pending = selectedRelay();
                   setupRelay.current = null;
                   const finalize = () => {
                     if (controller.signal.aborted || abortRef.current !== controller) return;
@@ -626,16 +637,18 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
                     refreshMailServers();
                     setServerInUrl(selectedServer.id);
                   };
-                  if (!pending || pending.serverId !== selectedServer.id || pending.scope !== scope ||
-                      !event.success || pending.domain !== event.domain?.trim().toLowerCase() || pending.relay.kind === "direct") {
+                  if (!pending || !event.success || domain.trim().toLowerCase() !== event.domain?.trim().toLowerCase() ||
+                      pending.kind === "direct") {
                     finalize();
                     break;
                   }
-                  const relay = pending.relay;
-                  const save = relay.kind === "managed"
-                    ? createManagedMailApi(relay.serviceId).enableApiRelay(selectedServer.id, relay.senderId)
-                    : mailAdminApi.relay.save(selectedServer.id, relay.settings);
-                  void save
+                  if (pending.kind === "managed") {
+                    if (event.relayConfigured) showToast(t.emailsAdmin.sending.saved, "success", t.emailsAdmin.sending.title);
+                    else showToast(t.emails.setup.relay.retry, "error", t.emailsAdmin.sending.title);
+                    finalize();
+                    break;
+                  }
+                  void mailAdminApi.relay.save(selectedServer.id, pending.settings)
                     .then(() => showToast(t.emailsAdmin.sending.saved, "success", t.emailsAdmin.sending.title))
                     .catch((error) => {
                       observeCaughtError(error, "dashboard/app/(dashboard)/emails/_components/mail-console");
@@ -683,7 +696,7 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
         setRunning(false);
       }
     },
-    [domain, adminPassword, selectedServer, scope, fetchStatusForServer, refreshMailServers, setServerInUrl, showToast, t],
+    [domain, adminPassword, selectedServer, selectedRelay, fetchStatusForServer, refreshMailServers, setServerInUrl, showToast, t],
   );
 
   const handleCancel = useCallback(async () => {
@@ -763,27 +776,8 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
     await fetchStatusForServer(selectedServer.id);
   }, [selectedServer, fetchStatusForServer, t]);
 
-  /**
-   * "I've set the DNS records - continue" click. Acks the gate on the
-   * backend, then transitions DIRECTLY to the PTR banner without doing a
-   * full SSE round-trip first.
-   *
-   * Why: the old flow was ack → POST /mail/setup → backend SSH connect →
-   * readState → persist → fire ptr_pending → halt → persist again. That's
-   * 3-5s of "DNS banner gone, PTR banner not yet visible" which felt like
-   * the click failed (users clicked again).
-   *
-   * Since we already have `dnsRecords.a` / `dnsRecords.aaaa` and the
-   * domain in local state, the PTR banner content is a pure client-side
-   * derivation - no backend round-trip needed to render it. The actual
-   * install resume happens when the user acks PTR (`handleAcknowledgePtr`
-   * calls `handleStart(resumeStep)`).
-   *
-   * Fallback: if `dnsRecords.a` is somehow missing (older state that
-   * predates A/AAAA detection), defer to the backend gate - it might have
-   * augmented IPs we don't, and if not, the SSE just falls through to
-   * step 12 and we treat that as "no PTR step needed".
-   */
+  // Only direct delivery needs a PTR on this host. For a relay, resume the
+  // installation immediately after the receiving DNS checkpoint.
   const handleAcknowledgeDns = useCallback(async () => {
     if (!selectedServer?.id || !dnsPendingStep || !domain) return;
     setAcknowledgingDns(true);
@@ -799,7 +793,8 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
       const ipv6 =
         aaaaRec && typeof aaaaRec.value === "string" ? aaaaRec.value : null;
 
-      if (ipv4) {
+      const relay = selectedRelay();
+      if (ipv4 && (!relay || relay.kind === "direct")) {
         // Show PTR banner instantly - no SSE wait.
         setPtrPending({
           ipv4,
@@ -808,8 +803,6 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
           resumeStep: next,
         });
       } else {
-        // No IPv4 available client-side - let the backend decide whether
-        // to gate on PTR (via augmented host IPs) or fall through.
         await handleStart(next);
       }
     } catch (err) {
@@ -818,7 +811,7 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
     } finally {
       setAcknowledgingDns(false);
     }
-  }, [selectedServer, domain, dnsPendingStep, dnsRecords, handleStart, t]);
+  }, [selectedServer, domain, dnsPendingStep, dnsRecords, selectedRelay, handleStart, t]);
 
   /**
    * "I've set the PTRs - continue" click. Acks the gate on the backend,

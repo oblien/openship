@@ -182,6 +182,11 @@ export const SendingDomainInput = Type.Object(
   { additionalProperties: false },
 );
 export const mailSenderId = Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" });
+export const ManagedSetupRelayInput = Type.Object({
+  senderId: mailSenderId,
+  serviceId: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]{1,128}$" })),
+}, { additionalProperties: false });
+export type ManagedSetupRelay = Static<typeof ManagedSetupRelayInput>;
 export const DedicatedInboxDomainInput = Type.Object({
   ...SendingDomainInput.properties,
   draft: Type.Optional(Type.Literal(true)),

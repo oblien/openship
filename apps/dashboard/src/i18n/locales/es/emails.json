@@ -384,6 +384,10 @@
     "generateTitle": "Generar una contraseña aleatoria segura",
     "generate": "Generar",
     "relay": {
+      "whyManaged": "¿Por qué usar el envío gestionado de OpenShip?",
+      "reputation": "Gestionamos las IP de envío y su reputación para que tus mensajes lleguen a la bandeja de entrada. Puedes enviar aunque tu proveedor bloquee el tráfico saliente por el puerto 25.",
+      "afterCheckout": "¿Qué pasa después del pago?",
+      "automaticKey": "Verifica tu dominio y termina la configuración. OpenShip instala automáticamente una clave solo para enviar desde ese dominio. Tu buzón permanece en tu servidor.",
       "managed": "Envío gestionado por OpenShip",
       "custom": "SMTP personalizado",
       "usePlan": "Usar este plan",
