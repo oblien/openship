@@ -197,10 +197,10 @@ export function composeBuildIssues(build: unknown, options?: Parameters<typeof r
 /**
  * Long-form mount object → short-form spec, or undefined when it isn't one.
  *
- * The mode suffix carries read-only/SELinux/nocopy intent, and `read_only` WINS
- * over the others when a mount sets more than one: the downstream MODE_SUFFIX
- * regex matches a single flag, and of the possible wrong answers, silently
- * granting write access is the worst one.
+ * The mode suffix carries read-only/SELinux/nocopy intent as one comma-separated
+ * list. `read_only` does not replace the others: Docker's short form accepts
+ * `:ro,z` on a bind and `:ro,nocopy` on a named volume, and dropping the second
+ * flag loses the relabel or empty-volume behavior the file declared.
  *
  * `interpolate` applies to the values compose leaves as `${VAR}` in a raw YAML
  * read; callers whose input is already resolved omit it. Deliberately NOT applied
@@ -217,14 +217,23 @@ export function composeMountToSpec(
   const bindOpts = mount.bind as Record<string, unknown> | undefined;
   const volumeOpts = mount.volume as Record<string, unknown> | undefined;
   const selinux = typeof bindOpts?.selinux === "string" ? bindOpts.selinux : undefined;
-  const mode =
-    mount.read_only === true
-      ? ":ro"
-      : volumeOpts?.nocopy === true
-        ? ":nocopy"
-        : selinux === "z" || selinux === "Z"
-          ? `:${selinux}`
-          : "";
+  const type = typeof mount.type === "string" ? mount.type : undefined;
+  const modeFlags: string[] = [];
+  if (mount.read_only === true) modeFlags.push("ro");
+  // `nocopy` is meaningful only on a volume and `selinux` only on a bind. When
+  // the entry is explicitly typed, don't carry one onto the other kind. This
+  // parser also accepts untyped long-form entries; keep the previous nocopy-first
+  // precedence there rather than emitting a mixed `:z,nocopy` mode a bind rejects.
+  if (
+    (type === "bind" || (type === undefined && volumeOpts?.nocopy !== true)) &&
+    (selinux === "z" || selinux === "Z")
+  ) {
+    modeFlags.push(selinux);
+  }
+  if ((type === undefined || type === "volume") && volumeOpts?.nocopy === true) {
+    modeFlags.push("nocopy");
+  }
+  const mode = modeFlags.length ? `:${modeFlags.join(",")}` : "";
 
   if (source && target) return `${source}:${target}${mode}`;
   // No source = an anonymous volume, which is a BARE container path and cannot

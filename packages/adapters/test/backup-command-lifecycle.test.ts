@@ -100,6 +100,15 @@ const service: ServiceHandle = {
 };
 
 describe("bare capture and restore keep the source bytes and status", () => {
+  it("reads a host-level source whose mount carries a combined mode list", async () => {
+    const executor = new BareBackupExecutor({
+      commandExecutor: {},
+    } as unknown as BareRuntime);
+    await expect(
+      executor.listSources({ ...service, volumes: ["/srv/data:/data:ro,z"] }),
+    ).resolves.toEqual([{ id: "/data", source: "/data", target: "/data", type: "bind" }]);
+  });
+
   it("reports a real tar failure even when the compressor succeeds", async () => {
     const bin = await mkdtemp(join(tmpdir(), "openship-backup-pipeline-"));
     try {

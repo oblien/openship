@@ -32,6 +32,10 @@ describe("normalizeAppVolume", () => {
     expect(normalizeAppVolume("storage:ro")).toBe(`storage:${APP_DIR}/storage:ro`);
   });
 
+  it("keeps a combined mode list when expanding a bare path", () => {
+    expect(normalizeAppVolume("storage:ro,nocopy")).toBe(`storage:${APP_DIR}/storage:ro,nocopy`);
+  });
+
   it("mounts an out-of-app absolute path at itself", () => {
     expect(normalizeAppVolume("/var/lib/thing")).toBe("var-lib-thing:/var/lib/thing");
   });
@@ -121,6 +125,12 @@ describe("appVolumeTargets", () => {
       "storage",
       "uploads",
     ]);
+  });
+
+  it("treats a comma-separated mode list as one mode, not as part of the target", () => {
+    expect(
+      appVolumeTargets(["shared:/app/uploads:ro,nocopy", "shared:/app/cache:rw,nocopy"]),
+    ).toEqual(["uploads", "cache"]);
   });
 
   it("ignores mounts outside the app dir (bare has nothing to symlink for those)", () => {

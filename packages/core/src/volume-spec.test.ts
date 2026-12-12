@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatVolumeMount, parseVolumeMount, parseVolumeSpec } from "./volume-spec";
+import {
+  formatVolumeMount,
+  parseVolumeMount,
+  parseVolumeSpec,
+  splitVolumeModeSuffix,
+} from "./volume-spec";
 
 describe("editing service mounts without losing their storage or options", () => {
   it.each([
@@ -28,5 +33,25 @@ describe("editing service mounts without losing their storage or options", () =>
     expect(formatVolumeMount({ ...original, source: " /srv/files " })).toBe(
       "/srv/files:/app/data:rw,cached,Z",
     );
+  });
+});
+
+describe("splitVolumeModeSuffix", () => {
+  it("treats a valid comma-separated mode list as one suffix", () => {
+    expect(splitVolumeModeSuffix("cache:/cache:ro,nocopy")).toEqual({
+      body: "cache:/cache",
+      mode: ":ro,nocopy",
+    });
+    expect(splitVolumeModeSuffix("/srv/data:/data:rw,cached,z")).toEqual({
+      body: "/srv/data:/data",
+      mode: ":rw,cached,z",
+    });
+  });
+
+  it("leaves an unrecognized trailing segment in the path body", () => {
+    expect(splitVolumeModeSuffix("cache:/cache:ro,unknown")).toEqual({
+      body: "cache:/cache:ro,unknown",
+      mode: "",
+    });
   });
 });

@@ -20,14 +20,11 @@
  */
 
 import { STACKS, type StackDefinition, type StackId } from "./stacks";
+import { splitVolumeModeSuffix } from "./volume-spec";
 
 /** Where a generated app image puts the application. Mirrors the WORKDIR the
  *  Docker recipes write (`docker-build-plan.ts`). */
 export const APP_DIR = "/app";
-
-/** Trailing bind-mode suffix (`:ro` / `:rw` / SELinux / nocopy) — same set the
- *  volume namespacer and the backup classifier recognise. */
-const MODE_SUFFIX = /:(ro|rw|z|Z|nocopy)$/;
 
 /**
  * Volume name for a bare app path: `storage/app` → `storage-app`. Only the
@@ -59,9 +56,7 @@ export function normalizeAppVolume(spec: string, appDir: string = APP_DIR): stri
   const raw = spec.trim();
   if (!raw) return null;
 
-  const modeMatch = raw.match(MODE_SUFFIX);
-  const mode = modeMatch ? modeMatch[0] : "";
-  const body = mode ? raw.slice(0, -mode.length) : raw;
+  const { body, mode } = splitVolumeModeSuffix(raw);
 
   // Already `source:target` (2 segments, or 3 on Windows-style `C:\x:/y`).
   if (body.split(":").length >= 2) return raw;
@@ -90,7 +85,7 @@ export function normalizeAppVolumes(specs: readonly string[], appDir: string = A
   for (const spec of specs) {
     const normalized = normalizeAppVolume(spec, appDir);
     if (!normalized) continue;
-    const withoutMode = normalized.replace(MODE_SUFFIX, "");
+    const { body: withoutMode } = splitVolumeModeSuffix(normalized);
     const target = withoutMode.slice(withoutMode.indexOf(":") + 1);
     if (seenTargets.has(target)) continue;
     seenTargets.add(target);
@@ -130,7 +125,7 @@ export function resolveProjectVolumes(
 export function appVolumeTargets(volumes: readonly string[], appDir: string = APP_DIR): string[] {
   const out: string[] = [];
   for (const spec of volumes) {
-    const body = spec.replace(MODE_SUFFIX, "");
+    const { body } = splitVolumeModeSuffix(spec);
     const idx = body.indexOf(":");
     if (idx < 0) continue;
     const target = body.slice(idx + 1);

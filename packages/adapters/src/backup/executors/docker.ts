@@ -16,7 +16,7 @@ import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostic
 import type Dockerode from "dockerode";
 import { PassThrough, Readable } from "node:stream";
 import { posix } from "node:path";
-import { safeErrorMessage, withTimeout, shellQuote } from "@repo/core";
+import { safeErrorMessage, withTimeout, shellQuote, splitVolumeModeSuffix } from "@repo/core";
 import { DockerRuntime, resolveExecExitCode, splitDockerFrames } from "../../runtime/docker";
 import { demuxDockerStream } from "../../runtime/docker-demux";
 import {
@@ -234,8 +234,8 @@ function compressionFlag(compression: "zstd" | "gzip" | "none" | undefined): str
 function parseVolumeSpec(
   spec: string,
 ): { source: string; target: string; type: BackupSource["type"] } | null {
-  // Strip mode suffix (":ro" / ":rw" etc.)
-  const noMode = spec.replace(/:(ro|rw|z|Z|nocopy)$/, "");
+  // Strip the mode suffix (":ro" / ":ro,z" etc.) before reading the path segments.
+  const { body: noMode } = splitVolumeModeSuffix(spec);
   const parts = noMode.split(":");
   if (parts.length === 1) {
     // Anonymous volume — bare container path. Not backupable in v1

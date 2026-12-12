@@ -15,8 +15,24 @@ export interface ParsedVolume {
   readOnly: boolean;
 }
 
-const MODE_FLAG =
-  /^(ro|rw|z|Z|cached|delegated|consistent|nocopy|private|rprivate|shared|rshared|slave|rslave)$/;
+const MODE_FLAGS =
+  "ro|rw|z|Z|cached|delegated|consistent|nocopy|private|rprivate|shared|rshared|slave|rslave";
+const MODE_FLAG = new RegExp(`^(?:${MODE_FLAGS})$`);
+
+/** A trailing short-form mode is itself comma-separated (`:ro,z` /
+ * `:ro,nocopy`), so the whole list has to come off as one suffix before the
+ * source and target are read. This shares MODE_FLAG's list with the mount
+ * parser rather than growing a second, narrower definition downstream. */
+const MODE_SUFFIX = new RegExp(`:(?:${MODE_FLAGS})(?:,(?:${MODE_FLAGS}))*$`);
+
+/** Split one compose short-form volume spec into its path body and trailing mode. */
+export function splitVolumeModeSuffix(spec: string): {
+  body: string;
+  mode: string;
+} {
+  const mode = spec.match(MODE_SUFFIX)?.[0] ?? "";
+  return { body: mode ? spec.slice(0, -mode.length) : spec, mode };
+}
 
 export function isHostPathSource(source: string): boolean {
   return (

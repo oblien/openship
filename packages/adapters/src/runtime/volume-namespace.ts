@@ -19,11 +19,7 @@
  * Pure string logic, no dependencies — trivially unit-testable.
  */
 
-import { isHostPathSource } from "@repo/core";
-
-/** Trailing bind mode suffix (":ro" / ":rw" / SELinux / nocopy). Mirrors the
- *  regex in backup/executors/docker.ts so classification stays identical. */
-const MODE_SUFFIX = /:(ro|rw|z|Z|nocopy)$/;
+import { isHostPathSource, splitVolumeModeSuffix } from "@repo/core";
 
 /** The project-scoped Docker volume name for a bare compose volume name. */
 export function scopedVolumeName(slug: string, name: string): string {
@@ -68,9 +64,7 @@ export function scopeVolumeBinds(
   if (!enabled) return rawVolumes;
   const prefix = `openship-${slug}-`;
   return rawVolumes.map((spec) => {
-    const modeMatch = spec.match(MODE_SUFFIX);
-    const mode = modeMatch ? modeMatch[0] : "";
-    const body = mode ? spec.slice(0, -mode.length) : spec;
+    const { body, mode } = splitVolumeModeSuffix(spec);
 
     const parts = body.split(":");
     // Single segment = anonymous volume (bare container path) → leave as-is.
