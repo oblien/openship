@@ -352,7 +352,15 @@ export const BACKUP_PAYLOADS: Record<PayloadKind, BackupPayloadSpec> = {
     label: "PostgreSQL",
     method: "pg_dump",
     shape: "database",
-    images: { names: ["postgres", "postgis/postgis", "railwayapp-templates/postgres-ssl"] },
+    images: {
+      names: [
+        "postgres",
+        "postgis/postgis",
+        "railwayapp-templates/postgres-ssl",
+        "pgvector/pgvector",
+        "supabase/postgres",
+      ],
+    },
     restoreNeedsLiveContainer: true,
     restoreAppliesAfterBounce: false,
     restoreTimeoutMs: HOUR_MS,
