@@ -17,14 +17,19 @@ const SendingApi = createContext<SendingClient>(managedMailApi);
 export const useSendingApi = () => useContext(SendingApi);
 export const SendingApiProvider = SendingApi.Provider;
 
-type ScopeProps = { serviceId?: string; summary?: ManagedMailSummary; children: ReactNode };
+type ScopeProps = {
+  serviceId?: string;
+  summary?: ManagedMailSummary;
+  onSendingLimit?: () => void;
+  children: ReactNode;
+};
 
 export function MailPlanScope(props: ScopeProps) {
   const scope = useResourceScope();
   return <ScopedSending key={JSON.stringify([scope, props.serviceId])} {...props} />;
 }
 
-function ScopedSending({ serviceId, summary, children }: ScopeProps) {
+function ScopedSending({ serviceId, summary, onSendingLimit, children }: ScopeProps) {
   const [upgrade, setUpgrade] = useState<UpgradeReason | null>(null);
   const api = useMemo(() => {
     const client = serviceId ? createManagedMailApi(serviceId) : managedMailApi;
@@ -36,12 +41,13 @@ function ScopedSending({ serviceId, summary, children }: ScopeProps) {
           return await client.domain(name);
         } catch (error) {
           if (getApiErrorCode(error) !== "MAIL_SENDING_DOMAIN_LIMIT") throw error;
-          setUpgrade("senderDomains");
+          if (onSendingLimit) onSendingLimit();
+          else setUpgrade("senderDomains");
           return null;
         }
       },
     };
-  }, [serviceId, summary?.plan]);
+  }, [serviceId, summary?.plan, onSendingLimit]);
   return (
     <SendingApiProvider value={api}>
       {children}

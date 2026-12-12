@@ -1251,6 +1251,11 @@ Keep **Extra recipients** and the plan upgrade action compact beside the sending
 Each opens the mail pricing dialog. Show one-time pack prices and expiry before checkout.
 Use a single row of pricing cards on wide screens and wrap the cards as space narrows.
 
+In self-hosted Mail Server Setup, default to **OpenShip managed sending**. **Continue** opens the
+Sending API tier cards in the mail pricing dialog. Keep the form open during checkout and offer
+existing sending plans before asking for payment. Show provider credentials only for **Custom SMTP**.
+Keep **Direct delivery** available without linking a Cloud account.
+
 Use three product cards in Billing and on the public pricing pages. Shared mailboxes, dedicated
 mail servers and the Sending API use the compute pricing-card layout and the catalog’s popular tier.
 Keep the pricing catalog focused on product selection and tier cards. Show the current tier on its card and keep dashboard and billing management actions in the plan detail view.

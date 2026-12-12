@@ -384,8 +384,10 @@
     "generateTitle": "Gerar uma palavra-passe aleatória forte",
     "generate": "Gerar",
     "relay": {
-      "toggle": "Retransmitir e-mails de saída através de um provedor de e-mail",
-      "hint": "Recomendado. Envie através de IPs confiáveis de um provedor — IPs de novos servidores costumam estar em listas de bloqueio e muitos hosts bloqueiam a porta 25 de saída. O recebimento permanece neste servidor.",
+      "managed": "Envio gerenciado pela OpenShip",
+      "custom": "SMTP personalizado",
+      "usePlan": "Usar este plano",
+      "retry": "Servidor de e-mail instalado. Conclua a configuração do relay em Envio.",
       "region": "Região",
       "username": "Nome de usuário SMTP",
       "password": "Senha SMTP",

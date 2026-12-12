@@ -362,8 +362,10 @@
     "passwordPlaceholder": "Güçlü şifre - veya Oluştur'a tıklayın",
     "passwordHint": "En az 12 karakter. Kurulumdan sonra posta kutusuna giriş yapmak için kullanılır — daha sonra yönetici panelinden değiştirebilirsiniz.",
     "relay": {
-      "toggle": "Giden postaları bir e-posta sağlayıcısı üzerinden aktar (Relay)",
-      "hint": "Önerilir. Bir sağlayıcının güvenilir IP'leri üzerinden gönderim yapın — yeni sunucu IP'leri genellikle engelleme listelerindedir ve birçok barındırma sağlayıcısı giden 25 numaralı portu engeller. Gelen postalar bu sunucuda kalır.",
+      "managed": "OpenShip yönetimli gönderim",
+      "custom": "Özel SMTP",
+      "usePlan": "Bu planı kullan",
+      "retry": "Posta sunucusu kuruldu. Aktarım ayarlarını Gönderim sekmesinde tamamlayın.",
       "region": "Bölge",
       "username": "SMTP kullanıcı adı",
       "password": "SMTP şifresi",

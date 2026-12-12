@@ -384,8 +384,10 @@
     "generateTitle": "生成一个强随机密码",
     "generate": "生成",
     "relay": {
-      "toggle": "通过电子邮件提供商中继外发邮件",
-      "hint": "推荐。通过提供商的可信 IP 发送 — 新服务器 IP 通常位于黑名单中，且许多主机服务商阻止出站端口 25。接收仍在以此服务器上。",
+      "managed": "OpenShip 托管发信",
+      "custom": "自定义 SMTP",
+      "usePlan": "使用此套餐",
+      "retry": "邮件服务器已安装。请在“发信”中完成中继设置。",
       "region": "区域",
       "username": "SMTP 用户名",
       "password": "SMTP 密码",

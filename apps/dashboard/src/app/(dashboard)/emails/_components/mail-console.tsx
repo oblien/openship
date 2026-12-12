@@ -30,8 +30,9 @@ import {
   type MailSSEEvent,
   type PortConflict,
 } from "@/lib/api";
-import { relayProvider, mailHostname } from "@repo/core";
-import { mailProvider } from "@/lib/mail-providers";
+import { mailHostname } from "@repo/core";
+import { useResourceScope } from "@/hooks/use-scoped-resource";
+import { createManagedMailApi } from "@/lib/api/managed-mail";
 import type { ServerOption } from "@/components/shared/ServerSelector";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { ConnectionNotice } from "@/components/shared/ConnectionNotice";
@@ -119,17 +120,10 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
   const [domain, setDomain] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
   const { showToast } = useToast();
-  // Optional outbound relay chosen at install time (any provider, all domains).
-  // Fired once via the relay API on the `complete` SSE event. A ref keeps the
-  // latest value available inside the long-lived install callback without stale
-  // closure. Defaults mirror the SES preset — the most common pick — but the
-  // form's picker can switch to any registry provider before install.
-  // Relay is on by default — sending from a fresh-server IP without one is the
-  // #1 reason mail lands in spam or never leaves (blocklisted IP, provider
-  // blocking outbound :25). The operator can still uncheck it.
-  const [setupRelay, setSetupRelay] = useState<SetupRelay>({ enabled: true, provider: "ses", region: "us-east-1", host: "", port: "587", username: "", password: "" });
-  const setupRelayRef = useRef(setupRelay);
-  setupRelayRef.current = setupRelay;
+  // A setup stream can pause for DNS and PTR. Only apply the choice made for
+  // this installation, never the form defaults when resuming another server.
+  const scope = useResourceScope();
+  const setupRelay = useRef<{ serverId: string; domain: string; scope: string; relay: SetupRelay } | null>(null);
   const [logs, setLogs] = useState<Array<{ stepId: number; level: string; message: string }>>([]);
   const [dnsRecords, setDnsRecords] = useState<DnsRecords | null>(null);
   const [completionData, setCompletionData] = useState<{
@@ -151,6 +145,9 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
   const [portConflicts, setPortConflicts] = useState<PortConflict[] | null>(null);
   const [resolving, setResolving] = useState(false);
   const [selectedServer, setSelectedServer] = useState<ServerOption | null>(null);
+  useEffect(() => () => {
+    setupRelay.current = null;
+  }, [scope, selectedServer?.id]);
   // The `mail_servers` registry — the authority for "which servers are mail
   // servers". Drives the view: auto-open one, list several, add when none.
   const [mailServers, setMailServers] = useState<MailServerListItem[]>([]);
@@ -535,6 +532,7 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
           fromStep,
           adminPassword ? { adminPassword } : undefined,
           (event: MailSSEEvent) => {
+            if (controller.signal.aborted || abortRef.current !== controller) return;
             switch (event.event) {
               case "step_start":
                 setStatus((prev) => {
@@ -619,42 +617,31 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
                 // the page would show its install-completed shell with no
                 // credentials/health info until manual refresh.
                 if (selectedServer?.id) {
-                  // Setup-time outbound relay: install is done + state exists,
-                  // so configure it now via the same relay API the Sending tab
-                  // uses. Best-effort — a failure here doesn't fail the install;
-                  // the operator can retry from Sending. Per-domain routing +
-                  // each domain's SES identity are configured there afterward.
-                  const r = setupRelayRef.current;
+                  const pending = setupRelay.current;
+                  setupRelay.current = null;
                   const finalize = () => {
+                    if (controller.signal.aborted || abortRef.current !== controller) return;
+                    setAddingNew(false);
                     fetchStatusForServer(selectedServer.id);
                     refreshMailServers();
                     setServerInUrl(selectedServer.id);
                   };
-                  if (r.enabled) {
-                    // Resolve the chosen provider through the shared registry:
-                    // regional providers send a region (host derived server-side),
-                    // fixed-host/custom send the host. Same payload the Sending tab
-                    // posts — no provider hardcoded here.
-                    const spec = relayProvider(mailProvider(r.provider).backendProvider);
-                    mailAdminApi.relay
-                      .save(selectedServer.id, {
-                        provider: spec.id,
-                        scope: "all",
-                        region: spec.regional ? r.region.trim() : undefined,
-                        host: spec.regional ? undefined : r.host.trim() || spec.hostTemplate || undefined,
-                        port: Number(r.port) || spec.defaultPort,
-                        username: r.username.trim(),
-                        password: r.password,
-                      })
-                      .then(() => showToast(t.emailsAdmin.sending.saved, "success", t.emailsAdmin.sending.title))
-                      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/mail-console"); return showToast(t.emailsAdmin.sending.saveFailed, "error", t.emailsAdmin.sending.title); })
-                      .finally(finalize);
-                  } else {
-                    // The install just registered/marked this server — refresh
-                    // the registry and pin it in the URL so it stays the
-                    // explicit context on refresh.
+                  if (!pending || pending.serverId !== selectedServer.id || pending.scope !== scope ||
+                      !event.success || pending.domain !== event.domain?.trim().toLowerCase() || pending.relay.kind === "direct") {
                     finalize();
+                    break;
                   }
+                  const relay = pending.relay;
+                  const save = relay.kind === "managed"
+                    ? createManagedMailApi(relay.serviceId).enableApiRelay(selectedServer.id, relay.senderId)
+                    : mailAdminApi.relay.save(selectedServer.id, relay.settings);
+                  void save
+                    .then(() => showToast(t.emailsAdmin.sending.saved, "success", t.emailsAdmin.sending.title))
+                    .catch((error) => {
+                      observeCaughtError(error, "dashboard/app/(dashboard)/emails/_components/mail-console");
+                      showToast(t.emails.setup.relay.retry, "error", t.emailsAdmin.sending.title);
+                    })
+                    .finally(finalize);
                 }
                 break;
 
@@ -696,7 +683,7 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
         setRunning(false);
       }
     },
-    [domain, adminPassword, selectedServer, fetchStatusForServer, refreshMailServers, setServerInUrl, showToast, t],
+    [domain, adminPassword, selectedServer, scope, fetchStatusForServer, refreshMailServers, setServerInUrl, showToast, t],
   );
 
   const handleCancel = useCallback(async () => {
@@ -734,6 +721,7 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
   const handleReset = useCallback(async () => {
     if (!selectedServer?.id) return;
 
+    setupRelay.current = null;
     // (1) Kill any open SSE so events stop arriving immediately
     abortRef.current?.abort();
 
@@ -960,7 +948,9 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
     setError(null);
   };
 
-  if (loading && !status && !statusError && !registryError) {
+  // Preserve the operator's choices while checking a newly picked server.
+  const checkingServer = loading && !status && !statusError && !registryError;
+  if (checkingServer && (!didInit.current || !showSetupForm)) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <UiIcon name="spinner" className="size-5 animate-spin text-muted-foreground" />
@@ -1070,14 +1060,14 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
           <MailSetupForm
             domain={domain}
             adminPassword={adminPassword}
-            running={running}
+            running={running || checkingServer}
             selectedServerId={selectedServer?.id ?? null}
-            relay={setupRelay}
-            onRelayChange={setSetupRelay}
             onDomainChange={setDomain}
             onPasswordChange={setAdminPassword}
             onServerSelect={setSelectedServer}
-            onStart={() => {
+            onStart={(relay) => {
+              if (!selectedServer) return;
+              setupRelay.current = { serverId: selectedServer.id, domain: domain.trim().toLowerCase(), scope, relay };
               // Drop `force` as the install begins: it exists to override the admin
               // panel, and leaving it set would keep the form up after the re-run
               // finishes instead of handing the server back to its admin view.

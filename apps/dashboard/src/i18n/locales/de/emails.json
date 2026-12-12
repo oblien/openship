@@ -384,8 +384,10 @@
     "generateTitle": "Ein starkes, zufälliges Passwort generieren",
     "generate": "Generieren",
     "relay": {
-      "toggle": "Ausgehende E-Mails über einen E-Mail-Anbieter weiterleiten (Relay)",
-      "hint": "Empfohlen. Versand über vertrauenswürdige IPs eines Anbieters — IPs neuer Server stehen oft auf Blocklisten und viele Hoster blockieren den ausgehenden Port 25. Der Empfang verbleibt auf diesem Server.",
+      "managed": "Versand über OpenShip",
+      "custom": "Eigenes SMTP",
+      "usePlan": "Diesen Tarif nutzen",
+      "retry": "Mailserver installiert. Schließe die Relay-Einrichtung unter „Versand“ ab.",
       "region": "Region",
       "username": "SMTP-Benutzername",
       "password": "SMTP-Passwort",

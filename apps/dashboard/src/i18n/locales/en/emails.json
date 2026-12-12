@@ -352,8 +352,10 @@
     "passwordPlaceholder": "Strong password - or click Generate",
     "passwordHint": "At least 12 characters. Used to log into the mailbox after setup — change it later from the admin panel below.",
     "relay": {
-      "toggle": "Relay outbound through an email provider",
-      "hint": "Recommended. Send through a provider's trusted IPs — fresh-server IPs are often blocklisted, and many hosts block outbound port 25. Receiving stays on this server.",
+      "managed": "OpenShip managed sending",
+      "custom": "Custom SMTP",
+      "usePlan": "Use this plan",
+      "retry": "Mail server installed. Finish setting up the relay in Sending.",
       "region": "Region",
       "username": "SMTP username",
       "password": "SMTP password",

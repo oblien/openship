@@ -384,8 +384,10 @@
     "generateTitle": "Générer un mot de passe aléatoire fort",
     "generate": "Générer",
     "relay": {
-      "toggle": "Relayer les e-mails sortants via un fournisseur d'e-mails",
-      "hint": "Recommandé. Envoi via les IP de confiance d'un fournisseur — les IP des nouveaux serveurs sont souvent sur liste noire et de nombreux hébergeurs bloquent le port 25 sortant. La réception reste sur ce serveur.",
+      "managed": "Envoi géré par OpenShip",
+      "custom": "SMTP personnalisé",
+      "usePlan": "Utiliser cette offre",
+      "retry": "Serveur de messagerie installé. Terminez la configuration du relais dans Envoi.",
       "region": "Région",
       "username": "Nom d'utilisateur SMTP",
       "password": "Mot de passe SMTP",

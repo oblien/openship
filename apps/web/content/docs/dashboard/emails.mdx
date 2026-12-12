@@ -44,22 +44,14 @@ ownership of your messages.
 - **You own the inbox.** Openship self-hosts the *receiving* side those providers don't offer — real Postfix +
   Dovecot mailboxes, IMAP/POP3, and webmail — so your messages, domains, and mailbox data live on **your**
   server. You own the infrastructure and the data, not a vendor.
-- **You borrow the reputation for sending.** Outbound can go direct-to-MX, or **relay through a trusted
-  provider's SMTP** (Amazon SES, or any SMTP relay). When you relay, your mail inherits the provider's warmed,
-  high-reputation sending IPs — the deliverability of a managed sender — while everything else stays on your
-  box. Openship writes the Postfix relay (`relayhost` + SASL) for you and aligns SPF, DKIM, and MAIL FROM
-  (SES-aware) so messages authenticate.
+- **You choose how to send.** OpenShip managed sending routes outgoing messages from your verified
+  domain through the Sending API. You can also use a custom SMTP relay such as Amazon SES or send
+  directly from your own server.
 
-<Callout title="A realistic promise" type="info">
-Relaying through a trusted provider gives you **that provider's sending reputation** — which is what actually
-lands mail in the inbox, with no self-hosted-IP warm-up fight. It isn't a literal "100% delivery" guarantee
-(no mail system can promise that), but it closes the gap that makes self-hosted *sending* risky, while keeping
-the **mailbox** — the part SES has no answer for — entirely yours.
+<Callout title="Delivery and reputation" type="info">
+When you use a relay, the provider sends from its IPs. Your domain's authentication, reputation and
+message content still affect inbox placement. You can review delivery settings in **Sending**.
 </Callout>
-
-The relay is optional and scoped: apply it to **all** domains, or only **selected** senders (the rest keep
-delivering direct-to-MX). Prefer to run your own IP? Direct-to-MX with the reputation warm-up stays fully
-supported.
 
 ## What the screen shows you
 
@@ -88,23 +80,30 @@ anything on the server.
 
 ## Set up a new mail server
 
-The setup form is titled **Mail Server Setup**. You fill in two things:
+In **Mail Server Setup**, select the server that will host your inboxes and fill in both fields.
 
 - **Domain** — your root domain, e.g. `example.com`. Your mail server will live at `mail.<domain>`.
 - **Admin Password** — the password for the `postmaster@<domain>` mailbox. Use **Generate** for a strong
   random one (with a reveal toggle). You can change it later from the admin panel.
 
-If you haven't already picked a server, a server selector appears above these fields. Press **Start Setup**
-to begin.
+Choose how the server sends outgoing mail. Incoming mail stays on your server in all three modes.
 
-The sidebar's **What gets installed** panel spells out the stack: the mail server (Postfix, Dovecot,
-anti-spam), a Let's Encrypt **SSL Certificate**, **DNS Configuration** (DKIM, SPF, DMARC), and the
-**Admin Panel**. The **Prerequisites** box lists what you need first:
+- **OpenShip managed sending** is selected by default. Press **Continue** to see the Sending API
+  plans. Connect your Cloud account if prompted. Select **Use this plan** for an existing allowance,
+  or choose a tier and complete checkout in the new tab. Return to setup and select **Use this plan**.
+  Press **Connect domain**, publish any requested DNS records and select **Verify**. The API relay
+  handles text and HTML for that domain. Choose **Custom SMTP** if you need attachments.
+- **Custom SMTP** lets you choose a provider preset or enter your own SMTP host, port and credentials.
+  The relay applies to all domains. You can change routing later in **Sending**.
+- **Direct delivery** uses your server's IP and requires outbound TCP port 25.
 
-- A domain with DNS access.
-- Outbound port 25 allowed by your provider, plus inbound TCP 25, 465, 587, and 993 allowed in the
-  provider firewall/security group/security list/NSG.
-- A clean Ubuntu/Debian server (recommended).
+Press **Start Setup**. Keep the tab open through installation so OpenShip can apply the selected
+relay when the server is ready. If setup is interrupted, check **Sending** after installation.
+For managed sending, select your verified domain and choose **Enable API relay**.
+
+You need access to the domain's DNS and inbound TCP ports 25, 465, 587 and 993. We recommend a clean
+Ubuntu or Debian server. Setup installs Postfix, Dovecot, spam filtering and a Let's Encrypt certificate,
+then shows the DNS records for receiving mail.
 
 ### Watching the install
 

@@ -384,8 +384,10 @@
     "generateTitle": "Generar una contraseña aleatoria segura",
     "generate": "Generar",
     "relay": {
-      "toggle": "Retransmitir el correo saliente a través de un proveedor de correo electrónico",
-      "hint": "Recomendado. Enviar a través de las IP de confianza de un proveedor: las IP de servidores nuevos suelen estar en listas de bloqueo y muchos proveedores bloquean el puerto 25 saliente. La recepción permanece en este servidor.",
+      "managed": "Envío gestionado por OpenShip",
+      "custom": "SMTP personalizado",
+      "usePlan": "Usar este plan",
+      "retry": "Servidor de correo instalado. Termina de configurar el relé en Envío.",
       "region": "Región",
       "username": "Nombre de usuario SMTP",
       "password": "Contraseña SMTP",
