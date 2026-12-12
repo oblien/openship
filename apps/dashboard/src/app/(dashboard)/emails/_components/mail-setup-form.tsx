@@ -275,17 +275,20 @@ export function MailSetupForm({
         <aside className="min-w-0 space-y-4 lg:sticky lg:top-6">
           <section className="space-y-5 rounded-2xl bg-card p-5">
             <h2 className="text-lg font-medium">{t.emailsAdmin.overview.mailServer}</h2>
-            <dl className="space-y-4">
+            <dl className="space-y-5">
               {([
                 { icon: "globe", label: t.emailsAdmin.overview.hostname, value: mailHostname(name || copy.domainPlaceholder) },
                 { icon: "mail", label: t.emailsAdmin.mailboxes.postmaster, value: "postmaster@" + (name || copy.domainPlaceholder) },
                 { icon: "send", label: sa.title, value: delivery },
               ] as const).map(item => (
-                <div key={item.label} className="space-y-1">
-                  <dt className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <UiIcon name={item.icon} className="size-4" />{item.label}
+                <div key={item.label} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+                  <dt className="contents">
+                    <span className="row-span-2 grid size-9 place-items-center self-center rounded-xl bg-muted/60 text-foreground/80">
+                      <UiIcon name={item.icon} className="size-4.5" />
+                    </span>
+                    <span className="text-xs text-muted-foreground">{item.label}</span>
                   </dt>
-                  <dd className="break-words ps-6 text-sm font-medium"><bdi>{item.value}</bdi></dd>
+                  <dd className="wrap-anywhere text-sm font-medium"><bdi>{item.value}</bdi></dd>
                 </div>
               ))}
             </dl>
