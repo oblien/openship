@@ -1,4 +1,5 @@
 import { ProjectEdgePagesSchema } from "./edge-pages";
+import { GitNamespace } from "./git-inputs";
 /**
  * Project validation schemas - Shared TypeBox operation contracts.
  * Framework & PackageManager enums are derived from the STACKS registry
@@ -410,7 +411,7 @@ export const CreateProjectBody = Type.Object({
   localPath: Type.Optional(Type.String({ maxLength: 1000 })),
   // Git source
   gitProvider: Type.Optional(Type.String({ default: DEFAULT_GIT_PROVIDER })),
-  gitOwner: Type.Optional(Type.String({ maxLength: 100 })),
+  gitOwner: Type.Optional(Type.String({ maxLength: GitNamespace.maxLength })),
   gitRepo: Type.Optional(Type.String({ maxLength: 100 })),
   gitBranch: Type.Optional(Type.String({ default: "main" })),
   installationId: Type.Optional(Type.Number()),

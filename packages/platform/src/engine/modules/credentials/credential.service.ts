@@ -371,6 +371,8 @@ async function checkStoredCredential(row: Credential): Promise<string | void> {
     secrets,
   });
   if (verdict.ok && verdict.unverifiedReason) return verdict.unverifiedReason;
+  if (!verdict.ok && verdict.credentialRejected === false)
+    return verdict.reason ?? `Could not verify ${provider.label} access.`;
   if (row.provider === "docker-registry" && !verdict.ok && !verdict.credentialRejected) {
     return verdict.reason ?? "Could not verify the registry login.";
   }
@@ -423,6 +425,7 @@ export async function resolveCredentialSecrets(opts: {
  * completely different fix.
  */
 export interface ProviderCredential {
+  selector: string | null;
   id: string;
   createdAt: Date;
   publicFields: Record<string, string>;
@@ -434,13 +437,15 @@ export interface ProviderCredential {
 export async function listProviderCredentials(
   organizationId: string,
   provider: string,
+  filter: { selector?: string | null } = {},
 ): Promise<ProviderCredential[]> {
-  const rows = await repos.credential.listActiveByProvider(organizationId, provider);
+  const rows = await repos.credential.listActiveByProvider(organizationId, provider, filter.selector);
   return rows.map((row) => {
     const secrets = readCredentialSecrets(row);
     const readable = Object.keys(secrets).length > 0;
     return {
       id: row.id,
+      selector: row.selector,
       createdAt: row.createdAt,
       publicFields: row.publicFields ?? {},
       secrets,

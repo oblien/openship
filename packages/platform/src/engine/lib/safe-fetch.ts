@@ -18,6 +18,7 @@ import { isIP } from "node:net";
 import { SsrfError, resolvePinnedHost } from "./ssrf-guard";
 
 export interface SafeFetchOptions {
+  signal?: AbortSignal | null;
   method?: string;
   headers?: Record<string, string>;
   body?: string;
@@ -72,11 +73,14 @@ export async function safeFetch(
     () => controller.abort(new SsrfError("Request timed out")),
     opts.timeoutMs ?? 10_000,
   );
+  const signal = opts.signal
+    ? AbortSignal.any([controller.signal, opts.signal])
+    : controller.signal;
   try {
-    return await fetchHop(rawUrl, opts, controller.signal);
+    return await fetchHop(rawUrl, opts, signal);
   } catch (error) {
     // node:http wraps signal.reason in AbortError; retain the public error type.
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     throw error;
   } finally {
     clearTimeout(timer);

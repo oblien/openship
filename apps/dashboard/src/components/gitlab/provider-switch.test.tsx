@@ -93,6 +93,16 @@ it("switches back and forth while keeping each provider's namespace and loading 
     await select("GitLab");
     expect(node.querySelector("output")?.textContent).toBe("GitLab/team/other");
     expect(list.mock.calls).toEqual([["gitlab"], ["gitlab"]]);
+    const owner = "@git.example:8443/team";
+    list.mockResolvedValueOnce({
+      data: [{ owner, full_name: owner + "/app", name: "app", private: true }],
+    });
+    await select("Gitea");
+    expect(list).toHaveBeenLastCalledWith("gitea");
+    expect(node.querySelector("output")?.textContent).toBe("Gitea/" + owner);
+    expect(node.querySelector("[data-list]")?.textContent).toBe("1/1");
+    await select("GitLab");
+    expect(node.querySelector("output")?.textContent).toBe("GitLab/team/other");
     workspace.id = "second";
     let finish!: (value: { data: never[] }) => void;
     list.mockImplementationOnce(
@@ -111,7 +121,7 @@ it("switches back and forth while keeping each provider's namespace and loading 
     expect(node.querySelector("output")?.textContent).toBe("GitLab/");
     expect(node.querySelector("[data-list]")?.textContent).toBe("0/0");
     await act(async () => finish({ data: [] }));
-    expect(list).toHaveBeenCalledTimes(3);
+    expect(list.mock.calls.filter(([provider]) => provider === "gitlab")).toHaveLength(3);
   } finally {
     await act(async () => root.unmount());
     node.remove();
@@ -145,9 +155,10 @@ it("keeps all registered providers directly accessible in the sidebar switch", a
     expect(buttons.map((button) => button.textContent)).toEqual([
       "GitHub",
       "GitLab",
+      "Gitea",
       "Self-hosted Git",
     ]);
-    await act(async () => buttons[2].click());
+    await act(async () => buttons[3].click());
     expect(onSelect).toHaveBeenCalledExactlyOnceWith("self-hosted");
   } finally {
     await act(async () => root.unmount());
