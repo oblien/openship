@@ -34,9 +34,9 @@ export function pendingWorkerChange(config: DeploymentConfig) {
   if (!config.projectId || config.framework !== "cloudflare-worker" || !previous || !next ||
       sameManagedDestination(managedDestination({ cloudflareRelease: previous })!, managedDestination({ cloudflareRelease: next })!))
     return;
-  const change = { previous, next };
+  const change = { previous, next, activeId: config.workerActiveId ?? "" };
   const key = JSON.stringify([workerInputKey(config), change]);
-  return { change, key, approved: config.workerApproval === key };
+  return { change, key, approved: !!change.activeId && config.workerApproval === key };
 }
 
 function details(release: CloudflareReleaseDestination) {

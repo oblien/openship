@@ -135,7 +135,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
       target={compose ? "_blank" : undefined} rel={compose ? "noopener noreferrer" : undefined}>{connectLabel}</Link>
   );
   const nativeWorker = cloudflare && config.framework === "cloudflare-worker";
-  const editable = !!(locked && nativeWorker && config.workerBaseline && !settings);
+  const editable = !!(locked && nativeWorker && config.workerBaseline && config.workerActiveId && !settings);
   const plan = staleWorkerPreview(config) ? { file: "cloudflare.config.ts", environments: [] } : config.workerPlan;
   const reviewed = config.cloudflareRelease && !workerReview(plan, config.cloudflareRelease.wranglerEnv,
     config.cloudflareRelease.storage, config.cloudflareRelease.events).blocked;

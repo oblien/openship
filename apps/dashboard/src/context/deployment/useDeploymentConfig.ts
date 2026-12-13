@@ -86,6 +86,7 @@ function projectPlacement(project: NonNullable<PersistedProject>) {
     savedDraft: project.savedDraft,
     activeAwsRoutes: project.activeAwsRoutes,
     awsRelease: savedTarget === "aws" ? project.awsRelease ?? undefined : undefined,
+    workerActiveId: savedTarget === "cloudflare" ? project.activeDeploymentId ?? undefined : undefined,
     workerBaseline: savedTarget === "cloudflare" && !project.savedDraft ? project.cloudflareRelease ?? undefined : undefined,
     workerApproval: undefined,
     cloudflareRelease: savedTarget === "cloudflare" ? project.cloudflareRelease ?? undefined : undefined,
@@ -952,6 +953,7 @@ export function useDeploymentConfig() {
             hostingDnsReplacement: undefined,
             routingDnsConnections: undefined,
           }),
+          workerActiveId: sameDraft ? prev.workerActiveId : undefined,
           workerBaseline: sameDraft ? prev.workerBaseline : undefined,
           workerApproval: undefined,
           ...placement,
@@ -1252,6 +1254,7 @@ export function useDeploymentConfig() {
                 ? {
                     name: project?.name,
                     savedDraft: project?.savedDraft,
+                    activeDeploymentId: project?.activeDeploymentId,
                     activeAwsRoutes: project?.activeAwsRoutes,
                     savedImagesOnly: project?.savedImagesOnly,
                     awsRelease: project?.awsRelease,

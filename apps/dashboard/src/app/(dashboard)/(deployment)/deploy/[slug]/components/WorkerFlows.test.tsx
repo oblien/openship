@@ -19,11 +19,12 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("ties change approval to the exact proposal, project and source", () => {
   const next = { ...release, wranglerEnv: "east", storage: [{ binding: "CACHE", kind: "KV" as const, target: "a".repeat(32) }] };
-  const modified = { ...config, workerBaseline: release, cloudflareRelease: next };
+  const modified = { ...config, workerActiveId: "deployed", workerBaseline: release, cloudflareRelease: next };
   expect(workerChanges(release, next).map(row => row.name)).toEqual(["Environment", "KV · CACHE"]);
   expect(pendingWorkerChange(modified)?.approved).toBe(false);
   const approved = { ...modified, workerApproval: pendingWorkerChange(modified)!.key };
   expect(pendingWorkerChange(approved)?.approved).toBe(true);
+  expect(pendingWorkerChange({ ...approved, workerActiveId: "new" })?.approved).toBe(false);
   expect(pendingWorkerChange({ ...approved, branch: "other" })?.approved).toBe(false);
   expect(pendingWorkerChange({ ...approved, projectId: "other" })?.approved).toBe(false);
   expect(pendingWorkerChange({ ...approved, cloudflareRelease: { ...next, storage: undefined } })?.approved).toBe(false);

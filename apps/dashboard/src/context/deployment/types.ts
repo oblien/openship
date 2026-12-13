@@ -433,6 +433,7 @@ export interface DeploymentConfig {
   /** Where the app deploys to: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget: DeployTarget;
   awsRelease?: import("@repo/core").AwsReleaseDestination;
+  workerActiveId?: string;
   workerBaseline?: import("@repo/core").CloudflareReleaseDestination;
   workerApproval?: string;
   workerPreviewKey?: string;

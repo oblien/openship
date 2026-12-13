@@ -263,7 +263,7 @@ describe("saved Cloudflare Workers", () => {
     const release = { credentialId: "account", kind: "node", ...extra };
     api.listServices.mockResolvedValueOnce({ services: [] });
     api.getInfo.mockResolvedValueOnce({ data: { project: {
-      id: "worker-1", name: "Demo", projectType: "app", framework: "cloudflare-worker",
+      id: "worker-1", activeDeploymentId: "deployed", name: "Demo", projectType: "app", framework: "cloudflare-worker",
       gitProvider: "github", gitOwner: "example", gitRepo: "demo", gitBranch: "main",
       hasServer: true, hasBuild: false, rootDirectory: ".", buildCommand: "", startCommand: "",
       deployTarget: "cloudflare", cloudflareRelease: release,
@@ -310,7 +310,7 @@ describe("saved Cloudflare Workers", () => {
     api.ensure.mockResolvedValueOnce({ success: true, project_id: "worker-1" });
     await act(async () => { await build.startDeployment(); });
     expect(api.ensure).toHaveBeenCalledWith(expect.objectContaining({ cloudflareRelease: saved }));
-    expect(api.buildAccess).toHaveBeenCalledWith(expect.objectContaining({ workerChange: { previous: saved, next } }));
+    expect(api.buildAccess).toHaveBeenCalledWith(expect.objectContaining({ workerChange: { previous: saved, next, activeId: "deployed" } }));
   });
 
   it.each(["main", "openship"])("restores the locked Git destination on %s and checks the next scan", async branch => {

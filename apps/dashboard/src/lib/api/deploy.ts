@@ -352,7 +352,7 @@ export const deployApi = {
   /** Create deployment + build session for an existing project */
   buildAccess: (payload: {
     projectId: string;
-    workerChange?: Pick<import("@repo/core").WorkerChange, "previous" | "next">;
+    workerChange?: Pick<import("@repo/core").WorkerChange, "previous" | "next" | "activeId">;
     hostingDomains?: DeploymentHostingDomain[];
     routingDns?: Array<{ hostname: string; credentialId: string; replacement?: string }>;
     composeRevision?: string;
