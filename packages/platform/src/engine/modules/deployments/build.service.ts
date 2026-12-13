@@ -1603,6 +1603,22 @@ async function createQueuedDeploymentUnlocked(opts: {
     const owner = await repos.project.findByIdInOrganization(opts.projectId, opts.organizationId);
     if (!owner) throw new NotFoundError("Project", opts.projectId);
     assertReleaseCanPublish(owner);
+    // The new version may already serve traffic even if retiring an old
+    // subscription failed. Carry that exact approved transition forward
+    // from the active receipt only, never from client or historical metadata.
+    if (meta.cloudflareRelease && !meta.workerChange && owner.activeDeploymentId) {
+      const active = await findActiveDeployment(owner);
+      const saved = active?.meta as DeploymentConfigSnapshot | undefined;
+      const pending = saved?.workerChange;
+      const receipt = saved?.cloudflarePublication;
+      if (pending && saved?.cloudflareProgress?.stage === "incomplete") {
+        const { assertWorkerChange } = await import("../compute/cloudflare/change");
+        assertWorkerChange(meta.cloudflareRelease, { previous: pending.next, next: pending.next });
+        if (!receipt?.versionId || !receipt.revision) throw new ValidationError("Confirm the live Worker version.");
+        meta.workerChange = { ...pending, activeId: owner.activeDeploymentId, repair: true,
+          revision: receipt.revision, versionId: receipt.versionId };
+      }
+    }
     validateManagedRelease(meta, !!opts.serviceIds?.length);
     if ((meta.awsRelease?.kind!=="compose" || meta.composeServices?.some(s=>s.enabled!==false && !!s.build)) && !/^[a-f0-9]{40}$/i.test(opts.commitSha ?? "")) throw new ValidationError("Select a resolved Git commit for this managed release.");
   }

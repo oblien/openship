@@ -1246,7 +1246,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           activeDeploymentId: input.id, updatedAt: now,
           ...(change && { cloudflareRelease: change.next }),
         }).where(change ? and(owner, eq(project.activeDeploymentId, change.activeId),
-          eq(project.cloudflareRelease, change.previous), eq(project.deletionInProgress, false)) : owner).returning();
+          eq(project.cloudflareRelease, change.repair ? change.next : change.previous), eq(project.deletionInProgress, false)) : owner).returning();
         if (!active) throw new Error("Managed publication project is unavailable.");
       });
     },

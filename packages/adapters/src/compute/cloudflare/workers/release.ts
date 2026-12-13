@@ -311,7 +311,7 @@ export function managedWorker(
     const revision = releaseTag(deploymentId);
     const journal = publicationJournal(name(id), revision, checkpoint);
     const { change } = options;
-    const ownership = existing && await consumerTags(project, existing, change ? change.previous.events : approval);
+    const ownership = existing && await consumerTags(project, existing, change && !change.repair ? change.previous.events : approval);
     if (change && !ownership?.includes(change.revision))
       throw new AppError("The Worker revision changed. Refresh before redeploying.", 409, "WORKER_CHANGE_CONFLICT");
     const events = change && eventIdentity(change.previous.events) !== eventIdentity(change.next.events)

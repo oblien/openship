@@ -16,6 +16,8 @@ export interface CloudflareReleaseDestination {
 
 /** A reviewed change is valid only against the release that was inspected. */
 export interface WorkerChange {
+  /** Only set by the controller from an incomplete active receipt. */
+  repair?: boolean;
   previous: CloudflareReleaseDestination;
   next: CloudflareReleaseDestination;
   activeId: string;
