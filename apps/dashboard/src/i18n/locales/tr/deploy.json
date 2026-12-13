@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "cliMode": "Cloudflare modu",
+    "previewHint": "Önizleme için cf build proje kodunu Cloudflare kimlik bilgileri olmadan yalıtılmış bir konteynerde çalıştırır.",
+    "preview": "Kaynakları önizle",
+    "previewFailed": "Önizleme oluşturulamadı.",
+    "secrets": "Gerekli çalışma zamanı sırları",
     "requiresSelfHosting": "Cloudflare Workers için kendi sunucunuzda barındırılan bir OpenShip kurulumu gerekir.",
     "requiresGit": "Bu Worker’ı dağıtmak için OpenShip’in erişebildiği bir Git deposu içe aktarın.",
     "noDockerfile": "Dockerfile olmadan yerel Worker derlemesini seçin.",

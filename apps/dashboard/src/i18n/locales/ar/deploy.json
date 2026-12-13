@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "cliMode": "وضع Cloudflare",
+    "previewHint": "تشغّل المعاينة أمر cf build ورمز المشروع في حاوية معزولة دون بيانات اعتماد Cloudflare.",
+    "preview": "معاينة الموارد",
+    "previewFailed": "تعذّر إنشاء المعاينة.",
+    "secrets": "أسرار التشغيل المطلوبة",
     "requiresSelfHosting": "تتطلب Cloudflare Workers تثبيت OpenShip على خادمك الخاص.",
     "requiresGit": "استورد مستودع Git يمكن لـ OpenShip جلبه لنشر هذا العامل.",
     "noDockerfile": "اختر بناء Worker دون استخدام Dockerfile.",

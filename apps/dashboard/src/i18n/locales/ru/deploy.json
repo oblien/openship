@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "cliMode": "Режим Cloudflare",
+    "previewHint": "Для предпросмотра cf build запускает код в изолированном контейнере без учётных данных Cloudflare.",
+    "preview": "Просмотр ресурсов",
+    "previewFailed": "Ошибка предпросмотра.",
+    "secrets": "Необходимые секреты среды выполнения",
     "requiresSelfHosting": "Для Cloudflare Workers нужна собственная установка OpenShip.",
     "requiresGit": "Для развёртывания Worker импортируйте Git-репозиторий, доступный OpenShip.",
     "noDockerfile": "Выберите нативную сборку Worker без Dockerfile.",

@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "cliMode": "Cloudflare 模式",
+    "previewHint": "预览会在隔离容器中执行 cf build 和项目代码，不使用 Cloudflare 凭据。",
+    "preview": "预览资源",
+    "previewFailed": "无法构建预览。",
+    "secrets": "所需的运行时密钥",
     "requiresSelfHosting": "Cloudflare Workers 需要自托管的 OpenShip 实例。",
     "requiresGit": "要部署此 Worker，请导入 OpenShip 可检出的 Git 仓库。",
     "noDockerfile": "请选择无需 Dockerfile 的 Worker 原生构建。",

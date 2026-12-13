@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "cliMode": "Cloudflare モード",
+    "previewHint": "プレビューでは、Cloudflare の認証情報を使用せずに隔離されたコンテナで cf build を実行します。",
+    "preview": "リソースをプレビュー",
+    "previewFailed": "プレビューを作成できませんでした。",
+    "secrets": "必要なランタイムシークレット",
     "requiresSelfHosting": "Cloudflare Workers にはセルフホスト版の OpenShip が必要です。",
     "requiresGit": "この Worker をデプロイするには、OpenShip が取得できる Git リポジトリをインポートしてください。",
     "noDockerfile": "Dockerfile を使わない Worker のネイティブビルドを選択してください。",

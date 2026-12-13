@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "cliMode": "Cloudflare mode",
+    "previewHint": "Run cf build in an isolated container to review this mode. Preview runs project code without Cloudflare credentials.",
+    "preview": "Preview resources",
+    "previewFailed": "Could not build the preview.",
+    "secrets": "Required runtime secrets",
     "requiresSelfHosting": "Cloudflare Workers require a self-hosted OpenShip installation.",
     "requiresGit": "Import a Git repository that OpenShip can check out to deploy this Worker.",
     "noDockerfile": "Choose a native Worker build instead of a Dockerfile.",
