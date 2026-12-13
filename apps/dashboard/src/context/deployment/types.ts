@@ -436,6 +436,8 @@ export interface DeploymentConfig {
   workerActiveId?: string;
   workerBaseline?: import("@repo/core").CloudflareReleaseDestination;
   workerApproval?: string;
+  workerSecretActions?: import("@repo/core").WorkerChange["secretActions"];
+  workerEnvRevision?: number;
   workerPreviewKey?: string;
   workerPlan?: import("@repo/contracts").WorkerPlan;
   cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;

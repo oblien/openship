@@ -1,11 +1,19 @@
-import { eventIdentity, managedDestination, sameManagedDestination, type CloudflareReleaseDestination } from "@repo/core";
+import { isMaskedValue, eventIdentity, managedDestination, sameManagedDestination, type CloudflareReleaseDestination } from "@repo/core";
 import type { DeploymentConfig } from "./types";
+
+// Reuse only explicit build inputs available to the editor. Never send a
+// runtime-only value, a mask or the blank placeholder for a saved secret.
+export function workerBuildEnv(config: DeploymentConfig) {
+  return Object.fromEntries((config.envVars ?? []).flatMap(row =>
+    row.key.trim() && row.phase !== "runtime" && !row.preserveValue && !isMaskedValue(row.value)
+      ? [[row.key.trim(), row.value]] : [])) as Record<string, string>;
+}
 
 export function workerInputKey(config: DeploymentConfig) {
   const { installCommand, buildCommand, hasBuild, rootDirectory } = config.options;
   return JSON.stringify([config.projectId, config.gitProvider, config.owner, config.repo, config.branch,
     config.cloudflareRelease?.credentialId, config.cloudflareRelease?.wranglerEnv,
-    rootDirectory, installCommand, hasBuild, buildCommand]);
+    rootDirectory, installCommand, hasBuild, buildCommand, config.workerEnvRevision]);
 }
 
 export function staleWorkerPreview(config: DeploymentConfig) {
@@ -16,6 +24,13 @@ export function staleWorkerPreview(config: DeploymentConfig) {
 // A link authorizes the reviewed source and resource selections. Keep the
 // selected script visible but require another comparison if they change.
 export function invalidateWorkerLink(prev: DeploymentConfig, next: DeploymentConfig) {
+  // Keep actual values out of approval keys and saved preview metadata.
+  if (next.framework === "cloudflare-worker" && prev.envVars !== next.envVars &&
+      JSON.stringify(prev.envVars?.map(row => [row.key, row.phase, row.value, row.preserveValue])) !==
+      JSON.stringify(next.envVars?.map(row => [row.key, row.phase, row.value, row.preserveValue]))) {
+    next = { ...next, workerEnvRevision: (prev.workerEnvRevision ?? 0) + 1,
+      workerApproval: undefined, workerPreviewKey: undefined };
+  }
   const release = next.cloudflareRelease;
   const link = release?.linkedWorker;
   if (next.projectId || !release || !link?.fingerprint || link.fingerprint !== prev.cloudflareRelease?.linkedWorker?.fingerprint)
@@ -30,11 +45,18 @@ export function invalidateWorkerLink(prev: DeploymentConfig, next: DeploymentCon
 // must continue to carry the persisted destination until the release is live.
 export function pendingWorkerChange(config: DeploymentConfig) {
   const previous = config.workerBaseline;
-  const next = config.cloudflareRelease;
+  let next = config.cloudflareRelease;
+  const secretActions = config.workerSecretActions;
+  const link = next?.linkedWorker;
+  if (next && link && secretActions?.length) {
+    const retained = link.secrets?.filter(name => !secretActions.some(row => row.name === name));
+    next = { ...next, linkedWorker: { ...link, secrets: retained?.length ? retained : undefined } };
+  }
   if (!config.projectId || config.framework !== "cloudflare-worker" || !previous || !next ||
       sameManagedDestination(managedDestination({ cloudflareRelease: previous })!, managedDestination({ cloudflareRelease: next })!))
     return;
-  const change = { previous, next, activeId: config.workerActiveId ?? "" };
+  const change = { previous, next, activeId: config.workerActiveId ?? "",
+    ...(secretActions?.length && { secretActions }) };
   const key = JSON.stringify([workerInputKey(config), change]);
   return { change, key, approved: !!change.activeId && config.workerApproval === key };
 }

@@ -13,6 +13,13 @@ export function WorkerChangeReview({ config, ready, update }: {
   const copy = useI18n().t.deploy.workerPlan;
   const pending = pendingWorkerChange(config);
   const release = config.cloudflareRelease;
+  const actions = config.workerSecretActions ?? [];
+  const inherited = config.workerBaseline?.linkedWorker?.secrets ?? [];
+  function choose(name: string, action: string) {
+    const next = actions.filter(row => row.name !== name);
+    if (action === "manage" || action === "remove") next.push({ name, action });
+    update({ workerApproval: undefined, workerSecretActions: next.length ? next : undefined });
+  }
   const reset = () => update({ workerApproval: undefined, cloudflareRelease: release && {
     ...release, storage: undefined, events: undefined, wranglerEnv: config.workerPlan ? release.wranglerEnv : undefined,
   } });
@@ -21,10 +28,33 @@ export function WorkerChangeReview({ config, ready, update }: {
       {(release?.storage || release?.events || (!config.workerPlan && release?.wranglerEnv)) && (
         <Button type="button" variant="secondary" onClick={reset}>{copy.clearChoices}</Button>
       )}
+      {!!inherited.length && (
+        <fieldset className="space-y-2">
+          <legend className="font-medium">{copy.inherited}</legend>
+          <p className="text-muted-foreground">{copy.secretHint}</p>
+          {inherited.map(name => (
+            <label key={name} className="flex flex-wrap items-center justify-between gap-2">
+              <code className="break-all">{name}</code>
+              <select className="rounded-md border bg-background p-2"
+                value={actions.find(row => row.name === name)?.action ?? "keep"}
+                onChange={event => choose(name, event.target.value)}>
+                <option value="keep">{copy.keepSecret}</option>
+                <option value="manage">{copy.manageSecret}</option>
+                <option value="remove">{copy.removeSecret}</option>
+              </select>
+            </label>
+          ))}
+        </fieldset>
+      )}
       {pending && (
         <>
           <p>{copy.changeWarning}</p>
           <ul className="divide-y">
+            {actions.map(row => (
+              <li key={"secret-" + row.name} className="break-all py-2">
+                <strong>{row.name}</strong> · {row.action === "manage" ? copy.manageSecret : copy.removeSecret}
+              </li>
+            ))}
             {workerChanges(pending.change.previous, pending.change.next).map(row => (
               <li key={row.name} className="break-all py-2">
                 <strong>{row.name}</strong>
@@ -38,7 +68,7 @@ export function WorkerChangeReview({ config, ready, update }: {
             {pending.approved ? copy.approved : copy.approveChanges}
           </Button>
           <Button type="button" variant="secondary"
-            onClick={() => update({ workerApproval: undefined, cloudflareRelease: config.workerBaseline })}>
+            onClick={() => update({ workerApproval: undefined, workerSecretActions: undefined, cloudflareRelease: config.workerBaseline })}>
             {copy.undoChanges}
           </Button>
         </>

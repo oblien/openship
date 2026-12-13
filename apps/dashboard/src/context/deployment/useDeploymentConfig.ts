@@ -89,6 +89,7 @@ function projectPlacement(project: NonNullable<PersistedProject>) {
     workerActiveId: savedTarget === "cloudflare" ? project.activeDeploymentId ?? undefined : undefined,
     workerBaseline: savedTarget === "cloudflare" && !project.savedDraft ? project.cloudflareRelease ?? undefined : undefined,
     workerApproval: undefined,
+    workerSecretActions: undefined,
     cloudflareRelease: savedTarget === "cloudflare" ? project.cloudflareRelease ?? undefined : undefined,
     workspaceId: savedWorkspaceId,
     serverId: hasSavedServer ? savedServerId ?? undefined : undefined,
@@ -956,6 +957,7 @@ export function useDeploymentConfig() {
           workerActiveId: sameDraft ? prev.workerActiveId : undefined,
           workerBaseline: sameDraft ? prev.workerBaseline : undefined,
           workerApproval: undefined,
+          workerSecretActions: undefined,
           ...placement,
           ...(project?.awsRelease?.kind === "compose" && {
             deployTarget: "aws",
