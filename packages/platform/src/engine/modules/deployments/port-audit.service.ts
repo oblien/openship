@@ -38,8 +38,10 @@ export async function auditPorts(
   const inconclusive = (reason: PortCheckResult["skippedReason"]): PortCheckResult[] =>
     unique.map((port) => ({ port, listening: false, checked: false, skippedReason: reason }));
 
-  // Runtime can't exec inside the instance → no signal, stay silent.
-  if (!runtime.inContainerExecutor) return inconclusive("no-exec");
+  if (!runtime.inContainerExecutor) {
+    logger.log("Port check skipped because this runtime cannot run commands inside the workload.\n", "warn");
+    return inconclusive("no-exec");
+  }
 
   try {
     const executor = await runtime.inContainerExecutor(containerId);
@@ -63,19 +65,13 @@ export async function auditPorts(
       } else if (probe.checked) {
         logger.log(`Port check: nothing is listening on port ${port} inside the deployment.\n`, "warn");
       } else {
-        // Inconclusive is not "fine": a restarting container has no live
-        // process to exec into, so this is often the crash loop's only trace
-        // in the log. Say so instead of ending the deploy log in silence.
-        logger.log(
-          `Port check: could not probe port ${port} inside the deployment ` +
-            `(no live process answered) — if the app is not serving, check its container logs.\n`,
-          "warn",
-        );
+        logger.log(`Port check skipped for port ${port} because the deployment could not be inspected.\n`, "warn");
       }
       results.push({
         port,
         listening: probe.listening,
         checked: probe.checked,
+        ...(!probe.checked ? { skippedReason: "no-exec" as const } : {}),
         ...(loopbackOnly ? { loopbackOnly: true } : {}),
       });
     }

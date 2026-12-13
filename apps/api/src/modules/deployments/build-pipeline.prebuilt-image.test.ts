@@ -352,6 +352,7 @@ import { resolveDeploymentPlatform, resolveDeploymentRuntime } from "@repo/platf
 import { runDeployPipeline as runRealDeployPipeline } from "../../../../../packages/adapters/src/runtime/deploy-pipeline";
 import { executeRuntimeRelease, type RuntimeReleaseStages } from "@repo/platform/engine/modules/deployments/runtime-release/execute";
 import { publishRuntimeRelease } from "@repo/platform/engine/modules/deployments/runtime-release/deploy";
+import { auditPorts } from "@repo/platform/engine/modules/deployments/port-audit.service";
 import { verifyDeployedContainers } from "@repo/platform/engine/modules/deployments/stability-audit.service";
 import {
   buildProjectRouteDomains,
@@ -1114,6 +1115,36 @@ describe("single-app prebuilt release-image pipeline", () => {
       expect(mocks.reportPipelineError).toHaveBeenCalledOnce();
       expect(mocks.reportPipelineError.mock.calls[0]?.[0].provisioned.imageRef).toBe("built-before-release-error");
     }));
+  });
+
+  it.each([
+    ["local", "container-ip"],
+    ["server", "container-ip"],
+    ["local", "loopback-port"],
+    ["server", "loopback-port"],
+  ] as const)("keeps the previous release on a failed %s Docker startup (%s)", async (target, routeStrategy) => {
+    const previous = deployment({ id: "previous-deployment", containerId: "old-container", status: "ready" });
+    const next = deployment();
+    mocks.findDeploymentById.mockImplementation(async id => id === previous.id ? previous : next);
+    resolvedPlatform.effectiveTarget = target as never;
+    vi.mocked(resolveDeploymentRuntime).mockResolvedValue({ runtime: resolvedRuntime } as never);
+    vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+      { verdict: { ok: false }, detail: "container is restarting" } as never,
+    ]);
+    mocks.runDeployPipeline.mockImplementationOnce(runRealDeployPipeline);
+    await kickoffBuild(project({ activeDeploymentId: previous.id, routeStrategy }), next);
+    await drainDeploymentExecutions();
+    expect(mocks.onFailure).toHaveBeenCalledOnce();
+    expect(mocks.onSuccess).not.toHaveBeenCalled();
+    expect(mocks.destroy).toHaveBeenCalledWith("container-1");
+    expect(mocks.destroy).not.toHaveBeenCalledWith("old-container");
+    if (routeStrategy === "loopback-port") {
+      expect(mocks.stop).toHaveBeenCalledWith("old-container");
+      expect(mocks.start).toHaveBeenCalledWith("old-container");
+    } else {
+      expect(mocks.stop).not.toHaveBeenCalledWith("old-container");
+    }
+    expect(repos.deployment.setVerification).not.toHaveBeenCalled();
   });
 
   it.each(["local", "server", "cloud"])("retires the old Docker container after a successful %s swap with snapshots enabled", async target => {
@@ -2167,11 +2198,34 @@ describe("single-app prebuilt release-image pipeline", () => {
       );
     });
 
-    it("wires no health check for a server target when the project has not enabled probing", async () => {
+    it.each(["local", "server"])("vetoes a crash loop before routing on %s Docker without opting into a probe", async target => {
+      const executor = serverExecutor(vi.fn());
+      useTarget(target, executor);
+      const { env, containerId, config } = await captureEnvironment({
+        enabled: false, stabilization: false, onFailure: "warn",
+      });
+      vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+        { verdict: { ok: false, status: "crash_loop" }, detail: "Restarting (127)" } as never,
+      ]);
+      await expect(env.healthCheck!(containerId, config)).rejects.toThrow("Restarting (127)");
+      expect(executor.forwardPort).not.toHaveBeenCalled();
+    });
+
+    it("rechecks Docker if the published port could not be inspected", async () => {
       useTarget("server", serverExecutor(vi.fn()));
+      const { env, containerId, config } = await captureEnvironment({});
+      await env.healthCheck!(containerId, config);
+      vi.mocked(auditPorts).mockResolvedValueOnce([{ port: 8080, checked: false, listening: false }]);
+      vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+        { verdict: { ok: false }, detail: "Container exited during publication" } as never,
+      ]);
+      await expect(env.verifyPublished(containerId, config, [])).rejects.toThrow("exited during publication");
+    });
 
+    it("keeps Bare opt-in", async () => {
+      resolvedRuntime.name = "bare";
+      useTarget("server", serverExecutor(vi.fn()));
       const { env } = await captureEnvironment({ enabled: false });
-
       expect(env.healthCheck).toBeUndefined();
     });
 

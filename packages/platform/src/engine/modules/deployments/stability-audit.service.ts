@@ -146,11 +146,10 @@ export async function verifyDeployedContainers(
         );
       } catch (err) {
         observeCaughtError(err, "platform/engine/modules/deployments/stability-audit.service");
-        // Couldn't read the runtime (dropped SSH channel, daemon hiccup). That
-        // is a gap in OUR knowledge, not a failed workload — say so and leave
-        // the service's status exactly as the deploy set it.
+        // Leave the decision to the caller. A pre-route gate can still
+        // withhold publication when the runtime cannot be inspected.
         const detail = `Couldn't verify "${target.serviceName}" stayed up (${safeErrorMessage(err)})`;
-        logger.log(`${detail} — leaving its deploy result unchanged.\n`, "warn", {
+        logger.log(`${detail}.\n`, "warn", {
           serviceName: target.serviceName,
         });
         opts?.onUnverified?.(detail);
