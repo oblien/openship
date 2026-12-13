@@ -111,7 +111,8 @@ if (!config) {
   env.WRANGLER_LOG = "error";
   fs.mkdirSync(dist);
   run("node", [path.join(path.dirname(modulePath), "bin/wrangler.js"), "deploy", "--dry-run",
-    "--config", file, "--outdir", dist, ...(args.env ? ["--env", args.env] : [])]);
+    "--config", file, "--outdir", dist, ...(resolved.name ? [] : ["--name", "openship-preview"]),
+    ...(args.env ? ["--env", args.env] : [])]);
   // --outfile emits the whole multipart upload. --outdir gives us the
   // individual modules so OpenShip alone can construct the upload metadata.
   const entries = fs.readdirSync(dist).filter(name => /\.m?js$/.test(name));
