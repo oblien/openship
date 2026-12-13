@@ -71,3 +71,33 @@ it.each([
     ),
   ).toThrow(/cannot deploy faithfully/);
 });
+
+it("keeps combined long-form volume modes in CLI and SDK Compose sync", () => {
+  const [service] = normalizeComposeServices(
+    {
+      services: {
+        app: {
+          image: "app:test",
+          volumes: [
+            {
+              type: "bind",
+              source: "/host/data",
+              target: "/data",
+              read_only: true,
+              bind: { selinux: "z" },
+            },
+            {
+              type: "volume",
+              source: "cache",
+              target: "/cache",
+              read_only: true,
+              volume: { nocopy: true },
+            },
+          ],
+        },
+      },
+    },
+    "/tmp",
+  );
+  expect(service?.volumes).toEqual(["/host/data:/data:ro,z", "cache:/cache:ro,nocopy"]);
+});

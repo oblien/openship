@@ -6376,11 +6376,8 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   ): Promise<void> {
     const named = new Set<string>();
     for (const spec of config.volumes) {
-      const body = spec.replace(/:(ro|rw|z|Z|nocopy)$/, "");
-      const parts = body.split(":");
-      if (parts.length < 2) continue; // anonymous / bare container path
-      const source = parts[0];
-      if (isHostPathSource(source)) continue; // bind mount
+      const { source } = parseVolumeMount(spec);
+      if (!source || isHostPathSource(source)) continue;
       named.add(source);
     }
     if (named.size === 0) return;
