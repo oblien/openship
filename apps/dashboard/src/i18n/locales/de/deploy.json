@@ -9,7 +9,7 @@
     "secretConflict": "Variablen und Bindungen für diese Geheimnisse prüfen",
     "previewInputs": "Die Vorschau führt den Repository-Code mit diesen Build-Variablen aus",
     "previewMasked": "Maskierte Werte werden ausgelassen. Bei Bedarf für den Build erneut eingeben.",
-    "routeCoverage": "Ich habe alle Routen in Cloudflare geprüft. Das Token kann Zonen ausblenden, auch bei leerer Liste. Nur die Vorschauen von workers.dev ändern sich.",
+    "routeCoverage": "Ich habe alle Routen in Cloudflare geprüft. Das Token kann Zonen ausblenden, auch bei leerer Liste.",
     "reviewDeploy": "Worker-Änderungen prüfen und bereitstellen",
     "clearChoices": "Auswahl löschen",
     "changeWarning": "Deployment prüfen. Entfernte Speicher bleiben in Cloudflare. Änderungen an Consumern können die Verarbeitung unterbrechen.",

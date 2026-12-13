@@ -9,7 +9,7 @@
     "secretConflict": "Check the variables and bindings for these secrets",
     "previewInputs": "Preview runs repository code with these build variables",
     "previewMasked": "Saved masked values are excluded. Re-enter them for this preview if the build requires them.",
-    "routeCoverage": "I checked all routes in Cloudflare. This token may hide zones even when the list is empty. Only workers.dev preview settings will change.",
+    "routeCoverage": "I checked all routes in Cloudflare. This token may hide zones even when the list is empty.",
     "reviewDeploy": "Review and deploy Worker changes",
     "clearChoices": "Clear selections",
     "changeWarning": "Review these deployment changes. Removed storage stays in Cloudflare. Changing consumers can interrupt processing.",

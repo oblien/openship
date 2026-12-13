@@ -9,7 +9,7 @@
     "secretConflict": "请检查这些密钥的变量和绑定",
     "previewInputs": "预览使用以下构建变量运行仓库代码",
     "previewMasked": "已隐藏的值不会用于预览。如果构建需要，请重新输入。",
-    "routeCoverage": "我已在 Cloudflare 核对所有路由。即使列表为空，令牌也可能隐藏部分区域。仅更改 workers.dev 的预览设置。",
+    "routeCoverage": "我已在 Cloudflare 核对所有路由。即使列表为空，令牌也可能隐藏部分区域。",
     "reviewDeploy": "检查并部署 Worker 更改",
     "clearChoices": "清空选择",
     "changeWarning": "请检查更改。解除绑定的存储将保留在 Cloudflare 中。更改消费者可能导致处理中断。",

@@ -33,7 +33,21 @@ The builder runs `cf build` and reads the complete default Worker from Cloudflar
 
 Open the connected Cloudflare account in **Providers**. Administrators can filter by resource name or ID without selecting a repository. Each category requests its own permissions. The browser lists Workers, D1, Workers KV, default-jurisdiction R2, Queues, Durable Object namespaces, Hyperdrive, Vectorize, Workflows, Worker custom domains and DNS zones. Listing a product does not enable it as a deployment binding.
 
-To publish to an existing HTTP Worker, import a native Worker repository and select **Connect an existing Worker**. Review the name, version, domains, schedules, queues and bindings. Select the matching storage targets and choose **Approve replacement**. OpenShip checks the account and active version again before upload. Grant Zone Read and Workers Routes Read across all account zones, and read access to Workers, Workflows, custom domains, schedules, Durable Object namespaces and queue consumers. Tokens limited to selected zones can hide routes. Confirm the full traffic impact in Cloudflare before approving replacement. Split traffic, Workflow ownership, existing queue bindings or consumers, schedules, Durable Objects and unsupported bindings prevent adoption. You can add approved queue producers after linking. Use a new Worker for Durable Objects.
+Choose the connection that fits how you intend to manage the Worker.
+
+| Goal | Where to start | What happens |
+| --- | --- | --- |
+| Inspect a running Worker or switch to a version already in Cloudflare | Import a Cloudflare deployment and choose **Worker** | Importing leaves code, domains and traffic in place. For eligible Workers, **Deploy a version** moves all traffic to the selected version after confirmation. |
+| Publish code from Git to an existing Worker | Choose a native Worker repository and select **Connect an existing Worker** | The first approved deployment replaces the running code and configuration. |
+| Find the project controlling a Worker | Check **Providers** or the Cloudflare import list | **Git deployment** and **Imported project** identify the owner. Select the row in the import list to open the existing project. |
+
+Within an OpenShip organization, two credentials for the same Cloudflare account share the same Worker ownership checks. To move an imported Worker to Git, open the imported project's **Settings**, choose **Unlink project**, then refresh the Git picker and review the replacement. Unlinking removes the imported project from OpenShip and leaves the live Worker, data and domains in Cloudflare.
+
+If the list says **Multiple projects**, OpenShip blocks writes from the conflicting projects. Open the import from the list and unlink it after confirming which Git project should keep control. If the Worker was renamed in Cloudflare, refresh its import before making changes. A Worker marked **OpenShip** without a local project may be managed elsewhere. Check the owning installation before proceeding.
+
+### Review an existing Worker for Git deployment
+
+Review the name, version, domains, schedules, queues and bindings. Select the matching storage targets and choose **Approve replacement**. OpenShip checks the account and active version again before upload. Grant Zone Read and Workers Routes Read across all account zones, and read access to Workers, Workflows, custom domains, schedules, Durable Object namespaces and queue consumers. Tokens limited to selected zones can hide routes. Confirm the full traffic impact in Cloudflare before approving replacement. Split traffic, Workflow ownership, existing queue bindings or consumers, schedules, Durable Objects and unsupported bindings prevent adoption. You can add approved queue producers after linking. Use a new Worker for Durable Objects.
 
 **Deployment replaces production code, assets and configuration.** It enables workers.dev and disables workers.dev preview URLs. Custom domain routing flags remain unchanged. Match existing text, JSON and asset bindings by name and type in the repository. Values come from the new build. At initial linking, keep existing secrets in Cloudflare and leave their names out of OpenShip runtime variables. Removing an OpenShip-managed runtime variable drops it on the next deploy. Independent domains remain attached. Removing the OpenShip project leaves the linked script, routes, triggers and ownership tags in place. Review these in Cloudflare before retiring or reconnecting the Worker.
 

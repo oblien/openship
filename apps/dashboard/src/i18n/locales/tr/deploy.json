@@ -9,7 +9,7 @@
     "secretConflict": "Bu gizli değerlerin değişkenlerini ve bağlantılarını kontrol edin",
     "previewInputs": "Önizleme, depo kodunu bu derleme değişkenleriyle çalıştırır",
     "previewMasked": "Maskelenen değerler hariç tutulur. Derleme için gerekliyse yeniden girin.",
-    "routeCoverage": "Cloudflare rotalarını kontrol ettim. Liste boş olsa bile belirteç bölgeleri gizleyebilir. Yalnız workers.dev önizleme ayarları değişir.",
+    "routeCoverage": "Cloudflare rotalarını kontrol ettim. Liste boş olsa bile belirteç bölgeleri gizleyebilir.",
     "reviewDeploy": "Worker değişikliklerini incele ve dağıt",
     "clearChoices": "Seçimleri temizle",
     "changeWarning": "Değişiklikleri inceleyin. Kaldırılan depolama Cloudflare üzerinde kalır. Tüketici değişiklikleri işlemeyi kesintiye uğratabilir.",

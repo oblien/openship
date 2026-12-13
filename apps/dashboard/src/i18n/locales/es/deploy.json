@@ -9,7 +9,7 @@
     "secretConflict": "Revisa las variables y vinculaciones de estos secretos",
     "previewInputs": "La vista previa ejecuta el código del repositorio con estas variables de compilación",
     "previewMasked": "Los valores ocultos se excluyen. Vuelve a introducirlos si la compilación los necesita.",
-    "routeCoverage": "Revisé las rutas en Cloudflare. El token puede ocultar zonas aunque la lista esté vacía. Solo cambian las vistas previas de workers.dev.",
+    "routeCoverage": "Revisé las rutas en Cloudflare. El token puede ocultar zonas aunque la lista esté vacía.",
     "reviewDeploy": "Revisar y desplegar cambios del Worker",
     "clearChoices": "Borrar selección",
     "changeWarning": "Revisa los cambios. El almacenamiento desvinculado permanece en Cloudflare. Cambiar consumidores puede interrumpir el procesamiento.",
