@@ -14,6 +14,7 @@ import { Link } from "@/i18n/Link";
 import { localizedMetadata } from "@/i18n/metadata";
 import { localizedHref } from "@/i18n/routing";
 import { COMPARISONS, COMPARISON_GROUPS, comparisonName } from "@/lib/comparisons";
+import { SELF_HOSTED_COMPARISON_PATH, SELF_HOSTED_LABELS } from "@/lib/self-hosted-comparison";
 import { SITE_URL } from "@/lib/sitemap-builder";
 import { inheritSocialImages } from "@/lib/social-metadata";
 
@@ -100,6 +101,13 @@ export default async function ComparePage() {
               description={copy(group.description)}
             >
               <ComparisonCards items={COMPARISONS.filter((item) => item.group === group.id)} />
+              {group.id === "self-hosted" && (
+                <p className="compare-see-all">
+                  <Link href={SELF_HOSTED_COMPARISON_PATH}>
+                    {copy(SELF_HOSTED_LABELS.linkLabel)}
+                  </Link>
+                </p>
+              )}
             </MarketingSection>
           ))}
         </div>

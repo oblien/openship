@@ -3,14 +3,8 @@
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/i18n-provider";
 
-export function SkeletonBlock({ className }: { className?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn("block rounded-md bg-foreground/[0.07] motion-safe:animate-pulse", className)}
-    />
-  );
-}
+import { SkeletonBlock } from "@/components/ui/Skeleton";
+export { SkeletonBlock } from "@/components/ui/Skeleton";
 
 export function AssistantListSkeleton({ label, count = 3 }: { label?: string; count?: number }) {
   const { t } = useI18n();

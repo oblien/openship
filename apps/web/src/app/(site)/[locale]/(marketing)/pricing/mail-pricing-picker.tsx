@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, Minus } from "lucide-react";
-import { MAIL_PRODUCTS, type MailProduct } from "@repo/core/managed-mail";
+import { Icon } from "@repo/ui/icons";
+import type { MailProduct } from "@repo/core/managed-mail";
 import { useCopy } from "@/i18n/use-copy";
 import type { MailPricing } from "@/lib/pricing";
 
@@ -38,7 +38,7 @@ export function MailFeatureComparison({
   includedFeatures,
 }: {
   mode: MailProduct;
-  choices: Record<MailProduct, { name: string; description: string }>;
+  choices: ReadonlyArray<{ id: MailProduct; name: string }>;
   onSelect: (product: MailProduct) => void;
   includedFeatures: MailPricing["features"];
 }) {
@@ -47,15 +47,14 @@ export function MailFeatureComparison({
     <section id="compare-features" className="mail-compare" aria-labelledby="mail-compare-title">
       <h3 id="mail-compare-title" className="mail-heading mail-delivery-title">{copy("Compare features")}</h3>
       <table aria-labelledby="mail-compare-title">
-        <colgroup><col className="mail-compare-label" />{MAIL_PRODUCTS.map(id => <col key={id} />)}</colgroup>
+        <colgroup><col className="mail-compare-label" />{choices.map(({ id }) => <col key={id} />)}</colgroup>
         <thead>
           <tr>
             <th scope="col">{copy("Features")}</th>
-            {MAIL_PRODUCTS.map(id => (
+            {choices.map(({ id, name }) => (
               <th key={id} scope="col" data-selected={mode === id || undefined}>
                 <button type="button" aria-pressed={mode === id} onClick={() => onSelect(id)}>
-                  <strong>{choices[id].name}</strong>
-                  <span>{choices[id].description}</span>
+                  <strong>{name}</strong>
                 </button>
               </th>
             ))}
@@ -65,19 +64,19 @@ export function MailFeatureComparison({
           <tbody key={group}>
             <tr className="mail-compare-group">
               <th scope="rowgroup">{copy(group)}</th>
-              {MAIL_PRODUCTS.map(product => (
-                <td key={product} aria-hidden="true" data-selected={mode === product || undefined} />
+              {choices.map(({ id }) => (
+                <td key={id} aria-hidden="true" data-selected={mode === id || undefined} />
               ))}
             </tr>
             {rows.map(({ id, name }) => (
               <tr key={id}>
                 <th scope="row">{copy(name)}</th>
-                {MAIL_PRODUCTS.map(product => {
+                {choices.map(({ id: product }) => {
                   const included = includedFeatures[featureKeys[product]].includes(id);
                   return (
                     <td key={product} data-selected={mode === product || undefined}>
-                      {included ? <span className="mail-compare-check" aria-hidden="true"><Check size={14} strokeWidth={2.5} /></span>
-                        : <Minus className="mail-compare-minus" size={14} aria-hidden="true" />}
+                      {included ? <span className="mail-compare-check"><Icon name="check" size={14} /></span>
+                        : <Icon name="minus" className="mail-compare-minus" size={14} />}
                       <span className="sr-only">{included ? copy("Included") : copy("Not included")}</span>
                     </td>
                   );

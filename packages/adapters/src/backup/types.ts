@@ -153,7 +153,7 @@ export interface StreamPathOpts {
    * directory copied that way can be unrecoverable. Quiescing uses Docker's native cgroup
    * freezer (`docker pause`) on the TARGET container — the tar helper is a separate
    * container on the same volume and is not frozen, so the copy proceeds against a
-   * filesystem nobody is writing to.
+   * filesystem where this container is no longer writing. Other writers must pause separately.
    *
    * What it buys and what it does NOT:
    *  - removes concurrent writes for the duration of the copy;
@@ -212,6 +212,10 @@ export interface BackupExecutor {
 
   /** Discover what's backupable inside a service. */
   listSources(service: ServiceHandle): Promise<BackupSource[]>;
+
+  /** Pause the service for the entire volume selection. Only a successful
+   *  acquisition returns a release function, owned by the producer. */
+  pauseForBackup?(service: ServiceHandle): Promise<() => Promise<void>>;
 
   /** Run a shell command inside the service. The stdout stream is
    *  returned immediately; `awaitExit` resolves with the exit code +
@@ -353,7 +357,7 @@ export interface ProducerOpts {
   restoreCommand?: string;
   /** custom_command: filename portion of the destination key. */
   artifactName?: string;
-  /** Freeze the service while a volume is copied — see `StreamPathOpts.quiesce`.
+  /** Freeze the service once across every selected volume.
    *  Forwarded straight through from the policy's `payloadConfig`. */
   quiesce?: boolean;
   /**
@@ -491,6 +495,19 @@ export type DestinationKind =
   | "local"
   | "http_upload";
 
+/** Managed object storage control plane. Only setup may create a bucket. */
+export interface ManagedBackupStorage {
+  readonly region: string;
+  readonly endpoint: string | null;
+  provision(bucket: string): Promise<void>;
+  credentials(bucket: string): Promise<{
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken: string;
+    expiration?: Date;
+  }>;
+}
+
 /** Validated row shape passed to a DestinationFactory. The destination
  *  module decrypts its own secrets at construction time and discards
  *  the plaintext immediately. */
@@ -516,8 +533,9 @@ export interface BackupDestinationRow {
    *  apps/api layer hydrates SSH creds from that server BEFORE handing
    *  the row to resolveDestination — the adapter never queries the DB. */
   serverId?: string | null;
-  /** Encrypted credential ciphertexts. Adapter calls decryptSecretField
-   *  on construction; nothing else touches these. */
+  /** Server-only, refreshable bucket credentials for a linked cloud account. */
+  s3Credentials?: () => ReturnType<ManagedBackupStorage["credentials"]>;
+  /** Manual credential ciphertexts are decrypted by the destination adapter. */
   accessKeyIdEnc: string | null;
   secretAccessKeyEnc: string | null;
   sftpPasswordEnc: string | null;
@@ -575,6 +593,8 @@ export interface BackupDestination {
   preflight(): Promise<{ ok: true } | { ok: false; reason: string }>;
 
   put(key: string, body: Readable, opts: PutOpts): Promise<PutResult>;
+  /** Reuse transport for a series of awaited puts within one upload. */
+  withUploadSession?<T>(work: (put: BackupDestination["put"]) => Promise<T>): Promise<T>;
   /** Ranges require the rangedGet capability; offsets are inclusive. */
   get(key: string, options?: { range?: { start: number; end: number } }): Promise<Readable>;
   head(key: string): Promise<HeadInfo | null>;

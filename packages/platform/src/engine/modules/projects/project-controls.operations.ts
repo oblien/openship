@@ -86,6 +86,14 @@ export function createProjectControls(
       });
       return data;
     },
+    async externalSecretOptions(ctx, id, input) {
+      return (await import("../external-secrets/links")).externalSecretOptions(ctx, id, input);
+    },
+    async linkExternalSecret(ctx, id, input) {
+      const result = await (await import("../external-secrets/links")).linkExternalSecret(ctx, id, input);
+      updated(ctx, id, { action: input.reference ? "envVars.link" : "envVars.unlink", key: input.key, environment: input.environment, serviceId: input.serviceId ?? null });
+      return result;
+    },
     async listEnvVars(ctx, id, input) {
       return (await service()).listEnvVars(id, ctx.organizationId, input?.environment);
     },

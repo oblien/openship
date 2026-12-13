@@ -23,11 +23,18 @@ export function verifiedDockerImages(
     run.head_sha !== sha ||
     run.status !== "completed" ||
     run.conclusion !== "success" ||
+    // A green workflow can contain skipped jobs. Require complete evidence
+    // for the suite and the actual upgrade before accepting its manifests.
+    jobs.some((job) => job.status !== "completed" || job.conclusion !== "success") ||
+    !successfulJob(jobs, "Release gate / Typecheck + tests") ||
+    !successfulJob(jobs, "E2E (full stack update from previous)") ||
+    !successfulJob(jobs, "E2E (full stack update from 0.9.3)") ||
+    !successfulJob(jobs, "Audit dashboard route surface") ||
     !successfulJob(jobs, "Publish buildkit (manifest)") ||
     !successfulJob(jobs, "Publish api (manifest)")
   )
     throw new Error(
-      `The protected-worker image receipt is not a successful matching publication. ${guidance}`,
+      `Docker release checks or image publication could not be verified. ${guidance}`,
     );
 }
 
@@ -134,7 +141,7 @@ if (import.meta.main) {
     return response.json() as Promise<T>;
   };
   const runId = await waitForDockerImages({ repository, tag, sha, get });
-  const receipt = `Protected worker and Docker images verified for ${tag} at ${sha}: https://github.com/${repository}/actions/runs/${runId}`;
+  const receipt = `Release tests, upgrades and Docker images verified for ${tag} at ${sha}: https://github.com/${repository}/actions/runs/${runId}`;
   console.info(receipt);
   if (process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${receipt}\n`);

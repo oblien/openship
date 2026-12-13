@@ -129,7 +129,7 @@ const IP_ECHO_PROVIDERS = [
   "https://api.ipify.org",
 ];
 
-async function detectPublicIp(): Promise<string | null> {
+export async function detectPublicIp(): Promise<string | null> {
   for (const url of IP_ECHO_PROVIDERS) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 4000);
@@ -178,8 +178,12 @@ export async function resolveInstancePublicIp(): Promise<string | null> {
  */
 export async function resolveLocalServerHost(organizationId: string): Promise<string | null> {
   if (env.SERVER_IP) return env.SERVER_IP;
-  const local = await repos.server.findLocal(organizationId);
-  const host = local?.sshHost ?? null;
+  return localServerAddress(await repos.server.findLocal(organizationId));
+}
+
+/** Use an already resolved local row when both address families are needed. */
+export function localServerAddress(local?: { sshHost: string | null } | null): string | null {
+  const host = env.SERVER_IP || local?.sshHost;
   // The display host is `127.0.0.1` when no public IP was known at registration;
   // never hand that back as a real target (callers re-detect / show a placeholder).
   return host && !isLoopbackHost(host) ? host : null;

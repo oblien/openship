@@ -43,6 +43,7 @@ r.post("/servers/:id/authorize", { tag: "server:admin", readOnly: true }, author
 r.post("/servers/:id/connection", {
   tag: "server:admin",
   rateLimit: "write-authed",
+  query: Type.Object({ purpose: Type.Optional(Type.Literal("deploy")) }),
   body: Type.Object({ work: Type.Boolean() }, { additionalProperties: false }),
 }, cloudServerConnection);
 r.post("/servers/:id/activity", { tag: "server:admin", body: ManagedServerActivityInputSchema }, claimCloudServerActivity);

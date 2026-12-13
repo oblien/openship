@@ -44,10 +44,10 @@ const {
     projectConnection: { listByTarget: vi.fn(async () => []) },
     project: {
       findById: vi.fn(),
-      getEnvMap: vi.fn(),
-      listEnvVars: vi.fn(),
+      listEnvVars: vi.fn().mockResolvedValue([]),
       bulkSetEnvVars: vi.fn(),
       mergeEnvVars: vi.fn(),
+      fillMissingEnvVars: vi.fn(),
       listEnvVarChangeMeta: vi.fn(),
       update: vi.fn(),
     },
@@ -743,7 +743,7 @@ describe("triggerDeployment", () => {
     repos.deployment.listInFlightByProject.mockResolvedValue([]);
 
     repos.project.findById.mockResolvedValue(baseProject());
-    repos.project.getEnvMap.mockResolvedValue({});
+    repos.project.listEnvVars.mockResolvedValue([]);
     repos.project.listEnvVarChangeMeta.mockResolvedValue([]);
     // Read by the required Compose source reconcile (git projects).
     repos.service.listByProject.mockResolvedValue([]);
@@ -814,7 +814,7 @@ describe("triggerDeployment", () => {
       });
       repos.project.findById.mockResolvedValue(project);
       const currentEnv = { MANUAL_ENV: encrypt("current-setting") };
-      repos.project.getEnvMap.mockResolvedValue(currentEnv);
+      repos.project.listEnvVars.mockResolvedValue(Object.entries(currentEnv).map(([key, value]) => ({ key, value })));
       const selected = { ...criticalApiService(), image: "example/api:selected-commit" };
       const state = mode === "compose" ? installStatefulComposeRepo({
         ...selected, importedSpec: toComposeSpec(selected),
@@ -912,7 +912,7 @@ describe("triggerDeployment", () => {
       await expect(operation).rejects.toMatchObject({
         code: "DEPLOYMENT_ENVIRONMENT_TARGET_MISMATCH",
       });
-      expect(repos.project.getEnvMap).not.toHaveBeenCalled();
+      expect(repos.project.listEnvVars).not.toHaveBeenCalled();
       expect(repos.project.update).not.toHaveBeenCalled();
       expect(repos.project.bulkSetEnvVars).not.toHaveBeenCalled();
       expect(repos.project.mergeEnvVars).not.toHaveBeenCalled();
@@ -932,7 +932,7 @@ describe("triggerDeployment", () => {
 
       await triggerDeployment(ctx, { projectId: preview.id, environment });
 
-      expect(repos.project.getEnvMap).toHaveBeenCalledWith(preview.id, environment ?? "production", null);
+      expect(repos.project.listEnvVars).toHaveBeenCalledWith(preview.id, environment ?? "production", null);
       expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({
         projectId: preview.id,
         environment: environment ?? "production",
@@ -965,14 +965,14 @@ describe("triggerDeployment", () => {
     repos.project.findById.mockResolvedValue(baseProject({ organizationId: "another-org" }));
     await expect(triggerDeployment(ctx, { projectId: "project-1" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(assertGitHubRepoAccess).not.toHaveBeenCalled();
-    expect(repos.project.getEnvMap).not.toHaveBeenCalled();
+    expect(repos.project.listEnvVars).not.toHaveBeenCalled();
     expect(repos.deployment.create).not.toHaveBeenCalled();
     expect(kickoffBuild).not.toHaveBeenCalled();
   });
 
   it("uses the same frozen project env for Compose reconciliation and the deployment", async () => {
     const encryptedVersion = encrypt("1.2.3");
-    repos.project.getEnvMap.mockResolvedValue({ MY_VERSION: encryptedVersion });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "MY_VERSION", value: encryptedVersion }]);
 
     await triggerDeployment(ctx, {
       projectId: "project-1",
@@ -1017,11 +1017,10 @@ describe("triggerDeployment", () => {
     );
     const captured = repos.deployment.create.mock.calls.at(-1)?.[0]?.envVars;
     expect(decrypt(captured.NEXT_PUBLIC_API_URL)).toBe("https://api.example.com");
-    expect(repos.project.mergeEnvVars).toHaveBeenCalledWith(
+    expect(repos.project.fillMissingEnvVars).toHaveBeenCalledWith(
       "project-1",
       "production",
       [expect.objectContaining({ key: "NEXT_PUBLIC_API_URL", isSecret: false })],
-      [],
     );
   });
 
@@ -1050,7 +1049,7 @@ describe("triggerDeployment", () => {
     ];
     repos.project.findById.mockResolvedValue(project);
     repos.service.listByProject.mockResolvedValue(services);
-    repos.project.getEnvMap.mockResolvedValue({ SHARED: encrypt("production") });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "SHARED", value: encrypt("production") }]);
     // This is the real scan result for an app whose repo also contains a
     // local-development Compose file (covered by prepare.service.test.ts).
     resolveProjectInfo.mockResolvedValue({
@@ -2059,6 +2058,7 @@ describe("triggerDeployment", () => {
   it("keeps a rollback on its frozen image expression and environment", async () => {
     const frozenEnv = { MY_VERSION: encrypt("1.2.3") };
     const frozenSnapshot = baseSnapshot();
+    frozenSnapshot.envPhases = { PRIVATE_KEY: "runtime" };
     frozenSnapshot.securityApproval = { deploymentId: "old-source", approvedBy: "previous-approver", expiresAt: "2026-10-25T00:00:00Z", serviceId: "old-service", image: "node@sha256:old", environmentFingerprint: "old" };
     frozenSnapshot.composeServices = [
       {
@@ -2076,7 +2076,7 @@ describe("triggerDeployment", () => {
         },
       },
     ];
-    repos.project.getEnvMap.mockResolvedValue({ MY_VERSION: encrypt("9.9.9") });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "MY_VERSION", value: encrypt("9.9.9") }]);
 
     await triggerDeployment(ctx, {
       projectId: "project-1",
@@ -2084,7 +2084,8 @@ describe("triggerDeployment", () => {
       reuseSnapshot: { meta: frozenSnapshot, envVars: frozenEnv },
     });
 
-    expect(repos.project.getEnvMap).not.toHaveBeenCalled();
+    expect(repos.project.listEnvVars).not.toHaveBeenCalled();
+    expect(repos.deployment.create.mock.calls.at(-1)?.[0].meta.envPhases).toEqual(frozenSnapshot.envPhases);
     expect(repos.deployment.create.mock.calls.at(-1)?.[0].meta).not.toHaveProperty("securityApproval");
     expect(resolveProjectInfo).not.toHaveBeenCalled();
     expect(repos.deployment.create).toHaveBeenCalledWith(
@@ -2329,7 +2330,7 @@ describe("redeployBuildSession environment snapshot", () => {
       meta: baseSnapshot(),
     });
     repos.project.findById.mockResolvedValue(project);
-    repos.project.getEnvMap.mockResolvedValue({ MANUAL_ENV: "keep-me" });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "MANUAL_ENV", value: "keep-me" }]);
     repos.service.listByProject.mockResolvedValue([]);
     repos.deployment.listByProject.mockResolvedValue({ rows: [] });
     repos.deployment.getLatestSuccessfulForBranch.mockResolvedValue(null);
@@ -2350,14 +2351,14 @@ describe("redeployBuildSession environment snapshot", () => {
     await expect(redeployBuildSession(ctx, "dep-old")).rejects.toMatchObject({
       code: "DEPLOYMENT_ENVIRONMENT_TARGET_MISMATCH",
     });
-    expect(repos.project.getEnvMap).not.toHaveBeenCalled();
+    expect(repos.project.listEnvVars).not.toHaveBeenCalled();
     expect(repos.deployment.create).not.toHaveBeenCalled();
     expect(kickoffBuild).not.toHaveBeenCalled();
   });
 
   it("uses current project env and keeps service scopes out of the flat snapshot", async () => {
     await redeployBuildSession(ctx, "dep-old");
-    expect(repos.project.getEnvMap).toHaveBeenCalledWith("project-1", "production", null);
+    expect(repos.project.listEnvVars).toHaveBeenCalledWith("project-1", "production", null);
     expect(repos.deployment.create).toHaveBeenCalledWith(
       expect.objectContaining({ envVars: { MANUAL_ENV: "keep-me" } }),
     );
@@ -2517,7 +2518,7 @@ describe("redeployBuildSession environment snapshot", () => {
     });
     const next = { ...initial, image: "ghcr.io/acme/api:2.0.0" };
     const encryptedVersion = encrypt("2.0.0");
-    repos.project.getEnvMap.mockResolvedValue({ MY_VERSION: encryptedVersion });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "MY_VERSION", value: encryptedVersion }]);
     resolveProjectInfo.mockResolvedValue({ services: [next] });
     getLatestCommit.mockResolvedValue({ sha: "new-sha", message: "release 2.0.0" });
 
@@ -2582,6 +2583,24 @@ describe("redeployBuildSession environment snapshot", () => {
  * the project deploys with zero service rows.
  */
 describe("requestBuildAccess — folder-upload compose services", () => {
+  it.each([false, true])("retains a source expression across the wizard handoff unless edited (manual=%s)", async (manual) => {
+    repos.project.findById.mockResolvedValue(baseProject({ composePath: "compose.yml",
+      gitProvider: "github", gitUrl: "https://github.com/acme/app.git", gitOwner: "acme", gitRepo: "app", localPath: null }));
+    const draft = { ...scannedServices[0], environment: { TITLE: "Site" } };
+    const source = { ...draft, environmentTemplates: { TITLE: "${TITLE:-Site}" },
+      advanced: { environmentTemplateKeys: ["TITLE"] } };
+    installStatefulComposeRepo({ ...draft, id: "svc-api", projectId: "project-1", kind: "compose",
+      enabled: true, exposed: false, importedSpec: null, driftSpec: null });
+    resolveProjectInfo.mockResolvedValue({ services: [source] });
+    getLatestCommit.mockResolvedValue({ sha: "new-sha", message: "release" });
+    await requestBuildAccess(ctx, { projectId: "project-1",
+      services: [manual ? { ...draft, environment: { TITLE: "Pinned" } } : draft] as any,
+      serviceDeploymentMode: "services" });
+    const submitted = repos.service.syncFromCompose.mock.calls.at(-1)?.[1]?.[0];
+    expect(submitted.environment).toEqual({ TITLE: manual ? "Pinned" : "${TITLE:-Site}" });
+    expect(submitted.advanced?.environmentTemplateKeys).toEqual(manual ? [] : ["TITLE"]);
+  });
+
   it.each([false, true])("preserves wizard command ownership through an environment refresh (manual=%s)", async (manual) => {
     repos.project.findById.mockResolvedValue(baseProject({ composePath: "compose.yml",
       gitProvider: "github", gitUrl: "https://github.com/acme/app.git", gitOwner: "acme", gitRepo: "app", localPath: null }));
@@ -2686,7 +2705,6 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     repos.project.findById.mockResolvedValue(
       baseProject({ gitProvider: "upload", localPath: null, runtimeMode: null }),
     );
-    repos.project.getEnvMap.mockResolvedValue({});
     repos.project.listEnvVars.mockResolvedValue([]);
     repos.project.bulkSetEnvVars.mockResolvedValue(undefined);
     repos.project.mergeEnvVars.mockResolvedValue(undefined);
@@ -2918,7 +2936,7 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     expect(decrypt(captured.DATABASE_URI)).toBe("postgres://db/app");
     expect(decrypt(captured.PAYLOAD_SECRET)).toBe("payload-secret");
     expect(decrypt(captured.SERVER_URL)).toBe("https://admin.example.com");
-    expect(repos.project.mergeEnvVars).toHaveBeenCalledWith(
+    expect(repos.project.fillMissingEnvVars).toHaveBeenCalledWith(
       "project-1",
       "production",
       expect.arrayContaining([
@@ -2926,13 +2944,25 @@ describe("requestBuildAccess — folder-upload compose services", () => {
         expect.objectContaining({ key: "PAYLOAD_SECRET", isSecret: true }),
         expect.objectContaining({ key: "SERVER_URL", isSecret: false }),
       ]),
-      [],
     );
     expect(repos.service.syncFromCompose).toHaveBeenCalledWith(
       "project-1",
       [expect.objectContaining({ buildArgs: sourceServices[0]!.buildArgs })],
       { removeMissing: false },
     );
+  });
+
+  it("keeps a linked runtime key out of source defaults and the build snapshot", async () => {
+    const uploadSessionId = seedSession({ openshipEnv: { DATABASE_URL: "source-default" } });
+    repos.project.listEnvVars.mockResolvedValue([{
+      key: "DATABASE_URL", isSecret: true, value: encrypt(""), serviceId: null,
+      externalSecret: { connectionId: "connection", path: "database", field: "url" },
+    }]);
+    scanFolderSession.mockResolvedValueOnce({ services: scannedServices, openshipEnv: { DATABASE_URL: "source-default" } });
+    await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId, envVars: { DATABASE_URL: ENV_MASK } });
+    expect(repos.deployment.create.mock.calls.at(-1)?.[0]?.envVars ?? {}).not.toHaveProperty("DATABASE_URL");
+    expect(repos.project.fillMissingEnvVars).not.toHaveBeenCalled();
+    expect(repos.project.mergeEnvVars.mock.calls.flatMap(call => call[2])).toEqual([]);
   });
 
   it("keeps an operator project-env override above openship.json defaults", async () => {
@@ -2959,6 +2989,8 @@ describe("requestBuildAccess — folder-upload compose services", () => {
       "production",
       [expect.objectContaining({ key: "SERVER_URL" })],
       [],
+      null,
+      {},
     );
     expect(decrypt(repos.project.mergeEnvVars.mock.calls[0][2][0].value)).toBe(
       "https://override.example.com",
@@ -2994,7 +3026,7 @@ describe("requestBuildAccess — folder-upload compose services", () => {
       services: scannedServices,
       rootEnv: { IMPORTED: "from-dotenv", NOT_IMPORTED: "leave-out" },
     });
-    repos.project.getEnvMap.mockResolvedValue({ AUTH_SECRET: storedSecret });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "AUTH_SECRET", value: storedSecret }]);
 
     await requestBuildAccess(ctx, {
       projectId: "project-1",
@@ -3007,11 +3039,10 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     expect(decrypt(captured.IMPORTED)).toBe("from-dotenv");
     expect(captured.NOT_IMPORTED).toBeUndefined();
     expect(repos.project.bulkSetEnvVars).not.toHaveBeenCalled();
-    expect(repos.project.mergeEnvVars).toHaveBeenCalledWith(
+    expect(repos.project.fillMissingEnvVars).toHaveBeenCalledWith(
       "project-1",
       "production",
       [expect.objectContaining({ key: "IMPORTED" })],
-      [],
     );
   });
 
@@ -3196,6 +3227,8 @@ describe("requestBuildAccess — folder-upload compose services", () => {
         expect.objectContaining({ key: "AUTH_SECRET", value: storedSecret, isSecret: true }),
       ]),
       [],
+      null,
+      {},
     );
   });
 
@@ -3233,6 +3266,8 @@ describe("requestBuildAccess — folder-upload compose services", () => {
       "production",
       [expect.objectContaining({ key: "LOG_LEVEL" })],
       [],
+      null,
+      {},
     );
   });
 

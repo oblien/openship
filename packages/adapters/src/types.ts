@@ -232,6 +232,8 @@ export interface BuildConfig {
   resources: ResourceConfig;
   /** Ephemeral token for cloning private repos - never persisted */
   gitToken?: string;
+  /** Provider login bound to the exact HTTPS repository authorized for this token. */
+  gitTokenIdentity?: { username: string; repoUrl: string };
   /** Server-authorized expanded App repository grant, never persisted. */
   gitTokenRepositories?: string[];
   /**

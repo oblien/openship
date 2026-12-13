@@ -121,6 +121,7 @@ export interface ProvisionCertOptions {
   dnsCleanupHook?: string;
   /** Hook bodies that the provider must materialize beside Certbot on its target. */
   dnsAuthHookScript?: string;
+  issueDnsCertificate?: (provider: DnsCertificateProvider) => Promise<ManualCert>;
   dnsCleanupHookScript?: string;
 }
 

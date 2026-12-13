@@ -455,6 +455,7 @@ export async function buildComposeImages(opts: {
   buildEnvVars: Record<string, string>;
   buildResources: ResourceConfig;
   gitToken?: string;
+  gitTokenIdentity?: BuildConfig["gitTokenIdentity"];
   gitTokenRepositories?: string[];
   /** Relay helper path on the build host — desktop clone-on-server credential. */
   gitCredentialHelperPath?: string;
@@ -473,7 +474,7 @@ export async function buildComposeImages(opts: {
   refreshServiceIds?: Set<string>;
   signal?: AbortSignal;
   /** Freeze the image phase before temporary build-context cleanup, including throws. */
-  onBuildMeasured?: (durationMs: number) => void;
+  onBuildMeasured?: (durationMs: number) => void | Promise<void>;
 }): Promise<ComposeBuildImagesResult> {
   const services = await repos.service.listByProject(opts.project.id);
   const enabled = services.filter((service) => service.enabled);
@@ -497,12 +498,13 @@ export async function buildComposeImages(opts: {
   const cancelledServices = new Set<string>();
   const startedAt = Date.now();
   let durationMs = 0;
+  let storedMeasurement: Promise<void> | void = undefined;
   let measured = false;
   const measureBuild = () => {
     if (measured) return;
     measured = true;
     durationMs = Math.max(0, Date.now() - startedAt);
-    opts.onBuildMeasured?.(durationMs);
+    storedMeasurement = opts.onBuildMeasured?.(durationMs);
   };
   let imagePreparation: ComposeImagePreparation | undefined;
   let prepareImages: ((signal: AbortSignal) => Promise<void>) | undefined;
@@ -620,6 +622,8 @@ export async function buildComposeImages(opts: {
       });
       if (opts.gitSsh) sourceConfig.gitSsh = opts.gitSsh;
       if (opts.gitAmbient) sourceConfig.gitAmbient = opts.gitAmbient;
+      sourceConfig.gitTokenIdentity = opts.gitTokenIdentity;
+      sourceConfig.gitTokenRepositories = opts.gitTokenRepositories;
       const prepare = () => cloudDocker.prepareComposeSource(sourceConfig, opts.logger);
       // Image-only operations need source only when mounting repository files.
       // Select that source after the shared planner has chosen the services.
@@ -740,6 +744,7 @@ export async function buildComposeImages(opts: {
     const frozenEnv = decryptEnvMap((opts.dep.envVars ?? {}) as Record<string, string>);
     for (const service of buildable) {
       const layered = await loadServiceDeployEnvironment({
+        phase: "build",
         projectId: opts.project.id,
         dep: opts.dep,
         service,
@@ -930,6 +935,7 @@ export async function buildComposeImages(opts: {
       }
       if (opts.gitSsh) buildConfig.gitSsh = opts.gitSsh;
       if (opts.gitAmbient) buildConfig.gitAmbient = opts.gitAmbient;
+      buildConfig.gitTokenIdentity = opts.gitTokenIdentity;
       buildConfig.gitTokenRepositories = opts.gitTokenRepositories;
 
       return { service, buildConfig, serviceLogger };
@@ -1112,7 +1118,11 @@ export async function buildComposeImages(opts: {
     }
   } finally {
     measureBuild();
-    await inlineBuilds.cleanup();
+    try {
+      await storedMeasurement;
+    } finally {
+      await inlineBuilds.cleanup();
+    }
   }
 
   return {

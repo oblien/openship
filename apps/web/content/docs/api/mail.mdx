@@ -9,6 +9,8 @@ import { TypeTable } from 'fumadocs-ui/components/type-table';
 
 In OpenShip Cloud, open **Emails → Sending**, select a verified domain and choose **Create API key**. Copy the key to your app’s server-side secrets. This is an OpenShip personal access token (PAT) with a single grant, `mail_sender:write`, for that exact domain. OpenShip resolves the workspace and sending plan from the key’s domain. Revoke the key at any time from the same screen.
 
+Moving from Resend? [Switch from Resend](/docs/guides/email-webmail/switch-from-resend) maps the fields and shows both send calls side by side.
+
 Use the optional `serviceId` query parameter on `/api/mail/sending/*` to select a Cloud mail service returned by `GET /api/mail/managed/plans`. Omitting it selects the workspace’s default sending allowance. A linked self-hosted console forwards the selected service over its existing Cloud connection. The `POST /api/mail/send` endpoint determines ownership from the sending credential.
 
 ### Send from an address without an inbox
@@ -21,14 +23,62 @@ By default, replies go to the `from` address. To receive them, the domain’s MX
 curl https://api.openship.io/api/mail/send \
   -H "Authorization: Bearer $OPENSHIP_MAIL_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"from":"noreply@example.com","replyTo":["support@example.com"],"to":["reader@example.org"],"subject":"Welcome","text":"Your account is ready.","idempotencyKey":"welcome-user-123"}'
+  -d '{"from":"noreply@example.com","fromName":"Acme","replyTo":["support@example.com"],"to":["reader@example.org"],"subject":"Welcome","text":"Your account is ready.","idempotencyKey":"welcome-user-123"}'
 ```
 
 Supply `text`, `html`, or both. Each recipient in `to`, `cc` and `bcc` counts toward your sending allowance, with up to 50 recipients per request. Use a distinct `idempotencyKey` per message. Reuse the same key and payload when retrying. Changing the payload with the same key returns HTTP 409.
 
-Set `from` to the bare address and optionally set `fromName` to the name recipients should see. For example, `"from": "support@example.com", "fromName": "Alex from Support"` displays as `Alex from Support <support@example.com>`. The API and SDK accept a single-line Unicode name of up to 128 characters. Omit `fromName` to send with just the address. Permissions and sending limits use `from`. [Sender names in webmail](/docs/dashboard/emails#sender-names-in-webmail)
+The example sets the From header to `Acme <noreply@example.com>`. Keep the address in `from` and pass the display name separately in `fromName`. The API and SDK accept a single-line Unicode name of up to 128 characters. Omitting `fromName` sends just the address, even if the same mailbox has a name saved in Webmail. Permissions and sending limits use the address.
 
 HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":null}`. A queued receipt means OpenShip has accepted the submission for processing. Delivery can occur later.
+
+### Send fields
+
+`POST /api/mail/send` and `client.mail.send()` accept only these fields. Any other field is rejected.
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `from` | Yes | One email address at the key's verified domain |
+| `fromName` | No | Display name, 1–128 characters on one line |
+| `to` | Yes | Array of email addresses |
+| `cc`, `bcc` | No | Arrays of email addresses |
+| `replyTo` | No | Array of up to 50 email addresses |
+| `subject` | Yes | 1–998 characters, no control characters |
+| `text`, `html` | At least one | Up to 250,000 characters each |
+| `idempotencyKey` | Yes | 1–128 characters: letters, digits, `_` and `-` |
+
+`to`, `cc` and `bcc` together hold 1 to 50 recipients. The API doesn't accept attachments, custom headers, tags or metadata, scheduled sending, templates, or several messages in one request.
+
+### Send errors
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 400 | `MAIL_BODY_REQUIRED` | Neither `text` nor `html` was sent |
+| 400 | `MAIL_RECIPIENT_LIMIT` | Fewer than 1 or more than 50 recipients |
+| 401 | `MAIL_KEY_REQUIRED` | The token isn't a send key |
+| 403 | `MAIL_KEY_SCOPE` | The key can't send, or `from` isn't at the key's domain |
+| 403 | `mail_domain_unverified`, `mail_sender_unauthorized`, `mail_tenant_paused`, `mail_not_found` | Sending is unavailable for this domain |
+| 409 | `mail_idempotency_conflict` | The idempotency key was used for a different message |
+| 429 | `mail_quota_exhausted`, `mail_throttled` | A sending limit was reached. See [Sending limits](#sending-limits) |
+| 503 | `MAIL_UNAVAILABLE` | Temporary failure. Retry with the same idempotency key and payload |
+### When the dashboard test reaches the inbox but an API message goes to spam
+
+**Emails → Sending → Send test email** and `POST /api/mail/send` use the same managed sending service for a given domain. The dashboard sends a fixed plain-text message from `openship@your-domain`. Your app supplies its own sender, subject, and body. A `delivered` receipt means the recipient’s mail server accepted the message. The recipient’s provider decides which folder it goes into.
+
+1. Send a dashboard test to a mailbox you control. Then send the following JSON through your app to the same mailbox. Replace `example.com` in both places with the verified domain and replace the recipient. Use a fresh idempotency key for each new test.
+
+   ```json
+   {
+     "from": "openship@example.com",
+     "to": ["reader@example.org"],
+     "subject": "OpenShip Mail test",
+     "text": "This test email was sent from openship@example.com through the OpenShip Mail dashboard.",
+     "idempotencyKey": "placement-test-001"
+   }
+   ```
+
+2. If both reach the inbox, try your usual From address, then your email template and links, changing one thing per send. This helps narrow down which difference affects placement.
+3. If the matched messages land in different folders, open each in Gmail and choose **More → Show original**. Contact OpenShip support privately with both receipt IDs, send times (including time zone), SPF/DKIM/DMARC results, and the sending IP Gmail recorded. These let support compare signing and delivery routes. Keep API keys, email bodies, and sign-in links private. [How to view the original in Gmail](https://support.google.com/mail/answer/29436)
 
 ### Sending limits
 
@@ -58,6 +108,8 @@ If a send returns HTTP 429, check the selected plan's usage and any sender or do
 
 ### SDK example
 
+To reuse a default across messages, keep the sender in your app’s configuration and pass it to each send. You can override `fromName` for a particular message, such as `Acme Billing` for an invoice.
+
 ```ts
 import { OpenshipClient } from "openship/client";
 
@@ -66,8 +118,13 @@ const client = new OpenshipClient({
   token: process.env.OPENSHIP_MAIL_API_KEY,
 });
 
-await client.mail.send({
+const defaultSender = {
   from: "noreply@example.com",
+  fromName: "Acme",
+};
+
+await client.mail.send({
+  ...defaultSender,
   replyTo: ["support@example.com"],
   to: ["reader@example.org"],
   subject: "Welcome",
@@ -508,6 +565,9 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Issue a send-only OpenShip API key for a verified domain. | HTTP only | `POST /api/mail/sending/domains/:id/key`<br />`billing:admin` |
 | Preview the sender domain’s DNS records against the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/plan`<br />`billing:admin` |
 | Apply the sender domain’s DNS records using the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/apply`<br />`billing:admin` |
+| List device labels and IDs for this hosted mailbox, its SMTP settings, and issuance availability. Requires a signed-in mail service and billing administrator. | HTTP only | `GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords`<br />`billing:admin` |
+| Supply a device label to issue a send-only password for this mailbox. The response includes the secret once. | HTTP only | `POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords`<br />`billing:admin` |
+| Revoke the named device credential after checking that its sender and domain belong to this mailbox. | HTTP only | `DELETE /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords/:id`<br />`billing:admin` |
 | Issue an SMTP relay credential for the linked installation. | HTTP only | `POST /api/mail/sending/domains/:id/smtp-key`<br />`billing:admin` |
 | Submit a test message from a verified sender domain. | HTTP only | `POST /api/mail/sending/domains/:id/test-email`<br />`billing:admin` |
 | Recheck the domain’s DNS verification records. | HTTP only | `POST /api/mail/sending/domains/:id/verify`<br />`billing:admin` |

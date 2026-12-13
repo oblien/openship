@@ -1,4 +1,4 @@
-import { isMaskedValue } from "@repo/core";
+import { type EnvPhases, isMaskedValue } from "@repo/core";
 import type { EnvironmentVariable } from "@/components/import-project/types";
 import {
   computeProjectEnvDiff,
@@ -50,7 +50,13 @@ export type DeploymentEnvPersistencePlan =
       buildAccessEnvVars: Record<string, string> | undefined;
       /** Masked source rows explicitly selected for server-side import. */
       sourceEnvKeys?: string[];
+      buildAccessEnvPhases?: EnvPhases;
     };
+
+function buildAccessPhases(rows: readonly EnvironmentVariable[], keys?: readonly string[]) {
+  const phases = rows.filter(row => row.key.trim() && row.phase && row.phase !== "both" && (!keys || keys.includes(row.key.trim())));
+  return phases.length ? { buildAccessEnvPhases: Object.fromEntries(phases.map(row => [row.key.trim(), row.phase!])) } : {};
+}
 
 function selectedSourceEnvKeys(
   rows: readonly EnvironmentVariable[],
@@ -91,7 +97,7 @@ export function planDeploymentEnvPersistence({
   if (!projectId) {
     const serialized = serializeNewProjectEnv(envVars);
     return serialized.ok
-      ? { ok: true, merge: null, buildAccessEnvVars: serialized.envVars }
+      ? { ok: true, merge: null, buildAccessEnvVars: serialized.envVars, ...buildAccessPhases(envVars) }
       : serialized;
   }
 
@@ -114,7 +120,7 @@ export function planDeploymentEnvPersistence({
     ok: true,
     merge: result.diff,
     buildAccessEnvVars: undefined,
-    ...(sourceEnvKeys.length > 0 ? { sourceEnvKeys } : {}),
+    ...(sourceEnvKeys.length > 0 ? { sourceEnvKeys, ...buildAccessPhases(envVars, sourceEnvKeys) } : {}),
   };
 }
 
@@ -164,6 +170,6 @@ export function planMatchedExistingProjectEnvPersistence({
     ok: true,
     merge: result.diff,
     buildAccessEnvVars: undefined,
-    ...(sourceEnvKeys.length > 0 ? { sourceEnvKeys } : {}),
+    ...(sourceEnvKeys.length > 0 ? { sourceEnvKeys, ...buildAccessPhases(envVars, sourceEnvKeys) } : {}),
   };
 }

@@ -84,7 +84,7 @@ export interface PermissionRepositories {
   member: { find(orgId: string, userId: string): Lookup<PermissionMembership> };
   resourceGrant: PermissionGrantSource;
   project: {
-    findById(id: string): Lookup<Owned>;
+    findById(id: string): Lookup<Owned & { providerImport?: unknown }>;
     findEnvVarById(id: string): Lookup<ProjectChild>;
   };
   server: { get(id: string): Lookup<Owned> };
@@ -258,8 +258,16 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     scopeOrg: string | null,
   ): Promise<string | null> {
     if (input.scope === "list" || input.resourceId === "*") return scopeOrg;
-    const resource = await resolveResourceOrg(input.resourceType, input.resourceId);
-    if (resource) return resource.orgId;
+    // Imported deployments are observations. No project mutation may treat
+    // their missing server binding as permission to use the local runtime.
+    if (input.resourceType === "project" && input.action !== "read") {
+      const project = await repos.project.findById(input.resourceId);
+      if (project?.providerImport) return null;
+      if (project) return project.organizationId;
+    } else {
+      const resource = await resolveResourceOrg(input.resourceType, input.resourceId);
+      if (resource) return resource.orgId;
+    }
     const cloudMail = input.resourceType === "mail_server" && isManagedMailId(input.resourceId);
     if (!canForward() || (!PROJECT_ROOTED.has(input.resourceType) && input.resourceType !== "server" && !cloudMail) || !scopeOrg) return null;
     return (await deps.cloud!.isLinked(scopeOrg).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/authorization"); return false; })) ? scopeOrg : null;

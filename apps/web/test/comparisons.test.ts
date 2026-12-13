@@ -80,6 +80,7 @@ describe("comparison and policy publishing", () => {
           item.runtime,
           item.migration.method,
           item.migration.preparation,
+          ...(item.choose ? [item.choose.provider, item.choose.openship, item.choose.both] : []),
         ];
         for (const source of texts) {
           expect(messages.Copy[messageKey(source)]).toBeTruthy();

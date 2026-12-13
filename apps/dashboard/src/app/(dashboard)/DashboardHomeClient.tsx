@@ -138,7 +138,7 @@ export default function DashboardHomeClient({
               ) : (
                 <div className="divide-y divide-border/50">
                   {sourceProjects.slice(0, 5).map((p) => (
-                    <ProjectCard key={p.id} project={p} onChanged={() => removeProject(p.id)} />
+                    <ProjectCard key={p.id} project={p} iconTone="neutral" onChanged={() => removeProject(p.id)} />
                   ))}
                 </div>
               )}

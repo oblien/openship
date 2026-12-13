@@ -73,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "Sunucu",
       "loadingServers": "Sunucular yükleniyor…",
+      "loadFailed": "Sunucular yüklenemedi",
       "noServerConnected": "Bağlı sunucu yok",
       "connectServerFirst": "Bu sayfadan ayrılmadan hemen bir sunucu ekleyin.",
       "addServer": "Sunucu Ekle",

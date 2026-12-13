@@ -19,6 +19,7 @@ export type DeploymentStatus =
 
 export type Environment = "production" | "preview" | "development";
 
+import { CLOUD_ACCOUNT_PROVIDER_IDS, isHostedTarget } from "./providers/accounts";
 import type { StackId, Language } from "./stacks";
 
 /** Framework / stack identifier - derived from STACKS registry */
@@ -48,9 +49,14 @@ export type BuildStrategy = "server" | "local";
  *   "local"  → This machine (desktop/dev)
  *   "server" → User's remote server via SSH (selfhosted)
  *   "cloud"  → Oblien cloud workspace
- *   "cluster" → Kubernetes workloads on a self-hosted server cluster
+ *   "cluster" → Workloads on a connected cluster
+ *   Providers with hosting capabilities add their own managed targets.
  */
-export type DeployTarget = "local" | "server" | "cloud" | "cluster";
+export const DEPLOY_TARGETS = [
+  "local", "server", "cloud", "cluster",
+  ...CLOUD_ACCOUNT_PROVIDER_IDS.filter(isHostedTarget),
+] as const;
+export type DeployTarget = (typeof DEPLOY_TARGETS)[number];
 
 /**
  * A project's deploy target, derived from its durable infrastructure bindings.
@@ -65,10 +71,14 @@ export type DeployTarget = "local" | "server" | "cloud" | "cluster";
  * first-class, separately pickable target.
  */
 export function deriveProjectDeployTarget(project: {
+  cloudflareRelease?: import("./managed-release").CloudflareReleaseDestination | null;
+  awsRelease?: import("./providers/aws/release").AwsReleaseDestination | null;
   workspaceId?: string | null;
   serverId?: string | null;
   clusterId?: string | null;
 }): DeployTarget {
+  if (project.cloudflareRelease) return "cloudflare";
+  if (project.awsRelease) return "aws";
   if (project.workspaceId) return "cloud";
   if (project.clusterId) return "cluster";
   if (project.serverId) return "server";
@@ -327,6 +337,9 @@ export type ComposeAdvanced = {
    * round-trip through service/deployment responses.
    */
   buildArgTemplateKeys?: string[];
+  /** Names only. ECS stores these arguments as plaintext, so callers need
+   * to distinguish Compose interpolation from escaped runtime references. */
+  interpolatedTaskFields?: ("entrypoint" | "healthcheck")[];
   healthcheck?: ComposeHealthcheck;
   /** False opts this service out of steady-state outage monitoring and Docker
    * event acceleration. Deployment readiness remains independent. */

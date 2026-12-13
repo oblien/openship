@@ -1,22 +1,27 @@
 /**
  * User settings - read/write the `user_settings` row keyed by email.
  *
- * The settings JSON is owned end-to-end by the client; the server
- * just round-trips it. Defaults from `lib/schemas` fill in any new
- * keys we add over time.
+ * Persist only specified preferences so an unrelated save keeps following
+ * the mailbox default. An explicitly empty sender name means address only.
  */
 
 import { eq } from 'drizzle-orm';
 import { router, protectedProcedure } from '../trpc';
 import { db, schema } from '../../db';
-import { userSettingsPatch, defaultUserSettings } from '../../lib/schemas';
+import { userSettingsPatch, defaultUserSettings, type UserSettings } from '../../lib/schemas';
+import type { MailboxCredentials } from '../../mail/identity';
+import { defaultMailboxSenderName } from '../../mail/sender-name';
+
+function effectiveSettings(mailbox: Pick<MailboxCredentials, 'email' | 'name'>, saved?: Partial<UserSettings>): UserSettings {
+  return { ...defaultUserSettings, senderDisplayName: defaultMailboxSenderName(mailbox), ...saved };
+}
 
 export const settingsRouter = router({
   get: protectedProcedure.query(async ({ ctx }) => {
     const row = await db.query.userSettings.findFirst({
       where: eq(schema.userSettings.email, ctx.session.email),
     });
-    return { settings: { ...defaultUserSettings, ...(row?.settings ?? {}) } };
+    return { settings: effectiveSettings(ctx.session, row?.settings) };
   }),
 
   save: protectedProcedure
@@ -26,10 +31,10 @@ export const settingsRouter = router({
       return db.transaction(tx => {
         const now = new Date();
         const current = tx.select().from(schema.userSettings).where(eq(schema.userSettings.email, email)).get();
-        const settings = { ...defaultUserSettings, ...current?.settings, ...input };
+        const settings = { ...current?.settings, ...input };
         tx.insert(schema.userSettings).values({ email, settings, createdAt: now, updatedAt: now })
           .onConflictDoUpdate({ target: schema.userSettings.email, set: { settings, updatedAt: now } }).run();
-        return { settings, success: true };
+        return { settings: effectiveSettings(ctx.session, settings), success: true };
       }, { behavior: 'immediate' });
     }),
 });

@@ -64,7 +64,8 @@
   padding-top: clamp(32px, 4vw, 56px);
   border-top: 1px solid #323232;
 }
-.mail-page .pp-mail-products { --choice-label: #d7d7d5; --choice-caption: #afafad; --th-sf-04: rgb(255 255 255 / 4%); }
+.mail-page .pp-mail-picker { justify-items: center; text-align: center; margin: 0 auto 24px; max-width: 36rem; }
+.mail-page .pp-mail-pack-note { margin-top: 20px; }
 .mail-page .pp-plan:not(.pp-plan--highlight) {
   --th-text-heading: #222;
   --th-text-title: #242424;
@@ -88,16 +89,14 @@
 .mail-compare thead button {
   display: grid;
   place-content: center;
-  gap: 5px;
   width: 100%;
-  min-height: 84px;
+  min-height: 64px;
   padding: 12px 8px;
   cursor: pointer;
 }
 .mail-compare thead button:hover strong { text-decoration: underline; text-underline-offset: 4px; }
 .mail-compare thead button:focus-visible { outline: 2px solid #d7d7d5; outline-offset: -4px; }
 .mail-compare thead strong { color: #f2f2f2; font-size: 1.125rem; font-weight: 500; line-height: 1.2; }
-.mail-compare thead span { color: #b7b7b7; font-size: .8125rem; font-weight: 400; }
 .mail-compare thead [data-selected] { background: var(--pp-featured-surface); }
 .mail-compare thead [data-selected] strong { color: #fff; font-weight: 600; }
 .mail-compare .mail-compare-group th { padding: 19px 20px 9px; color: #b7b7b7; text-align: start; font-size: .8125rem; font-weight: 600; }
@@ -115,7 +114,6 @@
   .mail-compare-label { width: 36%; }
   .mail-compare thead button { padding: 10px 2px; min-height: 50px; }
   .mail-compare thead strong { font-size: .8125rem; }
-  .mail-compare thead button span { display: none; }
   .mail-compare thead th:first-child, .mail-compare tbody th[scope="row"], .mail-compare .mail-compare-group th { padding-inline-start: 7px; }
   .mail-compare-check { width: 20px; height: 20px; }
 }

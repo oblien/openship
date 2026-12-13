@@ -85,7 +85,7 @@ export function ConnectAiDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
         showOverlay
-        className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl p-5 sm:p-6"
+        className="mail-settings border-0 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl p-5 sm:p-6"
       >
         <DialogHeader className="pr-8 text-left">
           <DialogTitle className="text-base font-medium">Connect AI</DialogTitle>

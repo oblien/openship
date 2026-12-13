@@ -1,3 +1,8 @@
+import { AwsBuildSizeSchema, AwsReleaseDestinationSchema } from "./compute/aws/release";
+import { CloudflareReleaseDestinationSchema } from "./compute/cloudflare/release";
+export { AwsReleaseDestinationSchema, CloudflareReleaseDestinationSchema };
+import { EnvPhasesSchema } from "./environment-scope";
+import { GitNamespace, GitRepositoryName } from "./git-inputs";
 import { ProjectEdgePagesSchema } from "./edge-pages";
 /**
  * Project validation schemas - Shared TypeBox operation contracts.
@@ -387,6 +392,8 @@ export const SetReleaseSourceBody = Type.Object({
 });
 
 export const CreateProjectBody = Type.Object({
+  cloudflareRelease: Type.Optional(CloudflareReleaseDestinationSchema),
+  awsRelease: Type.Optional(AwsReleaseDestinationSchema),
   autoDeployCancelBuilds: Type.Optional(Type.Boolean()),
   githubChecks: Type.Optional(Type.Union([GitHubDeploymentChecksSchema, Type.Null()])),
   name: Type.String({ minLength: 1, maxLength: 100 }),
@@ -410,8 +417,8 @@ export const CreateProjectBody = Type.Object({
   localPath: Type.Optional(Type.String({ maxLength: 1000 })),
   // Git source
   gitProvider: Type.Optional(Type.String({ default: DEFAULT_GIT_PROVIDER })),
-  gitOwner: Type.Optional(Type.String({ maxLength: 100 })),
-  gitRepo: Type.Optional(Type.String({ maxLength: 100 })),
+  gitOwner: Type.Optional(Type.String({ maxLength: GitNamespace.maxLength })),
+  gitRepo: Type.Optional(Type.String({ maxLength: GitRepositoryName.maxLength })),
   gitBranch: Type.Optional(Type.String({ default: "main" })),
   installationId: Type.Optional(Type.Number()),
   // Release/dist source (gitProvider === "release")
@@ -568,7 +575,7 @@ export const CreateProjectBody = Type.Object({
 // `serverId` is create/ensure-only. Keeping it out of the generic PATCH body is
 // also what keeps PROJECT_UPDATE_KEYS from becoming a target-retargeting path.
 export const UpdateProjectBody = Type.Object({
-  ...Type.Partial(Type.Omit(CreateProjectBody, ["serverId"])).properties,
+  ...Type.Partial(Type.Omit(CreateProjectBody, ["serverId", "awsRelease", "cloudflareRelease"])).properties,
   iconUrl: Type.Optional(Type.Union([Type.String({ maxLength: MAX_IMAGE_URL_LENGTH }), Type.Null()])),
 });
 
@@ -583,6 +590,9 @@ export const EnsureProjectBody = Type.Composite([
     projectId: Type.Optional(
       Type.String({ description: "Update this existing project instead of creating a new one." }),
     ),
+    expectDraft: Type.Optional(Type.Boolean({
+      description: "Reject this update if the saved project has already started a deployment.",
+    })),
     deploymentEnvironment: Type.Optional(
       Type.Union(EnvironmentEnum.anyOf, {
         description:
@@ -639,6 +649,7 @@ export const CreateProjectEnvironmentBody = Type.Object({
  * secrets — the project-level full-replace endpoint has been removed.)
  */
 export const MergeEnvVarsBody = Type.Object({
+  envPhases: Type.Optional(EnvPhasesSchema),
   environment: EnvironmentEnum,
   upserts: Type.Array(
     Type.Object({
@@ -727,6 +738,9 @@ export const SetSleepModeBody = Type.Object({
  */
 export const SetOptionsBody = Type.Object(
   {
+    awsBuildSize: Type.Optional(AwsBuildSizeSchema),
+    awsBuildCache: Type.Optional(Type.Boolean()),
+    awsPageCache: Type.Optional(Type.Boolean()),
     autoDeployCancelBuilds: CreateProjectBody.properties.autoDeployCancelBuilds,
     githubChecks: CreateProjectBody.properties.githubChecks,
     /** Save a scanned source ref and its build settings in the same update. */

@@ -29,6 +29,7 @@ export const AddDomainBody = Type.Object({
   /** Externally-managed ingress + TLS (Cloudflare Tunnel, LB): verify via TXT
    *  only, skip certbot, serve plain HTTP. Domain need not resolve to the box. */
   externalIngress: Type.Optional(Type.Boolean({ default: false })),
+  operatorManagedOrigin: Type.Optional(Type.Boolean()),
   /**
    * Also claim `www.<hostname>` as a SECOND, fully independent domain row: its own
    * DNS record (returned in `records`), its own verification, its own certificate —
@@ -62,6 +63,7 @@ export const UploadCertBody = Type.Object({
 
 /** POST /preview — side-effect-free DNS-records preview for a hostname. */
 export const PreviewDomainBody = Type.Object({
+  projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Use the project's serving edge for the preview." })),
   hostname: Type.String({ minLength: 1, maxLength: 253, description: "Hostname to preview DNS records for." }),
   serverId: Type.Optional(
     Type.String({

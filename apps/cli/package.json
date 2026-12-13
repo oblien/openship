@@ -1,6 +1,6 @@
 {
   "name": "@repo/cli",
-  "version": "1.0.2",
+  "version": "2.0.0",
   "description": "Openship CLI - deploy, manage, and open your Openship platform from the terminal",
   "license": "Apache-2.0",
   "repository": {

@@ -9,6 +9,7 @@ vi.mock("@repo/platform/engine/lib/cloud/transport", async original => ({
   resolveOrgCloudUserId: async (org: string) => h.linked.has(org) ? "linked-owner" : null,
 }));
 import { repos, seedOwner, seedServer, type SeededOwner } from "../modules/jobs/_harness";
+import { seedProject } from "../helpers/seed";
 import { handleApiError } from "../../src/middleware/error-handler";
 import { secureRouter } from "../../src/lib/secure-router";
 import { serviceRoutes } from "../../src/modules/services/service.routes";
@@ -87,6 +88,14 @@ describe("shared Cloud resource gateway", () => {
     const foreign = await seedOwner();
     const serverId = await seedServer(foreign.orgId);
     const response = await request("/api/domains/preview", "POST", { hostname: "api.example.test", serverId });
+    expect(response.status).toBe(404);
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not let a DNS preview discover a different organization's project edge", async () => {
+    const foreign = await seedOwner();
+    const project = await seedProject(foreign.orgId, { serverId: await seedServer(foreign.orgId) });
+    const response = await request("/api/domains/preview", "POST", { hostname: "api.example.test", projectId: project.id });
     expect(response.status).toBe(404);
     expect(h.fetch).not.toHaveBeenCalled();
   });

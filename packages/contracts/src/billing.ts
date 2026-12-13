@@ -1,4 +1,5 @@
 import { ManagementBillingOperationSchemas, ManagementPricingSchema } from "./management-billing";
+import { ProviderBillingOperations } from "./provider-billing";
 import { MailPricingSchema } from "./managed-mail";
 import { Type, type Static } from "@sinclair/typebox";
 import { PLAN_IDS, RESOURCE_TIER_ORDER, WORKLOAD_TYPES } from "@repo/core";
@@ -159,6 +160,7 @@ export const BillingCreditAlertSchema = Type.Object({
 export const BillingComputeSchema = Type.Object({
   billingMode: Type.Union([Type.Literal("monthly"), Type.Literal("payg")]),
   covered: Type.Boolean(), status: Type.String(), currentPeriod, autoRenew: Type.Boolean(),
+  renewalGraceUntil: Type.Optional(Type.String()),
   monthlyAmount: Type.Integer(), paygCapAmount: Type.Integer(),
   retention: Type.Object({ minimumDays: Type.Number(), automaticDeletion: Type.Literal(false), reviewAt: Type.String(),
     storagePerGiBMonth: Type.Number(), amountDue: Type.Number(), currency: Type.Literal("usd") }),
@@ -187,7 +189,7 @@ export const BillingStateSchema = Type.Object({
   plan: Type.Optional(Type.Union([BillingPlansSchema.properties.plans.items, Type.Null()])),
   subscription: Type.Optional(Type.Union([BillingSubscriptionSchema, Type.Null()])),
   complimentary: Type.Optional(Type.Union([Type.Object({ id: Type.String(), expiresAt: stringOrNull }), Type.Null()])),
-  capabilities: Type.Optional(Type.Object({ portal: Type.Boolean(), cancellation: Type.Boolean(), resumption: Type.Optional(Type.Boolean()), subscriptionChange: Type.Boolean() })),
+  capabilities: Type.Optional(Type.Object({ namespaceDashboard: Type.Optional(Type.Boolean()), portal: Type.Boolean(), cancellation: Type.Boolean(), resumption: Type.Optional(Type.Boolean()), subscriptionChange: Type.Boolean() })),
   monthlyCreditLimit: numberOrNull, overQuota: Type.Boolean(), buildTimeMinutes: numberOrNull,
   capacity: Type.Optional(Type.Partial(Type.Object({ routes: meter, workspaces: meter, vcpus: meter, ramMb: meter, diskGb: meter, bandwidthGb: meter, buildMinutes: meter, services: meter, projects: meter }))),
   maxServiceMachine: Type.Union([Type.Object({ tier: Type.String(), cpuCores: Type.Number(), memoryMb: Type.Number() }), Type.Null()]),
@@ -216,6 +218,7 @@ export const BillingPublicSchemas = {
 } as const satisfies Record<string, ResourceOperationSchema>;
 export const BillingOperationSchemas = {
   ...ManagementBillingOperationSchemas,
+  ...ProviderBillingOperations,
   ...ActionBillingOperationSchemas,
   quoteCustomPlan: { action: "read", input: Type.Object({ ...CustomServerResourcesSchema.properties,
     interval: Type.Optional(Type.Union([Type.Literal("monthly"), Type.Literal("annual")])),

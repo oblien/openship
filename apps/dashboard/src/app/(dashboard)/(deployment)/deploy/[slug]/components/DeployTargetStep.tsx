@@ -1,13 +1,19 @@
 "use client";
 
+import { SetupColumns, SetupSidebar } from "./SetupLayout";
+
+import type { PricingState } from "./ReleaseEstimate";
+import { ManagedReleaseFields } from "./ManagedReleaseFields";
+import { DeploymentDestinationPicker, deploymentDestinationReady } from "./DeploymentDestinationPicker";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import {
-  resolveTierResources,
+  resolveTierResources, isProviderManagedRelease, type AwsReleaseDestination, type CloudflareReleaseDestination,
 } from "@repo/core";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/Checkbox";
 import { useDeployment } from "@/context/DeploymentContext";
 import { usesServiceDeployment, workloadOf } from "@/context/deployment/types";
 import { ServerSelectorView, type ServerSelection } from "@/components/shared/ServerSelector";
@@ -19,15 +25,17 @@ import { useToast } from "@/context/ToastContext";
 import type { DeployTarget, BuildStrategy, CloneStrategy, RuntimeMode, CloudResourceTier } from "@/context/deployment/types";
 import { CloudStaticHosting } from "@/components/project-settings/CloudStaticHosting";
 import ServerRuntimePicker, { type ServerRuntimeSelection } from "./ServerRuntimePicker";
-import { RollbackBackupPanel } from "./RollbackBackupPanel";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { resolveBuildLocation } from "@/components/import-project/deploy-target-label";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
+import { describeBuildTarget, describeBuildStrategy, resolveBuildLocation } from "@/components/import-project/deploy-target-label";
 
 // ─── Compact summary (shown when editing from step 2) ────────────────────────
 
 interface CompactSummaryProps {
   deployTarget: DeployTarget;
   buildStrategy: BuildStrategy;
+  awsRelease?: AwsReleaseDestination;
+  cloudflareRelease?: CloudflareReleaseDestination;
   serverName?: string | null;
   showBuildStrategy?: boolean;
   /** When deployTarget is "cloud", the chosen resource tier — rendered
@@ -52,12 +60,14 @@ interface CompactSummaryProps {
   rollbackStrategy?: "git" | "snapshot";
   onEdit?: () => void;
   editLabel?: string;
-  variant?: "inline" | "preview";
+  variant?: "inline" | "review" | "preview";
 }
 
 export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
   deployTarget,
   buildStrategy,
+  awsRelease,
+  cloudflareRelease,
   serverName,
   showBuildStrategy = true,
   cloudResourceTier,
@@ -73,6 +83,8 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
 }) => {
   const { t } = useI18n();
   const targetLabels: Record<DeployTarget, { label: string; icon: React.ReactNode }> = {
+    cloudflare: { label: describeBuildTarget({ deployTarget: "cloudflare", cloudflareRelease }, t), icon: <InfrastructureProviderLogo providerId="cloudflare" className="size-8 rounded-lg" /> },
+    aws: { label: describeBuildTarget({ deployTarget: "aws", awsRelease }, t), icon: <InfrastructureProviderLogo providerId="aws" className="size-8 rounded-lg" /> },
     local: { label: t.deploy.summary.targetLocal, icon: <UiIcon name="cpu" className="size-4" /> },
     server: { label: t.deploy.summary.targetServer, icon: <UiIcon name="server" className="size-4" /> },
     cloud: { label: t.deploy.summary.targetCloud, icon: <UiIcon name="cloud" className="size-4" /> },
@@ -83,6 +95,7 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
     server: { label: t.deploy.summary.buildRemote, icon: <UiIcon name="cloud" className="size-4" /> },
   };
   const tierLabels = useResourceTierLabels();
+  const managed = isProviderManagedRelease({ deployTarget });
   const target = targetLabels[deployTarget];
   // Remote builds run on the selected destination.
   const buildsHere = resolveBuildLocation({
@@ -92,7 +105,7 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
     projectType: isServices ? "services" : "app",
     options: { hasServer },
   }) === "local";
-  const build =
+  const build = managed ? { label: describeBuildStrategy({ deployTarget, buildStrategy }, t), icon: null } :
     buildsHere
       ? buildLabels.local
       : deployTarget === "cloud"
@@ -107,7 +120,7 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
   // sections separated by an arrow. Most users have matching targets
   // (cloud-on-cloud, server-on-server), so this is the common case.
   const buildDest = buildsHere ? "local" : deployTarget;
-  const sameDestination = showBuildStrategy && buildDest === deployTarget;
+  const sameDestination = showBuildStrategy && !managed && buildDest === deployTarget;
 
   // Right-hand chip on the summary — one at a time, by workload shape:
   //   - Static (files served from the edge, any target): neutral info chip.
@@ -116,7 +129,7 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
   //   - Self-hosted server: the runtime — "bare" carries a persistent WARNING
   //     (runs directly on the host, unsandboxed) so it's visible even when the
   //     user reads only the summary; "docker" a neutral Sandboxed chip.
-  const runtimeChip = isServices ? (
+  const runtimeChip = managed ? null : isServices ? (
     // A service stack (compose) always runs sandboxed containers — never static
     // edge-served files — regardless of the project-level hasServer/framework
     // (which are unset for compose). Show the tier on cloud, else Sandboxed.
@@ -160,7 +173,6 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
     </span>
   ) : null;
 
-  // Keep retention visible in both the inline summary and settings preview.
   const rollbackChip = (
     <span
       className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground shrink-0"
@@ -184,40 +196,38 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
 
   if (variant === "preview") {
     const containerLimits = deployTarget === "cloud" && (isServices || runtimeMode !== "bare" || (!hasServer && cloudStaticHosting === "server"));
-    const runtimeLabel = !hasServer && !isServices
-      ? t.deploy.summary.static
-      : isServices || runtimeMode !== "bare"
-        ? t.deploy.runtime.sandboxedLabel
-        : t.deploy.runtime.directLabel;
+    const showRuntime = !managed && (hasServer || isServices);
+    const resourceTier = containerLimits ? cloudResourceTier : undefined;
     return (
       <div className="space-y-4">
         <dl className="space-y-3">
-          <div>
-            <dt className="text-xs text-muted-foreground">{sameDestination ? t.deploy.summary.buildAndDeploy : t.billing.workspaces.destination}</dt>
-            <dd className="mt-1 break-words text-sm font-medium text-foreground">{deployLabel}</dd>
+          <div className="flex items-baseline justify-between gap-3">
+            <dt className="max-w-[55%] shrink-0 text-sm text-muted-foreground">{sameDestination ? t.deploy.summary.buildAndDeploy : t.billing.workspaces.destination}</dt>
+            <dd className="min-w-0 text-end text-sm font-medium text-foreground [overflow-wrap:anywhere]">{managed ? <span className="inline-flex items-center gap-2">{target.icon}{deployLabel}</span> : deployLabel}</dd>
           </div>
           {showBuildStrategy && !sameDestination && (
-            <div>
-              <dt className="text-xs text-muted-foreground">{t.deploy.summary.build}</dt>
-              <dd className="mt-1 text-sm font-medium text-foreground">{build.label}</dd>
+            <div className="flex items-baseline justify-between gap-3">
+              <dt className="max-w-[55%] shrink-0 text-sm text-muted-foreground">{t.deploy.summary.build}</dt>
+              <dd className="min-w-0 text-end text-sm font-medium text-foreground [overflow-wrap:anywhere]">{build.label}</dd>
             </div>
           )}
         </dl>
-        <div className="space-y-3 rounded-xl bg-muted/40 p-3.5">
-          <dl className="space-y-3 text-sm">
-            <div className="flex flex-wrap justify-between gap-2">
-              <dt className="text-muted-foreground">{t.deploy.runtime.heading}</dt>
-              <dd className="font-medium text-foreground">{runtimeLabel}</dd>
-            </div>
-            {containerLimits && cloudResourceTier && (
+        {(showRuntime || resourceTier) && (
+          <dl className="space-y-3 rounded-xl bg-muted/40 p-3.5 text-sm">
+            {showRuntime && (
+              <div className="flex flex-wrap justify-between gap-2">
+                <dt className="text-muted-foreground">{t.deploy.runtime.heading}</dt>
+                <dd className="font-medium text-foreground">{isServices || runtimeMode !== "bare" ? t.deploy.runtime.sandboxedLabel : t.deploy.runtime.directLabel}</dd>
+              </div>
+            )}
+            {resourceTier && (
               <div className="flex flex-wrap justify-between gap-2">
                 <dt className="text-muted-foreground">{t.projectSettings.resources.title}</dt>
-                <dd className="font-medium text-foreground">{tierLabels.name(cloudResourceTier)}</dd>
+                <dd className="font-medium text-foreground">{tierLabels.name(resourceTier)}</dd>
               </div>
             )}
           </dl>
-          {rollbackChip}
-        </div>
+        )}
       </div>
     );
   }
@@ -226,11 +236,17 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
     <button
       type="button"
       onClick={onEdit}
-      className="w-full flex items-center gap-3 px-4 py-3 bg-card rounded-xl border border-border/50 hover:border-primary/30 transition-all group text-start"
+      className={`group flex w-full items-center gap-3 px-4 py-3 text-start transition-colors ${variant === "review" ? "rounded-t-2xl hover:bg-muted/50" : "rounded-xl border border-border/50 bg-card hover:border-primary/30"}`}
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 flex-1 min-w-0">
         <div className="flex flex-wrap items-center gap-3 grow basis-64 min-w-0">
-          {sameDestination ? (
+          {managed ? (
+            <span className="inline-flex flex-wrap items-center gap-2 text-sm font-medium">
+              {target.icon}
+              {showBuildStrategy && <><span><span className="sr-only">{t.deploy.summary.build} </span>{build.label}</span><UiIcon name="arrow-right" className="size-3.5 text-muted-foreground rtl:rotate-180" /></>}
+              <span><span className="sr-only">{t.deploy.summary.deploy} </span>{deployLabel}</span>
+            </span>
+          ) : sameDestination ? (
             // Merged view — single line, two icons with a + between to
             // signal "both build and deploy go here", followed by one
             // label. Saves horizontal space vs the two-section layout.
@@ -265,7 +281,7 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {runtimeChip}
-          {rollbackChip}
+          {!managed && rollbackChip}
         </div>
       </div>
       <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground group-hover:text-foreground">
@@ -281,19 +297,22 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
 // ─── Main step ───────────────────────────────────────────────────────────────
 
 interface DeployTargetStepProps {
-  /** Existing project whose rollback and backup settings can be edited. */
-  projectId?: string | null;
+  pricing?: PricingState;
+  children?: React.ReactNode;
   serverSelection: ServerSelection;
   runtimeSelection: ServerRuntimeSelection;
   onContinue: () => void;
-  onBack: () => void;
-
+  onBack?: () => void;
+  guided?: boolean;
+  sidebarHeader?: React.ReactNode;
+  onPendingChange?: (pending: boolean) => void;
 }
 
-const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ serverSelection, runtimeSelection, onContinue, onBack, projectId }) => {
+const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, serverSelection, runtimeSelection, onContinue, onBack, guided = false, sidebarHeader, onPendingChange }) => {
   const { config, updateConfig } = useDeployment();
   const { selfHosted, deployMode } = usePlatform();
-  const destinationReady = serverSelection.ready;
+  const managed = isProviderManagedRelease(config);
+  const destinationReady = deploymentDestinationReady(config, serverSelection.ready);
   // Git credential forwarding is desktop-only — the relay forwards the
   // operator's machine-local `gh`, which only exists on a desktop host.
   const isDesktop = deployMode === "desktop";
@@ -301,6 +320,7 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ serverSelection, ru
   const { t } = useI18n();
   const ts = t.deploy.targetStep;
   const [saveAsDefault, setSaveAsDefault] = useState(false);
+  const saveDefaultId = useId();
   const [savingDefault, setSavingDefault] = useState(false);
   const [resourceSelectionPending, setResourceSelectionPending] = useState(false);
   const isServiceDeployment = usesServiceDeployment(config);
@@ -386,8 +406,13 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ serverSelection, ru
   }, [config.projectId, showCloneStrategy, config.cloneStrategy, cloneStrategy, updateConfig]);
 
 
-  const canContinue = destinationReady && !resourceSelectionPending;
-  const showLoading = serverSelection.loading;
+  const selectionPending = !managed && (resourceSelectionPending || savingDefault);
+  useEffect(() => {
+    onPendingChange?.(selectionPending);
+    return () => onPendingChange?.(false);
+  }, [selectionPending, onPendingChange]);
+  const canContinue = destinationReady && !selectionPending && (managed || !serverSelection.disabled);
+  const showLoading = !managed && serverSelection.loading;
   const showFullPicker = !showLoading;
   const summaryServerName = serverSelection.selected?.name || config.serverName;
 
@@ -423,8 +448,10 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ serverSelection, ru
 
   const handleContinue = async () => {
     if (!canContinue) return;
-    serverSelection.remember();
-    void persistDefault();
+    if (!managed) {
+      serverSelection.remember();
+      void persistDefault();
+    }
     onContinue();
   };
 
@@ -452,25 +479,25 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ serverSelection, ru
   // Saved connection defaults stay with the destination controls.
   const saveDefaultCheckbox =
     selfHosted && showFullPicker && canContinue && config.serverId ? (
-      <label className="flex items-start gap-2.5 cursor-pointer select-none px-1">
-        <input
-          type="checkbox"
+      <div className="flex items-start gap-2.5">
+        <Checkbox
+          id={saveDefaultId}
           checked={saveAsDefault}
-          onChange={(e) => setSaveAsDefault(e.target.checked)}
+          onCheckedChange={setSaveAsDefault}
           disabled={savingDefault}
-          className="mt-0.5 size-4 shrink-0 rounded border-border/60 bg-card text-primary focus:ring-2 focus:ring-primary/30 focus:ring-offset-0 cursor-pointer disabled:opacity-50"
+          aria-describedby={`${saveDefaultId}-hint`}
+          className="mt-0.5"
         />
-        <span className="text-sm text-muted-foreground leading-snug">
-          {ts.saveDefault}{" "}
-          <span className="text-muted-foreground/70">{ts.saveDefaultHint}</span>
-        </span>
-      </label>
+        <div className="min-w-0">
+          <label htmlFor={saveDefaultId} className="cursor-pointer text-sm leading-snug text-foreground">{ts.saveDefault}</label>
+          <p id={`${saveDefaultId}-hint`} className="mt-0.5 text-xs text-muted-foreground">{ts.saveDefaultHint}</p>
+        </div>
+      </div>
     ) : null;
 
-  const headerSubtitle = showLoading ? ts.loadingSubtitle
-    : serverSelection.readOnly ? null : ts.chooseSubtitle;
+  const headerSubtitle = showLoading || serverSelection.readOnly ? null : ts.chooseSubtitle;
 
-  const backButton = (
+  const backButton = onBack && (
     <Button type="button" variant="secondary" size="sm" className="shrink-0" onClick={onBack}>
       <UiIcon name="arrow-left" className="size-4 rtl:rotate-180" />
       {ts.back}
@@ -478,31 +505,43 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ serverSelection, ru
   );
 
   if (config.deployTarget === "cluster") return (
-    <div className="space-y-5">
-      <header className="flex items-start justify-between gap-4">
-        <h1 className="text-2xl font-medium">Deploy to server cluster</h1>
-        {backButton}
-      </header>
-      <p className="text-sm leading-relaxed text-muted-foreground">This project uses the cluster and instance count saved in its Scale controls. OpenShip builds or reuses the application image, starts the instances, and checks their health before switching traffic.</p>
-      <Button onClick={onContinue}>Continue</Button>
-    </div>
+    <SetupColumns>
+      <div className="min-w-0 space-y-5">
+        {children}
+        <section className="space-y-3 rounded-2xl bg-card p-5">
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-base font-semibold">{t.servers.clusters.listTitle}</h2>
+            {backButton}
+          </div>
+          <p className="text-sm leading-relaxed text-muted-foreground">This project uses the cluster and instance count saved in its Scale controls. OpenShip builds or reuses the application image, starts the instances, and checks their health before switching traffic.</p>
+        </section>
+      </div>
+      <SetupSidebar>
+        {sidebarHeader}
+        <Button type="button" onClick={onContinue} disabled={!config.projectId || serverSelection.disabled} className="w-full">
+          {guided ? t.settings.common.next : ts.continue}
+          <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
+        </Button>
+      </SetupSidebar>
+    </SetupColumns>
   );
 
   return (
     <div className="@container/target space-y-6">
-      <header className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-medium text-foreground/80">{ts.heading}</h1>
-          {headerSubtitle && <p className="mt-1 text-sm text-muted-foreground">{headerSubtitle}</p>}
-        </div>
-        {backButton}
-      </header>
-      <div className="grid grid-cols-1 items-start gap-6 @min-[60rem]/target:grid-cols-[minmax(0,1fr)_340px]">
+      <SetupColumns>
         <div className="min-w-0 space-y-5">
+          {children}
           <section className="space-y-4 rounded-2xl bg-card p-5" aria-label={t.billing.workspaces.destination}>
-            <h2 className="text-sm font-semibold text-foreground">{t.billing.workspaces.destination}</h2>
-            <ServerSelectorView selection={serverSelection} label={t.billing.workspaces.destination} compact />
-            {saveDefaultCheckbox}
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">{t.billing.workspaces.destination}</h2>
+                {!guided && headerSubtitle && <p className="mt-1 text-sm text-muted-foreground">{headerSubtitle}</p>}
+              </div>
+              {backButton}
+            </div>
+            <DeploymentDestinationPicker config={config} selfHosted={selfHosted} onChange={updateConfig} />
+            {managed ? <ManagedReleaseFields key={config.deployTarget} pricing={pricing} /> : <ServerSelectorView selection={serverSelection} label={t.billing.workspaces.destination} compact deploymentReview={guided} />}
+            {!managed && saveDefaultCheckbox}
           </section>
 
           {showSettings && (
@@ -553,13 +592,6 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ serverSelection, ru
                   </div>
                 </section>
               )}
-              <section className="rounded-2xl bg-card p-5" aria-label={ts.rollbackTitle}>
-                <RollbackBackupPanel
-                  projectId={projectId}
-                  enabled
-                  artifactKind={workloadOf(config.options) === "static" && !isServiceDeployment ? "files" : "image"}
-                />
-              </section>
               {showCloneStrategy && (
                 <section className="space-y-4 rounded-2xl bg-card p-5">
                   <div>
@@ -580,29 +612,34 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ serverSelection, ru
             </>
           )}
         </div>
-        <aside className="space-y-4 rounded-2xl bg-card p-5 @min-[60rem]/target:sticky @min-[60rem]/target:top-6" aria-label={ts.previewTitle}>
-          <h2 className="text-base font-semibold text-foreground">{ts.previewTitle}</h2>
-          <DeployTargetSummary
-            variant="preview"
-            deployTarget={config.deployTarget}
-            buildStrategy={config.buildStrategy}
-            serverName={summaryServerName}
-            showBuildStrategy={showBuildStrategy}
-            cloudResourceTier={config.cloudResourceTier}
-            cloudStaticHosting={config.cloudStaticHosting ?? "pages"}
-            hasServer={workloadOf(config.options) !== "static"}
-            runtimeMode={config.runtimeMode}
-            isServices={isServiceDeployment}
-            rollbackWindow={config.rollbackWindow}
-            rollbackStrategy={config.rollbackStrategy}
-          />
+        <SetupSidebar>
+          {sidebarHeader}
           <Button type="button" onClick={handleContinue} disabled={!canContinue} className="w-full">
-            {ts.continue}
+            {guided ? t.settings.common.next : ts.continue}
             <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
           </Button>
-          <p className="text-xs leading-relaxed text-muted-foreground">{ts.previewHint}</p>
-        </aside>
-      </div>
+          {!guided && (
+            <section aria-label={ts.previewTitle} className="space-y-4 rounded-2xl bg-card p-5">
+              <h2 className="text-base font-semibold text-foreground">{ts.previewTitle}</h2>
+              <DeployTargetSummary
+                variant="preview"
+                deployTarget={config.deployTarget}
+                buildStrategy={config.buildStrategy}
+                awsRelease={config.awsRelease}
+                cloudflareRelease={config.cloudflareRelease}
+                serverName={summaryServerName}
+                showBuildStrategy={showBuildStrategy}
+                cloudResourceTier={config.cloudResourceTier}
+                cloudStaticHosting={config.cloudStaticHosting ?? "pages"}
+                hasServer={workloadOf(config.options) !== "static"}
+                runtimeMode={config.runtimeMode}
+                isServices={isServiceDeployment}
+              />
+              <p className="text-xs leading-relaxed text-muted-foreground">{ts.previewHint}</p>
+            </section>
+          )}
+        </SetupSidebar>
+      </SetupColumns>
     </div>
   );
 };

@@ -39,7 +39,8 @@ export type ChannelKind =
   | "slack"
   | "discord"
   | "msteams"
-  | "telegram";
+  | "telegram"
+  | "x";
 export type DeliveryStatus = "queued" | "sending" | "sent" | "failed" | "seen";
 
 // ─── notification_channel repo ───────────────────────────────────────────────
@@ -167,6 +168,21 @@ export function createNotificationChannelRepo(db: Database) {
     async verifyIfUnchanged(expected: Pick<NotificationChannel, "id" | "userId" | "kind" | "config">): Promise<NotificationChannel | undefined> {
       const [row] = await db.update(notificationChannel).set({ verified: true, updatedAt: new Date() })
         .where(and(eq(notificationChannel.id, expected.id), eq(notificationChannel.userId, expected.userId), eq(notificationChannel.kind, expected.kind), eq(notificationChannel.config, expected.config))).returning();
+      return row;
+    },
+
+    /**
+     * Swap the config only if it is still exactly `expected.config`. Returns
+     * the updated row, or undefined when another writer got there first —
+     * used for single-use OAuth state and rotating refresh tokens.
+     */
+    async replaceConfigIfUnchanged(
+      expected: Pick<NotificationChannel, "id" | "config">,
+      config: Record<string, unknown>,
+      extra: Partial<Pick<NotificationChannel, "verified">> = {},
+    ): Promise<NotificationChannel | undefined> {
+      const [row] = await db.update(notificationChannel).set({ config, ...extra, updatedAt: new Date() })
+        .where(and(eq(notificationChannel.id, expected.id), eq(notificationChannel.config, expected.config))).returning();
       return row;
     },
 

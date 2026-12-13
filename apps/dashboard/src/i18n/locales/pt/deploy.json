@@ -1,4 +1,11 @@
 {
+  "setup": {
+    "title": "Configuração da implantação",
+    "guided": "Passo a passo",
+    "full": "Formulário completo",
+    "configuration": "Configuração",
+    "review": "Revisar"
+  },
   "page": {
     "projectNameLabel": "Nome do projeto",
     "projectNameHint": "Um identificador único para a sua implantação",
@@ -165,6 +172,19 @@
     "gitForwardDescPost": " — sem compilar e enviar. Nada é armazenado no servidor.",
     "options": {
       "serverViaSsh": "Implante no seu servidor remoto via SSH.",
+      "serverHosting": "Executar em um servidor de implantação",
+      "awsStaticHosting": "Hospedagem estática no S3 e no CloudFront",
+      "cloudflareNext": "O Next.js é compilado com vinext (beta) em uma cópia temporária. Os projetos que já usam OpenNext mantêm o OpenNext.",
+      "cloudflareBuild": "O OpenShip compila o projeto no Docker neste host e o implanta no Cloudflare Workers.",
+      "awsNodeHosting": "Node.js 24 sem servidor no Lambda",
+      "buildMachine": "Máquina de build",
+      "startupFile": "Arquivo de inicialização",
+      "startupAutomatic": "Automático",
+      "buildCache": "Cache de compilação",
+      "buildCacheHelp": "Reutiliza pacotes baixados e arquivos do compilador entre compilações desta ramificação.",
+      "pageCache": "Armazenar HTML público em cache",
+      "pageCacheHelp": "O CloudFront pode reutilizar HTML para solicitações anônimas por até 60 segundos quando o aplicativo envia s-maxage. As alterações na origem podem levar esse tempo para aparecer.",
+      "startupFileHelp": "Deixe em branco para detectar automaticamente. Para escolher um arquivo, informe o caminho a partir da raiz do projeto até o arquivo JavaScript que inicia o servidor.",
       "servers": "Seus servidores",
       "serversCount": "{count} servidores configurados.",
       "cloud": "OpenShip Cloud",

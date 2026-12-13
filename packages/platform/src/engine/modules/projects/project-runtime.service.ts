@@ -1,3 +1,5 @@
+import { changeProjectDelivery } from "./project-delivery";
+import { composeMonitor } from "../monitoring/aws/compose";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { isArtifactRef } from "../../lib/container-ref";
 /**
@@ -8,7 +10,7 @@ import { findActiveDeployment } from "@repo/platform/engine/lib/active-deploymen
 import type { ProjectRuntimeLogsInput } from "@repo/contracts";
 import { roleLogContainerId } from "./project-roles";
 import { repos } from "@repo/db";
-import { AppError, NotFoundError, ValidationError, safeErrorMessage } from "@repo/core";
+import { AppError, NotFoundError, ValidationError, safeErrorMessage, isProviderManagedRelease } from "@repo/core";
 import { checkEdge, edgeProxy } from "@repo/adapters";
 import type { LogEntry, ImportedSite, RuntimeAdapter } from "@repo/adapters";
 import {
@@ -23,7 +25,7 @@ import { isAbsent, isAlreadyInState } from "../../lib/remote-state";
 import { assertNotControlPlane, assertResourceInOrg } from "../../lib/resource-access";
 import { syncManagedEdgeRoutes, edgeUnsyncedWarning } from "../../lib/managed-edge-proxy";
 import { reconcileServerEdge } from "../../lib/edge-reconcile";
-import { resolveManagedHostname } from "../../lib/routing-domains";
+import { planEnabledServiceRoutes, resolveManagedHostname } from "../../lib/routing-domains";
 import { sshManager } from "../../lib/ssh-manager";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { applyProjectRouting } from "../domains/routing-apply.service";
@@ -56,6 +58,8 @@ export async function getRuntimeLogs(
   }
 
   const roleContainerId = roleLogContainerId(dep, input);
+  const monitor = await composeMonitor(p, dep);
+  if (monitor) return monitor.logs(tail);
   // Resolved live inside the runtime, not read off `dep.containerId`: on a
   // multi-service project that column names one service, and in dependency order
   // that was the database (#498) — so "the project's logs" were postgres's.
@@ -87,6 +91,8 @@ export async function streamRuntimeLogs(
   }
 
   const roleContainerId = roleLogContainerId(dep, opts);
+  const monitor = await composeMonitor(p, dep);
+  if (monitor) return monitor.stream(onLog, opts);
   // NOT withDeploymentRuntime: the transport has to outlive this call, so the
   // runtime is disposed in the stream's cleanup instead — same shape as
   // streamServiceRuntimeLogs. Disposing here would kill the live stream.
@@ -150,7 +156,7 @@ function isEdgeServedStatic(project: ProjectRow, deployment: DeploymentRow): boo
  */
 async function stopEdgeServing(project: Pick<ProjectRow, "id">, dep: DeploymentRow): Promise<void> {
   const hostnames = (await repos.domain.listByProject(project.id))
-    .filter((d) => !d.serviceId)
+    .filter((d) => !d.serviceId && !d.operatorManagedOrigin)
     .map((d) => d.hostname);
   if (hostnames.length === 0) return;
   await withDeploymentPlatform(dep, async ({ routing }) => {
@@ -180,12 +186,14 @@ export async function enableProject(projectId: string, organizationId: string) {
 /** Enable is a remote runtime/route writer and therefore runs under teardown's lock. */
 async function enableLiveProject(p: ProjectRow, organizationId: string) {
   const projectId = p.id;
+  const dep = await findActiveDeployment(p);
+  if (isProviderManagedRelease(p) || isProviderManagedRelease(dep?.meta ?? {}))
+    return changeProjectDelivery(p, dep, true);
 
   if (!p.activeDeploymentId) {
     throw new ValidationError("No deployment to enable - deploy first");
   }
 
-  const dep = await findActiveDeployment(p);
   if (!dep) {
     throw new ValidationError("No container found for active deployment");
   }
@@ -291,12 +299,14 @@ export async function disableProject(
 /** Disable is a remote runtime/route writer and therefore runs under teardown's lock. */
 async function disableLiveProject(p: ProjectRow) {
   const projectId = p.id;
+  const dep = await findActiveDeployment(p);
+  if (isProviderManagedRelease(p) || isProviderManagedRelease(dep?.meta ?? {}))
+    return changeProjectDelivery(p, dep, false);
 
   if (!p.activeDeploymentId) {
     return { success: true, message: "No active deployment" };
   }
 
-  const dep = await findActiveDeployment(p);
   if (!dep) {
     return { success: true, message: "No container to stop" };
   }
@@ -401,6 +411,7 @@ export async function retryProjectRouting(
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
+  if (p.awsRelease || p.cloudflareRelease) throw new AppError("The hosting provider owns routing for this release.", 409, "PROJECT_ROUTING_UNSUPPORTED");
   options.onLog?.("Waiting for exclusive access to the project's routing…");
   const result = await withLiveProjectRuntimeMutation(projectId, async (liveProject) => {
     // The first read above is the authorization boundary; this second assertion
@@ -469,6 +480,19 @@ async function retryLiveProjectRouting(
     return finish();
   }
 
+  const domains = await repos.domain.listByProject(projectId);
+  if (domains.length && domains.every(d => d.operatorManagedOrigin)) {
+    // A service can still need an OpenShip route before its first domain row exists.
+    const domainByHostname = new Map(domains.map(d => [d.hostname.toLowerCase(), d]));
+    const serviceRoutes = planEnabledServiceRoutes(await repos.service.listByProject(projectId), {
+      project: p, runtimeName: "docker", usesManagedRouting: true, domainByHostname,
+    });
+    if (!serviceRoutes.length && !p.compositeRoutes?.some(r => !domainByHostname.has(r.hostname.toLowerCase()))) {
+      log("All origin routes are operator-managed. Skipping the local proxy.");
+      return finish();
+    }
+  }
+
   log("Resolving the deployment server…");
   await repairDeploymentServerBinding(p, dep);
 
@@ -478,7 +502,7 @@ async function retryLiveProjectRouting(
   // read/write so a stopped or missing container is revived rather than leaving
   // docker exec/config reload calls to sit until the request timeout (#693).
   log("Checking and restoring the server's edge proxy…");
-  const edgeRecoveryWarning = await recoverProjectEdge(p, dep, options.onLog);
+  const edgeRecoveryWarning = await recoverProjectEdge(p, dep, domains.length > 0, options.onLog);
   if (edgeRecoveryWarning) {
     const fresh = p.activeDeploymentId
       ? await findActiveDeployment(p)
@@ -572,13 +596,13 @@ async function retryLiveProjectRouting(
 async function recoverProjectEdge(
   project: NonNullable<Awaited<ReturnType<typeof repos.project.findById>>>,
   dep: Awaited<ReturnType<typeof repos.deployment.findById>> | null,
+  hasDomains: boolean,
   onLog?: (message: string) => void,
 ): Promise<string | null> {
   if (!dep) return null;
-  const domains = await repos.domain.listByProject(project.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-runtime.service"); return []; });
   // A legacy service may have route settings but no domain row yet. The route
   // repair below creates that row, so an empty list cannot skip edge recovery.
-  if (domains.length === 0) {
+  if (!hasDomains) {
     const services = await repos.service.listByProject(project.id);
     if (!services.some((service) => service.enabled && service.exposed)) return null;
   }
@@ -686,7 +710,7 @@ async function restoreCustomPortsFromEdge(
   if (!serverId) return;
   const candidates = (await repos.domain.listByProject(project.id)).filter(
     (d) =>
-      !d.serviceId &&
+      !d.serviceId && !d.operatorManagedOrigin &&
       d.domainType === "custom" &&
       d.verified &&
       (d.targetPort ?? null) === null &&

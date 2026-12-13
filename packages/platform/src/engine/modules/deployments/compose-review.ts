@@ -1,6 +1,12 @@
 import { OperationError, type ComposeServiceDiff } from "@repo/contracts";
 import { createHmac } from "node:crypto";
-import { commandToArgv, sortJsonKeys, hasComposeInterpolation, ENV_MASK } from "@repo/core";
+import {
+  commandToArgv,
+  sortJsonKeys,
+  hasComposeInterpolation,
+  ENV_MASK,
+  type ComposeAdvanced,
+} from "@repo/core";
 import { toComposeSpec, composeSpecDiff, type Service } from "@repo/db";
 import { env } from "../../config/env";
 import { redactDiagnosticText } from "@repo/core/diagnostics";
@@ -96,7 +102,19 @@ function sourceChanges(rows: readonly Service[], services: readonly SourceServic
       !baseline.advanced?.commandTemplate && template && baseline.command === template.sourceValue
         ? { ...baseline, advanced: { ...baseline.advanced, commandTemplate: template } }
         : baseline;
-    const before = sourceSpec(migrated);
+    // Older wizard imports persisted the public scan (resolved values, no
+    // provenance). Recover only exact preview matches. An explicit [] marks
+    // authored literals, so a later literal-to-template edit still needs review.
+    const recovered = !Object.hasOwn(base.advanced ?? {}, "environmentTemplateKeys")
+      ? Object.fromEntries(
+          Object.entries(service.environmentTemplates ?? {}).filter(
+            ([key]) =>
+              Object.hasOwn(base.environment ?? {}, key) &&
+              base.environment?.[key] === service.environment?.[key],
+          ),
+        )
+      : undefined;
+    const before = sourceSpec({ ...migrated, environmentTemplates: recovered });
     if (JSON.stringify(before) !== JSON.stringify(after))
       changes.push({ name: service.name, kind: "changed", before, after });
   }
@@ -122,6 +140,42 @@ function summarize(changes: ReturnType<typeof sourceChanges>) {
 
 export function composeSourceChanges(rows: readonly Service[], services: readonly SourceService[]) {
   return summarize(sourceChanges(rows, services));
+}
+
+/** Only compare user-facing settings here. Parser markers are already reflected
+ * in the authored image, command, environment and build arguments. Keep argv
+ * arrays intact for redaction, and never serialize inline file contents. */
+function advancedSettings(advanced?: ComposeAdvanced | null) {
+  const settings = new Map<string, unknown>();
+  if (!advanced) return settings;
+  for (const [key, value] of Object.entries(advanced)) {
+    switch (key) {
+      case "environmentTemplateKeys":
+      case "environmentOverrideKeys":
+      case "buildArgTemplateKeys":
+      case "imageTemplate":
+      case "commandTemplate":
+      case "interpolatedTaskFields":
+        break;
+      case "dependsOnConditions":
+      case "healthcheck":
+      case "resources":
+      case "extraHosts":
+        for (const [name, item] of Object.entries(value ?? {})) {
+          const path =
+            key === "dependsOnConditions"
+              ? `depends_on.${name}.condition`
+              : key === "extraHosts"
+                ? `extra_hosts.${name}`
+                : `${key}.${name.replace(/[A-Z]/g, (letter) => "_" + letter.toLowerCase())}`;
+          settings.set(path, item);
+        }
+        break;
+      default:
+        settings.set(key, value);
+    }
+  }
+  return settings;
 }
 
 function displayDiff(changes: ReturnType<typeof sourceChanges>): ComposeServiceDiff[] {
@@ -163,6 +217,28 @@ function displayDiff(changes: ReturnType<typeof sourceChanges>): ComposeServiceD
             after: Object.hasOwn(next, key)
               ? (display((change.to as Record<string, unknown>)[key]) ?? "null")
               : null,
+          });
+        }
+      } else if (change.field === "advanced") {
+        const previous = advancedSettings(before?.advanced);
+        const next = advancedSettings(after?.advanced);
+        const interpolated = new Set([
+          ...(before?.advanced?.interpolatedTaskFields ?? []),
+          ...(after?.advanced?.interpolatedTaskFields ?? []),
+        ]);
+        for (const path of new Set([...previous.keys(), ...next.keys()])) {
+          const from = previous.get(path);
+          const to = next.get(path);
+          if (JSON.stringify(from) === JSON.stringify(to)) continue;
+          const hidden =
+            path === "files" ||
+            path === "build" ||
+            (path === "healthcheck.test" && interpolated.has("healthcheck")) ||
+            (path === "entrypoint" && interpolated.has("entrypoint"));
+          fields.push({
+            path,
+            before: hidden && previous.has(path) ? ENV_MASK : display(from),
+            after: hidden && next.has(path) ? ENV_MASK : display(to),
           });
         }
       } else {

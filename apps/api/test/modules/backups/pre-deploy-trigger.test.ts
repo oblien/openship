@@ -593,6 +593,7 @@ describe("deploy wiring", () => {
       "modules/deployments/build-pipeline.ts",
       "modules/deployments/build.service.ts",
       "modules/deployments/compose/deploy.service.ts",
+      "modules/deployments/runtime-release/execute.ts",
       "modules/updates/updates.service.ts",
     ].filter((rel) => /firePreDeployBackups\s*\(/.test(read(rel)));
 
@@ -604,17 +605,13 @@ describe("deploy wiring", () => {
     const calls = src.match(/firePreDeployBackups\s*\(/g) ?? [];
     expect(calls).toHaveLength(1);
 
-    const hook = src.indexOf("firePreDeployBackups(");
-    // The compose/single-app split, and the first thing either branch does. A
-    // hook after either one is the bug this file exists for: inside the branch it
-    // misses the other mode, after the build it races the cutover it is meant to
-    // precede.
-    const modeBranch = src.indexOf("if (useServicePipeline && isMultiServiceRuntime(runtime))");
-    const composeBuild = src.indexOf("await executeComposePipeline(");
-    expect(modeBranch).toBeGreaterThan(-1);
-    expect(composeBuild).toBeGreaterThan(-1);
-    expect(hook).toBeLessThan(modeBranch);
-    expect(hook).toBeLessThan(composeBuild);
+    const hook = src.indexOf("await firePreDeployBackups(");
+    // Backup workers need admission themselves. The shared hook must finish
+    // before either workspace lock is taken or the selected executor starts.
+    expect(hook).toBeGreaterThan(-1);
+    for (const call of ["executor.execute", "withCloudBuildActivity", "withCloudWorkspaceActivity"]) {
+      expect(src.indexOf(`await ${call}(`), call).toBeGreaterThan(hook);
+    }
   });
 
   it("no deploy entry point carries a pre-deploy opt-in of its own", () => {

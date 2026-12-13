@@ -16,4 +16,6 @@ if [ ! -f "$policy" ]; then
     trap - EXIT
 fi
 
+sh "$conf/setup-ipv6.sh" "$conf"
+
 exec "$@"

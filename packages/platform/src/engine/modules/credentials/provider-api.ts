@@ -20,7 +20,14 @@ export async function providerJson<T>(
 ): Promise<T> {
   if (
     !["https://api.vercel.com", "https://backboard.railway.com"].includes(url.origin) &&
-    url.href !== "https://gitlab.com/oauth/token"
+    url.href !== "https://dash.cloudflare.com/oauth2/token" &&
+    url.href !== "https://dash.cloudflare.com/oauth2/revoke" &&
+    url.href !== "https://cloud.digitalocean.com/v1/oauth/token" &&
+    url.href !== "https://cloud.digitalocean.com/v1/oauth/revoke" &&
+    url.href !== "https://gitlab.com/oauth/token" &&
+    url.href !== "https://api.oblien.com/v2/oauth/token" &&
+    url.href !== "https://api.oblien.com/v2/oauth/register" &&
+    url.href !== "https://api.oblien.com/v2/oauth/revoke"
   )
     throw new AppError("Unsupported connection endpoint", 400, "CONNECTION_ENDPOINT_INVALID");
   let response;
@@ -55,14 +62,20 @@ export async function providerJson<T>(
     const auth = response.status === 401 || response.status === 403;
     throw new AppError(
       auth
-        ? "The provider refused access. Reconnect with access to the selected workspace and projects."
+        ? "The provider refused access. Check the permissions granted to this connection."
         : response.status === 429
           ? "The provider rate limit was reached. Wait and retry."
-          : "The provider request failed. Retry discovery before importing.",
+          : "The provider request failed. Try again.",
       auth ? 403 : 502,
       auth ? "CONNECTION_ACCESS_DENIED" : "CONNECTION_REQUEST_FAILED",
     );
   }
+  if (
+    url.href === "https://api.oblien.com/v2/oauth/revoke" ||
+    url.href === "https://cloud.digitalocean.com/v1/oauth/revoke" ||
+    url.href === "https://dash.cloudflare.com/oauth2/revoke"
+  )
+    return undefined as T;
   try {
     return (await response.json()) as T;
   } catch {

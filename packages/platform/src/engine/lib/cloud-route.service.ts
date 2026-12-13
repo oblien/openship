@@ -1,4 +1,5 @@
 import { CloudInfraProvider, cloudDockerProjectPaths } from "@repo/adapters";
+import { AppError } from "@repo/core";
 import { repos } from "@repo/db";
 import { env } from "../config/env";
 import { createRemoteCloudAdmin } from "./cloud/admin-proxy";
@@ -30,26 +31,29 @@ export async function removeCloudProjectRoute(project: CloudRouteProject, input:
   }).removeRoute(input.hostname);
 }
 
-/** Provider receipts, not draft domain rows, prove ownership of an existing hostname. */
-export async function listCloudProjectRouteHostnames(
-  project: CloudRouteProject,
-): Promise<string[]> {
-  if (!project.workspaceId) return [];
-  const binding = await repos.cloudDockerWorkspace.find(
-    { ownerWorkspaceId: project.workspaceId },
-    project.organizationId,
-  );
-  if (!binding?.workspaceId) return [];
-  const { client, namespace, adminProxy } = await tenantClient(
-    project.organizationId,
-    project.workspaceId,
-  );
-  if (binding.namespace !== namespace)
-    throw new Error("Cloud workspace namespace changed");
+async function cloudProjectRouteReader(project: CloudRouteProject, workspaceId: string) {
+  const binding = await repos.cloudDockerWorkspace.find({ ownerWorkspaceId: workspaceId }, project.organizationId);
+  if (!binding?.workspaceId) return;
+  const { client, namespace, adminProxy } = await tenantClient(project.organizationId, workspaceId);
+  if (binding.namespace !== namespace) throw new Error("Cloud workspace namespace changed");
   return new CloudInfraProvider(client, {
-    namespace,
-    adminProxy,
-    workspaceId: binding.workspaceId,
-    routeRoot: cloudDockerProjectPaths(project.id).routes,
-  }).listProjectRouteHostnames();
+    namespace, adminProxy, workspaceId: binding.workspaceId, routeRoot: cloudDockerProjectPaths(project.id).routes,
+  });
+}
+
+/** Provider receipts, not draft domain rows, prove ownership of an existing hostname. */
+export async function listCloudProjectRouteHostnames(project: CloudRouteProject): Promise<string[]> {
+  if (!project.workspaceId) return [];
+  const reader = await cloudProjectRouteReader(project, project.workspaceId);
+  return reader ? reader.listProjectRouteHostnames() : [];
+}
+
+export async function inspectCloudProjectHostname(project: CloudRouteProject, workspaceId: string, hostname: string) {
+  const reader = await cloudProjectRouteReader(project, workspaceId);
+  try {
+    return await reader?.verifyCert(hostname);
+  } catch (error) {
+    if (error instanceof AppError && error.code === "CLOUD_DOMAIN_NOT_CONNECTED") return undefined;
+    throw error;
+  }
 }

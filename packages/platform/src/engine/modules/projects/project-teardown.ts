@@ -1,3 +1,5 @@
+import { diagnostics } from "@repo/core/diagnostics";
+import { managedDestination } from "@repo/core";
 /**
  * Atomic project teardown.
  *
@@ -36,6 +38,7 @@ import { repos, type Project } from "@repo/db";
 import { AppError, safeErrorMessage } from "@repo/core";
 import {
   collectProjectManifest,
+  projectCustomHostnames,
   disposeManifestRuntimes,
   executeCleanup,
 } from "./project-cleanup.service";
@@ -48,6 +51,7 @@ import { env } from "../../config/index";
 import { cleanupWebmailInstall } from "../mail/webmail/webmail-install.service";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { readActiveProjectWork } from "./project-active-work";
+import { releaseRecords } from "../dns/dns-credential.service";
 
 // ─── Public types ─────────────────────────────────────────────────────────────
 
@@ -176,6 +180,14 @@ export interface TeardownOptions {
    * are ALWAYS orphaned (enforced delete) regardless of this flag.
    */
   forceOrphan?: boolean;
+  /**
+   * After the row drops, delete the DNS records Openship auto-created for the
+   * project's domains through a connected DNS provider (Cloudflare,
+   * DigitalOcean). Only records carrying the Openship ownership marker are
+   * touched. Ignored for record-only deletes: the workload keeps serving, so its
+   * records must keep resolving. Defaults to false for internal callers.
+   */
+  deleteDnsRecords?: boolean;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -231,6 +243,10 @@ async function teardownProjectLocked(
   // refuse BEFORE claiming the lock so we never mangle its row. (The controller
   // guards this too; this is defense-in-depth for any other caller.)
   const preload = await repos.project.findById(projectId);
+  if (preload?.organizationId === ctx.organizationId && preload.providerImport)
+    throw new AppError("Unlink this project from its provider overview.", 409, "PROJECT_LINKED");
+  if (opts.recordOnly && preload?.organizationId === ctx.organizationId && (preload.awsRelease || preload.cloudflareRelease))
+    throw new AppError("Choose full deletion to remove the hosted resources owned by this project.", 409, "MANAGED_RELEASE_DELETE_MODE");
   if (
     preload?.organizationId === ctx.organizationId &&
     (await repos.clusterDatabase.list(ctx.organizationId, projectId)).length
@@ -453,7 +469,7 @@ async function teardownProjectLocked(
       // Best-effort: drop this project from each server's .openship manifest so a
       // later recover-from-server scan doesn't re-list it. Desktop-only inside;
       // never gates the delete (reconcile's running-container check is the guard).
-      await removeProjectFromServerManifests(project).catch((diagnosticFailure) => {
+      if (!project.awsRelease && !project.cloudflareRelease) await removeProjectFromServerManifests(project).catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-teardown");
       });
 
@@ -532,7 +548,19 @@ async function teardownProjectLocked(
 
     // ── Step 5: Drop the DB row. FK CASCADE on project.id sweeps
     //   deployment, service, env_var, domain, backup_policy.
+    // Read the hostnames BEFORE the row drop: the FK CASCADE sweeps the domain
+    // rows with it. The records themselves are released only AFTER the row is
+    // gone, so a kept project never loses DNS that still routes to it.
+    const dnsHostnames =
+      opts.deleteDnsRecords && !recordOnly ? await readDnsHostnames(projectId, push) : [];
     rowDeleted = await stepDeleteRow(projectId, project.groupId, push);
+    if (rowDeleted) {
+      if (recordOnly) {
+        push({ step: "dns_records", status: "skipped", details: "record-only: kept" });
+      } else if (opts.deleteDnsRecords) {
+        await stepReleaseDnsRecords(ctx.organizationId, dnsHostnames, push);
+      }
+    }
 
     return finalize(steps, rowDeleted, undefined, { orphaned, unlinked: unlink.unlinked });
   } catch (error) {
@@ -553,7 +581,7 @@ async function teardownProjectLocked(
           .filter((step) => step.status === "failed")
           .map((step) => step.error || step.details || step.step)
           .join("; ") ||
-        (preload?.lifecycleOperation?.status === "failed"
+        (preload?.lifecycleOperation?.kind === "delete" && preload.lifecycleOperation.status === "failed"
           ? preload.lifecycleOperation.error
           : undefined) ||
         "Cleanup was interrupted. Retry deletion to finish removing this project.";
@@ -906,6 +934,26 @@ async function stepRuntimeCleanup(
   forceOrphan: boolean,
   push: (s: TeardownStep) => void,
 ): Promise<RuntimeCleanupOutcome> {
+  const destination = managedDestination(project);
+  if (destination) {
+    try {
+      const { resolveCloudAccount } = await import("../credentials/cloud-account");
+      const { credentialId, region, kind } = destination;
+      const { capabilities } = await resolveCloudAccount(project.organizationId, credentialId, region);
+      if (capabilities.provider !== destination.provider || !capabilities.removeRelease) throw new Error("Hosting connection is unavailable.");
+      const onProgress = async (message:string) => {
+        if (!(await repos.project.beginDeletionCleanup(project.id, message)))
+          throw new Error("Project cleanup is no longer claimed.");
+      };
+      if(kind==="compose") await capabilities.removeRelease(project.id, kind, onProgress, wipeVolumes);
+      else await capabilities.removeRelease(project.id, kind, onProgress);
+      push({ step: "runtime_cleanup", status: "ok", details: "Removed the managed application and its provider resources." });
+    } catch (error) {
+      diagnostics.warn("project-teardown", "The provider did not confirm removal of the managed application.");
+      push({ step: "runtime_cleanup", status: "failed", error: safeErrorMessage(error) });
+    }
+    return { orphans: [], forceOrphanEligible: false };
+  }
   const orphans: OrphanCandidate[] = [];
   const orphanKeys = new Set<string>();
   const addOrphan = (candidate: OrphanCandidate) => {
@@ -1287,6 +1335,62 @@ async function stepWebmailTeardown(
     observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
     push({ step: "webmail", status: "failed", error: safeErrorMessage(err) });
   }
+}
+
+async function readDnsHostnames(
+  projectId: string,
+  push: (s: TeardownStep) => void,
+): Promise<string[] | null> {
+  try {
+    return await projectCustomHostnames(projectId);
+  } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
+    push({ step: "dns_records", status: "failed", error: safeErrorMessage(err) });
+    return null;
+  }
+}
+
+/**
+ * Best-effort: take back the DNS records Openship wrote for the project's
+ * domains. Same contract as single-domain removal — `releaseRecords` deletes
+ * only records carrying our ownership marker, so an apex domain's MX/SPF/CAA
+ * records stay untouched. Never gates the delete (the row is already gone);
+ * a failure is reported so the operator can clean up the zone by hand.
+ */
+async function stepReleaseDnsRecords(
+  organizationId: string,
+  hostnames: string[] | null,
+  push: (s: TeardownStep) => void,
+): Promise<void> {
+  if (hostnames === null) return; // read failure already reported
+  if (hostnames.length === 0) {
+    push({ step: "dns_records", status: "skipped", details: "no domains" });
+    return;
+  }
+  let deleted = 0;
+  const failures: string[] = [];
+  for (const hostname of hostnames) {
+    const released = await releaseRecords(organizationId, hostname, null).catch((err: unknown) => {
+      observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
+      return { deleted: 0, reason: safeErrorMessage(err) };
+    });
+    deleted += released.deleted;
+    if (released.reason) failures.push(`${hostname}: ${released.reason}`);
+  }
+  if (failures.length > 0) {
+    push({
+      step: "dns_records",
+      status: "failed",
+      details: `${deleted} record(s) deleted`,
+      error: `Could not clean up DNS records for ${failures.join("; ")}`,
+    });
+    return;
+  }
+  push(
+    deleted > 0
+      ? { step: "dns_records", status: "ok", details: `${deleted} record(s) deleted` }
+      : { step: "dns_records", status: "skipped", details: "no Openship-managed records found" },
+  );
 }
 
 async function stepDeleteRow(

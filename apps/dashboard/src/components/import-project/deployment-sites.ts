@@ -1,5 +1,7 @@
+import { isProviderManagedRelease, isValidCustomHostname, isWildcardHostname, type AwsComposeOverride } from "@repo/core";
 import { usesServiceDeployment, type DeploymentConfig, type ServiceDeployStatus } from "@/context/deployment/types";
 import { resolvePublicEndpointHostname } from "@/lib/public-endpoint-payload";
+import { publicAwsServices } from "@/context/deployment/aws/compose";
 
 export interface DeploymentSite {
   hostname: string;
@@ -7,12 +9,35 @@ export interface DeploymentSite {
   serviceNames: string[];
 }
 
+/** Service aliases are hostnames only. Never interpret a saved route as a URL. */
+export function awsComposeSites(publishedUrl: string | null | undefined, service: AwsComposeOverride, name: string): DeploymentSite[] {
+  const site = publishedUrl && getVerifyingSites([publishedUrl])[0];
+  const path = service.path;
+  if (!site || !site.url || !path?.startsWith("/") || path.startsWith("//")) return [];
+  const origin = site.url;
+  return (service.hostnames ?? [undefined]).flatMap(host => {
+    const url = new URL(origin);
+    if (host !== undefined) {
+      if (!isValidCustomHostname(host) || isWildcardHostname(host)) return [];
+      url.hostname = host;
+    }
+    url.pathname = path;
+    return [{ hostname: url.host + (path === "/" ? "" : url.pathname), url: url.href, serviceNames: [name] }];
+  });
+}
+
 /** Public destinations for this deployment, with aliases deduplicated by hostname. */
 export function getDeploymentSites(
   config: DeploymentConfig,
   services: ServiceDeployStatus[],
   baseDomain: string,
+  publishedUrl?: string | null,
 ): DeploymentSite[] {
+  if (config.awsRelease?.kind === "compose" && config.awsRelease.compose) {
+    return publicAwsServices(config.awsRelease.compose).flatMap(([name, choice]) =>
+      awsComposeSites(publishedUrl, choice, name));
+  }
+  if (isProviderManagedRelease(config)) return getVerifyingSites(publishedUrl ? [publishedUrl] : []);
   const sites = new Map<string, DeploymentSite>();
   const add = (endpoint: Parameters<typeof resolvePublicEndpointHostname>[0], serviceName?: string) => {
     if (!endpoint.hostname && endpoint.domainType !== "custom" && !baseDomain) return;

@@ -237,3 +237,17 @@ describe("planMatchedExistingProjectEnvPersistence", () => {
     });
   });
 });
+
+it("keeps shared defaults implicit and carries restricted imported values through build access", () => {
+  const envVars = [
+    { key: "TOKEN", value: "", visible: false, preserveValue: true, phase: "runtime" as const },
+    { key: "FLAG", value: "on", visible: true },
+  ];
+  expect(planDeploymentEnvPersistence({ envVars, baseline: null })).toMatchObject({
+    ok: true, buildAccessEnvPhases: { TOKEN: "runtime" },
+  });
+  expect(planDeploymentEnvPersistence({ projectId: "p", envVars, baseline: [] })).toMatchObject({
+    ok: true, buildAccessEnvPhases: { TOKEN: "runtime" }, sourceEnvKeys: ["TOKEN"],
+    merge: { upserts: [{ key: "FLAG", value: "on", isSecret: false }], deletes: [] },
+  });
+});

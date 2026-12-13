@@ -1,5 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
-import { CREDENTIAL_MASK, CONNECTION_OAUTH_PROVIDERS } from "@repo/core";
+import { CREDENTIAL_CAPABILITIES, CREDENTIAL_MASK, CONNECTION_OAUTH_PROVIDERS } from "@repo/core";
 import { CreateCredentialBody, UpdateCredentialBody } from "./credential-inputs";
 import type {
   ResourceOperationSchema,
@@ -26,19 +26,30 @@ export const CredentialSchema = Type.Object(
   { additionalProperties: false },
 );
 export type PublicCredential = Static<typeof CredentialSchema>;
+const credentialCapability = Type.Union(CREDENTIAL_CAPABILITIES.map((value) => Type.Literal(value)));
 export const CredentialProviderSchema = Type.Object({
   id: Type.String(),
   label: Type.String(),
   icon: Type.String(),
   summary: Type.String(),
-  capability: Type.Union([
-    Type.Literal("image-pull"),
-    Type.Literal("dns"),
-    Type.Literal("migration"),
-    Type.Literal("git"),
-  ]),
+  integration: Type.Optional(Type.Object({
+    id: Type.String(),
+    section: Type.Union([Type.Literal("cloud"), Type.Literal("other")]),
+    label: Type.Optional(Type.String()),
+  })),
+  capability: credentialCapability,
+  optionalCapabilities: Type.Optional(Type.Array(Type.Object({
+    capability: credentialCapability,
+    field: Type.String(),
+    value: Type.String(),
+  }))),
+  awsTrust: Type.Optional(Type.Object({ externalId: Type.String(), principalArn: Type.Optional(Type.String()) })),
   authorization: Type.Optional(
-    Type.Object({ available: Type.Boolean(), hostCli: Type.Optional(Type.Boolean()) }),
+    Type.Object({
+      available: Type.Boolean(),
+      desktopAvailable: Type.Optional(Type.Boolean()),
+      hostCli: Type.Optional(Type.Boolean()),
+    }),
   ),
   selector: Type.Union([
     Type.Null(),
@@ -53,6 +64,8 @@ export const CredentialProviderSchema = Type.Object({
     Type.Object({
       key: Type.String(),
       label: Type.String(),
+      permission: Type.Optional(Type.Boolean()),
+      fullAccessValue: Type.Optional(Type.String()),
       type: Type.Union([Type.Literal("text"), Type.Literal("secret"), Type.Literal("select")]),
       inputType: Type.Optional(Type.Union([Type.Literal("text"), Type.Literal("password")])),
       required: Type.Optional(Type.Boolean()),
@@ -73,6 +86,8 @@ export const CredentialCollectionSchemas = {
     input: Type.Object(
       {
         provider: Type.Union(CONNECTION_OAUTH_PROVIDERS.map((id) => Type.Literal(id))),
+        setup: Type.Optional(Type.Literal("new")),
+        dnsAccess: Type.Optional(Type.Literal("manage")),
         desktop: Type.Optional(Type.Boolean()),
         name: Type.String({ minLength: 1, maxLength: 100 }),
       },
@@ -106,10 +121,20 @@ export const CredentialCollectionSchemas = {
 export type ConnectionAuthorizationInput = Static<typeof CredentialCollectionSchemas.authorize.input>;
 export type CompleteConnectionAuthorizationInput = Static<typeof CredentialCollectionSchemas.completeAuthorization.input>;
 
+/** Explicit attestation that the admin revoked the OAuth grant in Cloudflare. */
+export const CLOUDFLARE_REVOCATION_CONFIRMED = "confirmed" as const;
 export const CredentialResourceSchemas = {
   get: { action: "read", output: CredentialSchema },
   update: { action: "admin", input: UpdateCredentialBody, output: CredentialSchema },
-  remove: { action: "admin", output: Type.Object({ success: Type.Literal(true) }) },
+  remove: {
+    action: "admin",
+    optionalInput: true,
+    input: Type.Object(
+      { revokedInCloudflare: Type.Optional(Type.Literal(CLOUDFLARE_REVOCATION_CONFIRMED)) },
+      { additionalProperties: false },
+    ),
+    output: Type.Object({ success: Type.Literal(true) }),
+  },
   verify: { action: "admin", output: CredentialSchema },
 } as const satisfies Record<string, ResourceOperationSchema>;
 export interface CredentialOperations

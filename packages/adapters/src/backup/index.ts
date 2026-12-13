@@ -21,6 +21,7 @@ export type {
   Artifact,
   BackupDestination,
   BackupDestinationRow,
+  ManagedBackupStorage,
   BackupExecutor,
   BackupManifest,
   BackupProducer,

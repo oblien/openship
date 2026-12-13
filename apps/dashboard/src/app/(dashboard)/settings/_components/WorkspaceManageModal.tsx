@@ -14,6 +14,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { projectLifecycleCapabilities } from "@repo/core";
 import { authClient } from "@/lib/auth-client";
 import { projectsApi, getApiErrorMessage } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
@@ -30,6 +31,7 @@ interface WsProject {
   id: string;
   name: string;
   enabled: boolean;
+  supportsPause: boolean;
 }
 
 interface WorkspaceManageModalProps {
@@ -61,10 +63,11 @@ export function WorkspaceManageModal({
     setLoadingProjects(true);
     try {
       const res = await projectsApi.getHome();
-      const list = (res.projects ?? []).map((p: { id: string; name: string; enabled?: boolean }) => ({
+      const list = (res.projects ?? []).map((p: { id: string; name: string; enabled?: boolean; awsRelease?: unknown; activeDeploymentId?: string | null; deployTarget?: string | null }) => ({
         id: String(p.id),
         name: p.name,
         enabled: p.enabled !== false,
+        supportsPause: projectLifecycleCapabilities(p).toggle,
       }));
       setProjects(list);
     } catch (diagnosticFailure) {
@@ -83,7 +86,7 @@ export function WorkspaceManageModal({
 
   const handlePauseAll = async () => {
     const running = projects.filter((p) => p.enabled);
-    if (running.length === 0) return;
+    if (running.length === 0 || running.some(p => !p.supportsPause)) return;
     setPausing(true);
     let failed = 0;
     for (const p of running) {
@@ -150,6 +153,7 @@ export function WorkspaceManageModal({
   };
 
   const runningCount = projects.filter((p) => p.enabled).length;
+  const pauseUnavailable = projects.some(p => p.enabled && !p.supportsPause);
 
   return (
     <div
@@ -211,12 +215,12 @@ export function WorkspaceManageModal({
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-foreground">{m.pauseTitle}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">{m.pauseBody}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{pauseUnavailable ? m.pauseManagedUnavailable : m.pauseBody}</p>
               </div>
               <button
                 type="button"
                 onClick={handlePauseAll}
-                disabled={busy || runningCount === 0}
+                disabled={busy || runningCount === 0 || pauseUnavailable}
                 className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-border/60 bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted/50 disabled:opacity-50"
               >
                 {pausing ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="square" className="size-4" />}

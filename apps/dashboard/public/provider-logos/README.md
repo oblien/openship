@@ -32,12 +32,20 @@ These SVGs are bundled locally for self-hosted and offline dashboards.
 Custom uses the shared network glyph. Provider names and network types come from
 the capabilities catalog.
 
-- Hetzner, DigitalOcean, OVH, Scaleway: [Simple Icons 13.21.0](https://github.com/simple-icons/simple-icons/tree/13.21.0/icons), distributed under [CC0](https://github.com/simple-icons/simple-icons/blob/13.21.0/LICENSE.md). Their official brand colors are applied to the SVG root.
-- AWS, Azure, Google Cloud: [Devicon v2.16.0](https://github.com/devicons/devicon/tree/v2.16.0/icons), distributed under the [MIT license](https://github.com/devicons/devicon/blob/v2.16.0/LICENSE).
+- OVHcloud uses the [symbol from its website](https://www.ovhcloud.com/icon.svg). DigitalOcean uses the black icon from its [RGB logo kit](https://www.digitalocean.com/press/brand).
+- Google Cloud uses its [gradient cloud icon](https://www.gstatic.com/cgc/super_cloud_gradient.png).
+- Hetzner and Scaleway use [Simple Icons 13.21.0](https://github.com/simple-icons/simple-icons/tree/13.21.0/icons), distributed under [CC0](https://github.com/simple-icons/simple-icons/blob/13.21.0/LICENSE.md).
+- AWS, Azure and Cloudflare use [Devicon v2.16.0](https://github.com/devicons/devicon/tree/v2.16.0/icons), distributed under the [MIT license](https://github.com/devicons/devicon/blob/v2.16.0/LICENSE).
 
 The marks belong to their respective brands. Network profiles for Hetzner
 Dedicated and Hetzner Cloud share the Hetzner mark.
 
+The VM picker uses the archived [January 2023 AWS family icons](https://d1.awsstatic.com/webteam/architecture-icons/q1-2023/Asset-Package_01312023.d59bb3e1bf7860fb55d4d737779e7c6fce1e35ae.zip) and the R5d icon from the [January 2022 set](https://d1.awsstatic.com/webteam/architecture-icons/q1-2022/Asset-Package_01312022.735e45eb7f0891333b7fcce325b0af915fd44766.zip). The local SVG sprite preserves the source paths and colors. Symbol IDs match exact EC2 families across their sizes. OpenShip renders a text badge for newer family codes and uses its workload icons for recognized Azure VM series. Generic resource artwork comes from the [AWS Architecture Icons](https://aws.amazon.com/architecture/icons/) and [Azure Architecture Icons](https://learn.microsoft.com/en-us/azure/architecture/icons/).
+
 ## Git providers
 
 GitHub uses the black Invertocat SVG from the [GitHub Brand Toolkit](https://brand.github.com/foundations/logo), rendered white on dark and dim surfaces. The GitLab connection mark is rasterized from the [Devicon GitLab artwork](https://github.com/devicons/devicon/blob/master/icons/gitlab/gitlab-original.svg), covered by the bundled Devicon license.
+
+Topology uses the CloudFront, Lambda and S3 service marks from the [SVG Logos collection](https://github.com/gilbarbara/logos).
+
+AWS Compose uses the original 64px ECS, Elastic Load Balancing, RDS, Aurora, ElastiCache, EFS and EventBridge SVGs from the [AWS Architecture Icons](https://aws.amazon.com/architecture/icons/) [July 2026 release](https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip).

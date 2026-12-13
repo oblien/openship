@@ -45,6 +45,8 @@
     "updateAvailable": "Update"
   },
   "hosting": {
+    "aws": "AWS managed",
+    "cluster": "Server cluster",
     "cloud": "Cloud",
     "server": "Server",
     "local": "Local"
@@ -224,13 +226,13 @@
   "draft": {
     "headingFailed": "Deployment failed",
     "headingCancelled": "Deployment cancelled",
-    "headingReady": "Ready to deploy",
+    "headingReady": "First deployment",
     "subtextNoSource": "Connect a source to configure your first deployment.",
-    "subtextDraft": "Review your saved settings before the first deployment.",
+    "subtextDraft": "Your setup is saved. Review it before you go live.",
     "subtextOther": "Review the deployment logs, update your settings, then try again.",
-    "deployNow": "Deploy now",
+    "deployNow": "Review & deploy",
     "connectSource": "Connect a source",
-    "settings": "Deployment settings",
+    "settings": "Edit settings",
     "detailsTitle": "Details",
     "detailsDescription": "What this project deploys and where",
     "type": "Type",
@@ -293,12 +295,13 @@
   },
   "stats": {
     "serverRequests": "Server Requests",
-    "uniqueIPs": "Unique IPs",
+    "providerRequests": "{provider} requests",
+    "pageRequests": "Page requests",
     "avgResponse": "Avg Response",
     "bandwidthOut": "Bandwidth Out",
     "bandwidth": "Bandwidth",
     "requestsSubtext": "{total} total, {avg}/hr avg",
-    "uniqueIPsSubtext": "{pct}% of total",
+    "pageRequestsSubtext": "{pct}% of total",
     "responseTime": "Response time",
     "bandwidthInSubtext": "{value} in",
     "loading": "Loading...",
@@ -315,6 +318,7 @@
   },
   "monitoring": {
     "noDataTitle": "No monitoring data yet",
+    "trafficUnsupported": "Traffic metrics are unavailable for this deployment.",
     "noDataDescription": "Analytics will appear here after the deployed app starts receiving traffic.",
     "resourcesTitle": "Resource usage",
     "resourcesSubtitle": "Live, refreshed every few seconds",
@@ -331,6 +335,7 @@
     "reconnect": "Reconnect",
     "live": "Live",
     "offline": "Disconnected",
+    "visits": "Visits",
     "visitorsTitle": "Visitors by country",
     "visitorsSubtitle": "{total} requests from {countries} countries",
     "visitors": "Visitors",
@@ -476,7 +481,7 @@
     "composeReview": {
       "title": "Review Compose changes",
       "addedTitle": "New services need configuration",
-      "description": "Review what changed in your Compose file. Apply and deploy now, or configure the services first.",
+      "description": "Review the changes before deploying. Your saved overrides will be kept.",
       "configure": "Configure",
       "cancel": "Cancel",
       "added": "Added",
@@ -487,8 +492,8 @@
       "applying": "Starting deployment…",
       "before": "Previous",
       "after": "Incoming",
-      "secretsHidden": "Environment values are hidden",
-      "preservationHint": "Saved overrides are preserved. Removed services stop during deployment; their volumes are kept.",
+      "secretsHidden": "Sensitive values are hidden",
+      "preservationHint": "Removed services stop during deployment. Their volumes are kept.",
       "changedAgain": "The Compose file changed again. Review the updated diff before deploying.",
       "applyFailed": "Could not start deployment. Review the error or configure the services.",
       "settingsChanged": "Service settings changed."

@@ -3,6 +3,43 @@
 Backup policies define the source, destination, capture method, triggers and retention.
 The dashboard, HTTP API and SDK use the same engine operations and worker lifecycle.
 
+## Set up managed backup storage
+
+Open **Backups → Add Destination**, or use **Add Destination** on a connected
+cloud account. Select Amazon S3 or Cloudflare R2, confirm the account and choose
+**Create destination**. An organization admin with permission to manage workspace
+settings can create storage. OpenShip creates a private bucket, writes a small
+probe, reads it back and deletes it before saving the destination. The provider
+bills the connected account for usage.
+
+- **Amazon S3** uses the account’s default region unless you choose another.
+  Older restricted AWS roles may need the updated OpenShip role template for S3 access.
+- **Cloudflare R2** uses automatic location selection. Activate R2 and connect an
+  API token with Workers R2 Storage Write and the Cloudflare account ID. An R2-only
+  connection can operate independently of DNS and Workers deployments.
+
+Each connection has one managed destination per region. Retrying setup checks
+the same bucket. Backup, restore and retention jobs use short-lived credentials
+scoped to that bucket. Changing the destination name or choosing it as default
+leaves its storage address unchanged. A default preselects storage in the policy
+editor. Choose a schedule or run a backup to start capturing data.
+
+When you replace a connection’s credentials, OpenShip tests writing, reading
+and deleting a small probe in each linked bucket before saving the change.
+If any test fails, the saved credentials stay in place.
+
+Before retiring storage, move active policies and Actions workflows to another
+destination. Allow retention and artifact cleanup to finish. Deleting a policy
+stops its retention schedule and keeps its saved backups. Those backups still
+require the original destination for restores and block its removal.
+Disconnecting an account requires removing its destinations first.
+Removing a destination leaves the bucket and its contents in the cloud account.
+A failed setup after bucket creation can also leave the bucket there for retry.
+
+Use manual setup for an existing S3-compatible bucket, SFTP or a registered
+server. Independent cluster storage and database agents need persistent S3
+credentials, so select a manually configured S3 destination for those agents.
+
 ## Start a backup
 
 Choose **Back up now** in a project's Backups tab, a service's Backup tab, or the

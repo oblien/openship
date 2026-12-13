@@ -48,13 +48,11 @@ export function collectComposeRoutePortDemands(opts: {
   };
 
   const domainByHostname = new Map(domainRows.map((row) => [row.hostname.toLowerCase(), row]));
+  // Handing off the vhost must not unpublish the port the operator forwards to.
+  const context = { project, runtimeName, usesManagedRouting, domainByHostname, includeOperatorManaged: true };
   for (const service of services) {
     for (const route of buildServiceRouteDomains({
-      project,
-      service,
-      runtimeName,
-      usesManagedRouting,
-      domainByHostname,
+      ...context, service,
     })) {
       add(service.id, route.targetPort);
     }
@@ -62,10 +60,7 @@ export function collectComposeRoutePortDemands(opts: {
 
   const previousByService = new Map(previousRows.map((row) => [row.serviceId, row]));
   const projectRoutes = buildProjectRouteDomains({
-    project,
-    projectDomains: domainRows,
-    runtimeName,
-    usesManagedRouting,
+    ...context, projectDomains: domainRows,
   });
   for (const route of projectRoutes) {
     if (route.targetPort == null) continue;
@@ -87,13 +82,13 @@ export function collectComposeRoutePortDemands(opts: {
   });
   const frontend = composite && services.find(service => service.id === composite.frontendServiceId);
   const hasCompositeHostname = frontend && (projectRoutes.length > 0 || buildServiceRouteDomains({
-    project, service: frontend, runtimeName, usesManagedRouting, domainByHostname,
+    ...context, service: frontend,
   }).length > 0);
   if (composite && hasCompositeHostname) {
     const backend = services.find((service) => service.id === composite.backendServiceId);
     if (backend) add(backend.id, resolveServicePort(backend, project.port));
   }
-  for (const route of resolveDomainFanoutRoutes({ routes: project.compositeRoutes, services, domainByHostname })) {
+  for (const route of resolveDomainFanoutRoutes({ routes: project.compositeRoutes, services, domainByHostname, includeOperatorManaged: true })) {
     for (const { serviceId, port } of [
       { serviceId: route.rootServiceId, port: route.rootPort },
       ...route.locations,

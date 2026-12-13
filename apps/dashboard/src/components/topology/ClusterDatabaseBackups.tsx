@@ -39,6 +39,7 @@ export function ClusterDatabaseBackupSettings({
           The cluster runs the schedule even when OpenShip is offline.
         </p>
         <BackupDestinationSelect
+          requiresStaticKeys
           value={value?.destinationId ?? ""}
           disabled={disabled || configured}
           optional={!configured}

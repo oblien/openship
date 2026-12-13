@@ -1815,6 +1815,7 @@ export default function AppInstallPage() {
                             {st.mode === "domain" && (
                               <div>
                                 <RoutingSettingsCard
+                                  serverId={destination?.serverId}
                                   disabled={routeControlsDisabled}
                                   /* The DEFAULT free label for THIS route — the card
                                      previews it, and the installer writes exactly it

@@ -56,6 +56,17 @@ afterEach(async () => {
 });
 
 describe("automatic DNS async state", () => {
+  it("keeps a reviewed provider failure visible until Check again requests a fresh preview", async () => {
+    plan.mockResolvedValueOnce({ ...matched, planId: "review-one" });
+    apply.mockResolvedValueOnce({ provisioned: false, reason: "Token was rejected", records: [] });
+    await render();
+    await act(async () => state.apply());
+    expect(plan).toHaveBeenCalledOnce();
+    expect(state.result?.reason).toBe("Token was rejected");
+    await act(async () => state.reload());
+    expect(plan).toHaveBeenCalledTimes(2);
+    expect(state.result).toBeNull();
+  });
   it("admits one write for repeated presses and keeps it pending across a credential refresh", async () => {
     const writing = deferred<DnsProvisionResult>();
     apply.mockReturnValue(writing.promise);

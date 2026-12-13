@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "Équipe",
       "notifications": "Notifications",
-      "credentials": "Connexions",
+      "credentials": "Intégrations",
       "cloud": "Cloud",
       "infrastructure": "Infrastructure",
       "instance": "Instance",
@@ -519,6 +519,7 @@
         "stopped": "Arrêtés",
         "pauseTitle": "Tout mettre en pause",
         "pauseBody": "Arrêtez tous les projets mais conservez l'espace de travail — reprenez à tout moment.",
+        "pauseManagedUnavailable": "Un projet de cet espace de travail ne peut pas être mis en pause dans son état actuel.",
         "pauseButton": "Arrêter tous les projets",
         "deleteTitle": "Supprimer l'espace de travail",
         "deleteBody": "Démantèle les {count} projets (conteneurs et routes) et supprime l'espace de travail. Les données des volumes restent récupérables. Irréversible.",
@@ -816,13 +817,20 @@
       "enabled": "Activé",
       "disabled": "Désactivé",
       "edit": "Modifier",
-      "updated": "Canal mis à jour"
+      "updated": "Canal mis à jour",
+      "connectX": "Connecter X",
+      "reconnectX": "Reconnecter X",
+      "xConnected": "Compte X connecté. Envoyez un test pour vérifier la livraison.",
+      "xCancelled": "Connexion à X annulée",
+      "xExpired": "La connexion à X a expiré. Réessayez.",
+      "xFailed": "La connexion à X a échoué. Réessayez."
     },
     "describe": {
       "slackWebhook": "Webhook Slack",
       "discordWebhook": "Webhook Discord",
       "msteamsWebhook": "Webhook Microsoft Teams",
-      "inApp": "Icône cloche du tableau de bord"
+      "inApp": "Icône cloche du tableau de bord",
+      "xNotConnected": "Compte X non connecté"
     },
     "kinds": {
       "email": "E-mail",
@@ -831,7 +839,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "Dans l'application"
+      "in_app": "Dans l'application",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Libellé (ex. e-mail d'astreinte)",
@@ -842,6 +851,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "Jeton du bot fourni par @BotFather",
       "telegramChatPlaceholder": "ID du chat (ex. -1001234567890)",
+      "telegramTopicPlaceholder": "Facultatif : ID du sujet du forum (ex. 42)",
       "telegramHint": "Créez un bot avec @BotFather, puis envoyez-lui un message (ou ajoutez-le à votre groupe) pour qu'il soit autorisé à répondre.",
       "adding": "Ajout…",
       "addChannel": "Ajouter un canal",
@@ -852,7 +862,8 @@
         "address": "Adresse e-mail",
         "url": "URL du webhook",
         "botToken": "Jeton du bot",
-        "chatId": "ID du chat"
+        "chatId": "ID du chat",
+        "topicId": "ID du sujet"
       },
       "saving": "Enregistrement…",
       "editHint": "Laissez les identifiants vides pour conserver les secrets enregistrés. Un changement de destination nécessite un nouveau test d’envoi.",
@@ -860,7 +871,8 @@
       "secretHint": "Copiez ce secret maintenant pour vérifier les signatures du webhook. Il n’est affiché qu’une fois.",
       "noEmailTransport": "Aucun serveur de messagerie n'est configuré sur cette instance, les notifications par e-mail ne seront donc pas distribuées.",
       "setUpSmtp": "Configurer SMTP →",
-      "otherAddress": "Autre adresse…"
+      "otherAddress": "Autre adresse…",
+      "xHint": "Les publications sur X sont publiques. Enregistrez le canal, puis connectez votre compte X. Seuls les titres, noms de projet et liens sont publiés, jamais les détails d’erreur ni les journaux."
     },
     "subscriptions": {
       "title": "Ce dont vous voulez être notifié",
@@ -1599,7 +1611,7 @@
       "connectionName": "Nom de la connexion (facultatif)"
     },
     "verifyNote": "OpenShip vérifie l'identifiant auprès du fournisseur avant de l'enregistrer.",
-    "confirmDelete": "Supprimer « {name} » ? Tout ce qui en dépend cessera de fonctionner.",
+    "confirmDelete": "OpenShip supprimera les identifiants enregistrés dans cet espace de travail. Les ressources resteront chez le fournisseur.",
     "toast": {
       "loadFailed": "Impossible de charger les identifiants",
       "created": "Identifiant ajouté",
@@ -1611,7 +1623,25 @@
       "verifyFailed": "Le fournisseur a refusé l'identifiant"
     },
     "providers": {
+      "gitea": {
+        "summary": "Déployez des dépôts depuis une instance Gitea.",
+        "createToken": "Créer un jeton sur Gitea",
+        "selector": {
+          "label": "URL de Gitea",
+          "help": "Utilisez l’adresse HTTPS publique sans port ni chemin de dépôt."
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Jeton d’accès",
+            "help": "Utilisez read:user et read:repository. Les déploiements par push nécessitent aussi write:repository et les droits d’administration du dépôt."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "URL de GitLab",
+          "help": "Laissez ce champ vide pour GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "Jeton d’accès",
@@ -1638,11 +1668,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "Permettre à OpenShip d'écrire les enregistrements DNS nécessaires au lieu de les coller manuellement.",
+        "summary": "Gérez le DNS et publiez des Workers avec une connexion Cloudflare.",
         "fields": {
           "apiToken": {
             "label": "Jeton d'API",
-            "help": "Un jeton avec Zone:Read et DNS:Edit sur les zones que vous souhaitez gérer avec OpenShip. Créez-le dans My Profile → API Tokens."
+            "help": "Utilisez un jeton avec Zone Read et DNS Edit pour vos domaines, ou Workers Scripts Write pour le compte Workers."
+          },
+          "manageDns": {
+            "label": "Gérer les enregistrements DNS"
+          },
+          "manageWorkers": {
+            "label": "Déployer des Workers"
+          },
+          "accountId": {
+            "label": "Identifiant du compte Workers",
+            "help": "Le compte Cloudflare où OpenShip publie les Workers."
           }
         }
       },
@@ -1655,8 +1695,33 @@
             "help": "Un jeton à portées personnalisées avec lecture, création, mise à jour et suppression des domaines. Créez-le dans API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Rôle Owner sur l’abonnement Azure",
+            "help": "Accorde à l’application le rôle Owner sur l’abonnement sélectionné, y compris la gestion des accès. Désactivez cette option pour accorder le rôle Contributor sur le groupe de ressources choisi."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Rôle Owner sur le projet Google Cloud",
+            "help": "Accorde au compte de service le rôle Owner sur le projet sélectionné, y compris la gestion des accès. Désactivez cette option pour accorder le rôle Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Services cloud",
+    "otherConnections": "Autres connexions",
+    "notConnected": "Non connecté",
+    "addAccount": "Ajouter un compte",
+    "connectionName": "Nom de la connexion",
+    "connectionType": "Type de connexion",
+    "integrationUnavailable": "Cette intégration est indisponible dans cet espace de travail.",
+    "cloudAccounts": "Comptes cloud",
+    "disconnectTitle": "Déconnecter « {name} » ?"
   },
   "accountSecurity": {
     "title": "Authentification à deux facteurs",

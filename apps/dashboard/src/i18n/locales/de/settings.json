@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "Team",
       "notifications": "Benachrichtigungen",
-      "credentials": "Verbindungen",
+      "credentials": "Integrationen",
       "cloud": "Cloud",
       "infrastructure": "Infrastruktur",
       "instance": "Instanz",
@@ -519,6 +519,7 @@
         "stopped": "Gestoppt",
         "pauseTitle": "Alles anhalten",
         "pauseBody": "Alle Projekte stoppen, aber den Workspace behalten — jederzeit fortsetzbar.",
+        "pauseManagedUnavailable": "Ein Projekt in diesem Arbeitsbereich kann im aktuellen Zustand nicht pausiert werden.",
         "pauseButton": "Alle Projekte stoppen",
         "deleteTitle": "Workspace löschen",
         "deleteBody": "Entfernt alle {count} Projekte (Container und Routen) und löscht den Workspace. Volume-Daten bleiben wiederherstellbar. Kann nicht rückgängig gemacht werden.",
@@ -816,13 +817,20 @@
       "enabled": "Aktiviert",
       "disabled": "Deaktiviert",
       "edit": "Bearbeiten",
-      "updated": "Kanal aktualisiert"
+      "updated": "Kanal aktualisiert",
+      "connectX": "X verbinden",
+      "reconnectX": "X erneut verbinden",
+      "xConnected": "X-Konto verbunden. Sende einen Test, um die Zustellung zu prüfen.",
+      "xCancelled": "X-Verbindung abgebrochen",
+      "xExpired": "Die X-Verbindung ist abgelaufen. Versuche es erneut.",
+      "xFailed": "X-Verbindung fehlgeschlagen. Versuche es erneut."
     },
     "describe": {
       "slackWebhook": "Slack-Webhook",
       "discordWebhook": "Discord-Webhook",
       "msteamsWebhook": "Microsoft Teams-Webhook",
-      "inApp": "Glockensymbol im Dashboard"
+      "inApp": "Glockensymbol im Dashboard",
+      "xNotConnected": "X-Konto nicht verbunden"
     },
     "kinds": {
       "email": "E-Mail",
@@ -831,7 +839,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "In-App"
+      "in_app": "In-App",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Bezeichnung (z. B. Bereitschafts-E-Mail)",
@@ -842,6 +851,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "Bot-Token von @BotFather",
       "telegramChatPlaceholder": "Chat-ID (z. B. -1001234567890)",
+      "telegramTopicPlaceholder": "Optional: Forum-Themen-ID (z. B. 42)",
       "telegramHint": "Erstelle mit @BotFather einen Bot und schreibe ihm dann eine Nachricht (oder füge ihn deiner Gruppe hinzu), damit er antworten darf.",
       "adding": "Wird hinzugefügt…",
       "addChannel": "Kanal hinzufügen",
@@ -852,7 +862,8 @@
         "address": "E-Mail-Adresse",
         "url": "Webhook-URL",
         "botToken": "Bot-Token",
-        "chatId": "Chat-ID"
+        "chatId": "Chat-ID",
+        "topicId": "Themen-ID"
       },
       "saving": "Wird gespeichert…",
       "editHint": "Lassen Sie Zugangsdaten leer, um gespeicherte Geheimnisse zu behalten. Änderungen am Ziel erfordern einen neuen Zustellungstest.",
@@ -860,7 +871,8 @@
       "secretHint": "Kopieren Sie dieses Geheimnis jetzt, um Webhook-Signaturen zu prüfen. Es wird nur einmal angezeigt.",
       "noEmailTransport": "Auf dieser Instanz ist kein E-Mail-Server eingerichtet, daher werden E-Mail-Benachrichtigungen nicht zugestellt.",
       "setUpSmtp": "SMTP einrichten →",
-      "otherAddress": "Andere Adresse…"
+      "otherAddress": "Andere Adresse…",
+      "xHint": "Beiträge auf X sind öffentlich. Speichere den Kanal und verbinde dann dein X-Konto. Gepostet werden nur Überschriften, Projektnamen und Links, niemals Fehlerdetails oder Logs."
     },
     "subscriptions": {
       "title": "Worüber benachrichtigt werden",
@@ -1599,7 +1611,7 @@
       "connectionName": "Verbindungsname (optional)"
     },
     "verifyNote": "OpenShip prüft die Zugangsdaten beim Anbieter, bevor sie gespeichert werden.",
-    "confirmDelete": "\"{name}\" löschen? Alles, was darauf angewiesen ist, funktioniert nicht mehr.",
+    "confirmDelete": "OpenShip entfernt die gespeicherten Zugangsdaten aus diesem Arbeitsbereich. Die Ressourcen beim Anbieter bleiben erhalten.",
     "toast": {
       "loadFailed": "Zugangsdaten konnten nicht geladen werden",
       "created": "Zugangsdaten hinzugefügt",
@@ -1611,7 +1623,25 @@
       "verifyFailed": "Der Anbieter hat die Zugangsdaten abgelehnt"
     },
     "providers": {
+      "gitea": {
+        "summary": "Repositorys von einer Gitea-Instanz deployen.",
+        "createToken": "Token auf Gitea erstellen",
+        "selector": {
+          "label": "Gitea-URL",
+          "help": "Gib die öffentliche HTTPS-Adresse ohne Port und Repository-Pfad ein."
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Zugriffstoken",
+            "help": "Verwende read:user und read:repository. Deployments nach einem Push erfordern außerdem write:repository und Administratorrechte für das Repository."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab-URL",
+          "help": "Für GitLab.com leer lassen."
+        },
         "fields": {
           "apiToken": {
             "label": "Zugriffstoken",
@@ -1638,11 +1668,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "OpenShip die benötigten DNS-Einträge für benutzerdefinierte Domains automatisch schreiben lassen.",
+        "summary": "DNS verwalten und Workers über eine Cloudflare-Verbindung bereitstellen.",
         "fields": {
           "apiToken": {
             "label": "API-Token",
-            "help": "Ein Token mit Zone:Read und DNS:Edit für die Zonen, die OpenShip verwalten soll. Erstellen Sie ihn unter My Profile → API Tokens."
+            "help": "Verwende für Domains ein Token mit Zone Read und DNS Edit, für Workers mit Workers Scripts Write im gewünschten Konto."
+          },
+          "manageDns": {
+            "label": "DNS-Einträge verwalten"
+          },
+          "manageWorkers": {
+            "label": "Workers bereitstellen"
+          },
+          "accountId": {
+            "label": "Workers-Konto-ID",
+            "help": "Das Cloudflare-Konto, in dem OpenShip Workers veröffentlicht."
           }
         }
       },
@@ -1655,8 +1695,33 @@
             "help": "Ein Token mit benutzerdefinierten Scopes zum Lesen, Erstellen, Aktualisieren und Löschen von Domains. Erstellen Sie ihn unter API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Owner des Azure-Abonnements",
+            "help": "Die Anwendung erhält die Rolle Owner im gewählten Abonnement und kann Zugriffsrechte verwalten. Deaktivieren für die Rolle Contributor in der gewählten Ressourcengruppe."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Owner des Google Cloud-Projekts",
+            "help": "Das Dienstkonto erhält die Rolle Owner im gewählten Projekt und kann Zugriffsrechte verwalten. Deaktivieren für Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Cloud-Anbieter",
+    "otherConnections": "Weitere Verbindungen",
+    "notConnected": "Nicht verbunden",
+    "addAccount": "Konto hinzufügen",
+    "connectionName": "Verbindungsname",
+    "connectionType": "Verbindungstyp",
+    "integrationUnavailable": "Diese Integration ist in diesem Arbeitsbereich nicht verfügbar.",
+    "cloudAccounts": "Cloud-Konten",
+    "disconnectTitle": "Verbindung „{name}“ trennen?"
   },
   "accountSecurity": {
     "title": "Zwei-Faktor-Authentifizierung",

@@ -90,6 +90,7 @@ export class CustomerEmailService {
       if (!current || current.canceledAt !== row.cancellation.canceledAt) return null;
       return {
         ...base,
+        fromName: "OpenShip Billing",
         replyTo: SUPPORT_EMAIL,
         ...cancellationEmail(
           recipient.name,
@@ -116,6 +117,7 @@ export class CustomerEmailService {
         }
       : {
           ...base,
+          fromName: "OpenShip Billing",
           ...invoiceEmail(recipient.name, row.payment, billingUrl),
         };
   }

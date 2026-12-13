@@ -1,6 +1,6 @@
 # Openship installer (Windows) — https://get.openship.io
 #
-#   irm https://git.openship.io/windows | iex
+#   irm https://get.openship.io/windows | iex
 #
 # Installs the Openship CLI as a self-contained, sha256-verified payload that
 # runs under NODE. Node is the shipped runtime: this prefers a system `node`
@@ -152,7 +152,7 @@ if exist "%VENDORED%" (
   "%VENDORED%" "%CLI%" %*
   exit /b !errorlevel!
 )
-echo openship: no Node ^>= 22 found ^(system or vendored^). Reinstall: irm https://git.openship.io/windows ^| iex 1>&2
+echo openship: no Node ^>= 22 found ^(system or vendored^). Reinstall: irm https://get.openship.io/windows ^| iex 1>&2
 exit /b 127
 '@
   Set-Content -Path $Launcher -Value $LauncherBody -Encoding ASCII

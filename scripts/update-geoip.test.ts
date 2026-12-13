@@ -19,7 +19,8 @@ describe("release GeoIP snapshot", () => {
     expect(geoip.on.workflow_dispatch.inputs.refresh.default).toBe(true);
     expect(geoip.on.workflow_call.inputs.refresh.default).toBe(false);
     expect(workflow("release-gate").jobs.geoip.uses).toBe("./.github/workflows/geoip.yml");
-    expect(workflow("release").jobs.publish.needs).toContain("gate");
+    expect(workflow("release").jobs.publish.needs).toContain("images-ready");
+    expect(workflow("docker-images").jobs.gate.uses).toBe("./.github/workflows/release-gate.yml");
     expect(workflow("docker-images").jobs["merge-images"].needs).toContain("gate");
   });
   it("accepts a recent country database and records its content hash", () => {

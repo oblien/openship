@@ -299,6 +299,22 @@ describe("ensureProject compose services — masked env", () => {
     );
   });
 
+  it("preserves masked build arguments on a Git-backed draft without replacing the source baseline", async () => {
+    projectRepo.findById.mockResolvedValue({ ...existingProject, gitOwner: "acme", gitRepo: "site" });
+    serviceRepo.listByProject.mockResolvedValue([
+      { name: "api", kind: "compose", buildArgs: { CHANNEL: "${CHANNEL:-stable}" } },
+    ]);
+    await ensureProject({
+      projectId: "proj_1", name: "my-stack",
+      services: [{ name: "api", build: ".", buildArgs: { CHANNEL: ENV_MASK, UNKNOWN: ENV_MASK } }],
+    } as any, "org_1");
+    expect(serviceRepo.syncFromCompose).toHaveBeenCalledWith(
+      "proj_1",
+      [expect.objectContaining({ buildArgs: { CHANNEL: "${CHANNEL:-stable}" } })],
+      { composeAuthoritative: false },
+    );
+  });
+
   it("drops a masked value with no source instead of persisting the sentinel", async () => {
     await ensureProject({ name: "my-stack", services: maskedServices } as any, "org_1");
 

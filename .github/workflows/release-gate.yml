@@ -3,17 +3,10 @@ name: Release gate
 # The tests that must pass before anything ships: the unit/integration suite, and the
 # real-daemon E2E matrix. If either goes red, the release does not publish.
 #
-# Why this exists: `Release` and `Docker images` both trigger on the same `v*.*.*` tag
-# push as `CI`, and GitHub does not order workflows against one another. So up to and
-# including v0.6.5, the GitHub release, the npm CLI and the GHCR images all published
-# *in parallel with* the test run and completed regardless of its result — `publish`
-# needed only the build jobs, and `merge-images` only `build-images`. The e2e suite
-# described itself as "the release-restorability gate" while being nothing of the kind.
-# Nothing in the repo could fail an upload.
-#
-# `workflow_call` rather than a trigger: listing a job in `needs:` is the only way one
-# workflow can block on another's result. `workflow_dispatch` is kept so the E2E matrix
-# can still be run on demand, which is what CI's copy of it was for.
+# Docker images calls this once per release tag. Both manifest publishers need
+# the entire suite. Release verifies the completed Docker run for the same
+# repository, tag and commit before publishing GitHub assets or npm. Manual
+# runs remain available for independent checks and npm publication.
 #
 # `apps/api` IS typechecked here, because nothing else in a release does it. The build
 # jobs only look like they would: `build` is `tsup --format esm` with no `--dts` and
@@ -79,6 +72,10 @@ jobs:
         env:
           RUN_ACME_E2E: '1'
         run: node ../../node_modules/vitest/vitest.mjs run test/acme-dns.e2e.test.ts --maxWorkers=1
+
+  api-tests:
+    name: API tests
+    uses: ./.github/workflows/api-tests.yml
 
   test:
     name: Typecheck + tests
@@ -153,7 +150,7 @@ jobs:
         if: steps.resume.outputs.reused != 'true'
         uses: ./.github/actions/assistant-e2e
 
-      # `turbo run test` across every package with a test script. Includes the two
+      # API runs separately in parallel. Keep the remaining suites, including both
       # migration suites in packages/db: migrate-chain (the chain applied to a
       # POPULATED database, plus a self-check proving it can fail) and
       # migrations-additive (the static ADD COLUMN ... NOT NULL scan). Those are the
@@ -161,7 +158,7 @@ jobs:
       - name: Run tests
         if: steps.resume.outputs.reused != 'true'
         run: |
-          bun run test
+          bunx turbo run test --filter=!@repo/api --filter=!@repo/email --concurrency=1 --log-order=stream
           bun run test:scripts
 
       - name: Verify project manifests against a real Kubernetes API

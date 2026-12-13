@@ -222,6 +222,7 @@ export function createRemoteServerOperations(http: HttpClient): ServerOperations
       },
     }),
     ...createRemoteResourceOperations(http, ServerResourceSchemas, {
+      getFirewall: { method: "GET", path: id => path(id) + "/firewall", envelope: "data" },
       security: { method: "GET", path: id => path(id) + "/security", envelope: "data" },
       checkSecurity: { method: "POST", path: id => path(id) + "/security/check", envelope: "data" },
       planSecurityPatch: { method: "POST", path: id => path(id) + "/security/plan", envelope: "data" },

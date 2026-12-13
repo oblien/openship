@@ -1,4 +1,6 @@
 import type { Context } from "hono";
+import type { ManagedSetupRelay } from "@repo/contracts/managed-mail";
+import { permission } from "../../lib/permission";
 import { linkedMailRequest } from "../mail/account-target";
 import { configureLinkedSmtp } from "./linked-smtp";
 import { isServerInOrg } from "@repo/platform/engine/lib/resource-access";
@@ -10,26 +12,59 @@ import { linkedWebmailSending } from "../mail/webmail/sending-settings";
 import { AppError } from "@repo/core";
 import { createProvisionLock } from "@repo/platform/engine/lib/provision-lock";
 
+type CloudRequest = Awaited<ReturnType<typeof linkedMailRequest>>;
+type Transport = "webmail" | "smtp" | "api-relay";
+
+async function verifiedDomain(request: CloudRequest, id: string, expected?: string) {
+  const sender = await request<{ domain: string; state: string; disabled?: boolean }>("/sending/domains/" + id);
+  if (sender.disabled || sender.state !== "ready" || (expected && sender.domain !== expected))
+    throw new AppError("Verify this server’s sender domain first.", 409);
+  return sender;
+}
+
+/** Pin the linked workspace for the duration of the install. No key is issued
+ * until the installation succeeds and the sender is checked again. */
+export async function prepareSetupRelay(c: Context, serverId: string, domain: string, relay: ManagedSetupRelay) {
+  const org = getRequestContext(c).organizationId;
+  const authorize = async () => {
+    await permission.assert(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
+    await permission.assert(getRequestContext(c), { resourceType: "mail_server", resourceId: serverId, action: "admin" });
+    if (getRequestContext(c).organizationId !== org) throw new AppError("Mail server not found.", 404);
+  };
+  await authorize();
+  const request = await linkedMailRequest(getRequestContext(c), relay.serviceId);
+  const expected = domain.trim().toLowerCase();
+  await verifiedDomain(request, relay.senderId, expected);
+  return async () => {
+    await authorize();
+    return installLinkedSending(c, serverId, relay.senderId, "api-relay", { request, expected });
+  };
+}
+
 export async function connectLinkedSending(
   c: Context,
   serviceId: string,
   domainId: string,
-  transport: "webmail" | "smtp" | "api-relay" = "webmail",
+  transport: Transport = "webmail",
+) {
+  return installLinkedSending(c, serviceId, domainId, transport);
+}
+
+function installLinkedSending(
+  c: Context,
+  serviceId: string,
+  domainId: string,
+  transport: Transport,
+  setup?: { request: CloudRequest; expected: string },
 ) {
   return createProvisionLock("managed-mail:delivery:" + serviceId).run(async () => {
     const ctx = getRequestContext(c);
     if (!(await isServerInOrg(ctx, serviceId))) throw new AppError("Mail server not found.", 404);
-    const request = await linkedMailRequest(ctx, c.req.query("serviceId"));
+    const request = setup?.request ?? await linkedMailRequest(ctx, c.req.query("serviceId"));
     const remote = <T>(suffix: string, method = "GET") =>
       request<T>("/sending/" + suffix, { method });
-    const domain = await remote<{ domain: string; state: string; disabled?: boolean }>(
-      "domains/" + domainId,
-    );
-    if (
-      domain.disabled ||
-      domain.state !== "ready" ||
-      !(await getDomain(serviceId, domain.domain))?.active
-    )
+    const domain = await verifiedDomain(request, domainId, setup?.expected);
+    if (!(await getDomain(serviceId, domain.domain))?.active)
       throw new AppError("Verify this server’s sender domain first.", 409);
     if (transport === "smtp") {
       return configureLinkedSmtp(request, ctx.organizationId, serviceId, domainId, domain.domain);
@@ -56,9 +91,10 @@ export async function connectLinkedSending(
     const key = await remote<{ id: string; key: string }>("domains/" + domainId + "/key", "POST");
     try {
       const credential = { keyId: key.id, key: key.key };
-      if (transport === "api-relay")
-        await mailApiRelay(serviceId, domain.domain, authority, credential);
-      else await linkedWebmailSending(c, serviceId, domain.domain, { apiOrigin, ...credential });
+      if (transport === "api-relay") {
+        const installed = await mailApiRelay(serviceId, domain.domain, authority, credential);
+        if (installed?.keyId !== key.id) throw new AppError("Could not confirm the installed relay key.", 502);
+      } else await linkedWebmailSending(c, serviceId, domain.domain, { apiOrigin, ...credential });
     } catch (error) {
       // A timeout may follow a committed install. Read back before revoking.
       if ((await read())?.keyId !== key.id) {

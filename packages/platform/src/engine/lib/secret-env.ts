@@ -353,8 +353,9 @@ export function maskDeploymentEnv<T extends { meta?: unknown } | null | undefine
   ) {
     return dep;
   }
-  const meta = dep.meta as Record<string, unknown>;
-  if (!Array.isArray(meta.composeServices)) return dep;
+  // The initiating user's saved authority and record fingerprints are worker-only.
+  const { routingDnsPlan, ...meta } = dep.meta as Record<string, unknown>;
+  if (!Array.isArray(meta.composeServices)) return routingDnsPlan ? { ...dep, meta } : dep;
   return {
     ...dep,
     meta: {

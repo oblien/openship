@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import type { MailPricing } from "@repo/contracts/managed-mail";
 import Link from "next/link";
 import {
   MAIL_PRODUCTS,
@@ -9,12 +10,13 @@ import {
   type MailProduct,
 } from "@repo/core/managed-mail";
 import { Icon } from "@repo/ui/icons";
-import { PricingCard, PricingCardGrid } from "./PricingCard";
+import { PricingCard, PricingCardGrid, PricingCardRow } from "./PricingCard";
 import { useSidebarCollapseRequest } from "@/context/SidebarLayoutContext";
 import { getActiveOrganizationId } from "@/lib/api/client";
 import { mailDashboardHref } from "@/lib/billing-links";
 import { mailAccountProduct, mailPlanFacts, mailPlanLabel } from "./plan-presentation";
 import { useOptionalCloudPurchase } from "./CloudPurchaseContext";
+import { useCheckoutNavigation } from "./useCheckoutNavigation";
 import { useCloudPlans } from "./useCloudBilling";
 import {
   useScopedResource,
@@ -32,6 +34,7 @@ import { MailPlanChange, useMailPlanChange } from "./MailPlanChange";
 
 type EmailPlansProps = {
   changeTarget?: string;
+  upgradeCapacity?: "all" | { field: "domains" | "mailboxes"; limit: number };
   requestedStorage?: number;
   requestedPlan?: string | null;
   requestedProduct?: MailProduct;
@@ -39,6 +42,7 @@ type EmailPlansProps = {
 
 export function EmailPlans({
   changeTarget,
+  upgradeCapacity,
   requestedPlan,
   requestedProduct,
   requestedStorage,
@@ -48,6 +52,7 @@ export function EmailPlans({
     <EmailPlanCatalog
       key={[scope, changeTarget, requestedProduct, requestedPlan, requestedStorage].join(":")}
       changeTarget={changeTarget}
+      upgradeCapacity={upgradeCapacity}
       requestedStorage={requestedStorage}
       requestedPlan={requestedPlan}
       requestedProduct={requestedProduct}
@@ -55,22 +60,29 @@ export function EmailPlans({
   );
 }
 
+const accountMailPlans = () => managedMailApi.summary(undefined, "plans");
+
 function EmailPlanCatalog({
   changeTarget,
+  upgradeCapacity,
   requestedPlan,
   requestedProduct,
   requestedStorage,
 }: EmailPlansProps) {
   const { t, locale } = useI18n();
   const c = t.emails.cloudClient;
-  const account = useScopedResource(managedMailApi.summary);
+  const upgrading = upgradeCapacity !== undefined;
+  const TierCards = upgrading ? PricingCardRow : PricingCardGrid;
+  const account = useScopedResource(upgrading ? accountMailPlans : managedMailApi.summary);
   const catalog = useCloudPlans();
   const mutation = useScopedMutation();
+  const navigate = useCheckoutNavigation(mutation.setError);
   const setPurchaseBusy = useOptionalCloudPurchase()?.setBusy;
   const [selection, setMode] = useState<MailProduct>();
   const data = account.data;
   const mail = catalog.payload?.mail;
-  const tiers = mail?.tiers ?? [];
+  const tiers = (mail?.tiers ?? []).filter(tier => upgradeCapacity === undefined ||
+    (tier.checkoutPlan && (upgradeCapacity === "all" || tier[upgradeCapacity.field] > upgradeCapacity.limit)));
   const service =
     changeTarget && changeTarget !== "account"
       ? data?.services?.find((s) => s.id === changeTarget && s.plan && !s.pendingCheckout)
@@ -95,7 +107,7 @@ function EmailPlanCatalog({
   const titleId = useId();
   const reviewing = tiers.find((item) => item.checkoutPlan && item.id === review?.plan);
   const pendingOrder = data?.services?.find((item) => item.pendingCheckout);
-  useSidebarCollapseRequest(tiers.length >= 3);
+  useSidebarCollapseRequest(!upgrading && tiers.length >= 3);
   const checkoutDisabled = data?.checkoutEnabled === false || !!data?.billingUnavailable;
   const dedicatedPurchaseClosed = (data?.dedicatedEnrollmentEnabled ?? data?.hostedEnrollmentEnabled) === false;
   const showReview = !!(
@@ -110,6 +122,7 @@ function EmailPlanCatalog({
   const { dialog, onKeyDown } = useDialogFocus(closeReview, showReview);
   const subscribed = !!data?.plan && data.plan !== "included";
   const mode =
+    (upgrading ? requestedProduct : undefined) ??
     (changeTarget
       ? changeTarget === "account"
         ? (data?.subscriptionPlan?.product ?? data?.defaultProduct ?? data?.product)
@@ -121,7 +134,7 @@ function EmailPlanCatalog({
   const sending = mode === "sending";
   const activeProduct = mailAccountProduct(data);
   const subscriptionProduct = data?.subscriptionPlan?.product ?? activeProduct;
-  const addingMailboxes = mode === "mailboxes" && subscriptionProduct === "sending" && !data?.mailboxPlan;
+  const addingMailboxes = mode === "mailboxes" && subscriptionProduct === "sending" && (!data?.mailboxPlan || data.mailboxPlan === "included");
   const target =
     changeTarget ??
     (data?.subscriptionTarget === "account" &&
@@ -143,20 +156,15 @@ function EmailPlanCatalog({
   const productName = (product?: MailProduct) =>
     (product && mail?.products?.[product]?.name) ??
     (product === "sending" ? c.apiTitle : c.mailboxesLabel);
-  const money = new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
+  const money = mailCurrency(locale);
   async function open(work: () => Promise<{ url: string }>) {
     const result = await mutation.execute(work);
-    if (result) window.location.assign(result.url);
+    if (result) navigate(result.url);
     else account.refresh();
   }
   return (
     <section id="email-plans" className="@container/pricing min-w-0 space-y-5">
-      {changeTarget && (
+      {changeTarget && !upgrading && (
         <header className="space-y-3">
           <Link
             href={mailDashboardHref(changeTarget === "account" ? undefined : changeTarget, getActiveOrganizationId(), subscriptionProduct)}
@@ -177,7 +185,7 @@ function EmailPlanCatalog({
       )}
       {changeTarget && data && !validTarget && <p role="alert">{t.billing.plansRoute.loadError}</p>}
       {target && <MailPlanChange change={change} />}
-      {!changeTarget && mail?.products && (
+      {!upgrading && !changeTarget && mail?.products && (
         <div className="grid gap-3 @2xl/pricing:grid-cols-3" role="group" aria-label={c.plans}>
           {MAIL_PRODUCTS.map((product) => (
             <OptionCard
@@ -245,8 +253,11 @@ function EmailPlanCatalog({
           </Button>
         </p>
       )}
-      {!(mode === "dedicated" && !baseStorage) && (
-        <PricingCardGrid count={tiers.length}>
+      {upgrading && mail && !tiers.length && (
+        <Button asChild><Link href="/support?new=1&topic=billing">{t.billing.checkout.support}</Link></Button>
+      )}
+      {tiers.length > 0 && !(mode === "dedicated" && !baseStorage) && (
+        <TierCards count={tiers.length}>
           {tiers.map((tier) => {
             const plan = tier.checkoutPlan;
             const current = service
@@ -254,42 +265,15 @@ function EmailPlanCatalog({
               : target === "account" && data?.subscriptionPlan
                 ? data.subscriptionPlan.product === mode && data.subscriptionPlan.plan === tier.id
                 : subscribed && activeProduct === mode && data.plan === tier.id;
-            const facts = mailPlanFacts({
-              recipients: mailTierRecipients(tier, mode), domains: tier.domains,
-              mailboxes: mode === "mailboxes" ? tier.mailboxes : undefined,
-              storageGB: mode === "dedicated" ? baseStorage!.storageGB : sending ? undefined : tier.storageMB / 1024,
-            }, c, locale);
             return (
-              <PricingCard
+              <MailTierCard
                 key={tier.id}
-                name={tier.name}
-                icon={<Icon name={MAIL_PRODUCT_ICONS[mode]} className="size-5" />}
-                popularLabel={tier.popular ? t.billing.pricing.mostPopular : undefined}
-                selected={
-                  target
-                    ? current
-                    : tier.id === requestedPlan && mode === (requestedProduct ?? "mailboxes")
-                }
+                tier={tier}
+                mode={mode}
+                baseStorage={baseStorage}
+                sendingName={mail?.products.sending.name}
+                selected={target ? current : tier.id === requestedPlan && mode === (requestedProduct ?? "mailboxes")}
               >
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="text-2xl font-medium tracking-tight tabular-nums">
-                    {money.format(mailTierPrice(tier, mode, baseStorage) / 100)}
-                  </span>
-                  <span className="text-sm font-medium text-muted-foreground">{c.perMonth}</span>
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {mode === "dedicated" && baseStorage ? (
-                    <>
-                      {money.format(baseStorage.vmMonthlyCents / 100)} VM ·{" "}
-                      {money.format(tier.sendingMonthlyCents / 100)} {mail?.products.sending.name}
-                    </>
-                  ) : (
-                    t.billing.subscription.billedMonthly
-                  )}
-                </p>
-                <p className="mb-4 mt-2 min-h-10 text-sm leading-5 text-muted-foreground">
-                  {tier.description}
-                </p>
                 <Button
                   className="w-full"
                   variant={tier.popular ? "default" : "secondary"}
@@ -320,29 +304,10 @@ function EmailPlanCatalog({
                       : interpolate(c.choosePlan, { plan: tier.name })}
                   {!current && <Icon name="arrow-right" className="size-3.5 rtl:rotate-180" />}
                 </Button>
-                <dl className="mt-5 space-y-2 border-t border-border/60 pt-4 text-sm">
-                  {facts.map(([label, value]) => (
-                    <div key={label} className="flex justify-between gap-3">
-                      <dt className="flex items-start gap-2 text-muted-foreground">
-                        <Icon
-                          name="check"
-                          aria-hidden="true"
-                          className="mt-0.5 size-4 shrink-0 text-foreground"
-                        />
-                        {label}
-                      </dt>
-                      <dd className="tabular-nums">{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <p className="mt-4 flex items-start gap-2 text-sm">
-                  <Icon name="check" aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                  {sending ? c.domainKeys : c.relayIncluded}
-                </p>
-              </PricingCard>
+              </MailTierCard>
             );
           })}
-        </PricingCardGrid>
+        </TierCards>
       )}
       {showReview && reviewing?.checkoutPlan && reviewStorage && mail && (
         <Modal
@@ -459,5 +424,81 @@ function EmailPlanCatalog({
         </Modal>
       )}
     </section>
+  );
+}
+
+function mailCurrency(locale: string) {
+  return new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+export function MailTierCard({ tier, mode, baseStorage, sendingName, selected, children }: {
+  tier: MailPricing["tiers"][number];
+  mode: MailProduct;
+  baseStorage?: MailPricing["dedicatedStorage"][number];
+  sendingName?: string;
+  selected?: boolean;
+  children: ReactNode;
+}) {
+  const { t, locale } = useI18n();
+  const c = t.emails.cloudClient;
+  const sending = mode === "sending";
+  const money = mailCurrency(locale);
+  const facts = mailPlanFacts({
+    recipients: mailTierRecipients(tier, mode), domains: tier.domains,
+    mailboxes: mode === "mailboxes" ? tier.mailboxes : undefined,
+    storageGB: mode === "dedicated" ? baseStorage?.storageGB : sending ? undefined : tier.storageMB / 1024,
+  }, c, locale);
+  return (
+    <PricingCard
+      name={tier.name}
+      icon={<Icon name={MAIL_PRODUCT_ICONS[mode]} className="size-5" />}
+      popularLabel={tier.popular ? t.billing.pricing.mostPopular : undefined}
+      selected={selected}
+    >
+      <div className="flex flex-wrap items-baseline gap-2">
+        <span className="text-2xl font-medium tracking-tight tabular-nums">
+          {money.format(mailTierPrice(tier, mode, baseStorage) / 100)}
+        </span>
+        <span className="text-sm font-medium text-muted-foreground">{c.perMonth}</span>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {mode === "dedicated" && baseStorage ? (
+          <>
+            {money.format(baseStorage.vmMonthlyCents / 100)} VM ·{" "}
+            {money.format(tier.sendingMonthlyCents / 100)} {sendingName}
+          </>
+        ) : (
+          t.billing.subscription.billedMonthly
+        )}
+      </p>
+      <p className="mb-4 mt-2 min-h-10 text-sm leading-5 text-muted-foreground">
+        {tier.description}
+      </p>
+      {children}
+      <dl className="mt-5 space-y-2 border-t border-border/60 pt-4 text-sm">
+        {facts.map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-3">
+            <dt className="flex items-start gap-2 text-muted-foreground">
+              <Icon
+                name="check"
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-foreground"
+              />
+              {label}
+            </dt>
+            <dd className="tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-4 flex items-start gap-2 text-sm">
+        <Icon name="check" aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+        {sending ? c.domainKeys : c.relayIncluded}
+      </p>
+    </PricingCard>
   );
 }

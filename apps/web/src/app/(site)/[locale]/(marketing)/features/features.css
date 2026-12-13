@@ -146,6 +146,29 @@
   font-size: 14px;
   line-height: 1.7;
 }
+/* Questions stay open so readers and crawlers see each answer. */
+.ft-faq {
+  padding-block: 48px;
+  border-top: 1px solid var(--th-divider);
+}
+.ft-faq h2 {
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+.ft-faq h3 {
+  margin-top: 26px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.ft-faq p {
+  max-width: 65ch;
+  margin-top: 6px;
+  color: var(--th-text-body);
+  font-size: 15px;
+  line-height: 1.7;
+}
 .ft-related {
   padding-top: 40px;
   padding-bottom: 48px;

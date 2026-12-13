@@ -73,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "Сервер",
       "loadingServers": "Загрузка серверов…",
+      "loadFailed": "Не удалось загрузить серверы",
       "noServerConnected": "Сервер не подключен",
       "connectServerFirst": "Добавьте сервер прямо сейчас, не покидая эту страницу.",
       "addServer": "Добавить сервер",

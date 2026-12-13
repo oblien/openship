@@ -25,8 +25,11 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { Database } from "../client";
+import type { Database, DatabaseTransaction } from "../client";
 import {
+  actionRun,
+  actionStorageObject,
+  actionWorkflow,
   backupDestination,
   backupPolicy,
   backupRestore,
@@ -35,6 +38,7 @@ import {
   clusterDatabase,
   clusterStorage,
   mailServers,
+  organization,
   project,
   service,
   servers,
@@ -225,6 +229,17 @@ async function persistTransition(
 // ─── Destination repo ────────────────────────────────────────────────────────
 
 export function createBackupDestinationRepo(db: Database) {
+  // Take the organization lock first so concurrent selections (including the
+  // first default) cannot leave multiple defaults for the policy picker.
+  async function clearDefault(tx: DatabaseTransaction, organizationId: string) {
+    await tx.select({ id: organization.id }).from(organization)
+      .where(eq(organization.id, organizationId)).for("update");
+    await tx.update(backupDestination).set({ isDefault: false, updatedAt: new Date() }).where(and(
+      eq(backupDestination.organizationId, organizationId),
+      isNull(backupDestination.deletedAt),
+      eq(backupDestination.isDefault, true),
+    ));
+  }
   const runReferences = (id: string) =>
     and(
       eq(backupRun.destinationId, id),
@@ -263,6 +278,23 @@ export function createBackupDestinationRepo(db: Database) {
       });
     },
 
+    async managedBindings(organizationId: string, credentialId?: string) {
+      return db.select({
+        id: backupDestination.id,
+        name: backupDestination.name,
+        bucket: backupDestination.bucket,
+        region: backupDestination.region,
+        provider: backupDestination.managedProvider,
+        credentialId: backupDestination.managedCredentialId,
+      }).from(backupDestination).where(and(
+        eq(backupDestination.organizationId, organizationId),
+        isNull(backupDestination.deletedAt),
+        credentialId === undefined
+          ? isNotNull(backupDestination.managedCredentialId)
+          : eq(backupDestination.managedCredentialId, credentialId),
+      ));
+    },
+
     /** Org-scoped variant of `findByName`. Uniqueness is per-org now. */
     async findByNameInOrganization(
       organizationId: string,
@@ -287,8 +319,11 @@ export function createBackupDestinationRepo(db: Database) {
     // is per-org now (uq_backup_destination_org_name_active).
 
     async create(data: NewBackupDestination): Promise<BackupDestination> {
-      const [row] = await db.insert(backupDestination).values(data).returning();
-      return row;
+      return db.transaction(async tx => {
+        if (data.isDefault) await clearDefault(tx, data.organizationId);
+        const [row] = await tx.insert(backupDestination).values(data).returning();
+        return row;
+      });
     },
 
     async update(
@@ -296,12 +331,18 @@ export function createBackupDestinationRepo(db: Database) {
       data: Partial<Omit<NewBackupDestination, "id" | "createdAt">>,
     ): Promise<BackupDestination | undefined> {
       return db.transaction(async (tx) => {
-        const [current] = await tx
-          .select()
-          .from(backupDestination)
-          .where(eq(backupDestination.id, id))
-          .for("update");
-        if (!current) return undefined;
+        const active = and(eq(backupDestination.id, id), isNull(backupDestination.deletedAt));
+        if (data.isDefault) {
+          const [target] = await tx.select({ organizationId: backupDestination.organizationId })
+            .from(backupDestination).where(active);
+          if (!target) return undefined;
+          await clearDefault(tx, target.organizationId);
+        }
+        const [current] = await tx.select().from(backupDestination).where(active).for("update");
+        if (!current) {
+          if (data.isDefault) throw new AppError("Destination no longer exists.", 404);
+          return undefined;
+        }
         const moved = (["kind", "endpoint", "region", "bucket", "pathPrefix"] as const).some(
           (key) => data[key] !== undefined && data[key] !== current[key],
         );
@@ -370,15 +411,15 @@ export function createBackupDestinationRepo(db: Database) {
         .where(eq(backupDestination.id, id));
     },
 
-    /** Soft delete. Refuses if any active policy still references it —
-     *  caller catches and surfaces the friendly error. */
+    /** Keep the storage binding available until its last consumer releases it. */
     async softDelete(id: string): Promise<{ ok: true } | { ok: false; reason: string }> {
       return db.transaction(async (tx) => {
-        await tx
-          .select({ id: backupDestination.id })
+        const [destination] = await tx
+          .select({ organizationId: backupDestination.organizationId })
           .from(backupDestination)
           .where(eq(backupDestination.id, id))
           .for("update");
+        if (!destination) return { ok: true };
         if (
           (
             await tx
@@ -431,9 +472,48 @@ export function createBackupDestinationRepo(db: Database) {
           };
         }
 
+        const [workflow] = await tx
+          .select({ id: actionWorkflow.id })
+          .from(actionWorkflow)
+          .where(and(eq(actionWorkflow.storageDestinationId, id), eq(actionWorkflow.enabled, true)))
+          .limit(1);
+        if (workflow)
+          return {
+            ok: false,
+            reason: "An enabled Actions workflow uses this destination. Change its storage or disable the workflow first.",
+          };
+
+        // Dispatched runs keep their original storage even after a workflow edit.
+        const [run] = await tx
+          .select({ id: actionRun.id })
+          .from(actionRun)
+          .where(and(
+            eq(actionRun.organizationId, destination.organizationId),
+            isNull(actionRun.settledAt),
+            sql`${actionRun.configuration}->>'storageDestinationId' = ${id}`,
+          ))
+          .limit(1);
+        if (run)
+          return {
+            ok: false,
+            reason: "An Actions run still uses this destination. Wait for the run and its cleanup to finish.",
+          };
+
+        // Expired objects and failed deletions still need the adapter for cleanup.
+        const [object] = await tx
+          .select({ id: actionStorageObject.id })
+          .from(actionStorageObject)
+          .where(eq(actionStorageObject.destinationId, id))
+          .limit(1);
+        if (object)
+          return {
+            ok: false,
+            reason: "This destination still holds Actions artifacts or caches. Wait for their cleanup to finish.",
+          };
+
         await tx
           .update(backupDestination)
-          .set({ deletedAt: new Date(), updatedAt: new Date() })
+          .set({ deletedAt: new Date(), updatedAt: new Date(), managedProvider: null, managedCredentialId: null })
           .where(eq(backupDestination.id, id));
         return { ok: true };
       });

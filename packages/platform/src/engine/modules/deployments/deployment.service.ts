@@ -6,11 +6,12 @@
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import { findProjectDeployment } from "../../lib/active-deployment";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { existsSync, readFileSync } from "node:fs";
 import { repos, type Deployment } from "@repo/db";
-import { NotFoundError, ForbiddenError, deploymentBelongsToProject, type DeploymentHistoryQuery } from "@repo/core";
+import { envForPhase, type EnvPhases, NotFoundError, ForbiddenError, deploymentBelongsToProject, type DeploymentHistoryQuery } from "@repo/core";
 import type { LogEntry } from "@repo/adapters";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import {
@@ -46,10 +47,12 @@ import * as sessionManager from "./session-manager";
  * these over calling `maskDeploymentEnv` ad-hoc at each controller return so a new
  * endpoint has one obvious thing to call instead of a per-site decision to forget.
  */
-export const presentDeployment = <T extends { meta?: unknown } | null | undefined>(dep: T): T =>
-  maskDeploymentEnv(dep);
+export function presentDeployment<T extends { meta?: unknown; url?: string | null; status?: string | null } | null | undefined>(dep: T): T {
+  const urls = dep?.status === "ready" && managedReleaseUrls(dep);
+  return maskDeploymentEnv(urls && dep ? { ...dep, url: urls.primaryUrl } : dep);
+}
 export const presentDeployments = <T extends { meta?: unknown }>(deps: T[]): T[] =>
-  deps.map((d) => maskDeploymentEnv(d));
+  deps.map(d => presentDeployment(d));
 
 /**
  * GitHub access gate for a deployment-scoped action (rollback, reject).
@@ -242,6 +245,7 @@ async function describeRestoreConsequences(
       composeServices?: Array<{ name?: string }>;
       serviceDeploymentMode?: "services" | "single";
       targetServiceIds?: string[];
+      envPhases?: EnvPhases;
     };
     const liveServiceRows = await repos.service.listByProject(project.id);
 
@@ -266,11 +270,11 @@ async function describeRestoreConsequences(
           ? "replace"
           : "overlay";
 
-    const frozen = decryptEnvMap((target.envVars ?? {}) as Record<string, string>);
+    const frozen = decryptEnvMap(envForPhase((target.envVars ?? {}) as Record<string, string>, snapshot.envPhases, "runtime"));
     const liveRows = await repos.project.listEnvVars(project.id, target.environment);
     const liveProject = decryptEnvMap(
       Object.fromEntries(
-        liveRows.filter((r) => r.serviceId === null).map((r) => [r.key, r.value] as const),
+        liveRows.filter((r) => r.serviceId === null && r.phase !== "build").map((r) => [r.key, r.value] as const),
       ),
     );
     const rowsByService = new Map<string, Record<string, string>>();

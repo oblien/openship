@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Icon } from "@repo/ui/icons";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import type { CredentialProvider } from "@repo/core";
 import type {
   PlatformDiscovery,
   PlatformProject,
@@ -18,8 +17,13 @@ import { platformMigrationApi } from "@/lib/api/platform-migration";
 import { dockerMigrationApi } from "@/lib/api/server-migration";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { AppLogo } from "@/components/AppLogo";
-import { CredentialForm } from "@/components/credentials/CredentialForm";
+import {
+  ImportConnectionPicker,
+  connectionSettings,
+  loadImportConnections,
+} from "./ImportConnectionPicker";
 import { Button } from "@/components/ui/button";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { PlatformImportServices } from "./PlatformImportServices";
 import { PlatformImportReview } from "./PlatformImportReview";
@@ -28,17 +32,19 @@ import { PLATFORM_IMPORT_HELP, type ImportChoice, type ImportStep } from "./plat
 
 type ReadState = "loading" | "ready" | "error" | "idle";
 
-/** All entry points use the same connection form, provider APIs, destination
+/** All entry points use the same connection picker, provider APIs, destination
  * picker and durable migration run. Steps only control the presentation. */
 export function PlatformMigrationWizard({
   provider,
   onBack,
   initialRunId,
+  initialConnectionId,
   initialTargetId,
 }: {
   provider: "railway" | "vercel";
   onBack: () => void;
   initialRunId?: string;
+  initialConnectionId?: string;
   initialTargetId?: string;
 }) {
   const { t } = useI18n();
@@ -51,13 +57,9 @@ export function PlatformMigrationWizard({
   const router = useRouter();
   const help = PLATFORM_IMPORT_HELP[provider];
   const [step, setStep] = useState<ImportStep>("connect");
-  const [catalog, setCatalog] = useState<CredentialProvider>();
   const [connections, setConnections] = useState<Credential[]>([]);
   const [connectionId, setConnectionId] = useState("");
-  const [form, setForm] = useState<"add" | Credential | null>(null);
-  const [credentialBusy, setCredentialBusy] = useState(false);
-  const [connectionActions, setConnectionActions] = useState<HTMLDivElement | null>(null);
-  const [connectionState, setConnectionState] = useState<ReadState>("loading");
+  const [connectionState, setConnectionState] = useState<ReadState | "unavailable">("loading");
   const [connectionRetry, setConnectionRetry] = useState(0);
   const [accessState, setAccessState] = useState<ReadState>("idle");
   const [accessError, setAccessError] = useState("");
@@ -86,7 +88,7 @@ export function PlatformMigrationWizard({
   const alive = useRef(true);
   const working = useRef(false);
   const active = connections.find((connection) => connection.id === connectionId);
-  const busy = !!busyLabel || credentialBusy;
+  const busy = !!busyLabel;
   const reading = connectionState === "loading" || accessState === "loading";
   const stepIndex = steps.findIndex((s) => s.id === step);
   useEffect(() => {
@@ -127,16 +129,15 @@ export function PlatformMigrationWizard({
     let cancelled = false;
     setConnectionState("loading");
     setError("");
-    void Promise.all([credentialsApi.providers(), credentialsApi.list()])
-      .then(([providers, result]) => {
+    void loadImportConnections(provider, initialConnectionId)
+      .then(({ accounts, current, available }) => {
         if (cancelled) return;
-        setCatalog(providers.data.find((p) => p.id === provider));
-        const rows = result.data.filter((row) => row.provider === provider);
-        setConnections(rows);
-        setConnectionId((current) =>
-          rows.some((row) => row.id === current) ? current : rows.length === 1 ? rows[0].id : "",
-        );
-        setForm(rows.length ? null : "add");
+        if (!available) {
+          setConnectionState("unavailable");
+          return;
+        }
+        setConnections(accounts);
+        setConnectionId(current?.id ?? "");
         setConnectionState("ready");
       })
       .catch((cause) => {
@@ -148,7 +149,7 @@ export function PlatformMigrationWizard({
     return () => {
       cancelled = true;
     };
-  }, [provider, initialRunId, connectionRetry]);
+  }, [provider, initialRunId, initialConnectionId, connectionRetry]);
 
   useEffect(() => {
     if (!connectionId || initialRunId) return;
@@ -476,91 +477,36 @@ export function PlatformMigrationWizard({
       ) : (
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <section className="space-y-6 rounded-2xl bg-card p-5 sm:p-6">
-            <div>
-              <h3 className="font-semibold">
-                {form
-                  ? interpolate(copy.connectNamed, { name: help.name })
-                  : copy.selectSourceProject}
-              </h3>
-              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                {form ? copy.saveConnection : copy.chooseConnectionHint}
-              </p>
-            </div>
+            {connections.length > 0 && (
+              <div>
+                <h3 className="font-semibold">{copy.selectSourceProject}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                  {copy.chooseConnectionHint}
+                </p>
+              </div>
+            )}
             {connectionState === "loading" ? (
               <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Icon name="spinner" className="size-4 animate-spin" />
                 {copy.loadingConnections}
               </p>
-            ) : form && catalog ? (
-              <CredentialForm
-                key={typeof form === "string" ? "new" : form.id}
-                provider={catalog}
-                existing={typeof form === "string" ? undefined : form}
-                initialName={interpolate(copy.connectionName, { name: help.name })}
-                submitLabel={typeof form === "string" ? copy.testConnect : copy.testSave}
-                onBusyChange={setCredentialBusy}
-                actionsContainer={connectionActions}
-                onCancel={() => setForm(null)}
-                onSaved={(row) => {
-                  setConnections((current) => [
-                    ...current.filter((connection) => connection.id !== row.id),
-                    row,
-                  ]);
-                  if (row.id === connectionId) setAccessRetry((value) => value + 1);
-                  else {
-                    setConnectionId(row.id);
+            ) : connectionState === "ready" ? (
+              <>
+                <ImportConnectionPicker
+                  id="import-connection"
+                  provider={provider}
+                  connections={connections}
+                  value={connectionId}
+                  disabled={busy}
+                  onChange={(value) => {
+                    if (value === connectionId) return;
+                    setConnectionId(value);
                     setProjects([]);
                     setProjectId("");
                     setEnvironmentId("");
-                  }
-                  changeSource();
-                  setForm(null);
-                }}
-              />
-            ) : (
-              <>
-                <div>
-                  <div className="mb-2 flex items-center justify-between gap-3">
-                    <label className="text-xs font-medium" htmlFor="import-connection">
-                      {copy.connection}
-                    </label>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy || !catalog}
-                      onClick={() => setForm("add")}
-                    >
-                      <Icon name="plus" className="size-3.5" />
-                      {copy.addConnection}
-                    </Button>
-                  </div>
-                  <CustomSelect
-                    id="import-connection"
-                    variant="filled"
-                    triggerClassName="bg-muted/60 hover:bg-muted"
-                    value={connectionId}
-                    disabled={busy}
-                    placeholder={copy.chooseConnection}
-                    options={connections.map((row) => ({
-                      value: row.id,
-                      label: row.name,
-                      description:
-                        row.status === "active"
-                          ? row.publicFields?.authorization === "oauth"
-                            ? copy.connectedAccount
-                            : copy.apiToken
-                          : copy.needsAttention,
-                      icon: <AppLogo slug={provider} className="size-4" />,
-                    }))}
-                    onChange={(value) => {
-                      setConnectionId(value);
-                      setProjects([]);
-                      setProjectId("");
-                      setEnvironmentId("");
-                      changeSource();
-                    }}
-                  />
-                </div>
+                    changeSource();
+                  }}
+                />
                 {connectionId && (
                   <div
                     className={`rounded-xl p-4 ${accessState === "error" ? "bg-warning-bg" : "bg-card"}`}
@@ -604,10 +550,7 @@ export function PlatformMigrationWizard({
                           variant="ghost"
                           size="sm"
                           disabled={busy || reading}
-                          onClick={() => {
-                            if (active.publicFields?.authorization === "oauth") setForm("add");
-                            else setForm(active);
-                          }}
+                          onClick={() => router.push(connectionSettings(provider, active))}
                         >
                           {active.publicFields?.authorization === "oauth"
                             ? copy.connectAnother
@@ -675,8 +618,8 @@ export function PlatformMigrationWizard({
                   <p className="text-sm leading-relaxed text-muted-foreground">{copy.noProjects}</p>
                 )}
               </>
-            )}
-            {connectionState === "ready" && !catalog && (
+            ) : null}
+            {connectionState === "unavailable" && (
               <p role="alert" className="text-sm text-warning">
                 {interpolate(copy.providerUnavailable, { name: help.name })}
               </p>
@@ -684,56 +627,48 @@ export function PlatformMigrationWizard({
           </section>
           <aside className="space-y-5 rounded-2xl bg-card p-5 lg:sticky lg:top-6">
             {header}
-            {connectionState === "ready" &&
-              catalog &&
-              (form ? (
-                <div ref={setConnectionActions} />
-              ) : (
-                <div className="space-y-2">
-                  <Button
-                    className="w-full"
-                    disabled={
-                      busy || reading || accessState !== "ready" || !projectId || !environmentId
-                    }
-                    onClick={() => void discover()}
-                  >
-                    {busy && !reading ? (
-                      <Icon name="spinner" className="size-4 animate-spin" />
-                    ) : (
-                      <Icon name="arrow-right" className="size-4" />
-                    )}
-                    {copy.chooseServices}
-                  </Button>
-                  {connectionId && (
-                    <Button
-                      variant="secondary"
-                      className="w-full"
-                      disabled={busy || reading}
-                      onClick={() => void testConnection()}
-                    >
-                      <Icon
-                        name={busy && reading ? "spinner" : "refresh"}
-                        className={busy && reading ? "size-4 animate-spin" : "size-4"}
-                      />
-                      {busy && reading ? busyLabel : copy.testConnection}
-                    </Button>
+            {connectionState === "ready" && connections.length > 0 && (
+              <div className="space-y-2">
+                <Button
+                  className="w-full"
+                  disabled={
+                    busy || reading || accessState !== "ready" || !projectId || !environmentId
+                  }
+                  onClick={() => void discover()}
+                >
+                  {busy && !reading ? (
+                    <Icon name="spinner" className="size-4 animate-spin" />
+                  ) : (
+                    <Icon name="arrow-right" className="size-4" />
                   )}
-                </div>
-              ))}
+                  {copy.chooseServices}
+                </Button>
+                {connectionId && (
+                  <Button
+                    variant="secondary"
+                    className="w-full"
+                    disabled={busy || reading}
+                    onClick={() => void testConnection()}
+                  >
+                    <Icon
+                      name={busy && reading ? "spinner" : "refresh"}
+                      className={busy && reading ? "size-4 animate-spin" : "size-4"}
+                    />
+                    {busy && reading ? busyLabel : copy.testConnection}
+                  </Button>
+                )}
+              </div>
+            )}
             <Button asChild variant="secondary" size="sm" className="w-full justify-between">
               <a href={help.tokenUrl} target="_blank" rel="noopener noreferrer">
                 {copy.createToken}
                 <Icon name="external-link" className="size-3.5" />
               </a>
             </Button>
-            <details className="group">
-              <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <details>
+              <DisclosureSummary className="text-xs font-medium text-muted-foreground">
                 {copy.importDetails}
-                <Icon
-                  name="chevron-down"
-                  className="size-3.5 transition-transform group-open:rotate-180"
-                />
-              </summary>
+              </DisclosureSummary>
               <div className="mt-4 space-y-4">
                 <div>
                   <h3 className="text-xs font-medium">{copy.connectionAccess}</h3>

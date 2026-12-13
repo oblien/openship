@@ -77,6 +77,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@repo/db", () => ({
   withAdvisoryLock: async (_key: string, fn: () => Promise<unknown>) => fn(),
   repos: {
+    computeDestination: { boundServers: async () => [], forServer: async () => null },
     ingress: { byServer: h.ingress },
     serverCluster: { membership: h.clusterMembership },
     server: {
@@ -238,6 +239,13 @@ describe("GET /servers/:id/deletion-preview", () => {
     expect(p.alsoRemoved).toEqual({ mailConfigured: true, tunnels: 2, githubRegistration: true });
     // Filtered to THIS server: an org-wide count would over-warn.
     expect(p.alsoUnbound).toEqual({ backupDestinations: 1 });
+  });
+
+  it("distinguishes a confirmed connection failure from a failed diagnostic", async () => {
+    h.reachable.mockResolvedValueOnce({ reachable: false });
+    const { c, sent } = context("srv1");
+    await serverDeletionPreview(c);
+    expect(sent.body).toMatchObject({ preview: { reachable: false } });
   });
 
   it("answers with reachable=null when the box can't be diagnosed, never a 500", async () => {

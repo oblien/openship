@@ -215,6 +215,23 @@ describe("projectActionHref — every action badge has an owner", () => {
   });
 });
 
+describe("linked project cards", () => {
+  it("shows the observed hostname without treating an import as an undeployed draft", () => {
+    const link: { id: string; providerImport: import("@repo/core").ProviderImport } = {
+      id: "prj",
+      providerImport: {
+        id: "worker", name: "shop", kind: "worker", provider: "cloudflare",
+        status: "Published", credentialId: "cf", identity: "linked", syncedAt: "2026-01-01",
+        domains: ["shop.example.com"], variables: [], releases: [], components: [], warnings: [],
+        consoleUrl: "https://dash.cloudflare.com",
+      },
+    };
+    expect(getProjectStatus(link)).toBe("linked");
+    expect(projectDisplayDomain(link)).toBe("shop.example.com");
+    expect(projectStatusHref(link)).toBeNull();
+  });
+});
+
 describe("projectDisplayDomain — only a persisted route", () => {
   it("returns nothing when the project has no route", () => {
     // Was `<slug>.<baseDomain>`: the Apps list advertised "convex.opsh.io" for a

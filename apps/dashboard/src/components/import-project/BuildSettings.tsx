@@ -11,7 +11,7 @@ import { Toggle } from "@/components/project-settings/ServerSideSwitch";
 import { useOptionalDeployment } from "@/context/DeploymentContext";
 import { usePlatform } from "@/context/PlatformContext";
 import { getPublicEndpointHosts, getRecommendedSingleAppBuildImage, workloadOf, type PublicEndpoint } from "@/context/deployment/types";
-import { getRuntimeVersionPolicy, supportsBuildImageOverride, supportsRuntimeImageOverride, supportsRuntimeInstallCommand, runtimeProjectUpdate, runtimeNeedsInstall, getRuntimeImage, STACKS, type StackId, type WorkloadType } from "@repo/core";
+import { isProviderManagedRelease, managedHostingKind, getRuntimeVersionPolicy, supportsBuildImageOverride, supportsRuntimeImageOverride, supportsRuntimeInstallCommand, runtimeProjectUpdate, runtimeNeedsInstall, getRuntimeImage, STACKS, type StackId, type WorkloadType } from "@repo/core";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { CommandEnvironmentNotice } from "./CommandEnvironmentNotice";
@@ -66,6 +66,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   const { t } = useI18n();
   const bs = t.importProject.buildSettings;
   const runtimePolicy = getRuntimeVersionPolicy(config?.framework);
+  const managedHosting = isProviderManagedRelease(config ?? {});
 
   const fieldPrefix = useId();
 
@@ -76,7 +77,8 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
   const buildData = mode === 'advanced' ? externalBuildData : config?.options;
-  const needsBuild = config?.framework !== "node" && config?.framework !== "static";
+  const needsBuild = managedHosting || (config?.framework !== "node" && config?.framework !== "static");
+  const workerBundle = config?.cloudflareRelease?.kind === "node";
 
   const hasBuild = buildData?.hasBuild !== false;
   const hasServer = !!buildData?.hasServer;
@@ -84,6 +86,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   // no port and gets no route, so it needs the Start command yet none of the
   // port/endpoint UI. Selecting it syncs the legacy hasServer boolean (web only).
   const workload = workloadOf(buildData ?? {});
+  const fixedWorkload = managedHosting && (surface === "settings" || !!config?.projectId);
   const setWorkload = (w: WorkloadType) =>
     updateOptions?.({ workloadType: w, hasServer: w === "web" });
   const workloadOptions: { value: WorkloadType; label: string }[] = [
@@ -94,7 +97,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   // Only a host the config actually names. The old fallback labelled the port
   // field "Port for <projectName>.<baseDomain>" for a config with no chosen
   // route at all — a hostname nobody created.
-  const servingEndpoints: PublicEndpoint[] = (config?.publicEndpoints ?? []).filter(
+  const servingEndpoints: PublicEndpoint[] = managedHosting ? [] : (config?.publicEndpoints ?? []).filter(
     (endpoint: PublicEndpoint) => !endpoint.redirectTo,
   );
   const primaryEndpointHost = getPublicEndpointHosts(servingEndpoints, baseDomain)[0] ?? "";
@@ -132,6 +135,8 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
         type: 'text' as const,
         icon: <UiIcon name="terminal" className="size-4" />
       },
+    ] : []),
+    ...(needsBuild && !workerBundle ? [
       {
         key: 'outputDirectory',
         label: bs.outputDirectoryLabel,
@@ -169,7 +174,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
       optional: true,
       icon: <UiIcon name="folder-out" className="size-4" />
     },
-    ...(needsBuild ? [
+    ...(needsBuild && !managedHosting ? [
       {
         key: 'productionPaths',
         label: bs.productionPathsLabel,
@@ -486,7 +491,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   // web → start command + port; worker → start command only (no port); static → none.
   const visibleStartFields =
     workload === "web"
-      ? startFields
+      ? (workerBundle && config?.framework === "nextjs" ? [] : startFields)
       : workload === "worker"
         ? startFields.filter((f) => f.key !== "productionPort")
         : [];
@@ -668,14 +673,19 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
                 <div
                   role="group"
                   aria-label={bs.start}
-                  className={`grid ${allowWorker ? "grid-cols-3" : "grid-cols-2"} gap-1`}
+                  className="grid grid-flow-col auto-cols-fr gap-1"
                 >
                   {workloadOptions
-                    .filter((opt) => allowWorker || opt.value !== "worker")
+                    .filter((opt) => {
+                      if (!managedHosting) return allowWorker || opt.value !== "worker";
+                      if (fixedWorkload) return opt.value === workload;
+                      return !!managedHostingKind(config.framework, opt.value);
+                    })
                     .map((opt) => (
                       <button
                         key={opt.value}
                         type="button"
+                        disabled={fixedWorkload}
                         onClick={() => setWorkload(opt.value)}
                         aria-pressed={workload === opt.value}
                         className={`px-2 py-1.5 text-sm font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
@@ -695,7 +705,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
               </div>
             </div>
 
-            {renderRuntimeSettings()}
+            {!managedHosting && renderRuntimeSettings()}
 
             {/* ── Advanced (collapsible) ──────────────────── */}
             {advancedFields.length > 0 && (
@@ -805,8 +815,8 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
 
   // Advanced mode
   const allVisibleFields = [...visibleBuildFields, ...visibleStartFields, ...generalFields,
-    ...(buildImageSupported ? [buildImageField] : []),
-    ...(runtimeImageSupported || hasRuntimeOverrides ? [runtimeImageField] : []),
+    ...(!managedHosting && buildImageSupported ? [buildImageField] : []),
+    ...(!managedHosting && (runtimeImageSupported || hasRuntimeOverrides) ? [runtimeImageField] : []),
   ];
   return (
     <div className="bg-card rounded-2xl p-5">

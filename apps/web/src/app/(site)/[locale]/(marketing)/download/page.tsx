@@ -158,7 +158,7 @@ export default function DownloadPage() {
             </Link>
           </section>
 
-          <section id="cli" className="dl-cli" aria-labelledby="cli-title">
+          <section className="dl-cli" aria-labelledby="cli-title">
             <div className="dl-cli-copy">
               <FeatureIllustration name="api-sdk" className="marketing-illustration" />
               <h2 id="cli-title">{copy("One command.")} <span>{copy("Any shell, any OS.")}</span></h2>
@@ -167,7 +167,7 @@ export default function DownloadPage() {
                 {copy("Full CLI reference")} <ArrowRight size={16} aria-hidden="true" />
               </Link>
             </div>
-            <div className="dl-cli-install">
+            <div id="cli" className="dl-cli-install">
               <InstallTabs
                 includePackageManagers
                 labels={{

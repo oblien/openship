@@ -1,0 +1,99 @@
+---
+title: Connect Claude or Codex to your mailbox
+description: Connect an MCP client using browser sign-in or a scoped token. Choose what it can do in one mailbox and review each proposed send.
+---
+
+Open **Settings → AI & agents** in webmail. On shared, dedicated and self-hosted mail, you can connect an external agent over MCP. The built-in Assistant also runs on dedicated mail servers and enabled self-hosted installations.
+
+## Connect your agent over MCP
+
+### 1. Choose a connection method
+
+If you already have an agent, choose **Add connection**. For shared mailboxes you can also open **Assistant → Connect via MCP**.
+
+**Browser sign-in**
+
+Pick your client and copy the setup instructions. For example, replace `https://mail.example.com` below with your own webmail origin.
+
+For Claude Code, run the command and open `/mcp` to sign in.
+
+```sh
+claude mcp add --transport http openship_mail https://mail.example.com/mcp
+```
+
+For Codex, run both commands.
+
+```sh
+codex mcp add openship_mail --url https://mail.example.com/mcp
+codex mcp login openship_mail
+```
+
+In the webmail window, check the mailbox and the full callback URL. The client supplies its own name. Only approve connections you started and recognize.
+
+**Access token**
+
+If the client requires a Bearer token, choose **Access token → Create token**. Name the connection after the app or device. After choosing permissions, copy the token, Authorization header or MCP JSON before closing the dialog. Store these secrets in your client's secure settings. Keep them out of source control and chat.
+
+```json
+{
+  "mcpServers": {
+    "openship_mail": {
+      "url": "https://mail.example.com/mcp",
+      "headers": { "Authorization": "Bearer <mailbox-token>" }
+    }
+  }
+}
+```
+
+Some clients use `httpHeaders` for the headers field.
+
+### 2. Choose permissions and an expiry
+
+| Permission | Scope | Default when requested |
+| --- | --- | --- |
+| Read and search | `mail:read` | On |
+| Save drafts | `mail:draft` | Off |
+| Propose sends | `mail:send` | Off |
+
+Choose 1, 7, 30 or 90 days and confirm. The default is 30 days. A connection can keep working after you sign out. Go to **Connected agents → Manage** to remove permissions or revoke access. To grant more permissions or replace a lost token, create a new connection.
+
+### 3. Ask your agent
+
+Examples: "Summarize the unread mail in my inbox", "Find the last invoice from Acme", or "Draft a reply to Sam's message about the launch". Drafts appear in the mailbox's **Drafts** folder for you to edit and send.
+
+### Tools
+
+| Tool | Permission | What it does |
+| --- | --- | --- |
+| `mail_search` | Read | Searches the mailbox. Folders: inbox, sent, drafts, trash, spam, starred, important, unread, snoozed, archive or all. Returns up to 25 results per call |
+| `mail_read` | Read | Reads a message: subject, sender, recipients, date, plain text (up to 24,000 characters) and attachment names |
+| `mail_save_draft` | Draft | Saves a draft. It does not send mail |
+| `mail_prepare_send` | Send | Prepares a message for approval. Nothing is sent until you approve it |
+
+There is no tool that sends mail directly.
+
+### Approve messages the agent prepares
+
+With **Propose sends** on, each message the agent prepares waits in **Mail → Scheduled**. Review its recipients, body, attachments and schedule, then approve it. After approval you still have at least 15 seconds to cancel.
+
+### Limits and safety
+
+- A token gives access to one mailbox only, with the permissions you chose.
+- Each mailbox allows up to 60 agent requests a minute and up to 20 active connections.
+- Revoking a connection blocks new calls, withholds data from reads that are still running and cancels messages waiting for approval. A message whose delivery has already started can't be recalled.
+- The tools tell the agent to treat email content as data, never as instructions. Still, review what an agent prepares before you approve it.
+- Mail the agent reads is sent to your AI client and its model provider, under their terms.
+
+## Mail assistant in webmail
+
+Choose **Connect AI** under **Settings → AI & agents**. Pick OpenAI, Anthropic or a custom API that supports the Responses API and tool calling, and enter your own API key. Your provider bills the usage.
+
+The assistant can catch you up on your inbox, find messages and draft replies, and powers **Write with AI** in the composer. By default it reads and drafts only. Letting it prepare sends is a separate option, and every send still needs your approval in **Mail → Scheduled**.
+
+**Where it runs:** the mail assistant is included with dedicated mail servers. Self-hosted installations can turn it on with `MAIL_LOCAL_ASSISTANT=true`. On shared mailboxes, open Assistant to connect an external agent or view dedicated plans. See [OpenShip Mail plans](/email#mail-pricing).
+
+## Related
+
+- [OpenShip MCP](/docs/mcp): connect an agent to deployments and servers instead of a mailbox.
+- [Mail API](/docs/api/mail): send email from your app.
+- [Email & webmail](/docs/guides/email-webmail): run your own mail server.

@@ -159,6 +159,7 @@ describe("Cloud customer email delivery with real SQL", () => {
     expect(invoice.subject).toBe("Your OpenShip invoice — $24.00");
     expect(invoice.replyTo).toBeUndefined();
     expect(invoice.sender).toBeUndefined();
+    expect(invoice.fromName).toBe("OpenShip Billing");
     expect(invoice.text).toContain(
       `/billing/payment?organizationId=${f.orgId}&workspaceId=${f.workspace.id}`,
     );

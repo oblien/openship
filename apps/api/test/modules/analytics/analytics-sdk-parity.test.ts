@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import { CloudFormationClient } from "@aws-sdk/client-cloudformation";
+import { CloudWatchClient } from "@aws-sdk/client-cloudwatch";
+import { seedDeployment, seedProject, setActive } from "../../helpers/seed";
+import { writeCredentialSecrets } from "@repo/platform/engine/modules/credentials/credential.service";
 import { seedOwner, seedServer, installFakeRunner, db, schema, repos, type SeededOwner } from "../jobs/_harness";
 import { eq } from "@repo/db";
 import { createShip } from "@repo/sdk/native";
@@ -50,6 +54,58 @@ async function project(owner: SeededOwner, name: string) {
 }
 
 describe("analytics and issues shared SDK/HTTP operations", () => {
+  it("reads Lambda traffic once per distribution when Cloudflare manages the primary hostname", async () => {
+    const owner = await seedOwner(), c = await clients(owner);
+    const awsRelease = { kind: "node" as const, credentialId: "aws-" + owner.orgId, region: "eu-west-1" };
+    const dnsCredentialId = "dns-" + owner.orgId;
+    await db.insert(schema.credential).values([
+      {
+        id: awsRelease.credentialId, organizationId: owner.orgId, provider: "aws-compute", name: "Hosting", status: "active",
+        publicFields: { roleArn: "arn:aws:iam::123456789012:role/test" }, secretsEnc: writeCredentialSecrets({}),
+      },
+      {
+        id: dnsCredentialId, organizationId: owner.orgId, provider: "cloudflare", name: "DNS", status: "active",
+        secretsEnc: writeCredentialSecrets({ apiToken: "test-only" }),
+      },
+    ]);
+    const p = await seedProject(owner.orgId, { awsRelease });
+    const domain = "site.example.org", edge = "assigned.cloudfront.net";
+    const dep = await seedDeployment(p, { url: "https://" + domain, meta: {
+      deployTarget: "aws", awsRelease, hostingDomains: [{ hostname: domain, dnsCredentialId }],
+      awsPublication: { url: "https://" + edge, primaryHostname: domain },
+    } });
+    await setActive(p.id, dep.id);
+    expect(await repos.domain.listByProject(p.id)).toEqual([]);
+
+    const stack = vi.spyOn(CloudFormationClient.prototype, "send").mockResolvedValue({ Stacks: [{
+      StackId: "site-stack", Tags: [{ Key: "openship:project", Value: p.id }],
+      Outputs: [{ OutputKey: "Domain", OutputValue: edge }, { OutputKey: "DistributionId", OutputValue: "EDIST" }],
+    }] });
+    const from = "2026-01-09T08:30:00.000Z", to = "2026-01-09T09:30:00.000Z";
+    const series = (Id: string, Values: number[]) => ({
+      Id, StatusCode: "Complete", Timestamps: [new Date(from), new Date("2026-01-09T09:00:00Z")], Values,
+    });
+    const metrics = vi.spyOn(CloudWatchClient.prototype, "send").mockResolvedValue({ MetricDataResults: [
+      series("requests", [11, 3]), series("upload", [8, 5]), series("download", [200, 70]),
+    ] });
+    try {
+      const result = await c.remote.analytics.overview(p.id, { from, to });
+      expect(result.summary).toMatchObject({
+        totalRequests: 14, bandwidthIn: 13, bandwidthOut: 270,
+        uniqueVisitors: null, pageRequests: null, avgResponseTimeMs: null,
+      });
+      expect(result.periods).toMatchObject([
+        { from, requests: 11, bandwidthOut: 200 }, { to, requests: 3, bandwidthOut: 70 },
+      ]);
+      expect(await c.native.analytics.overview(p.id, { from, to, domain })).toEqual(result);
+      expect(metrics).toHaveBeenCalledTimes(2);
+      expect(stack).toHaveBeenCalledTimes(2);
+    } finally {
+      stack.mockRestore();
+      metrics.mockRestore();
+    }
+  });
+
   it("retains stored statistics, canonical results and one audit per collection change", async () => {
     const owner = await seedOwner(), p = await project(owner, "stats"), c = await clients(owner);
     await repos.deployment.create({ projectId: p.id, organizationId: owner.orgId, branch: "main", status: "ready" });

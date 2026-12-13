@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   firstProjectEnvironment,
   projectEnvironmentHref,
+  projectEnvironmentSlug,
   projectEnvironmentIds,
   reconcileCreatedProjectEnvironment,
   removeProjectEnvironment,
@@ -94,4 +95,13 @@ describe("project environment mutation state", () => {
       [production, canonicalPreview, development],
     ]);
   });
+});
+
+it("round trips nested project links without borrowing another environment's selection", () => {
+  const href = projectEnvironmentHref("project", "services", "web/api", "logs");
+  expect(href).toBe("/projects/project/services/web%2Fapi/logs");
+  expect(projectEnvironmentSlug("project", href)).toEqual(["services", "web/api", "logs"]);
+  expect(projectEnvironmentSlug("proj", href)).toBeUndefined();
+  expect(projectEnvironmentSlug("project", "/projects/project")).toEqual([]);
+  expect(projectEnvironmentSlug("project", "/projects/project/%zz")).toEqual([]);
 });

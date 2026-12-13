@@ -17,6 +17,7 @@ import { serviceCanStartWithoutBuild, type Service, type ServiceInput } from "@/
 import { TopologyResourceIcon, TopologyStatus } from "./TopologyCanvas";
 import { TopologyScaling } from "./TopologyScaling";
 import { RuntimeRoleReplicas } from "@/components/services/RuntimeRoles";
+import { deliveryPresentation } from "./model";
 import type {
   ProjectTopologyGraph,
   TopologyProject,
@@ -249,7 +250,9 @@ export function TopologyInspector({
               <Detail
                 label="Connection type"
                 value={
-                  relation.scope === "roles"
+                  relation.scope === "delivery" && relation.kind !== "route"
+                    ? relation.kind === "sequence" ? "Scheduled task" : "Service connection"
+                    : relation.scope === "roles"
                     ? relation.label
                     : relation.kind === "binding"
                       ? "Environment binding"
@@ -278,7 +281,7 @@ export function TopologyInspector({
                 <Detail label="Scope" value="Only the selected service" />
               )}
             </dl>
-            {relation.scope === "roles" ? null : relation.scope === "instances" ? (
+            {relation.scope === "roles" || relation.scope === "delivery" ? null : relation.scope === "instances" ? (
               <p className="text-xs leading-relaxed text-muted-foreground">
                 This connection follows instance health. Change the instance count from the
                 application's Scale tab.
@@ -325,6 +328,15 @@ export function TopologyInspector({
         )}
         {resource && (!editable || tab === "overview") && (
           <div className="space-y-5">
+            {resource.kind === "delivery" && (
+              <dl className="rounded-xl bg-muted/25 p-3">
+                <Detail
+                  label={deliveryPresentation[resource.deliveryService ?? "origin"].detail}
+                  value={resource.description}
+                  copyable
+                />
+              </dl>
+            )}
             {service && !resource.pending && (
               <div className="grid grid-cols-2 gap-2">
                 {resource.container?.containerId &&
@@ -451,7 +463,7 @@ export function TopologyInspector({
                 Open owning project
               </Button>
             )}
-            {resource.kind === "edge" && (
+            {(resource.kind === "edge" || (resource.kind === "delivery" && resource.tone === "edge")) && (
               <Button
                 className="w-full"
                 variant="outline"
@@ -491,7 +503,7 @@ export function TopologyInspector({
                 ))}
               </section>
             )}
-            <details className="rounded-xl bg-muted/25 p-3">
+            {!resource.deliveryService && <details className="rounded-xl bg-muted/25 p-3">
               <DisclosureSummary className="text-sm font-medium">Runtime details</DisclosureSummary>
               <div className="pt-4">
                 <dl className="grid grid-cols-1 gap-4">
@@ -532,7 +544,7 @@ export function TopologyInspector({
                   <Detail label="Managed by" value={resource.ownerName} />
                 </dl>
               </div>
-            </details>
+            </details>}
           </div>
         )}
         {resource && editable && tab === "configuration" && (

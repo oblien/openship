@@ -14,7 +14,7 @@ import { getOblienClient } from "../../lib/oblien-client";
 import { createProvisionLock } from "../../lib/provision-lock";
 import type { MailSendRequest, ManagedTestEmailRequest, ManagedMailReceipt, SendingIdentityKind } from "@repo/contracts/managed-mail";
 
-const sendingLock = (org: string) => createProvisionLock("managed-mail:sending:" + org);
+export const sendingLock = (org: string) => createProvisionLock("managed-mail:sending:" + org);
 
 export async function reconcileSending(org: string) {
   return sendingLock(org).run(async () => {
@@ -103,7 +103,7 @@ async function enablePlanAccounting(org: string, namespace: string) {
   const account = await repos.managedMail.account(org);
   if (account?.sendingBaseline) return;
   if (account?.sendingEnabled && (await listSendingKeys(namespace)).data.length)
-    throw new AppError("Switch existing direct sending keys to the OpenShip API relay and revoke the old keys before enabling another mail plan.", 409);
+    throw new AppError("Switch to the OpenShip API relay, then revoke existing direct sending keys and mailbox SMTP passwords in Sending before enabling another mail plan.", 409);
   const sendingBaseline = await captureSendingBaseline(org, namespace, !!account?.sendingEnabled);
   await repos.managedMail.updateAccount(org, { sendingBaseline });
 }
@@ -250,7 +250,7 @@ export async function prepareSendingDomain(owner: SendingOwner, domain: string) 
       const assigned = new Map(bindings.map(row => [row.domain, row.serviceId]));
       const names = new Set(all.filter(item => (assigned.get(item.domain) ?? null) === (owner.serviceId ?? null)).map(item => item.domain));
       for (const row of bindings) if (!row.released && !row.providerId && row.serviceId === (owner.serviceId ?? null)) names.add(row.domain);
-      if (names.size >= limit) throw new AppError("This plan has reached its sending domain limit.", 409);
+      if (names.size >= limit) throw new AppError("This plan has reached its sending domain limit.", 409, "MAIL_SENDING_DOMAIN_LIMIT");
     }
     // Persist ownership before the provider call so even a lost response cannot leak a domain.
     await repos.managedMail.reserveSender({ organizationId: owner.org, serviceId: owner.serviceId, domain });
@@ -326,7 +326,7 @@ export async function linkedSmtpKey(owner: SendingOwner, domainId: string, insta
 async function customerProviderKeys(owner: SendingOwner, assignments: Map<string | null, string | null>) {
   const { data } = await listSendingKeys(owner.namespace);
   return data.filter(key => key.domainId
-    ? key.name.startsWith("Openship Mail · ") && (assignments.get(key.domainId) ?? null) === (owner.serviceId ?? null)
+    ? !key.sender && key.name.startsWith("Openship Mail · ") && (assignments.get(key.domainId) ?? null) === (owner.serviceId ?? null)
     : !owner.serviceId && /^OpenShip SMTP · [a-f0-9]{64}$/.test(key.name));
 }
 

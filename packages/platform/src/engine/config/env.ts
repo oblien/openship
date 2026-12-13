@@ -10,6 +10,7 @@ import {
   cloudRuntimeTarget,
   cloudRuntimeTargetId,
   dashboardRuntimeOrigins,
+  AWS_IAM_ROLE_ARN,
   LOCAL_WEB_URL,
 } from "@repo/core";
 
@@ -285,6 +286,15 @@ const envSchema = z.object({
   /** Login button label. Defaults to "SSO" when the provider is registered. */
   OIDC_DISPLAY_NAME: z.string().optional(),
 
+  /**
+   * X (Twitter) OAuth 2.0 app for the X notification channel. The client id is
+   * required to offer "Connect X"; the secret is only set for a confidential
+   * client (X "Web App" type) and is sent as HTTP Basic on token requests. The
+   * app's callback URL must be `<API public URL>/api/notifications/x/callback`.
+   */
+  X_CLIENT_ID: z.string().optional(),
+  X_CLIENT_SECRET: z.string().optional(),
+
   /* ---------- GitHub Auth Strategy ---------- */
   /**
    * Controls how the API authenticates with GitHub:
@@ -366,6 +376,9 @@ const envSchema = z.object({
    * SSL is NOT auto-provisioned for these - only for custom domains.
    */
   HOST_DOMAIN: z.string().optional(),
+
+  /** Public controller IAM role shown in the cross-account setup instructions. */
+  OPENSHIP_AWS_PROVISIONER_ROLE_ARN: z.string().trim().regex(AWS_IAM_ROLE_ARN).optional(),
 
   /* ---------- Oblien Cloud ---------- */
   OPENSHIP_MAIL_DEDICATED_FLEET: z.string().optional(),
@@ -630,12 +643,12 @@ export const REDIS_REQUIRED =
       ? false
       : env.CLOUD_MODE;
 
-// Safety guard — never boot on a deployable target with the placeholder
-// auth secret. `local` is allowed because that's pure-dev / desktop.
-// The secret is a real secret in every saas-shaped deployment.
+// A local target can still be a production self-host or run the cloud API.
+// Only local development and isolated tests may use the example key.
 if (
-  runtimeTargetId !== "local" &&
-  env.BETTER_AUTH_SECRET === DEFAULT_BETTER_AUTH_SECRET
+  !env.BETTER_AUTH_SECRET.trim() ||
+  ((runtimeTargetId !== "local" || env.CLOUD_MODE || env.NODE_ENV === "production") &&
+    env.BETTER_AUTH_SECRET.trim() === DEFAULT_BETTER_AUTH_SECRET)
 ) {
   throw new Error(
     `BETTER_AUTH_SECRET must be set to a secure value when OPENSHIP_TARGET="${runtimeTargetId}".`,

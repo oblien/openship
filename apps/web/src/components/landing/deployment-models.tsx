@@ -3,6 +3,7 @@ import { getLocale } from "next-intl/server";
 
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
+import { SELF_HOST_CTA_HREF } from "@/lib/self-host-link";
 import { ArrowRight } from "lucide-react";
 import { cloudFrom, getCloudPricing, UI } from "@/lib/pricing";
 import { cloudSlaPlanSummary } from "@/lib/cloud-service";
@@ -44,7 +45,7 @@ function models(from: string | null, copy: Copy) {
       price: copy("Free & open-source"),
       priceNote: copy("Apache-2.0 — self-host today, no billing"),
       cta: copy("Start self-hosting"),
-      href: "/docs/getting-started/quickstart",
+      href: SELF_HOST_CTA_HREF,
       feature: true,
     },
     {

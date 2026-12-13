@@ -1,5 +1,7 @@
 "use client";
 
+import { RegionSelect } from "@/components/ui/RegionSelect";
+import { AWS_REGIONS } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
@@ -396,7 +398,9 @@ function ObjectStorageCard(): React.JSX.Element {
                   mono
                 />
               ) : null}
-              <Field label={s.regionLabel} value={region} onChange={setRegion} mono />
+              {provider === "aws" ? (
+                  <RegionSelect regions={AWS_REGIONS} value={region} onChange={setRegion} label={s.regionLabel} />
+                ) : <Field label={s.regionLabel} value={region} onChange={setRegion} mono />}
               <Field label={s.accessKeyLabel} value={accessKeyId} onChange={setAccessKeyId} mono />
               <Field
                 label={s.secretKeyLabel}

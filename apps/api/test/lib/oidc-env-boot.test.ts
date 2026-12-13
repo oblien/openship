@@ -16,6 +16,25 @@ afterEach(() => {
   vi.resetModules();
 });
 
+describe("installation encryption secret", () => {
+  it.each([
+    ["production", "false", "change-me-in-production"],
+    ["development", "true", "change-me-in-production"],
+    ["production", "false", "   "],
+  ])("rejects insecure keys even on the local target (%s, cloud %s)", async (mode, cloud, secret) => {
+    vi.stubEnv("NODE_ENV", mode);
+    vi.stubEnv("CLOUD_MODE", cloud);
+    vi.stubEnv("BETTER_AUTH_SECRET", secret);
+    await expect(import("@repo/platform/engine/config/env")).rejects.toThrow(/BETTER_AUTH_SECRET/);
+  });
+
+  it("preserves local development startup", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("BETTER_AUTH_SECRET", "change-me-in-production");
+    await expect(import("@repo/platform/engine/config/env")).resolves.toHaveProperty("env");
+  });
+});
+
 describe("OIDC issuer boot validation", () => {
   it.each([
     { target: "local", cloudMode: "true" },

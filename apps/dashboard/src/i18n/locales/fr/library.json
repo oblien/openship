@@ -171,6 +171,10 @@
     }
   },
   "sidebar": {
+    "selfHosted": "Auto-hébergé",
+    "customGit": "Autre serveur Git",
+    "importClone": "Importer un dossier cloné",
+    "giteaSetup": "Connectez votre serveur Gitea avec son adresse HTTPS et un jeton d’accès.",
     "overview": "Aperçu",
     "total": "Total",
     "public": "Public",

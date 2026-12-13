@@ -269,6 +269,27 @@ serve plain HTTP, with no certificate from anyone. When in doubt, leave it off a
 certificate.
 </Callout>
 
+### Your proxy also manages the origin route
+
+By default, **External ingress & TLS** leaves the local HTTP route with OpenShip.
+Keep that default if your tunnel forwards to the OpenShip edge.
+
+If your own proxy forwards directly to a service, open **Domains & Routes** on your
+self-hosted project and enable **Manage the origin route myself** for that hostname.
+You can also send `externalIngress: true` and `operatorManagedOrigin: true` together
+on `POST /api/domains`. Disconnect any OpenShip-managed tunnel for this hostname first.
+
+OpenShip leaves the existing virtual host in place, including when you remove the domain.
+You own its configuration, TLS and cleanup. Check that it forwards to the right service
+and remove any obsolete configuration yourself. Deploy and **Retry routing** still
+update the project's other routes. **Monitoring** shows which routes you manage.
+Traffic statistics depend on the requests OpenShip can observe.
+
+To hand the route back, turn the option off and select **Retry routing**. External
+TLS stays enabled until you change it separately. Return control to OpenShip before
+moving to Cloud, a cluster or a hosted provider. If you move between your own
+servers, set up your proxy and certificate on the destination before switching traffic.
+
 ## Still stuck?
 
 <Callout title="One more thing to check: the hostname itself" type="info">

@@ -1,0 +1,153 @@
+---
+title: Switch from Resend
+description: Move transactional email from Resend to the OpenShip Sending API. Covers the field mapping, side-by-side code, DNS, what isn't supported yet, and prices at each volume.
+---
+
+This guide moves an app that sends transactional email with Resend to the OpenShip Sending API. You do every step yourself; OpenShip has no automatic Resend import. Most apps change one client and one send call.
+
+<Callout title="Check what you use first">
+The OpenShip send API accepts text and HTML messages only. It has no attachments, custom headers, tags, scheduled sending, templates, React Email rendering, batch endpoint or delivery webhooks. If your app relies on any of these, keep that mail on Resend. See [What isn't supported yet](#what-isnt-supported-yet).
+</Callout>
+
+## 1. Choose a sending plan
+
+Open [Email plans](https://app.openship.io/billing/plans?product=email&mailProduct=sending) and choose a **Sending API** tier. Paid OpenShip Cloud compute plans already include a monthly sending allowance on one domain, so you may not need a separate plan. [Sending limits by plan](/docs/api/mail#sending-limits)
+
+## 2. Verify your sending domain
+
+1. Open **Emails → Sending** and add the domain you send from, for example `example.com`.
+2. Publish the DNS records OpenShip shows for it, then choose **Verify**. With Cloudflare or DigitalOcean connected under [DNS providers](/docs/api/dns), OpenShip can preview and apply the records for you.
+3. Keep your Resend records while you switch. If a record OpenShip shows has the same name and type as a record Resend uses, check which one should stay before you replace it.
+
+A key for `example.com` can send from any address at that exact domain, such as `noreply@example.com`, without creating a mailbox.
+
+## 3. Create a send key
+
+In **Emails → Sending**, select the verified domain and choose **Create API key**. The key can only send mail from that domain. Store it in your app's server-side secrets, for example as `OPENSHIP_MAIL_API_KEY`, next to your existing `RESEND_API_KEY`.
+
+## 4. Change the send call
+
+Install the SDK with `npm install openship`. The OpenShip SDK requires Node.js 22 or later.
+
+**Resend**
+
+```ts
+import { Resend } from "resend";
+
+const resend = new Resend(process.env.RESEND_API_KEY);
+
+const { data, error } = await resend.emails.send({
+  from: "Acme <noreply@example.com>",
+  to: ["reader@example.org"],
+  replyTo: "support@example.com",
+  subject: "Welcome",
+  html: "<p>Your account is ready.</p>",
+});
+```
+
+**OpenShip**
+
+```ts
+import { OpenshipClient } from "openship/client";
+
+const client = new OpenshipClient({
+  baseUrl: "https://api.openship.io",
+  token: process.env.OPENSHIP_MAIL_API_KEY,
+});
+
+const receipt = await client.mail.send({
+  from: "noreply@example.com",
+  fromName: "Acme",
+  to: ["reader@example.org"],
+  replyTo: ["support@example.com"],
+  subject: "Welcome",
+  html: "<p>Your account is ready.</p>",
+  idempotencyKey: "welcome-user-123",
+});
+```
+
+The OpenShip SDK returns the receipt, `{ id, state, reason }`, and throws an `ApiError` with an HTTP `status` when the request fails. Resend's SDK returns `{ data, error }` instead.
+
+**cURL**
+
+```sh
+# Resend
+curl -X POST https://api.resend.com/emails \
+  -H "Authorization: Bearer $RESEND_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"from":"Acme <noreply@example.com>","to":["reader@example.org"],"subject":"Welcome","html":"<p>Your account is ready.</p>"}'
+
+# OpenShip
+curl -X POST https://api.openship.io/api/mail/send \
+  -H "Authorization: Bearer $OPENSHIP_MAIL_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"from":"noreply@example.com","fromName":"Acme","to":["reader@example.org"],"subject":"Welcome","html":"<p>Your account is ready.</p>","idempotencyKey":"welcome-user-123"}'
+```
+
+OpenShip answers HTTP 202 with the receipt. A `queued` state means OpenShip has accepted the message for delivery.
+
+### Field mapping
+
+| Resend (Node.js SDK) | OpenShip | What changes |
+| --- | --- | --- |
+| `from: "Acme <noreply@example.com>"` | `from: "noreply@example.com"`, `fromName: "Acme"` | Put the display name in `fromName`. `from` must be at the key's domain |
+| `to` (string or array) | `to` (array) | Always an array |
+| `cc`, `bcc` | `cc`, `bcc` (arrays) | Always arrays |
+| `replyTo` | `replyTo` (array) | Always an array |
+| `subject` | `subject` | Same; up to 998 characters |
+| `html`, `text` | `html`, `text` | Send at least one; each up to 250,000 characters |
+| `idempotencyKey` (optional; `Idempotency-Key` header over HTTP) | `idempotencyKey` (**required**, in the body) | Use one key per message, and reuse it with the same payload when you retry. The same key with a different payload returns HTTP 409 |
+| `attachments`, `headers`, `tags`, `scheduledAt`, `react`, `template` | Not supported | See below |
+
+`to`, `cc` and `bcc` together can hold 1 to 50 recipients per request. Each address counts as one recipient against your plan.
+
+### Errors
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 400 | `MAIL_BODY_REQUIRED` | Neither `text` nor `html` was sent |
+| 400 | `MAIL_RECIPIENT_LIMIT` | Fewer than 1 or more than 50 recipients |
+| 401 | `MAIL_KEY_REQUIRED` | The token isn't a send key |
+| 403 | `MAIL_KEY_SCOPE` | The key can't send, or `from` isn't at the key's domain |
+| 403 | `mail_domain_unverified`, `mail_sender_unauthorized`, `mail_tenant_paused`, `mail_not_found` | Sending is unavailable for this domain |
+| 409 | `mail_idempotency_conflict` | The idempotency key was used for a different message |
+| 429 | `mail_quota_exhausted`, `mail_throttled` | A sending limit was reached. Retry later with the same key and payload |
+| 503 | `MAIL_UNAVAILABLE` | Temporary failure. Retry with the same key and payload |
+
+## 5. Test, then switch traffic
+
+1. Send a test from **Emails → Sending**, or call the API with an address you control.
+2. Move one kind of message at a time, for example password resets first. Watch **Emails → Sending** for usage by sender and domain.
+3. When all mail goes through OpenShip, revoke the Resend API key and remove Resend's DNS records that you no longer need.
+
+## What isn't supported yet
+
+Keep these messages on Resend, or another provider, until OpenShip supports them:
+
+- **Attachments**, such as PDF invoices.
+- **Custom headers**, including `List-Unsubscribe`.
+- **Tags** and metadata on a message.
+- **Scheduled sending** through the API.
+- **Templates and React Email** rendering. Render the HTML in your app and send it as `html`.
+- **Batch sending** in one request. Send one request per message.
+- **Delivery webhooks** and **open or click tracking**.
+
+## Prices at each volume
+
+Monthly prices, checked on December 8, 2026 on [resend.com/pricing](https://resend.com/pricing) and [openship.io/email](/email). Resend's plan price depends on the volume you select on its pricing page.
+
+| Emails a month | Cheapest Resend option | OpenShip Sending API |
+| --- | --- | --- |
+| 3,000 | $0 (Free, limited to 100 a day) | $1 (Solo) |
+| 50,000 | $20 (Pro) | $15 (Business) |
+| 100,000 | $35 (Pro, 100,000 tier) | $28 (Business, plus 26,000 extra recipients for $13) |
+| 200,000 | $125 (Pro 100,000 tier, plus 100,000 extra at $0.90 per 1,000) | $40 (Scale) |
+| 200,000 on Resend Scale | $160 (Scale, 200,000 tier) | $40 (Scale) |
+
+Up to 3,000 emails a month, and 100 a day, Resend's free plan costs less. Above that, OpenShip costs less at every volume in this table, and at 200,000 a month it is about 3 to 4 times cheaper. OpenShip extra recipients cost $0.50 per 1,000, sold in one-time packs of 2,000, 10,000 or 50,000. Prices can change; check both pricing pages before you decide.
+
+## Related
+
+- [Mail API](/docs/api/mail): every sending endpoint and the SDK.
+- [Sending limits](/docs/api/mail#sending-limits): allowances by plan and extra recipient packs.
+- [Emails dashboard](/docs/dashboard/emails): sending domains, keys and usage.

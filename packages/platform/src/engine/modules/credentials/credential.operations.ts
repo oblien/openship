@@ -1,5 +1,7 @@
+import { CLOUDFLARE_REVOCATION_CONFIRMED } from "@repo/contracts";
+import { cloudCredentialSetup } from "./cloud-account";
 import { canLinkGlab, connectGlab } from "../gitlab/cli";
-import { CREDENTIAL_PROVIDERS, supportsConnectionOAuth } from "@repo/core";
+import { CREDENTIAL_PROVIDERS, getCredentialProvider, splitCredentialValues, supportsConnectionOAuth } from "@repo/core";
 import type { CredentialDependencies } from "../../../credentials";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { requireOrganizationAdmin } from "../../lib/organization-authorization";
@@ -18,15 +20,20 @@ export const credentialDependencies: CredentialDependencies = {
   collection: {
     async listProviders(ctx) {
       const hostCli = await canLinkGlab(ctx);
-      return CREDENTIAL_PROVIDERS.filter((provider) => hasVerifier(provider.id)).map((provider) => ({
-        ...provider,
-        ...(supportsConnectionOAuth(provider.id) && {
-          authorization: {
-            available: connectionAuthorizationAvailable(provider.id),
-            ...(provider.id === "gitlab" && hostCli && { hostCli: true }),
-          },
+      return CREDENTIAL_PROVIDERS.filter((provider) => hasVerifier(provider.id)).map(
+        (provider) => ({
+          ...cloudCredentialSetup(provider, ctx.organizationId),
+          ...(supportsConnectionOAuth(provider.id) && {
+            authorization: {
+              available: connectionAuthorizationAvailable(provider.id),
+              ...(provider.id === "cloudflare" && {
+                desktopAvailable: connectionAuthorizationAvailable(provider.id, true),
+              }),
+              ...(provider.id === "gitlab" && hostCli && { hostCli: true }),
+            },
+          }),
         }),
-      }));
+      );
     },
     async connectCli(ctx, { name }) {
       const credential = await connectGlab(ctx, name);
@@ -60,16 +67,29 @@ export const credentialDependencies: CredentialDependencies = {
     async update(ctx, id, input) {
       const before = await service.getCredential(ctx.organizationId, id);
       const credential = await service.updateCredential(ctx.organizationId, id, input);
+      const provider = getCredentialProvider(before.provider);
+      const secretRotated = !!input.useControllerIdentity ||
+        (!!provider && Object.keys(splitCredentialValues(provider, input.values ?? {}).secrets).length > 0);
       audit.recordAsync(operationAuditContext(ctx), { eventType: "credential.updated", resourceType: "credential", resourceId: id,
         before: { name: before.name, selector: before.selector },
-        after: { name: credential.name, selector: credential.selector, secretRotated: Object.keys(input.values ?? {}).length > 0 } });
+        after: { name: credential.name, selector: credential.selector, secretRotated } });
       return credential;
     },
-    async remove(ctx, id) {
+    async remove(ctx, id, input = {}) {
       const before = await service.getCredential(ctx.organizationId, id);
-      await service.deleteCredential(ctx.organizationId, id);
-      audit.recordAsync(operationAuditContext(ctx), { eventType: "credential.deleted", resourceType: "credential", resourceId: id,
-        before: { provider: before.provider, name: before.name, selector: before.selector } });
+      const revokedInCloudflare = input.revokedInCloudflare === CLOUDFLARE_REVOCATION_CONFIRMED;
+      await service.deleteCredential(ctx.organizationId, id, revokedInCloudflare);
+      audit.recordAsync(operationAuditContext(ctx), {
+        eventType: "credential.deleted",
+        resourceType: "credential",
+        resourceId: id,
+        before: {
+          provider: before.provider,
+          name: before.name,
+          selector: before.selector,
+          ...(revokedInCloudflare && { revokedInCloudflare }),
+        },
+      });
       return { success: true };
     },
     async verify(ctx, id) {

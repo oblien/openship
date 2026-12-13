@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   DEFAULT_GIT_PROVIDER,
   matchesProjectRepository,
+  managedReleaseTarget,
   AppError,
   safeErrorMessage,
   normalizeCustomHostname,
@@ -56,6 +57,19 @@ export function previewEligible(
   );
 }
 
+function supportsPreviewPlacement(source: Project) {
+  return !source.clusterId && !managedReleaseTarget(source);
+}
+
+function assertPreviewPlacement(source: Project) {
+  if (!supportsPreviewPlacement(source))
+    throw new AppError(
+      "PR preview automation requires a Docker or direct server deployment target.",
+      400,
+      "PREVIEW_TARGET_UNSUPPORTED",
+    );
+}
+
 /** Previews inherit build configuration; persistent data and production env are separate. */
 export function previewEnvironmentInput(
   source: Project,
@@ -63,6 +77,7 @@ export function previewEnvironmentInput(
   number: number,
   branch: string,
 ) {
+  assertPreviewPlacement(source);
   const suffix = createHash("sha256").update(source.id).digest("hex").slice(0, 6);
   const slug = `${source.slug.slice(0, 35)}-pr-${number}-${suffix}`;
   const safeVolumes = (volumes: readonly string[] | null | undefined, deployed = true) => {
@@ -249,6 +264,7 @@ export async function configurePreviews(
     throw new AppError("Disable previews and finish cleanup before changing their password source.",
       409, "PREVIEW_ROUTE_PROTECTION_MANAGED");
   if (settings.enabled) {
+    assertPreviewPlacement(source);
     await readPreviewRouteProtection(ctx, source, { ...settings, baseDomain });
     if (
       source.environmentType === "preview" ||
@@ -256,11 +272,6 @@ export async function configurePreviews(
       !source.gitRepo
     )
       throw new AppError("Enable previews on a repository-backed source environment.", 400);
-    if (source.clusterId)
-      throw new AppError(
-        "PR preview automation requires a Docker or direct server deployment target.",
-        400,
-      );
     previewEnvironmentInput(
       source,
       await repos.service.listByProject(source.id),
@@ -295,6 +306,7 @@ export async function enqueuePullRequestPreviews(ref: GitRepositoryRef, number: 
   for (const source of await repos.project.findByGitRepo(ref, organizationIds)) {
     if (
       !source.previewSettings?.enabled ||
+      !supportsPreviewPlacement(source) ||
       source.deletedAt ||
       source.environmentType === "preview"
     )
@@ -445,6 +457,10 @@ async function reconcile(row: PullRequestPreview, token: string) {
     if (child || row.commentId) await publishComment("Preview environment removed.", null);
     return;
   }
+  // Existing preview jobs can predate a change of destination. Closed
+  // previews must still be cleaned up, but never start a fresh local build.
+  assertPreviewPlacement(source);
+  if (child) assertPreviewPlacement(child);
   if (!child) {
     const services = await repos.service.listByProject(source.id);
     const input = previewEnvironmentInput(source, services, row.number, pr.head.ref);
@@ -567,7 +583,7 @@ export async function runPullRequestPreviewsSweep() {
   for (const source of await repos.pullRequestPreview.claimSources()) {
     try {
       const actor = await resolveOrgOwner(source.organizationId);
-      if (!actor || !source.gitOwner || !source.gitRepo) continue;
+      if (!actor || !source.gitOwner || !source.gitRepo || !supportsPreviewPlacement(source)) continue;
       const ctx = buildBackgroundContext({
         userId: actor.userId,
         organizationId: source.organizationId,

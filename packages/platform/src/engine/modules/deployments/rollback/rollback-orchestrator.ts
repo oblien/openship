@@ -308,6 +308,7 @@ async function restoreViaRedeploy(
   // branch reasserts the exact release ref selected from this same snapshot.
   const frozen = (target.meta ?? {}) as DeploymentConfigSnapshot;
   const meta = withoutPinnedArtifacts({ ...frozen });
+  meta.rollbackSecretSourceId = target.id;
   if (plan.mode === "redeploy-pinned") {
     if (Object.keys(plan.handoverImages).length > 0) meta.handoverImages = plan.handoverImages;
     if (plan.handoverAppImage) meta.handoverAppImage = plan.handoverAppImage;

@@ -20,6 +20,7 @@ import { CloudMailSetup } from "./cloud-mail-setup";
 import DropdownMenu from "@/components/ui/DropdownMenu";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
+import { useCheckoutNavigation } from "@/components/billing/useCheckoutNavigation";
 import { useI18n } from "@/components/i18n-provider";
 import { MailAdminPanel } from "./admin/admin-panel";
 import { changeMailPlanHref, emailPlansHref, parseMailProduct } from "@repo/core/managed-mail";
@@ -88,6 +89,7 @@ function CloudMailService({ organizationId, instanceHref }: {
   const provisioningPending = useRef(false);
   const [busy, setBusy] = useState(false);
   const checkout = useScopedMutation();
+  const navigate = useCheckoutNavigation(checkout.setError);
   const params = useSearchParams();
   const selectedService = params.get("serviceId");
   const requestedView = params.get("mailView");
@@ -299,7 +301,7 @@ function CloudMailService({ organizationId, instanceHref }: {
           disabled={checkout.busy || data?.billingUnavailable || data?.checkoutEnabled === false || (data?.dedicatedEnrollmentEnabled ?? data?.hostedEnrollmentEnabled) === false}
           onClick={async () => {
             const result = await checkout.execute(() => managedMailApi.order(service.id, "resume"));
-            if (result) window.location.assign(result.url);
+            if (result) navigate(result.url);
           }}
         >
           {copy.resumeCheckout}
@@ -344,7 +346,7 @@ function CloudMailService({ organizationId, instanceHref }: {
   }} />);
   const sendingServiceId = service?.id ?? (dedicatedSetup && pendingReservedPlan ? "reservation" : undefined);
   return (
-    <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId}>
+    <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId} summary={data}>
     <PageContainer>
       {backHref && (
         <Link
@@ -388,6 +390,9 @@ function CloudMailService({ organizationId, instanceHref }: {
               <Button asChild variant="secondary">
                 <Link href={projectEnvironmentHref(webmailProject, "overview")}>{copy.manageMailApp}</Link>
               </Button>
+            )}
+            {mailboxView && !subscriptionTarget && displayedPlan === "included" && !data.billingUnavailable && (
+              <Button asChild variant="secondary"><Link href={emailPlansHref(null, organizationId, "mailboxes")}>{copy.moreMailboxesDomains}</Link></Button>
             )}
             {subscriptionTarget && (
               <Button asChild variant="secondary">

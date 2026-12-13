@@ -127,14 +127,14 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
 
 async function CloudPlans({
   pricing,
+  plans,
   interval,
 }: {
   pricing: CloudPricing;
+  plans: PricedPlan[];
   interval: "monthly" | "annual";
 }) {
   const copy = await getCopy();
-  const standard = resolveStandard(await getLocale());
-  const plans = pricing.tiers.filter((plan) => plan.price[interval] != null);
 
   if (!pricing.available)
     return (
@@ -148,59 +148,71 @@ async function CloudPlans({
       </div>
     );
   return (
-    <>
-      <div className="pp-plans">
-        {plans.map((plan) => {
-          const price = priceParts(plan, interval);
-          const annualPrice = plan.price.annual;
-          const billing =
-            interval === "annual"
-              ? annualPrice != null
-                ? copy("{price}/mo, billed yearly", { price: money(Math.round(annualPrice / 12)) })
-                : copy("Billed yearly")
-              : copy("Billed monthly");
-          return (
-            <PlanCard
-              key={plan.id}
-              name={plan.name}
-              description={plan.description || cloudPlanSummary(plan, copy)}
-              amount={price.amount}
-              per={copy(price.per)}
-              comparison={<PriceComparison plan={plan} pricing={pricing} interval={interval} />}
-              billingNote={
-                <>
-                  {billing}
-                  {plan.billingMode !== "monthly" && (
-                    <>
-                      <br />
-                      {plan.monthlyCredits === null
-                        ? copy("See included usage in Cloud")
-                        : copy("{credits} usage credits / month", {
-                            credits: formatPlanCount(plan.monthlyCredits / 1000),
-                          })}
-                    </>
-                  )}
-                </>
-              }
-              href={cloudPlanHref(plan.id, interval)}
-              cta={copy("Choose {name}", { name: plan.name })}
-              popular={plan.popular}
-              support={supportLabels[plan.support] ?? "See support options"}
-              benefits={
-                pricing.management?.includedWithCloud
-                  ? [
-                      copy("Free management for {count} servers", {
-                        count: pricing.management.includedServers,
-                      }),
-                    ]
-                  : []
-              }
-            >
-              <PlanResources plan={plan} />
-            </PlanCard>
-          );
-        })}
-      </div>
+    <div className="pp-plans">
+      {plans.map((plan) => {
+        const price = priceParts(plan, interval);
+        const annualPrice = plan.price.annual;
+        const billing =
+          interval === "annual"
+            ? annualPrice != null
+              ? copy("{price}/mo, billed yearly", { price: money(Math.round(annualPrice / 12)) })
+              : copy("Billed yearly")
+            : copy("Billed monthly");
+        return (
+          <PlanCard
+            key={plan.id}
+            name={plan.name}
+            description={plan.description || cloudPlanSummary(plan, copy)}
+            amount={price.amount}
+            per={copy(price.per)}
+            comparison={<PriceComparison plan={plan} pricing={pricing} interval={interval} />}
+            billingNote={
+              <>
+                {billing}
+                {plan.billingMode !== "monthly" && (
+                  <>
+                    <br />
+                    {plan.monthlyCredits === null
+                      ? copy("See included usage in Cloud")
+                      : copy("{credits} usage credits / month", {
+                          credits: formatPlanCount(plan.monthlyCredits / 1000),
+                        })}
+                  </>
+                )}
+              </>
+            }
+            href={cloudPlanHref(plan.id, interval)}
+            cta={copy("Choose {name}", { name: plan.name })}
+            popular={plan.popular}
+            support={supportLabels[plan.support] ?? "See support options"}
+            benefits={
+              pricing.management?.includedWithCloud
+                ? [
+                    copy("Free management for {count} servers", {
+                      count: pricing.management.includedServers,
+                    }),
+                  ]
+                : []
+            }
+          >
+            <PlanResources plan={plan} />
+          </PlanCard>
+        );
+      })}
+    </div>
+  );
+}
+
+async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; plans: PricedPlan[] }) {
+  const copy = await getCopy();
+  const standard = resolveStandard(await getLocale());
+
+  return (
+    <details id="cloud-plan-details" className="pp-included scroll-mt-24">
+      <summary>
+        {copy("Cloud plan details")}
+        <ChevronDown className="size-4" aria-hidden="true" />
+      </summary>
       <p className="pp-compute-mail-note">
         {plans.some(plan => plan.includedMail) && copy("Your mailboxes share one sending allowance. Connect a domain you own.")}
         {typeof pricing.freeTier?.limits.freeSubdomains === "number" && (
@@ -225,21 +237,27 @@ async function CloudPlans({
           <ArrowRight className="size-3.5" aria-hidden="true" />
         </a>
       </div>
-      <details className="pp-included">
-        <summary>
-          {standard.title}
-          <ChevronDown className="size-4" aria-hidden="true" />
-        </summary>
-        <ul>
-          {standard.features.map((feature) => (
-            <li key={feature}>
-              <Check className="size-4" aria-hidden="true" />
-              {copy(feature)}
-            </li>
-          ))}
-        </ul>
-      </details>
-    </>
+      <h3>{standard.title}</h3>
+      <ul>
+        {standard.features.map((feature) => (
+          <li key={feature}>
+            <Check className="size-4" aria-hidden="true" />
+            {copy(feature)}
+          </li>
+        ))}
+      </ul>
+      {pricing.customTiers.map((plan) => (
+        <div className="pp-enterprise" key={plan.id}>
+          <p>
+            <strong>{copy(plan.name)}</strong>
+            <span>{copy(plan.description)}</span>
+          </p>
+          <a href={plan.contactSales ?? CLOUD_CTA_HREF} className="pp-text-link">
+            {copy(UI.ctaContact)} <ArrowRight className="size-4" aria-hidden="true" />
+          </a>
+        </div>
+      ))}
+    </details>
   );
 }
 
@@ -250,9 +268,11 @@ export async function CloudPricingSection({ showHeadline = false }: { showHeadli
   const annualBadge = annualSavingsBadge(pricing, copy);
   const billingView = (interval: "monthly" | "annual") => {
     const startingPlan = startingCloudPlan(pricing, interval);
+    const plans = pricing.tiers.filter((plan) => plan.price[interval] != null);
     const yearly = interval === "annual";
     return {
-      plans: <CloudPlans pricing={pricing} interval={interval} />,
+      plans: <CloudPlans pricing={pricing} plans={plans} interval={interval} />,
+      details: pricing.available ? <CloudPlanDetails pricing={pricing} plans={plans} /> : null,
       headline: startingPlan
         ? copy.rich(
             yearly ? "From <price>{amount}</price>/year" : "From <price>{amount}</price>/month",
@@ -300,17 +320,6 @@ export async function CloudPricingSection({ showHeadline = false }: { showHeadli
           description={copy("Email us or open Support in your app’s sidebar.")}
         />
       </div>
-      {pricing.customTiers.map((plan) => (
-        <div className="pp-enterprise" key={plan.id}>
-          <p>
-            <strong>{copy(plan.name)}</strong>
-            <span>{copy(plan.description)}</span>
-          </p>
-          <a href={plan.contactSales ?? CLOUD_CTA_HREF} className="pp-text-link">
-            {copy(UI.ctaContact)} <ArrowRight className="size-4" aria-hidden="true" />
-          </a>
-        </div>
-      ))}
     </CloudBilling>
   );
 }

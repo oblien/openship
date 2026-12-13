@@ -73,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "服务器",
       "loadingServers": "正在加载服务器……",
+      "loadFailed": "无法加载服务器列表",
       "noServerConnected": "未连接服务器",
       "connectServerFirst": "无需离开此页面，立即添加一台服务器。",
       "addServer": "添加服务器",

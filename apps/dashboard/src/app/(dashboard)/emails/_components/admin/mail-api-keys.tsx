@@ -107,7 +107,7 @@ export function MailApiQuickstart({ domain }: { domain?: string }) {
   const endpoint = getCloudApiOrigin(cloudApiUrl) + "/api" + MAIL_SEND_PATH;
   const docs = getMarketingOrigin(cloudAuthUrl) + "/docs/api/mail";
   const payload = JSON.stringify({
-    from: "hello@" + (domain ?? "example.com"), to: ["reader@example.org"],
+    from: "hello@" + (domain ?? "example.com"), fromName: "Acme", to: ["reader@example.org"],
     subject: "Hello", text: "Hello from OpenShip Mail.", idempotencyKey: "hello-001",
   }, null, 2);
   const request = [
@@ -168,7 +168,7 @@ function IssuedKeyDialog({ credential, onClose }: { credential: IssuedKey; onClo
   return null;
 }
 
-function CredentialValue({ label, value }: { label: string; value: string }) {
+export function CredentialValue({ label, value, showCopyLabel }: { label: string; value: string; showCopyLabel?: boolean }) {
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
   const toggle = revealed ? t.emailsAdmin.mailboxes.create.hide : t.emailsAdmin.mailboxes.create.show;
@@ -183,13 +183,13 @@ function CredentialValue({ label, value }: { label: string; value: string }) {
           title={toggle} aria-label={toggle + " · " + label} aria-pressed={revealed} onClick={() => setRevealed(!revealed)}>
           <Icon name={revealed ? "eye-off" : "eye"} />
         </Button>
-        <MailCopyButton value={value} label={t.settings.common.copy + " · " + label} />
+        <MailCopyButton value={value} label={showCopyLabel ? t.settings.common.copy : t.settings.common.copy + " · " + label} showLabel={showCopyLabel} />
       </div>
     </div>
   );
 }
 
-function MailCopyButton({ value, label, showLabel }: { value: string; label: string; showLabel?: boolean }) {
+export function MailCopyButton({ value, label, showLabel }: { value: string; label: string; showLabel?: boolean }) {
   const { t } = useI18n();
   const [feedback, setFeedback] = useState<"copied" | "error" | null>(null);
   const message = feedback === "copied" ? t.settings.common.copied : feedback === "error" ? t.settings.accountSecurity.copyFailed : "";

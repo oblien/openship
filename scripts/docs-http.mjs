@@ -1,11 +1,12 @@
 /** Read route declarations without importing handlers or starting providers. */
 import ts from "typescript";
+import { readFileSync } from "node:fs";
 
 const routerMetadata = Symbol("router metadata");
 const routeFactory = Symbol("route factory");
 const methods = new Set(["get", "post", "patch", "put", "delete", "head", "options", "all"]);
 
-/** Only resolve static values. Calls, imports and mutable bindings stay unresolved. */
+/** Only resolve static values. Do not evaluate application code. */
 function value(node, bindings) {
   if (!node) return undefined;
   if (ts.isStringLiteralLike(node)) return node.text;
@@ -13,6 +14,11 @@ function value(node, bindings) {
   if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
   if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
   if (ts.isIdentifier(node)) return bindings.get(node.text);
+  if (ts.isPropertyAccessExpression(node)) {
+    const target = value(node.expression, bindings);
+    if (target && typeof target === "object" && Object.hasOwn(target, node.name.text))
+      return target[node.name.text];
+  }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
       node.expression.name.text === "endsWith" && node.arguments.length === 1) {
     const receiver = value(node.expression.expression, bindings);
@@ -104,6 +110,20 @@ function bind(pattern, resolved, bindings) {
       bind(element.name, item, bindings);
       if (!element.dotDotDotToken && name && remaining) delete remaining[name];
     }
+  }
+}
+
+// Only the path manifest may contribute imported values. Read its literal
+// declarations without loading contracts, provider SDKs or server configuration.
+const contractPaths = new Map();
+const manifest = new URL("../packages/contracts/src/provider-paths.ts", import.meta.url);
+const pathSource = ts.createSourceFile(manifest.pathname, readFileSync(manifest, "utf8"), ts.ScriptTarget.Latest);
+for (const statement of pathSource.statements) {
+  if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const) ||
+      !statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+  for (const declaration of statement.declarationList.declarations) {
+    if (ts.isIdentifier(declaration.name))
+      contractPaths.set(declaration.name.text, value(declaration.initializer, contractPaths));
   }
 }
 
@@ -246,6 +266,17 @@ export function moduleHttpSurface(file, text, mounts = new Map()) {
     }
     ts.forEachChild(node, (child) => visit(child, bindings, unresolvedLoop));
   }
-  visit(source, new Map());
+  const bindings = new Map();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== "@repo/contracts" ||
+        statement.importClause?.isTypeOnly) continue;
+    const imports = statement.importClause?.namedBindings;
+    if (!imports || !ts.isNamedImports(imports)) continue;
+    for (const item of imports.elements) {
+      const name = (item.propertyName ?? item.name).text;
+      if (!item.isTypeOnly && contractPaths.has(name)) bindings.set(item.name.text, contractPaths.get(name));
+    }
+  }
+  visit(source, bindings);
   return routes;
 }

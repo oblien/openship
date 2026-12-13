@@ -28,7 +28,10 @@ vi.mock("@/context/DeploymentContext", () => ({
   },
 }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ selfHosted: true }) }));
-vi.mock("@/components/i18n-provider", () => ({ useI18n: () => ({ t: baseDictionary }) }));
+vi.mock("@/components/i18n-provider", async (original) => ({
+  ...await original<typeof import("@/components/i18n-provider")>(),
+  useI18n: () => ({ t: baseDictionary }),
+}));
 vi.mock("@/components/toast", () => ({ useToast: () => ({ toast: h.toast }) }));
 vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null, isPending: false }) }));
 vi.mock("./components/Sidebar", () => ({ default: () => null }));
@@ -119,7 +122,7 @@ it("requires a user choice and retries the same source with that server, retaini
   expect(h.selection.value).toBe("working-server");
   h.initialize.mockResolvedValueOnce({ success: true });
   await act(async () => retry().click());
-  expect(host.textContent).toContain("Project configuration");
+  expect(host.querySelector("h1")?.textContent).toBe(baseDictionary.billing.workspaces.destination);
   expect(h.selection.selfHostedOnly).toBe(false);
   expect(h.selection.value).toBe("working-server");
 });

@@ -7,6 +7,8 @@ import type {
 
 const h = vi.hoisted(() => ({
   cloud: true,
+  target: "cloud-saas",
+  nodeEnv: "test",
   enabled: true,
   supported: true,
   covered: false,
@@ -35,8 +37,10 @@ vi.mock("@repo/platform/engine/config/env", async (original) => {
   const actual = await original<typeof import("@repo/platform/engine/config/env")>();
   return {
     ...actual,
+    get runtimeTargetId() { return h.target; },
     env: {
       ...actual.env,
+      get NODE_ENV() { return h.nodeEnv; },
       get CLOUD_MODE() {
         return h.cloud;
       },
@@ -104,6 +108,8 @@ async function paidSubscription(ctx: ExecutionContext, servers = 2, included = f
 beforeEach(() => {
   vi.clearAllMocks();
   h.cloud = true;
+  h.target = "cloud-saas";
+  h.nodeEnv = "test";
   h.enabled = true;
   h.supported = true;
   h.covered = false;
@@ -216,6 +222,16 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     h.paid = false;
     expect(await getManagement(ctx)).toMatchObject({ active: false, support: null });
   });
+  it("keeps embedded Manage checkout separate from access to the connection form", async () => {
+    const ctx = await fixture();
+    await purchaseManagement(ctx, { servers: 2, idempotencyKey: "embedded-manage-plan", returnMode: "tab" });
+    const request = [...h.checkouts.values()][0]!.request;
+    const back = new URL(request.successUrl!);
+    expect(back.pathname).toBe("/cloud-billing/return");
+    expect(back.search).toBe("");
+    expect(request.cancelUrl).toBe(back.href);
+    expect(await getManagement(ctx)).toMatchObject({ active: false, pendingCheckout: true });
+  });
   it("releases a definitively refused fresh checkout so a later purchase can proceed", async () => {
     const ctx = await fixture();
     h.provider.createCheckout.mockRejectedValueOnce(
@@ -267,7 +283,7 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     });
     const native = await ship.scope({ identity: "verified", organizationId: actor.orgId });
     expect(await remote.billing.getManagement()).toEqual(await native.billing.getManagement());
-    for (const override of [{ plan: "admin" }, { monthlyCents: 1 }, { supportMonthlyCents: 0 }, { namespace: managementNamespace("other-org") }]) {
+    for (const override of [{ returnMode: "https://outside.test" }, { returnUrl: "https://outside.test" }, { plan: "admin" }, { monthlyCents: 1 }, { supportMonthlyCents: 0 }, { namespace: managementNamespace("other-org") }]) {
       const rejected = await app.request("/api/billing/manage/checkout", { method: "POST",
         headers: { Authorization: `Bearer ${actor.token}`, "X-Organization-Id": actor.orgId, "Content-Type": "application/json" },
         body: JSON.stringify({ servers: 2, plan: "priority", idempotencyKey: "invalid-support-checkout-key", ...override }) });
@@ -319,6 +335,23 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     await cancelManagementCheckout(a);
     expect((await getManagement(b)).pendingCheckout).toBe(true);
   });
+  it("skips the Manage subscription only for local SaaS development and still scopes servers to the workspace", async () => {
+    const ctx = await fixture();
+    const other = await fixture();
+    const server = await repos.server.create({ organizationId: ctx.organizationId, sshHost: "dev.example.test" });
+    h.target = "local-saas";
+    h.nodeEnv = "development";
+    await expect(assertManagementAccess(ctx.organizationId)).resolves.toBeUndefined();
+    await expect(assertManagementAccess(ctx.organizationId, server.id)).resolves.toBeUndefined();
+    await expect(assertManagementAccess(other.organizationId, server.id)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    expect(h.provider.getEntitlement).not.toHaveBeenCalled();
+
+    h.nodeEnv = "production";
+    await expect(assertManagementAccess(ctx.organizationId)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    h.target = "cloud-saas";
+    h.nodeEnv = "development";
+    await expect(assertManagementAccess(ctx.organizationId)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+  });
   it("keeps existing access available with sales disabled and never grants unpaid access", async () => {
     const ctx = await fixture();
     await paidSubscription(ctx);
@@ -336,6 +369,37 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     await expect(assertManagementAccess(ctx.organizationId)).rejects.toMatchObject({
       code: "MANAGEMENT_PLAN_REQUIRED",
     });
+  });
+  it("includes each OAuth-connected VM without consuming SSH slots or granting an organization plan", async () => {
+    const owner = await seedOwner();
+    const ctx = { organizationId: owner.orgId, userId: owner.userId, role: "owner" } as ExecutionContext;
+    const other = await fixture();
+    const included: string[] = [];
+    for (const vmId of ["personal-vm", "newly-purchased-vm"]) {
+      const grant = await repos.credential.create({
+        organizationId: ctx.organizationId, provider: "oblien", name: vmId,
+        publicFields: { authorization: "oauth", vmId }, secretsEnc: "test-only",
+      });
+      const server = await repos.server.attachOblienVm(ctx.organizationId, ctx.userId, grant.id, vmId, vmId);
+      included.push(server.id);
+      await expect(assertManagementAccess(ctx.organizationId, server.id)).resolves.toBeUndefined();
+    }
+    expect(h.provider.getEntitlement).not.toHaveBeenCalled();
+    expect(await getManagement(ctx)).toMatchObject({ active: false, connectedServers: 0, serverLimit: 0 });
+    await expect(assertManagementAccess(other.organizationId, included[0])).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    await expect(assertManagementAccess(ctx.organizationId)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+
+    await paidSubscription(ctx);
+    await getManagement(ctx);
+    for (const sshHost of ["first.example.test", "second.example.test"]) {
+      await expect(assertManagementAccess(ctx.organizationId)).resolves.toBeUndefined();
+      await repos.server.create({ organizationId: ctx.organizationId, sshHost });
+    }
+    expect(await getManagement(ctx)).toMatchObject({ active: true, connectedServers: 2, serverLimit: 2 });
+    await expect(assertManagementAccess(ctx.organizationId)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    h.paid = false;
+    await getManagement(ctx);
+    for (const id of included) await expect(assertManagementAccess(ctx.organizationId, id)).resolves.toBeUndefined();
   });
   it("includes two servers with Cloud, and expires access without modifying any server", async () => {
     const ctx = await fixture();

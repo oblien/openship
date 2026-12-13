@@ -100,6 +100,12 @@ beforeEach(async () => {
 });
 
 describe("Cloud promotion receipts and atomic ingest", () => {
+  it("rejects operator-owned origins before importing a self-hosted dump", async () => {
+    input.dump.tables.domain = [{ hostname: "private.example.com", operatorManagedOrigin: true }];
+    await expect(ingestSubgraph(input)).rejects.toMatchObject({ code: "INGEST_VALIDATION_FAILED" });
+    expect(await repos.project.findById(projectId)).toBeFalsy();
+  });
+
   it("keeps the local cleanup fence off the imported Cloud project", async () => {
     receipt.cleanupInProgress = true;
     source.tables.project[0].deletionInProgress = true;

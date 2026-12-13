@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bakedEdgeNginxConf } from "./edge-baked-conf";
 import { DEFAULT_EDGE_REAL_IP_HEADER, edgeRealIpConf } from "./edge-real-ip";
+import { edgeIpv6Include, edgeIpv6SetupScript } from "./edge-ipv6";
 import { EDGE_NOT_FOUND_HTML } from "./edge-not-found";
 import {
   ACME_HTTP01_PORT,
@@ -41,6 +42,15 @@ describe("baked edge nginx.conf", () => {
     expect(onDisk).toBe(conf);
     const policy = readFileSync(new URL("../../../../apps/edge/real-ip-default.inc", import.meta.url), "utf-8");
     expect(policy).toBe(edgeRealIpConf(DEFAULT_EDGE_REAL_IP_HEADER, []));
+  });
+
+  test("shares optional IPv6 defaults with the entrypoint", () => {
+    const script = readFileSync(new URL("../../../../apps/edge/setup-ipv6.sh", import.meta.url), "utf-8");
+    expect(script).toBe(edgeIpv6SetupScript());
+    expect(conf).toContain(edgeIpv6Include("http-default"));
+    expect(conf).toContain(edgeIpv6Include("https-default"));
+    expect(script).toContain("http-default|listen [::]:80 default_server;");
+    expect(script).toContain("https-default|listen [::]:443 ssl default_server;");
   });
 
   test("raises the upload ceiling off nginx's 1 MB default, at http scope", () => {

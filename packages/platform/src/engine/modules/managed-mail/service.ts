@@ -407,6 +407,7 @@ export async function mailServiceSummary(
     dedicatedEnrollmentEnabled: dedicatedMailEnrollmentEnabled(org),
     sendingConfigured: row && independentSendingService(row) ? row.sendingEnabled : !!account?.sendingEnabled,
     sendingAllowance: recipients,
+    sendingDomainLimit: plan?.domains,
     dedicated: !!mailboxGrant?.dedicated,
     hostingAvailable:
       !!service ||

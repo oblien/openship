@@ -1,21 +1,27 @@
 import { SidebarToggle } from '@/components/ui/sidebar-toggle';
 import { AppSidebar } from '@/components/ui/app-sidebar';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { useActiveConnection } from '@/hooks/use-connections';
+import { m } from '@/paraglide/messages';
+import { useLocation } from 'react-router';
 
 export function SettingsLayoutContent({ children }: { children: React.ReactNode }) {
+  const account = useActiveConnection();
+  const { pathname } = useLocation();
   return (
-    <div className="flex h-full w-full md:py-1 dark:bg-[#141414]">
+    <div className="flex h-dvh min-w-0 flex-1 md:py-1 dark:bg-[#141414]">
       <AppSidebar className="hidden lg:flex" />
-      <div className="w-full flex-1">
-        <div className="bg-panelLight dark:bg-panelDark h-dvh max-w-full flex-1 flex-col overflow-y-auto overflow-x-hidden border border-[#E7E7E7] shadow-inner md:mr-1 md:flex md:h-[calc(100dvh-(0.5rem))] md:rounded-2xl md:shadow-sm dark:border-[#252525]">
-          <div className="sticky top-0 z-15 flex items-center justify-between gap-1.5 border-b border-[#E7E7E7] p-2 px-[20px] transition-colors md:min-h-14 dark:border-[#252525]">
-            <SidebarToggle className="h-fit px-2" />
+      <main className="bg-panelLight dark:bg-panelDark flex min-w-0 flex-1 flex-col overflow-hidden md:me-1 md:rounded-2xl">
+        <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-[13px] sm:px-5">
+          <SidebarToggle className="size-8 px-1.5" />
+          <span className="font-medium">{m['common.actions.settings']()}</span>
+          <span className="ms-auto truncate text-muted-foreground">{account.data?.email}</span>
+        </header>
+        <div key={pathname} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mail-settings @container mx-auto w-full max-w-[816px] px-5 py-7 sm:px-9 sm:py-11">
+            {children}
           </div>
-          <ScrollArea className="h-[calc(100dvh-51px)] overflow-hidden pt-0">
-            <div className="p-4">{children}</div>
-          </ScrollArea>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

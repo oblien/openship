@@ -16,6 +16,7 @@ import { CloudPurchaseProvider } from "@/components/billing/CloudPurchaseContext
 import { useI18n } from "@/components/i18n-provider";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { useModal } from "@/context/ModalContext";
+import { ServerProviderPicker } from "./ServerProviderPicker";
 import { ServerForm } from "./server-form";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@repo/ui/icons";
@@ -46,6 +47,14 @@ function AddServerDialog({
   );
   const managed = !connectedOnly && mode === "managed";
   const { dialog, onKeyDown } = useDialogFocus(onCancel);
+  const sshForm = (
+    <ServerForm
+      variant="modal"
+      migrationSource={migrationSource}
+      onCancel={onCancel}
+      onSaved={({ server }) => onConnected(server)}
+    />
+  );
   return (
     <div
       ref={dialog}
@@ -80,12 +89,10 @@ function AddServerDialog({
         {managed ? (
           <ManagedServerSetup onReady={onManaged} preserveProject />
         ) : (
-          <ServerForm
-            variant="modal"
-            migrationSource={migrationSource}
-            onCancel={onCancel}
-            onSaved={({ server }) => onConnected(server)}
-          />
+          <>
+            {sshForm}
+            {!migrationSource && <ServerProviderPicker onConnected={onConnected} />}
+          </>
         )}
       </div>
     </div>

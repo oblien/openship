@@ -1,5 +1,5 @@
 import { env } from "../../config/env";
-import { readBoundedResponseText } from "../../lib/bounded-response";
+import { readBoundedResponseText } from "@repo/core/bounded-response";
 import {
   securityAdvisoryAppliesToMode,
   RELEASES_LATEST_API,

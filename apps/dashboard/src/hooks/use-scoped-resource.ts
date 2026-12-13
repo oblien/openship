@@ -80,16 +80,18 @@ export function useScopedResource<T>(
     };
   }, [fetcher, interval, scope, revision]);
   const current = state.owner === scope && state.source === fetcher;
+  const refreshing = current && state.revision !== revision;
+  const retryingWithoutData = refreshing && state.error !== null && state.data === null;
   return {
     data: current ? state.data : null,
-    error: current ? state.error : null,
-    loading: !current || state.loading,
-    refreshing: current && state.revision !== revision,
+    error: current && !refreshing ? state.error : null,
+    loading: !current || state.loading || retryingWithoutData,
+    refreshing,
     refresh,
   };
 }
 
-export function useScopedMutation() {
+export function useScopedMutation(onError?: (error: unknown) => boolean) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const active = useRef(true);
@@ -109,7 +111,7 @@ export function useScopedMutation() {
       const result = await operation();
       return active.current ? result : null;
     } catch (error) {
-      if (active.current) setError(getApiErrorMessage(error));
+      if (active.current && !onError?.(error)) setError(getApiErrorMessage(error));
       return null;
     } finally {
       pending.current = false;

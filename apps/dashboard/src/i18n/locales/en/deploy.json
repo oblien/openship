@@ -1,4 +1,11 @@
 {
+  "setup": {
+    "title": "Deployment setup",
+    "guided": "Step by step",
+    "full": "Full form",
+    "configuration": "Configuration",
+    "review": "Review"
+  },
   "page": {
     "projectNameLabel": "Project Name",
     "projectNameHint": "A unique identifier for your deployment",
@@ -165,6 +172,19 @@
     "gitForwardDescPost": " identity — no build-and-upload. Nothing is stored on the server.",
     "options": {
       "serverViaSsh": "Deploy to your remote server via SSH.",
+      "serverHosting": "Run on a deployment server",
+      "awsStaticHosting": "Static hosting on S3 and CloudFront",
+      "cloudflareNext": "Next.js builds use vinext (beta) in a temporary checkout. Existing OpenNext projects keep OpenNext.",
+      "cloudflareBuild": "OpenShip builds your project in Docker on this host and deploys it to Cloudflare Workers.",
+      "awsNodeHosting": "Serverless Node.js 24 on Lambda",
+      "buildMachine": "Build machine",
+      "startupFile": "Startup file",
+      "startupAutomatic": "Automatic",
+      "buildCache": "Build cache",
+      "buildCacheHelp": "Reuse package downloads and compiler files between builds on this branch.",
+      "pageCache": "Cache public HTML",
+      "pageCacheHelp": "CloudFront can reuse anonymous HTML for up to 60 seconds when the app sends s-maxage. Origin changes can take that long to appear.",
+      "startupFileHelp": "Leave blank for automatic detection. To use a specific file, enter the path from your project root to the JavaScript file that starts your server.",
       "servers": "Your servers",
       "serversCount": "{count} configured servers.",
       "cloud": "OpenShip Cloud",

@@ -12,7 +12,7 @@ import {
   resolveWorkload,
   type ComposeAdvanced,
 } from "@repo/core";
-import type { Database } from "../connection";
+import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
 import { createProjectConnectionRepo } from "./project-connection.repo";
 import { assertServiceSwapResources } from "./service-swap-resources";
@@ -155,13 +155,13 @@ function reconcileComposeEnvironment(
       ((base?.advanced?.environmentTemplateKeys?.includes(key) &&
         value === base.environment?.[key]) ||
         (sourceTemplates.has(key) && value === next));
+    const matchesPreview = sourceTemplates.has(key) && value === preview?.environment?.[key];
     const sourceOwned =
       base === null
-        ? !hasValue ||
-          value === next ||
-          (sourceTemplates.has(key) && value === preview?.environment?.[key])
-        : value === base.environment?.[key] &&
-          hasValue === Object.hasOwn(base.environment ?? {}, key);
+        ? !hasValue || value === next || matchesPreview
+        : (value === base.environment?.[key] &&
+          hasValue === Object.hasOwn(base.environment ?? {}, key)) ||
+          (matchesPreview && templateKeys.has(key) && base.environment?.[key] === next);
     // A legacy literal can be the only durable copy of a credential. Restore
     // its expression only when the scan actually resolved it, or when the live
     // value is that same incomplete preview (so no working value is lost).
@@ -680,6 +680,32 @@ export function normalizeComposeRoutingFields(
 }
 
 // ─── Repository ──────────────────────────────────────────────────────────────
+
+async function writeServiceDeployment(store: Database | DatabaseTransaction, data: Omit<NewServiceDeployment, "id">) {
+  const id = generateId("sd");
+  const now = new Date();
+  await store
+    .insert(serviceDeployment)
+    .values({ id, ...data })
+    .onConflictDoUpdate({
+      target: [serviceDeployment.deploymentId, serviceDeployment.serviceId],
+      set: {
+        serviceName: data.serviceName,
+        containerId: data.containerId ?? null,
+        allocatedResources: data.allocatedResources ?? null,
+        status: data.status,
+        imageRef: data.imageRef ?? null,
+        imageDigest: data.imageDigest ?? null,
+        hostPort: data.hostPort ?? null,
+        hostPorts: data.hostPorts ?? null,
+        ip: data.ip ?? null,
+        reason: data.reason ?? null,
+        reasonSkipped: data.reasonSkipped ?? null,
+        ...serviceDeploymentFinishPatch(data.status, data.finishedAt ?? now, data.finishedAt != null),
+        updatedAt: now,
+      },
+    });
+}
 
 export function createServiceRepo(db: Database, encryption: ConfigurationEncryption) {
   const codec = createConfigurationSecrets(encryption);
@@ -1377,30 +1403,56 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
      * — calling this with a partial payload NULLS the rest, which is how a carried `:latest`
      * service lost the `image_digest` the update scanner reads.
      */
-    async upsertServiceDeployment(data: Omit<NewServiceDeployment, "id">) {
-      const id = generateId("sd");
-      const now = new Date();
-      await db
-        .insert(serviceDeployment)
-        .values({ id, ...data })
-        .onConflictDoUpdate({
-          target: [serviceDeployment.deploymentId, serviceDeployment.serviceId],
-          set: {
-            serviceName: data.serviceName,
-            containerId: data.containerId ?? null,
-            allocatedResources: data.allocatedResources ?? null,
-            status: data.status,
-            imageRef: data.imageRef ?? null,
-            imageDigest: data.imageDigest ?? null,
-            hostPort: data.hostPort ?? null,
-            hostPorts: data.hostPorts ?? null,
-            ip: data.ip ?? null,
-            reason: data.reason ?? null,
-            reasonSkipped: data.reasonSkipped ?? null,
-            ...serviceDeploymentFinishPatch(data.status, data.finishedAt ?? now, data.finishedAt != null),
-            updatedAt: now,
-          },
-        });
+    upsertServiceDeployment(data: Omit<NewServiceDeployment, "id">) {
+      return writeServiceDeployment(db, data);
+    },
+
+    /** Attached infrastructure has its own lifecycle. Copy its confirmed container
+     * and runtime secret versions together, even when application activation fails. */
+    async carryServiceDeployments(rows: ServiceDeployment[], targetId: string) {
+      if (!rows.length) return;
+      const sourceId = rows[0].deploymentId;
+      if (sourceId === targetId || rows.some((row) => row.deploymentId !== sourceId))
+        throw new Error("Invalid source release for carried services.");
+      await db.transaction(async (tx) => {
+        const releases = await tx
+          .select({
+            id: deployment.id,
+            projectId: deployment.projectId,
+            organizationId: deployment.organizationId,
+            environment: deployment.environment,
+            pins: deployment.externalSecretPins,
+          })
+          .from(deployment)
+          .where(inArray(deployment.id, [sourceId, targetId]))
+          .orderBy(asc(deployment.id))
+          .for("update");
+        const source = releases.find((row) => row.id === sourceId);
+        const target = releases.find((row) => row.id === targetId);
+        if (
+          !source ||
+          !target ||
+          source.projectId !== target.projectId ||
+          source.organizationId !== target.organizationId ||
+          source.environment !== target.environment
+        )
+          throw new Error("Carried services must belong to the same project environment.");
+        for (const { id: _id, createdAt: _created, updatedAt: _updated, ...row } of rows)
+          await writeServiceDeployment(tx, { ...row, deploymentId: targetId, checkRunId: null });
+
+        const ids = new Set(rows.map((row) => row.serviceId));
+        const carried = (source.pins ?? []).filter(
+          (pin) => pin.consumerId && ids.has(pin.consumerId),
+        );
+        const retained = (target.pins ?? []).filter(
+          (pin) => !pin.consumerId || !ids.has(pin.consumerId),
+        );
+        if (carried.length || retained.length !== (target.pins?.length ?? 0))
+          await tx
+            .update(deployment)
+            .set({ externalSecretPins: [...retained, ...carried] })
+            .where(eq(deployment.id, targetId));
+      });
     },
 
     /**

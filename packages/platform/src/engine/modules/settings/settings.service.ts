@@ -202,7 +202,7 @@ export async function getDeployDefaults(userId: string): Promise<{
 export async function resolveStrategy(
   framework: string | undefined,
   explicit?: BuildStrategy,
-  opts?: { deployTarget?: "local" | "server" | "cloud" | "cluster" },
+  opts?: { deployTarget?: import("@repo/core").DeployTarget },
 ): Promise<BuildStrategy> {
   // In SaaS/Cloud mode, never allow building locally on the API host
   if (env.CLOUD_MODE) return "server";

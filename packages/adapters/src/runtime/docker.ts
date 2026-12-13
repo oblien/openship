@@ -2281,7 +2281,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     // skipped: the credential lives in the host's git config, which curl can't
     // consult, so a private repo would 404 (a public one succeeds via the clone
     // path just as cheaply). Falls through to git clone on ANY failure.
-    if (!useHelper && !config.gitSsh && !config.gitAmbient) {
+    if (!useHelper && !config.gitSsh && !config.gitAmbient && !config.gitTokenIdentity) {
       const ref = config.commitSha || config.branch;
       const tarUrl = githubTarballUrl(config.repoUrl, ref);
       if (tarUrl) {
@@ -2341,6 +2341,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     const gitInvocation = assembleGitClone({
       repoUrl: config.repoUrl,
       gitToken: config.gitToken,
+      gitTokenIdentity: config.gitTokenIdentity,
       gitTokenRepositories: config.gitTokenRepositories,
       gitCredentialHelperPath: config.gitCredentialHelperPath,
       ssh: sshMaterial,

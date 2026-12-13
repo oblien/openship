@@ -59,9 +59,9 @@ export function createCredentialOperations(
           await deps.requireAdmin(ctx);
           return deps.resources.update(ctx, id, input);
         },
-        async remove(ctx, id) {
+        async remove(ctx, id, input) {
           await deps.requireAdmin(ctx);
-          return deps.resources.remove(ctx, id);
+          return deps.resources.remove(ctx, id, input);
         },
         async verify(ctx, id) {
           await deps.requireAdmin(ctx);

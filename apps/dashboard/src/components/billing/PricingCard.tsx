@@ -13,6 +13,15 @@ export function PricingCardGrid({ count, children }: { count: number; children: 
   return <div className={`grid gap-4 ${CARD_COLUMNS[Math.min(count, 4)] ?? ""}`}>{children}</div>;
 }
 
+export function PricingCardRow({ count, children }: { count: number; children: ReactNode }) {
+  const wideRow = count === 3 ? "@min-[47rem]/pricing:[&>article]:flex-1" : "@min-[63rem]/pricing:[&>article]:flex-1";
+  return (
+    <div className={`flex flex-wrap gap-4 [&>article]:w-full @min-[32rem]/pricing:[&>article]:w-[calc(50%-0.5rem)] [&>article:only-child]:max-w-[26rem] ${wideRow}`}>
+      {children}
+    </div>
+  );
+}
+
 export function PricingCard({
   id,
   name,

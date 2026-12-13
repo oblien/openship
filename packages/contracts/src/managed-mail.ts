@@ -1,4 +1,5 @@
 import { isValidCustomHostname, mailHostname } from "@repo/core";
+import { CheckoutReturnModeSchema } from "./billing-inputs";
 import type { BillingPlanChangeQuote } from "./billing";
 import { Type, type Static } from "@sinclair/typebox";
 
@@ -136,6 +137,8 @@ export interface ManagedMailSummary {
   hasBillingAccount?: boolean;
   sendingConfigured?: boolean;
   sendingAllowance?: number;
+  /** The sender entitlement can differ from the mailbox domain allowance. */
+  sendingDomainLimit?: number;
   pendingPlan?: PaidMailPlan;
   pendingProduct?: MailProduct;
   product?: MailProduct;
@@ -153,6 +156,7 @@ export interface ManagedMailSummary {
 export const MailCheckoutInput = Type.Object(
   {
     plan: paidPlan,
+    returnMode: Type.Optional(CheckoutReturnModeSchema),
     product: Type.Optional(Type.Union(MAIL_PRODUCTS.map((product) => Type.Literal(product)))),
     storageGB: Type.Optional(count),
     expectedMonthlyCents: Type.Optional(cents),
@@ -178,6 +182,11 @@ export const SendingDomainInput = Type.Object(
   { additionalProperties: false },
 );
 export const mailSenderId = Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" });
+export const ManagedSetupRelayInput = Type.Object({
+  senderId: mailSenderId,
+  serviceId: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]{1,128}$" })),
+}, { additionalProperties: false });
+export type ManagedSetupRelay = Static<typeof ManagedSetupRelayInput>;
 export const DedicatedInboxDomainInput = Type.Object({
   ...SendingDomainInput.properties,
   draft: Type.Optional(Type.Literal(true)),
@@ -191,6 +200,25 @@ export const InboxDnsInput = Type.Object({
 export type InboxDnsRequest = Static<typeof InboxDnsInput>;
 
 export type SendingDomainRequest = Static<typeof SendingDomainInput>;
+export const MailboxSmtpPasswordInput = Type.Object({
+  label: Type.String({ minLength: 1, maxLength: 100, pattern: "^[^\\u0000-\\u001f\\u007f]+$" }),
+}, { additionalProperties: false });
+
+export interface MailboxSmtpSettings {
+  host: string;
+  port: number;
+  security: "STARTTLS required";
+  username: string;
+  from: string;
+}
+
+export interface MailboxSmtpPasswords {
+  mailboxLogin?: MailboxSmtpSettings;
+  settings: MailboxSmtpSettings;
+  unavailable: "mail-server" | "verify-domain" | "inactive" | null;
+  passwords: Array<{ id: string; label: string }>;
+}
+
 export const MailRelayKeyInput = Type.Object({
   installation: Type.String({ pattern: "^[a-f0-9]{64}$" }),
   installedId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),

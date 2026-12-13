@@ -10,11 +10,10 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
 import { BlurIp } from "@/components/BlurIp";
-import { usePlatform } from "@/context/PlatformContext";
+import { useClusterAccess } from "@/hooks/use-cluster-access";
 import { useRunEvents } from "@/hooks/useRunEvents";
 import { getApiErrorMessage } from "@/lib/api";
 import { computeClustersApi } from "@/lib/api/compute-clusters";
-import { privateNetworksApi } from "@/lib/api/private-networks";
 import { NetworkStatus } from "./NetworkStatus";
 import { NetworkSource } from "./NetworkSource";
 import { NetworkDiagnosticText } from "./NetworkSetupProgress";
@@ -27,8 +26,7 @@ import { ServerSwarm } from "../ServerSwarm";
 export function ClusterDetail({ id }: { id: string }) {
   const { t } = useI18n();
   const c = t.servers.clusters;
-  const { selfHosted, deployMode } = usePlatform();
-  const eligible = selfHosted && deployMode !== "cloud";
+  const { eligible, loadCapabilities } = useClusterAccess();
   const router = useRouter();
   const [cluster, setCluster] = useState<ComputeCluster | null>(null);
   const [capabilities, setCapabilities] = useState<ClusterCapabilities | null>(null);
@@ -45,7 +43,7 @@ export function ClusterDetail({ id }: { id: string }) {
     setCluster(null);
     setError(null);
     if (eligible)
-      void Promise.all([computeClustersApi.get(id), privateNetworksApi.capabilities()])
+      void Promise.all([computeClustersApi.get(id), loadCapabilities()])
         .then(([next, caps]) => {
           if (active) {
             setCluster(next);
@@ -58,7 +56,7 @@ export function ClusterDetail({ id }: { id: string }) {
     return () => {
       active = false;
     };
-  }, [id, eligible, attempt]);
+  }, [id, eligible, loadCapabilities, attempt]);
   const stream = useRunEvents<{ computeClusters: ComputeCluster[] }>(
     eligible && cluster?.id === id ? "system/networks/stream" : null,
     (snapshot) => {

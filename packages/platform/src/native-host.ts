@@ -13,9 +13,10 @@ import { AppError, OperationError, ValidationError, type DeploymentEvent } from 
 import type { PlatformKernel } from "./index";
 import type { PlatformDeploymentOperations } from "./deployments";
 import type { PlatformProjectOperations } from "./projects";
-import { ProjectControlSchemas, ServiceCollectionSchemas, ServiceResourceSchemas, DomainCollectionSchemas, DomainResourceSchemas, DomainScopedSchemas, DnsOperationSchemas, CredentialCollectionSchemas, CredentialResourceSchemas, ServerCollectionSchemas, ServerResourceSchemas } from "@repo/contracts";
+import { ProjectControlSchemas, ServiceCollectionSchemas, ServiceResourceSchemas, DomainCollectionSchemas, DomainResourceSchemas, DomainScopedSchemas, DnsOperationSchemas, ProviderOperationSchemas, CredentialCollectionSchemas, CredentialResourceSchemas, ServerCollectionSchemas, ServerResourceSchemas } from "@repo/contracts";
 import type { PlatformServiceOperations } from "./services";
 import type { PlatformDomainOperations } from "./domains";
+import type { PlatformProviderOperations } from "./providers";
 import type { PlatformDnsOperations } from "./dns";
 import type { PlatformCredentialOperations } from "./credentials";
 import type { PlatformServerOperations } from "./servers";
@@ -213,6 +214,7 @@ export async function createNativePlatform(value: NativePlatformOptions): Promis
   };
   const serviceResources = Object.fromEntries([...Object.keys(ServiceCollectionSchemas), ...Object.keys(ServiceResourceSchemas)].map(name => [name, (...args: unknown[]) => call(`services.${name}`, ...args)])) as Omit<PlatformServiceOperations, "streamLogs">;
   const domainResources = Object.fromEntries(Object.keys({ ...DomainCollectionSchemas, ...DomainResourceSchemas, ...DomainScopedSchemas }).map(name => [name, (...args: unknown[]) => call(`domains.${name}`, ...args)])) as Omit<PlatformDomainOperations, "verifyStream">;
+  const providers = Object.fromEntries(Object.keys(ProviderOperationSchemas).map(name => [name, (...args: unknown[]) => call(`providers.${name}`, ...args)])) as PlatformProviderOperations;
   const dns = Object.fromEntries(Object.keys(DnsOperationSchemas).map(name => [name, (...args: unknown[]) => call(`dns.${name}`, ...args)])) as PlatformDnsOperations;
   const serverResources = Object.fromEntries([...Object.keys({ ...ServerCollectionSchemas, ...ServerResourceSchemas }), "getInstallSession", "respondToInstall"].map(name => [name, (...args: unknown[]) => call(`servers.${name}`, ...args)])) as Omit<PlatformServerOperations, "openInstallStream" | "openInstallEvents" | "openMonitor" | "openContainerApplyStream" | "openContainerApplyEvents" | "openManagedNetworkPreparationEvents" | "openManagedNetworkOperationEvents" | "openClusterEvents" | "openClusterRuntimeEvents" | "openClusterStorageEvents">;
   const credentials = Object.fromEntries(Object.keys({ ...CredentialCollectionSchemas, ...CredentialResourceSchemas }).map(name => [name, (...args: unknown[]) => call(`credentials.${name}`, ...args)])) as PlatformCredentialOperations;
@@ -318,6 +320,7 @@ export async function createNativePlatform(value: NativePlatformOptions): Promis
     services: Object.freeze(services),
     domains: Object.freeze(domains),
     dns: Object.freeze(dns),
+    providers: Object.freeze(providers),
     credentials: Object.freeze(credentials),
     servers: Object.freeze(servers),
     backups: Object.freeze(backups),

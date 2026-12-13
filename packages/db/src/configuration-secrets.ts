@@ -18,7 +18,7 @@ export const SERVICE_SECRET_FIELDS = [
 ] as const;
 // Keep routing identity and composeDeployment.decision queryable in SQL. The
 // service snapshot includes env, build args, advanced inline files and baselines.
-export const DEPLOYMENT_SECRET_FIELDS = ["composeServices"] as const;
+export const DEPLOYMENT_SECRET_FIELDS = ["composeServices", "routingDnsPlan"] as const;
 
 export function isPlainConfiguration(value: unknown): value is Record<string, unknown> | unknown[] {
   return value !== null && typeof value === "object" && Object.keys(value).length > 0;

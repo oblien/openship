@@ -4,6 +4,10 @@ import { getChangelog } from "@/lib/changelog";
 import { FEATURES } from "@/lib/features";
 import { COMPARISONS, COMPARISONS_REVIEWED_AT } from "@/lib/comparisons";
 import { MIGRATION_SOURCES } from "@/lib/migration-sources";
+import {
+  SELF_HOSTED_COMPARISON_PATH,
+  SELF_HOSTED_COMPARISON_REVIEWED_AT,
+} from "@/lib/self-hosted-comparison";
 import { APP_LOCALES } from "@repo/core";
 import { isLocalizedPath, languageAlternates, localizedHref } from "@/i18n/routing";
 
@@ -56,6 +60,12 @@ export async function GET() {
       changefreq: "monthly" as const,
       priority: 0.8,
     })),
+    {
+      loc: `${SITE_URL}${SELF_HOSTED_COMPARISON_PATH}`,
+      lastmod: SELF_HOSTED_COMPARISON_REVIEWED_AT,
+      changefreq: "monthly" as const,
+      priority: 0.85,
+    },
     ...MIGRATION_SOURCES.map((source) => ({
       loc: `${SITE_URL}/migrate/${source.slug}`,
       changefreq: "monthly" as const,
@@ -83,7 +93,7 @@ export async function GET() {
       ...entry,
       loc: absolute(SITE_URL + localizedHref(pathname, locale)),
       alternates: Object.fromEntries(
-        Object.entries(languageAlternates(pathname)).map(([lang, href]) => [lang, absolute(href)]),
+        Object.entries<string>(languageAlternates(pathname)).map(([lang, href]) => [lang, absolute(href)]),
       ),
     }));
   });

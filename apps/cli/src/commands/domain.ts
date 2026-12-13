@@ -254,13 +254,22 @@ const dnsCmd = new Command("dns").description("Plan and apply provider-managed D
 dnsCmd.command("plan").argument("<id>", "Domain ID").option("--server <id>", "Target server ID")
   .description("Preview DNS record changes without applying them")
   .action((id: string, opts) => printResult(() => getShipClient().domains.dnsPlan(id, { serverId: opts.server })));
-dnsCmd.command("apply").argument("<id>", "Domain ID").option("--server <id>", "Target server ID")
+dnsCmd
+  .command("apply")
+  .requiredOption("--plan <id>", "Plan ID from dns plan")
+  .argument("<id>", "Domain ID")
+  .option("--server <id>", "Target server ID")
   .description("Apply DNS records through the shared provider workflow")
-  .action((id: string, opts) => printResult(async () => {
-    const result = await getShipClient().domains.dnsApply(id, { serverId: opts.server });
-    if (!result.provisioned) process.exitCode = 1;
-    return result;
-  }));
+  .action((id: string, opts) =>
+    printResult(async () => {
+      const result = await getShipClient().domains.dnsApply(id, {
+        planId: opts.plan,
+        serverId: opts.server,
+      });
+      if (!result.provisioned) process.exitCode = 1;
+      return result;
+    }),
+  );
 const challengeCmd = new Command("challenge").description("Manage a DNS certificate challenge");
 challengeCmd.command("get").argument("<id>", "Domain ID").description("Inspect the current challenge and required TXT record")
   .action((id: string) => printResult(() => getShipClient().domains.dnsChallenge(id)));

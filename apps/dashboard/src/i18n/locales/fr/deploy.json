@@ -1,4 +1,11 @@
 {
+  "setup": {
+    "title": "Configuration du déploiement",
+    "guided": "Pas à pas",
+    "full": "Formulaire complet",
+    "configuration": "Configuration",
+    "review": "Examiner"
+  },
   "page": {
     "projectNameLabel": "Nom du projet",
     "projectNameHint": "Un identifiant unique pour votre déploiement",
@@ -165,6 +172,19 @@
     "gitForwardDescPost": " — sans build ni téléversement. Rien n'est stocké sur le serveur.",
     "options": {
       "serverViaSsh": "Déployez sur votre serveur distant via SSH.",
+      "serverHosting": "Exécution sur un serveur de déploiement",
+      "awsStaticHosting": "Hébergement statique sur S3 et CloudFront",
+      "cloudflareNext": "OpenShip compile Next.js avec vinext (bêta) dans une copie temporaire. Les projets OpenNext existants conservent OpenNext.",
+      "cloudflareBuild": "OpenShip compile votre projet dans Docker sur cet hôte et le déploie sur Cloudflare Workers.",
+      "awsNodeHosting": "Node.js 24 sans serveur sur Lambda",
+      "buildMachine": "Machine de compilation",
+      "startupFile": "Fichier de démarrage",
+      "startupAutomatic": "Automatique",
+      "buildCache": "Cache de compilation",
+      "buildCacheHelp": "Réutilise les paquets téléchargés et les fichiers du compilateur pour les compilations de cette branche.",
+      "pageCache": "Mettre le HTML public en cache",
+      "pageCacheHelp": "CloudFront peut réutiliser le HTML des requêtes anonymes pendant 60 secondes au plus si l’application envoie s-maxage. Les modifications à l’origine peuvent prendre ce temps pour apparaître.",
+      "startupFileHelp": "Laissez ce champ vide pour la détection automatique. Pour choisir un fichier, indiquez le chemin depuis la racine du projet vers le fichier JavaScript qui démarre le serveur.",
       "servers": "Vos serveurs",
       "serversCount": "{count} serveurs configurés.",
       "cloud": "OpenShip Cloud",

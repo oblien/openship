@@ -182,6 +182,12 @@ declare const __CLI_VERSION__: string;
 const INSTALL_METHOD_FILE = join(OS_DIR, "install-method");
 /** From-source override: BUILDs api/dashboard/edge instead of pulling them. */
 const BUILD_FILE = join(COMPOSE_DIR, "docker-compose.build.yml");
+/**
+ * Operator-owned override, never written by the CLI. `docker-compose.yml` is
+ * regenerated on every run, so anything an operator customises (extra volumes,
+ * env) can only live here. Layered last so it wins over the generated files.
+ */
+const USER_OVERRIDE_FILE = join(COMPOSE_DIR, "docker-compose.override.yml");
 /** The `.env` this run replaced. See writeEnvFile — recovery for #488. */
 const ENV_BACKUP_FILE = join(COMPOSE_DIR, ".env.bak");
 const ENV_TMP_FILE = join(COMPOSE_DIR, ".env.tmp");
@@ -3298,10 +3304,18 @@ function dbVolumeExists(project: string): boolean {
   );
 }
 
-/** Run `docker compose <args>` in the compose dir, inheriting stdio. */
-function compose(args: string[], opts?: { quiet?: boolean; withBuildOverride?: boolean }): number {
+/** The `-f` flags for a compose run: generated file, optional build override,
+ *  then the operator's own override when one exists. */
+export function composeFileFlags(opts?: { withBuildOverride?: boolean }): string[] {
   const files = ["-f", COMPOSE_FILE];
   if (opts?.withBuildOverride) files.push("-f", BUILD_FILE);
+  if (existsSync(USER_OVERRIDE_FILE)) files.push("-f", USER_OVERRIDE_FILE);
+  return files;
+}
+
+/** Run `docker compose <args>` in the compose dir, inheriting stdio. */
+function compose(args: string[], opts?: { quiet?: boolean; withBuildOverride?: boolean }): number {
+  const files = composeFileFlags(opts);
   const r = spawnSync("docker", ["compose", ...files, ...args], {
     cwd: COMPOSE_DIR,
     stdio: opts?.quiet ? "ignore" : "inherit",

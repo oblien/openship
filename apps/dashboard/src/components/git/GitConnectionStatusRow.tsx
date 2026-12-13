@@ -3,10 +3,11 @@ import type { ReactNode } from "react";
 import type { GitProviderDefinition } from "@repo/core";
 import { AppLogo } from "@repo/ui/app-logo";
 import { interpolate, useI18n } from "@/components/i18n-provider";
+import { ServiceStatusIndicator } from "@/components/services/ServiceStatusBadge";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { Button } from "@/components/ui/button";
 
-export function GitConnectionManageButton({
+export function ConnectionManageButton({
   expanded,
   onClick,
   label,
@@ -91,6 +92,8 @@ export function GitConnectionStatusRow({
     <div className="flex min-w-0 items-center gap-3">
       {login ? (
         <UserAvatar image={avatarUrl} name={login} className="size-10 bg-primary/10 text-primary" />
+      ) : icon === "terminal-prompt" && !brand ? (
+        <Icon name={icon} className="mx-2 size-6 shrink-0 text-muted-foreground" aria-hidden="true" />
       ) : (
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
           {brand ? (
@@ -114,16 +117,16 @@ export function GitConnectionStatusRow({
         {(login || sublabel || optional) && (
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             {login && <Icon name={icon} className="size-3.5 shrink-0" aria-hidden="true" />}
-            {(login || sublabel) && <span className="truncate">{login ? label : sublabel}</span>}
+            {(login || sublabel) && <span className="truncate" title={login ? label : sublabel}>{login ? label : sublabel}</span>}
             {optional && <span>({t.library.sidebar.optional})</span>}
           </div>
         )}
       </div>
       {status == null && connected && (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-bg px-2 py-1 text-xs font-medium text-success">
-            <Icon name="check" className="size-3.5" aria-hidden="true" />
-            {t.library.sidebar.connected}
-          </span>
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={t.library.sidebar.connected}>
+          <ServiceStatusIndicator status="running" />
+          <span className="@max-[17rem]/git-identity:sr-only">{t.library.sidebar.connected}</span>
+        </span>
       )}
     </div>
   );
