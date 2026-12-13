@@ -11,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/
 import { Check, Command, Loader, Paperclip, Plus, Type, X as XIcon } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TextEffect } from '@/components/motion-primitives/text-effect';
-import { senderDisplayNameSchema } from '@zero/server/schemas';
+import { managedAttachmentUsage, senderDisplayNameSchema } from '@zero/server/schemas';
 import { ComposerSender } from './composer-sender';
 import { ScheduleSendPicker } from './schedule-send-picker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -263,6 +263,9 @@ export function EmailComposer({
   const [editedFromName, setEditedFromName] = useState<string | null>();
   const fromName = editedFromName === undefined ? initialFromName : editedFromName ?? undefined;
   const effectiveName = fromName ?? sender?.name;
+  const fileUsage = sender?.managedSending && attachments?.length
+    ? managedAttachmentUsage(attachments.map((file: File) => file.size))
+    : undefined;
 
   const handleAttachment = async (newFiles: File[]) => {
     if (newFiles && newFiles.length > 0) {
@@ -358,6 +361,11 @@ export function EmailComposer({
       const checkedName = senderDisplayNameSchema.optional().safeParse(effectiveName);
       if (!checkedName.success) {
         toast.error(checkedName.error.issues[0].message);
+        return;
+      }
+
+      if (fileUsage?.error) {
+        toast.error(fileUsage.error);
         return;
       }
 
@@ -786,6 +794,11 @@ export function EmailComposer({
         </div>
       </div>
 
+      {fileUsage && (
+        <p role="status" className={cn('px-3 pt-2 text-xs text-muted-foreground', fileUsage.error && 'text-destructive')}>
+          {fileUsage.error ?? <>Added files use {fileUsage.extra} extra {pluralize('send', fileUsage.extra)} per recipient.</>}
+        </p>
+      )}
       {/* Bottom Actions */}
       <div className="inline-flex w-full shrink-0 items-end justify-between self-stretch rounded-b-2xl bg-[#FFFFFF] px-3 py-3 outline-white/5 dark:bg-[#202020]">
         <div className="flex flex-col items-start justify-start gap-2">

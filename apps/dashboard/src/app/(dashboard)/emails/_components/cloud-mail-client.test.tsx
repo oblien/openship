@@ -1259,7 +1259,7 @@ it("keeps sending records available to a previously configured organization", as
   await renderView("mailView=sending");
   expect(container.textContent).toContain("9 accepted · 2 pending");
   expect(container.querySelector('[role="meter"][aria-label="Monthly sending"]')?.textContent).toBe("1%");
-  expect(container.textContent).toContain("489 recipients left");
+  expect(container.textContent).toContain("489 sends left");
   expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
 });
 
@@ -1313,11 +1313,12 @@ it("discloses the overview sending breakdown without refetching usage", async ()
   h.sendingUsage.mockResolvedValue({ usedPeriod: 9, reservedPeriod: 2, policy: { period: 500 } });
   await renderView("tab=overview");
   const trigger = buttonNamed("Monthly sending");
-  expect(container.textContent).not.toContain("489 recipients left");
+  expect(container.textContent).not.toContain("489 sends left");
   expect(container.querySelector('[role="meter"][aria-label="Monthly sending"]')?.textContent).toBe("1%");
   await act(async () => trigger.click());
   expect(container.querySelector('[role="tooltip"]')?.textContent).toContain("9 accepted · 2 pending");
-  expect(container.querySelector('[role="tooltip"]')?.textContent).toContain("489 recipients left");
+  expect(container.querySelector('[role="tooltip"]')?.textContent).toContain("489 sends left");
+  expect(container.querySelector('[role="tooltip"]')?.textContent).toContain("10 extra sends per MB");
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   expect(h.sendingUsage).toHaveBeenCalledTimes(1);
@@ -2216,7 +2217,7 @@ it.each(["mailboxes", "sending", "dedicated"])(
     }
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.textContent).toContain("$1.50");
-    expect(dialog.querySelector("table")?.textContent).toContain("Monthly recipients5,00025,000");
+    expect(dialog.querySelector("table")?.textContent).toContain("Monthly sends5,00025,000");
     expect(h.previewChange).toHaveBeenCalledWith(target, {
       plan: "team",
       storageGB: product === "dedicated" ? 200 : undefined,
@@ -2323,25 +2324,25 @@ it("shows pack price and expiry before opening checkout and reuses the intent on
   h.sendingKeys.mockResolvedValue({ data: [] });
   h.buyRecipientPack.mockRejectedValue(new Error("Checkout unavailable"));
   await renderView("mailView=sending");
-  const trigger = buttonNamed("Extra recipients");
+  const trigger = buttonNamed("Extra sends");
   expect(container.textContent).not.toContain("$5.00");
   trigger.focus();
   await act(async () => trigger.click());
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect([...dialog.querySelectorAll("article h3")].map(el => el.textContent)).toEqual([
-    "2,000 recipients", "10,000 recipients", "50,000 recipients",
+    "2,000 sends", "10,000 sends", "50,000 sends",
   ]);
   expect(dialog.textContent).toContain("expire at the end of the current UTC month");
   expect(h.buyRecipientPack).not.toHaveBeenCalled();
-  await act(async () => buttonNamed("Buy", dialog.querySelector('article[aria-label="10,000 recipients"]')!).click());
+  await act(async () => buttonNamed("Buy", dialog.querySelector('article[aria-label="10,000 sends"]')!).click());
   expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("Checkout unavailable");
   await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(document.activeElement).toBe(trigger);
   await act(async () => trigger.click());
   const reopened = document.querySelector<HTMLElement>('[role="dialog"]')!;
-  await act(async () => buttonNamed("Buy", reopened.querySelector('article[aria-label="10,000 recipients"]')!).click());
-  await act(async () => buttonNamed("Buy", reopened.querySelector('article[aria-label="2,000 recipients"]')!).click());
+  await act(async () => buttonNamed("Buy", reopened.querySelector('article[aria-label="10,000 sends"]')!).click());
+  await act(async () => buttonNamed("Buy", reopened.querySelector('article[aria-label="2,000 sends"]')!).click());
   const [first, retry, otherPack] = h.buyRecipientPack.mock.calls;
   expect(first).toEqual([10, expect.any(String)]);
   expect(retry).toEqual(first);

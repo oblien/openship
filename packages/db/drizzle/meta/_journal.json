@@ -1877,6 +1877,13 @@
       "when": 1795223452997,
       "tag": "0267_provider_imports",
       "breakpoints": true
+    },
+    {
+      "idx": 268,
+      "version": "7",
+      "when": 1795223452998,
+      "tag": "0268_mail_attachment_sends",
+      "breakpoints": true
     }
   ]
 }

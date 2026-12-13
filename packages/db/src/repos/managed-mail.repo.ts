@@ -136,8 +136,8 @@ export function createManagedMailRepo(db: Database) {
     },
     async submissionTotals(org: string, serviceId: string | undefined, month: Date, day: Date) {
       const [totals] = await db.select({
-        accepted: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'accepted' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
-        pending: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
+        accepted: sql<number>`coalesce(sum(${submissions.recipients} + ${submissions.attachmentSends}) filter (where ${submissions.status} = 'accepted' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
+        pending: sql<number>`coalesce(sum(${submissions.recipients} + ${submissions.attachmentSends}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
         day: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.createdAt} >= ${day.toISOString()}), 0)`.mapWith(Number),
         pendingDay: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${day.toISOString()}), 0)`.mapWith(Number),
         firstInDay: sql<string | null>`min(${submissions.createdAt}) filter (where ${submissions.createdAt} >= ${day.toISOString()})`,
@@ -146,7 +146,7 @@ export function createManagedMailRepo(db: Database) {
       return totals!;
     },
     async outstandingRecipients(org: string, serviceId?: string) {
-      const [row] = await db.select({ count: sql<number>`coalesce(sum(${submissions.recipients}), 0)`.mapWith(Number) }).from(submissions)
+      const [row] = await db.select({ count: sql<number>`coalesce(sum(${submissions.recipients} + ${submissions.attachmentSends}), 0)`.mapWith(Number) }).from(submissions)
         .where(and(eq(submissions.organizationId, org), serviceId ? eq(submissions.serviceId, serviceId) : isNull(submissions.serviceId), eq(submissions.status, "pending")));
       return row!.count;
     },

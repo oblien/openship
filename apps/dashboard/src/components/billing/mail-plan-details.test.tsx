@@ -78,7 +78,7 @@ it("shows shared mailbox hosting and the sending allowance without presenting th
   });
   await render();
   expect(host.textContent).toContain("Shared mailboxes");
-  expect(host.textContent).toContain("Monthly recipients");
+  expect(host.textContent).toContain("Monthly sends");
   expect(host.textContent).not.toContain("mail.shared.example.test");
   expect(host.textContent).not.toContain("Dedicated mail server");
 });

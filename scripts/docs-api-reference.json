@@ -4304,7 +4304,7 @@
     "mail.send": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Submit text or HTML with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
+      "description": "Send text or HTML with optional attachments, inline images and reply headers using a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
       "route": "POST /api/mail/send"
     },
     "servers.getFirewall": {
@@ -5864,12 +5864,12 @@
     "POST /api/mail/sending/recipient-packs": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
+      "description": "Open a one-time checkout for extra sends on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
     },
     "GET /api/mail/sending/recipient-packs/:id": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+      "description": "Read the purchase state, credited sends, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
     },
     "GET /api/mail/sending/usage": {
       "page": "mail",

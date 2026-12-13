@@ -355,7 +355,7 @@
   },
   "resourcesGuide": {
     "freeEmail": "Kostenlose E-Mail",
-    "recipientsPerMonth": "{count} Empfänger/Monat",
+    "recipientsPerMonth": "{count} Sendungen/Monat",
     "mailboxOne": "{count} Postfach",
     "mailboxesMany": "{count} Postfächer",
     "mailDomainOne": "{count} Mail-Domain",

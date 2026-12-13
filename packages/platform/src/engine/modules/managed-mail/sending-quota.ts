@@ -1,3 +1,4 @@
+import { attachmentSendsPerRecipient } from "./attachment-usage";
 import { createHash } from "node:crypto";
 import { OblienError } from "@repo/adapters";
 import { AppError } from "@repo/core";
@@ -21,7 +22,7 @@ function chargeState(receipt: Receipt): "released" | "accepted" | "pending" {
 
 /** Import receipts that can still change or age out of the rolling daily window.
  * Older settled recipients only need a balance for the remainder of this UTC month. */
-export async function captureSendingBaseline(org: string, namespace: string, hasHistory: boolean): Promise<Baseline> {
+async function captureSendingBaseline(org: string, namespace: string, hasHistory: boolean): Promise<Baseline> {
   const now = new Date();
   const baseline: Baseline = { at: now.toISOString(), month: 0, pending: 0, day: 0 };
   if (!hasHistory) return baseline;
@@ -105,23 +106,47 @@ export async function sendingUsage(owner: SendingOwner) {
   };
 }
 
+/** Hold the same sending lock as key creation, the historical snapshot and reservations. */
+export async function enablePlanAccounting(org: string, namespace: string) {
+  const account = await repos.managedMail.account(org);
+  if (account?.sendingBaseline) return account.sendingBaseline;
+  if (!account) throw new AppError("Enable sending for this mail plan first.", 409);
+  if (account.sendingEnabled) {
+    const keys = await getOblienClient().mail.keys.list(namespace, { limit: 1 });
+    if (keys.data.length || keys.nextCursor)
+      throw new AppError("Switch to the OpenShip API relay, then revoke existing direct sending keys and mailbox SMTP passwords in Sending before adding a mail plan or sending attachments.", 409, "mail_direct_keys_active");
+  }
+  const sendingBaseline = await captureSendingBaseline(org, namespace, account.sendingEnabled);
+  await repos.managedMail.updateAccount(org, { sendingBaseline });
+  return sendingBaseline;
+}
+
 export async function submitForPlan(owner: SendingOwner, message: Message, requestId: string) {
+  const extraPerRecipient = attachmentSendsPerRecipient(message);
   const provider = getOblienClient().mail.messages;
   // Serializes the historical snapshot with in-flight single-plan sends, and budget reservations across API replicas.
   return createProvisionLock("managed-mail:sending:" + owner.org).run(async () => {
-    const baseline = (await repos.managedMail.account(owner.org))?.sendingBaseline;
     const grant = await sendingEntitlement(owner);
     if (!grant) throw new AppError("This mail plan is inactive.", 403);
+    // A single-plan workspace normally relies on upstream recipient counts.
+    // Its first file needs local monthly accounting before any provider call.
+    const baseline = extraPerRecipient && !owner.serviceId
+      ? await enablePlanAccounting(owner.org, owner.namespace)
+      : (await repos.managedMail.account(owner.org))?.sendingBaseline;
     if (!baseline) {
       if (owner.serviceId) throw new AppError("Enable sending for this mail plan first.", 409);
       return provider.send(owner.namespace, message, { idempotencyKey: requestId });
     }
-    const payloadHash = createHash("sha256").update(JSON.stringify(message, Object.keys(message).sort())).digest("hex");
+    const payloadHash = createHash("sha256").update(JSON.stringify(message, (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+        : value)).digest("hex");
     const previous = await repos.managedMail.submission(owner.org, requestId);
     if (previous && (previous.serviceId !== (owner.serviceId ?? null) || previous.payloadHash !== payloadHash))
       throw new AppError("This idempotency key belongs to a different submission.", 409, "mail_idempotency_conflict");
     if (previous?.receiptId) return provider.get(owner.namespace, previous.receiptId);
     const recipients = message.to.length + (message.cc?.length ?? 0) + (message.bcc?.length ?? 0);
+    const attachmentSends = recipients * extraPerRecipient;
     const now = new Date();
     const dayStart = +now - 86400000;
     const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
@@ -129,14 +154,14 @@ export async function submitForPlan(owner: SendingOwner, message: Message, reque
     if (!holding || +previous.createdAt < dayStart || +previous.createdAt < monthStart) {
       const usage = await planUsage(owner, baseline, now);
       const limits = mailEntitlementLimits(grant);
-      const addMonth = holding && +previous.createdAt >= monthStart ? 0 : recipients;
+      const addMonth = holding && +previous.createdAt >= monthStart ? 0 : recipients + attachmentSends;
       const addDay = holding && +previous.createdAt >= dayStart ? 0 : recipients;
       const needed = usage.accepted + usage.pending + addMonth - limits.recipients;
       if (usage.day + addDay > limits.dailyRecipients ||
           (needed > 0 && needed > await repos.managedMail.packAllowance(owner.org, owner.serviceId, now)))
         throw new AppError("This mail plan has reached its sending limit.", 429, "mail_quota_exhausted");
       if (previous) await repos.managedMail.updateSubmission(owner.org, requestId, { status: "pending", createdAt: now });
-      else await repos.managedMail.reserveSubmission({ organizationId: owner.org, serviceId: owner.serviceId, requestId, payloadHash, recipients, createdAt: now });
+      else await repos.managedMail.reserveSubmission({ organizationId: owner.org, serviceId: owner.serviceId, requestId, payloadHash, recipients, attachmentSends, createdAt: now });
     }
     let receipt: Receipt;
     try {
@@ -144,7 +169,7 @@ export async function submitForPlan(owner: SendingOwner, message: Message, reque
     } catch (error) {
       // A timeout or an unknown outcome still owns its reservation. Retry with the same request ID.
       if ((!previous || previous.status === "released") && error instanceof OblienError &&
-          [400, 401, 403, 404, 422, 429].includes(error.status ?? 0))
+          [400, 401, 403, 404, 413, 422, 429].includes(error.status ?? 0))
         await repos.managedMail.updateSubmission(owner.org, requestId, { status: "released" });
       throw error;
     }

@@ -9,6 +9,19 @@
 import { z } from 'zod';
 import { sanitizeSignatureHtml } from './signature';
 
+// Webmail ships separately from the Cloud API. This estimate is for display only.
+// Cloud recomputes the charge using the authenticated submission's decoded bytes.
+export function managedAttachmentUsage(sizes: number[]) {
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  const MiB = 1024 * 1024;
+  const error = sizes.length > 10
+    ? 'You can attach up to 10 files.'
+    : sizes.some(size => size <= 0 || size > 2 * MiB) || total > 5 * MiB
+      ? 'Attach nonempty files up to 2 MiB each and 5 MiB combined.'
+      : undefined;
+  return { error, extra: Math.ceil(total * 10 / MiB) };
+}
+
 export const senderDisplayNameSchema = z.string().max(128)
     .regex(/^[^\p{Cc}\u2028\u2029<>]*$/u, 'Use a name without line breaks or angle brackets.')
     .trim();

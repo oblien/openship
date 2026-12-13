@@ -15,6 +15,7 @@ import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { discoverMailbox } from "./discovery";
 import { connectHostedSending } from "@repo/platform/engine/modules/managed-mail/hosted-sending";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
   MailChangePreviewInput,
   MailChangeConfirmInput,
@@ -27,6 +28,7 @@ import {
   SendingDomainInput,
   InboxDnsInput,
   ManagedTestEmailInput,
+  MAIL_ATTACHMENT_LIMITS,
   MailSendInput,
   MailRelayKeyInput,
   MailboxSmtpPasswordInput,
@@ -378,6 +380,10 @@ r.post("/sending/domains/:id/smtp-key", { tag: "billing:admin", body: MailRelayK
 cloudRoute("delete", "/sending/keys/:id", { tag: "billing:admin" }, async (org, c) =>
   revokeMailApiKey(await requestSendingOwner(org, c), providerId(c)),
 );
+r.use("/send", bodyLimit({
+  maxSize: MAIL_ATTACHMENT_LIMITS.submission,
+  onError: (c) => c.json({ error: "Mail submission is too large." }, 413),
+}));
 r.post("/send", { tag: "mail_sender:write", body: MailSendInput, authorizationHandledByOperation: true }, async (c) => {
   const input = await c.req.json<Static<typeof MailSendInput>>();
   return c.json(await operationData(c, submitMail(operationContext(c), input)), 202);

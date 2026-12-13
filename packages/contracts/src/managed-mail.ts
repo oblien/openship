@@ -225,6 +225,21 @@ export const MailRelayKeyInput = Type.Object({
 }, { additionalProperties: false });
 export const MAIL_SEND_PATH = "/mail/send";
 const address = Type.String({ maxLength: 254, pattern: "^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" });
+export const MAIL_ATTACHMENT_LIMITS = {
+  files: 10, perFile: 2 * 1024 * 1024, combined: 5 * 1024 * 1024,
+  // Includes base64, message bodies and JSON overhead.
+  submission: 8 * 1024 * 1024,
+} as const;
+// Visible ASCII excluding angle brackets and @ on either side of the single separator.
+const threadId = Type.String({ maxLength: 254, pattern: "^<[!-;=?A-~]+@[!-;=?A-~]+>$" });
+const mailAttachment = Type.Object({
+  filename: Type.String({ minLength: 1, maxLength: 255, pattern: "^[^/\\\\\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]+$" }),
+  contentType: Type.String({ maxLength: 78, pattern: "^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$" }),
+  content: Type.String({ minLength: 4, maxLength: 4 * Math.ceil(MAIL_ATTACHMENT_LIMITS.perFile / 3),
+    description: "Standard base64 file bytes, without a data URL prefix." }),
+  disposition: Type.Optional(Type.Union([Type.Literal("attachment"), Type.Literal("inline")])),
+  contentId: Type.Optional(Type.String({ maxLength: 78, pattern: "^[a-zA-Z0-9_.+@-]+$" })),
+}, { additionalProperties: false });
 export const MailSendInput = Type.Object({
   from: address,
   fromName: Type.Optional(Type.String({
@@ -235,6 +250,9 @@ export const MailSendInput = Type.Object({
   cc: Type.Optional(Type.Array(address, { maxItems: 50 })),
   bcc: Type.Optional(Type.Array(address, { maxItems: 50 })),
   replyTo: Type.Optional(Type.Array(address, { maxItems: 50 })),
+  inReplyTo: Type.Optional(threadId),
+  references: Type.Optional(Type.Array(threadId, { minItems: 1, maxItems: 32 })),
+  attachments: Type.Optional(Type.Array(mailAttachment, { maxItems: MAIL_ATTACHMENT_LIMITS.files })),
   subject: Type.String({ minLength: 1, maxLength: 998, pattern: "^[^\\x00-\\x1f\\x7f]+$" }),
   text: Type.Optional(Type.String({ minLength: 1, maxLength: 250000 })),
   html: Type.Optional(Type.String({ minLength: 1, maxLength: 250000 })),

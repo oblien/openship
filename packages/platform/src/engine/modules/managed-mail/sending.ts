@@ -1,4 +1,4 @@
-import { captureSendingBaseline, submitForPlan } from "./sending-quota";
+import { enablePlanAccounting, submitForPlan } from "./sending-quota";
 import { env } from "../../config/env";
 import { createHash } from "node:crypto";
 import type { ExecutionContext } from "../../../context";
@@ -96,16 +96,6 @@ async function syncPolicy(org: string) {
     });
   await repos.managedMail.updateAccount(org, { sendingEnabled: true });
   return namespace;
-}
-
-/** Called with the organization's sending lock held throughout the cutover. */
-async function enablePlanAccounting(org: string, namespace: string) {
-  const account = await repos.managedMail.account(org);
-  if (account?.sendingBaseline) return;
-  if (account?.sendingEnabled && (await listSendingKeys(namespace)).data.length)
-    throw new AppError("Switch to the OpenShip API relay, then revoke existing direct sending keys and mailbox SMTP passwords in Sending before enabling another mail plan.", 409);
-  const sendingBaseline = await captureSendingBaseline(org, namespace, !!account?.sendingEnabled);
-  await repos.managedMail.updateAccount(org, { sendingBaseline });
 }
 
 export async function activateSending(owner: SendingOwner) {
@@ -415,7 +405,13 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
     return { context: ctx, data: publicReceipt(receipt) };
   } catch (error) {
     if (!(error instanceof OblienError)) throw error;
+    if (error.status === 413 || error.code === "mail_attachment_too_large" || error.code === "PAYLOAD_TOO_LARGE")
+      throw new AppError("The provider rejected the message size. Reduce the attachments and try again.", 413, "mail_attachment_too_large");
     switch (error.code) {
+      case "mail_invalid_attachment":
+        throw new AppError("The provider declined an attachment. Check its file type, name and encoding.", 400, error.code);
+      case "mail_invalid_thread":
+        throw new AppError("Invalid In-Reply-To or References header.", 400, error.code);
       case "mail_quota_exhausted":
       case "mail_throttled":
         throw new AppError("The sending limit was reached.", 429, error.code);

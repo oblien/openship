@@ -711,6 +711,59 @@ it("scopes an OpenShip application key to submission, its workspace and one veri
   expect((await submit(input, { Authorization: "Bearer " + replacement.key })).status).toBe(401);
 });
 
+it("charges decoded attachment bytes per recipient without inflating daily counts or double-charging retries", async () => {
+  const owner = await seedOwner();
+  const namespace = sendingNamespace(owner.orgId);
+  h.grants = JSON.stringify({ [owner.orgId]: { plan: "solo", until: new Date(Date.now() + 60000).toISOString() } });
+  h.mail.tenants.ensure.mockResolvedValue({ namespace, holds: [] });
+  h.mail.tenants.getPolicy.mockResolvedValue({ revision: 1 });
+  h.mail.domains.get.mockResolvedValue({ id: "files", domain: "team.test", state: "ready" });
+  const { key } = await (await call(owner, "/sending/domains/files/key", {})).json();
+  const submit = (body: object) => call({ ...owner, auth: { Authorization: "Bearer " + key } }, "/send", body);
+  const usage = async () => (await call(owner, "/sending/usage")).json();
+  const file = { filename: "notes.pdf", contentType: "application/pdf", content: "AAEC" };
+  const input = { from: "hello@team.test", to: ["a@mail.test"], cc: ["b@mail.test"], bcc: ["c@mail.test"],
+    subject: "Re: Notes", html: '<img src="cid:logo">', inReplyTo: "<parent@mail.test>", references: ["<parent@mail.test>"],
+    idempotencyKey: "thread-notes-01" };
+  for (const bad of [{ content: "AAA!" }, { content: "AAEB=" }, { content: "f0VMRg==" }, { filename: "../private" }, { filename: "test.exe" },
+    { filename: "a\\file" }, { contentType: "text/plain\\r\\n" }, { path: "file.txt" }, { disposition: "inline" }]) {
+    expect((await submit({ ...input, attachments: [{ ...file, ...bad }] })).status).toBe(400);
+  }
+  expect((await submit({ ...input, inReplyTo: "<parent@mail.test>\r\nBcc: x" })).status).toBe(400);
+  expect((await submit({ ...input, attachments: Array(11).fill(file) })).status).toBe(400);
+  expect((await submit({ ...input, text: "x".repeat(8 * 1024 * 1024) })).status).toBe(413);
+  const logo = { filename: "logo.png", contentType: "image/png", contentId: "logo", disposition: "inline",
+    content: Buffer.alloc(1024 * 1024 - 3).toString("base64") };
+  const submission = { ...input, attachments: [file, logo] };
+  expect((await submit({ ...input, attachments: [logo, logo] })).status).toBe(400);
+  expect((await submit({ ...submission, from: "hello@other.test" })).status).toBe(403);
+  expect(h.mail.messages.send).not.toHaveBeenCalled();
+
+  // Leave room for exactly one submission. A direct key would bypass this budget.
+  h.mail.usage.get.mockResolvedValue({ usedPeriod: 4967, reservedPeriod: 0, used24h: 0, reserved24h: 0 });
+  h.mail.keys.list.mockResolvedValueOnce({ data: [{ id: "legacy" }], nextCursor: null });
+  expect((await submit(submission)).status).toBe(409);
+  expect(h.mail.messages.send).not.toHaveBeenCalled();
+  h.mail.messages.send.mockRejectedValueOnce(new OblienError("Too large", 413, "mail_attachment_too_large"));
+  expect((await submit(submission)).status).toBe(413);
+  expect(await usage()).toMatchObject({ usedPeriod: 4967, reservedPeriod: 0, reserved24h: 0 });
+  const held = { id: "file-receipt", createdAt: new Date().toISOString(), state: "queued", reason: null, credits: { state: "held" } };
+  h.mail.messages.send.mockResolvedValue(held);
+  h.mail.messages.get.mockResolvedValue(held);
+  const attempts = await Promise.all([submit(submission), submit(submission)]);
+  expect(attempts.map(r => r.status)).toEqual([202, 202]);
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(2);
+  expect(h.mail.messages.send).toHaveBeenLastCalledWith(namespace,
+    expect.objectContaining({ attachments: [file, logo], inReplyTo: input.inReplyTo, references: input.references }),
+    expect.objectContaining({ idempotencyKey: expect.stringMatching(/^openship-api-/) }));
+  expect(await usage()).toMatchObject({ usedPeriod: 4967, reservedPeriod: 33, reserved: 33, reserved24h: 3 });
+  expect((await submit({ ...input, attachments: [{ ...file, content: "AAED" }, logo] })).status).toBe(409);
+  expect((await submit({ ...input, idempotencyKey: "another" })).status).toBe(429);
+  h.mail.messages.get.mockResolvedValue({ ...held, state: "accepted", credits: { state: "charged" } });
+  expect((await call(owner, "/sending/messages/file-receipt")).status).toBe(200);
+  expect(await usage()).toMatchObject({ usedPeriod: 5000, reservedPeriod: 0, used24h: 3, reserved24h: 0 });
+});
+
 it("honors existing email PATs only on submission and only with their stored grant", async () => {
   const owner = await seedOwner();
   const key = "opsh_send_existing_installation_fixture";
@@ -2746,6 +2799,16 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   h.grants = JSON.stringify({ [org]: [{ plan: "team", until }, { plan: "business", dedicated: true, until }] });
   expect(await (await control(owner, "/sending/usage" + shared)).json()).toMatchObject({ usedPeriod: 4998, reservedPeriod: 3, policy: { period: 40000 } });
   expect(await (await control(owner, "/sending/usage" + business)).json()).toMatchObject({ reservedPeriod: 2, policy: { period: 75000 } });
+  // Exercise the complete 5 MiB limit through the router, including the linked plan view.
+  const file = (mb: number) => ({ filename: "report.pdf", contentType: "application/pdf",
+    content: Buffer.alloc(mb * 1024 * 1024).toString("base64") });
+  const sendFiles = await call({ ...owner, auth: { Authorization: "Bearer " + dedicatedKey.key } }, "/send", {
+    from: "hello@business.test", to: ["a@mail.test"], subject: "Reports", text: "Attached",
+    idempotencyKey: "all-reports", attachments: [file(2), file(2), file(1)],
+  });
+  expect(sendFiles.status).toBe(202);
+  expect(await (await control(owner, "/sending/usage" + business)).json()).toMatchObject({ reservedPeriod: 53, reserved24h: 3 });
+  expect(await (await control(owner, "/sending/usage" + shared)).json()).toMatchObject({ reservedPeriod: 3 });
   h.grants = JSON.stringify({ [org]: [{ plan: "business", dedicated: true, until }] });
   expect((await submit(sharedKey.key, "shared.test", "expired-plan")).status).toBe(403);
   expect((await submit(dedicatedKey.key, "business.test", "active-plan")).status).toBe(202);
