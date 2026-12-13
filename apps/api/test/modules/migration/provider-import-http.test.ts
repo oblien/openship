@@ -320,22 +320,38 @@ async function workerFixture() {
   const resource = { ...source, resourceId: "stable" };
   const tags: string[] = [];
   const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-    const path = new URL(String(url)).pathname.split("/workers/")[1];
+    const { pathname } = new URL(String(url));
+    const path = pathname.split("/workers/")[1] ?? pathname.split("/").pop();
     const result = {
       scripts: [{ id: "shop", tag: "stable", tags }],
       "scripts/shop/settings": { tags, bindings: [] },
       "scripts/shop/deployments": {
         deployments: [{ id: "current", versions: [{ version_id: "live", percentage: 100 }] }],
       },
-      "scripts/shop/subdomain": { enabled: false },
+      "scripts/shop/subdomain": { enabled: false, previews_enabled: false },
+      "scripts/shop/schedules": { schedules: [] },
+      queues: [],
+      workflows: [],
+      zones: [],
+      "durable_objects/namespaces": [],
       "scripts/shop/versions": { items: [{ id: "old" }] },
       domains: [],
     }[path!];
     if (!result || init?.method === "POST") throw new Error("Unexpected Worker request");
     return Response.json({ success: true, result });
   });
-  const git = (name = "git-shop", credentialId = second.id) =>
-    ensureProject(
+  // Capture the approval before either writer claims the script. The
+  // fingerprint includes the account, even for identically named Workers.
+  const initial = await capabilities.workerReview("shop");
+  const git = async (name = "git-shop", credentialId = second.id) => {
+    let approval = initial;
+    if (credentialId !== second.id) {
+      const { capabilities: account } = await resolveCloudAccount(orgId, credentialId);
+      if (account.provider !== "cloudflare") throw Error("Expected Cloudflare");
+      approval = await account.workerReview("shop");
+    }
+    const { version, fingerprint } = approval;
+    return ensureProject(
       {
         name,
         framework: "cloudflare-worker",
@@ -350,12 +366,13 @@ async function workerFixture() {
         cloudflareRelease: {
           credentialId,
           kind: "node",
-          linkedWorker: { name: "shop", version: "live", fingerprint: "a".repeat(64) },
+          linkedWorker: { name: "shop", version, fingerprint },
         },
       },
       orgId,
       ctx,
     );
+  };
   const review = await post(auth, "review", resource);
   expect(review.status).toBe(200);
   const importWorker = () =>
@@ -627,12 +644,10 @@ it("refuses an account move when a Worker is claimed during credential verificat
   const other = await connect(orgId, "on", "Other account", otherAccount);
   await git("already-owned", other.id);
   let claimed: string | undefined;
-  fetcher.mockImplementation(async (url) => {
-    if (new URL(String(url)).pathname.endsWith("/workers/subdomain")) {
-      claimed = (await git("claimed-during-verification", moving.id)).project_id;
-      return Response.json({ success: true, result: { subdomain: "tester" } });
-    }
-    return Response.json({ success: true, result: [] });
+  fetcher.mockImplementationOnce(async (url) => {
+    expect(new URL(String(url)).pathname).toMatch(/\/workers\/subdomain$/);
+    claimed = (await git("claimed-during-verification", moving.id)).project_id;
+    return Response.json({ success: true, result: { subdomain: "tester" } });
   });
   await expect(
     updateCredential(orgId, moving.id, { values: { accountId: otherAccount } }),

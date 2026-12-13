@@ -1102,7 +1102,9 @@ async function authorizeHostingPlacement(
     resourceType: "server", resourceId: "*", action: "admin",
   });
   const { requireManagedReleaseAccount } = await import("../deployments/managed-release");
-  return requireManagedReleaseAccount(organizationId, hosting, { linkCheck });
+  if (linkCheck && binding.cloudflareRelease?.linkedWorker)
+    return requireManagedReleaseAccount(organizationId, hosting, { linkCheck });
+  return requireManagedReleaseAccount(organizationId, hosting);
 }
 
 async function createProductionProject(
