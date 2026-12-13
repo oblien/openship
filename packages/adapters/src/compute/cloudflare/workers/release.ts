@@ -284,12 +284,14 @@ export function managedWorker(
     const revision = releaseTag(deploymentId);
     const journal = publicationJournal(name(id), revision, checkpoint);
     const [subdomain, tags] = await journal.confirm(() => Promise.all([api.subdomain(), api.inspect(id)]));
-    if (!tags?.includes(revision))
+    if (!tags?.includes(revision)) {
+      if (journal.stage === "uploading") await journal.advance("unconfirmed");
       throw new AppError(
         "Cloudflare could not confirm the interrupted release. Redeploy to try again.",
         409,
         "HOSTING_RELEASE_MISMATCH",
       );
+    }
     const events = change && eventIdentity(change.previous.events) !== eventIdentity(change.next.events)
       ? changedWorkerEvents(api, id, tags, change, true, editTags, journal)
       : workerEvents(api, id, tags, approval, editTags, journal);
@@ -426,7 +428,12 @@ export function managedWorker(
             throw new AppError("Worker upload confirmation is pending.", 503, "MANAGED_RELEASE_PENDING");
           throw inspection;
         }
-        if (!current?.includes(revision)) throw error;
+        if (!current?.includes(revision)) {
+          // A missing or stale settings read cannot disprove an ambiguous PUT.
+          // A later retry still needs the live revision and serving version.
+          await journal.advance("unconfirmed");
+          throw error;
+        }
       }
       measured?.("edgePublish", Math.round(performance.now() - started));
     }

@@ -56,6 +56,7 @@ function fixture() {
     cached: false,
     loseUpload: false,
     loseConfirmation: false,
+    missingConfirmation: false,
     denyConfirmation: false,
     replaceDuringDomainLookup: false,
     deploymentReadStatus: 200,
@@ -145,6 +146,7 @@ function fixture() {
       const script = base + "/scripts/" + service;
       if (path === script + "/settings") {
         if (remote.denyConfirmation && remote.uploads.length > 1) return response(null, 403);
+        if (remote.missingConfirmation && remote.uploads.length) return response(null, 404);
         if (remote.loseConfirmation && remote.uploads.length) return response(null, 503);
         return remote.tags ? response({ tags: remote.tags }) : response(null, 404);
       }
@@ -319,6 +321,26 @@ describe("managed Worker publication", () => {
     expect(progress.every(entry => entry.revision === result.revision && entry.resource === result.resource)).toBe(true);
     expect(remote.uploads).toHaveLength(1);
     expect(remote.activations).toBe(1);
+  });
+
+  it.each([false, true])("records an unconfirmed upload when settings return 404, recovering=%s", async recovering => {
+    const { worker, remote } = fixture();
+    const progress: WorkerPublicationProgress[] = [];
+    const save = async (entry: WorkerPublicationProgress) => { progress.push(entry); };
+    remote.loseUpload = true;
+    remote.missingConfirmation = !recovering;
+    remote.loseConfirmation = recovering;
+    await expect(worker.publish("project", "one", node, {}, undefined, undefined, { checkpoint: { save } }))
+      .rejects.toMatchObject({ code: recovering ? "MANAGED_RELEASE_PENDING" : "CLOUDFLARE_API_ERROR" });
+    if (recovering) {
+      remote.loseConfirmation = false;
+      remote.missingConfirmation = true;
+      await expect(worker.recover("project", "one", undefined, { saved: progress[0], save }))
+        .rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+    }
+    expect(progress).toEqual([expect.objectContaining({ stage: "uploading" }), { ...progress[0], stage: "unconfirmed" }]);
+    expect(remote.uploads).toHaveLength(1);
+    expect(remote.activations).toBe(0);
   });
 
   it("checks the owner again before activating an uploaded bare Worker", async () => {
