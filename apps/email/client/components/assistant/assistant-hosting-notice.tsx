@@ -10,23 +10,25 @@ type Availability = Pick<
 
 function DedicatedMail() {
   return (
-    <div className="flex items-start gap-3.5">
-      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-violet-500/10 text-violet-600 dark:text-violet-300">
-        <MailIcon name="server" className="size-5" />
-      </span>
-      <div className="min-w-0 space-y-1.5">
-        <h3 className="text-sm font-medium">Assistant on Dedicated Mail</h3>
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          Keep Assistant available in webmail on your own cloud server. Connect your AI provider to
-          summarize threads and draft replies.
-        </p>
+    <div className="@container rounded-[26px] bg-[#f3f0fc] dark:bg-[#2a2634]">
+      <div className="flex flex-col items-start gap-4 p-5 @xl:flex-row @xl:items-center @xl:p-6">
+        <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[#e5ddff] text-[#664da6] dark:bg-[#42365c] dark:text-[#d6c3ff]">
+          <MailIcon name="server" className="size-5" />
+        </span>
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <h3 className="text-sm font-medium">Assistant on Dedicated Mail</h3>
+          <p className="text-[13px] leading-relaxed text-[#635975] dark:text-[#c6bed5]">
+            Run Assistant on your mail server to summarize threads and draft replies with your AI
+            provider.
+          </p>
+        </div>
         <a
-          className="inline-flex items-center gap-1 py-1 text-[13px] font-medium hover:underline underline-offset-4"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-4 py-2.5 text-[13px] font-medium text-[#56418e] transition-colors hover:bg-[#e5ddff] dark:bg-[#40374f] dark:text-[#e2d5ff] dark:hover:bg-[#514567]"
           href="https://app.openship.io/billing/plans?product=email&mailProduct=dedicated"
           target="_blank"
           rel="noopener noreferrer"
         >
-          View dedicated plans <MailIcon name="arrow-up-right" className="size-5" />
+          View dedicated plans <MailIcon name="arrow-up-right" className="size-4" />
         </a>
       </div>
     </div>
@@ -41,7 +43,7 @@ export function SharedAssistant({ onConnect }: { onConnect: () => void }) {
           <span className="-rotate-12 rounded-2xl bg-muted p-3">
             <img src="/claude.png" className="size-7 object-contain" alt="" />
           </span>
-          <span className="relative z-10 grid size-16 -translate-y-1 place-items-center rounded-[20px] bg-[#cbd8ff] text-[#233865] ring-4 ring-panelLight dark:ring-panelDark">
+          <span className="relative z-10 grid size-16 -translate-y-1 place-items-center rounded-[20px] bg-[#cbd8ff] text-[#233865]">
             <MailIcon name="mcp" className="size-8" />
           </span>
           <span className="rotate-12 rounded-2xl bg-muted p-3">
@@ -52,7 +54,7 @@ export function SharedAssistant({ onConnect }: { onConnect: () => void }) {
         <p className="mx-auto mt-2 max-w-64 text-sm leading-relaxed text-muted-foreground">
           Connect Claude, Codex or another MCP client to search this mailbox and draft replies.
         </p>
-        <Button asChild className="mt-5 rounded-xl px-5">
+        <Button asChild className="mt-5 rounded-full px-5">
           <Link to="/settings/agents#connect" onClick={onConnect}>
             Connect via MCP <MailIcon name="arrow-right" />
           </Link>
@@ -61,9 +63,7 @@ export function SharedAssistant({ onConnect }: { onConnect: () => void }) {
           <MailIcon name="shield-check" /> Every send needs your approval.
         </p>
       </section>
-      <div className="border-t border-border/60 pt-5">
-        <DedicatedMail />
-      </div>
+      <DedicatedMail />
     </div>
   );
 }

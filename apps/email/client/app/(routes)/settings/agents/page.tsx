@@ -23,12 +23,10 @@ export default function AgentsPage() {
   return (
     <SettingsCard
       title="AI & agents"
-      description="Choose what your agent can do in this mailbox. You approve each send in Scheduled."
+      description="You control mailbox access and approve every send in Scheduled."
     >
       <AgentConnections />
-      <div className="border-t border-border/60 pt-6">
-        <AssistantSettings key={account.data?.id} />
-      </div>
+      <AssistantSettings key={account.data?.id} />
     </SettingsCard>
   );
 }
@@ -74,7 +72,7 @@ function AssistantSettings() {
       {!assistant.data.configured && !connected ? (
         <AssistantHostingNotice {...assistant.data} />
       ) : (
-        <div className="overflow-hidden rounded-2xl bg-muted/40">
+        <div className="overflow-hidden rounded-3xl bg-muted/50">
           <div className="flex flex-wrap items-center justify-between gap-4 p-4">
             <div className="min-w-0 space-y-1">
               <p className="flex items-center gap-2.5 font-medium">
@@ -131,7 +129,7 @@ function AssistantSettings() {
             )}
           </div>
           {enabled && (
-            <div className="flex items-center justify-between gap-6 border-t px-4 py-3">
+            <div className="flex items-center justify-between gap-6 bg-foreground/[0.03] px-4 py-3">
               <div className="space-y-1">
                 <label htmlFor="assistant-sends" className="text-[13px]">
                   Prepare send proposals

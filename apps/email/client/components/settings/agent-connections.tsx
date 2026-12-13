@@ -49,7 +49,7 @@ function ManageConnection({
     >
       <DialogContent
         showOverlay
-        className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] space-y-5 overflow-y-auto rounded-2xl border-0"
+        className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] space-y-5 overflow-y-auto rounded-3xl border-0 [&_button]:rounded-full"
       >
         <DialogTitle className="break-words text-lg font-medium">
           {revoking ? "Revoke access for " + connection.name + "?" : connection.name}
@@ -125,17 +125,22 @@ function Connections({ data }: { data: ConnectionList }) {
     if (location.hash === "#connect") setExpanded(true);
   }, [location.key, location.hash]);
   return (
-    <section className="space-y-5" aria-labelledby="agents-heading">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="agents-heading" className="flex items-center gap-2.5 font-medium">
-          <MailIcon name="mcp" className="size-5" />{" "}
+    <section
+      className="space-y-5 rounded-[28px] bg-[#f4f6fb] p-4 @lg:p-6 dark:bg-[#242529]"
+      aria-labelledby="agents-heading"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 id="agents-heading" className="flex items-center gap-3 text-base font-medium">
+          <span className="grid size-10 place-items-center rounded-2xl bg-[#dbe5ff] text-[#304980] dark:bg-[#353e59] dark:text-[#c0d1ff]">
+            <MailIcon name="mcp" className="size-6" />
+          </span>
           {active.length ? "Connected agents" : "Connect via MCP"}
         </h2>
         {!!active.length && (
           <Button
             variant="secondary"
             size="sm"
-            className="rounded-xl"
+            className="rounded-full bg-white dark:bg-white/10"
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
           >
@@ -143,50 +148,44 @@ function Connections({ data }: { data: ConnectionList }) {
             {expanded ? "Close setup" : "Add connection"}
           </Button>
         )}
+        {showSetup && browser && (
+          <div
+            className="flex w-full rounded-full bg-[#e4e8f2] p-1 @xl:w-auto dark:bg-[#191a1e]"
+            role="group"
+            aria-label="Connection method"
+          >
+            {["Browser sign-in", "Access token"].map((label, i) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={manual === !!i}
+                className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-1 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-white aria-pressed:text-[#274382] @xs:px-3 @xs:text-[13px] @xl:px-4 dark:aria-pressed:bg-[#c6d7ff] dark:aria-pressed:text-[#1e325e]"
+                onClick={() => setManual(!!i)}
+              >
+                <MailIcon name={i ? "key" : "globe"} className="hidden @xs:block" />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {showSetup && (
         <div className="space-y-5">
-          {browser && (
-            <div
-              className="inline-flex max-w-full rounded-xl bg-muted/60 p-1"
-              role="group"
-              aria-label="Connection method"
-            >
-              {["Browser sign-in", "Access token"].map((label, i) => (
-                <button
-                  key={label}
-                  aria-pressed={manual === !!i}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted-foreground aria-pressed:bg-panelLight aria-pressed:text-foreground aria-pressed:shadow-sm dark:aria-pressed:bg-panelDark"
-                  onClick={() => setManual(!!i)}
-                >
-                  <MailIcon name={i ? "key" : "globe"} />
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-          {secureEndpoint(origin) && (
-            <div className="space-y-2">
-              <p className="text-[13px] font-medium">Server URL</p>
-              <ServerUrl url={origin + "/mcp"} />
-            </div>
-          )}
+          {secureEndpoint(origin) && <ServerUrl url={origin + "/mcp"} />}
           {browser && !manual ? (
             <BrowserSetup url={origin + "/mcp"} />
           ) : (
             <div className="space-y-3.5">
               <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {browser
-                  ? "Use a token for clients that accept a Bearer token instead of browser sign-in."
+                  ? "Create a Bearer token for your agent. Choose its permissions and when it expires."
                   : "Browser sign-in requires a trusted webmail URL. Use a token for clients that support Bearer authentication."}
               </p>
               {secureEndpoint(origin) ? (
-                <>
-                  <Button className="rounded-xl" onClick={() => setTokenOpen(true)}>
-                    <MailIcon name="key" />
-                    Create token
-                  </Button>
-                </>
+                <Button className="rounded-full px-5" onClick={() => setTokenOpen(true)}>
+                  <MailIcon name="key" />
+                  Create token
+                </Button>
               ) : (
                 <p role="alert">Open webmail over HTTPS to connect an agent.</p>
               )}
@@ -195,13 +194,16 @@ function Connections({ data }: { data: ConnectionList }) {
         </div>
       )}
       {!!active.length && (
-        <div className="divide-y divide-border/60">
+        <div className="space-y-2.5">
           {active.map((item) => (
-            <div key={item.id} className="flex items-center justify-between gap-3 py-3.5">
+            <div
+              key={item.id}
+              className="flex items-center justify-between gap-3 rounded-2xl bg-white p-4 dark:bg-black/20"
+            >
               <div className="min-w-0 space-y-1.5">
                 <p className="flex items-center gap-2 font-medium">
                   <span className="truncate">{item.name}</span>
-                  <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
+                  <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-normal text-muted-foreground">
                     {item.browser ? "Browser" : "Token"}
                   </span>
                 </p>
@@ -221,7 +223,7 @@ function Connections({ data }: { data: ConnectionList }) {
               <Button
                 variant="secondary"
                 size="sm"
-                className="rounded-xl"
+                className="rounded-full bg-[#eef1f9] dark:bg-white/10"
                 onClick={() => setEditing(item.id)}
               >
                 Manage

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTRPC, useTRPCClient } from "@/providers/query-provider";
+import { ChevronDown } from "@/components/icons/icons";
 import { MailIcon } from "@/components/icons/mail-icons";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -23,12 +24,19 @@ export function AccessFields({
   return (
     <fieldset>
       <legend className="text-sm font-medium">Mailbox permissions</legend>
-      <div className="mt-1 divide-y divide-border/60">
+      <div className="mt-2.5 rounded-[20px] bg-[#f4f6fb] px-4 py-1 dark:bg-[#242529]">
         {permissions
           .filter((p) => !allowed || allowed.includes(p.scope))
           .map(({ scope, name, detail, icon }) => (
-            <label key={scope} className="flex items-center gap-3 py-3">
-              <MailIcon name={icon} className="text-muted-foreground" />
+            <label key={scope} className="flex cursor-pointer items-center gap-3 py-3">
+              <MailIcon
+                name={icon}
+                className={
+                  scopes.includes(scope)
+                    ? "text-[#4261a5] dark:text-[#c6d7ff]"
+                    : "text-muted-foreground"
+                }
+              />
               <span className="min-w-0 flex-1 text-[13px] font-medium">
                 {name}
                 <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
@@ -36,6 +44,7 @@ export function AccessFields({
                 </span>
               </span>
               <Switch
+                className="data-[state=checked]:bg-[#4569cb] data-[state=unchecked]:bg-foreground/20 dark:data-[state=checked]:bg-[#668af0]"
                 aria-label={name}
                 checked={scopes.includes(scope)}
                 onCheckedChange={(checked) =>
@@ -46,19 +55,22 @@ export function AccessFields({
           ))}
       </div>
       {setDays && (
-        <label className="flex items-center justify-between gap-3 border-t border-border/60 pt-3 text-[13px]">
+        <label className="flex items-center justify-between gap-3 pt-4 text-[13px]">
           Access expires in
-          <select
-            className="cursor-pointer rounded-lg bg-muted px-2.5 py-2 text-[13px]"
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-          >
-            {[1, 7, 30, 90].map((d) => (
-              <option value={d} key={d}>
-                {d} {d === 1 ? "day" : "days"}
-              </option>
-            ))}
-          </select>
+          <span className="relative">
+            <select
+              className="cursor-pointer appearance-none rounded-full bg-muted py-2 ps-4 pe-9 text-[13px]"
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value))}
+            >
+              {[1, 7, 30, 90].map((d) => (
+                <option value={d} key={d}>
+                  {d} {d === 1 ? "day" : "days"}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute end-3.5 top-1/2 w-2.5 -translate-y-1/2 fill-current" />
+          </span>
         </label>
       )}
     </fieldset>
@@ -114,7 +126,7 @@ export function ReviewAgent({ query }: { query: string }) {
         Grant access to <strong className="font-medium text-foreground">{details.email}</strong>{" "}
         only. The app provided its own name. Check that you trust its callback before continuing.
       </p>
-      <p className="break-all rounded-xl bg-muted/60 px-3 py-2.5 font-mono text-xs" dir="ltr">
+      <p className="break-all rounded-2xl bg-muted/60 px-3 py-2.5 font-mono text-xs" dir="ltr">
         {details.redirect}
       </p>
       <AccessFields
@@ -128,7 +140,7 @@ export function ReviewAgent({ query }: { query: string }) {
         Access continues after sign-out. Revoke it anytime in AI & agents.
       </p>
       {error && <p role="alert">Could not complete this request. Reopen it from your agent.</p>}
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 [&_button]:rounded-full">
         <Button disabled={busy} variant="ghost" onClick={() => void decide(false)}>
           Deny
         </Button>
