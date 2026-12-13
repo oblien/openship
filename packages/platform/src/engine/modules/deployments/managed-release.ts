@@ -208,7 +208,7 @@ export function validateManagedRelease(snapshot: DeploymentConfigSnapshot, multi
     if (dest.provider !== "cloudflare" || snapshot.framework !== "cloudflare-worker")
       throw unsupported("Only native Workers accept Worker configuration changes.");
     const change = snapshot.workerChange;
-    assertWorkerChange(snapshot.cloudflareRelease, change.repair ? { previous: change.next, next: change.previous } : change);
+    assertWorkerChange(snapshot.cloudflareRelease, change, change.repair);
   }
   if (snapshot.cloudflareRelease?.events !== undefined)
     assertWorkerEventApproval(snapshot.cloudflareRelease.events);

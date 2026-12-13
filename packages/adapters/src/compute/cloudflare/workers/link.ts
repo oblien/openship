@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { AppError, type CloudflareReleaseDestination, type WorkerEventApproval } from "@repo/core";
+import { AppError, type CloudflareReleaseDestination, type WorkerEventApproval, type WorkerChange } from "@repo/core";
 import type { ExistingWorkerReview } from "@repo/contracts";
 import { cloudflareFetch, cloudflareList } from "../../../cloudflare-api";
 import { currentDeployment } from "./delivery";
@@ -151,9 +151,20 @@ export function checkLinkedEvents(review: ExistingWorkerReview, approved?: Worke
     throw conflict("The linked Worker has unexpected settings or triggers. Review them in Cloudflare.");
 }
 
-export function checkLinkedUpload(body: FormData, review: ExistingWorkerReview, first: boolean, inherited: string[]) {
+export function checkLinkedUpload(
+  body: FormData, review: ExistingWorkerReview, first: boolean, inherited: string[],
+  actions: WorkerChange["secretActions"] = [],
+) {
   const metadata = JSON.parse(String(body.get("metadata")));
   if (!metadata.main_module) throw conflict("A linked Worker requires a module entry point.");
+  for (const { name, action } of actions) {
+    if (first || inherited.includes(name)) throw conflict("Review the inherited Worker secrets again.");
+    const next = metadata.bindings.find((row: Binding) => row.name === name);
+    if (action === "manage" && next?.type !== "secret_text")
+      throw conflict("Set a runtime secret for " + name + " before transferring it to OpenShip.");
+    if (action === "remove" && next)
+      throw conflict("Remove " + name + " from the new Worker bindings before retiring it.");
+  }
   for (const binding of review.bindings) {
     const next = metadata.bindings.find((row: Binding) => row.name === binding.name);
     if (binding.type === "secret_text") {

@@ -18,6 +18,8 @@ export interface CloudflareReleaseDestination {
 export interface WorkerChange {
   /** Only set by the controller from an incomplete active receipt. */
   repair?: boolean;
+  /** One-time admin decisions for bindings leaving Cloudflare inheritance. */
+  secretActions?: { name: string; action: "manage" | "remove" }[];
   previous: CloudflareReleaseDestination;
   next: CloudflareReleaseDestination;
   activeId: string;

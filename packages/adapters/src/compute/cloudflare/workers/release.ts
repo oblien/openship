@@ -323,7 +323,7 @@ export function managedWorker(
         await servingVersion(api, id, revisions[0]);
       }
     }
-    const inherited = linked?.secrets ?? [];
+    const inherited = (change ? change.next.linkedWorker : linked)?.secrets ?? [];
     for (const secret of output.cliRequirements?.secrets ?? []) {
       if (!Object.hasOwn(runtimeEnv, secret) && !inherited.includes(secret))
         throw new AppError("Set the Worker runtime secret " + secret + " before deployment.", 400);
@@ -387,7 +387,7 @@ export function managedWorker(
       }
       const body = workerUpload(name(id), tags, revision, output, runtimeEnv, assets, storage, events);
       if (remote && linked) {
-        checkLinkedUpload(body, remote.review, first, inherited);
+        checkLinkedUpload(body, remote.review, first, inherited, change?.secretActions);
         const latest = await readExistingWorker(account, token, linked.name);
         if (latest.review.fingerprint !== remote.review.fingerprint)
           throw conflict("The linked Worker changed during publication. Review it again.");

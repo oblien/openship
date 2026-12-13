@@ -1890,6 +1890,7 @@ export async function requestBuildAccess(
       throw new ValidationError("Verify the active Worker deployment before changing its settings.");
     assertWorkerChange(current.cloudflareRelease, input.workerChange);
     workerChange = { previous: project.cloudflareRelease!, next: input.workerChange.next, activeId: active.id,
+      ...(input.workerChange.secretActions && { secretActions: input.workerChange.secretActions }),
       revision: receipt.revision, versionId: receipt.versionId };
   }
   if (input.hostingDomain && input.hostingDomains)
