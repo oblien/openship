@@ -45,9 +45,12 @@ export function publicationJournal(
         throw new AppError("The Worker version changed during publication.", 409, "HOSTING_RELEASE_MISMATCH");
       if (!current.versionId) await save({ ...current, versionId });
     },
-    async advance(stage: Stage) {
+    async advance(stage: Stage, carried?: WorkerPublicationProgress["consumers"]) {
       if (current?.stage === stage) return;
-      await save({ ...current, resource, revision, stage });
+      // Checkpoint proven replacements before PUT so a crash cannot turn a
+      // completed replacement into a second detach on the next recovery.
+      const previous = carried && Object.keys(carried).length ? { consumers: carried } : {};
+      await save({ ...previous, ...current, resource, revision, stage });
     },
     consumer(queue: string) {
       return current?.consumers?.[queue];

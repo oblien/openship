@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { AppError, eventIdentity, isValidCustomHostname, isWildcardHostname } from "@repo/core";
-import type { WorkerEventApproval, WorkerStorageBinding } from "@repo/core";
+import type { WorkerEventApproval, WorkerStorageBinding, WorkerPublicationProgress, WorkerChange } from "@repo/core";
 import { changedWorkerEvents } from "./event-change";
 import { assertWorkerUnchanged, consumerPrefix, consumerReservation, isConsumerTag, workerEvents } from "./events";
 import { assertLink, checkLinkedEvents, checkLinkedUpload, readExistingWorker, type WorkerLink } from "./link";
@@ -25,6 +25,13 @@ const domainTag = (alias: WorkerAlias) =>
 const production = (alias: WorkerAlias) =>
   alias.environment === undefined || alias.environment === "production";
 const conflict = (message: string) => new AppError(message, 409, "HOSTING_DOMAIN_CHANGED");
+
+// Action order is a UI detail. Keep the old and new destinations, decision
+// per secret, active deployment and Cloudflare receipt pinned on retries.
+function orderedChange(change: WorkerChange) {
+  const secretActions = [...(change.secretActions ?? [])].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  return { ...change, secretActions };
+}
 
 function workerUpload(
   name: string,
@@ -128,25 +135,25 @@ export function managedWorker(
   const owned = (id: string, tags: string[], alias: WorkerAlias) =>
     alias.service === name(id) && production(alias) && tags.includes(domainTag(alias));
 
-  // This fallback is only for a previously confirmed POST whose tag write
-  // never completed. Normal event checks still compare the remote consumer
-  // ID, script and effective settings before any upload or removal.
+  // A confirmed POST can survive a failed tag write or verification. Only
+  // carry its receipt across revisions when repairing that same transition.
   async function consumerTags(project: string, tags: string[], approval?: WorkerEventApproval) {
-    if (!readConsumers || !approval?.config.queues?.consumers?.length) return tags;
+    const consumers: NonNullable<WorkerPublicationProgress["consumers"]> = {};
     const revisions = tags.filter(tag => tag.startsWith("openship-rev-"));
-    if (revisions.length !== 1) return tags;
+    if (!readConsumers || !approval?.config.queues?.consumers?.length || revisions.length !== 1)
+      return { tags, consumers };
     const saved = await readConsumers(project, name(key(project)), revisions[0]);
-    if (!saved?.consumers || releaseTag(saved.deploymentId) !== revisions[0]) return tags;
-    // A recreated consumer can leave the old tag behind. Never accept both
-    // identities. The live ID and effective settings must match the new proof.
-    let result = tags;
-    for (const queue of approval.queues) {
-      const proof = saved.consumers[queue.id]?.proof;
+    if (!saved?.consumers || releaseTag(saved.deploymentId) !== revisions[0]) return { tags, consumers };
+    for (const row of approval.config.queues.consumers) {
+      const queue = approval.queues.find(queue => queue.source === row.queue);
+      if (!queue) continue;
+      const receipt = saved.consumers[queue.id];
       const prefix = consumerPrefix(queue.id);
-      if (proof?.startsWith(prefix))
-        result = [...result.filter(tag => !tag.startsWith(prefix) && tag !== consumerReservation(queue.id)), proof];
+      if (!receipt?.proof.startsWith(prefix)) continue;
+      consumers[queue.id] = receipt;
+      tags = [...tags.filter(tag => !tag.startsWith(prefix) && tag !== consumerReservation(queue.id)), receipt.proof];
     }
-    return result;
+    return { tags, consumers };
   }
 
   async function active(id: string, domain: string) {
@@ -289,7 +296,7 @@ export function managedWorker(
       const [revision] = revisions;
       const saved = await readConsumers(project, name(id), revision);
       if (saved?.failedChange && releaseTag(saved.deploymentId) === revision &&
-          isDeepStrictEqual(saved.failedChange, change)) {
+          isDeepStrictEqual(orderedChange(saved.failedChange), orderedChange(change))) {
         const versionId = await servingVersion(api, id, revision);
         return { ...change, revision, versionId, repair: true };
       }
@@ -331,7 +338,8 @@ export function managedWorker(
     const subdomain = await api.subdomain();
     const revision = releaseTag(deploymentId);
     const journal = publicationJournal(name(id), revision, checkpoint);
-    const ownership = existing && await consumerTags(project, existing, change && !change.repair ? change.previous.events : approval);
+    const prior = existing && await consumerTags(project, existing, change && !change.repair ? change.previous.events : approval);
+    const ownership = prior?.tags ?? null;
     const events = change && eventIdentity(change.previous.events) !== eventIdentity(change.next.events)
       ? changedWorkerEvents(api, id, ownership!, change, false, editTags, journal)
       : workerEvents(api, id, ownership, approval, editTags, journal);
@@ -393,7 +401,7 @@ export function managedWorker(
           throw conflict("The linked Worker changed during publication. Review it again.");
       }
       if (change) await servingVersion(api, id, change.revision, change.versionId);
-      await journal.advance("uploading");
+      await journal.advance("uploading", change?.repair ? prior?.consumers : undefined);
       progress?.("Publishing the Worker and its assets");
       try {
         await api.upload(id, body);
@@ -540,7 +548,7 @@ export function managedWorker(
     if (tags.some(tag => isConsumerTag(tag) &&
         !queues.some(queue => tag.startsWith(consumerPrefix(queue.id)) || tag === consumerReservation(queue.id))))
       throw conflict("Redeploy to finish retiring queue consumers before removing this Worker.");
-    const ownership = await consumerTags(project, tags, approval);
+    const { tags: ownership } = await consumerTags(project, tags, approval);
     return { id, tags, aliases, events: workerEvents(api, id, ownership, approval) };
   }
 
