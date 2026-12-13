@@ -38,11 +38,18 @@ import { sendingAdminRoute } from './routes/sending-admin';
 import { brandingAdminRoute } from './routes/branding-admin';
 import type { Server } from 'bun';
 import { startOutboxWorker } from './mail/outbox';
+import { agentOAuthRoutes } from './mail/agent-oauth';
 import { mailMcpRoutes } from './mail/mcp';
 
 const app = new Hono();
 
-app.use('*', logger());
+// The consent URL and sign-in redirect carry OAuth state and the callback.
+const requestLog = logger();
+app.use('*', (c, next) =>
+  (c.req.path === '/settings/agents' || c.req.path === '/login') && c.req.query('client_id') !== undefined
+    ? next()
+    : requestLog(c, next),
+);
 
 // Defense-in-depth HTTP response headers. We're primarily an API server,
 // so we deliberately leave CSP unset (the only HTML we ever return is
@@ -104,6 +111,7 @@ app.use(
 
 app.route('/auth', authRoutes);
 app.route('/mail', idleRoute);
+app.route('/', agentOAuthRoutes);
 app.route('/mcp', mailMcpRoutes);
 // Token-gated write API for branding. Openship's dashboard PATCHes
 // here using the shared BRANDING_ADMIN_TOKEN. Reads (`/branding.json`)

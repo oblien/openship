@@ -35,7 +35,7 @@ export default function PrivacyPage() {
     resolver: zodResolver(userSettingsSchema),
   });
 
-  const externalImages = data?.settings.externalImages;
+  const externalImages = form.watch('externalImages');
   useEffect(() => {
     if (data) {
       form.reset({
@@ -68,12 +68,11 @@ export default function PrivacyPage() {
 
   return (
     <div className="grid gap-6">
-      <BlockedSenders />
       <SettingsCard
         title={m['pages.settings.privacy.title']()}
         description={m['pages.settings.privacy.description']()}
         footer={
-          <Button type="submit" form="privacy-form" disabled={isSaving}>
+          <Button type="submit" form="privacy-form" disabled={isSaving || !form.formState.isDirty}>
             {isSaving ? m['common.actions.saving']() : m['common.actions.saveChanges']()}
           </Button>
         }
@@ -85,9 +84,9 @@ export default function PrivacyPage() {
                 control={form.control}
                 name="externalImages"
                 render={({ field }) => (
-                  <FormItem className="bg-popover flex w-full flex-row items-center justify-between rounded-lg border p-4 md:w-auto">
+                  <FormItem className="flex w-full items-center justify-between gap-4 space-y-0">
                     <div className="space-y-0.5">
-                      <FormLabel className="text-base">
+                      <FormLabel className="text-sm">
                         {m['pages.settings.privacy.externalImages']()}
                       </FormLabel>
                       <FormDescription>
@@ -105,9 +104,9 @@ export default function PrivacyPage() {
                 name="trustedSenders"
                 render={({ field }) =>
                   (field.value?.length || 0) > 0 && !externalImages ? (
-                    <FormItem className="bg-popover flex w-full flex-col rounded-lg border p-4">
+                    <FormItem className="flex w-full flex-col border-t pt-5">
                       <div className="space-y-0.5">
-                        <FormLabel className="text-base">
+                        <FormLabel className="text-sm">
                           {m['pages.settings.privacy.trustedSenders']()}
                         </FormLabel>
                         <FormDescription>
@@ -124,6 +123,8 @@ export default function PrivacyPage() {
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <button
+                                  type="button"
+                                  aria-label={m['common.actions.remove']()}
                                   onClick={() =>
                                     field.onChange(field.value?.filter((e) => e !== senderEmail))
                                   }
@@ -146,6 +147,7 @@ export default function PrivacyPage() {
           </form>
         </Form>
       </SettingsCard>
+      <BlockedSenders />
     </div>
   );
 }

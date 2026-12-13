@@ -121,7 +121,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
     [
       "## AI with your mailbox",
       "",
-      "- **Connected agents:** in webmail, Settings → AI & agents gives a mailbox token for Claude Code, Codex or another MCP client. Tools: `mail_search`, `mail_read`, `mail_save_draft`, and `mail_prepare_send`, which needs your approval before anything is sent.",
+      "- **Connected agents:** in webmail, Settings → AI & agents offers browser sign-in or a scoped mailbox token for Claude Code, Codex or another MCP client. Tools: `mail_search`, `mail_read`, `mail_save_draft`, and `mail_prepare_send`, which needs your approval before anything is sent.",
       "- **Mail assistant:** a chat assistant inside webmail that uses your own OpenAI, Anthropic or compatible API key. Included with dedicated mail servers and available on self-hosted installations.",
       "",
       `[Connect Claude or Codex to your mailbox](${SITE_URL}/docs/guides/email-webmail/ai-agents.md)`,
