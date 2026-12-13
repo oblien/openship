@@ -355,7 +355,7 @@
   },
   "resourcesGuide": {
     "freeEmail": "免费邮箱",
-    "recipientsPerMonth": "每月 {count} 位收件人",
+    "recipientsPerMonth": "每月发送 {count} 次",
     "mailboxOne": "{count} 个邮箱",
     "mailboxesMany": "{count} 个邮箱",
     "mailDomainOne": "{count} 个邮件域名",

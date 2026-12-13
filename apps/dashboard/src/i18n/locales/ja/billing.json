@@ -355,7 +355,7 @@
   },
   "resourcesGuide": {
     "freeEmail": "無料メール",
-    "recipientsPerMonth": "月{count}件の宛先",
+    "recipientsPerMonth": "月{count}回の送信",
     "mailboxOne": "メールボックス{count}個",
     "mailboxesMany": "メールボックス{count}個",
     "mailDomainOne": "メールドメイン{count}個",

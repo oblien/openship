@@ -65,6 +65,46 @@ it("maps WordPress storage separately from the private database", () => {
   snapshot.awsRelease!.compose!.services.wordpress!.efs = false;
   expect(() => planAwsCompose(snapshot)).toThrow("EFS");
 });
+it("keeps a read-only named mount read-only when Compose also declares nocopy", () => {
+  const snapshot = from("public-worker", {
+    web: { target: "fargate", efs: true },
+    worker: { target: "fargate" },
+  });
+  const web = snapshot.composeServices!.find((s) => s.name === "web")!;
+  web.volumes = parseComposeFile(`
+services:
+  web:
+    image: nginx
+    volumes:
+      - type: volume
+        source: assets
+        target: /assets
+        read_only: true
+        volume:
+          nocopy: true
+      - cache:/cache:nocopy,rw
+volumes:
+  assets:
+  cache:
+`).services[0]!.volumes;
+  expect(planAwsCompose(snapshot).services.find((s) => s.name === "web")!.volumes).toEqual([
+    { name: "assets", path: "/assets", readOnly: true },
+    { name: "cache", path: "/cache", readOnly: false },
+  ]);
+});
+
+it.each(["ro,rw", "ro,ro", "ro,z", "ro,unknown", "ro,nocopy:rw"])(
+  "rejects invalid or unsupported EFS mount options %s",
+  (mode) => {
+    const snapshot = from("public-worker", {
+      web: { target: "fargate", efs: true },
+      worker: { target: "fargate" },
+    });
+    snapshot.composeServices!.find((s) => s.name === "web")!.volumes = ["data:/data:" + mode];
+    expect(() => planAwsCompose(snapshot)).toThrow(/volume/i);
+  },
+);
+
 it("plans a real Compose file with ordered migration, named Dockerfile, cache and database", () => {
   const snapshot = from("node-data", {
     api: { target: "fargate", path: "/", port: 3000 },

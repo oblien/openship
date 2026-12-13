@@ -48,10 +48,40 @@ it("runs every API shard exactly once alongside the other workspace suites", () 
   expect(ci.test.steps[0].run).toContain('if [ "$API_RESULT" != "success" ]');
   expect(JSON.stringify(ci.test_suites.strategy)).not.toContain("--shard=");
   const tests = gate.test.steps.find((step: any) => step.name === "Run tests");
-  expect(tests.run.trim().split("\n")).toEqual([
-    "bunx turbo run test --filter=!@repo/api --filter=!@repo/email --concurrency=1 --log-order=stream",
-    "bun run test:scripts",
+  expect(tests.run).toBe("${{ matrix.command }}");
+  const suites: { command: string }[] = gate.test.strategy.matrix.include;
+  const commands = suites.map(row => row.command);
+  expect(commands).toEqual([
+    "bun run test:workspace",
+    "bun run test:sdk-cli",
+    "bun run --cwd packages/db test",
   ]);
+  for (const command of commands) {
+    const matching = ci.test_suites.strategy.matrix.include.filter(
+      (row: { command: string }) => row.command === command,
+    );
+    expect(matching).toHaveLength(1);
+  }
+  const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const filters = (script: string) => script.split(" ").filter(arg => arg.startsWith("--filter="));
+  expect(filters(scripts["test:sdk-cli"])).toEqual(["--filter=@repo/sdk", "--filter=@repo/cli"]);
+  expect(filters(scripts["test:workspace"])).toEqual(
+    ["api", "db", "sdk", "cli", "email"].map(pkg => `--filter=!@repo/${pkg}`),
+  );
+  expect(scripts["test:workspace"]).toContain("bun run test:scripts");
+});
+
+it("covers the complete real Docker suite once per release", () => {
+  const docker = workflow("release-gate").jobs["e2e-docker"];
+  const shards: { scope: string; shard: string }[] = docker.strategy.matrix.include;
+  const fast = shards.filter(job => job.scope === "fast");
+  expect(fast.length).toBeGreaterThan(0);
+  expect(fast.map(job => job.shard)).toEqual(fast.map((_, i) => `${i + 1}/${fast.length}`));
+  expect(shards.filter(job => job.scope !== "fast")).toEqual([
+    { scope: "heavy", label: "heavy", shard: "" },
+  ]);
+  expect(docker.steps.at(-1).env.E2E_SHARD).toBe("${{ matrix.shard }}");
+  expect(docker.steps.at(-1).run).toContain("--shard=$E2E_SHARD");
 });
 
 it("runs the release suite once on tag pushes and keeps fresh checks for manual npm publication", () => {
@@ -162,7 +192,9 @@ const dockerJobs = workflow("docker-images").jobs;
 const jobs = [
   "Publish buildkit (manifest)",
   "Publish api (manifest)",
-  `${dockerJobs.gate.name} / ${workflow("release-gate").jobs.test.name}`,
+  ...workflow("release-gate").jobs.test.strategy.matrix.include.map(
+    ({ suite }: { suite: string }) => `${dockerJobs.gate.name} / ${suite}`,
+  ),
   ...dockerJobs["update-e2e"].strategy.matrix.baseline.map((version: string) =>
     dockerJobs["update-e2e"].name.replace("${{ matrix.baseline }}", version)),
   dockerJobs["dashboard-routes"].name,

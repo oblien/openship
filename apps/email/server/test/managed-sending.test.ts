@@ -31,7 +31,7 @@ test('a standalone app sends with its OpenShip key from Apps settings', async ()
     expect(String(url)).toBe('https://api.openship.io/api/mail/send');
     expect(new Headers(request?.headers).get('authorization')).toBe('Bearer ' + key);
     expect(JSON.parse(String(request?.body))).not.toHaveProperty('fromName');
-    await expect(deliverMailboxMessage(mailbox, mailbox, { ...message, inReplyTo: '<id@apps.example>' }))
+    await expect(deliverMailboxMessage(mailbox, mailbox, { ...message, headers: { 'X-Test': 'unsupported' } }))
       .rejects.toThrow('full MIME');
     expect(native).not.toHaveBeenCalled();
   } finally {
@@ -43,7 +43,7 @@ test('a standalone app sends with its OpenShip key from Apps settings', async ()
   }
 });
 
-test('webmail keeps threads, custom headers and attachments on the MIME path', () => {
+test('webmail lets managed sending handle threads and attachments', () => {
   const message = {
     from: 'alice@example.com',
     to: ['bob@example.org'],
@@ -54,11 +54,11 @@ test('webmail keeps threads, custom headers and attachments on the MIME path', (
   expect(needsMime({ ...message, subject: 'x'.repeat(999) })).toBe(true);
   expect(needsMime({ ...message, to: [], bcc: ['bob@example.net'] })).toBe(false);
   expect(needsMime({ ...message, cc: [], bcc: ['bob@example.net'] })).toBe(false);
-  expect(needsMime({ ...message, inReplyTo: '<id@example.com>' })).toBe(true);
+  expect(needsMime({ ...message, inReplyTo: '<id@example.com>' })).toBe(false);
   expect(needsMime({ ...message, attachments: [{ filename: 'notes', content: 'notes' }] })).toBe(
-    true,
+    false,
   );
-  expect(needsMime({ ...message, references: ['<id@example.com>'] })).toBe(true);
+  expect(needsMime({ ...message, references: ['<id@example.com>'] })).toBe(false);
 });
 
 test('only the private sending token installs keys, scoped to the selected sender domain', async () => {
@@ -118,7 +118,10 @@ test('authenticated mailbox dispatch uses the SDK and a stable retry key even af
     bcc: ['archive@example.org'],
     messageId: '<outbox-job@sdk.example>',
     cc: [],
-    html: '',
+    html: '<img src="cid:logo">',
+    attachments: [{ filename: 'a.png', content: Buffer.from([0, 1, 2]), contentType: 'image/png', cid: 'logo' }],
+    inReplyTo: '<parent@sdk.example>',
+    references: ['<parent@sdk.example>'],
     subject: 'New mail',
     text: 'Hello',
   };
@@ -146,6 +149,9 @@ test('authenticated mailbox dispatch uses the SDK and a stable retry key even af
       fromName: 'Zoë from Support',
       to: input.to,
       bcc: input.bcc,
+      html: input.html,
+      attachments: [{ filename: 'a.png', content: 'AAEC', contentType: 'image/png', disposition: 'inline', contentId: 'logo' }],
+      inReplyTo: input.inReplyTo, references: input.references,
       subject: input.subject,
       text: input.text,
     });
@@ -224,18 +230,24 @@ test('a hosted webmail accepts one organization and requires a verified key even
     expect(String(endpoint)).toBe(credential.apiOrigin + '/api/mail/send');
     expect(JSON.parse(String(init?.body))).toMatchObject({ from: hostedMailbox.user, fromName: 'أسامة from OpenShip' });
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + credential.key);
-    await expect(deliverMailboxMessage(hostedMailbox, hostedMailbox, {
+    api.mockResolvedValueOnce(Response.json({ id: 'second', state: 'queued' }, { status: 202 }));
+    await deliverMailboxMessage(hostedMailbox, hostedMailbox, {
       from: hostedMailbox.user, to: ['somebody@example.com'], subject: 'Notes', text: 'attached',
-      attachments: [{ filename: 'notes.txt', content: 'notes' }],
-    })).rejects.toThrow('full MIME');
+      inReplyTo: '<parent@example.com>', references: ['<parent@example.com>'],
+      attachments: [{ filename: 'notes.txt', content: 'notes', contentType: 'text/plain' }],
+    });
+    expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toMatchObject({
+      inReplyTo: '<parent@example.com>', references: ['<parent@example.com>'],
+      attachments: [{ filename: 'notes.txt', content: 'bm90ZXM=', contentType: 'text/plain', disposition: 'attachment' }],
+    });
     const legacy = await sendingAdminRoute.request(url, {
       method: 'PUT', headers, body: JSON.stringify({ namespace, key: 'legacy-fixture', keyId: 'legacy' }),
     });
     expect(legacy.status).toBe(200);
     await expect(deliverMailboxMessage(hostedMailbox, hostedMailbox, {
       from: hostedMailbox.user, to: ['somebody@example.com'], subject: 'Re: Notes', text: 'reply',
-      inReplyTo: '<previous@example.com>',
-    })).rejects.toThrow('full MIME');
+      attachments: [{ filename: 'notes.txt', content: 'notes' }],
+    })).rejects.toThrow('Reconnect mailbox sending');
     expect(native).not.toHaveBeenCalled();
   } finally {
     const { db, schema } = await import('../src/db');
@@ -326,8 +338,8 @@ test('a linked server submits with its OpenShip domain key and preserves the ret
     expect(new Headers(first?.headers).get('authorization')).toBe('Bearer ' + credentials.key);
     expect(first?.body).toBe(retry?.body);
     expect(JSON.parse(String(first?.body))).toEqual({ from: mailbox.user, to: input.to, subject: input.subject, text: input.text, idempotencyKey: expect.stringMatching(/^[a-f0-9]{64}$/) });
-    await expect(deliverMailboxMessage(mailbox, mailbox, { ...input, attachments: [{ filename: 'notes.txt', content: 'Notes' }] }))
-      .rejects.toThrow('full MIME');
+    await expect(deliverMailboxMessage(mailbox, mailbox, { ...input, attachments: [{ filename: 'notes.txt', content: Buffer.alloc(2 * 1024 * 1024 + 1) }] }))
+      .rejects.toThrow('2 MiB');
     expect(auth).toHaveBeenCalledTimes(2);
     expect(native).not.toHaveBeenCalled();
   } finally {

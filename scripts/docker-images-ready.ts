@@ -27,6 +27,8 @@ export function verifiedDockerImages(
     // for the suite and the actual upgrade before accepting its manifests.
     jobs.some((job) => job.status !== "completed" || job.conclusion !== "success") ||
     !successfulJob(jobs, "Release gate / Typecheck + tests") ||
+    !successfulJob(jobs, "Release gate / SDK and CLI") ||
+    !successfulJob(jobs, "Release gate / Database") ||
     !successfulJob(jobs, "E2E (full stack update from previous)") ||
     !successfulJob(jobs, "E2E (full stack update from 0.9.3)") ||
     !successfulJob(jobs, "Audit dashboard route surface") ||

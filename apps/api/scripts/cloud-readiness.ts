@@ -15,6 +15,20 @@ record("Webhook secret configured", Boolean(process.env.OBLIEN_WEBHOOK_SECRET));
 record("Subscription purchases enabled", process.env.BILLING_ENABLED === "true");
 
 const billing = new OblienBillingApi({ clientId, clientSecret, baseUrl: apiBase.toString() });
+if (process.argv.includes("--mail-sending") || process.argv.includes("--dedicated-mail-fleet")) {
+  const check = "Managed mail has no direct provider credentials";
+  try {
+    if (process.env.CLOUD_MODE !== "true" || !clientId || !clientSecret) throw new Error("Missing Cloud configuration");
+    const { Oblien } = await import("@repo/adapters");
+    const { inspectMailSending } = await import("./mail-sending-readiness");
+    const client = new Oblien({ clientId, clientSecret, baseUrl: apiBase.toString() });
+    const { provisioned, unprovisioned, direct } = await inspectMailSending(client);
+    record(check, direct.length === 0, `${provisioned} provisioned, ${unprovisioned} unprovisioned` +
+      (direct.length ? ". Migrate and revoke direct keys in " + direct.join(", ") : ""));
+  } catch {
+    record(check, false, "Unable to verify the mail tenant and key inventory.");
+  }
+}
 if (process.argv.includes("--dedicated-mail-fleet")) {
   const { parseDedicatedMailFleet, listDedicatedWorkerServers } =
     await import("@repo/platform/engine/modules/managed-mail/dedicated-worker");

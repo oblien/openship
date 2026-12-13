@@ -51,7 +51,7 @@ function PriceComparison({ plan, pricing, interval }: {
       <strong>{copy("Included savings")} <bdi>{money(savings)}</bdi></strong>
       <PlanFacts facts={[
         { label: copy(plan.name), value: money(price) },
-        { label: copy("Sending at {rate} per 1,000 recipients", { rate: money(rate) }), value: money(sendingValue) },
+        { label: copy("Sending at {rate} per 1,000 sends", { rate: money(rate) }), value: money(sendingValue) },
         { label: copy("Management for {count} servers", { count: management.includedServers }), value: money(managementValue) },
       ]} />
       <p>{copy("Based on standalone prices at full usage. Both are included in your plan.")}</p>
@@ -115,7 +115,7 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
           <span className="pp-compute-mail-heading">
             <strong className="pp-compute-mail-title"><Mail size={15} aria-hidden="true" />{copy("Free email")}</strong>
             <span aria-hidden="true">·</span>
-            <span className="pp-compute-mail-quota">{copy("{count, number} recipients/mo", { count: plan.includedMail.recipients })}</span>
+            <span className="pp-compute-mail-quota">{copy("{count, number} sends/mo", { count: plan.includedMail.recipients })}</span>
           </span>
           <span>{copy("{count, number} mailboxes", { count: plan.includedMail.mailboxes })} · {copy("{count, plural, one {# mail domain} other {# mail domains}}", { count: plan.includedMail.domains })}</span>
         </Link>
@@ -214,7 +214,7 @@ async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; pla
         <ChevronDown className="size-4" aria-hidden="true" />
       </summary>
       <p className="pp-compute-mail-note">
-        {plans.some(plan => plan.includedMail) && copy("Your mailboxes share one sending allowance. Connect a domain you own.")}
+        {plans.some(plan => plan.includedMail) && <>{copy("Your mailboxes share one sending allowance. Connect a domain you own.")} {copy("Each recipient uses 1 send plus 10 extra sends per MB of attachments, rounded up.")}</>}
         {typeof pricing.freeTier?.limits.freeSubdomains === "number" && (
           <> {copy("Free compute includes {count, number} {suffix} subdomains and no hosted mailbox.", {
             count: pricing.freeTier.limits.freeSubdomains,

@@ -992,9 +992,36 @@ services:
           nocopy: true
 `);
     // Dropping these would collapse both to their bare "source:target" — the
-    // MODE_SUFFIX regex downstream (volume-namespace.ts) already recognizes
-    // z/Z/nocopy, same as :ro; the long form just never emitted them.
+    // shared mode parser downstream already recognizes z/Z/nocopy, same as
+    // :ro; the long form just never emitted them.
     expect(parsed.services[0]?.volumes).toEqual(["/host/data:/data:Z", "cache:/cache:nocopy"]);
+  });
+
+  it("keeps bind.selinux and volume.nocopy when the same mount is read-only", () => {
+    const parsed = parseComposeFile(`
+services:
+  app:
+    image: nginx
+    volumes:
+      - type: bind
+        source: /host/data
+        target: /data
+        read_only: true
+        bind:
+          selinux: z
+      - type: volume
+        source: cache
+        target: /cache
+        read_only: true
+        volume:
+          nocopy: true
+volumes:
+  cache:
+`);
+    expect(parsed.services[0]?.volumes).toEqual([
+      "/host/data:/data:ro,z",
+      "cache:/cache:ro,nocopy",
+    ]);
   });
 
   it("throws on invalid YAML (callers wrap in try/catch)", () => {

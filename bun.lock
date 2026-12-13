@@ -276,7 +276,7 @@
         "ignore": "^7.0.5",
         "ioredis": "^5.10.0",
         "ipaddr.js": "^2.4.0",
-        "oblien": "4.3.0",
+        "oblien": "4.5.0",
         "ssh2": "^1.17.0",
         "tar-fs": "^2.1.4",
         "undici": "^7.30.2",
@@ -2910,7 +2910,7 @@
 
     "object.assign": ["object.assign@4.1.7", "", { "dependencies": { "call-bind": "^1.0.8", "call-bound": "^1.0.3", "define-properties": "^1.2.1", "es-object-atoms": "^1.0.0", "has-symbols": "^1.1.0", "object-keys": "^1.1.1" } }, "sha512-nK28WOo+QIjBkDduTINE4JkF/UJJKyf2EJxvJKfblDpyg0Q+pkOHNTL0Qwy6NP6FhE/EnzV73BxxqcJaXY9anw=="],
 
-    "oblien": ["oblien@4.3.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-S0AL8K7oWzW2rLG3z/W6/4Lh6NGMpaEYXDGXoKPC4m4o7JqKUwGuJozKyf5+vNCs75iN0yyz8U1K1GALFgbxhw=="],
+    "oblien": ["oblien@4.5.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-MkcrFepJ4a0umDu2BErnMa25FPw/DBjSP2+ufFrSTpQvnznE6pZOt6k2hTeG15Cvbl0HwErqnESaZHdMTPf/fQ=="],
 
     "obliterator": ["obliterator@1.6.1", "", {}, "sha512-9WXswnqINnnhOG/5SLimUlzuU1hFJUc8zkwyD59Sd+dPOMf05PmnYG/d6Q7HZ+KmgkZJa1PxRso6QdM3sTNHig=="],
 

@@ -4,6 +4,65 @@ All notable changes to OpenShip. Versions follow [semver](https://semver.org).
 The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
+## 2.0.1
+
+**Recommended update.** Bring existing AWS and Cloudflare applications into
+OpenShip, catch startup failures before switching traffic on your own servers,
+and send attachments from webmail and the mail API.
+
+### Import existing applications
+
+- Choose **New Project → Import existing project** to link Cloudflare Workers,
+  static assets, Pages sites and supported AWS deployments. Review the project
+  before importing. Code, secrets, DNS and traffic stay in your account.
+- Discover AWS applications across regions and review suggested relationships.
+  Select services from a shared ECS cluster and check their database, cache,
+  storage and load balancer connections in Topology. Supporting resources such
+  as certificates and DNS zones appear alongside the application.
+- Review changes to the original deployment separately. Supported actions include
+  scaling ECS services, switching Worker versions or Lambda aliases, rolling back
+  Pages and invalidating CloudFront caches. You can also start a private Compose
+  draft from selected ECS services.
+- Topology uses flatter cards, clearer labels and more space for connections.
+
+### Deployment and recovery
+
+- Self-hosted and remote Docker deployments now check startup stability before
+  publishing a release as ready. This catches containers that repeatedly restart.
+- Next.js monorepos launch the standalone server when the output directory
+  points to the standalone bundle.
+- Compose volume handling preserves combined options such as `ro,Z` and
+  `ro,nocopy` across deployment and backup discovery. AWS Compose accepts
+  supported combinations on named volumes.
+- Automatic PostgreSQL backups now recognize pgvector and Supabase PostgreSQL images.
+- GitHub auto-deploy verifies signed pings and checks that project domains can
+  reach the controller. For desktop deployments to a remote server, set
+  `OPENSHIP_PUBLIC_URL` to the controller's public HTTPS address or connect a
+  GitHub App with a reachable endpoint. Check recent webhook deliveries after updating.
+
+### Mail and Assistant
+
+- Webmail and the API support up to 10 attachments, including inline images,
+  with a 2 MiB limit per file and 5 MiB combined. Replies retain threading headers.
+  Cloud mail counts one send per recipient plus 10 sends per MiB of decoded
+  attachments, rounded up once per recipient.
+- Connect MCP clients from shared inboxes, choose mailbox permissions and review
+  proposed sends in the redesigned webmail settings.
+- Self-hosted installations can run Assistant agents on a connected server
+  they administer. Cloud and self-hosted installations now use the SDK's
+  public Mindwire daemon download location by default.
+
+### Upgrade notes
+
+- Back up your database before updating. Existing server deployments stay on
+  their current servers. Importing a cloud project is optional.
+- **Managed Cloud mail operators** should apply migration 0268 before rolling
+  out the API, drain older replicas that issue direct provider keys and run
+  `bun run --cwd apps/api cloud:check --mail-sending` in the SaaS environment.
+  Move clients to mailbox SMTP or a domain-scoped OpenShip key, verify delivery,
+  revoke old direct credentials in Sending and repeat the check until it passes.
+  Keep the instance secret consistent across replicas for encrypted retries.
+
 ## 2.0.0
 
 **Recommended update.** OpenShip can now deploy applications directly into

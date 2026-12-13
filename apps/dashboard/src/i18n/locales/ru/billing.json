@@ -355,7 +355,7 @@
   },
   "resourcesGuide": {
     "freeEmail": "Бесплатная почта",
-    "recipientsPerMonth": "{count} получателей/мес.",
+    "recipientsPerMonth": "{count} отправок/мес.",
     "mailboxOne": "{count} почтовый ящик",
     "mailboxesMany": "Почтовых ящиков: {count}",
     "mailDomainOne": "{count} почтовый домен",

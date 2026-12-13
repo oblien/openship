@@ -4328,7 +4328,7 @@
     "mail.send": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Submit text or HTML with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
+      "description": "Send text or HTML with optional attachments, inline images and reply headers using a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
       "route": "POST /api/mail/send"
     },
     "servers.getFirewall": {
@@ -5793,7 +5793,7 @@
     "POST /api/mail/managed/:serverId/sending/:id/smtp": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Configure SMTP delivery for this sender domain on a linked server."
+      "description": "Route authenticated SMTP submissions through the OpenShip API relay on a linked server."
     },
     "PUT /api/mail/sending/caps/domains": {
       "page": "mail",
@@ -5843,12 +5843,12 @@
     "GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "List device labels and IDs for this hosted mailbox, its SMTP settings, and issuance availability. Requires a signed-in mail service and billing administrator."
+      "description": "Read the hosted mailbox SMTP login settings and list any previous device credentials. Requires a signed-in mail service and billing administrator."
     },
     "POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Supply a device label to issue a send-only password for this mailbox. The response includes the secret once."
+      "description": "Retired. Returns HTTP 409. Use the mailbox login on the managed SMTP server."
     },
     "DELETE /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords/:id": {
       "page": "mail",
@@ -5858,7 +5858,7 @@
     "POST /api/mail/sending/domains/:id/smtp-key": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Issue an SMTP relay credential for the linked installation."
+      "description": "Retired. Returns HTTP 409. Enable the API relay on the linked installation."
     },
     "POST /api/mail/sending/domains/:id/test-email": {
       "page": "mail",
@@ -5888,12 +5888,12 @@
     "POST /api/mail/sending/recipient-packs": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
+      "description": "Open a one-time checkout for extra sends on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
     },
     "GET /api/mail/sending/recipient-packs/:id": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+      "description": "Read the purchase state, credited sends, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
     },
     "GET /api/mail/sending/usage": {
       "page": "mail",

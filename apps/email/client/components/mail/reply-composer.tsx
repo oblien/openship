@@ -100,6 +100,15 @@ export default function ReplyCompose({ messageId }: ReplyComposeProps) {
             //   replyToMessage.decodedBody,
           );
 
+    // Use the RFC Message-ID, never an IMAP UID or the provider's receipt ID.
+    const parent = mode !== 'forward' && replyToMessage?.messageId;
+    const validId = (id: string) => id.length <= 254 && /^<[!-;=?A-~]+@[!-;=?A-~]+>$/.test(id);
+    const inReplyTo = parent && validId(parent) ? parent : undefined;
+    const references = inReplyTo
+      ? [...(replyToMessage?.references ?? '').split(/\s+/).filter(validId).slice(-31), inReplyTo]
+      : [];
+    while (references.join(' ').length > 986) references.shift();
+
     const result = await sendEmail({
       to: toRecipients,
       cc: ccRecipients,
@@ -110,16 +119,9 @@ export default function ReplyCompose({ messageId }: ReplyComposeProps) {
       fromName: data.fromName,
       fromEmail: activeConnection.email,
       draftId: draftId ?? undefined,
-      headers: {
-        'In-Reply-To': replyToMessage?.messageId ?? '',
-        References: [
-          ...(replyToMessage?.references ? replyToMessage.references.split(' ') : []),
-          replyToMessage?.messageId,
-        ]
-          .filter(Boolean)
-          .join(' '),
-        'Thread-Id': replyToMessage?.threadId ?? '',
-      },
+      ...(inReplyTo && {
+        headers: { 'In-Reply-To': inReplyTo, References: references.join(' ') },
+      }),
       threadId: replyToMessage?.threadId,
       isForward: mode === 'forward',
       originalMessage: replyToMessage.decodedBody,

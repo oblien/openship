@@ -49,3 +49,10 @@ describe("auditPorts with a loopback-only listener", () => {
     expect(logger.log).toHaveBeenCalledWith("Port check: port 3000 is listening.\n", "info");
   });
 });
+
+it("records and logs a skipped port check when the runtime cannot exec", async () => {
+  const log = vi.fn();
+  expect(await auditPorts({} as RuntimeAdapter, "ctr", [3800], { log } as unknown as BuildLogger))
+    .toEqual([{ port: 3800, checked: false, listening: false, skippedReason: "no-exec" }]);
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("Port check skipped"), "warn");
+});

@@ -6,6 +6,7 @@ import { env } from "../../config/env";
 import { authorization } from "../../lib/authorization";
 import { resolveExecutionAuthority } from "../../lib/execution-authority";
 import { assertManagedServerCanWork } from "../../lib/cloud-workspace-access";
+import { isLocalHostRow } from "../../lib/box-org";
 import { assertDeploymentServer, assertServerExecution } from "../system/server-access";
 
 export const localAssistantTarget = (): AssistantTarget => ({
@@ -39,10 +40,13 @@ export async function resolveAssistantTarget(ctx: ExecutionContext, id?: string 
 }
 
 export async function assistantTargets(ctx: ExecutionContext): Promise<AssistantTarget[]> {
-  if (!env.CLOUD_MODE) return [localAssistantTarget()];
-  const result: AssistantTarget[] = [];
+  // Self-hosted keeps this host as the default, but connected servers are offered too:
+  // in a Docker install this host is the API container, which holds the Docker socket.
+  const result: AssistantTarget[] = env.CLOUD_MODE ? [] : [localAssistantTarget()];
   for (const server of await repos.server.listByOrganization(ctx.organizationId, true)) {
     if (server.isLocal || server.purpose === "migration_source") continue;
+    // A loopback row is this same host reached over SSH; "local" already represents it.
+    if (!env.CLOUD_MODE && (await isLocalHostRow(server))) continue;
     try {
       await authorization.authorize(ctx, {
         resourceType: "server",

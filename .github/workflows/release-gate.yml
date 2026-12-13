@@ -78,7 +78,19 @@ jobs:
     uses: ./.github/workflows/api-tests.yml
 
   test:
-    name: Typecheck + tests
+    name: ${{ matrix.suite }}
+    # Match CI's workspace split. The SDK and CLI share a native build directory
+    # and stay serial. Database migrations run on their own runner.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: Typecheck + tests
+            command: bun run test:workspace
+          - suite: SDK and CLI
+            command: bun run test:sdk-cli
+          - suite: Database
+            command: bun run --cwd packages/db test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -91,7 +103,7 @@ jobs:
         uses: ./.github/actions/release-resume
         with:
           scope: unit
-          job-name: Typecheck + tests
+          job-name: ${{ matrix.suite }}
           workflow: .github/workflows/release-gate.yml
           job-id: test
 
@@ -103,18 +115,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Setup Bun
-        if: steps.resume.outputs.reused != 'true'
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-
       - name: Cache bun install
         if: steps.resume.outputs.reused != 'true'
         uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock', '**/bun.lockb') }}
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
           restore-keys: |
             ${{ runner.os }}-bun-
 
@@ -123,23 +129,23 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Prepare installed Actions worker assets
-        if: steps.resume.outputs.reused != 'true'
+        if: steps.resume.outputs.reused != 'true' && matrix.suite != 'Database'
         uses: ./.github/actions/actions-runner
 
       # Covers packages/* too: they resolve to source, so an error in @repo/db surfaces
       # here. This is the only typecheck between a tag and a published image.
       - name: Typecheck apps/api
-        if: steps.resume.outputs.reused != 'true'
+        if: steps.resume.outputs.reused != 'true' && matrix.suite == 'Typecheck + tests'
         run: bun run --cwd apps/api lint
 
       - name: Audit structured error boundaries
-        if: steps.resume.outputs.reused != 'true'
+        if: steps.resume.outputs.reused != 'true' && matrix.suite == 'Typecheck + tests'
         run: |
           bun test scripts/audit-error-boundaries.test.ts
           bun run errors:check
 
       - name: Typecheck SDK and shared platform
-        if: steps.resume.outputs.reused != 'true'
+        if: steps.resume.outputs.reused != 'true' && matrix.suite == 'Typecheck + tests'
         run: |
           bun run --cwd packages/contracts lint
           bun run --cwd packages/platform lint
@@ -147,28 +153,26 @@ jobs:
           bun run --cwd apps/cli lint
 
       - name: Verify scoped agents against the released Mindwire daemon
-        if: steps.resume.outputs.reused != 'true'
+        if: steps.resume.outputs.reused != 'true' && matrix.suite == 'Typecheck + tests'
         uses: ./.github/actions/assistant-e2e
 
-      # API runs separately in parallel. Keep the remaining suites, including both
-      # migration suites in packages/db: migrate-chain (the chain applied to a
-      # POPULATED database, plus a self-check proving it can fail) and
-      # migrations-additive (the static ADD COLUMN ... NOT NULL scan). Those are the
-      # coverage for "the update crash-looped on migrations".
+      - name: Install composer dependencies for the real browser compatibility test
+        if: steps.resume.outputs.reused != 'true' && matrix.suite == 'Typecheck + tests'
+        working-directory: apps/email/client
+        run: bun install --frozen-lockfile --ignore-scripts
+
       - name: Run tests
         if: steps.resume.outputs.reused != 'true'
-        run: |
-          bunx turbo run test --filter=!@repo/api --filter=!@repo/email --concurrency=1 --log-order=stream
-          bun run test:scripts
+        run: ${{ matrix.command }}
 
       - name: Verify project manifests against a real Kubernetes API
-        if: steps.resume.outputs.reused != 'true'
+        if: steps.resume.outputs.reused != 'true' && matrix.suite == 'Typecheck + tests'
         env:
           RUN_KUBERNETES_E2E: "1"
         run: bun run --cwd packages/adapters test test/project-manifests.e2e.test.ts
 
       - name: Verify Cloud build coordination on PostgreSQL
-        if: steps.resume.outputs.reused != 'true'
+        if: steps.resume.outputs.reused != 'true' && matrix.suite == 'Database'
         env:
           OPENSHIP_TEST_CLOUD_POSTGRES: "1"
         run: |
@@ -197,10 +201,6 @@ jobs:
         if: steps.resume.outputs.reused != 'true'
         with:
           node-version: ${{ matrix.node }}
-      - uses: oven-sh/setup-bun@v2
-        if: steps.resume.outputs.reused != 'true'
-        with:
-          bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
         if: steps.resume.outputs.reused != 'true'
       - uses: ./.github/actions/actions-runner
@@ -228,25 +228,20 @@ jobs:
     # The fast shards include the same MongoDB 8 import fixture as PR CI.
     # https://github.com/actions/runner-images/issues/15005
     runs-on: ${{ matrix.scope == 'fast' && 'ubuntu-22.04' || 'ubuntu-latest' }}
-    # Files remain serial within each disposable daemon. Split the growing
-    # ordinary suite across four hosts so it fits the gate without relaxing tests.
+    # Balance the slowest real-daemon tests while keeping files serial per host.
     timeout-minutes: ${{ matrix.scope == 'fast' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - scope: fast
-            label: fast 1/4
-            shard: 1/4
-          - scope: fast
-            label: fast 2/4
-            shard: 2/4
-          - scope: fast
-            label: fast 3/4
-            shard: 3/4
-          - scope: fast
-            label: fast 4/4
-            shard: 4/4
+          - { scope: fast, label: fast 1/8, shard: 1/8 }
+          - { scope: fast, label: fast 2/8, shard: 2/8 }
+          - { scope: fast, label: fast 3/8, shard: 3/8 }
+          - { scope: fast, label: fast 4/8, shard: 4/8 }
+          - { scope: fast, label: fast 5/8, shard: 5/8 }
+          - { scope: fast, label: fast 6/8, shard: 6/8 }
+          - { scope: fast, label: fast 7/8, shard: 7/8 }
+          - { scope: fast, label: fast 8/8, shard: 8/8 }
           - scope: heavy
             label: heavy
             shard: ""
@@ -265,18 +260,12 @@ jobs:
           workflow: .github/workflows/release-gate.yml
           job-id: e2e-docker
 
-      - name: Setup Bun
-        if: steps.resume.outputs.reused != 'true'
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-
       - name: Cache bun install
         if: steps.resume.outputs.reused != 'true'
         uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock', '**/bun.lockb') }}
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
           restore-keys: |
             ${{ runner.os }}-bun-
 

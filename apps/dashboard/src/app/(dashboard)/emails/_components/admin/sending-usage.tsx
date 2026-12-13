@@ -105,7 +105,7 @@ export function SendingQuotaCard({
   return (
     <OverviewStatCard
       label={c.monthlySending}
-      hint={compact && !loading && breakdown}
+      hint={!loading && <>{compact && breakdown}<span className="block">{c.attachmentCost}</span></>}
       icon={<Icon name="send" />}
       loading={loading}
       value={number(used)}
