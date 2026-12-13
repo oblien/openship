@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "routeCoverage": "J’ai vérifié les routes dans Cloudflare. Le jeton peut masquer des zones, même si la liste est vide. Seuls les aperçus workers.dev changent.",
     "reviewDeploy": "Vérifier et déployer les modifications du Worker",
     "clearChoices": "Effacer la sélection",
     "changeWarning": "Vérifiez les modifications. Le stockage dissocié reste dans Cloudflare. Modifier les consommateurs peut interrompre le traitement.",

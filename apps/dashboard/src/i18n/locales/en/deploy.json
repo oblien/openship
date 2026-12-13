@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "routeCoverage": "I checked all routes in Cloudflare. This token may hide zones even when the list is empty. Only workers.dev preview settings will change.",
     "reviewDeploy": "Review and deploy Worker changes",
     "clearChoices": "Clear selections",
     "changeWarning": "Review these deployment changes. Removed storage stays in Cloudflare. Changing consumers can interrupt processing.",
@@ -9,7 +10,7 @@
     "newWorker": "Deploy a new Worker",
     "matchBindings": "Match these live bindings before connecting",
     "approveLink": "Approve replacement",
-    "linkWarning": "Deploying replaces live code, assets and configuration, enables workers.dev and disables preview URLs. Existing secrets and custom domains stay in place. Deleting the project leaves this Worker running.",
+    "linkWarning": "Deploying replaces live code, assets and configuration, enables workers.dev and disables its preview URLs. Existing secrets and custom domains stay in place. Deleting the project leaves this Worker running.",
     "inventory": "Cloudflare resources",
     "filter": "Filter by name or ID",
     "inventoryError": "Could not list these resources. Check account permissions.",

@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "routeCoverage": "Cloudflare ですべてのルートを確認しました。リストが空でも、トークンで表示できないゾーンがある場合があります。プレビュー設定は workers.dev のみ変更されます。",
     "reviewDeploy": "Worker の変更を確認してデプロイ",
     "clearChoices": "選択をクリア",
     "changeWarning": "変更を確認してください。解除したストレージは Cloudflare に残ります。コンシューマーの変更で処理が中断する場合があります。",

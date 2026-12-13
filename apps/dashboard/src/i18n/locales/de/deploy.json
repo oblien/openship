@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "routeCoverage": "Ich habe alle Routen in Cloudflare geprüft. Das Token kann Zonen ausblenden, auch bei leerer Liste. Nur die Vorschauen von workers.dev ändern sich.",
     "reviewDeploy": "Worker-Änderungen prüfen und bereitstellen",
     "clearChoices": "Auswahl löschen",
     "changeWarning": "Deployment prüfen. Entfernte Speicher bleiben in Cloudflare. Änderungen an Consumern können die Verarbeitung unterbrechen.",

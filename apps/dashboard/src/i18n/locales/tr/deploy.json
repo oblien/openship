@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "routeCoverage": "Cloudflare rotalarını kontrol ettim. Liste boş olsa bile belirteç bölgeleri gizleyebilir. Yalnız workers.dev önizleme ayarları değişir.",
     "reviewDeploy": "Worker değişikliklerini incele ve dağıt",
     "clearChoices": "Seçimleri temizle",
     "changeWarning": "Değişiklikleri inceleyin. Kaldırılan depolama Cloudflare üzerinde kalır. Tüketici değişiklikleri işlemeyi kesintiye uğratabilir.",

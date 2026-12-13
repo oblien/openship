@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "routeCoverage": "Revisé las rutas en Cloudflare. El token puede ocultar zonas aunque la lista esté vacía. Solo cambian las vistas previas de workers.dev.",
     "reviewDeploy": "Revisar y desplegar cambios del Worker",
     "clearChoices": "Borrar selección",
     "changeWarning": "Revisa los cambios. El almacenamiento desvinculado permanece en Cloudflare. Cambiar consumidores puede interrumpir el procesamiento.",
