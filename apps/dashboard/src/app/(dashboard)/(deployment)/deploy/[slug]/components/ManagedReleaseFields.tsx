@@ -2,6 +2,9 @@
 
 import { useEffect, useEffectEvent, useId, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { encodeRepoSlug } from "@/utils/repoSlug";
+import { staleWorkerPreview, workerInputKey } from "@/context/deployment/worker-changes";
 import { CLOUD_ACCOUNTS, cloudflareWorkersEnabled, managedReleaseTarget } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { accountOption } from "@/components/credentials/AccountIdentity";
@@ -33,6 +36,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
   const [connecting, setConnecting] = useState<Credential | "new">();
   const provider = managedReleaseTarget(config);
   const locked = !!config.projectId;
+  const settings = useSearchParams().get("mode") === "config";
   const cloudflare = provider === "cloudflare";
   const value = cloudflare ? config.cloudflareRelease : config.awsRelease;
   const compose = config.awsRelease?.kind === "compose";
@@ -131,8 +135,9 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
       target={compose ? "_blank" : undefined} rel={compose ? "noopener noreferrer" : undefined}>{connectLabel}</Link>
   );
   const nativeWorker = cloudflare && config.framework === "cloudflare-worker";
-  const editable = !!(locked && nativeWorker && config.workerBaseline && config.workerPlan?.file !== "");
-  const reviewed = config.cloudflareRelease && !workerReview(config.workerPlan, config.cloudflareRelease.wranglerEnv,
+  const editable = !!(locked && nativeWorker && config.workerBaseline && !settings);
+  const plan = staleWorkerPreview(config) ? { file: "cloudflare.config.ts", environments: [] } : config.workerPlan;
+  const reviewed = config.cloudflareRelease && !workerReview(plan, config.cloudflareRelease.wranglerEnv,
     config.cloudflareRelease.storage, config.cloudflareRelease.events).blocked;
   const nextOnWorkers = cloudflare && value.kind === "node" && config.framework === "nextjs";
   return (
@@ -168,6 +173,13 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
           )}
         </div>
       )}
+      {settings && nativeWorker && config.projectId && config.owner && config.repo && (
+        <Link className="text-sm font-medium underline"
+          href={"/deploy/" + encodeRepoSlug(config.owner, config.repo, config.gitProvider) + "?" +
+            new URLSearchParams({ projectId: config.projectId, branch: config.branch || "" })}>
+          {t.deploy.workerPlan.reviewDeploy}
+        </Link>
+      )}
       {nativeWorker && config.cloudflareRelease && config.workerPlan?.file === "cloudflare.config.ts" && (
         <WorkerCliPreview config={config} locked={locked && !editable}
           onMode={wranglerEnv => {
@@ -176,7 +188,8 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
               cloudflareRelease: { ...config.cloudflareRelease, wranglerEnv, storage: undefined, events: undefined },
             });
           }}
-          onPreview={workerPlan => updateConfig({ workerPlan })} />
+          onStart={() => updateConfig({ workerPreviewKey: undefined, workerApproval: undefined })}
+          onPreview={workerPlan => updateConfig({ workerPlan, workerPreviewKey: workerInputKey(config) })} />
       )}
       {nativeWorker && config.cloudflareRelease && (
         <WorkerResourceReview
@@ -193,7 +206,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
               cloudflareRelease: { ...config.cloudflareRelease, storage },
             });
           }}
-          plan={config.workerPlan}
+          plan={plan}
           environment={config.cloudflareRelease.wranglerEnv}
           locked={locked && !editable}
           onChange={(wranglerEnv) => {
