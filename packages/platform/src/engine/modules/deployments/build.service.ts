@@ -1880,6 +1880,10 @@ export async function requestBuildAccess(
     assertWorkerChange(project.cloudflareRelease, input.workerChange);
     const active = await findActiveDeployment(project);
     const current = active?.meta as DeploymentConfigSnapshot | undefined;
+    // The client identifies the exact deployment it reviewed. Derive the
+    // immutable Cloudflare receipt from that row instead of trusting the client.
+    if (input.workerChange.activeId !== active?.id)
+      throw new AppError("The active Worker changed. Refresh and review it again.", 409, "WORKER_CHANGE_CONFLICT");
     const receipt = current?.cloudflarePublication;
     if (project.framework !== "cloudflare-worker" || !active || active.status !== "ready" ||
         !receipt?.versionId || !receipt.revision || current?.cloudflareProgress?.stage !== "verified")
@@ -3227,6 +3231,9 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   const snapshot = reuse
     ? ({ ...reuse.meta } as DeploymentConfigSnapshot)
     : buildConfigSnapshot(project, branch);
+  // Completed changes remain in history for review. They cannot authorize
+  // another transition during rollback or invalidate its frozen settings.
+  delete snapshot.workerChange;
   snapshot.envPhases = envPhases;
   // This is an instruction for THIS run, not release configuration. In
   // particular, a rollback that reuses a snapshot from an incoming webhook

@@ -129,6 +129,7 @@ export const BuildAccessBody = Type.Object({
   /** Accepted for clients that submit a single alias. */
   hostingDomain: Type.Optional(DeploymentHostname),
   workerChange: Type.Optional(Type.Object({
+    activeId: Type.String({ minLength: 1, maxLength: 128 }),
     previous: CloudflareReleaseDestinationSchema,
     next: CloudflareReleaseDestinationSchema,
   }, { additionalProperties: false })),
