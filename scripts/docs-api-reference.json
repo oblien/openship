@@ -1158,6 +1158,12 @@
       "description": "Read one masked credential.",
       "route": "GET /api/credentials/:id"
     },
+    "credentials.workerPreview": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Build a selected Git revision in an isolated container and review its Cloudflare CLI requirements. Requires administrator access and runs project code.",
+      "route": "POST /api/credentials/:id/worker-preview"
+    },
     "credentials.workerStorage": {
       "page": "credentials",
       "section": "Operations",
