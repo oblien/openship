@@ -219,3 +219,24 @@ smoke(
   },
   420_000,
 );
+
+smoke("builds an async TypeScript configuration with cf and serves the selected mode", async () => {
+  await serve({
+    root: ".", kind: "node", output: "", stack: "cloudflare-worker", wranglerEnv: "staging",
+    install: "npm install", build: "",
+  }, {
+    "package.json": JSON.stringify({ type: "module", devDependencies: { cf: "1.1.0", wrangler: "4.173.1" } }),
+    "cloudflare.config.ts": `import { bindings, defineConfig } from "cf/config";
+      import { label } from "./label.ts";
+      export default defineConfig(async ({ mode }) => ({ worker: {
+        name: "example", entrypoint: "./index.ts", compatibilityDate: "2026-07-01",
+        env: { STAGE: bindings.text(label(mode)), TOKEN: bindings.secret() }
+      }}));`,
+    "label.ts": "export const label = (mode: string) => 'selected-' + mode",
+    "index.ts": "export default {fetch(){return new Response('worker-ok')}}",
+  }, async (get, output) => {
+    expect(output.native?.vars).toEqual({ STAGE: "selected-staging" });
+    expect(output.cliRequirements?.secrets).toEqual(["TOKEN"]);
+    expect(await get("/")).toBe("worker-ok");
+  });
+}, 180000);
