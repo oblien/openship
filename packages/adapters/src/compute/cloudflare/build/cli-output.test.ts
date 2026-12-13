@@ -1,0 +1,45 @@
+import { expect, it } from "vitest";
+import { readCliWorker } from "./cli-output";
+import { decodeOutput } from "./output";
+
+const worker = {
+  name: "example",
+  compatibilityDate: "2026-07-01",
+  manifest: { type: "complete", mainModule: "index.js", modules: { "index.js": { type: "esm" } } },
+  env: {
+    STAGE: { type: "text", value: "staging" }, KEY: { type: "secret" },
+    JOBS: { type: "queue", name: "orders" }, FILES: { type: "r2", name: "files" },
+    DB: { type: "d1", name: "orders" }, CACHE: { type: "kv", id: "a".repeat(32) },
+    ROOM: { type: "durable-object", worker: "example", exportName: "Room" },
+  },
+  exports: { Room: { type: "durable-object", storage: "sqlite" } },
+  triggers: [{ type: "queue", name: "orders", maxBatchSize: 5 }, { type: "scheduled", schedule: "0 * * * *" }],
+};
+const cli = { root: { buildContext: { mode: "stage", isPreview: false } }, worker };
+it("separates cf requirements from build values and translates event settings", () => {
+  const { requirements, settings } = readCliWorker(cli, "stage");
+  expect(settings.vars).toEqual({ STAGE: "staging" });
+  expect(JSON.stringify(requirements)).not.toContain("staging");
+  expect(requirements.secrets).toEqual(["KEY"]);
+  expect(requirements.storage.map(s => s.kind)).toEqual(["R2", "D1", "KV"]);
+  expect(requirements.events).toMatchObject({
+    queues: { producers: [{ binding: "JOBS", queue: "orders" }], consumers: [{ queue: "orders", max_batch_size: 5 }] },
+    durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }] },
+    triggers: { crons: ["0 * * * *"] },
+  });
+});
+it.each([
+  { domains: ["example.org"] }, { triggers: [{ type: "fetch" }] },
+  { triggers: [{ type: "queue", name: "orders", deadLetterQueue: "dlq" }] },
+  { env: { CACHE: { type: "r2", jurisdiction: "eu" } } },
+  { env: { OTHER: { type: "worker" } } },
+  { env: { ROOM: { type: "durable-object", worker: "another", exportName: "Room" } } },
+])("rejects unsupported declarations instead of discarding %j", fields => {
+  expect(() => readCliWorker({ ...cli, worker: { ...worker, ...fields } }, "stage")).toThrow();
+});
+it("requires the selected mode, complete module set and production output", () => {
+  expect(() => readCliWorker(cli)).toThrow(/mode/);
+  expect(() => readCliWorker({ ...cli, root: { buildContext: { isPreview: true } } })).toThrow(/mode/);
+  const raw = Buffer.from(JSON.stringify({ cli, mainModule: "index.js", files: [] }) + "\n");
+  expect(() => decodeOutput(raw, "cf", "stage")).toThrow(/missing a declared/);
+});
