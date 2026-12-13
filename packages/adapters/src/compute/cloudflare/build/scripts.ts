@@ -115,10 +115,29 @@ export const bundleNative = prelude + nativeBundle;
 // The CLI never receives publication credentials or the selected account.
 export const bundleCli = prelude + String.raw`
 confined(root, "cloudflare.config.ts");
-const bin = path.resolve("node_modules/.bin/cf");
-const workspaceBin = path.join(source, "node_modules/.bin/cf");
-if (!fs.existsSync(bin) && !fs.existsSync(workspaceBin)) {
-  run("npm", ["install", "--no-save", "--package-lock=false", "--ignore-scripts", "cf@1.1.0", "wrangler@4.173.1"]);
+// Prefer the nearest workspace installation, including intermediate roots.
+let bin;
+for (let dir = root; ; dir = path.dirname(dir)) {
+  const candidate = path.join(dir, "node_modules/.bin/cf");
+  if (fs.existsSync(candidate)) {
+    bin = candidate;
+    break;
+  }
+  if (dir === source || path.dirname(dir) === dir) break;
+}
+if (!bin) {
+  // Never ask npm to resolve the application's workspace or catalog specifiers.
+  const tools = path.join(home, "tools");
+  run("npm", ["install", "--prefix", tools, "--ignore-scripts", "cf@1.1.0", "wrangler@4.173.1"]);
+  bin = path.join(tools, "node_modules/.bin/cf");
+  // ESM config imports such as cf/config do not use NODE_PATH. Make the
+  // fallback visible only inside the disposable checkout, preserving local packages.
+  const deps = path.resolve("node_modules");
+  fs.mkdirSync(deps, { recursive: true });
+  for (const pkg of ["cf", "wrangler"]) {
+    const target = path.join(deps, pkg);
+    if (!fs.existsSync(target)) fs.symlinkSync(path.join(tools, "node_modules", pkg), target, "dir");
+  }
 }
 const directory = path.resolve(".cloudflare");
 if (fs.existsSync(directory)) {
@@ -126,7 +145,7 @@ if (fs.existsSync(directory)) {
   const previous = path.join(directory, "output");
   if (fs.existsSync(previous)) fs.renameSync(previous, fs.mkdtempSync(home + "/old-output-") + "/output");
 }
-run(fs.existsSync(bin) ? bin : workspaceBin, ["build", ...(cfg.wranglerEnv ? ["--mode", cfg.wranglerEnv] : [])]);
+run(bin, ["build", ...(cfg.wranglerEnv ? ["--mode", cfg.wranglerEnv] : [])]);
 `;
 
 
@@ -208,7 +227,10 @@ if (cfg.kind === "cf") {
     return JSON.parse(fs.readFileSync(file, "utf8"));
   };
   const workers = confined(output, "workers");
-  if (fs.readdirSync(workers).length !== 1) throw new Error("Select a single Worker project.");
+  if (fs.readdirSync(workers).length !== 1 || !fs.existsSync(path.join(workers, "default"))) {
+    process.stdout.write(JSON.stringify({ multipleWorkers: true }) + "\n");
+    process.exit(0);
+  }
   const worker = confined(workers, "default");
   const assets = fs.existsSync(path.join(worker, "assets"));
   manifest.cli = { root: read(output, "config.json"), worker: read(worker, "worker.config.json"), assets };
