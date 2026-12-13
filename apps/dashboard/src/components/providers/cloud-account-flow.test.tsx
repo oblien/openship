@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   resource: "",
   view: "",
   inventory: vi.fn(),
+  cloudflareInventory: vi.fn(),
   attached: vi.fn(),
   replace: vi.fn(),
   push: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock("@/components/billing/useManagementPlanPrompt", () => ({
 vi.mock("@/lib/api/credentials", () => ({
   credentialsApi: {
     list: h.list,
+    cloudflareInventory: h.cloudflareInventory,
     providers: async () => ({
       data: ["aws-compute", "azure-compute", "cloudflare", "digitalocean", "oblien"]
         .map(getCredentialProvider)
@@ -105,6 +107,7 @@ function button(label: string) {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.resetAllMocks();
+  h.cloudflareInventory.mockResolvedValue({ data: { items: [] } });
   h.org = "org-1";
   h.view = "";
   h.account = accountId;
@@ -647,6 +650,7 @@ it("chooses between multiple accounts and exposes only the selected credential's
   expect(h.attached).not.toHaveBeenCalled();
 
   await render(panel("dns-id", null, "cloudflare"));
+  expect(h.cloudflareInventory).not.toHaveBeenCalled();
   expect(host.textContent).toContain("dns@example.org");
   expect(host.textContent).toContain("dns-team");
   expect(host.querySelector("aside")?.textContent).toContain("ServicesDNS");
@@ -664,7 +668,12 @@ it("chooses between multiple accounts and exposes only the selected credential's
   expect(h.inventory).toHaveBeenCalledTimes(1);
   expect(h.attached).not.toHaveBeenCalled();
 
+  h.cloudflareInventory.mockResolvedValue({
+    data: { items: [{ id: "shop", name: "shop-worker" }] },
+  });
   await render(panel("worker-id", null, "cloudflare"));
+  expect(h.cloudflareInventory).toHaveBeenCalledExactlyOnceWith("worker-id", { kind: "Worker" });
+  expect(host.textContent).toContain("shop-worker");
   expect(host.querySelector("aside")?.textContent).toContain("ServicesWorkers and static sites");
   expect(host.querySelector("aside")?.textContent).not.toContain("DNS");
   expect(h.inventory).toHaveBeenLastCalledWith({

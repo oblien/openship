@@ -209,7 +209,9 @@ export async function runDeploymentPreflight(
     if (routeState.publicEndpoints.length || routeState.primaryCustomDomain)
       throw new ValidationError("Set provider custom domains with hostingDomains, and leave server endpoints empty.");
     validateManagedRelease(snapshot, opts.multiService);
-    await requireManagedReleaseAccount(opts.ctx.organizationId, managedDestination(snapshot)!, opts.needsDomainAccess);
+    await requireManagedReleaseAccount(opts.ctx.organizationId, managedDestination(snapshot)!, {
+      needsDomainAccess: opts.needsDomainAccess,
+    });
     return;
   }
   assertRuntimeVersionTarget({ runtimeVersion: snapshot.runtimeVersion, runtimeImage: snapshot.runtimeImageOverride ? snapshot.runtimeImage : undefined, framework: snapshot.framework, runtimeMode: snapshot.runtimeMode, workloadType: snapshot.workload, buildKind: snapshot.build, sourceKind: snapshot.source, projectType: opts.multiService ? "compose" : null });
@@ -346,7 +348,16 @@ export interface DeploymentConfigSnapshot {
   /** Deploy target: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget?: DeployTarget;
   cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
-  cloudflarePublication?: { url: string; resource: string; revision: string; primaryHostname: string | null };
+  workerChange?: import("@repo/core").WorkerChange;
+  cloudflareProgress?: import("@repo/core").WorkerPublicationProgress;
+  cloudflareUpload?: { resource: string; revision: string };
+  cloudflarePublication?: {
+    url: string;
+    resource: string;
+    revision: string;
+    versionId?: string;
+    primaryHostname: string | null;
+  };
   awsRelease?: import("@repo/core").AwsReleaseDestination;
   hostingDomains?: DeploymentHostingDomain[];
   routingDnsPlan?: DeploymentDnsPlan;
@@ -1419,7 +1430,7 @@ function openshipEnvValue(value: OpenshipEnv[string]): { value: string; isSecret
  * can persist them without replacing unrelated project-owned rows.
  */
 async function mergeSourceEnvDefaults(
-  projectId: string,
+  project: Pick<Project, "id" | "cloudflareRelease">,
   environment: string,
   encryptedProjectEnv: Record<string, string> | null,
   sourceInfo: SourceEnvInfo | undefined,
@@ -1429,6 +1440,8 @@ async function mergeSourceEnvDefaults(
   encrypted: Record<string, string> | null;
   additions: PersistableProjectEnv[];
 }> {
+  const projectId = project.id;
+  const inherited = new Set(project.cloudflareRelease?.linkedWorker?.secrets ?? []);
   const encrypted = { ...(encryptedProjectEnv ?? {}) };
   const sourceDefaults = new Map<string, { value: string; isSecret: boolean }>();
 
@@ -1459,6 +1472,12 @@ async function mergeSourceEnvDefaults(
   const additions: PersistableProjectEnv[] = [];
   for (const [key, source] of sourceDefaults) {
     if (Object.hasOwn(encrypted, key) || linkedKeys.has(key)) continue;
+    // A source default must never become a linked secret, including one
+    // being retired. This runs before any caller can persist additions.
+    if (inherited.has(key))
+      throw new ValidationError(
+        "Remove the source default for the inherited Worker secret " + key + ".",
+      );
     const row = { key, value: encrypt(source.value), isSecret: source.isSecret };
     encrypted[key] = row.value;
     additions.push(row);
@@ -1523,6 +1542,7 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
 
 async function createQueuedDeploymentUnlocked(opts: {
   /** Explicit domain attachment belongs only to this deployment request. */
+  workerChange?: import("@repo/core").WorkerChange;
   hostingDomains?: DeploymentHostingDomain[];
   routingDnsPlan?: DeploymentDnsPlan;
   actionRequestId?: string;
@@ -1578,12 +1598,25 @@ async function createQueuedDeploymentUnlocked(opts: {
   // executor can find them without re-resolving from request scope.
   // Historical snapshots are configuration inputs for NEW releases. A worker receipt
   // belongs exclusively to the deployment that started that job.
-  const { awsBuildId: _oldJob, awsPublication: _oldPublication, cloudflarePublication: _oldWorker, hostingDomains: _oldDomains, hostingHostname: _oldHostname, hostingDnsCredentialId: _oldDns, hostingDnsReplacement: _oldReview, ...requestedMeta } = opts.meta;
+  const {
+    awsBuildId: _oldJob,
+    awsPublication: _oldPublication,
+    workerChange: _oldChange,
+    cloudflarePublication: _oldWorker,
+    cloudflareUpload: _oldUpload,
+    cloudflareProgress: _oldProgress,
+    hostingDomains: _oldDomains,
+    hostingHostname: _oldHostname,
+    hostingDnsCredentialId: _oldDns,
+    hostingDnsReplacement: _oldReview,
+    ...requestedMeta
+  } = opts.meta;
   let meta: DeploymentConfigSnapshot = { ...requestedMeta, buildPhaseStartedAt: null };
   // A retry, rollback or redeploy must never reuse an earlier DNS approval.
   delete meta.routingDnsPlan;
   delete meta.routingDnsWarning;
   if (opts.routingDnsPlan) meta.routingDnsPlan = opts.routingDnsPlan;
+  if (opts.workerChange) meta.workerChange = opts.workerChange;
   if (opts.hostingDomains?.length) meta.hostingDomains = opts.hostingDomains;
   if (isHostedTarget(meta.deployTarget)) {
     delete meta.deployWarning;
@@ -1591,6 +1624,28 @@ async function createQueuedDeploymentUnlocked(opts: {
     const owner = await repos.project.findByIdInOrganization(opts.projectId, opts.organizationId);
     if (!owner) throw new NotFoundError("Project", opts.projectId);
     assertReleaseCanPublish(owner);
+    // The new version may already serve traffic even if retiring an old
+    // subscription failed. Carry that exact approved transition forward
+    // from the active receipt only, never from client or historical metadata.
+    if (meta.cloudflareRelease && !meta.workerChange && owner.activeDeploymentId) {
+      const active = await findActiveDeployment(owner);
+      const saved = active?.meta as DeploymentConfigSnapshot | undefined;
+      const pending = saved?.workerChange;
+      const receipt = saved?.cloudflarePublication;
+      if (pending && saved?.cloudflareProgress?.stage === "incomplete") {
+        const { assertWorkerChange } = await import("../compute/cloudflare/change");
+        assertWorkerChange(meta.cloudflareRelease, { previous: pending.next, next: pending.next });
+        if (!receipt?.versionId || !receipt.revision)
+          throw new ValidationError("Confirm the live Worker version.");
+        meta.workerChange = {
+          ...pending,
+          activeId: owner.activeDeploymentId,
+          repair: true,
+          revision: receipt.revision,
+          versionId: receipt.versionId,
+        };
+      }
+    }
     validateManagedRelease(meta, !!opts.serviceIds?.length);
     if ((meta.awsRelease?.kind!=="compose" || meta.composeServices?.some(s=>s.enabled!==false && !!s.build)) && !/^[a-f0-9]{40}$/i.test(opts.commitSha ?? "")) throw new ValidationError("Select a resolved Git commit for this managed release.");
   }
@@ -1839,7 +1894,58 @@ export async function requestBuildAccess(
   }
   if (project.organizationId !== ctx.organizationId) throw new NotFoundError("Project", projectId);
   const deployEnvironment = resolveDeploymentEnvironment(project, environment);
-  const resolvedTarget = await resolveSnapshotTarget(project, { deployTarget, serverId, runtimeMode });
+  const resolvedTarget = await resolveSnapshotTarget(project, {
+    deployTarget,
+    serverId,
+    runtimeMode,
+  });
+  let workerChange: DeploymentConfigSnapshot["workerChange"];
+  if (input.workerChange) {
+    const { requireOrganizationAdmin } = await import("../../lib/organization-authorization");
+    const { authorization } = await import("../../lib/authorization");
+    await requireOrganizationAdmin(ctx);
+    await authorization.authorize(
+      { ...ctx, scopeMode: "fixed" },
+      {
+        resourceType: "server",
+        resourceId: "*",
+        action: "admin",
+      },
+    );
+    const { assertWorkerChange } = await import("../compute/cloudflare/change");
+    assertWorkerChange(project.cloudflareRelease, input.workerChange);
+    const active = await findActiveDeployment(project);
+    const current = active?.meta as DeploymentConfigSnapshot | undefined;
+    // The client identifies the exact deployment it reviewed. Derive the
+    // immutable Cloudflare receipt from that row instead of trusting the client.
+    if (input.workerChange.activeId !== active?.id)
+      throw new AppError(
+        "The active Worker changed. Refresh and review it again.",
+        409,
+        "WORKER_CHANGE_CONFLICT",
+      );
+    const receipt = current?.cloudflarePublication;
+    if (
+      project.framework !== "cloudflare-worker" ||
+      !active ||
+      active.status !== "ready" ||
+      !receipt?.versionId ||
+      !receipt.revision ||
+      current?.cloudflareProgress?.stage !== "verified"
+    )
+      throw new ValidationError(
+        "Verify the active Worker deployment before changing its settings.",
+      );
+    assertWorkerChange(current.cloudflareRelease, input.workerChange);
+    workerChange = {
+      previous: project.cloudflareRelease!,
+      next: input.workerChange.next,
+      activeId: active.id,
+      ...(input.workerChange.secretActions && { secretActions: input.workerChange.secretActions }),
+      revision: receipt.revision,
+      versionId: receipt.versionId,
+    };
+  }
   if (input.hostingDomain && input.hostingDomains)
     throw new ValidationError("Submit custom domains in one list.");
   const requestedDomains = input.hostingDomains ?? (input.hostingDomain ? [input.hostingDomain] : []);
@@ -1912,7 +2018,25 @@ export async function requestBuildAccess(
     : [];
   const values = { ...savedEnv.values, ...Object.fromEntries(submittedProjectEnv.map(row => [row.key, row.value])) };
   let deploymentEnvVars = Object.keys(values).length ? values : null;
-  const composeInterpolationEnv = decryptEnvMap(envForPhase(deploymentEnvVars ?? {}, envPhases, "build"));
+  // Transfers belong to this deployment until the publication transaction
+  // promotes them. Do not leak a failed attempt into later ordinary builds.
+  const transfers = new Set(
+    workerChange?.secretActions?.filter((row) => row.action === "manage").map((row) => row.name),
+  );
+  for (const name of project.cloudflareRelease?.linkedWorker?.secrets ?? []) {
+    if (
+      Object.hasOwn(deploymentEnvVars ?? {}, name) &&
+      (!transfers.has(name) || envPhases[name] !== "runtime")
+    )
+      throw new ValidationError(
+        "Only approved transfers may set inherited Worker secrets. Use a runtime-only variable for " +
+          name +
+          ".",
+      );
+  }
+  const composeInterpolationEnv = decryptEnvMap(
+    envForPhase(deploymentEnvVars ?? {}, envPhases, "build"),
+  );
 
   // A folder scan happens before the wizard collects project env. Re-read the
   // exact staged source now, against the deployment's frozen env, so Compose's
@@ -2028,7 +2152,9 @@ export async function requestBuildAccess(
   // adapter already consumes deployment env as build args, but the declared
   // values previously never entered that snapshot.
   const sourceEnv = await mergeSourceEnvDefaults(
-    project.id, deployEnvironment, deploymentEnvVars,
+    project,
+    deployEnvironment,
+    deploymentEnvVars,
     sourceInfo,
     envVars,
     sourceEnvKeys,
@@ -2410,6 +2536,7 @@ export async function requestBuildAccess(
 
   const dep = await createQueuedDeployment({
     hostingDomains,
+    workerChange,
     routingDnsPlan,
     projectId: project.id,
     organizationId: project.organizationId,
@@ -2432,12 +2559,23 @@ export async function requestBuildAccess(
   });
 
   // Store env vars on project as "latest defaults"
-  if (submittedProjectEnv.length || Object.keys(input.envPhases ?? {}).length) {
-    // Imported .env defaults receive their phase in the insert below.
-    const additions = new Set(sourceEnv.additions.map(row => row.key));
-    const editedPhases = Object.fromEntries(Object.entries(input.envPhases ?? {}).filter(([key]) => !additions.has(key)));
-    await repos.project.mergeEnvVars(project.id, deployEnvironment, submittedProjectEnv, [], null, editedPhases);
-  }
+  const defaults = submittedProjectEnv.filter((row) => !transfers.has(row.key));
+  // Imported .env defaults receive their phase in the insert below.
+  const additions = new Set(sourceEnv.additions.map((row) => row.key));
+  const editedPhases = Object.fromEntries(
+    Object.entries(input.envPhases ?? {}).filter(
+      ([key]) => !additions.has(key) && !transfers.has(key),
+    ),
+  );
+  if (defaults.length || Object.keys(editedPhases).length)
+    await repos.project.mergeEnvVars(
+      project.id,
+      deployEnvironment,
+      defaults,
+      [],
+      null,
+      editedPhases,
+    );
   if (sourceEnv.additions.length > 0) {
     // Add only missing source defaults after the optional wizard overlay.
     // This preserves the ownership rule: a saved/operator value always wins,
@@ -2754,7 +2892,12 @@ export async function redeployBuildSession(
     });
   }
   currentSourceInfo ??= await resolveLifecycleSourceEnv(ctx, project, sourceRef);
-  const sourceEnv = await mergeSourceEnvDefaults(project.id, oldDep.environment, currentProjectEnv, currentSourceInfo);
+  const sourceEnv = await mergeSourceEnvDefaults(
+    project,
+    oldDep.environment,
+    currentProjectEnv,
+    currentSourceInfo,
+  );
   currentProjectEnv = sourceEnv.encrypted ?? {};
   if (sourceEnv.additions.length > 0) {
     await repos.project.fillMissingEnvVars(project.id, oldDep.environment, sourceEnv.additions);
@@ -3146,7 +3289,12 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
       interpolationEnv: decryptEnvMap(envForPhase(encryptedEnvVars ?? {}, envPhases, "build")),
     });
     sourceInfo ??= await resolveLifecycleSourceEnv(ctx, project, sourceRef);
-    const sourceEnv = await mergeSourceEnvDefaults(project.id, environment, encryptedEnvVars, sourceInfo);
+    const sourceEnv = await mergeSourceEnvDefaults(
+      project,
+      environment,
+      encryptedEnvVars,
+      sourceInfo,
+    );
     encryptedEnvVars = sourceEnv.encrypted;
     if (sourceEnv.additions.length > 0) {
       await repos.project.fillMissingEnvVars(project.id, environment, sourceEnv.additions);
@@ -3178,6 +3326,9 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   const snapshot = reuse
     ? ({ ...reuse.meta } as DeploymentConfigSnapshot)
     : buildConfigSnapshot(project, branch);
+  // Completed changes remain in history for review. They cannot authorize
+  // another transition during rollback or invalidate its frozen settings.
+  delete snapshot.workerChange;
   snapshot.envPhases = envPhases;
   // This is an instruction for THIS run, not release configuration. In
   // particular, a rollback that reuses a snapshot from an incoming webhook

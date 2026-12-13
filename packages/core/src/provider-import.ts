@@ -70,6 +70,8 @@ export function providerImportLabel(kind: ProviderImportKind) {
 }
 
 export interface ProviderResource {
+  /** An OpenShip-owned Worker cannot be controlled through provider import. */
+  managed?: boolean;
   id: string;
   name: string;
   status: string;

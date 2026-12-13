@@ -13,6 +13,8 @@ import type {
 export interface ProviderOperation {
   control: ProviderControl;
   state: string;
+  /** Read-only final check after this submission owns the project snapshot. */
+  beforeApply?: () => Promise<void>;
   apply: (value: string | undefined, requestId: string) => Promise<void>;
 }
 

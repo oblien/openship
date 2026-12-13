@@ -4,7 +4,11 @@ import { SetupColumns, SetupSidebar } from "./SetupLayout";
 
 import type { PricingState } from "./ReleaseEstimate";
 import { ManagedReleaseFields } from "./ManagedReleaseFields";
-import { DeploymentDestinationPicker, deploymentDestinationReady } from "./DeploymentDestinationPicker";
+import {
+  DeploymentDestinationPicker,
+  deploymentDestinationReady,
+  workerDestinationIssue,
+} from "./DeploymentDestinationPicker";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -312,7 +316,9 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
   const { config, updateConfig } = useDeployment();
   const { selfHosted, deployMode } = usePlatform();
   const managed = isProviderManagedRelease(config);
-  const destinationReady = deploymentDestinationReady(config, serverSelection.ready);
+  const native = config.framework === "cloudflare-worker";
+  const workerIssue = workerDestinationIssue(config, selfHosted);
+  const destinationReady = deploymentDestinationReady(config, serverSelection.ready, selfHosted);
   // Git credential forwarding is desktop-only — the relay forwards the
   // operator's machine-local `gh`, which only exists on a desktop host.
   const isDesktop = deployMode === "desktop";
@@ -455,7 +461,10 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
     onContinue();
   };
 
-  const showSettings = showFullPicker && (serverSelection.ready || !!config.serverId) &&
+  const showSettings =
+    !native &&
+    showFullPicker &&
+    (serverSelection.ready || !!config.serverId) &&
     (config.deployTarget === "server" || config.deployTarget === "cloud");
   const cloudStatic =
     config.deployTarget === "cloud" &&
@@ -504,27 +513,37 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
     </Button>
   );
 
-  if (config.deployTarget === "cluster") return (
-    <SetupColumns>
-      <div className="min-w-0 space-y-5">
-        {children}
-        <section className="space-y-3 rounded-2xl bg-card p-5">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-base font-semibold">{t.servers.clusters.listTitle}</h2>
-            {backButton}
-          </div>
-          <p className="text-sm leading-relaxed text-muted-foreground">This project uses the cluster and instance count saved in its Scale controls. OpenShip builds or reuses the application image, starts the instances, and checks their health before switching traffic.</p>
-        </section>
-      </div>
-      <SetupSidebar>
-        {sidebarHeader}
-        <Button type="button" onClick={onContinue} disabled={!config.projectId || serverSelection.disabled} className="w-full">
-          {guided ? t.settings.common.next : ts.continue}
-          <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
-        </Button>
-      </SetupSidebar>
-    </SetupColumns>
-  );
+  if (!native && config.deployTarget === "cluster")
+    return (
+      <SetupColumns>
+        <div className="min-w-0 space-y-5">
+          {children}
+          <section className="space-y-3 rounded-2xl bg-card p-5">
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-base font-semibold">{t.servers.clusters.listTitle}</h2>
+              {backButton}
+            </div>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              This project uses the cluster and instance count saved in its Scale controls. OpenShip
+              builds or reuses the application image, starts the instances, and checks their health
+              before switching traffic.
+            </p>
+          </section>
+        </div>
+        <SetupSidebar>
+          {sidebarHeader}
+          <Button
+            type="button"
+            onClick={onContinue}
+            disabled={!config.projectId || serverSelection.disabled}
+            className="w-full"
+          >
+            {guided ? t.settings.common.next : ts.continue}
+            <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
+          </Button>
+        </SetupSidebar>
+      </SetupColumns>
+    );
 
   return (
     <div className="@container/target space-y-6">
@@ -539,9 +558,25 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
               </div>
               {backButton}
             </div>
-            <DeploymentDestinationPicker config={config} selfHosted={selfHosted} onChange={updateConfig} />
-            {managed ? <ManagedReleaseFields key={config.deployTarget} pricing={pricing} /> : <ServerSelectorView selection={serverSelection} label={t.billing.workspaces.destination} compact deploymentReview={guided} />}
-            {!managed && saveDefaultCheckbox}
+            <DeploymentDestinationPicker
+              config={config}
+              selfHosted={selfHosted}
+              onChange={updateConfig}
+            />
+            {managed && !workerIssue && (!native || config.deployTarget === "cloudflare") && (
+              <ManagedReleaseFields key={config.deployTarget} pricing={pricing} />
+            )}
+            {!managed && !native && (
+              <>
+                <ServerSelectorView
+                  selection={serverSelection}
+                  label={t.billing.workspaces.destination}
+                  compact
+                  deploymentReview={guided}
+                />
+                {saveDefaultCheckbox}
+              </>
+            )}
           </section>
 
           {showSettings && (

@@ -27,6 +27,7 @@ import { ProviderLayout, ProviderLoadError, ProviderSection, ProviderRow } from 
 import { IllustratedEmptyState } from "@/components/ui/IllustratedEmptyState";
 import { SkeletonBlock, SkeletonList } from "@/components/ui/Skeleton";
 import { ProviderResourceSkeleton } from "./ProviderSkeletons";
+import { CloudflareResources } from "./CloudflareResources";
 import { ConnectedVmControls } from "./ConnectedVmControls";
 import { ComputeDestinationSettings } from "./ComputeDestinationSettings";
 import { computeServiceIcon, hostingService, providerServiceItems, providerServices } from "./provider-services";
@@ -194,6 +195,9 @@ export function ProviderAccounts({
             <SavedAccountPermissions descriptor={descriptor} account={selected} />
           </div>
         </ProviderSection>
+      )}
+      {selected?.status === "active" && services?.compute === "cloudflare" && (
+        <CloudflareResources key={selected.id} credentialId={selected.id} />
       )}
       {accountId && selected && (
         <ProviderSection title={copy.resources}>

@@ -193,6 +193,7 @@ export interface ScanProjectResponse {
   rootEnv?: PrepareProjectResponse["rootEnv"];
   openshipEnvKeys?: PrepareProjectResponse["openshipEnvKeys"];
   configDiagnostics?: PrepareProjectResponse["configDiagnostics"];
+  workerPlan?: PrepareProjectResponse["workerPlan"];
 }
 
 /** A route_rule row as returned by the API. */
@@ -286,6 +287,7 @@ export const projectsApi = {
   /** Create or update a project (mandatory before build access) */
   ensure: (body: {
     expectDraft?: boolean;
+    expectedWorkerDraft?: import("@repo/core").CloudflareReleaseDestination;
     awsRelease?: import("@repo/core").AwsReleaseDestination;
     cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
     githubChecks?: import("@repo/core").GitHubDeploymentChecks | null;

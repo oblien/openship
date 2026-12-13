@@ -5,8 +5,20 @@
  * No database writes, no deployment logic.
  */
 
-import { mapConcurrent, assertRuntimeVersionTarget, normalizeRuntimeImageOverride, runtimeProjectUpdate, resolveRuntimeImages, ValidationError } from "@repo/core";
-import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import {
+  mapConcurrent,
+  assertRuntimeVersionTarget,
+  normalizeRuntimeImageOverride,
+  runtimeProjectUpdate,
+  resolveRuntimeImages,
+  ValidationError,
+} from "@repo/core";
+import {
+  reportCaughtError as observeCaughtError,
+  diagnostics as errorDiagnostics,
+} from "@repo/core/diagnostics";
+import { WORKER_CONFIG_FILES } from "@repo/core";
+import { workerPlan } from "../compute/cloudflare/plan";
 import { gitRepository } from "../git/provider";
 import type { GitReadOptions, GitRepositoryRef } from "../git/types";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
@@ -66,6 +78,7 @@ import { ComposeConfigurationError } from "./compose-configuration-error";
 
 const PREPARE_FILE_CONTENTS = [
   ...MANIFEST_FILES,
+  ...WORKER_CONFIG_FILES,
   // Platform-config files (vercel.json / render.yaml / railway.{toml,json}) come
   // from the metadata parser registry, so adding a parser reads its file here too.
   ...METADATA_FILES,
@@ -218,6 +231,7 @@ function pickDeclaredComposeFile(
 }
 
 export interface ProjectInfo {
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   repository: {
     name: string;
     full_name: string;
@@ -702,6 +716,7 @@ export function projectInfoToScanResponse(result: ProjectInfo, options: SourceSc
   return {
     name: publicInfo.repository.name,
     stack: publicInfo.stack,
+    ...(publicInfo.workerPlan && { workerPlan: publicInfo.workerPlan }),
     projectType: publicInfo.projectType,
     category: publicInfo.category,
     packageManager: publicInfo.packageManager,
@@ -1378,6 +1393,10 @@ function toProjectInfo(
     stack: stack.stack,
     projectType,
     category: stack.category,
+    workerPlan: workerPlan(projectRoot.files, projectRoot.fileContents),
+    // Workers handle HTTP without a process start command. They are not static
+    // sites or OpenShip's separate background-process workload.
+    ...(stack.stack === "cloudflare-worker" && { workloadType: "web" as const }),
     // detectPackageManager()'s "unknown" fallback (no manifest anywhere in this
     // root) is an internal sentinel, not a real package manager — PackageManagerEnum
     // (project.schema.ts) never included it, so echoing it back verbatim here let

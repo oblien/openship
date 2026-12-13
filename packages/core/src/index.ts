@@ -179,6 +179,8 @@ export * from "./providers/aws/release";
 export * from "./providers/aws/compose";
 export * from "./providers/aws/compose-topology";
 export * from "./managed-release";
+export * from "./providers/cloudflare/worker-config";
+export * from "./providers/cloudflare/worker-events";
 export * from "./providers/aws/regions";
 export * from "./project-domain-capabilities";
 export * from "./provider-import";

@@ -1,3 +1,4 @@
+import { workerInventoryOwner } from "../compute/cloudflare/ownership";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   AppError,
@@ -239,6 +240,13 @@ async function inspectRelated(
 
 export async function providerInventory(ctx: ExecutionContext, input: ProviderSelection) {
   const { api, identity } = await connection(ctx, input);
+  if (input.kind === "worker") {
+    const [items, lookup] = await Promise.all([
+      read(() => api.list(input.kind)),
+      workerInventoryOwner(ctx.organizationId, api.account),
+    ]);
+    return items.map((item) => ({ ...item, ...lookup(item) }));
+  }
   const [items, links] = await Promise.all([
     read(() => api.list(input.kind)),
     repos.project.providerImportIds(ctx.organizationId),
@@ -279,7 +287,11 @@ async function inspect(ctx: ExecutionContext, input: InspectionInput, expected?:
   const list = await read(() => api.list(input.kind));
   const item = list.find((candidate) => candidate.id === input.resourceId);
   if (!item) throw new NotFoundError("Provider deployment");
+  if (input.kind === "worker" && !expected)
+    await repos.project.assertWorkerAvailable(ctx.organizationId, api.account, item.name);
   const deployment = await read(() => api.inspect(input.kind, item, input.ecs));
+  if (input.kind === "worker" && !expected && deployment.managed)
+    throw new ConflictError("This Worker is managed by OpenShip. Open its deployment project.");
   if (
     input.kind === "ecs" &&
     (!deployment.ecs ||
@@ -562,6 +574,11 @@ async function operations(ctx: ExecutionContext, input: ProviderControlInput) {
       403,
       "PROVIDER_CONTROL_DENIED",
     );
+  if (snapshot.kind === "worker")
+    await repos.project.assertWorkerAvailable(ctx.organizationId, api.account, snapshot.name, {
+      id: input.projectId,
+      kind: "import",
+    });
   const available = await read(() => api.operations!(snapshot, input.service));
   // The client selects an operation by name. Credential material, SDK calls
   // and write handles never leave the provider adapter.
@@ -624,6 +641,16 @@ export async function changeProvider(ctx: ExecutionContext, input: ProviderChang
   // refresh, unlink or submission loses the compare-and-swap. A crashed writer
   // can be reconciled by a fresh read after its bounded request has expired.
   await save(previous, pending);
+  if (operation.beforeApply) {
+    try {
+      await read(operation.beforeApply);
+    } catch (error) {
+      // No write was sent. Restore the reviewed state rather than reporting
+      // an ambiguous submission or preventing the operator from unlinking.
+      await save(pending, previous);
+      throw error;
+    }
+  }
   const [outcome] = await Promise.allSettled([
     Promise.resolve().then(() => operation.apply(value, input.proof.slice(14))),
   ]);

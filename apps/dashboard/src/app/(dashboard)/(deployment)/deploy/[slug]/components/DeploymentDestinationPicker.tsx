@@ -1,14 +1,36 @@
 "use client";
 
-import { awsDestinationReady, managedHostingKind, validNodeReleaseEntry, gitProviderDefinition, supportsAwsBuildMachine, CLOUD_ACCOUNTS, type CloudAccountProvider } from "@repo/core";
+import Link from "next/link";
+import {
+  cloudflareFrameworkIssue,
+  awsDestinationReady,
+  managedHostingKind,
+  validNodeReleaseEntry,
+  gitProviderDefinition,
+  supportsAwsBuildMachine,
+  CLOUD_ACCOUNTS,
+  type CloudAccountProvider,
+} from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
 import { ProviderChoiceCards } from "@/components/shared/ProviderChoiceCards";
-import { usesServiceDeployment, workloadOf, type DeploymentConfig } from "@/context/deployment/types";
+import {
+  usesServiceDeployment,
+  workerBuildIssue,
+  workloadOf,
+  type DeploymentConfig,
+} from "@/context/deployment/types";
 import { awsComposeDestination } from "@/components/import-project/deploy-target-label";
 import { awsComposeDefaults } from "@/context/deployment/aws/compose";
 import type { Dictionary } from "@/i18n";
+
+import {
+  pendingWorkerChange,
+  staleWorkerPreview,
+  workerSecretConflicts,
+} from "@/context/deployment/worker-changes";
+import { workerReview } from "./worker-review";
 
 interface DestinationOption {
   id: "server" | CloudAccountProvider;
@@ -17,17 +39,96 @@ interface DestinationOption {
   settings: Partial<DeploymentConfig>;
 }
 
-export function deploymentDestinationReady(config: DeploymentConfig, serverReady: boolean) {
+function supportsCheckout(config: DeploymentConfig) {
+  return (
+    !config.localPath &&
+    !config.uploadSessionId &&
+    !config.isApp &&
+    gitProviderDefinition(config.gitProvider)?.capabilities.buildCheckout
+  );
+}
+
+export function workerDestinationIssue(config: DeploymentConfig, selfHosted: boolean) {
+  if (config.framework !== "cloudflare-worker") return;
+  if (!selfHosted) return "requiresSelfHosting";
+  const issue = workerBuildIssue(config);
+  if (issue) return issue;
+  if (
+    config.projectType !== "app" ||
+    !managedHostingKind(config.framework, workloadOf(config.options))
+  )
+    return "requiresApp";
+}
+
+export function WorkerDestinationNotice({
+  issue,
+  onChange,
+}: {
+  issue: NonNullable<ReturnType<typeof workerDestinationIssue>>;
+  onChange: (settings: Partial<DeploymentConfig>) => void;
+}) {
+  const { t } = useI18n();
+  const clear =
+    issue === "noRoles"
+      ? { roles: [] }
+      : issue === "noReleaseCommands"
+        ? { releaseCommands: [] }
+        : undefined;
+  return (
+    <p role="alert" className="text-sm text-muted-foreground">
+      {t.deploy.workerPlan[issue]}{" "}
+      {clear ? (
+        <button type="button" className="text-foreground underline" onClick={() => onChange(clear)}>
+          {t.deploy.workerPlan.removeFromDraft}
+        </button>
+      ) : (
+        <Link href="/library" className="text-foreground underline">
+          {t.deploy.workerPlan.chooseSource}
+        </Link>
+      )}
+    </p>
+  );
+}
+
+export function deploymentDestinationReady(
+  config: DeploymentConfig,
+  serverReady: boolean,
+  selfHosted: boolean,
+) {
+  if (
+    config.framework === "cloudflare-worker" &&
+    (config.deployTarget !== "cloudflare" || workerDestinationIssue(config, selfHosted))
+  )
+    return false;
   if (config.deployTarget === "aws") {
     const release = config.awsRelease;
-    if (release?.kind === "compose") return usesServiceDeployment(config) && !!release.credentialId && supportsAwsBuildMachine(release);
+    if (release?.kind === "compose")
+      return (
+        usesServiceDeployment(config) && !!release.credentialId && supportsAwsBuildMachine(release)
+      );
     return config.projectType === "app" && awsDestinationReady(release);
   }
   if (config.deployTarget === "cloudflare") {
     const release = config.cloudflareRelease;
-    return config.projectType === "app" && !!release?.credentialId &&
+    if (
+      config.framework === "cloudflare-worker" &&
+      (staleWorkerPreview(config) ||
+        workerSecretConflicts(config).length ||
+        pendingWorkerChange(config)?.approved === false)
+    )
+      return false;
+    if (!release || cloudflareFrameworkIssue(release, config.framework)) return false;
+    if (
+      config.framework === "cloudflare-worker" &&
+      workerReview(config.workerPlan, release.wranglerEnv, release.storage, release.events).blocked
+    )
+      return false;
+    return (
+      config.projectType === "app" &&
+      !!release?.credentialId &&
       release.kind === managedHostingKind(config.framework, workloadOf(config.options)) &&
-      (release.kind === "static" || validNodeReleaseEntry(release.entrypoint));
+      (release.kind === "static" || validNodeReleaseEntry(release.entrypoint))
+    );
   }
   return (config.deployTarget === "cluster" && !!config.projectId) || serverReady;
 }
@@ -44,8 +145,7 @@ function destinationOptions(config: DeploymentConfig, selfHosted: boolean, t: Di
   // A provider belongs here when it can publish this source and workload.
   // VM provisioning and DNS connections alone do not provide a release target.
   const kind = managedHostingKind(config.framework, workloadOf(config.options));
-  const checkout = !config.localPath && !config.uploadSessionId && !config.isApp &&
-    gitProviderDefinition(config.gitProvider)?.capabilities.buildCheckout;
+  const checkout = supportsCheckout(config);
   const imagesOnly = config.services.every(service => service.image && !service.build && !service.advanced?.build);
   if (usesServiceDeployment(config) && config.services.length && (checkout || imagesOnly)) {
     options.push({
@@ -82,12 +182,48 @@ function destinationOptions(config: DeploymentConfig, selfHosted: boolean, t: Di
   return options;
 }
 
+function destinationSettings(settings: Partial<DeploymentConfig>): Partial<DeploymentConfig> {
+  return {
+    awsRelease: undefined,
+    cloudflareRelease: undefined,
+    hostingRoutes: undefined,
+    composeDomainDrafts: undefined,
+    hostingHostname: undefined,
+    hostingDnsCredentialId: undefined,
+    hostingDnsReplacement: undefined,
+    ...settings,
+  };
+}
+
+// Both setup views use this default. Never reset a selected account or modify
+// the destination of an existing project.
+export function workerDestinationDefaults(config: DeploymentConfig, selfHosted: boolean) {
+  if (
+    config.projectId ||
+    config.framework !== "cloudflare-worker" ||
+    workerDestinationIssue(config, selfHosted) ||
+    (config.deployTarget === "cloudflare" && config.cloudflareRelease?.kind === "node")
+  )
+    return;
+  return destinationSettings({
+    deployTarget: "cloudflare",
+    serverId: undefined,
+    workspaceId: undefined,
+    serverName: undefined,
+    cloudflareRelease: { kind: "node", credentialId: "" },
+  });
+}
+
 export function DeploymentDestinationPicker({ config, selfHosted, onChange }: {
   config: DeploymentConfig;
   selfHosted: boolean;
   onChange: (settings: Partial<DeploymentConfig>) => void;
 }) {
   const { t } = useI18n();
+  if (config.framework === "cloudflare-worker") {
+    const issue = workerDestinationIssue(config, selfHosted);
+    return issue ? <WorkerDestinationNotice issue={issue} onChange={onChange} /> : null;
+  }
   if (config.projectId) return null;
   const options = destinationOptions(config, selfHosted, t);
   if (options.length < 2 && config.deployTarget !== "aws" && config.deployTarget !== "cloudflare") return null;
@@ -107,16 +243,7 @@ export function DeploymentDestinationPicker({ config, selfHosted, onChange }: {
         }))}
         onChange={id => {
           const option = options.find(option => option.id === id);
-          if (option) onChange({
-            awsRelease: undefined,
-            cloudflareRelease: undefined,
-            hostingRoutes: undefined,
-            composeDomainDrafts: undefined,
-            hostingHostname: undefined,
-            hostingDnsCredentialId: undefined,
-            hostingDnsReplacement: undefined,
-            ...option.settings,
-          });
+          if (option) onChange(destinationSettings(option.settings));
         }}
       />
     </div>

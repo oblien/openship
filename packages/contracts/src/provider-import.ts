@@ -1,3 +1,4 @@
+import { WorkerOwnership } from "./compute/cloudflare/ownership";
 import { Type, type Static } from "@sinclair/typebox";
 import {
   maxRelatedResources,
@@ -21,7 +22,14 @@ const kind = Type.Union(
 );
 const region = Type.Optional(Type.String({ minLength: 1, maxLength: 32 }));
 const selection = { connectionId: id, provider, kind, region };
-const resource = { id, name: text, status: text, detail: optional, revision: optional };
+const resource = {
+  id,
+  name: text,
+  status: text,
+  detail: optional,
+  revision: optional,
+  managed: Type.Optional(Type.Boolean()),
+};
 const dataKind = Type.Union([
   Type.Literal("rds"),
   Type.Literal("elasticache"),
@@ -232,7 +240,12 @@ export const ProviderImportSchemas = {
   providerInventory: {
     action: "read",
     input: Type.Object(selection, strict),
-    output: Type.Array(Type.Object({ ...resource, projectId: Type.Optional(id) }, strict)),
+    output: Type.Array(
+      Type.Object(
+        { ...resource, projectId: Type.Optional(id), ownership: WorkerOwnership },
+        strict,
+      ),
+    ),
   },
   reviewProvider: {
     action: "read",

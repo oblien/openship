@@ -1,14 +1,11 @@
 import { AppError } from "@repo/core";
 import type { DeliveryTopology } from "@repo/contracts";
 import { cloudflareFetch } from "../../../cloudflare-api";
+import { assertWorkerPausable, assertWorkerUnchanged } from "./events";
+import { workerDeployments } from "./scripts";
 import type { WorkerTransport } from "./index";
 
 type Release = { project: string; kind: "static" | "node"; url: string };
-interface Deployment {
-  id: string;
-  versions: { version_id: string; percentage: number }[];
-  annotations?: Record<string, string>;
-}
 
 const changed = () =>
   new AppError(
@@ -46,11 +43,8 @@ async function pauseVersion(token: string, path: string) {
   return version.id;
 }
 
-async function currentDeployment(token: string, path: string) {
-  const { deployments } = await cloudflareFetch<{ deployments: Deployment[] }>(
-    token,
-    path + "/deployments",
-  );
+export async function currentDeployment(token: string, path: string) {
+  const { deployments } = await workerDeployments(token, path);
   const current = deployments?.[0];
   if (!current?.id || !current.versions?.length) throw changed();
   const message = current.annotations?.["workers/message"];
@@ -59,18 +53,62 @@ async function currentDeployment(token: string, path: string) {
   return { current, restore };
 }
 
+// Script tags establish ownership, but a rollback or split deployment can
+// change the code serving traffic without changing the script's settings.
+export async function servingVersion(
+  api: WorkerTransport,
+  id: string,
+  revision: string,
+  pinned?: string,
+) {
+  const { current } = await currentDeployment(api.token, api.script(id));
+  const [route] = current.versions;
+  if (current.versions.length !== 1 || route?.percentage !== 100 || !route.version_id)
+    throw new AppError(
+      "Confirm a single Worker version serves all traffic in Cloudflare.",
+      409,
+      "HOSTING_RELEASE_MISMATCH",
+    );
+  const versionId = route.version_id;
+  if (pinned) {
+    if (versionId !== pinned) throw changed();
+    return versionId;
+  }
+  // The script PUT may lose its reply. Resolve the version from the active
+  // deployment and prove it belongs to this upload before saving its ID.
+  const version = await cloudflareFetch<{ id: string; annotations?: Record<string, string> }>(
+    api.token,
+    "/accounts/" +
+      api.account +
+      "/workers/workers/" +
+      api.name(id) +
+      "/versions/" +
+      encodeURIComponent(versionId),
+  );
+  if (version?.id !== versionId || version.annotations?.["workers/tag"] !== revision)
+    throw new AppError(
+      "Cloudflare could not confirm the uploaded Worker version. Check deployments before retrying.",
+      409,
+      "HOSTING_RELEASE_MISMATCH",
+    );
+  return versionId;
+}
+
 export function workerDelivery(
   api: WorkerTransport,
   key: (project: string) => string,
   active: (id: string, domain: string) => Promise<string[]>,
   routing: (id: string, domain: string) => Promise<{ aliases: string[] }>,
+  writable: (project: string) => Promise<void> | undefined,
 ) {
   const { token, script } = api;
   return {
     async setEnabled(release: Release, enabled: boolean) {
+      await writable(release.project);
       const id = key(release.project);
       const path = script(id);
-      await active(id, new URL(release.url).hostname);
+      const tags = await active(id, new URL(release.url).hostname);
+      if (!enabled) await assertWorkerPausable(token, path, tags);
       const { current, restore } = await currentDeployment(token, path);
       if (current.versions.length !== 1 || current.versions[0].percentage !== 100)
         throw new AppError(
@@ -81,6 +119,11 @@ export function workerDelivery(
       const prior = current.versions[0].version_id;
       const target = restore ?? (await pauseVersion(token, path));
       if ((await currentDeployment(token, path)).current.id !== current.id) throw changed();
+      if (!enabled) {
+        // Schedules and tags can change independently of the active version.
+        await assertWorkerUnchanged(api, id, tags);
+        await assertWorkerPausable(token, path, tags);
+      }
       await cloudflareFetch(token, path + "/deployments", {
         method: "POST",
         body: JSON.stringify({

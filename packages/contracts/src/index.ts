@@ -18,6 +18,7 @@ export * from "./project-inputs";
 export * from "./deployment-inputs";
 export * from "./projects";
 export * from "./sources";
+export * from "./compute/cloudflare/events";
 export * from "./builds";
 export * from "./resource-operations";
 export * from "./project-controls";

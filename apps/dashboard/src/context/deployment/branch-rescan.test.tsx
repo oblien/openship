@@ -1,15 +1,20 @@
 // @vitest-environment happy-dom
 
 import { act } from "react";
+import { pendingWorkerChange } from "./worker-changes";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { baseDictionary } from "@/i18n";
 import { DeploymentContext } from "@/context/DeploymentContext";
+import {
+  deploymentDestinationReady,
+  workerDestinationDefaults,
+} from "@/app/(dashboard)/(deployment)/deploy/[slug]/components/DeploymentDestinationPicker";
 import Sidebar from "@/app/(dashboard)/(deployment)/deploy/[slug]/components/Sidebar";
 import ProjectSettings from "@/components/import-project/ProjectSettings";
 import BuildSettings from "@/components/import-project/BuildSettings";
 import type { PrepareProjectResponse } from "@/lib/api/deploy";
-import type { DeploymentContextType } from "./types";
+import { DEFAULT_CONFIG, type DeploymentContextType } from "./types";
 import { useDeploymentConfig } from "./useDeploymentConfig";
 import { useDeploymentBuild } from "./useDeploymentBuild";
 import { updateHostingRoutes } from "@/lib/deployment-dns";
@@ -25,6 +30,7 @@ const api = vi.hoisted(() => ({
   folderScan: vi.fn(),
   getInfo: vi.fn(),
   getEnv: vi.fn(),
+  mergeEnv: vi.fn(),
   listServices: vi.fn(),
   syncServices: vi.fn(),
   saveComposeSettings: vi.fn(),
@@ -44,15 +50,25 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api", () => ({
-  deployApi: { prepare: api.prepare, buildAccess: api.buildAccess, buildRedeploy: api.buildRedeploy },
+  deployApi: {
+    prepare: api.prepare,
+    buildAccess: api.buildAccess,
+    buildRedeploy: api.buildRedeploy,
+  },
   projectsApi: {
     getInfo: api.getInfo,
     getEnv: api.getEnv,
+    mergeEnv: api.mergeEnv,
     setOptions: api.setOptions,
     setBranch: api.setBranch,
     ensure: api.ensure,
   },
-  servicesApi: { list: api.listServices, sync: api.syncServices, saveComposeSettings: api.saveComposeSettings, mergeEnv: api.mergeServiceEnv },
+  servicesApi: {
+    list: api.listServices,
+    sync: api.syncServices,
+    saveComposeSettings: api.saveComposeSettings,
+    mergeEnv: api.mergeServiceEnv,
+  },
   serviceKind: (service: { kind?: string }) => service.kind ?? "compose",
   systemApi: { listServers: async () => [] },
   githubApi: {},
@@ -164,7 +180,9 @@ function Harness() {
         } satisfies DeploymentContextType
       }
     >
-      <Sidebar destinationReady />
+      <Sidebar
+        destinationReady={deploymentDestinationReady(current.config, true, api.selfHosted)}
+      />
       {current.config.projectType === "app" && <ProjectSettings />}
       {current.config.projectType === "app" && <BuildSettings />}
     </DeploymentContext.Provider>
@@ -254,6 +272,723 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+});
+
+describe("saved Cloudflare Workers", () => {
+  function loadWorker(extra: Record<string, unknown>, draft = false, failed = false) {
+    const release = { credentialId: "account", kind: "node", ...extra };
+    api.listServices.mockResolvedValueOnce({ services: [] });
+    api.getInfo.mockResolvedValueOnce({
+      data: {
+        project: {
+          id: "worker-1",
+          activeDeploymentId: draft || failed ? null : "deployed",
+          ...(failed && { latestDeploymentId: "attempt", latestDeploymentStatus: "failed" }),
+          ...(draft && { latestDeploymentId: null, latestDeploymentStatus: null }),
+          name: "Demo",
+          projectType: "app",
+          framework: "cloudflare-worker",
+          gitProvider: "github",
+          gitOwner: "example",
+          gitRepo: "demo",
+          gitBranch: "main",
+          hasServer: true,
+          hasBuild: false,
+          rootDirectory: ".",
+          buildCommand: "",
+          startCommand: "",
+          deployTarget: "cloudflare",
+          cloudflareRelease: release,
+        },
+      },
+    });
+    return release;
+  }
+
+  it.each([
+    { name: "plain", extra: {} },
+    { name: "environment", extra: { wranglerEnv: "staging" } },
+    {
+      name: "storage",
+      extra: { storage: [{ kind: "KV", binding: "CACHE", target: "c".repeat(32) }] },
+    },
+    {
+      name: "cron",
+      extra: { events: { config: { triggers: { crons: ["*/5 * * * *"] } }, queues: [] } },
+    },
+  ])("allows settings edits without a checkout for $name", async ({ extra }) => {
+    const release = loadWorker(extra);
+    await act(async () => {
+      expect((await current.initializeFromProject("worker-1")).success).toBe(true);
+    });
+    expect(api.prepare).not.toHaveBeenCalled();
+    expect(current.config.cloudflareRelease).toEqual(release);
+    const save = button(baseDictionary.deploy.sidebar.saveChanges);
+    expect(save.disabled).toBe(false);
+    await act(async () => save.click());
+    expect(api.setOptions).toHaveBeenCalledWith(
+      "worker-1",
+      expect.objectContaining({
+        framework: "cloudflare-worker",
+        startCommand: "",
+        workloadType: "web",
+      }),
+    );
+  });
+
+  it.each([false, true])(
+    "retries after Worker review with corrected selections=%s",
+    async (correct) => {
+      api.query = "projectId=worker-1";
+      loadWorker({ reviewRequired: true }, true);
+      api.prepare.mockResolvedValueOnce(
+        scan("main", {
+          stack: "cloudflare-worker",
+          startCommand: "",
+          workerPlan: {
+            file: "wrangler.json",
+            environments: [
+              {
+                environment: "staging",
+                resources: [{ kind: "KV", binding: "CACHE", action: "create" }],
+                invalid: [],
+                unsupported: [],
+                conflicts: [],
+              },
+            ],
+          },
+        }),
+      );
+      await act(async () => {
+        await current.initializeFromRepo("example", "demo", undefined, {
+          projectId: "worker-1",
+          branch: "main",
+        });
+      });
+      expect(current.config.savedDraft).toBe(true);
+      expect(current.config.workerBaseline).toBeUndefined();
+      expect(deploymentDestinationReady(current.config, true, true)).toBe(false);
+      const storage = [{ kind: "KV" as const, binding: "CACHE", target: "b".repeat(32) }];
+      await act(async () =>
+        current.updateConfig({
+          cloudflareRelease: {
+            ...current.config.cloudflareRelease!,
+            wranglerEnv: "staging",
+            storage,
+          },
+        }),
+      );
+      expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
+      api.ensure.mockResolvedValue({ success: true, project_id: "worker-1" });
+      api.buildAccess.mockRejectedValueOnce(new Error("Preflight failed"));
+      await act(async () => {
+        await build.startDeployment();
+      });
+      expect(api.ensure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: "worker-1",
+          expectDraft: true,
+          cloudflareRelease: {
+            credentialId: "account",
+            kind: "node",
+            wranglerEnv: "staging",
+            storage,
+          },
+        }),
+      );
+      expect(api.buildAccess).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: "worker-1" }),
+      );
+      expect(current.config.cloudflareRelease?.reviewRequired).toBeUndefined();
+      const saved = { credentialId: "account", kind: "node", wranglerEnv: "staging", storage };
+      expect(current.config.workerDraft).toEqual(saved);
+      const updated = [{ ...storage[0], target: "c".repeat(32) }];
+      if (correct)
+        await act(async () =>
+          current.updateConfig({
+            cloudflareRelease: { ...current.config.cloudflareRelease!, storage: updated },
+          }),
+        );
+      await act(async () => {
+        await build.startDeployment();
+      });
+      const retry = api.ensure.mock.calls.at(-1)?.[0];
+      if (correct)
+        expect(retry).toMatchObject({
+          expectDraft: true,
+          expectedWorkerDraft: saved,
+          cloudflareRelease: { storage: updated },
+        });
+      else expect(retry).not.toHaveProperty("expectDraft");
+      expect(api.buildAccess).toHaveBeenCalledTimes(2);
+      expect(api.buildAccess.mock.calls.at(-1)?.[0]).not.toHaveProperty("workerChange");
+      expect(current.config.savedDraft).toBe(false);
+      expect(current.config.workerDraft).toBeUndefined();
+    },
+  );
+
+  it("keeps the existing link when changing the branch of a published Worker", async () => {
+    api.query = "projectId=worker-1";
+    const saved = loadWorker({
+      linkedWorker: { name: "shop", version: "live", fingerprint: "a".repeat(64) },
+    });
+    api.prepare
+      .mockResolvedValueOnce(scan("main", { stack: "cloudflare-worker", startCommand: "" }))
+      .mockResolvedValueOnce(scan("feature", { stack: "cloudflare-worker", startCommand: "" }));
+    await act(async () => {
+      await current.initializeFromRepo("example", "demo", undefined, {
+        projectId: "worker-1",
+        branch: "main",
+      });
+    });
+    await act(async () => {
+      expect((await current.rescanWithBranch("feature")).success).toBe(true);
+    });
+    expect(current.config.workerActiveId).toBe("deployed");
+    expect(current.config.cloudflareRelease).toEqual(saved);
+  });
+
+  it("reopens an unpublished linked Worker for approval after a failed build", async () => {
+    api.query = "projectId=worker-1";
+    const link = { name: "shop", version: "old", fingerprint: "a".repeat(64) };
+    const saved = loadWorker({ linkedWorker: link }, false, true);
+    api.prepare.mockResolvedValueOnce(
+      scan("main", { stack: "cloudflare-worker", startCommand: "" }),
+    );
+    await act(async () => {
+      await current.initializeFromRepo("example", "demo", undefined, {
+        projectId: "worker-1",
+        branch: "main",
+      });
+    });
+    expect(current.config.savedDraft).toBe(false);
+    expect(current.config.workerDraft).toEqual(saved);
+    expect(current.config.workerBaseline).toBeUndefined();
+    const renewed = {
+      ...current.config.cloudflareRelease!,
+      linkedWorker: { ...link, fingerprint: "c".repeat(64) },
+    };
+    await act(async () => current.updateConfig({ cloudflareRelease: renewed }));
+    api.ensure.mockResolvedValueOnce({ success: true, project_id: "worker-1" });
+    await act(async () => {
+      await build.startDeployment();
+    });
+    expect(api.ensure.mock.calls[0][0]).toMatchObject({
+      projectId: "worker-1",
+      expectedWorkerDraft: saved,
+      cloudflareRelease: renewed,
+    });
+    expect(api.ensure.mock.calls[0][0]).not.toHaveProperty("expectDraft");
+  });
+
+  it("separates the saved destination from the approved Worker proposal on an existing project", async () => {
+    api.query = "projectId=worker-1";
+    const saved = loadWorker({});
+    api.prepare.mockResolvedValueOnce(
+      scan("main", {
+        stack: "cloudflare-worker",
+        startCommand: "",
+        workerPlan: {
+          file: "wrangler.json",
+          environments: [
+            { environment: "staging", resources: [], invalid: [], unsupported: [], conflicts: [] },
+          ],
+        },
+      }),
+    );
+    await act(async () => {
+      await current.initializeFromRepo("example", "demo", undefined, {
+        projectId: "worker-1",
+        branch: "main",
+      });
+    });
+    expect(current.config.workerBaseline).toEqual(saved);
+    expect(api.prepare).toHaveBeenCalledWith(
+      expect.objectContaining({ rootDirectory: ".", projectId: "worker-1" }),
+    );
+    const next = { ...current.config.cloudflareRelease!, wranglerEnv: "staging" };
+    await act(async () => current.updateConfig({ cloudflareRelease: next }));
+    expect(deploymentDestinationReady(current.config, true, true)).toBe(false);
+    await act(async () =>
+      current.updateConfig({ workerApproval: pendingWorkerChange(current.config)!.key }),
+    );
+    expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
+    api.ensure.mockResolvedValueOnce({ success: true, project_id: "worker-1" });
+    await act(async () => {
+      await build.startDeployment();
+    });
+    expect(api.ensure).toHaveBeenCalledWith(expect.objectContaining({ cloudflareRelease: saved }));
+    expect(api.buildAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ workerChange: { previous: saved, next, activeId: "deployed" } }),
+    );
+  });
+
+  it.each(["main", "openship"])(
+    "restores the locked Git destination on %s and checks the next scan",
+    async (branch) => {
+      api.query = "projectId=worker-1";
+      if (branch === "main") await act(async () => current.setConfig({ ...DEFAULT_CONFIG }));
+      const events = { triggers: { crons: ["*/5 * * * *"] } };
+      const release = loadWorker({
+        wranglerEnv: "staging",
+        storage: [{ kind: "KV", binding: "CACHE", target: "c".repeat(32) }],
+        events: { config: events, queues: [] },
+      });
+      const workerPlan: PrepareProjectResponse["workerPlan"] = {
+        file: "wrangler.jsonc",
+        environments: [
+          {
+            environment: "staging",
+            events,
+            resources: [{ kind: "KV", binding: "CACHE", action: "create" }],
+            unsupported: [],
+            invalid: [],
+            conflicts: [],
+          },
+        ],
+      };
+      api.prepare.mockResolvedValueOnce(
+        scan(branch, { stack: "cloudflare-worker", startCommand: "", workerPlan }),
+      );
+      await act(async () => {
+        const result = await current.initializeFromRepo("example", "demo", undefined, {
+          projectId: "worker-1",
+          provider: "github",
+          branch,
+        });
+        expect(result.success).toBe(true);
+      });
+      expect(current.config.deployTarget).toBe("cloudflare");
+      expect(current.config.serverId).toBeUndefined();
+      expect(current.config.cloudflareRelease).toEqual(release);
+      expect(current.config.workerPlan).toEqual(workerPlan);
+      expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
+      api.prepare.mockResolvedValueOnce(scan("empty", { stack: "node" }));
+      await act(async () => {
+        expect((await current.rescanWithBranch("empty")).success).toBe(true);
+      });
+      expect(current.config.cloudflareRelease).toEqual(release);
+      expect(current.config.detectedFramework).toBe("node");
+      expect(current.config.framework).toBe("cloudflare-worker");
+      expect(current.config.workerPlan).toBeUndefined();
+      expect(deploymentDestinationReady(current.config, true, true)).toBe(false);
+    },
+  );
+
+  it("keeps base bindings on a direct Git branch override and blocks an incompatible scan", async () => {
+    const release = loadWorker({
+      storage: [{ kind: "KV", binding: "CACHE", target: "c".repeat(32) }],
+    });
+    api.prepare.mockResolvedValueOnce(scan("openship", { stack: "node" }));
+    await act(async () => {
+      const result = await current.initializeFromRepo("example", "demo", undefined, {
+        projectId: "worker-1",
+        provider: "github",
+        branch: "openship",
+      });
+      expect(result.success).toBe(true);
+    });
+    expect(current.config.framework).toBe("cloudflare-worker");
+    expect(current.config.detectedFramework).toBe("node");
+    expect(current.config.cloudflareRelease).toEqual(release);
+    expect(button(baseDictionary.deploy.sidebar.saveChanges).disabled).toBe(true);
+    expect(deploymentDestinationReady({ ...current.config, framework: "node" }, true, true)).toBe(
+      false,
+    );
+    expect(api.setOptions).not.toHaveBeenCalled();
+  });
+
+  it("clears the previous Worker's credential and approvals when opening a new repository", async () => {
+    loadWorker({ wranglerEnv: "staging" });
+    await act(async () => {
+      await current.initializeFromProject("worker-1");
+    });
+    expect(current.config.cloudflareRelease?.credentialId).toBe("account");
+    api.prepare.mockResolvedValueOnce(scan("main"));
+    await act(async () => {
+      expect((await current.initializeFromRepo("example", "another")).success).toBe(true);
+    });
+    expect(current.config.cloudflareRelease).toBeUndefined();
+    expect(current.config.workerPlan).toBeUndefined();
+    expect(current.config.envVars).toEqual([]);
+    expect(current.config.projectEnvBaseline).toBeNull();
+    expect(current.config.deployTarget).toBe(DEFAULT_CONFIG.deployTarget);
+  });
+});
+
+describe("unsaved Worker imports", () => {
+  async function openWorker(
+    repo: string,
+    {
+      provider = "github",
+      owner = "example",
+      rootDirectory = "app",
+      staging = true,
+      withDefaults = false,
+    } = {},
+  ) {
+    const result = scan("main", {
+      stack: "cloudflare-worker",
+      workloadType: "web",
+      rootDirectory,
+      ...(withDefaults && {
+        rootEnv: { COLOR: "blue", UNSELECTED: "omit" },
+        openshipEnvKeys: ["COLOR"],
+      }),
+      installCommand: "",
+      buildCommand: "",
+      startCommand: "",
+      workerPlan: {
+        file: "wrangler.jsonc",
+        environments: (staging ? ["", "staging"] : [""]).map((environment) => ({
+          environment,
+          resources: [],
+          unsupported: [],
+          invalid: [],
+          conflicts: [],
+        })),
+      },
+    });
+    result.repository = {
+      ...result.repository,
+      name: repo,
+      full_name: owner + "/" + repo,
+      owner: { login: owner },
+    };
+    api.prepare.mockResolvedValueOnce(result);
+    await act(async () => {
+      expect((await current.initializeFromRepo(owner, repo, undefined, { provider })).success).toBe(
+        true,
+      );
+    });
+    const defaults = workerDestinationDefaults(current.config, true);
+    if (defaults) await act(async () => current.updateConfig(defaults));
+  }
+
+  beforeEach(async () => {
+    api.query = "";
+    await act(async () => current.setConfig({ ...DEFAULT_CONFIG }));
+    await openWorker("first");
+    await act(async () =>
+      current.updateConfig({
+        deployTarget: "cloudflare",
+        cloudflareRelease: {
+          credentialId: "first-account",
+          kind: "node",
+          wranglerEnv: "staging",
+          storage: [{ kind: "KV", binding: "CACHE", target: "c".repeat(32) }],
+        },
+        envVars: [{ key: "UI_THEME", value: "green", visible: true }],
+      }),
+    );
+  });
+
+  it.each([
+    { roles: [{ name: "jobs", kind: "worker" as const, command: "bin/jobs" }] },
+    { releaseCommands: ["echo deploy"] },
+  ])("blocks incompatible Worker settings before project setup (%j)", async (settings) => {
+    await act(async () => current.updateConfig(settings));
+    await act(async () => {
+      await build.startDeployment();
+    });
+    expect(api.ensure).not.toHaveBeenCalled();
+    expect(api.buildAccess).not.toHaveBeenCalled();
+  });
+
+  it("keeps account, Wrangler environment and edits on the same source but refreshes approvals", async () => {
+    await openWorker("first", { rootDirectory: "./app/" });
+    expect(current.config.cloudflareRelease).toEqual({
+      credentialId: "first-account",
+      kind: "node",
+      wranglerEnv: "staging",
+    });
+    expect(current.config.envVars).toContainEqual(
+      expect.objectContaining({ key: "UI_THEME", value: "green" }),
+    );
+    expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
+  });
+
+  it.each([
+    { repo: "second", settings: { staging: true } },
+    { repo: "second", settings: { staging: false } },
+    { repo: "first", settings: { owner: "another" } },
+    { repo: "first", settings: { provider: "gitlab" } },
+    { repo: "first", settings: { rootDirectory: "other" } },
+  ])("starts a clean Worker draft for $repo with $settings", async ({ repo, settings }) => {
+    await openWorker(repo, settings);
+    expect(current.config.cloudflareRelease).toEqual({ credentialId: "", kind: "node" });
+    expect(current.config.envVars).toEqual([]);
+    expect(deploymentDestinationReady(current.config, true, true)).toBe(false);
+  });
+
+  it("blocks setup without an account even when deployment is invoked directly", async () => {
+    await openWorker("second");
+    await act(async () => {
+      expect(await build.startDeployment()).toBeNull();
+    });
+    expect(api.ensure).not.toHaveBeenCalled();
+    expect(api.buildAccess).not.toHaveBeenCalled();
+  });
+
+  it("retains the linked project and compares against the last saved approval across preflight failures", async () => {
+    await openWorker("shop");
+    const original = {
+      credentialId: "first-account",
+      kind: "node" as const,
+      linkedWorker: { name: "shop", version: "one", fingerprint: "a".repeat(64) },
+    };
+    const renewed = {
+      ...original,
+      linkedWorker: { name: "shop", version: "two", fingerprint: "b".repeat(64) },
+    };
+    api.ensure
+      .mockResolvedValueOnce({ success: true, created: true, project_id: "draft" })
+      .mockResolvedValue({ success: true, created: false, project_id: "draft" });
+    api.buildAccess
+      .mockRejectedValueOnce(new Error("Preflight failed"))
+      .mockRejectedValueOnce(new Error("Second preflight failed"));
+    for (const cloudflareRelease of [original, renewed]) {
+      await act(async () => current.updateConfig({ cloudflareRelease }));
+      await act(async () => {
+        await build.startDeployment();
+      });
+      expect(current.config.projectId).toBe("draft");
+      expect(current.config.workerDraft).toEqual(cloudflareRelease);
+    }
+    expect(api.ensure.mock.calls[1][0]).toMatchObject({
+      projectId: "draft",
+      expectedWorkerDraft: original,
+      cloudflareRelease: renewed,
+    });
+    expect(api.buildAccess).toHaveBeenCalledTimes(2);
+    expect(api.getEnv).toHaveBeenCalledWith("draft");
+    expect(api.buildAccess.mock.calls[1][0]).not.toHaveProperty("workerChange");
+  });
+
+  it.each(["branch", "install command"])(
+    "requires fresh approval after changing the %s of a saved linked draft",
+    async (input) => {
+      await openWorker("shop");
+      const original = {
+        credentialId: "first-account",
+        kind: "node" as const,
+        linkedWorker: {
+          name: "shop",
+          version: "one",
+          fingerprint: "a".repeat(64),
+          secrets: ["TOKEN"],
+        },
+      };
+      api.ensure
+        .mockResolvedValueOnce({ success: true, created: true, project_id: "draft" })
+        .mockResolvedValue({ success: true, created: false, project_id: "draft" });
+      api.buildAccess
+        .mockRejectedValueOnce(new Error("Preflight failed"))
+        .mockRejectedValueOnce(new Error("Second preflight failed"));
+      await act(async () => current.updateConfig({ cloudflareRelease: original }));
+      await act(async () => {
+        await build.startDeployment();
+      });
+      if (input === "branch") {
+        api.prepare.mockResolvedValueOnce(
+          scan("feature", {
+            stack: "cloudflare-worker",
+            installCommand: "",
+            buildCommand: "",
+            startCommand: "",
+            workerPlan: current.config.workerPlan,
+          }),
+        );
+        await act(async () => {
+          expect((await current.rescanWithBranch("feature")).success).toBe(true);
+        });
+        expect(current.config.branch).toBe("feature");
+      } else {
+        await act(async () => current.updateOptions({ installCommand: "npm ci" }));
+      }
+      expect(current.config.projectId).toBe("draft");
+      expect(current.config.workerDraft).toEqual(original);
+      expect(current.config.cloudflareRelease?.linkedWorker).toEqual({
+        name: "shop",
+        version: "",
+        fingerprint: "",
+        secrets: ["TOKEN"],
+      });
+      expect(deploymentDestinationReady(current.config, true, true)).toBe(false);
+      await act(async () => {
+        await build.startDeployment();
+      });
+      expect(api.ensure).toHaveBeenCalledTimes(1);
+      expect(api.buildAccess).toHaveBeenCalledTimes(1);
+      // The remote Worker can be unchanged when the operator approves the new source.
+      await act(async () => current.updateConfig({ cloudflareRelease: original }));
+      expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
+      await act(async () => {
+        await build.startDeployment();
+      });
+      expect(api.buildAccess).toHaveBeenCalledTimes(2);
+      expect(api.ensure.mock.calls[1][0]).toMatchObject({
+        projectId: "draft",
+        cloudflareRelease: original,
+      });
+    },
+  );
+
+  it("corrects a newly created Worker after preflight fails and remembers each saved selection", async () => {
+    await openWorker("first");
+    const original = {
+      credentialId: "first-account",
+      kind: "node" as const,
+      wranglerEnv: "staging",
+    };
+    const corrected = { credentialId: original.credentialId, kind: original.kind };
+    api.ensure
+      .mockResolvedValueOnce({ success: true, created: true, project_id: "draft" })
+      .mockResolvedValue({ success: true, created: false, project_id: "draft" });
+    api.getEnv.mockResolvedValue({ data: [] });
+    api.buildAccess
+      .mockRejectedValueOnce(new Error("Check domain configuration"))
+      .mockResolvedValueOnce({ success: false, message: "Retry" });
+    for (const cloudflareRelease of [original, corrected, original]) {
+      await act(async () => current.updateConfig({ cloudflareRelease }));
+      expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
+      await act(async () => {
+        await build.startDeployment();
+      });
+    }
+    const requests = api.ensure.mock.calls.map(([request]) => request);
+    expect(requests[0].projectId).toBeUndefined();
+    expect(requests[1]).toMatchObject({
+      projectId: "draft",
+      expectDraft: true,
+      expectedWorkerDraft: original,
+      cloudflareRelease: corrected,
+    });
+    expect(requests[2]).toMatchObject({
+      projectId: "draft",
+      expectDraft: true,
+      expectedWorkerDraft: corrected,
+      cloudflareRelease: original,
+    });
+    expect(api.buildAccess.mock.calls.map(([request]) => request.projectId)).toEqual([
+      "draft",
+      "draft",
+      "draft",
+    ]);
+    expect(api.mergeEnv).toHaveBeenCalledWith(
+      "draft",
+      expect.objectContaining({
+        upserts: [expect.objectContaining({ key: "UI_THEME", value: "green" })],
+      }),
+    );
+  });
+
+  it("re-reads env and preserves omitted secrets when ensure matches an existing project", async () => {
+    api.ensure.mockResolvedValueOnce({ success: true, created: false, project_id: "matched" });
+    api.getEnv.mockResolvedValueOnce({
+      data: [
+        {
+          id: "secret",
+          key: "TOKEN",
+          value: "********",
+          environment: "production",
+          isSecret: true,
+        },
+      ],
+    });
+    await act(async () => {
+      await build.startDeployment();
+    });
+    expect(api.getEnv).toHaveBeenCalledWith("matched");
+    expect(api.mergeEnv).toHaveBeenCalledWith(
+      "matched",
+      expect.objectContaining({
+        upserts: [expect.objectContaining({ key: "UI_THEME", value: "green" })],
+        deletes: [],
+      }),
+    );
+    expect(api.buildAccess.mock.calls[0][0].envVars).toBeUndefined();
+  });
+
+  it.each(["account", "matched", "started"])(
+    "does not reuse a fresh Worker approval after %s",
+    async (reason) => {
+      await openWorker("first");
+      const original = {
+        credentialId: "first-account",
+        kind: "node" as const,
+        wranglerEnv: "staging",
+      };
+      await act(async () => current.updateConfig({ cloudflareRelease: original }));
+      api.ensure.mockResolvedValueOnce({
+        success: true,
+        created: reason !== "matched",
+        project_id: "draft",
+      });
+      api.getEnv.mockResolvedValue({ data: [] });
+      if (reason !== "started")
+        api.buildAccess.mockResolvedValueOnce({ success: false, message: "Retry" });
+      await act(async () => {
+        await build.startDeployment();
+      });
+      await act(async () =>
+        current.updateConfig({
+          cloudflareRelease: {
+            ...original,
+            credentialId: reason === "account" ? "other" : original.credentialId,
+            wranglerEnv: undefined,
+          },
+        }),
+      );
+      await act(async () => {
+        await build.startDeployment();
+      });
+      const retry = api.ensure.mock.calls[1][0];
+      expect(retry.projectId).toBeUndefined();
+      expect(retry.expectedWorkerDraft).toBeUndefined();
+      expect(retry.expectDraft).toBeUndefined();
+    },
+  );
+
+  it("reuses an ensured project only when retrying the same app root", async () => {
+    const release = { credentialId: "account", kind: "node" as const };
+    for (const rootDirectory of ["app", "./app/", "other"]) {
+      await openWorker("first", { rootDirectory });
+      await act(async () => current.updateConfig({ cloudflareRelease: release }));
+      api.ensure.mockResolvedValueOnce({ success: true, created: true, project_id: "draft" });
+      api.buildAccess.mockResolvedValueOnce({ success: false, message: "Retry" });
+      await act(async () => {
+        await build.startDeployment();
+      });
+    }
+    expect(api.ensure.mock.calls.map(([request]) => request.projectId)).toEqual([
+      undefined,
+      "draft",
+      undefined,
+    ]);
+  });
+
+  it("only sends the second repository's destination and variables to setup and build", async () => {
+    await openWorker("second", { withDefaults: true });
+    const release = { credentialId: "second-account", kind: "node" as const };
+    await act(async () =>
+      current.updateConfig({
+        cloudflareRelease: release,
+        envVars: [...current.config.envVars, { key: "SECOND", value: "yes", visible: true }],
+      }),
+    );
+    api.ensure.mockResolvedValueOnce({ success: true, created: true, project_id: "second" });
+    await act(async () => {
+      await build.startDeployment();
+    });
+    const setup = api.ensure.mock.calls.at(-1)?.[0];
+    expect(setup?.gitRepo).toBe("second");
+    expect(setup?.cloudflareRelease).toEqual(release);
+    expect(api.buildAccess.mock.calls.at(-1)?.[0]?.envVars).toEqual({
+      COLOR: "blue",
+      SECOND: "yes",
+    });
+  });
 });
 
 describe("deploy branch detection", () => {
@@ -529,6 +1264,53 @@ describe("deploy branch detection", () => {
     expect(api.ensure).toHaveBeenCalledWith(expect.objectContaining({ roles }));
   });
 
+  it("offers the Worker framework only before a non-Cloudflare destination is locked", async () => {
+    await act(async () =>
+      current.setConfig({
+        ...DEFAULT_CONFIG,
+        projectType: "app",
+        framework: "node",
+        detectedFramework: "node",
+        deployTarget: "server",
+        projectId: "saved",
+      }),
+    );
+    await act(async () => button(baseDictionary.importProject.projectSettings.change).click());
+    expect(container.textContent).not.toContain("Cloudflare Worker");
+    await act(async () => current.updateConfig({ detectedFramework: "cloudflare-worker" }));
+    expect(container.textContent).not.toContain(
+      baseDictionary.importProject.projectSettings.useDetected,
+    );
+    await act(async () => current.updateConfig({ projectId: undefined }));
+    expect(container.textContent).toContain("Cloudflare Worker");
+  });
+
+  it("imports a native Worker as an HTTP application and scopes Wrangler settings to its framework", async () => {
+    const workerPlan = {
+      file: "wrangler.jsonc",
+      environments: [
+        { environment: "staging", resources: [], invalid: [], unsupported: [], conflicts: [] },
+      ],
+    };
+    api.prepare.mockResolvedValueOnce(
+      scan("main", { stack: "cloudflare-worker", startCommand: "", workerPlan }),
+    );
+    await act(async () => {
+      await current.initializeFromRepo("example", "fresh");
+    });
+    expect(current.config.workerPlan).toEqual(workerPlan);
+    expect(current.config.options.hasServer).toBe(true);
+    await act(async () =>
+      current.updateConfig({
+        deployTarget: "cloudflare",
+        cloudflareRelease: { credentialId: "account", kind: "node", wranglerEnv: "staging" },
+      }),
+    );
+    expect(current.config.cloudflareRelease?.wranglerEnv).toBe("staging");
+    await act(async () => current.updateConfig({ framework: "express" }));
+    expect(current.config.cloudflareRelease).toEqual({ credentialId: "account", kind: "node" });
+  });
+
   it.each(["cloudflare", "aws"] as const)("keeps the %s account and routes in sync with framework and workload edits", async (deployTarget) => {
     await act(async () => { await current.initializeFromRepo("example", "fresh"); });
     const destination = deployTarget === "cloudflare" ? "cloudflareRelease" : "awsRelease";
@@ -624,6 +1406,36 @@ describe("deploy branch detection", () => {
     expect(remove).not.toBeNull();
     await act(async () => remove!.click());
     expect(current.config.releaseCommands).toEqual([]);
+  });
+
+  it("does not auto-select Workers on a server project when another branch introduces Wrangler", async () => {
+    api.prepare.mockResolvedValueOnce(
+      scan("openship", { stack: "cloudflare-worker", startCommand: "" }),
+    );
+    await act(async () => {
+      expect((await current.rescanWithBranch("openship")).success).toBe(true);
+    });
+    expect(current.config.detectedFramework).toBe("cloudflare-worker");
+    expect(current.config.framework).toBe("unknown");
+    expect(current.config.deployTarget).toBe("server");
+    await act(async () => button(baseDictionary.deploy.sidebar.saveChanges).click());
+    expect(api.showToast).toHaveBeenCalledWith("Please select a framework", "error", "Error");
+    expect(api.setOptions).not.toHaveBeenCalled();
+    expect(api.ensure).not.toHaveBeenCalled();
+    await act(async () => button("Vite").click());
+    expect(current.config.framework).toBe("vite");
+  });
+
+  it("clears the previous Worker plan when switching to a branch without Wrangler", async () => {
+    const workerPlan = { file: "wrangler.toml", error: "invalid" as const, environments: [] };
+    api.prepare.mockResolvedValueOnce(scan("main", { stack: "cloudflare-worker", workerPlan }));
+    await act(async () => {
+      await current.initializeFromRepo("example", "fresh");
+    });
+    expect(current.config.workerPlan).toEqual(workerPlan);
+    await selectBranch("openship");
+    expect(current.config.branch).toBe("openship");
+    expect(current.config.workerPlan).toBeUndefined();
   });
 
   it("seeds commands found on another branch of a new, unedited project", async () => {

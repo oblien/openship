@@ -1,6 +1,7 @@
 import { cloudflareImportOperations } from "./import-operations";
-import { AppError, type ProviderResource } from "@repo/core";
-import { cloudflareFetch, cloudflareRequest, cloudflareList } from "../../cloudflare-api";
+import { AppError } from "@repo/core";
+import { listWorkerScripts, managedScript, workerReaders } from "./workers/scripts";
+import { cloudflareFetch, cloudflareList } from "../../cloudflare-api";
 import {
   hostnames,
   inspection,
@@ -8,13 +9,6 @@ import {
   type ProviderImportDriver,
 } from "../provider-import";
 
-interface Script {
-  id: string;
-  tag?: string;
-  etag?: string;
-  modified_on?: string;
-  has_assets?: boolean;
-}
 interface PagesProject {
   id: string;
   name: string;
@@ -24,12 +18,6 @@ interface PagesProject {
   canonical_deployment?: { id?: string; created_on?: string; latest_stage?: { status?: string } };
   deployment_configs?: { production?: { env_vars?: Record<string, unknown> } };
 }
-interface WorkerDeployment {
-  id: string;
-  created_on?: string;
-  versions?: { version_id: string; percentage: number }[];
-}
-
 export function cloudflareImports(account: string, token: string): ProviderImportDriver {
   if (!/^[a-f0-9]{32}$/i.test(account))
     throw new AppError(
@@ -55,27 +43,15 @@ export function cloudflareImports(account: string, token: string): ProviderImpor
         }));
       }
       if (kind !== "worker") throw new Error("Unsupported Cloudflare resource");
-      const scripts: ProviderResource[] = [];
-      for (let page = 1; page <= 100; page++) {
-        const res = await cloudflareRequest<Script[]>(
-          token,
-          `${base}/workers/scripts?per_page=100&page=${page}`,
-        );
-        for (const s of res.result)
-          scripts.push({
-            id: s.tag || s.id,
-            name: s.id,
-            status: "Published",
-            detail: s.has_assets ? "Worker with static assets" : "Worker",
-            revision: s.modified_on || s.etag,
-          });
-        // Older Workers responses return a single complete, unpaginated array.
-        const info = res.result_info;
-        const totalPages =
-          info?.total_pages ?? (info?.per_page && Math.ceil(info.total_count / info.per_page));
-        if (!totalPages || page >= totalPages || !res.result.length) return scripts;
-      }
-      throw new Error("Workers inventory limit exceeded");
+      const scripts = await listWorkerScripts(token, base);
+      return scripts.map(({ id, name, managed, hasAssets, revision }) => ({
+        id,
+        name,
+        revision,
+        status: "Published",
+        detail: hasAssets ? "Worker with static assets" : "Worker",
+        ...(managed && { managed: true }),
+      }));
     },
     async inspect(kind, item) {
       if (!/^[a-z0-9_-]{1,255}$/i.test(item.name)) throw new Error("Invalid project name");
@@ -98,23 +74,21 @@ export function cloudflareImports(account: string, token: string): ProviderImpor
         return view;
       }
       if (kind !== "worker") throw new Error("Unsupported Cloudflare resource");
-      const path = `/workers/scripts/${slug}`;
+      const worker = workerReaders(token, base, item.name);
       const view = inspection(item, `${consoleUrl}/workers/services/view/${slug}/production`);
       // Route and metadata permissions can be granted separately from Scripts Read.
       const [settings, deployments, subdomain, aliases] = await Promise.allSettled([
-        read<{ bindings?: { name?: string; type: string }[] }>(path + "/settings"),
-        read<{ deployments: WorkerDeployment[] }>(path + "/deployments"),
+        worker.settings(),
+        worker.deployments(),
         (async () => {
-          if (!(await read<{ enabled: boolean }>(path + "/subdomain")).enabled) return;
+          if (!(await worker.subdomain()).enabled) return;
           const data = await read<{ subdomain: string }>("/workers/subdomain");
           return `${item.name}.${data.subdomain}.workers.dev`;
         })(),
-        cloudflareList<{ hostname: string; service: string; environment?: string }>(
-          token,
-          `${base}/workers/domains?service=${slug}`,
-        ),
+        worker.domains(),
       ]);
       if (settings.status === "fulfilled") {
+        if (managedScript(settings.value.tags)) view.managed = true;
         const bindings = settings.value.bindings ?? [];
         view.variables = variableNames(
           bindings

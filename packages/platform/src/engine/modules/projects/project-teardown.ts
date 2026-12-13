@@ -43,7 +43,8 @@ import {
   executeCleanup,
 } from "./project-cleanup.service";
 import { removeProjectFromServerManifests } from "../../lib/openship-manifest-sync";
-import { cancelBuildSession } from "../deployments/build.service";
+import { findActiveDeployment } from "../../lib/active-deployment";
+import { cancelBuildSession, type DeploymentConfigSnapshot } from "../deployments/build.service";
 import { restoreOrchestrator } from "../backups/restore.orchestrator";
 import { projectRepositoryRef, repositoryWebhooks } from "../git/provider";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
@@ -380,6 +381,32 @@ async function teardownProjectLocked(
       if (!server || server.isLocal || server.purpose === "migration_source")
         throw new AppError("Cannot verify the server to disconnect. No resources were removed.", 409, "SERVER_CONNECTION_MISSING");
       recordOnly = !server.workspaceId;
+    }
+
+    // Refuse known event conflicts while the deletion claim is still reversible.
+    // No cancellations, webhook removal or persistent deletion fence yet.
+    const release = project.cloudflareRelease;
+    // A serving release can point at the new destination while the old
+    // consumers are still attached. Keep the repair receipt until verified.
+    if (release && project.activeDeploymentId) {
+      const active = await findActiveDeployment(project);
+      const snapshot = active?.meta as DeploymentConfigSnapshot | undefined;
+      if (
+        snapshot?.workerChange?.previous.events?.config.queues?.consumers?.length &&
+        snapshot.cloudflareProgress?.stage === "incomplete"
+      )
+        throw new AppError(
+          "Redeploy to complete Worker setup before removing the project.",
+          409,
+          "WORKER_EVENT_CONFLICT",
+        );
+    }
+    if (release && !release.linkedWorker) {
+      const { resolveCloudAccount } = await import("../credentials/cloud-account");
+      const { capabilities } = await resolveCloudAccount(ctx.organizationId, release.credentialId);
+      if (capabilities.provider !== "cloudflare")
+        throw new AppError("The Cloudflare connection is unavailable.", 409);
+      await capabilities.checkReleaseRemoval(project.id, release.events);
     }
 
     // ── Step 1: Cancel in-flight work (force=true or forceOrphan). ───────
@@ -936,6 +963,16 @@ async function stepRuntimeCleanup(
 ): Promise<RuntimeCleanupOutcome> {
   const destination = managedDestination(project);
   if (destination) {
+    if (destination.provider === "cloudflare" && destination.linkedWorker) {
+      // An imported script and all of its routes and triggers outlive the
+      // project. Never fall through to the managed Worker DELETE path.
+      push({
+        step: "runtime_cleanup",
+        status: "ok",
+        details: "Preserved the linked Worker and its resources in Cloudflare.",
+      });
+      return { orphans: [], forceOrphanEligible: false };
+    }
     try {
       const { resolveCloudAccount } = await import("../credentials/cloud-account");
       const { credentialId, region, kind } = destination;
@@ -945,7 +982,10 @@ async function stepRuntimeCleanup(
         if (!(await repos.project.beginDeletionCleanup(project.id, message)))
           throw new Error("Project cleanup is no longer claimed.");
       };
-      if(kind==="compose") await capabilities.removeRelease(project.id, kind, onProgress, wipeVolumes);
+      if (capabilities.provider === "cloudflare")
+        await capabilities.removeRelease(project.id, project.cloudflareRelease?.events);
+      else if (kind === "compose")
+        await capabilities.removeRelease(project.id, kind, onProgress, wipeVolumes);
       else await capabilities.removeRelease(project.id, kind, onProgress);
       push({ step: "runtime_cleanup", status: "ok", details: "Removed the managed application and its provider resources." });
     } catch (error) {

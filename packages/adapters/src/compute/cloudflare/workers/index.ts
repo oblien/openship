@@ -1,3 +1,4 @@
+import { workerScriptName } from "@repo/core/cloudflare-worker";
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import { WORKER_BUNDLE_LIMITS, AppError } from "@repo/core";
@@ -6,11 +7,14 @@ import { machineName } from "../../machine";
 import type { CloudflareBuildOutput } from "../build";
 import type { ProvisionLock } from "../../../types";
 import { CloudflareApiError, cloudflareFetch, cloudflareList } from "../../../cloudflare-api";
+import type { ReadWorkerConsumers } from "./publication";
+import { checkScriptName, type WorkerLink } from "./link";
 import { managedWorker } from "./release";
 
 type WorkerAsset = CloudflareBuildOutput["assets"][number];
 
 export interface WorkerDomainAccess {
+  assertWritable?(project: string, name: string): Promise<void>;
   lock(hostname: string): ProvisionLock;
   zoneId(hostname: string): Promise<string>;
   checkRecords(zoneId: string, hostname: string): Promise<void>;
@@ -31,6 +35,7 @@ export interface WorkerAlias {
   zone_id: string;
   environment?: string;
   enabled?: boolean;
+  previews_enabled?: boolean;
 }
 const hostnamePattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 export function validateWorkerDomain(domain: WorkerDomain) {
@@ -67,13 +72,15 @@ export function validateWorkerBundle(bundle: WorkerBundle) {
     throw new AppError("The Worker bundle exceeds the 3 MB upload limit.", 413);
 }
 
-function workerTransport(account: string, token: string) {
+function workerTransport(account: string, token: string, linked?: WorkerLink) {
+  if (linked) checkScriptName(linked.name);
   if (!/^[a-f0-9]{32}$/.test(account) || !token)
     throw new AppError("Enter a Workers account ID and API token.", 400);
   const base = "/accounts/" + account + "/workers";
   const ownerTag = (id: string) => "openship-" + id;
   // Keep project Workers separate from individually provisioned compute destinations.
-  const name = (id: string) => (/^site-[a-f0-9]{32}$/.test(id) ? "os-" + id : machineName(id));
+  const name = (id: string) =>
+    /^site-[a-f0-9]{32}$/.test(id) ? workerScriptName(id, linked?.name) : machineName(id);
   const script = (id: string) => base + "/scripts/" + name(id);
   const subdomain = async () => {
     const result = await cloudflareFetch<{ subdomain: string }>(token, base + "/subdomain");
@@ -170,12 +177,15 @@ function workerTransport(account: string, token: string) {
       method: "POST",
       body: JSON.stringify({ enabled: true, previews_enabled: false }),
     });
-  const enabled = async (id: string) => {
+  const routingStatus = async (id: string) => {
     const state = await cloudflareFetch<{ enabled: boolean; previews_enabled: boolean }>(
       token,
       script(id) + "/subdomain",
     );
-    return state?.enabled === true && state.previews_enabled === false;
+    return {
+      serving: state?.enabled === true,
+      previewsDisabled: state?.previews_enabled === false,
+    };
   };
   const upload = (id: string, body: FormData) =>
     cloudflareFetch(token, script(id), {
@@ -197,14 +207,20 @@ function workerTransport(account: string, token: string) {
     attach,
     detach,
     enable,
-    enabled,
+    routingStatus,
     upload,
   };
 }
 export type WorkerTransport = ReturnType<typeof workerTransport>;
 
-export function cloudflareWorkers(account: string, token: string, domains: WorkerDomainAccess) {
-  const transport = workerTransport(account, token);
+export function cloudflareWorkers(
+  account: string,
+  token: string,
+  domains: WorkerDomainAccess,
+  readConsumers?: ReadWorkerConsumers,
+  linked?: WorkerLink,
+) {
+  const transport = workerTransport(account, token, linked);
   const {
     ownerTag,
     script,
@@ -220,7 +236,7 @@ export function cloudflareWorkers(account: string, token: string, domains: Worke
   const accountApi = {
     kind: "worker" as const,
     account,
-    managed: managedWorker(transport, domains),
+    managed: managedWorker(transport, domains, readConsumers, linked),
     async verify() {
       await subdomain();
     },

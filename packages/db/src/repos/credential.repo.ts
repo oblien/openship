@@ -1,5 +1,5 @@
 import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
-import { generateId } from "@repo/core";
+import { ConflictError, generateId } from "@repo/core";
 import type { Database } from "../client";
 import { credential, project } from "../schema";
 
@@ -16,15 +16,26 @@ function matchesSelector(selector: string | null) {
 }
 
 /**
- * Storage for third-party credentials. Knows nothing about providers — the field split,
- * validation and verification all live above this layer, so a new provider never reaches
- * here (see `CREDENTIAL_PROVIDERS` in @repo/core).
+ * Storage for third-party credentials. Field validation and remote verification
+ * live above this layer. Account changes also need a transactional check here
+ * because project claims can be added during verification.
  *
  * Every read is org-scoped by construction: there is deliberately no `findById(id)`
  * without an organization, because the one thing this table must never do is hand one
  * tenant's secret to another.
  */
 export function createCredentialRepo(db: Database) {
+  function managedReleaseUses(organizationId: string, credentialId: string) {
+    return and(
+      eq(project.organizationId, organizationId),
+      or(
+        eq(project.importCredentialId, credentialId),
+        eq(project.awsCredentialId, credentialId),
+        eq(project.cloudflareCredentialId, credentialId),
+      ),
+    );
+  }
+
   async function writeVerification(
     organizationId: string,
     id: string,
@@ -137,12 +148,38 @@ export function createCredentialRepo(db: Database) {
         >
       >,
     ): Promise<Credential | undefined> {
-      await db
-        .update(credential)
-        .set({ ...patch, updatedAt: new Date() })
-        .where(and(eq(credential.organizationId, organizationId), eq(credential.id, id)));
-      return db.query.credential.findFirst({
-        where: and(eq(credential.organizationId, organizationId), eq(credential.id, id)),
+      const scope = and(eq(credential.organizationId, organizationId), eq(credential.id, id));
+      return db.transaction(async (tx) => {
+        if (patch.publicFields) {
+          // Verification runs outside the transaction. Serialize an account move
+          // with reserveWorker's shared credential lock, then read fresh claims.
+          const [current] = await tx
+            .select({ provider: credential.provider, fields: credential.publicFields })
+            .from(credential)
+            .where(scope)
+            .for("update");
+          if (!current) return;
+          if (
+            current.provider === "cloudflare" &&
+            current.fields.accountId !== patch.publicFields.accountId
+          ) {
+            const [claim] = await tx
+              .select({ id: project.id })
+              .from(project)
+              .where(managedReleaseUses(organizationId, id))
+              .limit(1);
+            if (claim)
+              throw new ConflictError(
+                "Create a new connection to change the account of an active destination.",
+              );
+          }
+        }
+        const [updated] = await tx
+          .update(credential)
+          .set({ ...patch, updatedAt: new Date() })
+          .where(scope)
+          .returning();
+        return updated;
       });
     },
 
@@ -169,8 +206,11 @@ export function createCredentialRepo(db: Database) {
     },
 
     async usedByManagedRelease(organizationId: string, credentialId: string): Promise<boolean> {
-      const rows = await db.select({ id: project.id }).from(project)
-        .where(and(eq(project.organizationId, organizationId), or(eq(project.importCredentialId, credentialId), eq(project.awsCredentialId, credentialId), eq(project.cloudflareCredentialId, credentialId)))).limit(1);
+      const rows = await db
+        .select({ id: project.id })
+        .from(project)
+        .where(managedReleaseUses(organizationId, credentialId))
+        .limit(1);
       return rows.length > 0;
     },
 
