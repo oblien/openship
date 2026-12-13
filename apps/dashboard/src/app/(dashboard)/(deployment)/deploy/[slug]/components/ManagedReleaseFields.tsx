@@ -16,6 +16,7 @@ import { useDeployment } from "@/context/DeploymentContext";
 import { useWorkspaceConnections } from "@/hooks/use-workspace-connections";
 import { integrationAccountHref, integrationSettingsHref } from "@/lib/integration-navigation";
 import type { Credential } from "@/lib/api/credentials";
+import { WorkerChangeReview } from "./WorkerChangeReview";
 import { WorkerLinkPicker } from "./WorkerLinkPicker";
 import { workerReview } from "./worker-review";
 import { WorkerCliPreview } from "./WorkerCliPreview";
@@ -130,6 +131,9 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
       target={compose ? "_blank" : undefined} rel={compose ? "noopener noreferrer" : undefined}>{connectLabel}</Link>
   );
   const nativeWorker = cloudflare && config.framework === "cloudflare-worker";
+  const editable = !!(locked && nativeWorker && config.workerBaseline && config.workerPlan?.file !== "");
+  const reviewed = config.cloudflareRelease && !workerReview(config.workerPlan, config.cloudflareRelease.wranglerEnv,
+    config.cloudflareRelease.storage, config.cloudflareRelease.events).blocked;
   const nextOnWorkers = cloudflare && value.kind === "node" && config.framework === "nextjs";
   return (
     <div className="space-y-4">
@@ -165,7 +169,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
         </div>
       )}
       {nativeWorker && config.cloudflareRelease && config.workerPlan?.file === "cloudflare.config.ts" && (
-        <WorkerCliPreview config={config} locked={locked}
+        <WorkerCliPreview config={config} locked={locked && !editable}
           onMode={wranglerEnv => {
             if (config.cloudflareRelease) updateConfig({
               workerPlan: { file: "cloudflare.config.ts", environments: [] },
@@ -191,7 +195,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
           }}
           plan={config.workerPlan}
           environment={config.cloudflareRelease.wranglerEnv}
-          locked={locked}
+          locked={locked && !editable}
           onChange={(wranglerEnv) => {
             if (config.cloudflareRelease) updateConfig({
               cloudflareRelease: { ...config.cloudflareRelease, wranglerEnv, storage: undefined, events: undefined },
@@ -199,10 +203,10 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
           }}
         />
       )}
+      {editable && <WorkerChangeReview config={config} ready={!!reviewed} update={updateConfig} />}
       {nativeWorker && config.cloudflareRelease && currentId && (
         <WorkerLinkPicker key={currentId} release={config.cloudflareRelease} locked={locked}
-          ready={!workerReview(config.workerPlan, config.cloudflareRelease.wranglerEnv,
-            config.cloudflareRelease.storage, config.cloudflareRelease.events).blocked}
+          ready={!!reviewed}
           onChange={linkedWorker => {
             if (config.cloudflareRelease) updateConfig({ cloudflareRelease: { ...config.cloudflareRelease, linkedWorker } });
           }} />

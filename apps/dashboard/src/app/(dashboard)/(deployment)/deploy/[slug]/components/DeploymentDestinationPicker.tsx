@@ -11,6 +11,7 @@ import { awsComposeDestination } from "@/components/import-project/deploy-target
 import { awsComposeDefaults } from "@/context/deployment/aws/compose";
 import type { Dictionary } from "@/i18n";
 
+import { pendingWorkerChange } from "@/context/deployment/worker-changes";
 import { workerReview } from "./worker-review";
 
 interface DestinationOption {
@@ -65,6 +66,7 @@ export function deploymentDestinationReady(config: DeploymentConfig, serverReady
   }
   if (config.deployTarget === "cloudflare") {
     const release = config.cloudflareRelease;
+    if (pendingWorkerChange(config)?.approved === false) return false;
     if (!release || cloudflareFrameworkIssue(release, config.framework)) return false;
     if (config.framework === "cloudflare-worker" &&
         workerReview(config.workerPlan, release.wranglerEnv, release.storage, release.events).blocked)
