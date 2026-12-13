@@ -107,6 +107,9 @@ describe("bare capture and restore keep the source bytes and status", () => {
     await expect(
       executor.listSources({ ...service, volumes: ["/srv/data:/data:ro,z"] }),
     ).resolves.toEqual([{ id: "/data", source: "/data", target: "/data", type: "bind" }]);
+    await expect(
+      executor.listSources({ ...service, volumes: ["/srv/data:/data:/extra"] }),
+    ).rejects.toThrow("absolute paths");
   });
 
   it("reports a real tar failure even when the compressor succeeds", async () => {

@@ -50,16 +50,7 @@ import {
   ensureProjectBuildCache, pruneManagedBuildCaches, touchProjectBuildCache,
   type BuildCacheFilesystem, type BuildStorage,
 } from "./docker-build-cache";
-import {
-  AppError,
-  canonicalRegistryDigest,
-  assertLocalHostExecutionAllowed,
-  withKeyedMutex,
-  parseVolumeMount,
-  formatVolumeMount,
-  mapConcurrent,
-  splitVolumeModeSuffix,
-} from "@repo/core";
+import { AppError, canonicalRegistryDigest, assertLocalHostExecutionAllowed, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
 import { readServerStats } from "../system/server-stats";
 import { CUTOVER_SHARED_VOLUMES_ENV, decideCutover, newcomerName, parseSharedVolumeOptIn } from "./cutover";
 import { dockerServiceCutover, type DockerServiceCutover } from "./docker-service-cutover";
@@ -6385,11 +6376,8 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   ): Promise<void> {
     const named = new Set<string>();
     for (const spec of config.volumes) {
-      const { body } = splitVolumeModeSuffix(spec);
-      const parts = body.split(":");
-      if (parts.length < 2) continue; // anonymous / bare container path
-      const source = parts[0];
-      if (isHostPathSource(source)) continue; // bind mount
+      const { source } = parseVolumeMount(spec);
+      if (!source || isHostPathSource(source)) continue;
       named.add(source);
     }
     if (named.size === 0) return;

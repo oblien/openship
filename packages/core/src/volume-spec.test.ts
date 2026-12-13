@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
-import {
-  formatVolumeMount,
-  parseVolumeMount,
-  parseVolumeSpec,
-  splitVolumeModeSuffix,
-} from "./volume-spec";
+import { formatVolumeMount, parseVolumeMount, parseVolumeSpec } from "./volume-spec";
 
 describe("editing service mounts without losing their storage or options", () => {
   it.each([
+    ["cache:/cache:ro,nocopy", "cache", "/cache", ["ro", "nocopy"], "named"],
+    ["/srv/data:/data:rw,cached,z", "/srv/data", "/data", ["rw", "cached", "z"], "bind"],
     ["data:/app/data:rw,cached", "data", "/app/data", ["rw", "cached"], "named"],
     ["../files:/files:ro,z", "../files", "/files", ["ro", "z"], "bind"],
     ["~/config:/config:ro", "~/config", "/config", ["ro"], "bind"],
@@ -25,6 +22,13 @@ describe("editing service mounts without losing their storage or options", () =>
     expect(formatVolumeMount(parseVolumeMount(spec))).toBe(spec);
   });
 
+  it("does not partially strip an unknown mode list", () => {
+    const spec = "cache:/cache:ro,unknown";
+    const mount = parseVolumeMount(spec);
+    expect(mount.options).toEqual([]);
+    expect(formatVolumeMount(mount)).toBe(spec);
+  });
+
   it("changes only the requested path and preserves every existing option", () => {
     const original = parseVolumeMount("data:/app/data:rw,cached,Z");
     expect(formatVolumeMount({ ...original, target: " /app/files " })).toBe(
@@ -33,25 +37,5 @@ describe("editing service mounts without losing their storage or options", () =>
     expect(formatVolumeMount({ ...original, source: " /srv/files " })).toBe(
       "/srv/files:/app/data:rw,cached,Z",
     );
-  });
-});
-
-describe("splitVolumeModeSuffix", () => {
-  it("treats a valid comma-separated mode list as one suffix", () => {
-    expect(splitVolumeModeSuffix("cache:/cache:ro,nocopy")).toEqual({
-      body: "cache:/cache",
-      mode: ":ro,nocopy",
-    });
-    expect(splitVolumeModeSuffix("/srv/data:/data:rw,cached,z")).toEqual({
-      body: "/srv/data:/data",
-      mode: ":rw,cached,z",
-    });
-  });
-
-  it("leaves an unrecognized trailing segment in the path body", () => {
-    expect(splitVolumeModeSuffix("cache:/cache:ro,unknown")).toEqual({
-      body: "cache:/cache:ro,unknown",
-      mode: "",
-    });
   });
 });

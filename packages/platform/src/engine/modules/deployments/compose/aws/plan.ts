@@ -7,6 +7,7 @@ import {
   envForPhase,
   firstServicePort,
   parseComposeDurationNs,
+  parseVolumeMount,
   recommendedAwsComposeTarget,
   safeReleasePath,
   shellSplitWords,
@@ -150,18 +151,23 @@ export function planAwsCompose(snapshot: ComposeInput): AwsComposePlan {
     }
     const volumes: AwsComposeService["volumes"] = [];
     for (const raw of row.volumes ?? []) {
-      const [volume, path, mode, extra] = raw.split(":");
+      const { source: volume, target: path, options: modes } = parseVolumeMount(raw);
       if (
-        !volume ||
         !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(volume) ||
-        !path?.startsWith("/") ||
-        path.split("/").includes("..") ||
-        extra ||
-        (mode && !["ro", "rw"].includes(mode))
+        !path.startsWith("/") ||
+        path.split("/").includes("..")
       )
         return invalid(
           name + " needs named volumes. Host paths and anonymous mounts cannot be transferred.",
         );
+      // EFS mounts an access point directly. There is no Docker volume
+      // initialization step for nocopy to suppress.
+      if (
+        modes.some((mode) => !["ro", "rw", "nocopy"].includes(mode)) ||
+        new Set(modes).size !== modes.length ||
+        (modes.includes("ro") && modes.includes("rw"))
+      )
+        return invalid(name + " has conflicting or unsupported options on volume " + volume + ".");
       if (!task) {
         if (
           !["/var/lib/postgresql/data", "/var/lib/postgresql", "/var/lib/mysql", "/data"].includes(
@@ -174,7 +180,7 @@ export function planAwsCompose(snapshot: ComposeInput): AwsComposePlan {
         continue;
       }
       if (!s.efs) return invalid("Enable EFS for the persistent volumes of " + name);
-      volumes.push({ name: volume, path, readOnly: mode === "ro" });
+      volumes.push({ name: volume, path, readOnly: modes.includes("ro") });
     }
     const ports = [
       ...new Set(

@@ -16,7 +16,7 @@ import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostic
 import type Dockerode from "dockerode";
 import { PassThrough, Readable } from "node:stream";
 import { posix } from "node:path";
-import { safeErrorMessage, withTimeout, shellQuote, splitVolumeModeSuffix } from "@repo/core";
+import { safeErrorMessage, withTimeout, shellQuote, parseVolumeSpec } from "@repo/core";
 import { DockerRuntime, resolveExecExitCode, splitDockerFrames } from "../../runtime/docker";
 import { demuxDockerStream } from "../../runtime/docker-demux";
 import {
@@ -24,7 +24,7 @@ import {
   startAttachStream,
   startExecStream,
 } from "../../runtime/docker-exec-stream";
-import { ensureScopedVolumeName, isHostPathSource } from "../../runtime/volume-namespace";
+import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
 import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
@@ -230,26 +230,6 @@ function compressionFlag(compression: "zstd" | "gzip" | "none" | undefined): str
   }
 }
 
-/** Parse a compose-syntax volume string into the executor's source shape. */
-function parseVolumeSpec(
-  spec: string,
-): { source: string; target: string; type: BackupSource["type"] } | null {
-  // Strip the mode suffix (":ro" / ":ro,z" etc.) before reading the path segments.
-  const { body: noMode } = splitVolumeModeSuffix(spec);
-  const parts = noMode.split(":");
-  if (parts.length === 1) {
-    // Anonymous volume — bare container path. Not backupable in v1
-    // (Docker auto-removes anonymous volumes with the container).
-    return { source: "", target: parts[0], type: "tmpfs" };
-  }
-  const [source, target] = parts;
-  // A source that looks like a host path (/, ./, ../, ~) is a bind mount.
-  // Otherwise treat as a named volume. Delegates to the shared classifier so
-  // the deploy path and this classifier agree (incl. the ~ case).
-  const type: BackupSource["type"] = isHostPathSource(source) ? "bind" : "volume";
-  return { source, target, type };
-}
-
 /** Read the path type returned by Docker's HEAD /containers/:id/archive endpoint. */
 function archivePathIsDirectory(response: ArchiveInfoResponse, path: string): boolean {
   const rawHeader = response.headers?.["x-docker-container-path-stat"];
@@ -429,7 +409,10 @@ export class DockerBackupExecutor implements BackupExecutor {
       await Promise.all(
         service.volumes.map(async (spec, i): Promise<BackupSource | null> => {
           const parsed = parseVolumeSpec(spec);
-          if (!parsed || !parsed.source) return null;
+          // Anonymous volumes have no persistent name for a backup without a container.
+          if (parsed.kind === "anonymous") return null;
+          if (!parsed.target || parsed.source.includes(":"))
+            throw new Error("Cannot identify the source and target of this backup mount.");
           // Named volumes are project-scoped at deploy time; resolve the SAME
           // name here so the fallback mounts the real volume (not an empty one
           // docker would auto-create). Bind mounts and grandfathered services
@@ -441,7 +424,7 @@ export class DockerBackupExecutor implements BackupExecutor {
           // creates empty on mount. Capture verifies that the resolved volume exists
           // before mounting it; restore must address the volume the service reads.
           const source =
-            parsed.type !== "volume" || !service.namespaceVolumes
+            parsed.kind !== "named" || !service.namespaceVolumes
               ? parsed.source
               : this.runtime.transport?.kind === "cloud"
                 ? await resolveCloudProjectVolumeName(
@@ -455,7 +438,7 @@ export class DockerBackupExecutor implements BackupExecutor {
             id: `${source}-${i}`,
             source,
             target: parsed.target,
-            type: parsed.type,
+            type: parsed.kind === "named" ? "volume" : "bind",
           };
         }),
       )

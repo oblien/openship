@@ -220,18 +220,11 @@ export function composeMountToSpec(
   const type = typeof mount.type === "string" ? mount.type : undefined;
   const modeFlags: string[] = [];
   if (mount.read_only === true) modeFlags.push("ro");
-  // `nocopy` is meaningful only on a volume and `selinux` only on a bind. When
-  // the entry is explicitly typed, don't carry one onto the other kind. This
-  // parser also accepts untyped long-form entries; keep the previous nocopy-first
-  // precedence there rather than emitting a mixed `:z,nocopy` mode a bind rejects.
-  if (
-    (type === "bind" || (type === undefined && volumeOpts?.nocopy !== true)) &&
-    (selinux === "z" || selinux === "Z")
-  ) {
-    modeFlags.push(selinux);
-  }
-  if ((type === undefined || type === "volume") && volumeOpts?.nocopy === true) {
+  // Untyped entries historically prefer nocopy when both blocks are present.
+  if ((type === "volume" || type === undefined) && volumeOpts?.nocopy === true) {
     modeFlags.push("nocopy");
+  } else if ((type === "bind" || type === undefined) && (selinux === "z" || selinux === "Z")) {
+    modeFlags.push(selinux);
   }
   const mode = modeFlags.length ? `:${modeFlags.join(",")}` : "";
 

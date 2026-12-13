@@ -19,7 +19,7 @@
  * Pure string logic, no dependencies — trivially unit-testable.
  */
 
-import { isHostPathSource, splitVolumeModeSuffix } from "@repo/core";
+import { formatVolumeMount, isHostPathSource, parseVolumeMount } from "@repo/core";
 
 /** The project-scoped Docker volume name for a bare compose volume name. */
 export function scopedVolumeName(slug: string, name: string): string {
@@ -34,8 +34,7 @@ export function scopedVolumeName(slug: string, name: string): string {
  * back out of our OWN `service.volumes` column may already be stored scoped, and
  * prefixing it twice names a volume that has never existed. Docker then creates it
  * empty on mount, so a backup archives nothing and a restore writes where nothing
- * reads. Same guard `scopeVolumeBinds` applies, exposed for callers that hold a bare
- * source rather than a whole spec.
+ * reads. Both deployment and backup use this guard.
  */
 export function ensureScopedVolumeName(slug: string, source: string): string {
   const prefix = `openship-${slug}-`;
@@ -62,19 +61,9 @@ export function scopeVolumeBinds(
   enabled: boolean,
 ): string[] {
   if (!enabled) return rawVolumes;
-  const prefix = `openship-${slug}-`;
   return rawVolumes.map((spec) => {
-    const { body, mode } = splitVolumeModeSuffix(spec);
-
-    const parts = body.split(":");
-    // Single segment = anonymous volume (bare container path) → leave as-is.
-    if (parts.length < 2) return spec;
-
-    const source = parts[0];
-    // Bind mount (host path) or already-scoped → leave as-is.
-    if (isHostPathSource(source) || source.startsWith(prefix)) return spec;
-
-    parts[0] = scopedVolumeName(slug, source);
-    return parts.join(":") + mode;
+    const mount = parseVolumeMount(spec);
+    if (!mount.source || isHostPathSource(mount.source)) return spec;
+    return formatVolumeMount({ ...mount, source: ensureScopedVolumeName(slug, mount.source) });
   });
 }
