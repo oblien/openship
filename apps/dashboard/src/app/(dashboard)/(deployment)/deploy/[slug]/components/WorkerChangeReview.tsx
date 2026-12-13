@@ -37,7 +37,7 @@ export function WorkerChangeReview({ config, ready, update }: {
           {inherited.map(name => (
             <label key={name} className="flex flex-wrap items-center justify-between gap-2">
               <code className="break-all">{name}</code>
-              <select className="rounded-md border bg-background p-2"
+              <select className="max-w-full rounded-xl border border-input bg-background p-2"
                 value={actions.find(row => row.name === name)?.action ?? "keep"}
                 onChange={event => choose(name, event.target.value)}>
                 <option value="keep">{copy.keepSecret}</option>
@@ -51,7 +51,7 @@ export function WorkerChangeReview({ config, ready, update }: {
       {pending && (
         <>
           <p>{copy.changeWarning}</p>
-          <ul className="divide-y">
+          <ul className="divide-y divide-border">
             {actions.map(row => (
               <li key={"secret-" + row.name} className="break-all py-2">
                 <strong>{row.name}</strong> · {row.action === "manage" ? copy.manageSecret : copy.removeSecret}
@@ -65,14 +65,16 @@ export function WorkerChangeReview({ config, ready, update }: {
               </li>
             ))}
           </ul>
-          <Button type="button" disabled={!ready || !!conflicts.length || pending.approved}
-            onClick={() => update({ workerApproval: pending.key })}>
-            {pending.approved ? copy.approved : copy.approveChanges}
-          </Button>
-          <Button type="button" variant="secondary"
-            onClick={() => update({ workerApproval: undefined, workerSecretActions: undefined, cloudflareRelease: config.workerBaseline })}>
-            {copy.undoChanges}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={!ready || !!conflicts.length || pending.approved}
+              onClick={() => update({ workerApproval: pending.key })}>
+              {pending.approved ? copy.approved : copy.approveChanges}
+            </Button>
+            <Button type="button" variant="secondary"
+              onClick={() => update({ workerApproval: undefined, workerSecretActions: undefined, cloudflareRelease: config.workerBaseline })}>
+              {copy.undoChanges}
+            </Button>
+          </div>
         </>
       )}
     </div>

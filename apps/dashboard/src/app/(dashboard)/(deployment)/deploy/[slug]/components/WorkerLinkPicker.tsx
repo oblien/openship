@@ -68,9 +68,9 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
       item.binding === row.name && types[item.kind] === row.type && item.target === row.target));
   });
   return (
-    <div className="space-y-3 rounded-lg border p-3 text-sm">
+    <div className="space-y-3 rounded-xl border border-border p-4 text-sm [overflow-wrap:anywhere]">
       {picking ? (
-        <select aria-label={copy.linkWorker} className="w-full rounded-md border bg-background p-2" value={name}
+        <select aria-label={copy.linkWorker} className="h-11 w-full rounded-xl border border-input bg-background px-3" value={name}
           onChange={event => select({ ...pending, name: event.target.value })}>
           <option value="">{workers?.length === 0 ? copy.empty : copy.linkWorker}</option>
           {workers?.map(value => <option key={value}>{value}</option>)}
@@ -79,9 +79,9 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
       {failed && <p role="alert">{copy.inventoryError} Zone Read · Workers Routes Read · Workflows Read · Queues Read</p>}
       {live && (
         <>
-          <p className="break-all">{live.name} · {live.version}</p>
+          <code dir="ltr" className="block text-xs text-muted-foreground">{live.version}</code>
           <p>workers.dev {live.workersDev ? "✓" : "–"} · Preview URLs {live.previews ? "✓" : "–"}</p>
-          <ul className="break-all">
+          <ul className="space-y-1 rounded-lg bg-muted/50 p-3 text-sm empty:hidden">
             {live.customDomains.map(row => (
               <li key={row.hostname}>
                 {row.hostname} · HTTP {row.enabled === undefined ? "?" : row.enabled ? "✓" : "–"}
@@ -100,11 +100,15 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
           {hasObjects && <p role="alert">{copy.unsupported} · Durable Objects</p>}
           {!!live.blocked.length && <p role="alert">{copy.unsupported} · {live.blocked.join(", ")}</p>}
           {!!mismatch?.length && <p role="alert">{copy.matchBindings} {mismatch.map(row => row.name).join(", ")}</p>}
-          <p>{copy.linkWarning}</p>
+          <p className="rounded-lg border border-danger-border bg-danger-bg p-3 text-foreground">{copy.linkWarning}</p>
           <label className="flex items-start gap-2">
-            <input type="checkbox" checked={acknowledged} onChange={e => acknowledge(e.target.checked)} />
+            <input className="mt-1 shrink-0" type="checkbox" checked={acknowledged} onChange={e => acknowledge(e.target.checked)} />
             {copy.routeCoverage}
           </label>
+        </>
+      )}
+      <div className="flex flex-wrap gap-2 empty:hidden [&>button]:h-auto [&>button]:min-h-10 [&>button]:whitespace-normal max-sm:[&>button]:w-full">
+        {live && (
           <Button type="button" disabled={hasObjects || !acknowledged || !ready || !!mismatch?.length || !!live.blocked.length || failed}
             onClick={() => {
               const secrets = live.bindings.filter(row => row.type === "secret_text").map(row => row.name);
@@ -113,12 +117,12 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
             }}>
             {copy.approveLink}
           </Button>
-        </>
-      )}
-      {picking && <Button type="button" variant="secondary" onClick={() => {
-        fail(false); acknowledge(false); show(undefined); reload(r => r + 1);
-      }}>{copy.refresh}</Button>}
-      {!locked && <Button type="button" variant="secondary" onClick={() => select()}>{copy.newWorker}</Button>}
+        )}
+        {picking && <Button type="button" variant="secondary" onClick={() => {
+          fail(false); acknowledge(false); show(undefined); reload(r => r + 1);
+        }}>{copy.refresh}</Button>}
+        {!locked && <Button type="button" variant="secondary" onClick={() => select()}>{copy.newWorker}</Button>}
+      </div>
     </div>
   );
 }
