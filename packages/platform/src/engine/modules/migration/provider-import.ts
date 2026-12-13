@@ -249,8 +249,10 @@ export async function providerInventory(ctx: ExecutionContext, input: ProviderSe
     : undefined;
   return items.map((item) => {
     // Prefer an existing import so legacy duplicates can still be unlinked.
-    const projectId = linked.get(identity(item.id)) ?? owners?.get(item.name)?.[0]?.id;
-    return { ...item, projectId };
+    const claims = owners?.get(item.name);
+    const projectId = linked.get(identity(item.id)) ?? claims?.[0]?.id;
+    const ownership = claims && (claims.length > 1 ? "conflict" as const : claims[0]!.kind);
+    return { ...item, projectId, ownership };
   });
 }
 

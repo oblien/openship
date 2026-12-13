@@ -1,3 +1,4 @@
+import { WorkerOwnership } from "./compute/cloudflare/ownership";
 import { WorkerPlanSchema } from "./sources";
 import { Type, type Static } from "@sinclair/typebox";
 import { CREDENTIAL_CAPABILITIES, CREDENTIAL_MASK, CONNECTION_OAUTH_PROVIDERS } from "@repo/core";
@@ -179,7 +180,7 @@ const InventoryOutput = Type.Object({
   items: Type.Array(Type.Object({
     id: Type.String(), name: Type.String(), worker: Type.Optional(Type.String()),
     createdAt: Type.Optional(Type.String()), managed: Type.Optional(Type.Boolean()),
-    ownership: Type.Optional(Type.Union([Type.Literal("git"), Type.Literal("import"), Type.Literal("conflict")])),
+    ownership: WorkerOwnership,
   }, { additionalProperties: false })),
 });
 export type CloudflareInventoryRequest = Static<typeof InventoryInput>;

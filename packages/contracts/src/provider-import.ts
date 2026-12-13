@@ -1,3 +1,4 @@
+import { WorkerOwnership } from "./compute/cloudflare/ownership";
 import { Type, type Static } from "@sinclair/typebox";
 import {
   maxRelatedResources,
@@ -232,7 +233,7 @@ export const ProviderImportSchemas = {
   providerInventory: {
     action: "read",
     input: Type.Object(selection, strict),
-    output: Type.Array(Type.Object({ ...resource, projectId: Type.Optional(id) }, strict)),
+    output: Type.Array(Type.Object({ ...resource, projectId: Type.Optional(id), ownership: WorkerOwnership }, strict)),
   },
   reviewProvider: {
     action: "read",
