@@ -133,6 +133,16 @@ describe("project environment access", () => {
     expect(h.project.create).toHaveBeenCalledWith(expect.objectContaining(binding), ctx.tokenScope);
   });
 
+  it("does not copy a linked production Worker into a sibling environment", async () => {
+    const linkedWorker = { name: "production", version: "v1", fingerprint: "a".repeat(64) };
+    h.project.findById.mockResolvedValue({ ...project("production"), framework: "cloudflare-worker",
+      workloadType: "web", hasServer: true,
+      cloudflareRelease: { kind: "node", credentialId: "cf", linkedWorker } });
+    await createProjectEnvironment("production", { userId: "caller", organizationId: "org" } as ExecutionContext,
+      { environmentName: "Staging", environmentSlug: "staging" });
+    expect(h.project.create.mock.calls[0][0].cloudflareRelease).toEqual({ kind: "node", credentialId: "cf" });
+  });
+
   it("passes the creating credential into the atomic project-and-grant transaction", async () => {
     const context = {
       userId: "caller",

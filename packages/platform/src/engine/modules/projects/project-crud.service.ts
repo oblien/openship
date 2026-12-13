@@ -2355,7 +2355,9 @@ export async function createProjectEnvironment(
   const created = await repos.project.create({
     organizationId,
     groupId: base.groupId,
-    ...(base.cloudflareRelease && { cloudflareRelease: base.cloudflareRelease }),
+    // A replacement approval belongs to this project alone. A sibling
+    // must publish to its own script even if the original is still a draft.
+    ...(base.cloudflareRelease && { cloudflareRelease: { ...base.cloudflareRelease, linkedWorker: undefined } }),
     ...(base.awsRelease && { awsRelease: base.awsRelease }),
     workspaceId: base.workspaceId,
     serverId: base.serverId,
