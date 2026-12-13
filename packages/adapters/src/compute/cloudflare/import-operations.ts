@@ -1,5 +1,6 @@
 import { ConflictError, type ProviderImport } from "@repo/core";
 import { cloudflareFetch } from "../../cloudflare-api";
+import { currentDeployment } from "./workers/delivery";
 import { workerReaders, managedScript } from "./workers/scripts";
 import type { ProviderOperation } from "../provider-import";
 
@@ -53,14 +54,19 @@ export async function cloudflareImportOperations(
   if (link.kind !== "worker" || link.id === link.name) return [];
   const worker = workerReaders(token, base, target);
   const { path } = worker;
-  if (link.managed || managedScript((await worker.settings()).tags))
-    throw new ConflictError("This Worker is managed by OpenShip.");
-  const [versions, deployments] = await Promise.all([
+  async function readActive() {
+    const [settings, { current, restore }] = await Promise.all([
+      worker.settings(), currentDeployment(token, path),
+    ]);
+    if (link.managed || !Array.isArray(settings?.bindings) || managedScript(settings.tags) ||
+        restore || current.id !== link.revision)
+      throw new ConflictError("Refresh the Worker and check its ownership.");
+    return current;
+  }
+  const [versions, active] = await Promise.all([
     cloudflareFetch<{ items: Version[] }>(token, path + "/versions?deployable=true"),
-    worker.deployments(),
+    readActive(),
   ]);
-  const active = deployments.deployments[0];
-  if (!active || active.id !== link.revision) throw new ConflictError("Refresh the Worker.");
   // A single-version deployment would discard a gradual traffic split.
   if (active.versions?.length !== 1 || active.versions[0]?.percentage !== 100) return [];
   const current = active.versions[0].version_id;
@@ -81,6 +87,12 @@ export async function cloudflareImportOperations(
     {
       control: { kind: "release", target, current, choices },
       state: active.id,
+      beforeApply: async () => {
+        const latest = await readActive();
+        if (latest.versions.length !== 1 || latest.versions[0]?.percentage !== 100 ||
+            latest.versions[0].version_id !== current)
+          throw new ConflictError("The Worker version changed.");
+      },
       apply: async (value) => {
         await cloudflareFetch(token, path + "/deployments", {
           method: "POST",

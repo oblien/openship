@@ -639,6 +639,16 @@ export async function changeProvider(ctx: ExecutionContext, input: ProviderChang
   // refresh, unlink or submission loses the compare-and-swap. A crashed writer
   // can be reconciled by a fresh read after its bounded request has expired.
   await save(previous, pending);
+  if (operation.beforeApply) {
+    try {
+      await read(operation.beforeApply);
+    } catch (error) {
+      // No write was sent. Restore the reviewed state rather than reporting
+      // an ambiguous submission or preventing the operator from unlinking.
+      await save(pending, previous);
+      throw error;
+    }
+  }
   const [outcome] = await Promise.allSettled([
     Promise.resolve().then(() => operation.apply(value, input.proof.slice(14))),
   ]);

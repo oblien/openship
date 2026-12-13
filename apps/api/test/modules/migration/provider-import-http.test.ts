@@ -244,8 +244,7 @@ it("reserves each Worker update once, rejects changed targets and reconciles a l
     ),
   );
   expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
-  // The unique index rejected the second project insert after the group
-  // insert. Its group must roll back with it.
+  // A rejected claim must leave no second group behind.
   expect(
     await db
       .select({ id: schema.projectGroup.id })
@@ -437,4 +436,22 @@ it("allows a single winner when Git and provider import claim the same Worker to
   ]);
   expect(results.sort()).toEqual([200, 409]);
   expect((await repos.project.workerOwners(orgId, accountId)).get("shop")).toHaveLength(1);
+});
+
+it("cancels a reserved version switch if Git ownership appears before send", async () => {
+  const { auth, importWorker, tags, fetcher } = await workerFixture();
+  const { projectId } = (await importWorker()).data;
+  const before = (await repos.project.findById(projectId))!.providerImport!;
+  const link = { projectId, identity: before.identity };
+  const controls = await post(auth, "controls", link);
+  const save = repos.project.refreshProviderImport;
+  vi.spyOn(repos.project, "refreshProviderImport").mockImplementationOnce(async (...args) => {
+    await save(...args);
+    tags.push("openship-site-" + "a".repeat(32));
+  });
+  const result = await post(auth, "change", { ...link, kind: "release", target: "shop", value: "old",
+    confirmed: true, proof: controls.data.proof });
+  expect(result.status).toBe(409);
+  expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
+  expect((await repos.project.findById(projectId))!.providerImport).toEqual(before);
 });
