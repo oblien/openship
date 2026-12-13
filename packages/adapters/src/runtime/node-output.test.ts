@@ -74,6 +74,35 @@ describe("shared application output", () => {
       "shared dependency",
     );
   });
+  test("accepts outputDirectory pointing at the standalone bundle with a bundle-relative start command", async () => {
+    const dir = await fixture(files);
+    const standalone = {
+      ...config,
+      outputDirectory: ".next/standalone",
+      startCommand: "node apps/web/server.js",
+    };
+    const bundleDir = join(dir, ".next/standalone");
+    expect(await prepareNodeOutput(nodeOutputOptions(standalone, dir)!)).toEqual({
+      bundleDir,
+      entrypoint: "apps/web/server.js",
+      startCommand: "node 'apps/web/server.js'",
+      assets: { directory: join(dir, ".next/static"), base: "" },
+    });
+    expect(await readFile(join(bundleDir, "apps/web/.next/static/asset.js"), "utf8")).toBe("static asset");
+    expect(await readFile(join(bundleDir, "apps/web/public/logo.svg"), "utf8")).toBe("logo");
+    execFileSync("sh", ["-c", prepareNodeOutputCommand(standalone, dir)!]);
+    expect(execFileSync("sh", [".openship-start.sh"], { cwd: dir, encoding: "utf8" }).trim()).toBe(
+      await realpath(bundleDir),
+    );
+  });
+  test("preserves custom source servers and rejects missing bundle overrides", async () => {
+    const dir = await fixture({ ...files, "server.js": "console.log('custom')" });
+    const opts = { ...config, outputDirectory: "./.next/standalone/", startCommand: "node server.js" };
+    expect(await prepareNodeOutput(nodeOutputOptions(opts, dir)!)).toBeNull();
+    await expect(prepareNodeOutput(nodeOutputOptions({
+      ...opts, startCommand: "node apps/other/server.js",
+    }, dir)!)).rejects.toThrow("missing server");
+  });
   test("generated Docker/SSH command executes independently of the platform bundle", async () => {
     const dir = await fixture(files);
     execFileSync("sh", ["-c", prepareNodeOutputCommand(config, dir)!]);
