@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "environmentReview": "Bu ortamın kendi Worker’ı var. İlk dağıtımdan önce kaynaklarını ve tetikleyicilerini gözden geçirin.",
     "inherited": "Devralınan gizli değerler",
     "keepSecret": "Cloudflare’da tut",
     "manageSecret": "OpenShip’te yönet",

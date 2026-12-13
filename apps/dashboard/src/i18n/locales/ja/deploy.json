@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "environmentReview": "この環境には専用の Worker があります。初回デプロイ前にリソースとトリガーを確認してください。",
     "inherited": "継承したシークレット",
     "keepSecret": "Cloudflare に保持",
     "manageSecret": "OpenShip で管理",

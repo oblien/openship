@@ -137,6 +137,8 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
   );
   const nativeWorker = cloudflare && config.framework === "cloudflare-worker";
   const editable = !!(locked && nativeWorker && config.workerBaseline && config.workerActiveId && !settings);
+  const reviewingWorker = nativeWorker && config.savedDraft && config.cloudflareRelease?.reviewRequired && !settings;
+  const resourcesLocked = locked && !editable && !reviewingWorker;
   const plan = staleWorkerPreview(config) ? { file: "cloudflare.config.ts", environments: [] } : config.workerPlan;
   const review = workerReview(plan, config.cloudflareRelease?.wranglerEnv,
     config.cloudflareRelease?.storage, config.cloudflareRelease?.events);
@@ -182,12 +184,15 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
           {t.deploy.workerPlan.reviewDeploy}
         </Link>
       )}
+      {reviewingWorker && (
+        <p className="text-sm text-muted-foreground">{t.deploy.workerPlan.environmentReview}</p>
+      )}
       {nativeWorker && !settings && (config.workerPlan?.file === "cloudflare.config.ts" ||
         (editable && !!config.workerBaseline?.linkedWorker?.secrets?.length)) && (
         <EnvironmentVariables showPhase showSecretToggle collapsible />
       )}
       {nativeWorker && config.cloudflareRelease && config.workerPlan?.file === "cloudflare.config.ts" && (
-        <WorkerCliPreview config={config} locked={!!settings} modeLocked={locked && !editable}
+        <WorkerCliPreview config={config} locked={!!settings} modeLocked={resourcesLocked}
           onMode={wranglerEnv => {
             if (config.cloudflareRelease) updateConfig({
               workerPlan: { file: "cloudflare.config.ts", environments: [] },
@@ -214,7 +219,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
           }}
           plan={plan}
           environment={config.cloudflareRelease.wranglerEnv}
-          locked={locked && !editable}
+          locked={resourcesLocked}
           onChange={(wranglerEnv) => {
             if (config.cloudflareRelease) updateConfig({
               cloudflareRelease: { ...config.cloudflareRelease, wranglerEnv, storage: undefined, events: undefined },

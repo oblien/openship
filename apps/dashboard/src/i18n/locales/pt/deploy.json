@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "environmentReview": "Este ambiente tem seu próprio Worker. Revise os recursos e gatilhos antes da primeira implantação.",
     "inherited": "Segredos herdados",
     "keepSecret": "Manter na Cloudflare",
     "manageSecret": "Gerenciar no OpenShip",

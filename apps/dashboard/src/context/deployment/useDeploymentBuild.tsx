@@ -873,10 +873,13 @@ export function useDeploymentBuild(
       const usesProjectRoutes = deploymentRouteSource(config) === "project";
 
       // Step 1: Ensure project exists
+      const release = pending?.change.previous ?? config.cloudflareRelease;
+      const reviewingWorker = config.savedDraft && release?.reviewRequired && !saveConfigOnly;
       const projectData = await projectsApi.ensure({
-        ...(compose && config.savedDraft && { expectDraft: true }),
+        ...(((compose && config.savedDraft) || reviewingWorker) && { expectDraft: true }),
         awsRelease: config.deployTarget === "aws" ? config.awsRelease : undefined,
-        cloudflareRelease: config.deployTarget === "cloudflare" ? pending?.change.previous ?? config.cloudflareRelease : undefined,
+        cloudflareRelease: config.deployTarget === "cloudflare" && release
+          ? { ...release, reviewRequired: undefined } : undefined,
         projectId: ensuredProjectId || undefined,
         serverId: config.deployTarget === "server" || config.deployTarget === "cloud" ? config.serverId : undefined,
         name: config.projectName || config.repo || config.localPath?.split("/").pop() || "project",

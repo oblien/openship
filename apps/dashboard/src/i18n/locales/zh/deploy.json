@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "environmentReview": "此环境有独立的 Worker。请在首次部署前检查其资源和触发器。",
     "inherited": "继承的密钥",
     "keepSecret": "保留在 Cloudflare",
     "manageSecret": "由 OpenShip 管理",

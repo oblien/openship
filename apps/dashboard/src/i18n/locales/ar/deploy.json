@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "environmentReview": "لهذه البيئة Worker خاص بها. راجع موارده ومشغّلاته قبل النشر الأول.",
     "inherited": "الأسرار الموروثة",
     "keepSecret": "الاحتفاظ في Cloudflare",
     "manageSecret": "الإدارة في OpenShip",

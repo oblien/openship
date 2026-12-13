@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "environmentReview": "This environment has its own Worker. Review its resources and triggers before the first deployment.",
     "inherited": "Inherited secrets",
     "keepSecret": "Keep in Cloudflare",
     "manageSecret": "Manage in OpenShip",

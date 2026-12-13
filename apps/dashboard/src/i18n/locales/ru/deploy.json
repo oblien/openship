@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "environmentReview": "У этой среды есть собственный Worker. Перед первым развёртыванием проверьте его ресурсы и триггеры.",
     "inherited": "Унаследованные секреты",
     "keepSecret": "Оставить в Cloudflare",
     "manageSecret": "Управлять в OpenShip",
