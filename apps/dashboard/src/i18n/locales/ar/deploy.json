@@ -1,5 +1,12 @@
 {
   "workerPlan": {
+    "inherited": "الأسرار الموروثة",
+    "keepSecret": "الاحتفاظ في Cloudflare",
+    "manageSecret": "الإدارة في OpenShip",
+    "removeSecret": "الإزالة عند النشر",
+    "secretHint": "لنقل سر، عيّن متغير وقت تشغيل بالاسم نفسه. تتم الإزالة عند نشر Worker.",
+    "previewInputs": "تشغّل المعاينة كود المستودع بمتغيرات البناء هذه",
+    "previewMasked": "تُستبعد القيم المخفية. أعد إدخالها إذا كان البناء يتطلبها.",
     "routeCoverage": "راجعت جميع المسارات في Cloudflare. قد يخفي الرمز بعض المناطق حتى إن كانت القائمة فارغة. تتغير إعدادات المعاينة الخاصة بـ workers.dev فقط.",
     "reviewDeploy": "مراجعة تغييرات Worker ونشرها",
     "clearChoices": "مسح الاختيارات",

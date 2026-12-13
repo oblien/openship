@@ -1,5 +1,12 @@
 {
   "workerPlan": {
+    "inherited": "Übernommene Secrets",
+    "keepSecret": "In Cloudflare behalten",
+    "manageSecret": "In OpenShip verwalten",
+    "removeSecret": "Beim Deployment entfernen",
+    "secretHint": "Zum Übertragen eine gleichnamige Laufzeitvariable setzen. Das Entfernen wird beim Veröffentlichen des Workers wirksam.",
+    "previewInputs": "Die Vorschau führt den Repository-Code mit diesen Build-Variablen aus",
+    "previewMasked": "Maskierte Werte werden ausgelassen. Bei Bedarf für den Build erneut eingeben.",
     "routeCoverage": "Ich habe alle Routen in Cloudflare geprüft. Das Token kann Zonen ausblenden, auch bei leerer Liste. Nur die Vorschauen von workers.dev ändern sich.",
     "reviewDeploy": "Worker-Änderungen prüfen und bereitstellen",
     "clearChoices": "Auswahl löschen",

@@ -1,5 +1,12 @@
 {
   "workerPlan": {
+    "inherited": "Devralınan gizli değerler",
+    "keepSecret": "Cloudflare’da tut",
+    "manageSecret": "OpenShip’te yönet",
+    "removeSecret": "Dağıtımda kaldır",
+    "secretHint": "Aktarmak için aynı adlı bir çalışma zamanı değişkeni tanımlayın. Kaldırma işlemi Worker yayımlandığında gerçekleşir.",
+    "previewInputs": "Önizleme, depo kodunu bu derleme değişkenleriyle çalıştırır",
+    "previewMasked": "Maskelenen değerler hariç tutulur. Derleme için gerekliyse yeniden girin.",
     "routeCoverage": "Cloudflare rotalarını kontrol ettim. Liste boş olsa bile belirteç bölgeleri gizleyebilir. Yalnız workers.dev önizleme ayarları değişir.",
     "reviewDeploy": "Worker değişikliklerini incele ve dağıt",
     "clearChoices": "Seçimleri temizle",

@@ -1,5 +1,12 @@
 {
   "workerPlan": {
+    "inherited": "Inherited secrets",
+    "keepSecret": "Keep in Cloudflare",
+    "manageSecret": "Manage in OpenShip",
+    "removeSecret": "Remove on deploy",
+    "secretHint": "To transfer a secret, set a runtime variable with the same name. Removal takes effect when the Worker is published.",
+    "previewInputs": "Preview runs repository code with these build variables",
+    "previewMasked": "Saved masked values are excluded. Re-enter them for this preview if the build requires them.",
     "routeCoverage": "I checked all routes in Cloudflare. This token may hide zones even when the list is empty. Only workers.dev preview settings will change.",
     "reviewDeploy": "Review and deploy Worker changes",
     "clearChoices": "Clear selections",

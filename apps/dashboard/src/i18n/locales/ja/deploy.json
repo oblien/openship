@@ -1,5 +1,12 @@
 {
   "workerPlan": {
+    "inherited": "継承したシークレット",
+    "keepSecret": "Cloudflare に保持",
+    "manageSecret": "OpenShip で管理",
+    "removeSecret": "デプロイ時に削除",
+    "secretHint": "移管するには同じ名前の実行時変数を設定してください。削除は Worker の公開時に反映されます。",
+    "previewInputs": "プレビューでは次のビルド変数でリポジトリのコードを実行します",
+    "previewMasked": "マスクされた値は除外されます。ビルドに必要な場合は再入力してください。",
     "routeCoverage": "Cloudflare ですべてのルートを確認しました。リストが空でも、トークンで表示できないゾーンがある場合があります。プレビュー設定は workers.dev のみ変更されます。",
     "reviewDeploy": "Worker の変更を確認してデプロイ",
     "clearChoices": "選択をクリア",
